@@ -1,13 +1,13 @@
 name: release
 
 # Builds release binaries of `cpf`.
-# - A pushed tag `v<version>` (matching Cargo.toml) builds every target and
-#   creates a **draft** GitHub release with the archives and checksums; a
-#   maintainer reviews and publishes it by hand.
+# - A pushed tag `v<version>` (matching Cargo.toml) builds the four Linux/macOS
+#   targets and creates a **draft** GitHub release with archives and checksums;
+#   a maintainer reviews and publishes it by hand.
 # - A manual run (workflow_dispatch) only builds and uploads the archives as
-#   workflow artifacts, for trying a build without any release.
-# Windows is not built while its supervisor is unavailable: job commands
-# refuse on Windows.
+#   workflow artifacts, including a Windows zip, without any release.
+# Windows is a manual-run preview only while its supervisor is unavailable:
+# job commands refuse on Windows, and its archive is never attached to a release.
 
 on:
   push:
@@ -22,6 +22,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        target: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' &&
+          '["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]' ||
+          '["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]') }}
         include:
           - target: aarch64-apple-darwin
             runner: macos-latest
@@ -31,13 +35,23 @@ jobs:
             runner: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+    # Only the manual Windows target lacks a runner entry in the matrix above.
+    runs-on: ${{ matrix.runner || 'windows-latest' }}
     timeout-minutes: 60
+    env:
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install cargo-about (prebuilt)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.8.2
       - name: Check the tag matches the crate version
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
@@ -49,21 +63,133 @@ jobs:
             echo "tag ${GITHUB_REF_NAME} does not match crate version ${version}" >&2
             exit 1
           fi
+      # Linux binaries link against glibc 2.28 (the floor README declares)
+      # through zig's sysroot instead of the runner's newer glibc.
+      - name: Install zig (Linux)
+        if: runner.os == 'Linux'
+        uses: mlugg/setup-zig@v2.2.1
+        with:
+          version: 0.15.2
+      - name: Install cargo-zigbuild (Linux)
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.24.1
       - name: Build
-        run: cargo build --release --locked --bin cpf --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # The suffix selects the glibc version; output stays in target/${TARGET}/.
+            cargo zigbuild --release --locked --bin cpf --target "${TARGET}.2.28"
+          else
+            cargo build --release --locked --bin cpf --target "$TARGET"
+          fi
+      - name: Check the declared glibc floor
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Read the declared floor so a README change cannot silently diverge.
+          floor="$(python - <<'PY'
+          import pathlib
+          import re
+          text = pathlib.Path("README.md").read_text(encoding="utf-8")
+          floors = re.findall(r"^\| Linux \|[^\n]*\bglibc (\d+\.\d+)\b", text, re.MULTILINE)
+          if len(floors) != 1:
+              raise SystemExit("expected one Linux glibc floor in README.md")
+          print(floors[0])
+          PY
+          )"
+          objdump -T "target/${TARGET}/release/cpf" > glibc-symbols.txt
+          python - "$floor" glibc-symbols.txt <<'PY'
+          import pathlib
+          import re
+          import sys
+          floor = tuple(map(int, sys.argv[1].split(".")))
+          required = []
+          offending = []
+          for line in pathlib.Path(sys.argv[2]).read_text(encoding="utf-8").splitlines():
+              # Weak references (flag "w") are optional: std probes them at run time.
+              fields = line.split()
+              if "*UND*" not in line or (len(fields) > 1 and fields[1] == "w"):
+                  continue
+              for version in re.findall(r"\bGLIBC_([0-9]+(?:\.[0-9]+)+)\b", line):
+                  parts = tuple(map(int, version.split(".")))
+                  required.append(parts)
+                  if parts > floor:
+                      offending.append(line)
+          if not required:
+              raise SystemExit("no required GLIBC symbol versions found")
+          highest = ".".join(map(str, max(required)))
+          print(f"Highest required GLIBC version: {highest}; declared floor: {sys.argv[1]}")
+          if offending:
+              print("Symbols exceeding the declared glibc floor:", file=sys.stderr)
+              print("\n".join(offending), file=sys.stderr)
+              raise SystemExit(1)
+          PY
+      - name: Generate third-party notices for this target
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cargo about generate --locked --fail --target "$TARGET" \
+            --manifest-path Cargo.toml --config about.toml \
+            about.hbs --output-file dist/THIRD-PARTY-NOTICES
+          test -s dist/THIRD-PARTY-NOTICES
       - name: Package
         shell: bash
         run: |
           set -euo pipefail
-          name="cpf-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}"
+          name="cpf-${GITHUB_REF_NAME//\//-}-${TARGET}"
+          binary=cpf
+          if [[ "$TARGET" == *-windows-msvc ]]; then
+            binary=cpf.exe
+          fi
           mkdir -p "dist/${name}"
-          cp "target/${{ matrix.target }}/release/cpf" "dist/${name}/"
-          cp README.md LICENSE-MIT LICENSE-APACHE "dist/${name}/"
-          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          cp "target/${TARGET}/release/${binary}" "dist/${name}/"
+          cp README.md LICENSE-MIT LICENSE-APACHE dist/THIRD-PARTY-NOTICES "dist/${name}/"
+          python - "$name" "$binary" <<'PY'
+          import pathlib
+          import sys
+          import tarfile
+          import zipfile
+          name, binary = sys.argv[1:]
+          directory = pathlib.Path("dist") / name
+          expected = sorted(f"{name}/{file}" for file in (
+              binary, "README.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES",
+          ))
+          if binary == "cpf.exe":
+              path = pathlib.Path("dist") / f"{name}.zip"
+              with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                  for file in sorted(directory.rglob("*")):
+                      archive.write(file, file.relative_to("dist").as_posix())
+              with zipfile.ZipFile(path) as archive:
+                  actual = archive.namelist()
+                  valid_types = all(not entry.is_dir() for entry in archive.infolist())
+          else:
+              path = pathlib.Path("dist") / f"{name}.tar.gz"
+              with tarfile.open(path, "w:gz") as archive:
+                  archive.add(directory, arcname=name)
+              with tarfile.open(path, "r:gz") as archive:
+                  members = archive.getmembers()
+                  actual = [entry.name for entry in members]
+                  valid_types = all(entry.isfile() or (entry.name == name and entry.isdir())
+                                    for entry in members)
+              expected = sorted([name, *expected])
+          print(f"Contents of {path}:")
+          print("\n".join(actual))
+          if sorted(actual) != expected or not valid_types:
+              raise SystemExit(f"unexpected archive contents; expected: {expected}")
+          PY
+          extension=tar.gz
+          if [[ "$binary" == cpf.exe ]]; then
+            extension=zip
+          fi
           if command -v sha256sum > /dev/null; then
-            (cd dist && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
+            (cd dist && sha256sum "${name}.${extension}" > "${name}.${extension}.sha256")
           else
-            (cd dist && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256")
+            (cd dist && shasum -a 256 "${name}.${extension}" > "${name}.${extension}.sha256")
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -71,11 +197,13 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.tar.gz.sha256
+            dist/*.zip
+            dist/*.zip.sha256
           if-no-files-found: error
 
   draft-release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write

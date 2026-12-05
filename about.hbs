@@ -1,0 +1,34 @@
+THIRD-PARTY NOTICES
+
+Normal dependencies of cpf for this archive's target are listed below with
+their license texts. ICU4X software and compiled Unicode data are covered
+by Unicode License v3 (Unicode-3.0), including the icu_*_data crates.
+
+{{#each licenses}}
+========================================================================
+{{{name}}} ({{{id}}})
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}
+{{/each}}
+
+{{{text}}}
+
+{{#each used_by}}
+{{#if (eq crate.name "jiff-tzdb")}}
+------------------------------------------------------------------------
+tzdata (IANA Time Zone Database), bundled by jiff-tzdb {{{crate.version}}}
+Public domain; this data notice supplements the Rust crate's license above.
+Source: https://data.iana.org/time-zones/tzdb/LICENSE
+
+Unless specified below, all files in the tz code and data (including
+this LICENSE file) are in the public domain.
+
+If the files date.c, newstrftime.3, and strftime.c are present, they
+contain material derived from BSD and use the BSD 3-clause license.
+
+The bundled time zone data does not include those three source files.
+{{/if}}
+{{/each}}
+{{/each}}
