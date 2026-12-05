@@ -60,9 +60,6 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
     if let Some(command) = cli.command.as_ref() {
         let unavailable = match command {
             Command::Fetch(_) => Some("fetch"),
-            Command::Stress(args) if args.replay.is_some() || args.replay_binaries.is_some() => {
-                Some("stress")
-            }
             Command::InteractorTest { .. } => Some("interactor-test"),
             Command::SubmitPrep(_) => Some("submit-prep"),
             Command::Archive(_) => Some("archive"),

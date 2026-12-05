@@ -1044,6 +1044,7 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         diagnostics_dropped: u32::MAX,
     };
     let mut report = StressReport {
+        replay: None,
         binaries_bytes: 256 << 20,
         schedule: Schedule::Search {
             start_seed: 1,

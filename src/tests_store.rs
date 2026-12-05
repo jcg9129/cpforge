@@ -776,7 +776,12 @@ impl TestStore {
             .map(collision_key)
             .collect();
         for n in 1..=u64::MAX {
-            let id = format!("custom-{n}");
+            let prefix = if origin == Origin::Stress {
+                "stress"
+            } else {
+                "custom"
+            };
+            let id = format!("{prefix}-{n}");
             let input = format!("tests/{id}.in");
             let answer = format!("tests/{id}.ans");
             if ids.contains(&collision_key(&id))

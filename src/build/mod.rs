@@ -263,7 +263,7 @@ pub enum ExpandedArguments {
 }
 
 impl ExpandedArguments {
-    fn from_command(command: &PreparedCommand) -> Self {
+    pub(crate) fn from_command(command: &PreparedCommand) -> Self {
         match command {
             PreparedCommand::Argv { program, args } => {
                 let program = match program {

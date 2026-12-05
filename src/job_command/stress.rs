@@ -7,6 +7,7 @@ use crate::jobs::engine::stress::{
 use crate::report::RoleName;
 use std::cell::Cell;
 use std::time::Duration;
+mod binaries;
 
 pub(crate) struct StressSearch {
     seed: Cell<Option<u64>>,
@@ -14,10 +15,16 @@ pub(crate) struct StressSearch {
     time: Option<String>,
     keep_going: bool,
     deadline: Option<String>,
+    replay: Option<(String, bool)>,
 }
 impl StressSearch {
     pub(crate) fn new(args: &crate::cli::StressArgs) -> Self {
         Self {
+            replay: args
+                .replay
+                .clone()
+                .map(|id| (id, false))
+                .or_else(|| args.replay_binaries.clone().map(|id| (id, true))),
             seed: Cell::new(args.seed),
             iterations: args.iterations,
             time: args.time.clone(),
@@ -27,6 +34,11 @@ impl StressSearch {
     }
 }
 impl JobCommand for StressSearch {
+    fn replay(&self) -> Option<(&str, bool)> {
+        self.replay
+            .as_ref()
+            .map(|(id, binaries)| (id.as_str(), *binaries))
+    }
     fn kind(&self) -> JobKind {
         JobKind::Stress
     }
@@ -181,7 +193,12 @@ pub(super) fn prepare_request(
     config: &LoadedConfig,
     schedule: Schedule,
     baseline: &Baseline,
+    replay: Option<&ReplaySource>,
+    replay_input: Option<crate::storage::inputs::FrozenFile>,
 ) -> Result<StressRequest, Error> {
+    if let Some(replay) = replay.filter(|r| r.binaries) {
+        return binaries::prepare(ready, config, schedule, baseline, replay, replay_input);
+    }
     let target = ready.target.as_ref().expect("stress target");
     let judging = ready.judging.as_ref().expect("stress roles");
     let candidate_ctx = Context::target_run(
@@ -235,10 +252,15 @@ pub(super) fn prepare_request(
     )
     .map_err(|e| Error::Config(e.to_string()))?;
     let mut request = StressRequest::planned(templates, schedule, target.compare.value.clone());
-    request.saver = Some(Box::new(
-        crate::jobs::engine::stress::FailureSaver::prepare(ready)
-            .map_err(|e| Error::Workspace(e.to_string()))?,
-    ));
+    if let Some(replay) = replay {
+        request.replay = Some(replay.report());
+        request.input = replay_input.map(|f| (f.path, f.len));
+    } else {
+        request.saver = Some(Box::new(
+            crate::jobs::engine::stress::FailureSaver::prepare(ready)
+                .map_err(|e| Error::Workspace(e.to_string()))?,
+        ));
+    }
     request.validator_profile = judging
         .check
         .validator
@@ -281,4 +303,74 @@ pub(super) fn prepare_request(
         }
     }
     Ok(request)
+}
+
+/// Metadata is classified once, after the platform boundary and before admission.
+pub(super) struct ReplaySource {
+    directory: PathBuf,
+    failure: Box<crate::storage::stress_failures::Failure>,
+    pub(super) binaries: bool,
+}
+impl ReplaySource {
+    pub(super) fn load(selected: &Selected, id: &str, binaries: bool) -> Result<Box<Self>, Error> {
+        let (directory, failure) = crate::storage::stress_failures::load(
+            &selected.dir,
+            &selected.identity.to_string(),
+            id,
+        )
+        .map_err(Error::Workspace)?;
+        if failure.shape != "batch" {
+            return Err(Error::Config(format!(
+                "the failure was saved for an {} problem",
+                failure.shape
+            )));
+        }
+        if binaries
+            && (failure.os != std::env::consts::OS || failure.arch != std::env::consts::ARCH)
+        {
+            return Err(Error::Config(format!(
+                "saved programs require {}/{}, running cpf is {}/{}",
+                failure.os,
+                failure.arch,
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            )));
+        }
+        Ok(Box::new(Self {
+            directory,
+            failure,
+            binaries,
+        }))
+    }
+    pub(super) fn schedule(&self) -> Schedule {
+        Schedule::Replay {
+            iteration: self.failure.iteration,
+            seed: self.failure.seed,
+        }
+    }
+    fn report(&self) -> crate::jobs::engine::stress::ReplayReport {
+        crate::jobs::engine::stress::ReplayReport {
+            of: self.failure.id.clone(),
+            original_class: self.failure.class.clone(),
+            reproduced: false,
+            from_input: self.failure.class != "generator_failure",
+            binaries: self.binaries,
+        }
+    }
+    pub(super) fn freeze_input(
+        &self,
+        job: &crate::storage::admission::RegisteredJob,
+    ) -> Result<Option<crate::storage::inputs::FrozenFile>, Error> {
+        if self.failure.class == "generator_failure" {
+            return Ok(None);
+        }
+        self.failure
+            .copy_verified(&self.directory, "input", |mut reader| {
+                job.inputs()
+                    .copy(&Path::new("replay").join("input"), &mut reader)
+                    .map_err(|e| io::Error::other(e.to_string()))
+            })
+            .map(Some)
+            .map_err(|e| Error::Workspace(format!("input: {e}")))
+    }
 }

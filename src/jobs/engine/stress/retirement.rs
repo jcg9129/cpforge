@@ -206,6 +206,7 @@ impl CleanupFailure {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotSavedReason {
+    Replay,
     ResourcesHeld,
     Io,
     RetentionBudget,
@@ -269,6 +270,7 @@ impl NotSavedReason {
             Self::Io => "io",
             Self::RetentionBudget => "retention_budget",
             Self::ManifestTooLarge => "manifest_too_large",
+            Self::Replay => "replay",
         }
     }
 }

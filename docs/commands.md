@@ -474,7 +474,11 @@ with its input, outputs, seeds and, when available, the brute answer
 rebuilds the current sources and runs that iteration again with its saved
 input and seeds; `--replay-binaries <id>` runs the saved programs instead,
 when they were preserved and on the same OS and architecture (§8). A
-replay says whether the failure reproduced (same class).
+replay says whether the failure reproduced (same class), or reports "not
+reproduced" with the saved and replay classes. A passing replay does not
+prove a fix or promise deterministic behavior or equivalent timing. The
+generator runs again only for a saved generator failure; other replays use
+a verified copy of the saved input. Replay never saves another failure.
 
 `cpf stress ls` lists the saved failures with their class, reason,
 iteration and seed; `--json` writes the `stress_failures` document

@@ -104,7 +104,16 @@ pub struct FailureRef {
     pub records: Vec<SettledRun>,
 }
 #[derive(Clone, Debug)]
+pub struct ReplayReport {
+    pub of: String,
+    pub original_class: String,
+    pub reproduced: bool,
+    pub from_input: bool,
+    pub binaries: bool,
+}
+#[derive(Clone, Debug)]
 pub struct StressReport {
+    pub replay: Option<ReplayReport>,
     pub schedule: Schedule,
     pub stop: Stop,
     pub counters: StressCounters,
@@ -118,6 +127,7 @@ impl StressReport {
     pub(crate) fn new(schedule: Schedule) -> Self {
         Self {
             schedule,
+            replay: None,
             stop: Stop {
                 reason: StopReason::Infrastructure,
                 iteration: None,
@@ -190,9 +200,12 @@ impl StressReport {
         id: FailureId,
         seed: u64,
         decision: BatchDecision,
-        result: RetirementResult,
+        mut result: RetirementResult,
         evidence: &[BatchRunEvidence],
     ) {
+        if self.replay.is_some() && decision.class.failing() {
+            result.saved = Some(SaveOutcome::NotSaved(NotSavedReason::Replay));
+        }
         if let Some(saved) = result.saved {
             self.failures.push(FailureRef {
                 id,
@@ -275,6 +288,22 @@ impl StressReport {
                     String::from_utf8_lossy(&diag.text.head)
                 ));
             }
+        }
+        if let Some(replay) = &self.replay {
+            let current = IterationClass::ALL
+                .into_iter()
+                .find(|c| self.counters.classes[c.index()] != 0)
+                .map_or("none", IterationClass::token);
+            lines.push(format!(
+                "replay {}: {} (saved {}, replay {current})",
+                replay.of,
+                if replay.reproduced {
+                    "reproduced"
+                } else {
+                    "not reproduced"
+                },
+                replay.original_class
+            ));
         }
         for (role, timing) in BatchRole::ALL.into_iter().zip(self.timing) {
             if let Some([min, max, total]) = timing.wall {

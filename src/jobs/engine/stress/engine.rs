@@ -14,6 +14,10 @@ use crate::report::{self as r, Coverage, RunClass};
 /// argument (stress §§3.1-3.2), so a generator template carries no seed.
 #[derive(Debug)]
 pub struct StressRequest {
+    pub replay: Option<ReplayReport>,
+    pub role_reports: Vec<r::RoleReport>,
+    pub check_config: Option<Box<r::CheckConfig>>,
+    pub input: Option<(PathBuf, u64)>,
     pub(crate) saver: Option<Box<FailureSaver>>,
     pub templates: BatchTemplates<Recipe>,
     pub assets: [Vec<crate::jobs::roles::StagedFile>; 5],
@@ -69,6 +73,10 @@ impl StressRequest {
     ) -> Self {
         Self {
             templates,
+            replay: None,
+            role_reports: Vec::new(),
+            check_config: None,
+            input: None,
             saver: None,
             assets: Default::default(),
             schedule,
@@ -114,6 +122,9 @@ impl<'probe> Engine<'probe> {
             .schedule
             .validate()
             .map_err(|_| PlanError::InvalidIteration)?;
+        if request.input.is_some() && !matches!(request.schedule, Schedule::Replay { .. }) {
+            return Err(PlanError::InvalidIteration);
+        }
         for template in request.templates.roles.iter().flatten() {
             let bound = match &template.value {
                 Recipe::Resolved(stage) => stage
@@ -167,7 +178,11 @@ impl e::Context<'_> {
     ) -> Result<StressReport, AdmissionError> {
         let StressRequest {
             mut saver,
-            templates,
+            replay,
+            role_reports,
+            check_config,
+            input,
+            mut templates,
             assets,
             schedule,
             clock,
@@ -179,6 +194,16 @@ impl e::Context<'_> {
             #[cfg(any(test, feature = "storage-test-hooks"))]
             counters,
         } = request;
+        if let (Some(target), Some(check)) = (&mut details.target, check_config) {
+            target.check = Some(*check);
+        }
+        if !role_reports.is_empty() {
+            details.roles = role_reports;
+        }
+        let from_input = input.is_some();
+        if from_input {
+            templates.roles[BatchRole::Generator.index()] = None;
+        }
         let has_checker = templates.roles[BatchRole::Checker.index()].is_some();
         let mut admission = StressAdmission::new(
             templates,
@@ -197,6 +222,7 @@ impl e::Context<'_> {
             }
         }
         let mut report = StressReport::new(schedule);
+        report.replay = replay;
         let mut progress_at = Instant::now();
         let mut unverified = 0u32;
         // No directory or run of a later iteration is instantiated in advance.
@@ -222,6 +248,7 @@ impl e::Context<'_> {
             let mut invalid_answer = false;
             let mut diagnostics = Vec::with_capacity(5);
             let mut outputs: [Option<(PathBuf, u64)>; 5] = Default::default();
+            outputs[BatchRole::Generator.index()] = input.clone();
             let mut target = e::TargetState {
                 pending: None,
                 free: None,
@@ -495,6 +522,7 @@ impl e::Context<'_> {
             }
             // R1 is the last record's finalization, before classification/folding.
             let decision = live.classify_batch(&BatchEvidence {
+                from_input,
                 runs: &evidence,
                 check: check.as_ref(),
                 validation,
@@ -533,6 +561,9 @@ impl e::Context<'_> {
                 });
             let lease = live.begin_retirement(decision.class)?;
             report.fold(k, seed, decision, diagnostic);
+            if let Some(replay) = &mut report.replay {
+                replay.reproduced = decision.class.token() == replay.original_class;
+            }
             let batch = RetirementBatch::new(runs, finalized_at)?;
             #[cfg(any(test, feature = "storage-test-hooks"))]
             let batch = if let Some(observer) = self.observer.cloned() {

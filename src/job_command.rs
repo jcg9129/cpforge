@@ -53,6 +53,9 @@ pub(crate) use stress::StressSearch;
 pub trait JobCommand {
     fn kind(&self) -> JobKind;
     fn operation(&self) -> Operation;
+    fn replay(&self) -> Option<(&str, bool)> {
+        None
+    }
     fn stress_schedule(
         &self,
         _config: &LoadedConfig,
@@ -510,6 +513,7 @@ pub fn run_with_config(
             named,
             tests,
             baseline,
+            replay,
         } = plan;
         let hook_plans = if kind == JobKind::Test {
             config
@@ -599,9 +603,12 @@ pub fn run_with_config(
                 diagnostics.len() - 63
             ));
         }
-        if let Some(crate::jobs::engine::stress::Schedule::Search { start_seed, .. }) =
+        let schedule = if let Some(replay) = &replay {
+            Some(replay.schedule())
+        } else {
             command.stress_schedule(&config)?
-        {
+        };
+        if let Some(crate::jobs::engine::stress::Schedule::Search { start_seed, .. }) = schedule {
             writer
                 .queue()
                 .result(&format!("stress start seed: {start_seed}"));
@@ -628,88 +635,123 @@ pub fn run_with_config(
         });
         refusal.timing.started_at = registered.started_at;
         check_cancel(&cancel)?;
-        let mut hooks: Box<dyn PhaseHooks> = Box::new(NoHooks);
-        let mut ready: crate::jobs::ReadyExecutionJob<'_> = if let Some(target) = target
+        let replay_input = replay
             .as_ref()
-            .filter(|_| named.as_ref().is_none_or(|p| p.needs_build.value))
-        {
-            let selected = selected.as_ref().expect("target selection");
-            let inputs = PrepareJobInputs {
-                workspace_root: root.clone(),
-                problem: problem_binding(selected),
-                report: presentation.clone().expect("problem presentation"),
-                baseline: baseline.clone(),
-                platform: Platform::host(),
-                build_bytes: retention.build_bytes.value,
-                judge_options,
-                probe: &NativeProbe,
-            };
-            // Test jobs freeze even an empty selection, as before; build, raw
-            // run and commands without tests only capture the target.
-            let ready = if matches!(kind, JobKind::Build | JobKind::Run)
-                || (kind == JobKind::Cmd && tests.is_empty())
+            .map(|r| r.freeze_input(&registered))
+            .transpose()?
+            .flatten();
+        let mut hooks: Box<dyn PhaseHooks> = Box::new(NoHooks);
+        if let Some(replay) = replay.as_deref().filter(|r| r.binaries) {
+            replay.freeze_programs(
+                &registered,
+                &config,
+                target.as_ref().expect("stress target"),
+                &selected.as_ref().expect("stress selection").dir,
+            )?;
+        }
+        let mut ready: crate::jobs::ReadyExecutionJob<'_> =
+            if replay.as_ref().is_some_and(|r| r.binaries) {
+                let mut ready = crate::jobs::prepare_command_job(
+                    registered,
+                    root.clone(),
+                    selected
+                        .as_ref()
+                        .zip(presentation.clone())
+                        .map(|(p, r)| (problem_binding(p), r)),
+                    &[],
+                )
+                .map_err(ready_error)?;
+                ready.target = target.clone();
+                ready
+            } else if let Some(target) = target
+                .as_ref()
+                .filter(|_| named.as_ref().is_none_or(|p| p.needs_build.value))
             {
-                prepare_build_job(registered, target, inputs)
-            } else {
-                let store = TestStore::new(inputs.problem.dir.clone());
-                let check = config
-                    .judging()
-                    .map_err(|e| Error::Config(e.to_string()))?
-                    .filter(|c| kind == JobKind::Test && c.has_roles());
-                let frozen = if kind == JobKind::Stress {
-                    registered.inputs().freeze_stress(
-                        &store,
-                        target,
-                        config
-                            .judging()
-                            .map_err(|e| Error::Config(e.to_string()))?
-                            .expect("stress judging defaults"),
-                        config
-                            .stress()
-                            .map_err(|e| Error::Config(e.to_string()))?
-                            .expect("validated stress"),
-                        &inputs.problem.dir,
-                    )
-                } else if let Some(check) = check {
-                    registered.inputs().freeze_judged(
-                        &store,
-                        &tests,
-                        target,
-                        check,
-                        &inputs.problem.dir,
-                    )
+                let selected = selected.as_ref().expect("target selection");
+                let inputs = PrepareJobInputs {
+                    workspace_root: root.clone(),
+                    problem: problem_binding(selected),
+                    report: presentation.clone().expect("problem presentation"),
+                    baseline: baseline.clone(),
+                    platform: Platform::host(),
+                    build_bytes: retention.build_bytes.value,
+                    judge_options,
+                    probe: &NativeProbe,
+                };
+                // Test jobs freeze even an empty selection, as before; build, raw
+                // run and commands without tests only capture the target.
+                let ready = if matches!(kind, JobKind::Build | JobKind::Run)
+                    || (kind == JobKind::Cmd && tests.is_empty())
+                {
+                    prepare_build_job(registered, target, inputs)
                 } else {
-                    registered.inputs().freeze(
-                        &store,
-                        &tests,
-                        &CapturedSource::from_target(target),
-                        &inputs.problem.dir,
-                    )
+                    let store = TestStore::new(inputs.problem.dir.clone());
+                    let check = config
+                        .judging()
+                        .map_err(|e| Error::Config(e.to_string()))?
+                        .filter(|c| kind == JobKind::Test && c.has_roles());
+                    let frozen = if kind == JobKind::Stress {
+                        registered.inputs().freeze_stress(
+                            &store,
+                            target,
+                            config
+                                .judging()
+                                .map_err(|e| Error::Config(e.to_string()))?
+                                .expect("stress judging defaults"),
+                            config
+                                .stress()
+                                .map_err(|e| Error::Config(e.to_string()))?
+                                .expect("validated stress"),
+                            &inputs.problem.dir,
+                        )
+                    } else if let Some(check) = check {
+                        registered.inputs().freeze_judged(
+                            &store,
+                            &tests,
+                            target,
+                            check,
+                            &inputs.problem.dir,
+                        )
+                    } else {
+                        registered.inputs().freeze(
+                            &store,
+                            &tests,
+                            &CapturedSource::from_target(target),
+                            &inputs.problem.dir,
+                        )
+                    }
+                    .map_err(|e| Error::Workspace(e.to_string()))?;
+                    prepare_job(registered, frozen, target, inputs)
                 }
-                .map_err(|e| Error::Workspace(e.to_string()))?;
-                prepare_job(registered, frozen, target, inputs)
-            }
-            .map_err(ready_error)?;
-            hooks = command.phase_hooks(&ready, &config)?;
-            ready.into()
-        } else {
-            crate::jobs::prepare_command_job(
-                registered,
-                root.clone(),
-                selected
-                    .as_ref()
-                    .zip(presentation)
-                    .map(|(p, r)| (problem_binding(p), r)),
-                &tests,
-            )
-            .map_err(ready_error)?
-        };
+                .map_err(ready_error)?;
+                hooks = command.phase_hooks(&ready, &config)?;
+                ready.into()
+            } else {
+                crate::jobs::prepare_command_job(
+                    registered,
+                    root.clone(),
+                    selected
+                        .as_ref()
+                        .zip(presentation)
+                        .map(|(p, r)| (problem_binding(p), r)),
+                    &tests,
+                )
+                .map_err(ready_error)?
+            };
         // Judged jobs remove staged scratch before measuring each private cwd.
         ready.cwd_bytes = (kind == JobKind::Cmd || ready.judging.is_some() || file_io.is_some())
             .then_some(retention.cwd_bytes.value);
-        let stress_request = command
-            .stress_schedule(&config)?
-            .map(|schedule| stress::prepare_request(&ready, &config, schedule, &baseline))
+        let stress_request = schedule
+            .map(|schedule| {
+                stress::prepare_request(
+                    &ready,
+                    &config,
+                    schedule,
+                    &baseline,
+                    replay.as_deref(),
+                    replay_input,
+                )
+            })
             .transpose()?;
         let request = if let Some(named) = &named {
             let bindings = ready.planned_target.as_ref().map(|p| p.command_bindings());
@@ -920,6 +962,7 @@ struct InvocationPlan {
     named: Option<CommandPlan>,
     tests: Vec<Identifier>,
     baseline: Baseline,
+    replay: Option<Box<stress::ReplaySource>>,
 }
 
 fn problem_binding(selected: &Selected) -> ProblemBinding {
@@ -1082,8 +1125,18 @@ fn plan_invocation(
             "unsupported platform: build/test/run/cmd execution requires Linux or macOS".into(),
         ));
     }
-    command.stress_schedule(&config)?;
-    if command.kind() == JobKind::Stress {
+    let replay = command
+        .replay()
+        .map(|(id, binaries)| {
+            stress::ReplaySource::load(selected.as_ref().expect("stress selection"), id, binaries)
+        })
+        .transpose()?;
+    if replay.is_none() {
+        command.stress_schedule(&config)?;
+    }
+    if let Some(replay) = replay.as_deref().filter(|r| r.binaries) {
+        replay.validate_programs(&config, target.as_ref().expect("stress target"))?;
+    } else if command.kind() == JobKind::Stress {
         stress::preflight_roles(
             &config,
             selected.as_ref().expect("stress selection"),
@@ -1172,10 +1225,10 @@ fn plan_invocation(
     let retention = config
         .retention()
         .map_err(|e| Error::Config(e.to_string()))?;
-    let bindings = if let Some(target) = target
-        .as_ref()
-        .filter(|_| named.as_ref().is_none_or(|p| p.needs_build.value))
-    {
+    let bindings = if let Some(target) = target.as_ref().filter(|_| {
+        named.as_ref().is_none_or(|p| p.needs_build.value)
+            && !replay.as_ref().is_some_and(|r| r.binaries)
+    }) {
         let selected = selected.as_ref().expect("target selection");
         Some(preflight(
             selected,
@@ -1225,6 +1278,7 @@ fn plan_invocation(
         named,
         tests,
         baseline,
+        replay,
     })
 }
 

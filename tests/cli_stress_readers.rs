@@ -126,6 +126,25 @@ fn edit(path: &Path, change: impl FnOnce(&mut DocumentMut)) {
     let path = path.join("failure.toml");
     let mut doc: DocumentMut = fs::read_to_string(&path).unwrap().parse().unwrap();
     change(&mut doc);
+    // Cloned tables can retain positions from another document, and tables
+    // render in position order: renumber every table in its current order,
+    // which keeps admission and build order.
+    let mut position = 1;
+    for (_, item) in doc.iter_mut() {
+        match item {
+            toml_edit::Item::Table(table) => {
+                table.set_position(position);
+                position += 1;
+            }
+            toml_edit::Item::ArrayOfTables(tables) => {
+                for table in tables.iter_mut() {
+                    table.set_position(position);
+                    position += 1;
+                }
+            }
+            _ => {}
+        }
+    }
     fs::write(path, doc.to_string()).unwrap();
 }
 fn states(doc: &Value) -> BTreeMap<String, String> {
@@ -652,4 +671,217 @@ fn native_entry_names_are_lossless_and_manifest_fifos_never_block() {
         String::from_utf8(human.stdout).unwrap().lines().count(),
         if raw_name { 2 } else { 1 }
     );
+}
+
+fn candidate_failure_with_answer(f: &Fixture, n: u64) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let path = f.failure(n);
+    let digest = "0".repeat(64);
+    let answer = b"answer\0\r\n";
+    let answer_hash = format!("{:x}", Sha256::digest(answer));
+    fs::create_dir(path.join("out")).unwrap();
+    fs::write(path.join("out").join("brute"), answer).unwrap();
+    edit(&path, |doc| {
+        doc["class"] = value("candidate_failure");
+        doc["role"] = value("candidate");
+        doc["reason"] = value("token_mismatch");
+        doc["answer"] = value("out/brute");
+        doc["run"]
+            .as_array_of_tables_mut()
+            .unwrap()
+            .get_mut(0)
+            .unwrap()["class"] = value("exited_zero");
+        for role in ["brute", "candidate"] {
+            let extra: DocumentMut = format!("[[run]]\nrole = '{role}'\nstage = '{}'\nargv = [{{utf8 = 'python3'}}]\nspec_sha256 = '{digest}'\nclass = 'exited_zero'\n", if role == "candidate" { "run" } else { "brute" }).parse().unwrap();
+            doc["run"].as_array_of_tables_mut().unwrap().push(
+                extra["run"]
+                    .as_array_of_tables()
+                    .unwrap()
+                    .get(0)
+                    .unwrap()
+                    .clone(),
+            );
+        }
+        let extra: DocumentMut = format!("[[build]]\nrole = 'brute'\norigin = 'build_free'\ncontent_sha256 = '{digest}'\nomitted = 'io'\n[[file]]\npath = 'out/brute'\nbytes = '{}'\nsha256 = '{answer_hash}'\n", answer.len()).parse().unwrap();
+        doc["build"].as_array_of_tables_mut().unwrap().push(
+            extra["build"]
+                .as_array_of_tables()
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .clone(),
+        );
+        doc["file"].as_array_of_tables_mut().unwrap().push(
+            extra["file"]
+                .as_array_of_tables()
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .clone(),
+        );
+    });
+    path
+}
+fn failure_name(path: &Path) -> &str {
+    path.file_name().unwrap().to_str().unwrap()
+}
+fn from_stress(f: &Fixture, path: &Path, code: i32) -> Output {
+    f.run(
+        &[
+            "test",
+            "add",
+            "--problem",
+            "A",
+            "--from-stress",
+            failure_name(path),
+        ],
+        code,
+    )
+}
+
+#[test]
+fn st_p09_from_stress_captures_answer_and_registers_under_the_lock_on_every_os() {
+    let f = Fixture::new();
+    let path = candidate_failure_with_answer(&f, 0);
+    assert_eq!(f.listing()["entries"][0]["state"], "valid");
+    let mut before = BTreeMap::new();
+    snapshot(&f.path("problems/A/stress"), &mut before);
+    let out = from_stress(&f, &path, 0);
+    assert_eq!(out.stdout, b"stress-1\n");
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-1.in")).unwrap(),
+        fs::read(path.join("input")).unwrap()
+    );
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-1.ans")).unwrap(),
+        fs::read(path.join("out").join("brute")).unwrap()
+    );
+    let catalog: DocumentMut = fs::read_to_string(f.path("problems/A/tests.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let entry = catalog["test"]
+        .as_array_of_tables()
+        .unwrap()
+        .get(0)
+        .unwrap();
+    assert_eq!(entry["id"].as_str(), Some("stress-1"));
+    assert_eq!(entry["origin"].as_str(), Some("stress"));
+    assert_eq!(entry["answer"].as_str(), Some("tests/stress-1.ans"));
+    let mut after = BTreeMap::new();
+    snapshot(&f.path("problems/A/stress"), &mut after);
+    assert_eq!(before, after);
+    // A reserved catalog name, an occupied file and an occupied answer all
+    // take a number, even when no answer is requested by this registration.
+    f.write("problems/A/tests/stress-2.ans", "occupied");
+    from_stress(&f, &path, 0);
+    assert!(f.path("problems/A/tests/stress-3.in").is_file());
+    assert!(f.path("problems/A/tests/stress-3.ans").is_file());
+    assert!(!f.path(".cpforge/runs").exists());
+}
+
+#[test]
+fn st_p10_oracle_and_interactive_failures_register_without_answers_on_every_os() {
+    let f = Fixture::new();
+    let path = candidate_failure_with_answer(&f, 0);
+    edit(&path, |doc| {
+        doc["class"] = value("oracle_failure");
+        doc["role"] = value("brute");
+        doc["reason"] = value("nonzero_exit");
+        doc.as_table_mut().remove("answer");
+        let runs = doc["run"].as_array_of_tables_mut().unwrap();
+        // Keep generator and failing brute only.
+        let generator = runs.get(0).unwrap().clone();
+        let mut brute = runs.get(1).unwrap().clone();
+        brute["class"] = value("nonzero_exit");
+        runs.clear();
+        runs.push(generator);
+        runs.push(brute);
+    });
+    assert_eq!(f.listing()["entries"][0]["state"], "valid");
+    from_stress(&f, &path, 0);
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-1.in")).unwrap(),
+        b"x"
+    );
+    assert!(!f.path("problems/A/tests/stress-1.ans").exists());
+    let interactive = f.failure(1);
+    edit(&interactive, |doc| {
+        doc["shape"] = value("interactive");
+        doc["check_kind"] = value("interactive");
+        doc["judge"] = value("0".repeat(64));
+        // Interactive stress declares both an interactor and a brute, even
+        // though this generator failure never admits either session.
+        let builds = doc["build"].as_array_of_tables_mut().unwrap();
+        let candidate = builds.get(0).unwrap().clone();
+        let generator = builds.get(1).unwrap().clone();
+        let mut interactor = generator.clone();
+        interactor["role"] = value("interactor");
+        let mut brute = generator.clone();
+        brute["role"] = value("brute");
+        builds.clear();
+        for build in [candidate, interactor, generator, brute] {
+            builds.push(build);
+        }
+    });
+    assert_eq!(f.listing()["entries"][1]["state"], "valid");
+    from_stress(&f, &interactive, 0);
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-2.in")).unwrap(),
+        b"x"
+    );
+    assert!(!f.path("problems/A/tests/stress-2.ans").exists());
+    let catalog: DocumentMut = fs::read_to_string(f.path("problems/A/tests.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    for entry in catalog["test"].as_array_of_tables().unwrap() {
+        assert_eq!(entry["origin"].as_str(), Some("stress"));
+        assert!(entry.get("answer").is_none());
+    }
+}
+
+#[test]
+fn st_p11_modified_or_missing_payloads_publish_nothing_on_every_os() {
+    let f = Fixture::new();
+    let path = candidate_failure_with_answer(&f, 0);
+    assert_eq!(f.listing()["entries"][0]["state"], "valid");
+    let manifest = fs::read(path.join("failure.toml")).unwrap();
+    for bytes in [&b"y"[..], &b"longer"[..], &b""[..]] {
+        fs::write(path.join("input"), bytes).unwrap();
+        let out = from_stress(&f, &path, 8);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("mismatch"));
+        assert!(!f.path("problems/A/tests").exists());
+        assert!(!f.path("problems/A/tests.toml").exists());
+    }
+    fs::write(path.join("input"), b"x").unwrap();
+    let answer = fs::read(path.join("out").join("brute")).unwrap();
+    fs::write(path.join("out").join("brute"), b"edited").unwrap();
+    from_stress(&f, &path, 8);
+    assert!(!f.path("problems/A/tests").exists());
+    fs::write(path.join("out").join("brute"), answer).unwrap();
+    fs::remove_file(path.join("input")).unwrap();
+    from_stress(&f, &path, 8);
+    fs::create_dir(path.join("input")).unwrap();
+    from_stress(&f, &path, 8);
+    fs::remove_dir(path.join("input")).unwrap();
+    if link_file(&f.path("problems/A/main.py"), &path.join("input")) {
+        from_stress(&f, &path, 8);
+        fs::remove_file(path.join("input")).unwrap();
+    }
+    fs::write(path.join("input"), b"x").unwrap();
+    edit(&path, |doc| doc["schema"] = value(2));
+    from_stress(&f, &path, 8);
+    fs::write(path.join("failure.toml"), &manifest).unwrap();
+    edit(&path, |doc| {
+        doc["file"]
+            .as_array_of_tables_mut()
+            .unwrap()
+            .get_mut(0)
+            .unwrap()["path"] = value("../../../tests/x")
+    });
+    from_stress(&f, &path, 8);
+    assert!(!f.path("problems/A/tests").exists());
+    assert!(!f.path("problems/A/tests.toml").exists());
+    assert!(!f.path(".cpforge/runs").exists());
 }

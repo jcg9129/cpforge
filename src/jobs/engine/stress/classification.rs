@@ -12,6 +12,7 @@ pub struct BatchRunEvidence {
 
 #[derive(Debug)]
 pub struct BatchEvidence<'a> {
+    pub from_input: bool,
     pub runs: &'a [BatchRunEvidence],
     pub check: Option<&'a report::CheckOutcome>,
     pub validation: Option<report::ValidationOutcome>,
@@ -132,19 +133,21 @@ pub fn classify_batch(evidence: &BatchEvidence<'_>, cancelled: Option<BatchRole>
     }) {
         return decision(C::Cancelled, Some(check_role), "cancelled");
     }
-    let Some(generator) = find(R::Generator) else {
-        return orphan();
-    };
-    // S3-S5: only a complete generator/valid input/valid oracle answer permits
-    // downstream evidence. An impossible combination is an internal orphan.
-    if generator.class != RunClass::ExitedZero {
-        return decision(
-            C::GeneratorFailure,
-            Some(R::Generator),
-            generator.class.wire_token(),
-        );
-    }
-    if !generator.stdout_complete {
+    if let Some(generator) = find(R::Generator) {
+        if evidence.from_input {
+            return orphan();
+        }
+        if generator.class != RunClass::ExitedZero {
+            return decision(
+                C::GeneratorFailure,
+                Some(R::Generator),
+                generator.class.wire_token(),
+            );
+        }
+        if !generator.stdout_complete {
+            return orphan();
+        }
+    } else if !evidence.from_input {
         return orphan();
     }
     if let Some(validator) = find(R::Validator) {

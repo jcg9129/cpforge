@@ -1,4 +1,5 @@
 //! Untrusted saved-failure metadata. Listing never opens payload files.
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
@@ -43,6 +44,110 @@ pub(crate) struct Failure {
     pub shape: String,
     pub created_at: String,
     pub binaries: &'static str,
+    pub os: String,
+    pub arch: String,
+    pub answer: Option<String>,
+    pub files: Vec<FailureFile>,
+}
+
+#[derive(Debug)]
+pub(crate) struct FailureFile {
+    pub path: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// Resolve through the shared classifier, including blocked structural parents.
+pub(crate) fn load(
+    problem_dir: &Path,
+    problem: &str,
+    id: &str,
+) -> Result<(PathBuf, Box<Failure>), String> {
+    let paths = entries(problem_dir).map_err(|(p, e)| format!("{}: {e}", p.display()))?;
+    let path = paths
+        .into_iter()
+        .find(|p| p.file_name().is_some_and(|n| n == id))
+        .ok_or_else(|| format!("{id}: missing saved failure"))?;
+    let entry = classify(&path, problem);
+    let failure = entry.failure.ok_or_else(|| {
+        format!(
+            "{id}: {}: {}",
+            entry.state,
+            entry.detail.unwrap_or_default()
+        )
+    })?;
+    Ok((path, failure))
+}
+
+impl Failure {
+    /// Open each component without following links. The final handle decides
+    /// file type; only listed payloads can reach the copy callback.
+    pub(crate) fn copy_verified<T>(
+        &self,
+        directory: &Path,
+        name: &str,
+        copy: impl FnOnce(&mut dyn Read) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let listed = self
+            .files
+            .iter()
+            .find(|f| f.path == name)
+            .ok_or_else(|| io::Error::other(format!("{name}: not listed in failure.toml")))?;
+        let relative: PathBuf = name.split('/').collect();
+        let path = super::checked_path(directory, &relative, false)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        let file = open_regular(&path)?;
+        struct Hashing<R> {
+            inner: R,
+            hash: Sha256,
+            bytes: u64,
+        }
+        impl<R: Read> Read for Hashing<R> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let n = self.inner.read(buf)?;
+                self.hash.update(&buf[..n]);
+                self.bytes += n as u64;
+                Ok(n)
+            }
+        }
+        let mut reader = Hashing {
+            inner: file.take(listed.bytes.saturating_add(1)),
+            hash: Sha256::new(),
+            bytes: 0,
+        };
+        let result = copy(&mut reader)?;
+        if reader.bytes != listed.bytes || format!("{:x}", reader.hash.finalize()) != listed.sha256
+        {
+            return Err(io::Error::other(format!(
+                "{name}: length or SHA-256 mismatch"
+            )));
+        }
+        Ok(result)
+    }
+}
+
+fn open_regular(path: &Path) -> io::Result<fs::File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if super::is_link(&metadata) || !metadata.is_file() {
+        return Err(io::Error::other("expected a regular file, no links"));
+    }
+    Ok(file)
 }
 
 #[derive(Debug)]
@@ -121,29 +226,7 @@ pub(crate) fn classify(path: &Path, problem: &str) -> Entry {
 }
 
 fn read_manifest(path: &Path, id: &FailureId, problem: &str) -> Record<Failure, String> {
-    // The open itself refuses a link; the opened handle decides the file type.
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        };
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
-    }
-    let result = options.open(path).and_then(|file| {
-        let metadata = file.metadata()?;
-        if super::is_link(&metadata) || !metadata.is_file() {
-            return Err(io::Error::other(
-                "failure.toml must be a regular file, no links",
-            ));
-        }
+    let result = open_regular(path).and_then(|file| {
         let mut bytes = Vec::new();
         file.take(RECORD_SIZE_LIMIT as u64 + 1)
             .read_to_end(&mut bytes)?;
@@ -578,6 +661,7 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
     let mut previous: Option<&str> = None;
     let mut listed_programs = HashSet::new();
     let mut answer_listed = false;
+    let mut payloads = Vec::new();
     for file in files {
         keys(file, &["path", "bytes", "sha256"])?;
         let path = string(file, "path")?;
@@ -591,6 +675,11 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
         }
         number(file, "bytes")?;
         hash(file, "sha256")?;
+        payloads.push(FailureFile {
+            path: path.into(),
+            bytes: number(file, "bytes")?,
+            sha256: string(file, "sha256")?.into(),
+        });
         if let Some(rest) = path.strip_prefix("bin/") {
             let role = rest.split('/').next().expect("validated path");
             if !programs.contains(role) {
@@ -615,6 +704,13 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
         return Err("answer must name the listed batch brute output".into());
     }
     Ok(Failure {
+        os: string(root, "os")?.into(),
+        arch: string(root, "arch")?.into(),
+        answer: root
+            .get("answer")
+            .map(|_| string(root, "answer").map(str::to_owned))
+            .transpose()?,
+        files: payloads,
         id: name,
         class: class.into(),
         role: role.into(),

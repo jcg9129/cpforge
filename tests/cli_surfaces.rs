@@ -149,12 +149,9 @@ fn forms() -> Vec<Vec<&'static str>> {
     ]
 }
 
-/// Stress search and listing are implemented; replay and `--from-stress` are not.
+/// Implemented forms are covered by workspace and stress integration tests.
 fn stress_search(args: &[&str]) -> bool {
-    args[0] == "stress"
-        && !args.contains(&"--replay")
-        && !args.contains(&"--replay-binaries")
-        && !args.contains(&"ls")
+    args[0] == "stress" || args.starts_with(&["test", "add"])
 }
 
 #[test]

@@ -2,7 +2,7 @@ use super::{judging, run, value::*};
 use crate::jobs::engine::{self as e, stress::*};
 
 pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> {
-    let (mode, start, budget) = match v.schedule {
+    let (mut mode, start, budget) = match v.schedule {
         Schedule::Search {
             start_seed, budget, ..
         } => (
@@ -15,6 +15,9 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
         ),
         Schedule::Replay { seed, .. } => ("replay", seed, Value::Null),
     };
+    if v.replay.as_ref().is_some_and(|r| r.binaries) {
+        mode = "replay_binaries";
+    }
     let last = match v.schedule {
         Schedule::Search { start_seed, .. } => v
             .counters
@@ -170,7 +173,18 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
         ("failures", failures),
         ("failures_dropped", u(v.counters.failures_dropped)),
         ("timing", Value::Array(timing)),
-        ("replay", Value::Null),
+        (
+            "replay",
+            v.replay.as_ref().map_or(Value::Null, |replay| {
+                obj([
+                    ("of", s(&replay.of)),
+                    ("original_class", s(&replay.original_class)),
+                    ("reproduced", b(replay.reproduced)),
+                    ("from_input", b(replay.from_input)),
+                    ("binaries", b(replay.binaries)),
+                ])
+            }),
+        ),
         (
             "cleanup_failed",
             if v.cleanup_failed.paths.is_empty() && v.cleanup_failed.paths_dropped == 0 {

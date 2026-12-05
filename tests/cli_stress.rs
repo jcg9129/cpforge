@@ -696,7 +696,7 @@ fn st_r20_default_candidate_cap_and_exact_generator_cap() {
 }
 
 #[test]
-fn stress_usage_errors_allocate_nothing_and_replay_stays_unavailable() {
+fn st_p14_usage_errors_allocate_nothing() {
     let f = Fixture::new();
     let id = "f-0123456789abcdef0123456789abcdef-0-0";
     let seq = fs::read(f.path(".cpforge/job-seq")).unwrap();
@@ -716,11 +716,6 @@ fn stress_usage_errors_allocate_nothing_and_replay_stays_unavailable() {
         let mut command = vec!["stress"];
         command.extend(args);
         f.run(&command, 2);
-        f.unchanged(&seq);
-    }
-    for option in ["--replay", "--replay-binaries"] {
-        let out = f.run(&["stress", option, id], 2);
-        assert!(String::from_utf8_lossy(&out.stderr).contains("not available yet"));
         f.unchanged(&seq);
     }
 }
@@ -1330,14 +1325,13 @@ fn st_f07_program_over_role_cap_is_omitted() {
     let listed = wire::read::read_json(&f.run(&["stress", "ls", "--json"], 0).stdout).unwrap();
     assert_eq!(listed["entries"][0]["state"], "valid");
     assert_eq!(listed["entries"][0]["binaries"], "partial");
-    // Replay remains a usage refusal until its command is implemented.
     f.run(
         &[
             "stress",
             "--replay-binaries",
             doc["stress"]["failures"][0]["id"].as_str().unwrap(),
         ],
-        2,
+        7,
     );
 }
 
@@ -1508,3 +1502,6 @@ fn promotion_reports_native_refusals_and_post_commit_durability() {
         }
     }
 }
+
+#[path = "cli_stress/replay.rs"]
+mod replay;

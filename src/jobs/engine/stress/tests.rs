@@ -895,6 +895,7 @@ fn st_l24_batch_orphans_record_internal_evidence_and_retire() {
             diagnostic: false,
         };
         let decision = live.classify_batch(&BatchEvidence {
+            from_input: false,
             runs: &runs,
             check: Some(&check),
             validation: None,
@@ -958,6 +959,7 @@ fn batch_retirement_classification_precedence_and_reference_answer() {
     let classify = |runs: &[BatchRunEvidence], invalid_answer| {
         classify_batch(
             &BatchEvidence {
+                from_input: false,
                 runs,
                 check: Some(&check),
                 validation: Some(ValidationOutcome::Valid),
@@ -994,6 +996,7 @@ fn batch_retirement_classification_precedence_and_reference_answer() {
     assert_eq!(
         classify_batch(
             &BatchEvidence {
+                from_input: false,
                 runs: &passing(),
                 check: Some(&check),
                 validation: Some(ValidationOutcome::Invalid),
@@ -1032,6 +1035,7 @@ fn batch_retirement_judge_failures_and_effective_score_threshold() {
         reason: JudgeReason::DeclaredFail,
     });
     let failed_evidence = BatchEvidence {
+        from_input: false,
         runs: &runs,
         check: Some(&failed),
         validation: None,
@@ -1047,6 +1051,7 @@ fn batch_retirement_judge_failures_and_effective_score_threshold() {
         role: crate::report::JudgeRole::Checker,
     });
     let mut lower = BatchEvidence {
+        from_input: false,
         runs: &runs,
         check: Some(&scored),
         validation: None,
@@ -1084,6 +1089,7 @@ fn decide(
     });
     let decision = classify_batch(
         &BatchEvidence {
+            from_input: false,
             runs: &runs,
             check: check.as_ref(),
             validation,

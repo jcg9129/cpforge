@@ -33,15 +33,6 @@ pub(crate) fn run(
     command: TestCommand,
     machine: crate::cli::MachineArgs,
 ) -> Result<(), Error> {
-    if matches!(
-        &command,
-        TestCommand::Add {
-            from_stress: Some(_),
-            ..
-        }
-    ) {
-        return Err(crate::unavailable_command("test add --from-stress"));
-    }
     if machine.mode().requested() {
         return Err(clap::Error::raw(
             clap::error::ErrorKind::ArgumentConflict,
@@ -66,7 +57,7 @@ pub(crate) fn run(
     let cwd = std::env::current_dir()
         .map_err(|error| Error::Workspace(format!("cannot read current directory: {error}")))?;
     let selected = selection::resolve(&find_root(&cwd)?, &cwd, problem)?;
-    let store = TestStore::new(selected.dir);
+    let store = TestStore::new(selected.dir.clone());
     if matches!(command, TestCommand::Ls) {
         let listing = store.list()?;
         let healthy = matches!(
@@ -127,6 +118,28 @@ pub(crate) fn run(
             })
         };
         Some((capture(input)?, answer.as_deref().map(capture).transpose()?))
+    } else if let TestCommand::Add {
+        from_stress: Some(id),
+        ..
+    } = &command
+    {
+        let (directory, failure) = crate::storage::stress_failures::load(
+            &selected.dir,
+            &selected.identity.to_string(),
+            id,
+        )
+        .map_err(Error::Workspace)?;
+        let capture = |name: &str| {
+            failure
+                .copy_verified(&directory, name, |mut reader| {
+                    CapturedFile::from_reader(&mut reader)
+                })
+                .map_err(|e| Error::Workspace(format!("{name}: {e}")))
+        };
+        Some((
+            capture("input")?,
+            failure.answer.as_deref().map(capture).transpose()?,
+        ))
     } else {
         None
     };
@@ -145,10 +158,19 @@ pub(crate) fn run(
         }
     }
     match command {
-        TestCommand::Add { .. } => {
+        TestCommand::Add { from_stress, .. } => {
             let (input, answer) = captures.as_ref().expect("pre-lock captures");
             let outcome = store
-                .add(&guard, input, answer.as_ref(), Origin::Custom)
+                .add(
+                    &guard,
+                    input,
+                    answer.as_ref(),
+                    if from_stress.is_some() {
+                        Origin::Stress
+                    } else {
+                        Origin::Custom
+                    },
+                )
                 .map_err(store_error)?;
             for warning in outcome.warnings {
                 eprintln!("cpf: warning: {warning}");
