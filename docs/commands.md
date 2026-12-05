@@ -1,5 +1,8 @@
 # Configured commands
 
+Sections marked "not available yet" retain the specification for planned
+behavior; those commands and forms currently refuse before doing work.
+
 ```
 cpf [--problem <ref>] cmd <name> [--profile <p>] [--json | --events[=output]] [-- <extra>...]
 ```
@@ -71,6 +74,8 @@ the job (such as `cwd.selector = "problem"`) are never measured or cleared.
 
 ## Output and exit status
 
+Machine output (`--json` and `--events`) is provisional until the first release.
+
 `--json` prints the job report; `--events` streams job events (`--events=output`
 also streams program output). The report lists each iteration's coverage and
 one aggregate per test (one aggregate with `test: null` without
@@ -96,6 +101,7 @@ Cancellation exits by the signal on Unix (status 6 otherwise).
 This applies to `cpf build`, `cpf test`, `cpf run`, `cpf cmd`, `cpf stress`,
 `cpf interactor-test`, `cpf submit-prep` in stage mode and the `on_switch`
 hooks of `cpf switch`, on Linux and macOS.
+`interactor-test` and both forms of `submit-prep` are not available yet.
 
 - **First Ctrl-C (`SIGINT`) or `SIGTERM`**: the job is cancelled. Running
   programs, including `after_test` and `on_switch` hooks, are stopped with
@@ -115,9 +121,11 @@ hooks of `cpf switch`, on Linux and macOS.
   `config`, and similar), keep the default signal behaviour: they stop
   immediately. A selection that `cpf switch` already committed stays committed
   when its hooks are interrupted.
-- `cpf fetch`, `cpf search` and `cpf ls --archived` also listen for the
-  first signal: they stop waiting (for the network, or for a slow
-  filesystem), print what they have, and exit by the same signal.
+- `cpf search` also listens for the first signal: it stops waiting for a
+  slow filesystem, prints what it has, and exits by the same signal.
+- **Planned interruption handling (not available yet).** `cpf fetch` and
+  `cpf ls --archived` also listen for the first signal: they stop waiting
+  (for the network, or for a slow filesystem), print what they have, and exit by the same signal.
   Source-copy `cpf submit-prep` does the same while it
   copies to the clipboard. A second signal forces exit.
 - On Windows, Ctrl-C, Ctrl-Break and closing the console cancel the
@@ -126,6 +134,8 @@ hooks of `cpf switch`, on Linux and macOS.
   stopped.
 
 # Fetching problems
+
+`cpf fetch`, including refetching and `--history`, is not available yet.
 
 ```
 cpf fetch <url> [--only <label>]... [--all-in-section] [--disable-removed] [--offline] [--json]
@@ -269,11 +279,13 @@ cpf status [<problem> | <contest> | contest:<contest> | --all] <filters> [--json
   `[files] created` or `[files] user`) and not hidden by `[workspace] ignore`;
 - how the current files compare with the last completed `cpf test` run of the
   `solution` target, with that run's verdict and finish time;
-- for a fetched problem, its latest fetch attempt, superseded and
-  unregistered upstream sample files, and `fetch_incomplete` while an
+- **Fetch status (not available yet):** for a fetched problem, its latest
+  fetch attempt, superseded and unregistered upstream sample files, and `fetch_incomplete` while an
   interrupted fetch is pending (see "Fetching problems");
-- the current submission and whether it is `stale` (see "Submission");
-- open archive transactions (`archive_incomplete`, see "Archiving").
+- **Submission status (not available yet):** the current submission and
+  whether it is `stale` (see "Submission");
+- **Archive status (not available yet):** open archive transactions
+  (`archive_incomplete`, see "Archiving").
 
 The comparison recomputes the source and test fingerprints from the current
 files and configuration and compares them with the stored run fact:
@@ -377,9 +389,7 @@ not be written.
 ```
 cpf ls [<filters>] [--json]
 cpf ls --contests [--tag <t>]... [--site <s>]... [--json]
-cpf ls --archived [<filters>] [--root <dir>]... [--json]
-cpf ls --archived --contests [--root <dir>]... [--json]
-cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--root <dir>]... [--json]
+cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--json]
 ```
 
 `cpf ls` lists every problem with its workflow status, tags, title, dates
@@ -396,9 +406,19 @@ notes are cut at 64 KiB, a file cannot be read or the search is
 interrupted, the result says it is **incomplete** and why. Unreadable or
 broken problems are always reported, never hidden behind "no matches".
 
-**Archived problems.** `cpf ls --archived` lists the snapshots in the
-archive roots instead of the workspace: the roots of `archive.roots`, in
-order, then each `--root`, with root, path, snapshot id, completeness and
+## Archived listing and search
+
+`ls --archived` (with or without `--contests`), archive search and
+`search --root` are not available yet.
+
+```
+cpf ls --archived [<filters>] [--root <dir>]... [--json]
+cpf ls --archived --contests [--root <dir>]... [--json]
+cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--root <dir>]... [--json]
+```
+
+`cpf ls --archived` lists the snapshots in the archive roots instead of
+the workspace: the roots of `archive.roots`, in order, then each `--root`, with root, path, snapshot id, completeness and
 the problem's summary fields (archive contract §8). `--archived
 --contests` lists contest snapshots. `cpf search` also searches every
 snapshot's summary and the first 64 KiB of its notes after the workspace,
@@ -409,7 +429,9 @@ configuration error only makes `archive.roots` unavailable (reported):
 these commands never exit 7. There is no timeout for a slow network root:
 Ctrl-C prints what was found so far (see "Interrupting jobs").
 
-**Filters** (same for `ls`, `status` and `search`):
+## Filters and exit status
+
+Filters are the same for `ls`, `status` and `search`:
 
 | Flag | Keeps problems |
 |---|---|
@@ -437,10 +459,13 @@ so they work the same on Linux, macOS and Windows, as do `tag`, `untag`,
 | 8 | outside a workspace, `problems/` or `contests/` unreadable, an unknown `--contest` |
 | 11 | `--json` output could not be written |
 
-`cpf search` and `cpf ls --archived` exit by the signal when interrupted on
-Unix (status 6 otherwise).
+`cpf search` exits by the signal when interrupted on Unix (status 6
+otherwise); the same handling for `cpf ls --archived` is not available yet.
 
 # Stress testing
+
+Interactive stress testing is not available yet; interactive problems refuse
+with exit status 7.
 
 ```
 cpf [--problem <ref>] stress [--profile <p>] [--deadline <d>] [--seed <u64>]
@@ -453,12 +478,13 @@ cpf [--problem <ref>] test add --from-stress <id>
 ```
 
 `cpf stress` runs the selected problem's solution against generated inputs
-until a budget is used up or an iteration fails. The generator, optional
-validator, brute-force reference and judging come from `[stress]` in
-`problem.toml` (configuration contract §9.2); a batch or interactive
-problem is required. Each iteration `k` uses seed `start + k`: `--seed`
-sets the start, otherwise a random start is printed and recorded, so the
-run can be repeated (stress contract §3.2). The budgets are
+until a budget is used up or an iteration fails. The generator and
+brute-force reference come from `[stress]` in `problem.toml` (configuration
+contract §9.2); the optional validator and judging come from `[check]` (§9.1).
+A batch problem is required in the current implementation; the contract also
+specifies interactive problems. Each iteration `k` uses seed `start + k`:
+`--seed` sets the start, otherwise a random start is printed and recorded,
+so the run can be repeated (stress contract §3.2). The budgets are
 `--iterations` (default `[stress] iterations`, 10 000) and `--time`
 (default `[stress] time_s`, 60 s); the time budget only stops new
 iterations. Without `--keep-going` the first failing iteration stops the
@@ -525,6 +551,8 @@ cpf test add --from-stress f-0123456789abcdef0123456789abcdef-12-417
 
 # Interactor test
 
+`cpf interactor-test` is not available yet.
+
 ```
 cpf [--problem <ref>] interactor-test [--case <id>]... [--profile <p>] [--deadline <d>]
 ```
@@ -580,6 +608,8 @@ When several apply, over all jobs, the order is that of report contract
 by the signal on Unix (status 6 otherwise).
 
 # Submission
+
+`cpf submit-prep`, in both source copy and stage mode, is not available yet.
 
 ```
 cpf [--problem <ref>] submit-prep [--source-copy] [--no-test] [--profile <p>]
@@ -647,6 +677,9 @@ Cancellation exits by the signal on Unix (status 6 otherwise). A version
 already published stays published.
 
 # Archiving
+
+All forms of `cpf archive`, `cpf quarantine` and `cpf restore` are not
+available yet.
 
 ```
 cpf archive <target> [--to <dir>] [--keep-profile <name>] [--cleanup <mode>]
@@ -779,11 +812,16 @@ cpf clean [--apply]
 removals, and `.cpforge/cache/` (which holds the page cache of `cpf fetch`;
 the per-user request permit outside the workspace is never touched).
 `cpf clean --apply` removes them. Jobs that are still running are kept,
-including a running `cpf stress` or `cpf submit-prep`, as are job directories
-written by a newer cpf and ones whose records cannot be read (each is
-reported). Download areas left by an interrupted `cpf fetch` are removed by
-the leftover cleanup that every locking command performs (storage contract
-§5.8.3), `cpf clean` included.
+including a running `cpf stress`, as are job directories written by a
+newer cpf and ones whose records cannot be read (each is reported).
+
+## Submission and fetch cleanup
+
+Cleanup specific to `cpf fetch` and `cpf submit-prep` is not available yet.
+
+Running `cpf submit-prep` jobs will also be kept. Download areas left by an
+interrupted `cpf fetch` are removed by the leftover cleanup that every
+locking command performs (storage contract §5.8.3), `cpf clean` included.
 
 It also lists and removes the submission versions that are no longer
 current: in `.cpforge/submit/<problem>/`, every version that the
@@ -793,13 +831,16 @@ version, nothing of that problem is removed (reported). Removing a job
 directory of `cpf submit-prep` also removes the temporary test directory
 it created outside the workspace, if a crash left one behind.
 
-Nothing outside `.cpforge/runs/`, `.cpforge/cache/` and those submission
-versions is removed: the current submission of each problem, run facts,
-fetch records (`.cpforge/fetch/`), archive transactions and the quarantine
+## Preserved files and exit status
+
+Nothing outside `.cpforge/runs/` and `.cpforge/cache/` is currently removed;
+removal of old submission versions is planned above. The following are
+kept: the current submission of each problem, run facts, fetch records
+(`.cpforge/fetch/`), archive transactions and the quarantine
 (`.cpforge/archive/`, `.cpforge/quarantine/`; see "Archiving"), saved stress
 failures, notes, the job counter, `state.toml`, the lock, and all problem and
-contest files are kept. Like every command that takes the workspace lock, both forms first clean
-up temporary files left by an interrupted cpf.
+contest files. Like every command that takes the workspace lock, both forms
+first clean up temporary files left by an interrupted cpf.
 
 | Status | Meaning |
 |---|---|
@@ -935,7 +976,8 @@ human-readable output only; `--json` and `--events` are rejected.
 
 Every `cpf` command exits with one of these statuses (report contract
 §5.1). Each code has one meaning on every command; the sections above say
-which codes each command can return. When several conditions hold, the
+which codes each command can return. Entries marked "not available yet"
+describe planned commands or outcomes. When several conditions hold, the
 status is that of the first row of report contract §5.2 that applies:
 usage, a forced exit, an internal error, an output failure, cancellation,
 then configuration, workspace, partial, site, infrastructure, build,
@@ -944,18 +986,18 @@ judging, solution failure, not verified, success.
 | Status | Name | Meaning | Returned by |
 |---|---|---|---|
 | 0 | success | the command did what was asked | every command |
-| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, idle, session limit, output limit, runtime error, a score below the full scale); `interactor-test`: an expectation contradicted | `test`, `run`, `cmd`, `stress`, `interactor-test`, `submit-prep` (stage) |
-| 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection, refused after its one listing request) | every command |
-| 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `run`, `cmd`, `stress`, `interactor-test`, `submit-prep` (stage) |
-| 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `interactor-test`, `submit-prep` (stage) |
-| 5 | checker_failed | judging could not decide: a checker, validator, interactor, generator or brute failed, or invalid test data | `test`, `stress`, `interactor-test`, `submit-prep` (stage) |
-| 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch`, `search`, `ls --archived`, `submit-prep` |
-| 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
+| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, idle and session limit (not available yet), output limit, runtime error, a score below the full scale); `interactor-test` (not available yet): an expectation contradicted | `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
+| 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection (not available yet), refused after its one listing request) | every command |
+| 3 | build_failed | a build failed, or the submission tool failed (not available yet) | `build`, `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
+| 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
+| 5 | checker_failed | judging could not decide: a checker, validator, interactor (not available yet), generator or brute failed, or invalid test data | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
+| 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived` (not available yet), `submit-prep` (not available yet) |
+| 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version (not available yet) | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
-| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch`, `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
-| 10 | infrastructure | a program could not be run or observed reliably, or its resources released; on Windows, every command that would start a program | job commands, `stress`, `interactor-test`, `submit-prep` (stage) |
+| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive` (not available yet), `restore` (not available yet), `quarantine purge --apply` (not available yet), `submit-prep` (not available yet) |
+| 10 | infrastructure | a program could not be run or observed reliably, or its resources released; on Windows, every command that would start a program | job commands, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
-| 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` |
+| 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` (not available yet) |
 | 70 | internal | a bug in cpf, detected and reported | every command |
 
 Codes 13–63 are reserved for later features. cpf never chooses 126, 127

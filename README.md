@@ -1,23 +1,38 @@
 # cpforge (`cpf`)
 
-cpforge is a Rust command-line workspace for competitive programming. It is
-being built to manage problems and tests, build and run solutions under
-explicit limits, compare outputs, and support custom checkers, interactive
-problems and reproducible stress testing. Fetching samples, preparing
-submission files and a terminal interface are planned.
+cpforge is a Rust command-line workspace for competitive programming. It
+manages problems and tests, builds and runs batch solutions under explicit
+limits, compares outputs, and supports custom checkers, validators, scored
+problems, file-based input/output and seeded stress testing.
 
 ## Current status
 
-Early development. The process supervisor, connected runs, the job engine
-and the workspace commands (`init`, `add`, `build`, `test`, `run`, `cmd`,
-`status`, `clean` and others) are implemented and tested in CI on Linux and
-macOS. On Windows the CLI builds, but commands that start processes refuse
-until a Windows supervisor exists. Batch stress searches reuse checkers and
-validators, build each role once, and save up to 20 failures per job under
-the problem's `stress/failures/` directory, with evidence and preserved programs
-within fixed size caps. Replay uses current sources or verified preserved
-programs; `cpf test add --from-stress` registers a saved input and its answer
-when available. Interactive judging and fetching are not available yet.
+Early development. The following commands are implemented:
+
+- Workspace and selection: `init`, `add`, `current`, `switch`.
+- Build and execution: `build`, `test`, `run`, `cmd`.
+- Test catalogs: `test add`, `test register`, `test ls`, `test enable`,
+  `test disable`, including `test add --from-stress`.
+- Stress testing: `stress` searches, `--replay`, `--replay-binaries`,
+  and `stress ls`.
+- Organisation: `ls`, `ls --contests`, workspace `search`, `tag`, `untag`,
+  `mark`, `notes`, `status` with filters.
+- Configuration and maintenance: `config show/check/paths`, `doctor`,
+  `clean`, `adopt`, `ignore`, `gitignore`, `fsck`.
+
+Process execution is supported and tested in CI on Linux and macOS. On
+Windows, commands that start processes refuse with exit status 10; commands
+that do not start processes, including `stress ls` and promotion of saved
+failures to tests, work on every OS.
+
+Batch stress searches reuse checkers and validators, build each role once,
+and save up to 20 failures per job under the problem's `stress/failures/`
+directory, with evidence and preserved programs within fixed size caps.
+Replay uses current sources or verified preserved programs.
+
+`fetch`, `interactor-test`, `submit-prep`, `archive`, `quarantine`, `restore`,
+`ls --archived` and `search --root` are not available yet. Search currently
+reads only the workspace. Interactive problems refuse with exit status 7.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own
 programs; it is not a security sandbox. See the [roadmap](ROADMAP.md) for
@@ -60,19 +75,50 @@ reported fallback or a clean error as specified by the execution contract.
 ## Documentation
 
 The designs describe intended behavior; they are not a list of implemented
-CLI features. Managed-workspace contract amendments are settled but not yet
-implemented.
+CLI features. The command guide marks planned forms that are not available yet.
 
 - [Roadmap and implementation status](ROADMAP.md)
 - [Overall design](docs/design.md)
 - [Checkers and interactors](docs/design-checkers.md)
 - [Managed workspaces](docs/design-workspace.md)
-- [Configured commands (`cpf cmd`)](docs/commands.md)
+- [Command guide and availability](docs/commands.md)
+- [Configuring judging](docs/judging.md)
 - [Configuration inspection (`cpf config`, `cpf doctor`)](docs/config-inspection.md)
 - [Comparator specification](docs/compare-spec.md)
 - [Execution contract](docs/contracts/execution.md)
 - [Storage contract](docs/contracts/storage.md)
 - [Configuration and commands contract](docs/contracts/config.md)
+
+## Usage
+
+Create a workspace and a local problem, then select it:
+
+```sh
+cpf init .
+cpf add sum --language cpp
+cpf switch sum
+cpf config show
+```
+
+Supply the solution sources named by the effective configuration; `add`
+creates a source file only when a template is configured. Register an
+existing input and answer (paths are relative to the current directory),
+then run the tests:
+
+```sh
+cpf test register problems/sum/tests/example.in --answer problems/sum/tests/example.ans
+cpf test
+cpf test --case example
+cpf run
+cpf status
+```
+
+`cpf test` builds and judges enabled tests; `--case` selects exact test ids,
+including disabled ones. `cpf run` builds and runs once with console I/O.
+See [configuring judging](docs/judging.md) for comparators, checkers,
+validators, answers, scores and file I/O. With `[stress]` configured in
+`problem.toml`, `cpf stress` searches for failures; the
+[command guide](docs/commands.md#stress-testing) covers replay and promotion.
 
 ## Test catalogs
 
@@ -112,8 +158,8 @@ the publication committed and the transaction continued.
 
 `cpf test enable <id>` and `cpf test disable <id>` change registered entries
 by exact id spelling. Discovery does not register or run files. Bare
-`cpf test` reports that running tests is not yet available. Freezing inputs
-is reserved for a later task.
+`cpf test` builds the solution and judges enabled tests using frozen copies
+of the inputs and answers.
 
 Catalogs use ordered `[[test]]` tables; omit the tables for an empty catalog.
 Discovery recognizes the literal lowercase `.in` and `.ans` suffixes and

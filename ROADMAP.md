@@ -23,7 +23,9 @@ Also implemented, on Linux and macOS:
 - Judging with simple and testlib checkers and validators, answer files and
   scored problems.
 - File-based input and output for batch problems.
-- Seeded stress testing of batch problems with `cpf stress`.
+- Seeded stress testing of batch problems with `cpf stress`, saved failures,
+  `cpf stress ls`, replay with current sources or preserved programs, and
+  promotion with `cpf test add --from-stress`.
 - Remote problem identities, tags, workflow status, notes, `cpf ls` with
   filters, and `cpf search` within a workspace.
 
@@ -35,16 +37,13 @@ Limits of this version:
 - Interactive problems are refused before they start. Interactive judging is
   on hold until the core features below are done.
 - Commands and options that are parsed but not implemented yet refuse with
-  "not available yet": `fetch`, `stress ls`, stress replay,
-  `test add --from-stress`, `interactor-test`, `submit-prep`, `archive`,
+  "not available yet": `fetch`, `interactor-test`, `submit-prep`, `archive`,
   `quarantine`, `restore`, `ls --archived` and `search --root`.
 
 ## Next
 
 In this order:
 
-- Stress failures: saved failures, `cpf stress ls`, replay, and promotion of
-  a failure to a test.
 - Submission artifacts: a plain source copy, or a configurable submit stage
   (for example `distill`) whose artifact is by default built and tested
   outside the workspace; an untested artifact is marked as such.

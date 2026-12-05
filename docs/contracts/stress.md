@@ -614,7 +614,7 @@ arch = "x86_64"                    # std::env::consts::ARCH
 shape = "batch"                    # "batch" | "interactive"
 class = "candidate_failure"        # §4 failing class
 role = "candidate"                 # deciding role
-reason = "wrong_answer"            # §4 reason token
+reason = "token_mismatch"          # §4 comparator Diag reason token
 iteration = "17"
 start_seed = "25"
 check_kind = "compare"             # target.check.kind of the job
@@ -638,7 +638,7 @@ result = "passed"                  # optional: the judge's own result kind (repo
 [[build]]                          # one per role build or build-free / prebuilt role, in §3.1 build order
 role = "candidate"
 origin = "built"                   # "built" | "build_free" | "prebuilt"
-spec_sha256 = "…"                  # optional: the build's spec digest, built roles only
+spec_sha256 = "…"                  # the build's spec digest; required for built roles, absent otherwise
 content_sha256 = "…"               # captured files of the role (report contract §4.4 roles[].capture.content_sha256)
 program = "bin/candidate"          # optional: the preserved program's directory; absent with `omitted`
 omitted = "too_large"              # optional: "too_large" | "job_cap" | "retention_budget" | "io"
