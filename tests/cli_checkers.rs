@@ -2,6 +2,7 @@
 
 use cpforge::report::wire;
 use serde_json::Value;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -181,10 +182,22 @@ fn batch_checker_is_inspectable_and_other_problem_kinds_refuse() {
         "[check]\nkind = 'checker'\nchecker = { program = 'checker', profile = 'testlib' }\n",
     );
     fixture.inspectable();
-    for kind in ["checker", "multi-file", "answer", "unknown"] {
+    for kind in [
+        "checker",
+        "multi-file",
+        "answer",
+        "unknown",
+        "output-only",
+        "multi-case",
+    ] {
         fixture.write("problems/A/problem.toml", &format!(
             "schema = 1\n[problem]\nid = 'local:A'\nkind = '{kind}'\n[config]\nlanguage = 'python'\n"
         ));
+        // R-U09/R-U10: even literal unsupported kinds remain inspectable.
+        let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
+        let output = fixture.run(&["--problem", "A", "config", "show"]);
+        assert_eq!(output.status.code(), Some(0), "{kind}: {output:?}");
+        fixture.no_admission(&sequence);
         fixture.refuses("problem kind");
     }
     // An interactive problem kind without `[check] kind = "interactive"`: a
@@ -224,6 +237,135 @@ fn batch_checker_is_inspectable_and_other_problem_kinds_refuse() {
         &document.replace("[problem]", "[problem]\nkind = 'interactive'"),
     );
     fixture.refuses("problem kind");
+}
+
+#[test]
+fn fetched_interactive_problem_refuses_by_identity_and_contest_label() {
+    let fixture = Fixture::new();
+    // A contest fetch publishes metadata and an empty fetched catalog for an
+    // interactive task, then registers the committed identity (storage §5.8.13).
+    // Language selection is local workspace configuration; fetch writes no check.
+    let workspace = fs::read_to_string(fixture.path("cpforge.toml")).unwrap();
+    fixture.write(
+        "cpforge.toml",
+        &workspace.replacen(
+            "schema = 1\n",
+            "schema = 1\ndefault_language = 'python'\n",
+            1,
+        ),
+    );
+    fixture.write(
+        "problems/atcoder-abc999_a/problem.toml",
+        "schema = 1\n[problem]\nid = 'atcoder:abc999_a'\n\
+         url = 'https://atcoder.jp/contests/abc999/tasks/abc999_a'\n\
+         title = 'Interactive example'\nkind = 'interactive'\n\
+         created_at = '2026-12-05T10:15:00Z'\n\
+         limits = { time_ms = 2000, memory_bytes = 1073741824 }\n",
+    );
+    fixture.write("problems/atcoder-abc999_a/tests.toml", "schema = 1\n[fetch]\ntxn = '20261205101500123-0123456789abcdef'\nupstream_samples = 0\nmax_ordinal = 0\n");
+    fixture.write("problems/atcoder-abc999_a/main.py", "# local solution\n");
+    fixture.write("contests/atcoder-abc999/contest.toml", "schema = 1\n[contest]\nid = 'atcoder:abc999'\nurl = 'https://atcoder.jp/contests/abc999'\ntitle = 'Example contest'\n[[problem]]\nid = 'atcoder:abc999_a'\nlabel = 'A'\n");
+    let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
+    for selector in ["atcoder:abc999_a", "atcoder-abc999/A"] {
+        for command in [
+            vec!["test", "--json"],
+            vec!["build", "--json"],
+            vec!["run"],
+            vec!["cmd", "building", "--json"],
+            vec!["cmd", "testing", "--json"],
+        ] {
+            let mut args = vec!["--problem", selector];
+            args.extend_from_slice(&command);
+            let output = fixture.run(&args);
+            // The phase-2/kind gate precedes Windows' platform refusal as well.
+            assert_eq!(output.status.code(), Some(7), "{args:?}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if command[0] == "test" {
+                assert!(
+                    stderr.contains(
+                        "interactive problem needs [check] kind = \"interactive\" and an interactor"
+                    ),
+                    "{args:?}: {stderr}"
+                );
+            } else {
+                assert!(stderr.contains("problem kind"), "{args:?}: {stderr}");
+                assert!(stderr.contains("interactive"), "{args:?}: {stderr}");
+                assert!(
+                    stderr.contains("unsupported in this version"),
+                    "{args:?}: {stderr}"
+                );
+            }
+            if command.last() == Some(&"--json") {
+                let doc = document(&output);
+                assert_eq!(doc["problem"]["identity"], "atcoder:abc999_a");
+                assert_eq!(doc["outcome"], "refused");
+                assert_eq!(doc["refusal"]["class"], "config");
+                assert!(doc["job"].is_null());
+            } else {
+                assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+            }
+            fixture.no_admission(&sequence);
+            assert!(!fixture.path(".cpforge/lock").exists());
+        }
+    }
+}
+
+#[test]
+fn phase_three_judged_test_cap_follows_the_windows_platform_refusal() {
+    let fixture = Fixture::new();
+    fixture.problem("[check]\nkind = 'checker'\nchecker = { sources = ['checker.py'], language = 'python', profile = 'simple' }\n");
+    fixture.write("problems/A/checker.py", "# never executed\n");
+    let mut catalog = String::from("schema = 1\n");
+    for index in 0..1_001 {
+        writeln!(catalog, "[[test]]\nid = 'case-{index}'\ninput = 'tests/case-{index}.in'\nanswer = 'tests/case-{index}.ans'\norigin = 'custom'\nenabled = true").unwrap();
+        fixture.write(&format!("problems/A/tests/case-{index}.in"), "input\n");
+        fixture.write(&format!("problems/A/tests/case-{index}.ans"), "answer\n");
+    }
+    fixture.write("problems/A/tests.toml", &catalog);
+    let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
+    let checked = fixture.run(&["--problem", "A", "config", "check"]);
+    assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+    let output = fixture.run(&["--problem", "A", "test", "--json"]);
+    let doc = document(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // R-U04: phases 1–2 are valid; Windows stops before phase-3 plan bounds.
+    if cfg!(windows) {
+        assert_eq!(output.status.code(), Some(10), "{output:?}");
+        assert_eq!(doc["refusal"]["class"], "infrastructure");
+        assert!(stderr.contains("unsupported platform"), "{stderr}");
+        assert!(!stderr.contains("at most 1 000 tests"), "{stderr}");
+    } else {
+        assert_eq!(output.status.code(), Some(7), "{output:?}");
+        assert_eq!(doc["refusal"]["class"], "config");
+        assert!(stderr.contains("at most 1 000 tests"), "{stderr}");
+    }
+    assert_eq!(doc["outcome"], "refused");
+    assert!(doc["job"].is_null());
+    fixture.no_admission(&sequence);
+    assert!(!fixture.path(".cpforge/lock").exists());
+}
+
+#[test]
+fn subtasks_are_unknown_configuration_before_admission() {
+    let fixture = Fixture::new();
+    fixture.problem("[check]\nsubtasks = []\n");
+    let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
+    // R-U08: a phase-1 error wins over Windows' platform refusal.
+    for args in [
+        vec!["--problem", "A", "config", "check"],
+        vec!["--problem", "A", "test", "--json"],
+    ] {
+        let output = fixture.run(&args);
+        assert_eq!(output.status.code(), Some(7), "{args:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("check.subtasks"), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("unknown configuration key"),
+            "{args:?}: {stderr}"
+        );
+        fixture.no_admission(&sequence);
+        assert!(!fixture.path(".cpforge/lock").exists());
+    }
 }
 
 #[test]

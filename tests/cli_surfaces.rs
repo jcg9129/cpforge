@@ -1,4 +1,7 @@
 //! Parsing and unavailable-command refusals must be portable and perform no I/O.
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const FAILURE: &str = "f-0123456789abcdef0123456789abcdef-0-0";
@@ -8,6 +11,23 @@ fn cpf(args: &[&str]) -> Output {
         .args(args)
         .output()
         .expect("cpf should launch")
+}
+
+fn tree(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut entries = BTreeMap::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        let name = PathBuf::from(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            entries.insert(name.clone(), None);
+            for (relative, bytes) in tree(&entry.path()) {
+                entries.insert(name.join(relative), bytes);
+            }
+        } else {
+            entries.insert(name, Some(fs::read(entry.path()).unwrap()));
+        }
+    }
+    entries
 }
 
 fn forms() -> Vec<Vec<&'static str>> {
@@ -60,33 +80,6 @@ fn forms() -> Vec<Vec<&'static str>> {
             "snapshots",
             "--json",
         ],
-        vec![
-            "stress",
-            "--profile",
-            "p",
-            "--deadline",
-            "2s",
-            "--seed",
-            "0",
-            "--iterations",
-            "10",
-            "--time",
-            "5m",
-            "--keep-going",
-            "--events=output",
-        ],
-        vec![
-            "stress",
-            "--replay",
-            FAILURE,
-            "--profile",
-            "p",
-            "--deadline",
-            "1s",
-            "--json",
-        ],
-        vec!["stress", "--replay-binaries", FAILURE, "--events"],
-        vec!["test", "add", "--from-stress", FAILURE],
         vec![
             "interactor-test",
             "--case",
@@ -149,11 +142,6 @@ fn forms() -> Vec<Vec<&'static str>> {
     ]
 }
 
-/// Implemented forms are covered by workspace and stress integration tests.
-fn stress_search(args: &[&str]) -> bool {
-    args[0] == "stress" || args.starts_with(&["test", "add"])
-}
-
 #[test]
 fn help_lists_all_commands_and_each_command_has_help() {
     let output = cpf(&["--help"]);
@@ -202,16 +190,11 @@ fn help_lists_all_commands_and_each_command_has_help() {
 #[test]
 fn unfinished_forms_refuse_and_invalid_flags_are_clap_usage_errors() {
     for mut args in forms() {
-        if stress_search(&args) {
-            continue;
-        }
         let output = cpf(&args);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let name = if args.starts_with(&["test", "add"]) {
-            "test add --from-stress"
-        } else if args.starts_with(&["ls", "--archived"]) {
+        let name = if args.starts_with(&["ls", "--archived"]) {
             "ls --archived"
         } else if args[0] == "search" {
             // Workspace search has landed; only the archive-root form has not.
@@ -301,6 +284,61 @@ fn invalid_values_and_combinations_are_usage_errors() {
 }
 
 #[test]
+fn unsupported_job_flags_are_usage_errors_and_create_nothing() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(format!(
+            "surface-job-flags-{}",
+            cpforge::build::BuildId::generate().unwrap()
+        ));
+    fs::create_dir_all(root.join("problems").join("A")).unwrap();
+    fs::create_dir(root.join(".cpforge")).unwrap();
+    fs::write(root.join("cpforge.toml"), b"schema = 1\n").unwrap();
+    fs::write(
+        root.join("problems").join("A").join("problem.toml"),
+        b"schema = 1\n[problem]\nid = 'local:A'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".cpforge").join("job-seq"),
+        b"schema = 1\nepoch = '0123456789abcdef0123456789abcdef'\nnext = '0'\n",
+    )
+    .unwrap();
+    let original = tree(&root);
+    // R-U05, R-U11 and R-U12: parsing wins over every job/platform gate.
+    for (args, flag) in [
+        (vec!["test", "--jobs", "2"], "--jobs"),
+        (vec!["stress", "--jobs", "2"], "--jobs"),
+        (vec!["build", "--jobs", "2"], "--jobs"),
+        (vec!["stress", "--shrink"], "--shrink"),
+        (
+            vec!["test", "--replay-transcript", "transcript"],
+            "--replay-transcript",
+        ),
+        (
+            vec!["stress", "--replay-transcript", "transcript"],
+            "--replay-transcript",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_cpf"))
+            .current_dir(&root)
+            .args(["--problem", "A"])
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("unexpected argument"), "{args:?}: {stderr}");
+        assert!(stderr.contains(flag), "{args:?}: {stderr}");
+        assert!(stderr.contains("Usage:"), "{args:?}: {stderr}");
+        assert!(!stderr.contains("not available yet"), "{args:?}: {stderr}");
+        assert_eq!(tree(&root), original, "{args:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn unfinished_commands_create_nothing() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target")
@@ -311,10 +349,6 @@ fn unfinished_commands_create_nothing() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("cpforge.toml"), b"schema = 1\n").unwrap();
     for args in forms() {
-        // The search form is a real job command now; it needs a problem.
-        if stress_search(&args) {
-            continue;
-        }
         let output = Command::new(env!("CARGO_BIN_EXE_cpf"))
             .current_dir(&root)
             .args(&args)
