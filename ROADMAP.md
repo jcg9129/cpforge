@@ -18,45 +18,58 @@ Validated in CI on Linux and macOS:
   `test add/ls/enable/disable`, `build`, `test`, `run`, `cmd`, `config`,
   `doctor`, `status`, `clean`, `adopt`, `ignore`, `gitignore` and `fsck`.
 
+Also implemented, on Linux and macOS:
+
+- Judging with simple and testlib checkers and validators, answer files and
+  scored problems.
+- File-based input and output for batch problems.
+- Seeded stress testing of batch problems with `cpf stress`.
+- Remote problem identities, tags, workflow status, notes, `cpf ls` with
+  filters, and `cpf search` within a workspace.
+
 Limits of this version:
 
 - On Windows the CLI builds and the commands that do not start processes
-  work. `build`, `test`, `run` and `cmd` refuse with exit status 10 until a
-  Windows supervisor exists.
-- Selecting a checker, validator, interactor, answer or score policy is
-  refused as unsupported in this version. It never falls back to plain
-  comparison.
+  work. `build`, `test`, `run`, `cmd` and `stress` refuse with exit status 10
+  until a Windows supervisor exists.
+- Interactive problems are refused before they start. Interactive judging is
+  on hold until the core features below are done.
+- Commands and options that are parsed but not implemented yet refuse with
+  "not available yet": `fetch`, `stress ls`, stress replay,
+  `test add --from-stress`, `interactor-test`, `submit-prep`, `archive`,
+  `quarantine`, `restore`, `ls --archived` and `search --root`.
 
-## Next: first useful release
+## Next
 
+In this order:
+
+- Stress failures: saved failures, `cpf stress ls`, replay, and promotion of
+  a failure to a test.
+- Submission artifacts: a plain source copy, or a configurable submit stage
+  (for example `distill`) whose artifact is by default built and tested
+  outside the workspace; an untested artifact is marked as such.
+- Conservative archive snapshots, with trash or quarantine cleanup and
+  restore.
 - Fetching from AtCoder (problems and contests) and the CSES problemset,
   with polite per-host request spacing shared by every `cpf` process.
   Refetching never modifies or deletes a test file: an edited sample is
   kept and the new upstream version is stored beside it.
-- Simple and testlib checkers, validators and scored problems.
-- Interactive problems with adaptive interactors, and `cpf interactor-test`.
-- File-based input and output for batch problems.
-- Seeded stress testing, with saved failures, replay and promotion of a
-  failure to a test.
-- Submission artifacts: a plain source copy, or a configurable submit stage
-  (for example `distill`) whose artifact is by default built and tested
-  outside the workspace; an untested artifact is marked as such.
-- Tags, workflow status, notes, filtered listing and search.
-- Conservative archive snapshots, with trash or quarantine cleanup and
-  restore.
+
+Then interactive problems with adaptive interactors, and
+`cpf interactor-test`.
 
 On Windows, fetching, organisation, source-copy submission and archiving
-work in full; judging, stress and the submit stage start processes and are
-refused with exit status 10 until a Windows supervisor exists.
+will work in full; judging, stress and the submit stage start processes and
+are refused with exit status 10 until a Windows supervisor exists.
 
-Not part of this release, and refused when requested: parallel test
+Not planned for the first release, and refused when requested: parallel test
 execution, a build cache, cgroup accounting, subtasks, output-only and
 multi-case problems, stress shrinking, byte-stream replay of interactive
 sessions, per-test checker overrides, retained download originals, and
 CSES contests.
 
-A draft pre-release is planned once fetching and batch checkers work on Linux
-and macOS.
+No release date is set. Whether to publish a pre-release is decided once
+the items above are done.
 
 ## After that
 
