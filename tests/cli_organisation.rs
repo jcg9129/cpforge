@@ -987,6 +987,182 @@ fn notes_links_and_fifos_are_refused_without_following_or_blocking() {
     w.run(&["notes", "p", "--path"], 0);
 }
 
+// These fixtures emit little output, so the pipes cannot fill before exit.
+// Bound the real process wait to turn any accidental FIFO open into a failure.
+fn maintenance_command(w: &Workspace, args: &[&str]) -> Output {
+    let mut child = w
+        .command(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            return finished(child, 0);
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            let output = child.wait_with_output().unwrap();
+            panic!("{args:?} did not finish within ten seconds: {output:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn notes_metadata(path: &Path) -> (fs::FileType, [u64; 2], SystemTime) {
+    let metadata = fs::symlink_metadata(path).unwrap();
+    #[cfg(unix)]
+    let id = {
+        use std::os::unix::fs::MetadataExt;
+        // Metadata alone preserves the FIFO identity without opening it.
+        [metadata.dev(), metadata.ino()]
+    };
+    #[cfg(windows)]
+    let id = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .unwrap();
+        identity(&file)
+    };
+    (metadata.file_type(), id, metadata.modified().unwrap())
+}
+
+#[test]
+fn maintenance_reports_organisation_errors_and_preserves_user_data() {
+    let w = Workspace::new();
+    w.write("problems/p/problem.toml", format!("{BASE}tags = \"dp\"\n"));
+    for (name, field) in [("q", "status = \"5\""), ("r", "solved_at = \"x\"")] {
+        w.write(
+            &format!("problems/{name}/problem.toml"),
+            format!("schema = 1\n[problem]\nid = 'local:{name}'\n{field}\n"),
+        );
+    }
+    w.write(
+        "contests/c/contest.toml",
+        "schema = 1\ntags = [1]\n[[problem]]\nid = 'local:p'\n",
+    );
+    // A valid sequence leaves no unrelated repair in the workspace snapshot.
+    w.write(
+        ".cpforge/job-seq",
+        "schema = 1\nepoch = '00000000000000000000000000000001'\nnext = '0'\n",
+    );
+    w.write("problems/p/notes.md/keep.md", "directory contents\n");
+    w.write("problems/r/notes.md", b"user notes\r\n\0\xff");
+    // Grown below on Unix; built this way so Windows has no fixed-size `vec!`.
+    let mut notes = Vec::new();
+    notes.extend([w.path("problems/p/notes.md"), w.path("problems/r/notes.md")]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = w.path("problems/q/notes.md");
+        let native = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: native is a NUL-terminated fixture path, retained by no callee.
+        assert_eq!(unsafe { libc::mkfifo(native.as_ptr(), 0o600) }, 0);
+        notes.push(path);
+    }
+    notes.sort();
+    let before = snapshot(&w.0.0);
+    let before_notes: Vec<_> = notes.iter().map(|path| notes_metadata(path)).collect();
+    for args in [
+        &["fsck"][..],
+        &["fsck", "--apply"][..],
+        &["clean", "--apply"][..],
+    ] {
+        let output = maintenance_command(&w, args);
+        if args[0] == "fsck" {
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            for (path, finding) in [
+                (
+                    "problems/p/problem.toml",
+                    "invalid tags: expected an array of tags",
+                ),
+                (
+                    "problems/q/problem.toml",
+                    "invalid status: expected a status of 1–32 lowercase ASCII letters",
+                ),
+                (
+                    "problems/r/problem.toml",
+                    "invalid solved_at: expected a timestamp string",
+                ),
+                (
+                    "contests/c/contest.toml",
+                    "invalid tags: element 1: expected a string",
+                ),
+                ("problems/p/notes.md", "not a regular file"),
+                #[cfg(unix)]
+                ("problems/q/notes.md", "not a regular file"),
+            ] {
+                let path = w.path(path);
+                let relative = path.strip_prefix(&w.0.0).unwrap().display().to_string();
+                assert!(
+                    stdout
+                        .lines()
+                        .any(|line| line.starts_with(&relative) && line.contains(finding)),
+                    "missing {relative}: {finding}: {stdout}"
+                );
+            }
+            assert_eq!(stdout.matches(": invalid ").count(), 4, "{stdout}");
+            assert_eq!(
+                stdout.matches("not a regular file").count(),
+                notes.len() - 1,
+                "{stdout}"
+            );
+        }
+        assert_eq!(snapshot(&w.0.0), before, "{args:?}");
+        assert_eq!(
+            notes
+                .iter()
+                .map(|path| notes_metadata(path))
+                .collect::<Vec<_>>(),
+            before_notes,
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn fsck_organisation_classification_matches_listing() {
+    let w = Workspace::new();
+    for fields in [
+        "tags = ['dp', 'DP']".to_owned(),
+        "tags = [1]".to_owned(),
+        "tags = ['bad tag']".to_owned(),
+        format!("tags = [{}]", (0..65).map(|n| format!("'t{n}'")).collect::<Vec<_>>().join(",")),
+        "tags = {}\nstatus = 5\nsolved_at = 2026-11-24".to_owned(),
+        "tags = 'dp'\nstatus = '5'\ncreated_at = 'x'\nupdated_at = 'x'\nsolved_at = 'x'\narchived_at = 'x'".to_owned(),
+        "tags = []\nstatus = 'removed-custom'\nsolved_at = '2026-11-24'".to_owned(),
+        "tags = ['DP', 'graphs']\nstatus = 'solved'\nsolved_at = '2026-11-24T10:00:00.000Z'".to_owned(),
+        String::new(),
+    ] {
+        w.write("problems/p/problem.toml", format!("{BASE}{fields}\n"));
+        let tags = fields.lines().find(|line| line.starts_with("tags =")).unwrap_or("");
+        w.write("contests/c/contest.toml", format!("schema = 1\n{tags}\n"));
+        let listing = document(&w.unchanged(&["ls", "--json"], 0));
+        let output = maintenance_command(&w, &["fsck"]);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let findings = listing["invalid"].as_array().unwrap();
+        assert_eq!(stdout.matches(": invalid ").count(), findings.len(), "{stdout}");
+        for source in findings {
+            assert_eq!(source["kind"], "invalid_field");
+            let path = w.path(source["path"]["utf8"].as_str().unwrap());
+            let relative = path.strip_prefix(&w.0.0).unwrap().display().to_string();
+            let field = source["field"].as_str().unwrap();
+            let reason = source["message"].as_str().unwrap();
+            assert!(
+                stdout.contains(&format!("{relative}: invalid {field}: {reason}; kept")),
+                "{stdout}"
+            );
+        }
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_editor_sharing_denials_retry_within_the_documented_bound() {

@@ -9,7 +9,8 @@ use crate::report::wire;
 use crate::storage::{self, ErrorKind, WorkspaceLock};
 use crate::{selection, transport};
 
-fn state(path: &Path) -> Result<&'static str, Error> {
+/// Inspect only metadata: even a FIFO must never be opened to classify notes.
+pub(crate) fn state(path: &Path) -> Result<&'static str, Error> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if !storage::is_link(&metadata) && metadata.is_file() => Ok("existing"),
         Ok(_) => Ok("not_regular"),

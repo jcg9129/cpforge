@@ -161,6 +161,12 @@ impl Inspection<'_, '_> {
                     );
                 }
             }
+            let notes = dir.join("notes.md");
+            match crate::notes::state(&notes) {
+                Ok("not_regular") => self.note(&notes, "not a regular file; kept"),
+                Ok(_) => {}
+                Err(error) => self.note(&notes, format!("unreadable: {error}; kept")),
+            }
             let path = dir.join("problem.toml");
             let record = storage::read_user_record(&path, 1, |document| {
                 files::check_problem(document)?;
@@ -174,6 +180,12 @@ impl Inspection<'_, '_> {
             let Some(document) = self.record(&path, record) else {
                 continue;
             };
+            for finding in crate::organisation::findings(document.get("problem")) {
+                self.note(
+                    &path,
+                    format!("invalid {}: {}; kept", finding.field, finding.reason),
+                );
+            }
             if let Some(id) = document["problem"]["id"].as_str() {
                 self.stress_failures(&dir, id);
                 let identity = ProblemIdentity::parse(id).expect("validated identity");
@@ -246,6 +258,9 @@ impl Inspection<'_, '_> {
             let Some(document) = self.record(&path, record) else {
                 continue;
             };
+            if let Err(reason) = crate::organisation::tags(document.get("tags")) {
+                self.note(&path, format!("invalid tags: {reason}; kept"));
+            }
             if let Some(name) = dir
                 .file_name()
                 .and_then(|name| Identifier::from_os_str(name).ok())
