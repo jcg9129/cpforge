@@ -64,7 +64,7 @@ fn command() -> ExitCode {
         }
     }
     if let Err(error) = cpforge::supervisor::init_process() {
-        eprintln!("cpf: error: cannot initialize process supervisor: {error}");
+        cpforge::stderrln!("cpf: error: cannot initialize process supervisor: {error}");
         return ExitCode::Internal;
     }
     let result = parsed.and_then(cpforge::run);
@@ -82,11 +82,11 @@ fn command() -> ExitCode {
                     ) =>
                 {
                     if let Err(error) = error.print() {
-                        eprintln!("cpf: error: {error}");
+                        cpforge::stderrln!("cpf: error: {error}");
                         return ExitCode::Internal;
                     }
                 }
-                error => eprintln!("cpf: error: {error}"),
+                error => cpforge::stderrln!("cpf: error: {error}"),
             }
             code
         }

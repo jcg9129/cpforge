@@ -1,3 +1,7 @@
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "support/isolated.rs"]
+mod isolated;
+
 use clap::Parser;
 use cpforge::cli::Cli;
 
@@ -213,6 +217,14 @@ mod execution {
 
     #[test]
     fn fresh_build_echoes_binary_stdin_exactly_and_persists_raw_spec() {
+        super::isolated::run(
+            "execution::isolated_fresh_build_echoes_binary_stdin_exactly_and_persists_raw_spec",
+        );
+    }
+
+    #[test]
+    #[ignore = "run in a single-threaded subprocess by fresh_build_echoes_binary_stdin_exactly_and_persists_raw_spec"]
+    fn isolated_fresh_build_echoes_binary_stdin_exactly_and_persists_raw_spec() {
         let w = Workspace::new(Some("cpp"));
         w.write(
             "problems/A/main.cpp",
@@ -363,6 +375,14 @@ mod execution {
 
     #[test]
     fn consumer_gone_records_forward_incomplete_and_does_not_fail_delivery() {
+        super::isolated::run(
+            "execution::isolated_consumer_gone_records_forward_incomplete_and_does_not_fail_delivery",
+        );
+    }
+
+    #[test]
+    #[ignore = "run in a single-threaded subprocess by consumer_gone_records_forward_incomplete_and_does_not_fail_delivery"]
+    fn isolated_consumer_gone_records_forward_incomplete_and_does_not_fail_delivery() {
         let w = Workspace::new(Some("python"));
         w.write(
             "problems/A/main.py",
@@ -589,6 +609,12 @@ mod execution {
 
     #[test]
     fn python_echo_profile_and_global_problem_work() {
+        super::isolated::run("execution::isolated_python_echo_profile_and_global_problem_work");
+    }
+
+    #[test]
+    #[ignore = "run in a single-threaded subprocess by python_echo_profile_and_global_problem_work"]
+    fn isolated_python_echo_profile_and_global_problem_work() {
         let w = Workspace::new(Some("python"));
         let bytes = b"Python raw echo without newline\x00\xff".to_vec();
         let output = input(&w, bytes.clone());

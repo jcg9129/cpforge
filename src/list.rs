@@ -62,7 +62,7 @@ fn deliver(args: ListArgs) -> Result<ExitCode, Error> {
                 diagnostics_dropped: 0,
             })
             .map_err(|error| Error::Internal(error.to_string()))?;
-            eprintln!("cpf: error: {error}");
+            crate::stderrln!("cpf: error: {error}");
             delivery.document(&bytes)?;
             Ok(exit)
         }

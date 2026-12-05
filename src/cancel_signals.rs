@@ -132,14 +132,21 @@ impl CancelSignals {
     pub fn finish(self, status: ExitCode) -> ExitCode {
         let source = self.cancel.cancellation().map(|intent| intent.source);
         if status == ExitCode::Cancelled {
-            if let Some(source) = source {
-                if cfg!(unix) && source != CancelSource::Api {
-                    // A run transferred during committed creation (E §3.4) is
-                    // registered before its creation thread runs the kill
-                    // path. Do not let the re-raise outrun that kill.
-                    crate::supervisor::force_kill_active();
-                    terminate_source(source);
-                }
+            let signal = source.filter(|source| cfg!(unix) && *source != CancelSource::Api);
+            if signal.is_some() {
+                // A run transferred during committed creation (E §3.4) is
+                // registered before its creation thread runs the kill path.
+                // Do not let the re-raise outrun that kill.
+                crate::supervisor::force_kill_active();
+            }
+            // Delivery can fail after the caller selected cancellation. Consult
+            // the monotonic latch after cleanup, at the final signal decision.
+            // Forced cancellation bypasses this method and retains row 2.
+            if crate::process::delivery_failed() {
+                return ExitCode::Delivery;
+            }
+            if let Some(source) = signal {
+                terminate_source(source);
             }
         }
         status

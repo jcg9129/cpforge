@@ -46,7 +46,7 @@ fn locate(
             }
             Err(error) if matches!(error.kind, ErrorKind::Exists { .. }) => {
                 if error.cleanup != storage::Cleanup::Done {
-                    eprintln!("cpf: warning: notes temp cleanup: {:?}", error.cleanup);
+                    crate::stderrln!("cpf: warning: notes temp cleanup: {:?}", error.cleanup);
                 }
                 current = state(&path)?;
             }
@@ -92,13 +92,13 @@ pub(crate) fn run(
                 diagnostics_dropped: 0,
             })
             .map_err(|error| Error::Internal(error.to_string()))?;
-            eprintln!("cpf: error: {error}");
+            crate::stderrln!("cpf: error: {error}");
             delivery.document(&bytes)?;
             return Ok(exit);
         }
         Err(error) => return Err(error),
     };
-    eprintln!(
+    crate::stderrln!(
         "{}",
         match state {
             "created" => "created",

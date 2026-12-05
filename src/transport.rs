@@ -167,6 +167,7 @@ impl<W: Write> Delivery<W> {
     fn fail<T>(&mut self, error: io::Error) -> Result<T, Error> {
         self.failed = true;
         crate::process::fail_delivery();
+        crate::storage::crash::stderr_barrier("delivery.failed");
         Err(Error::Delivery(format!(
             "cannot deliver machine output: {error}"
         )))

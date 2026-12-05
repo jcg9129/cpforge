@@ -86,6 +86,9 @@
 //! and of the raw console drain milestone, for subprocess timing fixtures.
 //! `CPF_STORAGE_PERSISTENCE_STATS=<path>` records queue credit wait, service
 //! cycle samples and W-to-finished timing after the engine returns.
+//! `delivery.failed` pauses after a machine-output failure is latched, before
+//! the caller decides the exit status. Its pause marker goes to stderr because
+//! stdout has already failed.
 //! `persist.write` pauses the persistence worker before a write;
 //! `persist.report` pauses report publication while its job lease is held.
 //! Saved-failure points: `stress.failure_staged`, `stress.failure_parents`,
@@ -165,14 +168,30 @@ pub(crate) fn point(name: &'static str) {
 /// production builds do not inspect this setting or perform pipe I/O.
 #[inline]
 pub(crate) fn barrier(name: &str) {
+    pause(name, false);
+}
+
+/// A barrier usable after stdout has failed; shares the bounded release protocol.
+#[inline]
+pub(crate) fn stderr_barrier(name: &str) {
+    pause(name, true);
+}
+
+#[inline]
+fn pause(name: &str, stderr: bool) {
     #[cfg(feature = "storage-test-hooks")]
     {
         use std::io::{Read, Write};
         if std::env::var("CPF_STORAGE_PAUSE_AT")
             .is_ok_and(|value| value.split(',').any(|selected| selected == name))
         {
-            println!("CPF-PAUSED {name}");
-            std::io::stdout().flush().expect("flush storage barrier");
+            if stderr {
+                crate::stderrln!("CPF-PAUSED {name}");
+                let _ = std::io::stderr().flush();
+            } else {
+                println!("CPF-PAUSED {name}");
+                std::io::stdout().flush().expect("flush storage barrier");
+            }
             if let Some(directory) = std::env::var_os("CPF_STORAGE_BARRIER_DIR") {
                 let release = std::path::PathBuf::from(directory).join(format!("{name}.release"));
                 let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -197,7 +216,7 @@ pub(crate) fn barrier(name: &str) {
         }
     }
     #[cfg(not(feature = "storage-test-hooks"))]
-    let _ = name;
+    let _ = (name, stderr);
 }
 
 #[cfg(all(

@@ -55,7 +55,7 @@ fn request(
     let root = match crate::workspace::find_optional_root(&cwd) {
         Ok(root) => root,
         Err(error) if paths_only => {
-            eprintln!("cpf: warning: {error}");
+            crate::stderrln!("cpf: warning: {error}");
             None
         }
         Err(error) => return Err(Error::Config(error.to_string())),
@@ -69,7 +69,7 @@ fn request(
             Err(error) => {
                 problem_file = invalid_problem_file(&error);
                 if paths_only {
-                    eprintln!("cpf: warning: problem selection unavailable: {error}");
+                    crate::stderrln!("cpf: warning: problem selection unavailable: {error}");
                 } else {
                     selection_diagnostic = Some(config::Diagnostic {
                         severity: config::Severity::Error,
@@ -294,7 +294,7 @@ fn report_diagnostics(
         }
     }
     for diagnostic in &diagnostics {
-        eprintln!("cpf: {diagnostic}");
+        crate::stderrln!("cpf: {diagnostic}");
     }
     diagnostics
 }
@@ -305,7 +305,7 @@ fn deliver_error(
     diagnostics: &[config::Diagnostic],
 ) -> Result<ExitCode, Error> {
     if diagnostics.is_empty() {
-        eprintln!("cpf: error: {error}");
+        crate::stderrln!("cpf: error: {error}");
     }
     let mut converted = Vec::new();
     for diagnostic in diagnostics {

@@ -586,7 +586,7 @@ pub(crate) fn switch(
     let guard = lock.acquire("switch")?;
     if let Some(warning) = guard.recovery_warning() {
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
-            eprintln!(
+            crate::stderrln!(
                 "cpf: warning: leftover recovery incomplete at {}: {error}",
                 path.display()
             );
@@ -626,7 +626,7 @@ pub(crate) fn switch(
             &published,
         );
         for warning in report.warnings {
-            eprintln!("cpf: warning: {warning}");
+            crate::stderrln!("cpf: warning: {warning}");
         }
     }
     drop(guard);
@@ -634,18 +634,20 @@ pub(crate) fn switch(
         Ok(physical_cwd) => {
             if let Some(name) = cwd_name(&selected.root, &physical_cwd) {
                 match lookup_cwd(&selected.root, &name) {
-                    Ok(cwd_problem) if cwd_problem.identity != selected.identity => eprintln!(
-                        "cpf: note: this directory still selects {}",
-                        cwd_problem.identity
-                    ),
+                    Ok(cwd_problem) if cwd_problem.identity != selected.identity => {
+                        crate::stderrln!(
+                            "cpf: note: this directory still selects {}",
+                            cwd_problem.identity
+                        )
+                    }
                     Ok(_) => {}
                     Err(error) => {
-                        eprintln!("cpf: note: cwd problem could not be resolved: {error}")
+                        crate::stderrln!("cpf: note: cwd problem could not be resolved: {error}")
                     }
                 }
             }
         }
-        Err(error) => eprintln!("cpf: note: this directory could not be resolved: {error}"),
+        Err(error) => crate::stderrln!("cpf: note: this directory could not be resolved: {error}"),
     }
     writeln!(io::stdout().lock(), "{}", selected.identity)
         .map_err(|error| Error::Workspace(format!("cannot write selection: {error}")))?;

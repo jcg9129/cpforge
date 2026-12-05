@@ -2258,7 +2258,7 @@ fn progress_drop_warning_is_frozen_at_e() {
 #[test]
 fn signal_job_helper() {
     use crate::cancel_signals::CancelSignals;
-    use crate::transport::{Delivery, MachineMode, delivered_status};
+    use crate::transport::{Delivery, Failing, MachineMode, delivered_status};
     let Some(mode) = std::env::var_os("CPF_SIGNAL_JOB_HELPER") else {
         return;
     };
@@ -2280,14 +2280,31 @@ fn signal_job_helper() {
         report
     });
     let mut delivery = Delivery::stdout();
-    let delivered = if mode == "broken" {
+    let delivered = if mode == "broken" || mode == "late-broken" {
         Err(crate::error::Error::Delivery(
             "injected delivery failure".into(),
         ))
     } else {
         delivery.report(&report)
     };
-    let status = delivered_status(&report, MachineMode::Json, &delivered);
+    let status = if mode == "late-broken" {
+        // Select cancellation first, then fail a write before the final signal
+        // decision. This reproduces a stale caller status.
+        let selected = delivered_status(&report, MachineMode::Json, &Ok(()));
+        assert_eq!(selected, crate::exit::ExitCode::Cancelled);
+        let mut failed = Delivery::new(
+            Failing {
+                bytes: Vec::new(),
+                limit: 0,
+                flush_fails: false,
+            },
+            false,
+        );
+        assert!(failed.document(b"{}").is_err());
+        selected
+    } else {
+        delivered_status(&report, MachineMode::Json, &delivered)
+    };
     // Complete fixture cleanup before a successful delivery re-raises the signal.
     drop(report);
     drop(f);
@@ -2313,6 +2330,7 @@ fn signal_origin_reraises_after_report_and_delivery_failure_suppresses_it() {
         (libc::SIGINT, "report"),
         (libc::SIGTERM, "report"),
         (libc::SIGINT, "broken"),
+        (libc::SIGINT, "late-broken"),
         (libc::SIGINT, "force"),
     ] {
         let mut child = Command::new(std::env::current_exe().unwrap())
@@ -2371,7 +2389,7 @@ fn signal_origin_reraises_after_report_and_delivery_failure_suppresses_it() {
         };
         let output = output_reader.join().unwrap();
         reader.join().unwrap();
-        if mode == "broken" {
+        if mode == "broken" || mode == "late-broken" {
             assert_eq!(status.code(), Some(11));
         } else {
             assert_eq!(

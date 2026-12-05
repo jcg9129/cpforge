@@ -29,7 +29,7 @@ fn deliver(problem: Option<&str>, json: bool) -> Result<ExitCode, Error> {
     let result = inspect(problem, json);
     match result {
         Ok((bytes, human)) => {
-            eprintln!("file hashes are not verified (verified at use)");
+            crate::stderrln!("file hashes are not verified (verified at use)");
             if json {
                 delivery.document(&bytes)?;
             } else {
@@ -58,7 +58,7 @@ fn deliver(problem: Option<&str>, json: bool) -> Result<ExitCode, Error> {
                 diagnostics_dropped: 0,
             })
             .map_err(|e| Error::Internal(e.to_string()))?;
-            eprintln!("cpf: error: {error}");
+            crate::stderrln!("cpf: error: {error}");
             delivery.document(&bytes)?;
             Ok(exit)
         }

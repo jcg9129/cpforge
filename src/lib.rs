@@ -1,5 +1,14 @@
 //! CLI foundation for cpforge.
 
+/// Write a diagnostic line without letting stderr failures affect the command.
+#[macro_export]
+macro_rules! stderrln {
+    ($($arg:tt)*) => {{
+        use ::std::io::Write as _;
+        let _ = ::std::writeln!(::std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 // Share integration fixtures with portable library tests.
 #[cfg(test)]
 extern crate self as cpforge;

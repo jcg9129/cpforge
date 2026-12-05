@@ -1,5 +1,7 @@
 //! Portable organisation commands, including real-process edit and crash seams.
 #![cfg(feature = "storage-test-hooks")]
+#[path = "support/isolated.rs"]
+mod isolated;
 #[path = "support/local_days.rs"]
 mod local_days;
 mod storage_support;
@@ -2837,6 +2839,83 @@ fn isolated_cancelled_search_with_broken_delivery() {
     let _stdin = child.stdin.take();
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(11), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("search incomplete: cancelled"),
+        "{output:?}"
+    );
+    assert!(
+        stderr.contains("cannot deliver machine output:"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn search_delivery_failure_before_cancellation_exits_eleven() {
+    isolated::run("isolated_search_delivery_failure_before_cancellation");
+}
+
+#[test]
+#[ignore = "run in isolation by search_delivery_failure_before_cancellation_exits_eleven"]
+fn isolated_search_delivery_failure_before_cancellation() {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    let w = search_ten();
+    let ready_path = w.path("signal-ready");
+    let mut child = signal_command(&w, &["search", "p", "--json"])
+        .env("CPF_STORAGE_PAUSE_AT", "delivery.failed")
+        .env("CPF_STORAGE_SIGNAL_READY", &ready_path)
+        .stdin(Stdio::piped())
+        .stdout(closed_pipe())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (ready, wait) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut stderr = BufReader::new(stderr);
+        let mut marker = String::new();
+        stderr.read_line(&mut marker).unwrap();
+        ready.send(marker).unwrap();
+        let mut bytes = Vec::new();
+        stderr.read_to_end(&mut bytes).unwrap();
+        bytes
+    });
+    let marker = wait
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|error| {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("delivery failure barrier: {error}");
+        });
+    assert_eq!(marker.trim_end(), "CPF-PAUSED delivery.failed");
+    // The delivery latch is already set. Make the first signal observable
+    // before releasing the caller to decide between delivery and cancellation.
+    search_signal(&child);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !ready_path.exists() {
+        if Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("first signal was not observed");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    release(&mut child);
+    let until = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("search did not exit after delivery failure");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let mut output = child.wait_with_output().unwrap();
+    output.stderr = reader.join().unwrap();
+    assert_eq!(output.status.code(), Some(11), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot deliver machine output:"));
 }
 
 #[test]

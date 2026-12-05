@@ -25,7 +25,7 @@ pub(crate) fn init(root: &Path) -> Result<(), Error> {
         println!("{line}");
     }
     for warning in report.warnings {
-        eprintln!("cpf: warning: {warning}");
+        crate::stderrln!("cpf: warning: {warning}");
     }
     result
 }

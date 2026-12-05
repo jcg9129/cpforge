@@ -33,7 +33,7 @@ pub(crate) fn gitignore(write: bool) -> Result<ExitCode, Error> {
         let mut report = crate::workspace::Report::default();
         crate::workspace::publication_warnings(&mut report, &root.join(".gitignore"), &published);
         for warning in report.warnings {
-            eprintln!("cpf: warning: {warning}");
+            crate::stderrln!("cpf: warning: {warning}");
         }
     } else {
         print(IGNORE_PATTERNS)?;
@@ -101,7 +101,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     let guard = lock.acquire("clean")?;
     if let Some(warning) = guard.recovery_warning() {
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
-            eprintln!(
+            crate::stderrln!(
                 "cpf: warning: leftover recovery incomplete at {}: {error}",
                 path.display()
             );
@@ -135,7 +135,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
             match stage_cache(&guard, &cache) {
                 Ok(target) => cache_reclaim = Some(target),
                 Err(error) => {
-                    eprintln!("cpf: warning: .cpforge/cache/ not removed: {error}");
+                    crate::stderrln!("cpf: warning: .cpforge/cache/ not removed: {error}");
                     partial = true;
                 }
             }
@@ -148,35 +148,36 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     drop(guard);
     let report = &selection.report;
     for error in &report.errors {
-        eprintln!("cpf: warning: {error}");
+        crate::stderrln!("cpf: warning: {error}");
     }
     for error in &report.unreadable_metadata {
-        eprintln!("cpf: warning: kept (unreadable record): {error}");
+        crate::stderrln!("cpf: warning: kept (unreadable record): {error}");
     }
     for (path, error) in &report.failed_probes {
-        eprintln!(
+        crate::stderrln!(
             "cpf: warning: kept {}: lease cannot be probed: {error}",
             path.display()
         );
     }
     for failure in &report.failed_renames {
-        eprintln!(
+        crate::stderrln!(
             "cpf: warning: .cpforge/runs/{} not removed: {}",
-            failure.job, failure.error
+            failure.job,
+            failure.error
         );
     }
     for (path, error) in &report.usage.errors {
-        eprintln!("cpf: warning: {}: {error}", path.display());
+        crate::stderrln!("cpf: warning: {}: {error}", path.display());
     }
     for skipped in &report.usage.skipped {
-        eprintln!(
+        crate::stderrln!(
             "cpf: warning: skipped {}: {:?}",
             skipped.path.display(),
             skipped.reason
         );
     }
     for path in &report.non_job_entries {
-        eprintln!("cpf: warning: unexpected entry kept: {}", path.display());
+        crate::stderrln!("cpf: warning: unexpected entry kept: {}", path.display());
     }
     partial |= !report.failed_renames.is_empty();
     let mut output = String::new();
@@ -200,13 +201,13 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
             || !reclaimed.walk.errors.is_empty()
             || !reclaimed.walk.skipped.is_empty();
         for error in reclaimed.errors {
-            eprintln!("cpf: warning: {error}");
+            crate::stderrln!("cpf: warning: {error}");
         }
         for (path, error) in reclaimed.walk.errors {
-            eprintln!("cpf: warning: {}: {error}", path.display());
+            crate::stderrln!("cpf: warning: {}: {error}", path.display());
         }
         for skipped in reclaimed.walk.skipped {
-            eprintln!(
+            crate::stderrln!(
                 "cpf: warning: skipped {}: {:?}",
                 skipped.path.display(),
                 skipped.reason
@@ -378,7 +379,7 @@ pub(crate) fn adopt(
 pub(crate) fn recovery_warnings(guard: &WorkspaceGuard<'_>) {
     if let Some(warning) = guard.recovery_warning() {
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
-            eprintln!(
+            crate::stderrln!(
                 "cpf: warning: leftover recovery incomplete at {}: {error}",
                 path.display()
             );
@@ -390,7 +391,7 @@ pub(crate) fn publication_warnings(path: &Path, published: &storage::Published) 
     let mut report = crate::workspace::Report::default();
     crate::workspace::publication_warnings(&mut report, path, published);
     for warning in report.warnings {
-        eprintln!("cpf: warning: {warning}");
+        crate::stderrln!("cpf: warning: {warning}");
     }
 }
 

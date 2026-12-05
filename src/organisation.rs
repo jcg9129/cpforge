@@ -207,7 +207,7 @@ fn vocabulary(
         )));
     }
     for diagnostic in loaded.diagnostics() {
-        eprintln!("cpf: warning: {diagnostic}");
+        crate::stderrln!("cpf: warning: {diagnostic}");
     }
     let mut values: Vec<_> = BUILT_INS.into_iter().map(str::to_owned).collect();
     if let Some(custom) = loaded
@@ -536,6 +536,6 @@ pub(crate) fn run(
     )
     .map_err(edit_error)?;
     publication_warnings(&path, &published);
-    eprintln!("{}", result.borrow());
+    crate::stderrln!("{}", result.borrow());
     Ok(())
 }

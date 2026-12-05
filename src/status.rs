@@ -76,7 +76,7 @@ fn inspect(
                 diagnostics_dropped: 0,
             })
             .map_err(|e| Error::Internal(e.to_string()))?;
-            eprintln!("cpf: error: {error}");
+            crate::stderrln!("cpf: error: {error}");
             delivery.document(&bytes)?;
             return Ok(exit);
         }
@@ -128,7 +128,7 @@ fn statuses(
         let (contests, invalid) = crate::organisation_read::contests(&root)?;
         crate::organisation_read::validate_contests(filters, &contests, &invalid)?;
         for source in invalid {
-            eprintln!("cpf: {}: {}", source.path.display(), source.message);
+            crate::stderrln!("cpf: {}: {}", source.path.display(), source.message);
         }
         contests
     };
@@ -150,7 +150,7 @@ fn statuses(
             let matched = crate::organisation_read::matches(filters, candidate, &contests, &zone);
             if !matched {
                 for finding in crate::organisation::findings(candidate.fields()) {
-                    eprintln!(
+                    crate::stderrln!(
                         "cpf: {}: invalid {}: {}",
                         candidate.selected.dir.join("problem.toml").display(),
                         finding.field,

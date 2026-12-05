@@ -1816,11 +1816,11 @@ pub(crate) fn switch_hooks(selected: &Selected, config: LoadedConfig) -> ExitCod
             if let Err(reason) =
                 crate::hooks::authorize(config.hook_settings(), &selected.root, &baseline)
             {
-                eprintln!("cpf: warning: hooks_disabled: {reason}");
+                crate::stderrln!("cpf: warning: hooks_disabled: {reason}");
                 return Ok(None);
             }
             if !cfg!(any(target_os = "linux", target_os = "macos")) {
-                eprintln!("cpf: warning: hooks are unsupported on this platform");
+                crate::stderrln!("cpf: warning: hooks are unsupported on this platform");
                 return Ok(None);
             }
             let dummy = selected
@@ -1945,7 +1945,7 @@ pub(crate) fn switch_hooks(selected: &Selected, config: LoadedConfig) -> ExitCod
         }
         Ok(Ok(None)) => ExitCode::Success,
         Ok(Err(error)) => {
-            eprintln!("cpf: warning: switch hook job: {error}");
+            crate::stderrln!("cpf: warning: switch hook job: {error}");
             exit_status(&ExitInputs {
                 failure: Some(error.class()),
                 cancellation: cancel.cancellation().is_some(),
@@ -1954,12 +1954,12 @@ pub(crate) fn switch_hooks(selected: &Selected, config: LoadedConfig) -> ExitCod
             })
         }
         Err(_) => {
-            eprintln!("cpf: error: internal failure in switch hook job");
+            crate::stderrln!("cpf: error: internal failure in switch hook job");
             ExitCode::Internal
         }
     };
     if status != ExitCode::Success {
-        eprintln!("cpf: note: selection was committed before switch hooks");
+        crate::stderrln!("cpf: note: selection was committed before switch hooks");
     }
     crate::storage::crash::barrier("job.after_delivery");
     signals.map_or(status, |signals| signals.finish(status))

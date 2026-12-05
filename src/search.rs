@@ -114,28 +114,30 @@ fn deliver(args: SearchArgs) -> Result<ExitCode, Error> {
     if cancel.cancellation().is_some() {
         results.reasons[4] = true;
     }
-    let status = match result {
+    let outcome = match result {
         Ok(()) => {
             let bytes = wire::encode_search(transport::platform(), &terms, notes, &results);
             crate::storage::crash::barrier("search.stdout");
-            if json {
-                delivery.document(&bytes)?;
+            let delivered = if json {
+                delivery.document(&bytes)
             } else {
                 let output = human(&results);
                 io::stdout()
                     .lock()
                     .write_all(output.as_bytes())
                     .and_then(|()| io::stdout().flush())
-                    .map_err(|error| Error::Workspace(format!("cannot write search: {error}")))?;
-            }
+                    .map_err(|error| Error::Workspace(format!("cannot write search: {error}")))
+            };
             if results.reasons.iter().any(|set| *set) {
-                eprintln!("search incomplete: {}", results.reasons().join(", "));
+                crate::stderrln!("search incomplete: {}", results.reasons().join(", "));
             }
-            if results.reasons[4] {
-                ExitCode::Cancelled
-            } else {
-                ExitCode::Success
-            }
+            delivered.map(|()| {
+                if results.reasons[4] {
+                    ExitCode::Cancelled
+                } else {
+                    ExitCode::Success
+                }
+            })
         }
         Err(error) if json => {
             let exit = error.exit_code();
@@ -154,13 +156,19 @@ fn deliver(args: SearchArgs) -> Result<ExitCode, Error> {
                 diagnostics_dropped: 0,
             })
             .map_err(|error| Error::Internal(error.to_string()))?;
-            eprintln!("cpf: error: {error}");
-            delivery.document(&bytes)?;
-            exit
+            crate::stderrln!("cpf: error: {error}");
+            delivery.document(&bytes).map(|()| exit)
         }
-        Err(error) => return Err(error),
+        Err(error) => Err(error),
     };
-    Ok(signals.finish(status))
+    // Keep the listener through the delivery decision, including error paths.
+    // A failed document must never fall through to orderly signal re-raising.
+    let status = match &outcome {
+        Ok(status) => *status,
+        Err(error) => error.exit_code(),
+    };
+    let status = signals.finish(status);
+    outcome.map(|_| status)
 }
 
 fn human(results: &Results) -> String {

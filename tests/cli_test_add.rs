@@ -1,4 +1,6 @@
 //! Custom test publication through the real command binary.
+#[path = "support/isolated.rs"]
+mod isolated;
 
 use std::fs;
 use std::io::Write;
@@ -175,6 +177,12 @@ fn binary_bytes_absent_and_empty_answers_and_first_catalog_creation() {
 
 #[test]
 fn stdin_can_supply_either_stream_but_not_both() {
+    isolated::run("isolated_stdin_can_supply_either_stream_but_not_both");
+}
+
+#[test]
+#[ignore = "run in a single-threaded subprocess by stdin_can_supply_either_stream_but_not_both"]
+fn isolated_stdin_can_supply_either_stream_but_not_both() {
     for answer_stdin in [false, true] {
         let workspace = Workspace::new();
         let args = if answer_stdin {
@@ -342,6 +350,14 @@ fn concurrent_processes_register_distinct_numbers_and_large_input_has_no_cap() {
 
 #[test]
 fn a_slow_stdin_capture_does_not_hold_the_lock_or_enter_workspace_recovery() {
+    isolated::run(
+        "isolated_a_slow_stdin_capture_does_not_hold_the_lock_or_enter_workspace_recovery",
+    );
+}
+
+#[test]
+#[ignore = "run in a single-threaded subprocess by a_slow_stdin_capture_does_not_hold_the_lock_or_enter_workspace_recovery"]
+fn isolated_a_slow_stdin_capture_does_not_hold_the_lock_or_enter_workspace_recovery() {
     let workspace = Workspace::new();
     let mut child = workspace
         .command(&["add", "--input", "-"])

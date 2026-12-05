@@ -22,7 +22,9 @@ pub(crate) fn zone(filters: &Filters) -> TimeZone {
     match discover() {
         Ok(zone) => zone,
         Err(cause) => {
-            eprintln!("cpf: warning: time zone lookup failed: {cause}; using UTC for date filters");
+            crate::stderrln!(
+                "cpf: warning: time zone lookup failed: {cause}; using UTC for date filters"
+            );
             TimeZone::UTC
         }
     }

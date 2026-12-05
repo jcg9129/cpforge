@@ -500,3 +500,51 @@ fn malformed_problem_does_not_hide_other_layer_errors() {
             .any(|line| line.starts_with("problem:") && line.contains("exists"))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn warning_with_broken_stderr_preserves_status_and_machine_output() {
+    use std::os::unix::process::CommandExt;
+
+    let w = Fixture::new(true);
+    w.write(
+        "problems/p/problem.toml",
+        "schema = 1\n[problem]\nid = 'local:p'\ncreated_at = '2026-11-24T23:30:00.000Z'\n",
+    );
+    for args in [
+        vec!["ls", "--created", "2026-11-24", "--json"],
+        vec!["search", "p", "--created", "2026-11-24", "--json"],
+    ] {
+        let mut command = w.command();
+        command.args(&args).env("TZ", "Nowhere/Invalid");
+        let expected = command.output().unwrap();
+        assert_eq!(expected.status.code(), Some(0), "{expected:?}");
+        assert!(
+            String::from_utf8_lossy(&expected.stderr)
+                .contains("cpf: warning: time zone lookup failed:")
+        );
+        // Create the broken pipe only in the child, so no sibling spawn can
+        // inherit its reader. Closing fd 2 alone would be repaired to /dev/null.
+        // SAFETY: the callback uses only async-signal-safe descriptor operations.
+        unsafe {
+            command.pre_exec(|| {
+                let mut fds = [-1; 2];
+                if libc::pipe(fds.as_mut_ptr()) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::close(fds[0]);
+                if libc::dup2(fds[1], 2) < 0 {
+                    let error = std::io::Error::last_os_error();
+                    libc::close(fds[1]);
+                    return Err(error);
+                }
+                libc::close(fds[1]);
+                Ok(())
+            });
+        }
+        let actual = command.output().unwrap();
+        assert_eq!(actual.status, expected.status, "{actual:?}");
+        assert_eq!(actual.stdout, expected.stdout);
+        assert!(actual.stderr.is_empty(), "{actual:?}");
+    }
+}

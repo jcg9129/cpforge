@@ -22,7 +22,7 @@ pub(crate) fn authorize(
         std::fs::canonicalize(path)
             .map_err(|error| {
                 let location = origin.map_or_else(String::new, |origin| format!("{origin}: "));
-                eprintln!(
+                crate::stderrln!(
                     "cpf: {location}warning: workspace {} cannot be canonicalised; untrusted: {error}",
                     path.display()
                 );

@@ -13,7 +13,7 @@ fn finish<T>(result: Result<Mutation<T>, StoreError>) -> Result<T, Error> {
     match result {
         Ok(outcome) => {
             for warning in outcome.warnings {
-                eprintln!("cpf: warning: {warning}");
+                crate::stderrln!("cpf: warning: {warning}");
             }
             Ok(outcome.value)
         }
@@ -23,7 +23,7 @@ fn finish<T>(result: Result<Mutation<T>, StoreError>) -> Result<T, Error> {
 
 fn store_error(error: StoreError) -> Error {
     for warning in error.warnings {
-        eprintln!("cpf: warning: {warning}");
+        crate::stderrln!("cpf: warning: {warning}");
     }
     Error::Workspace(error.message)
 }
@@ -96,7 +96,7 @@ pub(crate) fn run(
             println!("stray {stray}");
         }
         for diagnostic in listing.diagnostics {
-            eprintln!("cpf: {diagnostic}");
+            crate::stderrln!("cpf: {diagnostic}");
         }
         return if healthy {
             Ok(())
@@ -151,7 +151,7 @@ pub(crate) fn run(
     let guard = lock.acquire("test catalog")?;
     if let Some(warning) = guard.recovery_warning() {
         for (path, error) in warning.paths.iter().zip(&warning.errors) {
-            eprintln!(
+            crate::stderrln!(
                 "cpf: warning: leftover recovery incomplete at {}: {error}",
                 path.display()
             );
@@ -173,7 +173,7 @@ pub(crate) fn run(
                 )
                 .map_err(store_error)?;
             for warning in outcome.warnings {
-                eprintln!("cpf: warning: {warning}");
+                crate::stderrln!("cpf: warning: {warning}");
             }
             if let Some(failure) = outcome.failure {
                 let paths = if outcome.published.is_empty() {
@@ -215,7 +215,7 @@ pub(crate) fn run(
                 },
             ))?;
             if let Some(answer) = registration.inferred_answer {
-                eprintln!("cpf: using sibling answer {answer}");
+                crate::stderrln!("cpf: using sibling answer {answer}");
             }
             println!("{}", registration.id);
         }
