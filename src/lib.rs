@@ -31,6 +31,7 @@ mod search;
 pub mod selection;
 mod status;
 pub mod storage;
+mod stress_list;
 pub mod supervisor;
 mod test_commands;
 pub mod tests_store;
@@ -59,7 +60,6 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
     if let Some(command) = cli.command.as_ref() {
         let unavailable = match command {
             Command::Fetch(_) => Some("fetch"),
-            Command::Stress(args) if args.command.is_some() => Some("stress ls"),
             Command::Stress(args) if args.replay.is_some() || args.replay_binaries.is_some() => {
                 Some("stress")
             }
@@ -142,6 +142,9 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             );
         }
         Some(Command::Stress(args)) => {
+            if let Some(cli::StressCommand::Ls { json }) = &args.command {
+                return stress_list::run(cli.problem.as_deref(), *json);
+            }
             let command = job_command::StressSearch::new(&args);
             return job_command::run_with_config(
                 &command,

@@ -23,6 +23,7 @@ pub mod prune;
 mod publish;
 mod record;
 mod recovery;
+pub(crate) mod stress_failures;
 mod sys;
 mod walk;
 

@@ -1197,21 +1197,83 @@ fn st_f16_twenty_failed_staging_attempts_then_count_only() {
     f.program("val.py", "pass\n");
     f.program("check.py", "raise SystemExit(1)\n");
     f.problem("", "[check]\nkind = 'checker'\nvalidator = { sources = ['val.py'], language = 'python', profile = 'simple' }\nchecker = { sources = ['check.py'], language = 'python', profile = 'simple' }", "");
-    let doc = fault_report(&f, "stage_eio", "25");
+    let trace = f.path("stress-trace");
+    let args = [
+        "stress",
+        "--json",
+        "--seed",
+        "0",
+        "--iterations",
+        "25",
+        "--keep-going",
+    ];
+    let output = Fixture::finish(
+        f.start(
+            &args,
+            &[
+                ("CPF_STORAGE_STRESS_FAULT", "stage_eio"),
+                ("CPF_STORAGE_STRESS_TRACE", trace.to_str().unwrap()),
+            ],
+        ),
+        &args,
+        1,
+    );
+    let doc = wire::read::read_json(&output.stdout).unwrap();
+    let trace = fs::read_to_string(trace).unwrap();
+    let mut attempts = Vec::new();
+    let mut enqueued = std::collections::BTreeSet::new();
+    let mut samples = std::collections::BTreeMap::new();
+    for row in trace.lines() {
+        let fields = row.split_whitespace().collect::<Vec<_>>();
+        match fields.as_slice() {
+            ["attempt", k] => attempts.push(k.parse::<u64>().unwrap()),
+            ["enqueue", run, artefact, queued] => {
+                let (iteration, _) = run.split_once('.').unwrap();
+                assert!(
+                    iteration.parse::<u64>().unwrap() < 20,
+                    "counted iteration enqueued: {row}"
+                );
+                assert!(
+                    queued.parse::<usize>().unwrap() <= 15,
+                    "more than one iteration queued: {row}"
+                );
+                assert!(enqueued.insert(((*run).to_owned(), (*artefact).to_owned())));
+            }
+            ["retired", k, files, bytes] => {
+                samples.insert(
+                    k.parse::<u64>().unwrap(),
+                    (files.parse::<u64>().unwrap(), bytes.parse::<u64>().unwrap()),
+                );
+            }
+            _ => panic!("unknown trace row: {row}"),
+        }
+    }
+    assert_eq!(attempts, (0..20).collect::<Vec<_>>());
+    assert_eq!(enqueued.len(), 20 * 5 * 3);
+    assert_eq!(samples.len(), 25);
+    for k in 20..25 {
+        assert_eq!(samples[&19], samples[&k]);
+    }
     let stress = &doc["stress"];
     assert_eq!(stress["iterations"]["saved"], 0);
     assert_eq!(stress["iterations"]["not_saved"], "25");
     assert_eq!(stress["failures"].as_array().unwrap().len(), 20);
     assert_eq!(stress["failures_dropped"], "5");
-    for failure in stress["failures"].as_array().unwrap() {
+    for (k, failure) in stress["failures"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(failure["saved"]["kind"], "not_saved");
         assert_eq!(failure["saved"]["reason"], "io");
+        assert_eq!(failure["runs"].as_array().unwrap().len(), 5);
+        assert_eq!(failure["iteration"], k.to_string());
         for run in failure["runs"].as_array().unwrap() {
-            assert!(
-                run["record"]["path"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("iterations/")
+            let relative = format!(
+                "iterations/{k}.{}/record.json",
+                run["role"].as_str().unwrap()
             );
+            assert_eq!(run["record"]["path"], relative);
+            let path = relative
+                .split('/')
+                .fold(f.jobs()[0].clone(), |p, c| p.join(c));
+            assert!(path.is_file());
         }
     }
     let job = &f.jobs()[0];
@@ -1221,7 +1283,18 @@ fn st_f16_twenty_failed_staging_attempts_then_count_only() {
         .collect::<Vec<_>>();
     assert_eq!(dirs.len(), 100);
     for dir in dirs {
-        assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        let (iteration, _) = name.split_once('.').unwrap();
+        assert!(iteration.parse::<u64>().unwrap() < 20);
+        let mut files = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect::<Vec<_>>();
+        files.sort();
+        assert_eq!(
+            files,
+            ["cleanup.log", "record.json", "spec.json"].map(std::ffi::OsString::from)
+        );
     }
     assert_eq!(fs::read_dir(job.join("failures")).unwrap().count(), 0);
 }
@@ -1254,6 +1327,9 @@ fn st_f07_program_over_role_cap_is_omitted() {
     assert_eq!(candidate["omitted"].as_str(), Some("too_large"));
     assert!(candidate.get("program").is_none());
     assert_eq!(doc["stress"]["failures"][0]["saved"]["binaries"], "partial");
+    let listed = wire::read::read_json(&f.run(&["stress", "ls", "--json"], 0).stdout).unwrap();
+    assert_eq!(listed["entries"][0]["state"], "valid");
+    assert_eq!(listed["entries"][0]["binaries"], "partial");
     // Replay remains a usage refusal until its command is implemented.
     f.run(
         &[
@@ -1394,6 +1470,10 @@ fn st_f04_sequence_repair_preserves_old_failures_and_uses_a_new_epoch() {
         verify_failure(&path);
     }
     assert_eq!(saved_count(&f), 3);
+    let listed = wire::read::read_json(&f.run(&["stress", "ls", "--json"], 0).stdout).unwrap();
+    let entries = listed["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 3);
+    assert!(entries.iter().all(|entry| entry["state"] == "valid"));
 }
 
 #[cfg(all(unix, feature = "storage-test-hooks"))]

@@ -86,7 +86,6 @@ fn forms() -> Vec<Vec<&'static str>> {
             "--json",
         ],
         vec!["stress", "--replay-binaries", FAILURE, "--events"],
-        vec!["stress", "ls", "--json"],
         vec!["test", "add", "--from-stress", FAILURE],
         vec![
             "interactor-test",
@@ -150,7 +149,7 @@ fn forms() -> Vec<Vec<&'static str>> {
     ]
 }
 
-/// `cpf stress` search is implemented; replay, `ls` and `--from-stress` are not.
+/// Stress search and listing are implemented; replay and `--from-stress` are not.
 fn stress_search(args: &[&str]) -> bool {
     args[0] == "stress"
         && !args.contains(&"--replay")
@@ -215,8 +214,6 @@ fn unfinished_forms_refuse_and_invalid_flags_are_clap_usage_errors() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let name = if args.starts_with(&["test", "add"]) {
             "test add --from-stress"
-        } else if args.starts_with(&["stress", "ls"]) {
-            "stress ls"
         } else if args.starts_with(&["ls", "--archived"]) {
             "ls --archived"
         } else if args[0] == "search" {

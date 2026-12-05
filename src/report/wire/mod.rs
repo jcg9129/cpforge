@@ -24,6 +24,8 @@ mod schema;
 mod search;
 mod status;
 mod stress;
+mod stress_failures;
+pub(crate) use stress_failures::encode_stress_failures;
 mod value;
 pub(crate) use ls::encode_ls;
 pub(crate) use search::encode_search;

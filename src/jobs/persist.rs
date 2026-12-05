@@ -746,6 +746,20 @@ impl JobPersistence {
                 #[cfg(feature = "storage-test-hooks")]
                 rename_gate: self.rename_gate.take(),
             };
+            #[cfg(feature = "storage-test-hooks")]
+            if write.path.starts_with("iterations") {
+                crate::storage::crash::stress_trace(format_args!(
+                    "enqueue {} {} {}",
+                    write
+                        .path
+                        .parent()
+                        .and_then(std::path::Path::file_name)
+                        .and_then(std::ffi::OsStr::to_str)
+                        .unwrap_or("none"),
+                    artefact,
+                    self.held.count.load(Ordering::Acquire)
+                ));
+            }
             match &queue_sender {
                 Some(sender) => match sender.try_send(write) {
                     Ok(()) => settled,

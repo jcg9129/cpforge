@@ -322,6 +322,20 @@ fn stress_crash(point: &str, committed: bool, parents: bool) {
     fs::write(dir.path("problems/A/gen.py"), "print('input')\n").unwrap();
     fs::write(dir.path("problems/A/brute.py"), "print('answer')\n").unwrap();
     fs::write(dir.path("problems/A/main.py"), "print('wrong')\n").unwrap();
+    let live = point == "during_iteration";
+    let kept = point.starts_with("stress.iteration_persisted");
+    if live || kept {
+        let script = format!(
+            "import os, signal, time\nopen({:?}, 'w').write(str(os.getpid()))\n{}time.sleep(120)\n",
+            dir.path("candidate.pid").to_str().unwrap(),
+            if kept {
+                "os.kill(os.getppid(), signal.SIGINT)\n"
+            } else {
+                ""
+            }
+        );
+        fs::write(dir.path("problems/A/main.py"), script).unwrap();
+    }
     let mut command = Command::new(env!("CARGO_BIN_EXE_cpf"));
     command
         .current_dir(&dir.0)
@@ -376,6 +390,22 @@ fn stress_crash(point: &str, committed: bool, parents: bool) {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
+        let live_pid = if live {
+            fs::read_to_string(dir.path("candidate.pid"))
+                .ok()
+                .and_then(|s| s.parse::<i32>().ok())
+        } else {
+            None
+        };
+        if let Some(pid) = live_pid {
+            child.kill().unwrap();
+            // SAFETY: the fixture published its own live pid; kill releases its
+            // inherited capture pipes after the cpf process has been killed.
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+            break child.wait().unwrap();
+        }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
@@ -383,20 +413,61 @@ fn stress_crash(point: &str, committed: bool, parents: bool) {
         }
         std::thread::sleep(Duration::from_millis(10));
     };
-    assert_aborted(
-        &Output {
-            status,
-            stdout: out.join().unwrap(),
-            stderr: err.join().unwrap(),
-        },
-        point,
-    );
+    let output = Output {
+        status,
+        stdout: out.join().unwrap(),
+        stderr: err.join().unwrap(),
+    };
+    if live {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(output.status.signal(), Some(libc::SIGKILL));
+    } else {
+        assert_aborted(&output, point.split('#').next().unwrap());
+    }
     let job = fs::read_dir(dir.path(".cpforge/runs"))
         .unwrap()
         .next()
         .unwrap()
         .unwrap()
         .path();
+    if live || kept {
+        assert!(!dir.path("problems/A/stress").exists());
+        assert!(matches!(
+            cpforge::storage::job::probe(&job),
+            cpforge::storage::job::ProbeOutcome::Acquired(_)
+        ));
+        if kept {
+            for role in ["generator", "brute", "candidate"] {
+                let run = job.join("iterations").join(format!("0.{role}"));
+                for file in ["spec.json", "record.json", "cleanup.log"] {
+                    assert!(run.join(file).is_file(), "{}", run.join(file).display());
+                }
+            }
+            let fsck = Command::new(env!("CARGO_BIN_EXE_cpf"))
+                .current_dir(&dir.0)
+                .args(["--config", "user.toml", "fsck"])
+                .env_remove("CPF_STORAGE_CRASH_AT")
+                .env_remove("CPF_STORAGE_PAUSE_AT")
+                .output()
+                .unwrap();
+            assert!(fsck.status.success(), "{fsck:?}");
+            assert!(
+                !String::from_utf8_lossy(&fsck.stdout).contains("/stress"),
+                "{fsck:?}"
+            );
+        }
+        let clean = Command::new(env!("CARGO_BIN_EXE_cpf"))
+            .current_dir(&dir.0)
+            .args(["clean", "--apply"])
+            .env_remove("CPF_STORAGE_CRASH_AT")
+            .env_remove("CPF_STORAGE_PAUSE_AT")
+            .output()
+            .unwrap();
+        assert!(clean.status.success(), "{clean:?}");
+        assert!(!job.exists());
+        assert!(!dir.path("problems/A/stress").exists());
+        return;
+    }
     let id = "f-0123456789abcdef0123456789abcdef-0-0";
     let staged = job.join("failures").join(id);
     let published = dir.path("problems/A/stress/failures").join(id);
@@ -425,6 +496,19 @@ fn stress_crash(point: &str, committed: bool, parents: bool) {
             file["sha256"].as_str().unwrap(),
             format!("{:x}", Sha256::digest(&bytes))
         );
+    }
+    if committed {
+        let listing = Command::new(env!("CARGO_BIN_EXE_cpf"))
+            .current_dir(&dir.0)
+            .args(["--problem", "A", "stress", "ls", "--json"])
+            .env_remove("CPF_STORAGE_CRASH_AT")
+            .env_remove("CPF_STORAGE_PAUSE_AT")
+            .output()
+            .unwrap();
+        assert!(listing.status.success(), "{listing:?}");
+        let listing = cpforge::report::wire::read::read_json(&listing.stdout).unwrap();
+        assert_eq!(listing["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(listing["entries"][0]["state"], "valid");
     }
     let lock = dir.lock();
     let guard = lock.acquire("recover stress crash").unwrap();
@@ -485,4 +569,16 @@ fn st_c03_empty_failure_parents_accept_the_next_publication() {
 fn st_c04_publish_commit_leaves_complete_failure_outside_job() {
     stress_crash("dir_noclobber.renamed", true, true);
     stress_crash("stress.failure_published", true, true);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn st_c01_kill_during_live_candidate_leaves_only_an_inactive_prunable_job() {
+    stress_crash("during_iteration", false, false);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn st_c05_kill_after_keep_persistence_preserves_records_without_failure_findings() {
+    stress_crash("stress.iteration_persisted#1", false, false);
 }

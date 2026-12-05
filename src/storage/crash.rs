@@ -94,6 +94,8 @@
 //! `CPF_STORAGE_STRESS_FAULT` selects `stage` (ENOSPC on out/candidate),
 //! `stage_eio`, `publish` (ENOSPC at the rename), `huge_argv`,
 //! `cross_filesystem`, `unsupported`, or `uncertain` (post-commit sync).
+//! `CPF_STORAGE_STRESS_TRACE=<path>` records save attempts, held queue sizes at
+//! each iteration artefact enqueue, and retired job file/byte samples.
 //! `judge.finish` pauses a judge run's evidence/scratch-removal work (on its
 //! post-run worker, or on the creation thread when no credit was free).
 //! File-I/O workers share this barrier protocol at `file_io.before_listing`,
@@ -253,4 +255,43 @@ fn timing_milestone(variable: &str, at: std::time::Instant) {
             .as_nanos();
         std::fs::write(path, nanos.to_string()).expect("publish stderr milestone");
     }
+}
+
+/// One append-only recorder for saved-failure resource assertions in real cpf.
+#[cfg(feature = "storage-test-hooks")]
+pub(crate) fn stress_trace(row: impl std::fmt::Display) {
+    use std::io::Write;
+    if let Some(path) = std::env::var_os("CPF_STORAGE_STRESS_TRACE") {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("stress trace");
+        writeln!(file, "{row}").expect("stress trace row");
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+pub(crate) fn stress_retired(iteration: u64, job: &std::path::Path) {
+    if std::env::var_os("CPF_STORAGE_STRESS_TRACE").is_none() {
+        return;
+    }
+    fn measure(path: &std::path::Path) -> (u64, u64) {
+        let m = std::fs::symlink_metadata(path).expect("stress sample metadata");
+        if super::is_link(&m) {
+            return (0, 0);
+        }
+        if m.is_file() {
+            return (1, m.len());
+        }
+        if !m.is_dir() {
+            return (0, 0);
+        }
+        std::fs::read_dir(path)
+            .expect("stress sample directory")
+            .map(|e| measure(&e.expect("stress sample entry").path()))
+            .fold((0, 0), |(af, ab), (bf, bb)| (af + bf, ab + bb))
+    }
+    let (files, bytes) = measure(job);
+    stress_trace(format_args!("retired {iteration} {files} {bytes}"));
 }

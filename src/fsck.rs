@@ -175,6 +175,7 @@ impl Inspection<'_, '_> {
                 continue;
             };
             if let Some(id) = document["problem"]["id"].as_str() {
+                self.stress_failures(&dir, id);
                 let identity = ProblemIdentity::parse(id).expect("validated identity");
                 if dir.file_name() != Some(std::ffi::OsStr::new(identity.name().as_str())) {
                     self.note(
@@ -198,6 +199,27 @@ impl Inspection<'_, '_> {
             for diagnostic in diagnostics {
                 self.note(&path, diagnostic);
             }
+        }
+    }
+
+    fn stress_failures(&mut self, dir: &Path, identity: &str) {
+        match storage::stress_failures::entries(dir) {
+            Ok(entries) => {
+                for path in entries {
+                    let entry = storage::stress_failures::classify(&path, identity);
+                    if entry.state != "valid" {
+                        self.note(
+                            &path,
+                            format!(
+                                "{}: {}; kept",
+                                entry.state,
+                                entry.detail.as_deref().unwrap_or("unknown reason")
+                            ),
+                        );
+                    }
+                }
+            }
+            Err((path, error)) => self.note(&path, format!("unreadable: {error}; kept")),
         }
     }
 

@@ -1,0 +1,711 @@
+//! Untrusted saved-failure metadata. Listing never opens payload files.
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+use toml_edit::{DocumentMut, Item, Table, TableLike};
+
+use super::{MalformedRecord, RECORD_SIZE_LIMIT, Record, classify_tool_record};
+use crate::jobs::engine::stress::FailureId;
+use crate::names::PortableComponent;
+use crate::report::wire;
+
+const BUILD_ROLES: [&str; 6] = [
+    "candidate",
+    "checker",
+    "validator",
+    "interactor",
+    "generator",
+    "brute",
+];
+const BATCH_ROLES: [&str; 5] = ["generator", "validator", "brute", "candidate", "checker"];
+const INTERACTIVE_ROLES: [&str; 8] = [
+    "generator",
+    "validator",
+    "brute",
+    "brute_interactor",
+    "brute_checker",
+    "candidate",
+    "candidate_interactor",
+    "candidate_checker",
+];
+
+#[derive(Debug)]
+pub(crate) struct Failure {
+    pub id: String,
+    pub class: String,
+    pub role: String,
+    pub reason: String,
+    pub iteration: u64,
+    pub seed: u64,
+    pub shape: String,
+    pub created_at: String,
+    pub binaries: &'static str,
+}
+
+#[derive(Debug)]
+pub(crate) struct Entry {
+    pub name: OsString,
+    pub state: &'static str,
+    pub detail: Option<String>,
+    pub failure: Option<Box<Failure>>,
+}
+
+/// Check both parent components separately; absent parents are an empty listing.
+/// A blocked path is returned with its own path for fsck's single finding.
+pub(crate) fn entries(problem: &Path) -> Result<Vec<PathBuf>, (PathBuf, io::Error)> {
+    let mut dir = problem.to_owned();
+    for component in ["stress", "failures"] {
+        dir.push(component);
+        match fs::symlink_metadata(&dir) {
+            Ok(m) if m.is_dir() && !super::is_link(&m) => {}
+            Ok(_) => return Err((dir, io::Error::other("expected directory, no links"))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err((dir, e)),
+        }
+    }
+    let listing = fs::read_dir(&dir).map_err(|e| (dir.clone(), e))?;
+    let mut paths = Vec::new();
+    for entry in listing {
+        paths.push(entry.map_err(|e| (dir.clone(), e))?.path());
+    }
+    paths.sort_by_cached_key(|p| wire::native_bytes(p.file_name().expect("entry name")));
+    Ok(paths)
+}
+
+pub(crate) fn classify(path: &Path, problem: &str) -> Entry {
+    let name = path.file_name().unwrap_or_default().to_owned();
+    let mut entry = Entry {
+        name,
+        state: "unexpected",
+        detail: None,
+        failure: None,
+    };
+    let id = match entry.name.to_str().and_then(|s| FailureId::parse(s).ok()) {
+        Some(id) => id,
+        None => {
+            entry.detail = Some("entry name is not a saved-failure id".into());
+            return entry;
+        }
+    };
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() && !super::is_link(&m) => {}
+        Ok(_) => {
+            entry.detail = Some("entry is not a directory (no links)".into());
+            return entry;
+        }
+        Err(e) => {
+            entry.detail = Some(format!("cannot inspect entry: {e}"));
+            return entry;
+        }
+    }
+    let record = read_manifest(&path.join("failure.toml"), &id, problem);
+    let (state, detail) = match record {
+        Record::Valid(failure) => {
+            entry.state = "valid";
+            entry.failure = Some(Box::new(failure));
+            return entry;
+        }
+        Record::Missing => ("missing", "failure.toml is missing".into()),
+        Record::Unreadable(e) => ("unreadable", e.to_string()),
+        Record::Malformed(e) => ("malformed", e.to_string()),
+        Record::TooNew { schema, supported } => {
+            ("too_new", format!("schema {schema}, supported {supported}"))
+        }
+    };
+    entry.state = state;
+    entry.detail = Some(detail);
+    entry
+}
+
+fn read_manifest(path: &Path, id: &FailureId, problem: &str) -> Record<Failure, String> {
+    // The open itself refuses a link; the opened handle decides the file type.
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    let result = options.open(path).and_then(|file| {
+        let metadata = file.metadata()?;
+        if super::is_link(&metadata) || !metadata.is_file() {
+            return Err(io::Error::other(
+                "failure.toml must be a regular file, no links",
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(RECORD_SIZE_LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes)
+    });
+    match result {
+        Ok(bytes) if bytes.len() > RECORD_SIZE_LIMIT => {
+            Record::Malformed(MalformedRecord::TooLarge {
+                limit: RECORD_SIZE_LIMIT,
+            })
+        }
+        Ok(bytes) => classify_tool_record(&bytes, 1, |doc| validate(doc, id, problem)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // A dangling reparse point must remain unreadable on Windows too.
+            if fs::symlink_metadata(path).is_ok() {
+                Record::Unreadable(e)
+            } else {
+                Record::Missing
+            }
+        }
+        Err(e) => Record::Unreadable(e),
+    }
+}
+
+fn keys(table: &dyn TableLike, allowed: &[&str]) -> Result<(), String> {
+    for (key, _) in table.iter() {
+        if !allowed.contains(&key) {
+            return Err(format!("unknown key {key}"));
+        }
+    }
+    Ok(())
+}
+fn string<'a>(table: &'a dyn TableLike, key: &str) -> Result<&'a str, String> {
+    table
+        .get(key)
+        .and_then(Item::as_str)
+        .ok_or_else(|| format!("{key} must be a string"))
+}
+fn number(table: &dyn TableLike, key: &str) -> Result<u64, String> {
+    super::job_seq::parse_decimal_u64(string(table, key)?)
+        .ok_or_else(|| format!("{key} must be a canonical u64 decimal string"))
+}
+fn token<'a>(table: &'a dyn TableLike, key: &str, allowed: &[&str]) -> Result<&'a str, String> {
+    let value = string(table, key)?;
+    if allowed.contains(&value) {
+        Ok(value)
+    } else {
+        Err(format!("invalid {key}: {value}"))
+    }
+}
+fn hash(table: &dyn TableLike, key: &str) -> Result<(), String> {
+    let value = string(table, key)?;
+    if value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        Ok(())
+    } else {
+        Err(format!("{key} must be 64 lowercase hex digits"))
+    }
+}
+fn tables<'a>(doc: &'a DocumentMut, key: &str, cap: usize) -> Result<Vec<&'a Table>, String> {
+    let item = doc.get(key).ok_or_else(|| format!("missing {key}"))?;
+    // An empty array is the TOML spelling of an empty array of tables.
+    if item.as_array().is_some_and(|a| a.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let array = item
+        .as_array_of_tables()
+        .ok_or_else(|| format!("{key} must be an array of tables"))?;
+    if array.len() > cap {
+        return Err(format!("too many {key} entries"));
+    }
+    Ok(array.iter().collect())
+}
+fn native(value: &toml_edit::Value) -> Result<(), String> {
+    let table = value
+        .as_inline_table()
+        .ok_or("argv must contain native inline tables")?;
+    if table.len() != 1 {
+        return Err("native value needs one representation".into());
+    }
+    let eligible = |bytes: &[u8]| {
+        std::str::from_utf8(bytes).is_ok_and(|s| !s.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}'))
+    };
+    if let Some(text) = table.get("utf8").and_then(toml_edit::Value::as_str) {
+        if eligible(text.as_bytes()) {
+            return Ok(());
+        }
+    } else if let Some(text) = table.get("bytes_b64").and_then(toml_edit::Value::as_str) {
+        let bytes = wire::decode_base64(text).map_err(|e| e.to_string())?;
+        if !eligible(&bytes) {
+            return Ok(());
+        }
+    }
+    Err("invalid or noncanonical native value".into())
+}
+fn file_path(path: &str) -> Result<(), String> {
+    let parts = path.split('/').collect::<Vec<_>>();
+    if parts.len() > 16 {
+        return Err("file path exceeds depth 16".into());
+    }
+    for part in &parts {
+        PortableComponent::new(*part).map_err(|e| format!("invalid file path: {e}"))?;
+    }
+    let valid = match parts.as_slice() {
+        ["input"] => true,
+        ["out" | "err", role] => BATCH_ROLES.contains(role) || INTERACTIVE_ROLES.contains(role),
+        ["judge", role, "report" | "tout"] => {
+            BATCH_ROLES.contains(role) || INTERACTIVE_ROLES.contains(role)
+        }
+        ["transcript", "brute" | "candidate", _, ..] => true,
+        ["bin", role, _, ..] => BUILD_ROLES.contains(role),
+        _ => false,
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(format!("invalid file path layout: {path}"))
+    }
+}
+
+fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure, String> {
+    let root = doc.as_table();
+    keys(
+        root,
+        &[
+            "schema",
+            "id",
+            "problem",
+            "job",
+            "created_at",
+            "cpf_version",
+            "os",
+            "arch",
+            "shape",
+            "class",
+            "role",
+            "reason",
+            "iteration",
+            "start_seed",
+            "check_kind",
+            "source",
+            "judge",
+            "answer",
+            "seeds",
+            "run",
+            "build",
+            "file",
+        ],
+    )?;
+    let name = id.to_string();
+    if string(root, "id")? != name {
+        return Err("id differs from entry name".into());
+    }
+    if string(root, "problem")? != problem {
+        return Err("problem differs from selected identity".into());
+    }
+    crate::storage::job::JobId::parse(string(root, "job")?).map_err(|e| e.to_string())?;
+    let created_at = string(root, "created_at")?;
+    let stamp = created_at.as_bytes();
+    if stamp.len() != 24
+        || !stamp.iter().enumerate().all(|(i, b)| match i {
+            4 | 7 => *b == b'-',
+            10 => *b == b'T',
+            13 | 16 => *b == b':',
+            19 => *b == b'.',
+            23 => *b == b'Z',
+            _ => b.is_ascii_digit(),
+        })
+        || created_at.parse::<jiff::Timestamp>().is_err()
+        || &created_at[17..19] > "59"
+    {
+        return Err("created_at must be a UTC millisecond timestamp".into());
+    }
+    for key in ["cpf_version", "os", "arch"] {
+        string(root, key)?;
+    }
+    let shape = token(root, "shape", &["batch", "interactive"])?;
+    let roles: &[&str] = if shape == "batch" {
+        &BATCH_ROLES
+    } else {
+        &INTERACTIVE_ROLES
+    };
+    let class = token(
+        root,
+        "class",
+        &[
+            "generator_failure",
+            "validator_failure",
+            "oracle_failure",
+            "judge_failure",
+            "candidate_failure",
+        ],
+    )?;
+    let role = token(root, "role", roles)?;
+    let reason = token(
+        root,
+        "reason",
+        &[
+            "wall_deadline",
+            "output_budget",
+            "signal",
+            "nonzero_exit",
+            "validation_failed",
+            "invalid_input",
+            "exit_code",
+            "invalid_answer",
+            "wrong_answer",
+            "presentation_error",
+            "score_below_threshold",
+            "runtime_error",
+            "session_limit",
+            "idle",
+            "score_below_scale",
+            "checking_unverified",
+            "declared_fail",
+            "exit_unsupported",
+            "outcome_unsupported",
+            "points_not_enabled",
+            "outside_authority",
+            "report_missing",
+            "report_not_regular",
+            "report_unreadable",
+            "report_too_large",
+            "report_undecodable",
+            "report_malformed",
+            "report_schema",
+            "points_invalid",
+            "disagreement",
+            "tout_missing",
+            "tout_not_regular",
+            "tout_unreadable",
+            "tout_too_large",
+            "dialogue_output",
+            "peer_allowance_expired",
+            "token_mismatch",
+            "line_mismatch",
+            "byte_mismatch",
+            "count_mismatch",
+            "class_mismatch",
+            "integer_mismatch",
+            "tolerance",
+            "ulp_excess",
+            "out_of_range",
+            "incomplete_output",
+        ],
+    )?;
+    decision(class, role, reason, shape)?;
+    let iteration = number(root, "iteration")?;
+    if iteration != id.iteration {
+        return Err("iteration differs from id".into());
+    }
+    let start = number(root, "start_seed")?;
+    token(root, "check_kind", &["compare", "checker", "interactive"])?;
+    hash(root, "source")?;
+    if root.contains_key("judge") {
+        hash(root, "judge")?;
+    }
+    let seeds = root
+        .get("seeds")
+        .and_then(Item::as_table_like)
+        .ok_or("seeds must be a table")?;
+    keys(seeds, &["generator", "interactor", "solution"])?;
+    let seed = number(seeds, "generator")?;
+    if start.checked_add(iteration) != Some(seed) {
+        return Err("generator seed differs from start_seed + iteration".into());
+    }
+    for key in ["interactor", "solution"] {
+        if seeds.contains_key(key) {
+            number(seeds, key)?;
+        }
+    }
+    if shape == "batch" && (seeds.contains_key("interactor") || seeds.contains_key("solution")) {
+        return Err("batch failure has interactive seeds".into());
+    }
+    let runs = tables(doc, "run", 8)?;
+    let mut previous = None;
+    let mut admitted = HashSet::new();
+    let mut brute_passed = false;
+    for run in &runs {
+        keys(
+            *run,
+            &["role", "stage", "argv", "spec_sha256", "class", "result"],
+        )?;
+        let role = token(*run, "role", roles)?;
+        let index = roles
+            .iter()
+            .position(|r| *r == role)
+            .expect("validated role");
+        if previous.is_some_and(|p| p >= index) {
+            return Err("run roles out of admission order or duplicated".into());
+        }
+        previous = Some(index);
+        admitted.insert(role);
+        let stage = match role {
+            "candidate" => "run",
+            "brute_interactor" | "candidate_interactor" => "interactor",
+            "brute_checker" | "candidate_checker" => "checker",
+            role => role,
+        };
+        if string(*run, "stage")? != stage {
+            return Err("run stage differs from role".into());
+        }
+        hash(*run, "spec_sha256")?;
+        let run_class = token(
+            *run,
+            "class",
+            &[
+                "exited_zero",
+                "nonzero_exit",
+                "signal",
+                "wall_deadline",
+                "output_budget",
+                "infrastructure",
+                "cancelled",
+                "not_started",
+                "started",
+                "admitted",
+                "transferred",
+                "skipped",
+            ],
+        )?;
+        brute_passed |= role == "brute" && run_class == "exited_zero";
+        let argv = run
+            .get("argv")
+            .and_then(Item::as_array)
+            .ok_or("argv must be an array")?;
+        if argv.is_empty() {
+            return Err("argv must include the resolved program".into());
+        }
+        for arg in argv {
+            native(arg)?;
+        }
+        if run.contains_key("result") {
+            if !matches!(stage, "checker" | "validator" | "interactor") {
+                return Err("result on a non-judge run".into());
+            }
+            token(
+                *run,
+                "result",
+                &[
+                    "passed",
+                    "rejected",
+                    "scored",
+                    "judge_failed",
+                    "unverified",
+                    "not_read",
+                ],
+            )?;
+        }
+    }
+    if !admitted.contains("generator") || !admitted.contains(role) {
+        return Err("missing generator or deciding run".into());
+    }
+    let builds = tables(doc, "build", 6)?;
+    let mut previous = None;
+    let mut preserved = 0;
+    let mut programs = HashSet::new();
+    let mut declared = HashSet::new();
+    for build in &builds {
+        keys(
+            *build,
+            &[
+                "role",
+                "origin",
+                "spec_sha256",
+                "content_sha256",
+                "program",
+                "omitted",
+            ],
+        )?;
+        let role = token(*build, "role", &BUILD_ROLES)?;
+        let index = BUILD_ROLES
+            .iter()
+            .position(|r| *r == role)
+            .expect("validated role");
+        if previous.is_some_and(|p| p >= index) {
+            return Err("build roles out of order or duplicated".into());
+        }
+        previous = Some(index);
+        declared.insert(role);
+        let origin = token(*build, "origin", &["built", "build_free", "prebuilt"])?;
+        hash(*build, "content_sha256")?;
+        if origin == "built" {
+            hash(*build, "spec_sha256")?;
+        } else if build.contains_key("spec_sha256") {
+            return Err("spec_sha256 on a non-built role".into());
+        }
+        match (build.get("program"), build.get("omitted")) {
+            (Some(_), None) => {
+                if string(*build, "program")? != format!("bin/{role}") {
+                    return Err("program differs from bin/role".into());
+                }
+                programs.insert(role);
+                preserved += 1;
+            }
+            (None, Some(_)) => {
+                token(
+                    *build,
+                    "omitted",
+                    &["too_large", "job_cap", "retention_budget", "io"],
+                )?;
+            }
+            _ => return Err("build needs exactly one of program or omitted".into()),
+        }
+    }
+    if builds.is_empty() {
+        return Err("missing builds".into());
+    }
+    if !declared.contains("candidate")
+        || admitted.iter().any(|role| {
+            let build_role = match *role {
+                "brute_interactor" | "candidate_interactor" => "interactor",
+                "brute_checker" | "candidate_checker" => "checker",
+                role => role,
+            };
+            !declared.contains(build_role)
+        })
+    {
+        return Err("missing build for candidate or admitted role".into());
+    }
+    let has_judge = ["checker", "validator", "interactor"]
+        .iter()
+        .any(|role| declared.contains(role));
+    if root.contains_key("judge") != has_judge {
+        return Err("judge fingerprint must be present exactly when judge roles exist".into());
+    }
+    let files = tables(doc, "file", 4096)?;
+    let mut paths = HashSet::new();
+    let mut previous: Option<&str> = None;
+    let mut listed_programs = HashSet::new();
+    let mut answer_listed = false;
+    for file in files {
+        keys(file, &["path", "bytes", "sha256"])?;
+        let path = string(file, "path")?;
+        file_path(path)?;
+        if previous.is_some_and(|p| p >= path) {
+            return Err("file paths are not in byte order".into());
+        }
+        previous = Some(path);
+        if !paths.insert(crate::names::collision_key(path)) {
+            return Err("file paths have equal collision keys".into());
+        }
+        number(file, "bytes")?;
+        hash(file, "sha256")?;
+        if let Some(rest) = path.strip_prefix("bin/") {
+            let role = rest.split('/').next().expect("validated path");
+            if !programs.contains(role) {
+                return Err("file belongs to an omitted or unknown program".into());
+            }
+            listed_programs.insert(role);
+        }
+        answer_listed |= path == "out/brute";
+    }
+    if programs != listed_programs {
+        return Err("preserved program has no listed files".into());
+    }
+    let has_answer = shape == "batch"
+        && brute_passed
+        && !(class == "oracle_failure" && reason == "invalid_answer");
+    if root.contains_key("answer") != has_answer {
+        return Err("answer presence differs from the brute answer rule".into());
+    }
+    if root.contains_key("answer")
+        && (shape != "batch" || string(root, "answer")? != "out/brute" || !answer_listed)
+    {
+        return Err("answer must name the listed batch brute output".into());
+    }
+    Ok(Failure {
+        id: name,
+        class: class.into(),
+        role: role.into(),
+        reason: reason.into(),
+        iteration,
+        seed,
+        shape: shape.into(),
+        created_at: created_at.into(),
+        binaries: if preserved == 0 {
+            "none"
+        } else if preserved == builds.len() {
+            "all"
+        } else {
+            "partial"
+        },
+    })
+}
+
+fn decision(class: &str, role: &str, reason: &str, shape: &str) -> Result<(), String> {
+    let runtime = ["wall_deadline", "output_budget", "signal", "nonzero_exit"].contains(&reason);
+    let session = [
+        "wrong_answer",
+        "presentation_error",
+        "wall_deadline",
+        "output_budget",
+        "runtime_error",
+        "session_limit",
+        "idle",
+    ]
+    .contains(&reason);
+    let valid = match class {
+        "generator_failure" => role == "generator" && runtime,
+        "validator_failure" => {
+            role == "validator"
+                && (runtime
+                    || ["validation_failed", "invalid_input", "exit_code"].contains(&reason))
+        }
+        "oracle_failure" => {
+            role == "brute"
+                && if shape == "batch" {
+                    runtime || reason == "invalid_answer"
+                } else {
+                    session || reason == "score_below_scale"
+                }
+        }
+        "judge_failure" => {
+            if shape == "batch" {
+                role == "checker"
+            } else {
+                [
+                    "brute_interactor",
+                    "brute_checker",
+                    "candidate_interactor",
+                    "candidate_checker",
+                ]
+                .contains(&role)
+            }
+        }
+        "candidate_failure" => {
+            if shape == "batch" {
+                (role == "candidate"
+                    && (runtime
+                        || [
+                            "token_mismatch",
+                            "line_mismatch",
+                            "byte_mismatch",
+                            "count_mismatch",
+                            "class_mismatch",
+                            "integer_mismatch",
+                            "tolerance",
+                            "ulp_excess",
+                            "out_of_range",
+                            "incomplete_output",
+                        ]
+                        .contains(&reason)))
+                    || (role == "checker"
+                        && [
+                            "wrong_answer",
+                            "presentation_error",
+                            "score_below_threshold",
+                        ]
+                        .contains(&reason))
+            } else {
+                role == "candidate" && (session || reason == "score_below_threshold")
+            }
+        }
+        _ => false,
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err("class, deciding role and reason disagree".into())
+    }
+}

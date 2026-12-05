@@ -581,6 +581,8 @@ impl e::Context<'_> {
                 iteration: k,
                 debug: probe.snapshot(persistence),
             });
+            #[cfg(feature = "storage-test-hooks")]
+            crate::storage::crash::stress_retired(k, self.owner.directory());
             if decision.class.failing() || progress_at.elapsed() >= Duration::from_millis(250) {
                 if let Some(progress) = &self.progress {
                     progress.offer(&format!("iteration {k}: {}", decision.class.token()));

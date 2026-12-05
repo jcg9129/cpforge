@@ -228,6 +228,8 @@ impl FailureSaver {
                 .id
                 .iteration,
         };
+        #[cfg(feature = "storage-test-hooks")]
+        storage::crash::stress_trace(format_args!("attempt {}", id.iteration));
         let parent = self.owner.directory().join("failures");
         let staged = parent.join(id.to_string());
         let mut retained = 0;
@@ -579,7 +581,10 @@ impl FailureSaver {
             Some(root) => list_files(root).map_err(|_| "io")?,
             None => program.files.clone(),
         };
+        // The caps are decided on these lengths; a file whose opened length
+        // differs below changed since the scan and is not copied.
         let mut total = 0u64;
+        let mut scanned = Vec::with_capacity(files.len());
         for (source, _) in &files {
             storage::checked_path(self.owner.directory(), source, false).map_err(|_| "io")?;
             let metadata = fs::symlink_metadata(source).map_err(|_| "io")?;
@@ -587,6 +592,7 @@ impl FailureSaver {
                 return Err("io");
             }
             total = total.checked_add(metadata.len()).ok_or("too_large")?;
+            scanned.push(metadata.len());
         }
         if total > PROGRAM_CAP {
             return Err("too_large");
@@ -597,7 +603,7 @@ impl FailureSaver {
         fs::create_dir_all(destination).map_err(|_| "io")?;
         let mut names = Vec::new();
         let mut keys = std::collections::HashSet::new();
-        for (source, relative) in files {
+        for ((source, relative), scanned) in files.into_iter().zip(scanned) {
             let name = portable(&relative).map_err(|_| "io")?;
             if !keys.insert(crate::names::collision_key(&name)) {
                 return Err("io");
@@ -605,6 +611,9 @@ impl FailureSaver {
             let dest = joined(destination, &name);
             let mut input = crate::tests_store::open_regular(&source).map_err(|_| "io")?;
             let length = input.metadata().map_err(|_| "io")?.len();
+            if length != scanned {
+                return Err("io");
+            }
             let mut reservation = self
                 .budget
                 .reserve(length)
