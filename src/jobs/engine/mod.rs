@@ -1117,7 +1117,10 @@ impl<'probe> Engine<'probe> {
                 tests.push(test_report);
             }
         }
-        if let Some(request) = stress {
+        if let Some(mut request) = stress {
+            if let Some(saver) = &mut request.saver {
+                saver.builds(&executions);
+            }
             // Even a caught adapter panic must produce a stress document.
             details.stress = Some(Box::new(stress::StressReport::new(request.schedule)));
             match caught(context.stress_loop(

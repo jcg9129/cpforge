@@ -35,11 +35,11 @@ pub use edit::{EditError, edit_text, edit_toml, edit_toml_replay};
 pub(crate) use lock::checked_path;
 pub use lock::{LockOptions, WorkspaceGuard, WorkspaceLock};
 pub(crate) use publish::copy_stream;
-pub(crate) use publish::publish_notes;
 pub use publish::{
     atomic_replace, publish_dir_noclobber, publish_file_noclobber,
     publish_file_noclobber_from_reader,
 };
+pub(crate) use publish::{publish_failure_noclobber, publish_notes};
 pub use record::{
     MalformedRecord, Record, classify_tool_record, classify_user_record,
     classify_user_record_spanned, read_tool_record, read_user_record,
@@ -48,7 +48,7 @@ pub(crate) use record::{RECORD_SIZE_LIMIT, RecordBytes, read_record_bytes};
 pub(crate) use recovery::exact_temp_name;
 pub(crate) use sys::is_link;
 pub use walk::{SkipReason, Skipped, WalkReport, measure_tree, remove_tree};
-pub(crate) use walk::{measure_owned_tree, remove_owned_tree};
+pub(crate) use walk::{measure_owned_tree, remove_owned_tree, sync_owned_tree};
 #[cfg(all(
     feature = "storage-test-hooks",
     any(target_os = "linux", target_os = "macos")
@@ -225,6 +225,7 @@ pub struct TestHooks {
     pub fail_pre_commit_sync: bool,
     pub fail_write_disk_full: bool,
     pub fail_publish_permission_denied: bool,
+    pub fail_publish_disk_full: bool,
     /// Simulate an independent creator after temp preparation, before a file
     /// no-clobber publication attempts to commit.
     pub before_file_publish: Option<fn(&std::path::Path)>,

@@ -143,6 +143,9 @@ jobs:
       - name: Record the full batch stress plateau
         timeout-minutes: 10
         run: cargo test --workspace --lib --all-features --locked st_l06_batch_plateau -- --ignored --test-threads=1 --nocapture
+      - name: Record the stress plateau with saved failures
+        timeout-minutes: 10
+        run: cargo test --workspace --lib --all-features --locked st_l08_failure_plateau -- --ignored --test-threads=1 --nocapture
       - name: Record the full stress event lifecycle
         timeout-minutes: 10
         run: cargo test --workspace --lib --all-features --locked st_l16_engine_events -- --ignored --test-threads=1 --nocapture

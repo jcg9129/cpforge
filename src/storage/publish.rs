@@ -155,10 +155,31 @@ pub fn publish_dir_noclobber(
     source: impl AsRef<Path>,
     target: impl AsRef<Path>,
 ) -> Result<Published, StorageError> {
-    let staging = guard.root().join(".cpforge/staging");
-    let source = guard.root().join(source.as_ref());
+    let staging = guard.root().join(".cpforge").join("staging");
+    publish_directory(guard, &staging, source.as_ref(), target.as_ref())
+}
+
+/// Publication from a leased job's failure staging area. The owner capability
+/// prevents admission pruning while the caller stages, publishes and reports.
+pub(crate) fn publish_failure_noclobber(
+    guard: &WorkspaceGuard<'_>,
+    owner: &super::job::JobOwner,
+    source: &Path,
+    target: &Path,
+) -> Result<Published, StorageError> {
+    let staging = owner.directory().join("failures");
+    publish_directory(guard, &staging, source, target)
+}
+
+fn publish_directory(
+    guard: &WorkspaceGuard<'_>,
+    staging: &Path,
+    source: &Path,
+    target: &Path,
+) -> Result<Published, StorageError> {
+    let source = guard.root().join(source);
     // Establish lexical ownership before any filesystem check or cleanup.
-    if !source.strip_prefix(&staging).is_ok_and(|relative| {
+    if !source.strip_prefix(staging).is_ok_and(|relative| {
         relative.components().next().is_some()
             && relative
                 .components()
@@ -170,8 +191,8 @@ pub fn publish_dir_noclobber(
         error.cleanup = Cleanup::Pending(source.clone());
         error
     })?;
-    let target_path = guard.root().join(target.as_ref());
-    let checked_target = destination(guard, target.as_ref());
+    let target_path = guard.root().join(target);
+    let checked_target = destination(guard, target);
     // An overlapping target may contain existing user data inside the source.
     // Refuse before any error can trigger disposal of that tree.
     if target_path.starts_with(&source) || source.starts_with(&target_path) {
@@ -193,7 +214,13 @@ pub fn publish_dir_noclobber(
         walk::sync_tree(guard, &source)?;
         super::crash::point("dir_noclobber.staging_synced");
         #[cfg(feature = "storage-test-hooks")]
-        let published = if guard.test_hooks.fail_publish_permission_denied {
+        let published = if guard.test_hooks.fail_publish_disk_full {
+            #[cfg(unix)]
+            let code = libc::ENOSPC;
+            #[cfg(windows)]
+            let code = windows_sys::Win32::Foundation::ERROR_DISK_FULL as i32;
+            Err(io::Error::from_raw_os_error(code))
+        } else if guard.test_hooks.fail_publish_permission_denied {
             Err(io::Error::from(io::ErrorKind::PermissionDenied))
         } else if guard.test_hooks.force_directory_unsupported {
             Err(io::Error::from_raw_os_error(unsupported_code()))

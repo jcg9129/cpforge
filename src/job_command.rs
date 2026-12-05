@@ -1541,7 +1541,7 @@ fn execute(
     executor: &mut crate::jobs::engine::SupervisorExecutor,
     hooks: &mut dyn PhaseHooks,
 ) -> Result<Arc<FinalizedReport>, Error> {
-    let mut retirement = crate::jobs::engine::stress::KeepFailures;
+    let mut retirement = crate::jobs::engine::stress::NoRetirementHooks;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let report = if engine.kind() == JobKind::Stress {

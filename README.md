@@ -13,9 +13,10 @@ and the workspace commands (`init`, `add`, `build`, `test`, `run`, `cmd`,
 `status`, `clean` and others) are implemented and tested in CI on Linux and
 macOS. On Windows the CLI builds, but commands that start processes refuse
 until a Windows supervisor exists. Batch stress searches reuse checkers and
-validators, build each role once, and keep failures in the job's iteration
-directories. Saved failures, stress replay, interactive judging and fetching
-are not available yet.
+validators, build each role once, and save up to 20 failures per job under
+the problem's `stress/failures/` directory, with evidence and preserved programs
+within fixed size caps. Stress replay, interactive judging and fetching are
+not available yet.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own
 programs; it is not a security sandbox. See the [roadmap](ROADMAP.md) for

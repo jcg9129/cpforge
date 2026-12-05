@@ -72,19 +72,12 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
     }
     let failures = checked_array(&v.failures, 20, |failure| {
         let saved = match failure.saved {
-            SaveOutcome::NotSaved(reason) => obj([
-                ("kind", s("not_saved")),
-                (
-                    "reason",
-                    s(match reason {
-                        NotSavedReason::Io => "io",
-                        NotSavedReason::ResourcesHeld => "resources_held",
-                    }),
-                ),
-            ]),
-            SaveOutcome::Staged => obj([
+            SaveOutcome::NotSaved(reason) => {
+                obj([("kind", s("not_saved")), ("reason", s(reason.token()))])
+            }
+            SaveOutcome::Staged(reason) => obj([
                 ("kind", s("not_promoted")),
-                ("reason", s("io")),
+                ("reason", s(reason.token())),
                 ("path", s(format!("failures/{}", failure.id))),
                 ("message", Value::Null),
             ]),
@@ -104,7 +97,7 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
                 obj([
                     ("kind", s("promoted")),
                     ("path", rel(&path, 166)?),
-                    ("binaries", s("none")),
+                    ("binaries", s(failure.binaries.token())),
                 ])
             }
         };
@@ -172,7 +165,7 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
         ),
         ("runs", u(v.counters.runs_started)),
         ("captured_bytes", u(v.counters.captured_bytes)),
-        ("binaries_bytes", u(0)),
+        ("binaries_bytes", u(v.binaries_bytes)),
         ("classes", Value::Array(classes)),
         ("failures", failures),
         ("failures_dropped", u(v.counters.failures_dropped)),

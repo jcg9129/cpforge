@@ -96,16 +96,6 @@ impl JobCommand for StressSearch {
         } else {
             Vec::new()
         };
-        if data
-            .details
-            .stress
-            .as_ref()
-            .is_some_and(|s| s.counters.not_saved != 0 && s.failures.is_empty())
-        {
-            lines.push(
-                "failures kept in job iterations; saving failures is not available yet".into(),
-            );
-        }
         // The verdict token: a test-job label would call a harness failure
         // an invalid answer.
         lines.push(format!("stress: {}", data.result.verdict.wire_token()));
@@ -245,6 +235,10 @@ pub(super) fn prepare_request(
     )
     .map_err(|e| Error::Config(e.to_string()))?;
     let mut request = StressRequest::planned(templates, schedule, target.compare.value.clone());
+    request.saver = Some(Box::new(
+        crate::jobs::engine::stress::FailureSaver::prepare(ready)
+            .map_err(|e| Error::Workspace(e.to_string()))?,
+    ));
     request.validator_profile = judging
         .check
         .validator

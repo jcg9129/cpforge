@@ -19,9 +19,12 @@ use std::time::{Duration, Instant};
 
 mod classification;
 mod engine;
+mod promotion;
 mod report;
 pub(crate) use engine::IterationExecution;
 pub use engine::StressRequest;
+pub use promotion::Binaries;
+pub(crate) use promotion::FailureSaver;
 pub use report::*;
 mod retirement;
 pub use classification::*;

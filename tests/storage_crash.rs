@@ -301,3 +301,188 @@ fn crash_child() {
     }
     panic!("crash point was not reached");
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn stress_crash(point: &str, committed: bool, parents: bool) {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let dir = Directory::new();
+    fs::create_dir_all(dir.path("problems/A")).unwrap();
+    fs::create_dir_all(dir.path(".cpforge")).unwrap();
+    fs::write(dir.path("cpforge.toml"), "schema = 1\n").unwrap();
+    fs::write(dir.path("user.toml"), "schema = 1\n").unwrap();
+    fs::write(
+        dir.path(".cpforge/job-seq"),
+        "schema = 1\nepoch = '0123456789abcdef0123456789abcdef'\nnext = '0'\n",
+    )
+    .unwrap();
+    fs::write(dir.path("problems/A/problem.toml"), "schema = 1\n[problem]\nid = 'local:A'\n[config]\nlanguage = 'python'\n[stress]\ngenerator = { sources = ['gen.py'], language = 'python' }\nbrute = { sources = ['brute.py'], language = 'python' }\n").unwrap();
+    fs::write(dir.path("problems/A/gen.py"), "print('input')\n").unwrap();
+    fs::write(dir.path("problems/A/brute.py"), "print('answer')\n").unwrap();
+    fs::write(dir.path("problems/A/main.py"), "print('wrong')\n").unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cpf"));
+    command
+        .current_dir(&dir.0)
+        .args([
+            "--problem",
+            "A",
+            "--config",
+            "user.toml",
+            "stress",
+            "--json",
+            "--seed",
+            "0",
+            "--iterations",
+            "1",
+        ])
+        .env("CPF_STORAGE_CRASH_AT", point)
+        .env_remove("CPF_STORAGE_PAUSE_AT")
+        .env_remove("CPF_STORAGE_STRESS_FAULT")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // SAFETY: this child-only hook performs one async-signal-safe system call
+    // with a stack-owned argument, and does not acquire a Rust lock.
+    unsafe {
+        command.pre_exec(|| {
+            let limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::setrlimit(libc::RLIMIT_CORE, &limit) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
+    let mut child = command.spawn().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let out = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).unwrap();
+        bytes
+    });
+    let err = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stderr.read_to_end(&mut bytes).unwrap();
+        bytes
+    });
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("stress crash watchdog");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_aborted(
+        &Output {
+            status,
+            stdout: out.join().unwrap(),
+            stderr: err.join().unwrap(),
+        },
+        point,
+    );
+    let job = fs::read_dir(dir.path(".cpforge/runs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let id = "f-0123456789abcdef0123456789abcdef-0-0";
+    let staged = job.join("failures").join(id);
+    let published = dir.path("problems/A/stress/failures").join(id);
+    assert_eq!(staged.exists(), !committed);
+    assert_eq!(published.exists(), committed);
+    assert_eq!(
+        dir.path("problems/A/stress/failures").exists(),
+        parents || committed
+    );
+    let path = if committed { &published } else { &staged };
+    let manifest: toml_edit::DocumentMut = fs::read_to_string(path.join("failure.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(manifest["id"].as_str(), Some(id));
+    for file in manifest["file"].as_array_of_tables().unwrap() {
+        use sha2::{Digest, Sha256};
+        let path = file["path"]
+            .as_str()
+            .unwrap()
+            .split('/')
+            .fold(path.clone(), |p, c| p.join(c));
+        let bytes = fs::read(path).unwrap();
+        assert_eq!(file["bytes"].as_str().unwrap(), bytes.len().to_string());
+        assert_eq!(
+            file["sha256"].as_str().unwrap(),
+            format!("{:x}", Sha256::digest(&bytes))
+        );
+    }
+    let lock = dir.lock();
+    let guard = lock.acquire("recover stress crash").unwrap();
+    assert!(guard.recovery_warning().is_none());
+    drop(guard);
+    // Job-side staging survives ordinary recovery, then pruning owns its removal.
+    assert_eq!(staged.exists(), !committed);
+    let cleaned = Command::new(env!("CARGO_BIN_EXE_cpf"))
+        .current_dir(&dir.0)
+        .args(["clean", "--apply"])
+        .env_remove("CPF_STORAGE_CRASH_AT")
+        .env_remove("CPF_STORAGE_PAUSE_AT")
+        .output()
+        .unwrap();
+    assert!(cleaned.status.success(), "{cleaned:?}");
+    assert!(!job.exists());
+    let output = Command::new(env!("CARGO_BIN_EXE_cpf"))
+        .current_dir(&dir.0)
+        .args([
+            "--problem",
+            "A",
+            "--config",
+            "user.toml",
+            "stress",
+            "--seed",
+            "1",
+            "--iterations",
+            "1",
+        ])
+        .env_remove("CPF_STORAGE_CRASH_AT")
+        .env_remove("CPF_STORAGE_PAUSE_AT")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!job.exists());
+    assert_eq!(
+        fs::read_dir(dir.path("problems/A/stress/failures"))
+            .unwrap()
+            .count(),
+        if committed { 2 } else { 1 }
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn st_c02_complete_job_side_staging_survives_until_job_pruning() {
+    stress_crash("stress.failure_staged", false, false);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn st_c03_empty_failure_parents_accept_the_next_publication() {
+    stress_crash("stress.failure_parents", false, true);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn st_c04_publish_commit_leaves_complete_failure_outside_job() {
+    stress_crash("dir_noclobber.renamed", true, true);
+    stress_crash("stress.failure_published", true, true);
+}

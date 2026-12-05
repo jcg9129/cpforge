@@ -86,7 +86,14 @@
 //! and of the raw console drain milestone, for subprocess timing fixtures.
 //! `CPF_STORAGE_PERSISTENCE_STATS=<path>` records queue credit wait, service
 //! cycle samples and W-to-finished timing after the engine returns.
-//! `persist.write` pauses the persistence worker before a write.
+//! `persist.write` pauses the persistence worker before a write;
+//! `persist.report` pauses report publication while its job lease is held.
+//! Saved-failure points: `stress.failure_staged`, `stress.failure_parents`,
+//! `stress.failure_published`, and `stress.iteration_persisted`. The barrier
+//! `stress.promote` pauses after staging and before lock acquisition.
+//! `CPF_STORAGE_STRESS_FAULT` selects `stage` (ENOSPC on out/candidate),
+//! `stage_eio`, `publish` (ENOSPC at the rename), `huge_argv`,
+//! `cross_filesystem`, `unsupported`, or `uncertain` (post-commit sync).
 //! `judge.finish` pauses a judge run's evidence/scratch-removal work (on its
 //! post-run worker, or on the creation thread when no credit was free).
 //! File-I/O workers share this barrier protocol at `file_io.before_listing`,

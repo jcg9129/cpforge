@@ -1119,6 +1119,7 @@ impl Persistence for JobPersistence {
                 return failed(PersistError::Io { os_error: None });
             }
             self.report_attempted = true;
+            crate::storage::crash::barrier("persist.report");
             let index = self.pending.len();
             if report.job.dir != self._owner.directory()
                 || !report.job.dir.starts_with(&report.workspace)

@@ -99,6 +99,7 @@ pub struct FailureRef {
     pub seed: u64,
     pub decision: BatchDecision,
     pub saved: SaveOutcome,
+    pub binaries: Binaries,
     pub runs: Vec<(BatchRole, r::RunClass)>,
     pub records: Vec<SettledRun>,
 }
@@ -107,6 +108,7 @@ pub struct StressReport {
     pub schedule: Schedule,
     pub stop: Stop,
     pub counters: StressCounters,
+    pub binaries_bytes: u64,
     pub classes: [Option<ClassAggregate>; 8],
     pub timing: [RoleTiming; 5],
     pub failures: Vec<FailureRef>,
@@ -121,6 +123,7 @@ impl StressReport {
                 iteration: None,
             },
             counters: StressCounters::default(),
+            binaries_bytes: 0,
             classes: Default::default(),
             timing: Default::default(),
             failures: Vec::new(),
@@ -196,6 +199,7 @@ impl StressReport {
                 seed,
                 decision,
                 saved,
+                binaries: Binaries::None,
                 records: result.records,
                 runs: evidence
                     .iter()
@@ -239,14 +243,17 @@ impl StressReport {
         for failure in &self.failures {
             // Report §8: the id or "not saved", then the saved outcome.
             let (id, saved) = match failure.saved {
-                SaveOutcome::Promoted => (failure.id.to_string(), "promoted"),
-                SaveOutcome::Staged => (failure.id.to_string(), "not_promoted"),
+                SaveOutcome::Promoted => (
+                    failure.id.to_string(),
+                    format!("promoted binaries {}", failure.binaries.token()),
+                ),
+                SaveOutcome::Staged(reason) => (
+                    failure.id.to_string(),
+                    format!("not_promoted {}", reason.token()),
+                ),
                 SaveOutcome::NotSaved(reason) => (
                     "not saved".to_owned(),
-                    match reason {
-                        NotSavedReason::ResourcesHeld => "not_saved resources_held",
-                        NotSavedReason::Io => "not_saved io",
-                    },
+                    format!("not_saved {}", reason.token()),
                 ),
             };
             lines.push(format!(
@@ -279,8 +286,11 @@ impl StressReport {
             }
         }
         lines.push(format!(
-            "failures: {} saved, {} promoted, {} not saved, 0 binaries bytes",
-            self.counters.saved, self.counters.promoted, self.counters.not_saved
+            "failures: {} saved, {} promoted, {} not saved, {} binaries bytes",
+            self.counters.saved,
+            self.counters.promoted,
+            self.counters.not_saved,
+            self.binaries_bytes
         ));
         if !self.cleanup_failed.paths.is_empty() {
             lines.push(format!(

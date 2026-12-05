@@ -208,6 +208,8 @@ impl CleanupFailure {
 pub enum NotSavedReason {
     ResourcesHeld,
     Io,
+    RetentionBudget,
+    ManifestTooLarge,
 }
 
 /// Saved-failure staging/promotion plugs into this hook. A hook must release accounting
@@ -215,14 +217,12 @@ pub enum NotSavedReason {
 /// moved judge files must also be deducted with `staging_release.moved`.
 /// Cancellation never interrupts a promotion already in progress.
 pub trait RetirementHooks {
-    /// A command without failure promotion keeps the first twenty failures as
-    /// evidence. No wire reason is invented for an unavailable saver.
-    fn saving_available(&self) -> bool {
-        true
-    }
-
     fn promote<'a>(&'a mut self, _runs: &'a [RetirementRun]) -> JobFuture<'a, SaveOutcome> {
         Box::pin(async { SaveOutcome::NotSaved(NotSavedReason::Io) })
+    }
+
+    fn take_cleanup_failures(&mut self) -> Vec<PathBuf> {
+        Vec::new()
     }
 
     /// Used by injected cleanup failures; normal removal uses the no-follow walker.
@@ -239,18 +239,44 @@ pub trait RetirementHooks {
 pub struct NoRetirementHooks;
 impl RetirementHooks for NoRetirementHooks {}
 
-#[derive(Debug, Default)]
-pub struct KeepFailures;
-impl RetirementHooks for KeepFailures {
-    fn saving_available(&self) -> bool {
-        false
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NotPromotedReason {
+    Exists,
+    LockBusy,
+    ProblemChanged,
+    PathBlocked,
+    CrossFilesystem,
+    Unsupported,
+    Io,
+}
+impl NotPromotedReason {
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Exists => "exists",
+            Self::LockBusy => "lock_busy",
+            Self::ProblemChanged => "problem_changed",
+            Self::PathBlocked => "path_blocked",
+            Self::CrossFilesystem => "cross_filesystem",
+            Self::Unsupported => "unsupported",
+            Self::Io => "io",
+        }
+    }
+}
+impl NotSavedReason {
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::ResourcesHeld => "resources_held",
+            Self::Io => "io",
+            Self::RetentionBudget => "retention_budget",
+            Self::ManifestTooLarge => "manifest_too_large",
+        }
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SaveOutcome {
     NotSaved(NotSavedReason),
-    Staged,
+    Staged(NotPromotedReason),
     Promoted,
 }
 
@@ -258,7 +284,7 @@ impl SaveOutcome {
     fn result(self) -> SaveResult {
         match self {
             Self::NotSaved(_) => SaveResult::NotSaved,
-            Self::Staged => SaveResult::Staged,
+            Self::Staged(_) => SaveResult::Staged,
             Self::Promoted => SaveResult::Promoted,
         }
     }
@@ -449,8 +475,7 @@ impl RetirementBatch {
         let resources_held = cleanup_failed.failed();
         #[cfg(any(test, feature = "storage-test-hooks"))]
         self.point(k, RetirementStep::Promote);
-        let keep_unsaved = disposition == Disposition::Save && !hooks.saving_available();
-        let saved = if disposition == Disposition::Save && !keep_unsaved {
+        let saved = if disposition == Disposition::Save {
             Some(if resources_held {
                 SaveOutcome::NotSaved(NotSavedReason::ResourcesHeld)
             } else {
@@ -463,6 +488,9 @@ impl RetirementBatch {
         } else {
             None
         };
+        for path in hooks.take_cleanup_failures() {
+            cleanup_failed.push(path);
+        }
         #[cfg(any(test, feature = "storage-test-hooks"))]
         self.point(k, RetirementStep::Settle);
         let mut settled = if matches!(disposition, Disposition::Save | Disposition::Keep) {
@@ -477,6 +505,7 @@ impl RetirementBatch {
                 }
             }
         }
+        crate::storage::crash::point("stress.iteration_persisted");
         // Snapshot only bounded cleanup/accounting handles, never evidence.
         let scratch: Vec<_> = self
             .runs
@@ -504,7 +533,7 @@ impl RetirementBatch {
         #[cfg(any(test, feature = "storage-test-hooks"))]
         self.point(k, RetirementStep::Remove);
         let mut confirmed_bytes = 0u64;
-        if !resources_held && disposition != Disposition::Keep && !keep_unsaved {
+        if !resources_held && disposition != Disposition::Keep {
             for (id, retained, release, staging) in scratch {
                 let directory = id.directory(owner.directory());
                 #[cfg(any(test, feature = "storage-test-hooks"))]
@@ -586,14 +615,7 @@ impl RetirementBatch {
         budget
             .release_retained(confirmed_bytes)
             .map_err(|_| AdmissionError::State)?;
-        lease.complete(
-            if keep_unsaved {
-                Some(SaveResult::NotSaved)
-            } else {
-                saved.map(SaveOutcome::result)
-            },
-            cleanup_failed.failed(),
-        )?;
+        lease.complete(saved.map(SaveOutcome::result), cleanup_failed.failed())?;
         #[cfg(any(test, feature = "storage-test-hooks"))]
         {
             self.probe

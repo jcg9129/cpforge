@@ -1441,7 +1441,7 @@ fn batch_classification_rows_s1_to_s8_decide_class_role_and_reason() {
 }
 
 #[test]
-fn saved_failure_id_canonical_parse_print_vectors() {
+fn st_f02_saved_failure_id_canonical_parse_print_vectors() {
     let epoch = "0123456789abcdef0123456789abcdef";
     for (sequence, iteration) in [(0, 0), (42, 17), (u64::MAX, u64::MAX)] {
         let text = format!("f-{epoch}-{sequence}-{iteration}");

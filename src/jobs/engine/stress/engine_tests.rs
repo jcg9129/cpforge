@@ -1846,7 +1846,7 @@ fn st_r16_real_batch_plateau_two_thousand_iterations() {
 }
 
 #[test]
-fn unavailable_saving_keeps_complete_failure_directories() {
+fn failed_saving_keeps_failure_metadata() {
     run_test(move || async move {
         let f = Fixture::new();
         let ready = ready(&f, "python", 0, &Tools);
@@ -1860,18 +1860,18 @@ fn unavailable_saving_keeps_complete_failure_directories() {
         };
         let report = Engine::stress(ready, req)
             .unwrap()
-            .run_stress(&mut executor, &mut persistence, &mut KeepFailures)
+            .run_stress(&mut executor, &mut persistence, &mut NoRetirementHooks)
             .await;
         assert_eq!(stress(&report).counters.saved, 0);
         assert_eq!(stress(&report).counters.not_saved, 1);
-        assert!(stress(&report).failures.is_empty());
+        assert_eq!(stress(&report).failures.len(), 1);
         assert_eq!(report.data().details.pre_delivery_exit.code, 1);
         for role in [BatchRole::Generator, BatchRole::Brute, BatchRole::Candidate] {
             let run = id(0, role).directory(&directory);
             for file in ["spec.json", "record.json", "cleanup.log"] {
                 assert!(run.join(file).is_file());
             }
-            assert!(run.join("out").join("stdout").is_file());
+            assert!(!run.join("out").exists());
         }
         wire(&report);
         drop((report, persistence, executor));
@@ -1945,6 +1945,170 @@ fn stress_report_encodes_every_role_and_other_kinds_refuse_stress_roles() {
         assert!(report::wire::read::read_roles(&value["roles"], false).is_err());
         // Other job kinds: report::wire::roles_tests (a passing test report).
         drop((report, persistence, executor));
+        released_budget(&budget).await;
+    });
+}
+
+fn saving_fixture(f: &Fixture, iterations: u64) -> (ReadyExecutionJob<'static>, StressRequest) {
+    use crate::config::{ConfigRequest, Environment, Operation, load_config};
+    f.write("problem/main.py", "source\n");
+    f.write("problem/gen.py", "generator\n");
+    f.write("problem/brute.py", "brute\n");
+    f.write("problem/val.py", "validator\n");
+    f.write("problem/check.py", "checker\n");
+    let target = f.target("python", "\n[check]\nkind = 'checker'\nvalidator = { sources = ['val.py'], language = 'python', profile = 'simple' }\nchecker = { sources = ['check.py'], language = 'python', profile = 'simple' }\n[stress]\ngenerator = { sources = ['gen.py'], language = 'python' }\nbrute = { sources = ['brute.py'], language = 'python' }\n");
+    let loaded = load_config(&ConfigRequest {
+        environment: Environment::default(),
+        platform: Platform::host(),
+        current_dir: f.0.clone(),
+        config_path: Some(f.path("user.toml")),
+        workspace_root: Some(f.0.clone()),
+        problem_file: Some(f.path("problem/problem.toml")),
+        operation: Operation::Stress,
+        ..ConfigRequest::default()
+    });
+    let registered = f.job(256 << 20, PrunePolicy::default());
+    let frozen = registered
+        .inputs()
+        .freeze_stress(
+            &f.store(),
+            &target,
+            loaded.judging().unwrap().unwrap(),
+            loaded.stress().unwrap().unwrap(),
+            &f.path("problem"),
+        )
+        .unwrap();
+    let ready = prepare_job(registered, frozen, &target, f.inputs(&Tools)).unwrap();
+    let mut request = request(&ready, iterations, true);
+    let ready: ReadyExecutionJob<'static> = ready.into();
+    request.saver = Some(Box::new(FailureSaver::prepare(&ready).unwrap()));
+    (ready, request)
+}
+
+#[test]
+fn st_l05_intent_at_retirement_finishes_actual_promotion() {
+    run_test(move || async move {
+        let f = Fixture::new();
+        let (ready, request) = saving_fixture(&f, 2);
+        let budget = ready.budget.clone();
+        let cancel = CancelState::new();
+        let intent = cancel.clone();
+        let mut persistence = JobPersistence::for_execution(&ready, None).unwrap();
+        let mut executor = Script {
+            fail_checkers: true,
+            ..Default::default()
+        };
+        let report = Engine::stress_with_cancellation(ready, request, cancel)
+            .unwrap()
+            .observe(move |point| {
+                if matches!(
+                    point,
+                    Point::StressRetire {
+                        iteration: 0,
+                        step: RetirementStep::Promote
+                    }
+                ) {
+                    intent.request_cancel(CancelSource::Api);
+                }
+            })
+            .run_stress(&mut executor, &mut persistence, &mut NoRetirementHooks)
+            .await;
+        let summary = stress(&report);
+        assert_eq!(summary.counters.retired, 1);
+        assert_eq!(summary.counters.saved, 1);
+        assert_eq!(summary.counters.promoted, 1);
+        assert_eq!(summary.stop.reason, StopReason::Cancelled);
+        assert_eq!(summary.failures[0].saved, SaveOutcome::Promoted);
+        wire(&report);
+        drop((report, persistence, executor));
+        released_budget(&budget).await;
+    });
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+#[ignore = "ten thousand failures with exact resource samples; dedicated stress CI step"]
+fn st_l08_failure_plateau_saves_exactly_twenty() {
+    if !isolated("st_l08_failure_plateau_saves_exactly_twenty", true) {
+        return;
+    }
+    run_test(move || async move {
+        supervisor::init_process().unwrap();
+        let f = Fixture::new();
+        let (ready, request) = saving_fixture(&f, 10_000);
+        let budget = ready.budget.clone();
+        let directory = ready.dir.clone();
+        let accounting = budget.clone();
+        let samples = Arc::new(Mutex::new(Vec::<PlateauSample>::new()));
+        let observed = samples.clone();
+        let creation = supervisor::global_bounds()
+            .unwrap()
+            .thread_credits
+            .try_reserve(1)
+            .unwrap();
+        let mut persistence = JobPersistence::for_execution(&ready, None).unwrap();
+        let mut executor = Script {
+            fail_checkers: true,
+            slots: true,
+            ..Default::default()
+        };
+        let engine = Engine::stress(ready, request)
+            .unwrap()
+            .observe(move |point| {
+                if let Point::StressRetired { iteration, debug } = point {
+                    assert_eq!(debug, RetirementDebug::default());
+                    let resources = supervisor::debug_counters();
+                    assert_eq!(resources.slots_in_use, 0);
+                    assert_eq!(resources.credits_in_use, 3);
+                    assert_eq!(resources.service_pending, 0);
+                    if (iteration + 1) % 1000 == 0 {
+                        let files = tree_size(&directory);
+                        let usage = accounting.usage();
+                        let process = supervisor::process_sample();
+                        assert_eq!(usage.reserved, 2 * STRESS_REPORT_BOUND as u64);
+                        let mut samples = observed.lock().unwrap();
+                        if let Some(first) = samples.first() {
+                            assert_eq!(files, first.files);
+                            assert_eq!(usage.retained, first.retained);
+                            assert_eq!(process.threads, first.process.threads);
+                            assert_eq!(process.descriptors, first.process.descriptors);
+                            assert!(process.resident <= first.process.resident + (16 << 20));
+                        }
+                        samples.push(PlateauSample {
+                            files,
+                            retained: usage.retained,
+                            process,
+                            threads: String::new(),
+                        });
+                    }
+                }
+            });
+        let report = engine
+            .run_stress(&mut executor, &mut persistence, &mut NoRetirementHooks)
+            .await;
+        let summary = stress(&report);
+        assert_eq!(summary.counters.retired, 10_000);
+        assert_eq!(summary.counters.runs_started, 50_000);
+        assert_eq!(summary.counters.saved, 20);
+        assert_eq!(summary.counters.promoted, 20);
+        assert_eq!(summary.counters.not_saved, 9_980);
+        assert_eq!(summary.counters.failures_dropped, 9_980);
+        assert_eq!(summary.failures.len(), 20);
+        assert!(
+            summary
+                .failures
+                .iter()
+                .all(|f| f.saved == SaveOutcome::Promoted)
+        );
+        assert_eq!(
+            fs::read_dir(f.path("problem/stress/failures"))
+                .unwrap()
+                .count(),
+            20
+        );
+        assert_eq!(samples.lock().unwrap().len(), 10);
+        wire(&report);
+        drop((report, persistence, executor, creation));
         released_budget(&budget).await;
     });
 }

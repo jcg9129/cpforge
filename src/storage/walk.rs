@@ -200,6 +200,28 @@ pub(crate) fn measure_owned_tree(root: &Path, path: &Path) -> Result<WalkReport,
     )
 }
 
+pub(crate) fn sync_owned_tree(root: &Path, path: &Path) -> Result<(), StorageError> {
+    let report = run_owned(
+        root,
+        path,
+        Action::Sync,
+        #[cfg(feature = "storage-test-hooks")]
+        None,
+        None,
+        None,
+    )?;
+    if let Some((path, error)) = report.errors.into_iter().next() {
+        return Err(StorageError::io(path, error));
+    }
+    if let Some(skipped) = report.skipped.into_iter().next() {
+        return Err(StorageError::io(
+            skipped.path,
+            io::Error::other("staging crosses a mount boundary"),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn remove_owned_tree(root: &Path, path: &Path) -> Result<WalkReport, StorageError> {
     run_owned(
         root,

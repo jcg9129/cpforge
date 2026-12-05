@@ -14,6 +14,7 @@ use crate::report::{self as r, Coverage, RunClass};
 /// argument (stress §§3.1-3.2), so a generator template carries no seed.
 #[derive(Debug)]
 pub struct StressRequest {
+    pub(crate) saver: Option<Box<FailureSaver>>,
     pub templates: BatchTemplates<Recipe>,
     pub assets: [Vec<crate::jobs::roles::StagedFile>; 5],
     pub schedule: Schedule,
@@ -68,6 +69,7 @@ impl StressRequest {
     ) -> Self {
         Self {
             templates,
+            saver: None,
             assets: Default::default(),
             schedule,
             comparator,
@@ -164,6 +166,7 @@ impl e::Context<'_> {
         details: &mut ReportDetails,
     ) -> Result<StressReport, AdmissionError> {
         let StressRequest {
+            mut saver,
             templates,
             assets,
             schedule,
@@ -539,8 +542,39 @@ impl e::Context<'_> {
             };
             #[cfg(any(test, feature = "storage-test-hooks"))]
             let probe = batch.probe();
+            if let Some(saver) = saver
+                .as_mut()
+                .filter(|_| lease.disposition() == Disposition::Save)
+            {
+                saver.iteration(super::promotion::SavingIteration {
+                    decision,
+                    seed,
+                    start: match schedule {
+                        Schedule::Search { start_seed, .. } => start_seed,
+                        Schedule::Replay { seed, .. } => seed,
+                    },
+                    answer: outputs[BatchRole::Brute.index()].is_some()
+                        && !invalid_answer
+                        && evidence.iter().any(|e| {
+                            e.role == BatchRole::Brute
+                                && e.class == RunClass::ExitedZero
+                                && e.stdout_complete
+                        }),
+                    evidence: evidence.clone(),
+                });
+            }
+            let retirement_hooks: &mut dyn RetirementHooks = match saver.as_mut() {
+                Some(saver) => saver.as_mut(),
+                None => &mut *hooks,
+            };
             let result = batch
-                .retire(lease, self.owner.clone(), self.budget, persistence, hooks)
+                .retire(
+                    lease,
+                    self.owner.clone(),
+                    self.budget,
+                    persistence,
+                    retirement_hooks,
+                )
                 .await?;
             #[cfg(any(test, feature = "storage-test-hooks"))]
             self.phase_point(Point::StressRetired {
@@ -563,7 +597,17 @@ impl e::Context<'_> {
                 .filter(|s| !matches!(s, SaveOutcome::NotSaved(_)))
                 .map(|_| id.clone());
             super::report::persistence_warnings(details, &result.records);
+            let attempted = result.saved.is_some();
             report.finish_iteration(id, seed, decision, result, &evidence);
+            if let Some(saver) = &mut saver {
+                report.binaries_bytes = saver.binaries_bytes;
+                if attempted {
+                    report.failures.last_mut().expect("save ref").binaries = saver.binaries;
+                }
+                for warning in saver.warnings() {
+                    e::warnings::push(details, warning);
+                }
+            }
             self.events.offer(EventPayload::IterationFinished {
                 iteration: k,
                 decision,

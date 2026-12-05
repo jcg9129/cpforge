@@ -959,9 +959,9 @@ fn actual_engine_values_fill_every_available_cap() {
 #[test]
 fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
     use e::stress::{
-        BatchDecision, BatchRole, ClassAggregate, CleanupFailure, FailureId, FailureRef,
-        IterationClass, IterationRunId, RoleTiming, SaveOutcome, Schedule, SearchBudget,
-        SettledRun, Stop, StopReason, StressCounters, StressDiagnostic, StressReport,
+        BatchDecision, BatchRole, Binaries, ClassAggregate, CleanupFailure, FailureId, FailureRef,
+        IterationClass, IterationRunId, NotPromotedReason, RoleTiming, SaveOutcome, Schedule,
+        SearchBudget, SettledRun, Stop, StopReason, StressCounters, StressDiagnostic, StressReport,
     };
     let class = r::RunClass::Infrastructure {
         causes: r::InfrastructureCauses::new([
@@ -1030,7 +1030,8 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         },
         seed: u64::MAX,
         decision,
-        saved: SaveOutcome::Staged,
+        saved: SaveOutcome::Staged(NotPromotedReason::Io),
+        binaries: Binaries::None,
         runs: BatchRole::ALL
             .into_iter()
             .map(|role| (role, class.clone()))
@@ -1043,6 +1044,7 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         diagnostics_dropped: u32::MAX,
     };
     let mut report = StressReport {
+        binaries_bytes: 256 << 20,
         schedule: Schedule::Search {
             start_seed: 1,
             budget: SearchBudget {

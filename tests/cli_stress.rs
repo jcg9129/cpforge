@@ -54,8 +54,8 @@ impl Fixture {
     fn problem(&self, config: &str, check: &str, stress: &str) {
         self.write("problems/A/problem.toml", &format!("schema = 1\n[problem]\nid = 'local:A'\n[config]\nlanguage = 'python'\n{config}\n{check}\n[stress]\ngenerator = {{ sources = ['gen.py'], language = 'python' }}\nbrute = {{ sources = ['brute.py'], language = 'python' }}\n{stress}\n"));
     }
-    fn run(&self, args: &[&str], code: i32) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cpf"))
+    fn start(&self, args: &[&str], env: &[(&str, &str)]) -> std::process::Child {
+        Command::new(env!("CARGO_BIN_EXE_cpf"))
             .current_dir(&self.0)
             .args(["--problem", "A", "--config"])
             .arg(self.path("user.toml"))
@@ -63,12 +63,19 @@ impl Fixture {
             .env_remove("CPF_STORAGE_CRASH_AT")
             .env_remove("CPF_STORAGE_PANIC_AT")
             .env_remove("CPF_STORAGE_PAUSE_AT")
+            .env_remove("CPF_STORAGE_STRESS_FAULT")
             .env_remove("CPF_HOOK_DEPTH")
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .unwrap();
+            .unwrap()
+    }
+    fn run(&self, args: &[&str], code: i32) -> Output {
+        Self::finish(self.start(args, &[]), args, code)
+    }
+    fn finish(mut child: std::process::Child, args: &[&str], code: i32) -> Output {
         let mut stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();
         let out = std::thread::spawn(move || {
@@ -465,14 +472,26 @@ fn st_r12_validation_gates_brute_and_answer_bytes_are_preserved() {
         );
         f.program(
             "check.py",
-            "import sys\nassert open(sys.argv[3], 'rb').read() == b'00\\n\\x00\\xff'\n",
+            "import sys\nassert open(sys.argv[3], 'rb').read() == b'00\\n\\x00\\xff'\nraise SystemExit(1)\n",
         );
         f.problem("", "[check]\nkind = 'checker'\nvalidator = { sources = ['val.py'], language = 'python', profile = 'simple' }\nchecker = { sources = ['check.py'], language = 'python', profile = 'simple' }", "");
         if let Some(doc) = f.search(
             &["--seed", "0", "--iterations", "1"],
-            if valid { 0 } else { 5 },
+            if valid { 1 } else { 5 },
         ) {
             assert_eq!(doc["stress"]["runs"], if valid { "5" } else { "2" });
+            let saved = failure_path(&f, &doc, 0);
+            let manifest = failure_manifest(&saved);
+            if valid {
+                assert_eq!(manifest["answer"].as_str(), Some("out/brute"));
+                assert_eq!(
+                    fs::read(saved.join("out").join("brute")).unwrap(),
+                    b"00\n\x00\xff"
+                );
+            } else {
+                assert!(manifest.get("answer").is_none());
+                assert!(!saved.join("out").join("brute").exists());
+            }
         }
     }
 }
@@ -492,8 +511,14 @@ fn st_r13_stop_on_failure_and_keep_going_exact_counts() {
         if let Some(doc) = f.search(&args, 1) {
             let s = &doc["stress"];
             assert_eq!(s["iterations"]["retired"], if keep { "30" } else { "5" });
-            assert_eq!(s["iterations"]["saved"], 0);
-            assert_eq!(s["iterations"]["not_saved"], if keep { "2" } else { "1" });
+            assert_eq!(s["iterations"]["saved"], if keep { 2 } else { 1 });
+            assert_eq!(s["iterations"]["promoted"], if keep { 2 } else { 1 });
+            assert_eq!(s["iterations"]["not_saved"], "0");
+            assert_eq!(s["failures_dropped"], "0");
+            assert_eq!(
+                s["failures"].as_array().unwrap().len(),
+                if keep { 2 } else { 1 }
+            );
             assert_eq!(s["classes"][0]["class"], "passed");
             assert_eq!(s["classes"][0]["count"], if keep { "28" } else { "4" });
             assert_eq!(s["classes"][1]["class"], "candidate_failure");
@@ -502,19 +527,22 @@ fn st_r13_stop_on_failure_and_keep_going_exact_counts() {
                 s["stop"]["reason"],
                 if keep { "iterations" } else { "failure" }
             );
-            let kept: &[u64] = if keep { &[4, 9] } else { &[4] };
-            for k in kept {
-                assert!(
-                    f.jobs()[0]
-                        .join("iterations")
-                        .join(format!("{k}.candidate"))
-                        .join("out")
-                        .join("stdout")
-                        .exists()
+            let saved: &[u64] = if keep { &[4, 9] } else { &[4] };
+            for (index, k) in saved.iter().enumerate() {
+                assert_eq!(s["failures"][index]["iteration"], k.to_string());
+                assert_eq!(s["failures"][index]["saved"]["kind"], "promoted");
+                let path = failure_path(&f, &doc, index);
+                assert_eq!(
+                    fs::read(path.join("input")).unwrap(),
+                    format!("{k}\n").as_bytes()
                 );
+                assert!(path.join("out").join("candidate").is_file());
+                let run = f.jobs()[0]
+                    .join("iterations")
+                    .join(format!("{k}.candidate"));
+                assert!(!run.join("out").exists());
+                assert!(run.join("record.json").is_file());
             }
-            // Saving adds manifests, promoted contents and failure refs in the next layer.
-            assert!(!f.path("problems/A/stress/failures").exists());
         }
     }
 }
@@ -819,5 +847,584 @@ fn stress_role_plan_errors_precede_admission_but_follow_the_platform_gate() {
             if cfg!(windows) { 10 } else { 7 },
         );
         f.unchanged(&seq);
+    }
+}
+
+fn failure_path(f: &Fixture, report: &Value, index: usize) -> PathBuf {
+    let path = report["stress"]["failures"][index]["saved"]["path"]
+        .as_str()
+        .unwrap();
+    f.path(path)
+}
+fn failure_manifest(path: &Path) -> toml_edit::DocumentMut {
+    fs::read_to_string(path.join("failure.toml"))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+fn verify_failure(path: &Path) -> toml_edit::DocumentMut {
+    use sha2::{Digest, Sha256};
+    let manifest = failure_manifest(path);
+    assert_eq!(manifest["schema"].as_integer(), Some(1));
+    assert_eq!(
+        manifest["id"].as_str(),
+        path.file_name().and_then(|n| n.to_str())
+    );
+    let mut previous = String::new();
+    for file in manifest["file"].as_array_of_tables().unwrap() {
+        let name = file["path"].as_str().unwrap();
+        assert!(previous.as_str() < name);
+        previous = name.to_owned();
+        let file_path = name.split('/').fold(path.to_owned(), |p, c| p.join(c));
+        let bytes = fs::read(file_path).unwrap();
+        assert_eq!(file["bytes"].as_str().unwrap(), bytes.len().to_string());
+        assert_eq!(
+            file["sha256"].as_str().unwrap(),
+            format!("{:x}", Sha256::digest(&bytes))
+        );
+    }
+    manifest
+}
+fn always_fails(f: &Fixture) {
+    f.program("main.py", "print('wrong')\n");
+}
+fn saved_count(f: &Fixture) -> usize {
+    fs::read_dir(f.path("problems/A/stress/failures")).map_or(0, |d| d.count())
+}
+
+#[test]
+fn st_f01_saved_checker_failure_layout_manifest_and_metadata() {
+    let f = Fixture::new();
+    always_fails(&f);
+    f.program("val.py", "import sys\nsys.stderr.write('validator')\n");
+    f.program("check.py", "open('report', 'w').write(\"<result outcome='wrong-answer'>wrong</result>\")\nraise SystemExit(1)\n");
+    f.problem("", "[check]\nkind = 'checker'\nvalidator = { sources = ['val.py'], language = 'python', profile = 'simple' }\nchecker = { sources = ['check.py'], language = 'python', profile = 'testlib' }", "");
+    if let Some(doc) = f.search(&["--seed", "42", "--iterations", "1"], 1) {
+        let path = failure_path(&f, &doc, 0);
+        let manifest = verify_failure(&path);
+        assert_eq!(manifest["seeds"]["generator"].as_str(), Some("42"));
+        assert_eq!(manifest["answer"].as_str(), Some("out/brute"));
+        assert_eq!(manifest["problem"].as_str(), Some("local:A"));
+        assert_eq!(manifest["class"].as_str(), Some("candidate_failure"));
+        assert_eq!(manifest["role"].as_str(), Some("checker"));
+        assert_eq!(manifest["run"].as_array_of_tables().unwrap().len(), 5);
+        assert_eq!(manifest["build"].as_array_of_tables().unwrap().len(), 5);
+        assert_eq!(doc["stress"]["iterations"]["saved"], 1);
+        assert_eq!(doc["stress"]["iterations"]["promoted"], 1);
+        assert_eq!(doc["stress"]["failures"][0]["saved"]["binaries"], "all");
+        assert_eq!(fs::read(path.join("input")).unwrap(), b"42\n");
+        assert_eq!(fs::read(path.join("out").join("brute")).unwrap(), b"42\n");
+        assert_eq!(
+            fs::read(path.join("out").join("candidate")).unwrap(),
+            b"wrong\n"
+        );
+        assert!(path.join("judge").join("checker").join("report").is_file());
+        for role in ["generator", "validator", "brute", "candidate", "checker"] {
+            assert!(path.join("err").join(role).is_file());
+            assert!(path.join("bin").join(role).is_dir());
+            let run = f.jobs()[0].join("iterations").join(format!("0.{role}"));
+            let mut names = fs::read_dir(run)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect::<Vec<_>>();
+            names.sort();
+            assert_eq!(
+                names,
+                ["cleanup.log", "record.json", "spec.json"].map(std::ffi::OsString::from)
+            );
+        }
+        assert_eq!(
+            fs::read_dir(f.jobs()[0].join("failures")).unwrap().count(),
+            0
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn st_f03_concurrent_jobs_allocate_distinct_failure_ids() {
+    let f = Fixture::new();
+    always_fails(&f);
+    let args = [
+        "stress",
+        "--json",
+        "--seed",
+        "0",
+        "--iterations",
+        "2",
+        "--keep-going",
+    ];
+    let first = f.start(&args, &[]);
+    let second = f.start(&args, &[]);
+    let first = wire::read::read_json(&Fixture::finish(first, &args, 1).stdout).unwrap();
+    let second = wire::read::read_json(&Fixture::finish(second, &args, 1).stdout).unwrap();
+    let mut ids = std::collections::HashSet::new();
+    for doc in [&first, &second] {
+        assert_eq!(doc["stress"]["iterations"]["promoted"], 2);
+        for failure in doc["stress"]["failures"].as_array().unwrap() {
+            assert_eq!(failure["saved"]["kind"], "promoted");
+            assert!(ids.insert(failure["id"].as_str().unwrap()));
+        }
+    }
+    assert_ne!(
+        first["job"]["sequence"]["n"],
+        second["job"]["sequence"]["n"]
+    );
+    assert_eq!(saved_count(&f), 4);
+}
+
+#[test]
+fn st_f05_existing_failure_is_unchanged_and_staging_is_named() {
+    let f = Fixture::new();
+    always_fails(&f);
+    let id = "f-0123456789abcdef0123456789abcdef-0-0";
+    f.write(
+        &format!("problems/A/stress/failures/{id}/sentinel"),
+        "existing",
+    );
+    if let Some(doc) = f.search(&["--seed", "0", "--iterations", "1"], 1) {
+        let outcome = &doc["stress"]["failures"][0]["saved"];
+        assert_eq!(outcome["kind"], "not_promoted");
+        assert_eq!(outcome["reason"], "exists");
+        let staged = outcome["path"]
+            .as_str()
+            .unwrap()
+            .split('/')
+            .fold(f.jobs()[0].clone(), |p, c| p.join(c));
+        verify_failure(&staged);
+        assert_eq!(
+            fs::read(f.path(&format!("problems/A/stress/failures/{id}/sentinel"))).unwrap(),
+            b"existing"
+        );
+        assert_eq!(doc["stress"]["iterations"]["saved"], 1);
+        assert_eq!(doc["stress"]["iterations"]["promoted"], 0);
+    }
+}
+
+#[test]
+fn st_f06_first_twenty_failures_are_saved_and_rest_counted() {
+    let f = Fixture::new();
+    always_fails(&f);
+    if let Some(doc) = f.search(&["--seed", "0", "--iterations", "25", "--keep-going"], 1) {
+        assert_eq!(doc["stress"]["iterations"]["saved"], 20);
+        assert_eq!(doc["stress"]["iterations"]["promoted"], 20);
+        assert_eq!(doc["stress"]["iterations"]["not_saved"], "5");
+        assert_eq!(doc["stress"]["failures_dropped"], "5");
+        assert_eq!(doc["stress"]["failures"].as_array().unwrap().len(), 20);
+        assert_eq!(saved_count(&f), 20);
+        for (k, failure) in doc["stress"]["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(failure["iteration"], k.to_string());
+            verify_failure(&failure_path(&f, &doc, k));
+        }
+        assert_eq!(
+            fs::read_dir(f.jobs()[0].join("iterations"))
+                .unwrap()
+                .count(),
+            60
+        );
+        assert_eq!(
+            fs::read_dir(f.jobs()[0].join("failures")).unwrap().count(),
+            0
+        );
+    }
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+fn fault_report(f: &Fixture, fault: &str, count: &str) -> Value {
+    let args = [
+        "stress",
+        "--json",
+        "--seed",
+        "0",
+        "--iterations",
+        count,
+        "--keep-going",
+    ];
+    let output = Fixture::finish(
+        f.start(&args, &[("CPF_STORAGE_STRESS_FAULT", fault)]),
+        &args,
+        1,
+    );
+    wire::read::read_json(&output.stdout).unwrap()
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn st_f09_enospc_during_staging_and_publication() {
+    for fault in ["stage", "publish"] {
+        let f = Fixture::new();
+        always_fails(&f);
+        let doc = fault_report(&f, fault, "1");
+        let outcome = &doc["stress"]["failures"][0]["saved"];
+        assert_eq!(
+            outcome["kind"],
+            if fault == "stage" {
+                "not_saved"
+            } else {
+                "not_promoted"
+            }
+        );
+        assert_eq!(outcome["reason"], "io");
+        assert_eq!(saved_count(&f), 0);
+        let staged = fs::read_dir(f.jobs()[0].join("failures")).unwrap().count();
+        assert_eq!(staged, usize::from(fault == "publish"));
+        if fault == "publish" {
+            let path = f.jobs()[0]
+                .join("failures")
+                .join(doc["stress"]["failures"][0]["id"].as_str().unwrap());
+            verify_failure(&path);
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+fn at_promotion(f: &Fixture, action: impl FnOnce(), hold: Option<Duration>) -> Value {
+    let barrier = f.path("barrier");
+    fs::create_dir(&barrier).unwrap();
+    let args = ["stress", "--json", "--seed", "0", "--iterations", "1"];
+    let mut child = f.start(
+        &args,
+        &[
+            ("CPF_STORAGE_PAUSE_AT", "stress.promote"),
+            ("CPF_STORAGE_BARRIER_DIR", barrier.to_str().unwrap()),
+        ],
+    );
+    wait_marker(&mut child, "stress.promote");
+    action();
+    fs::write(barrier.join("stress.promote.release"), b"").unwrap();
+    if let Some(duration) = hold {
+        std::thread::sleep(duration);
+    }
+    let output = Fixture::finish(child, &args, 1);
+    wire::read::read_json(&output.stdout).unwrap()
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn st_f10_workspace_lock_timeout_keeps_staged_failure() {
+    let f = Fixture::new();
+    always_fails(&f);
+    let lock = cpforge::storage::WorkspaceLock::new(&f.0).unwrap();
+    let mut guard = None;
+    let doc = at_promotion(
+        &f,
+        || {
+            guard = Some(lock.acquire("held fixture").unwrap());
+        },
+        Some(Duration::from_secs(11)),
+    );
+    drop(guard);
+    assert_eq!(doc["stress"]["failures"][0]["saved"]["reason"], "lock_busy");
+    assert_eq!(doc["stress"]["iterations"]["saved"], 1);
+    assert_eq!(doc["stress"]["iterations"]["promoted"], 0);
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn st_f11_removed_problem_is_not_recreated() {
+    let f = Fixture::new();
+    always_fails(&f);
+    let doc = at_promotion(
+        &f,
+        || fs::remove_dir_all(f.path("problems/A")).unwrap(),
+        None,
+    );
+    assert_eq!(
+        doc["stress"]["failures"][0]["saved"]["reason"],
+        "problem_changed"
+    );
+    assert!(!f.path("problems/A").exists());
+}
+
+#[test]
+fn st_f12_blocked_stress_path_is_preserved() {
+    for link in [false, true] {
+        let f = Fixture::new();
+        always_fails(&f);
+        #[cfg(unix)]
+        if link {
+            std::os::unix::fs::symlink("missing", f.path("problems/A/stress")).unwrap();
+        }
+        if !link {
+            f.write("problems/A/stress", "blocked");
+        }
+        if let Some(doc) = f.search(&["--seed", "0", "--iterations", "1"], 1) {
+            assert_eq!(
+                doc["stress"]["failures"][0]["saved"]["reason"],
+                "path_blocked"
+            );
+            if link {
+                assert_eq!(
+                    fs::read_link(f.path("problems/A/stress")).unwrap(),
+                    Path::new("missing")
+                );
+            } else {
+                assert_eq!(fs::read(f.path("problems/A/stress")).unwrap(), b"blocked");
+            }
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn st_f15_manifest_limit_is_checked_before_writing() {
+    let f = Fixture::new();
+    always_fails(&f);
+    let doc = fault_report(&f, "huge_argv", "1");
+    assert_eq!(doc["stress"]["failures"][0]["saved"]["kind"], "not_saved");
+    assert_eq!(
+        doc["stress"]["failures"][0]["saved"]["reason"],
+        "manifest_too_large"
+    );
+    assert_eq!(doc["stress"]["iterations"]["saved"], 0);
+    assert_eq!(doc["stress"]["iterations"]["not_saved"], "1");
+    assert_eq!(
+        fs::read_dir(f.jobs()[0].join("failures")).unwrap().count(),
+        0
+    );
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn st_f16_twenty_failed_staging_attempts_then_count_only() {
+    let f = Fixture::new();
+    always_fails(&f);
+    f.program("val.py", "pass\n");
+    f.program("check.py", "raise SystemExit(1)\n");
+    f.problem("", "[check]\nkind = 'checker'\nvalidator = { sources = ['val.py'], language = 'python', profile = 'simple' }\nchecker = { sources = ['check.py'], language = 'python', profile = 'simple' }", "");
+    let doc = fault_report(&f, "stage_eio", "25");
+    let stress = &doc["stress"];
+    assert_eq!(stress["iterations"]["saved"], 0);
+    assert_eq!(stress["iterations"]["not_saved"], "25");
+    assert_eq!(stress["failures"].as_array().unwrap().len(), 20);
+    assert_eq!(stress["failures_dropped"], "5");
+    for failure in stress["failures"].as_array().unwrap() {
+        assert_eq!(failure["saved"]["reason"], "io");
+        for run in failure["runs"].as_array().unwrap() {
+            assert!(
+                run["record"]["path"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("iterations/")
+            );
+        }
+    }
+    let job = &f.jobs()[0];
+    let dirs = fs::read_dir(job.join("iterations"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect::<Vec<_>>();
+    assert_eq!(dirs.len(), 100);
+    for dir in dirs {
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+    }
+    assert_eq!(fs::read_dir(job.join("failures")).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+fn padded_candidate(f: &Fixture, bytes: u64) {
+    f.program("main.py", "printf 'wrong\\n'\nexit 0\n");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(f.path("problems/A/main.py"))
+        .unwrap()
+        .set_len(bytes)
+        .unwrap();
+    f.problem("run = { argv = ['/bin/sh', '{source}'] }", "", "");
+}
+
+#[cfg(unix)]
+#[test]
+fn st_f07_program_over_role_cap_is_omitted() {
+    let f = Fixture::new();
+    padded_candidate(&f, (64 << 20) + 1);
+    let doc = f.search(&["--seed", "0", "--iterations", "1"], 1).unwrap();
+    let manifest = verify_failure(&failure_path(&f, &doc, 0));
+    let candidate = &manifest["build"]
+        .as_array_of_tables()
+        .unwrap()
+        .get(0)
+        .unwrap();
+    assert_eq!(candidate["role"].as_str(), Some("candidate"));
+    assert_eq!(candidate["omitted"].as_str(), Some("too_large"));
+    assert!(candidate.get("program").is_none());
+    assert_eq!(doc["stress"]["failures"][0]["saved"]["binaries"], "partial");
+    // Replay remains a usage refusal until its command is implemented.
+    f.run(
+        &[
+            "stress",
+            "--replay-binaries",
+            doc["stress"]["failures"][0]["id"].as_str().unwrap(),
+        ],
+        2,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn st_f08_program_copies_obey_the_job_cap_in_save_order() {
+    let f = Fixture::new();
+    padded_candidate(&f, 60 << 20);
+    let doc = f
+        .search(&["--seed", "0", "--iterations", "5", "--keep-going"], 1)
+        .unwrap();
+    assert_eq!(doc["stress"]["iterations"]["promoted"], 5);
+    for index in 0..5 {
+        let path = failure_path(&f, &doc, index);
+        let manifest = failure_manifest(&path);
+        let candidate = manifest["build"]
+            .as_array_of_tables()
+            .unwrap()
+            .get(0)
+            .unwrap();
+        if index < 4 {
+            assert!(candidate.get("omitted").is_none());
+            assert_eq!(
+                fs::metadata(path.join("bin").join("candidate").join("main.py"))
+                    .unwrap()
+                    .len(),
+                60 << 20
+            );
+            assert_eq!(doc["stress"]["failures"][index]["saved"]["binaries"], "all");
+        } else {
+            assert_eq!(candidate["omitted"].as_str(), Some("job_cap"));
+            assert_eq!(
+                doc["stress"]["failures"][index]["saved"]["binaries"],
+                "partial"
+            );
+        }
+    }
+    let copied = doc["stress"]["binaries_bytes"]
+        .as_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!(((240 << 20)..=(256 << 20)).contains(&copied));
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+fn wait_marker(child: &mut std::process::Child, name: &str) {
+    use std::io::BufRead;
+    let stdout = child.stdout.take().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let _ = send.send((reader.into_inner(), line));
+    });
+    let (stdout, line) = receive
+        .recv_timeout(Duration::from_secs(120))
+        .unwrap_or_else(|e| {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("barrier {name}: {e}");
+        });
+    child.stdout = Some(stdout);
+    assert_eq!(line.trim(), format!("CPF-PAUSED {name}"));
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn st_f09_lease_protects_staging_until_report_publication() {
+    for fault in ["stage", "publish"] {
+        let f = Fixture::new();
+        always_fails(&f);
+        let barrier = f.path("barrier");
+        fs::create_dir(&barrier).unwrap();
+        let args = ["stress", "--json", "--seed", "0", "--iterations", "1"];
+        let mut child = f.start(
+            &args,
+            &[
+                ("CPF_STORAGE_STRESS_FAULT", fault),
+                ("CPF_STORAGE_PAUSE_AT", "persist.report"),
+                ("CPF_STORAGE_BARRIER_DIR", barrier.to_str().unwrap()),
+            ],
+        );
+        wait_marker(&mut child, "persist.report");
+        let job = f.jobs().pop().unwrap();
+        assert!(!job.join("report.json").exists());
+        let clean = f.run(&["clean", "--apply"], 0);
+        assert!(String::from_utf8_lossy(&clean.stdout).contains(": active"));
+        assert!(job.exists());
+        fs::write(barrier.join("persist.report.release"), b"").unwrap();
+        let output = Fixture::finish(child, &args, 1);
+        wire::read::read_json(&output.stdout).unwrap();
+        assert!(job.join("report.json").is_file());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn st_f04_sequence_repair_preserves_old_failures_and_uses_a_new_epoch() {
+    let f = Fixture::new();
+    always_fails(&f);
+    f.write(
+        ".cpforge/job-seq",
+        "schema = 1\nepoch = '0123456789abcdef0123456789abcdef'\nnext = '3'\n",
+    );
+    let mut old = Vec::new();
+    for sequence in [3, 4] {
+        let doc = f.search(&["--seed", "0", "--iterations", "1"], 1).unwrap();
+        let path = failure_path(&f, &doc, 0);
+        assert_eq!(
+            path.file_name().unwrap().to_str().unwrap(),
+            format!("f-0123456789abcdef0123456789abcdef-{sequence}-0")
+        );
+        old.push((path.clone(), fs::read(path.join("failure.toml")).unwrap()));
+    }
+    fs::remove_file(f.path(".cpforge/job-seq")).unwrap();
+    f.run(&["fsck", "--apply"], 0);
+    let repaired: toml_edit::DocumentMut = fs::read_to_string(f.path(".cpforge/job-seq"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let epoch = repaired["epoch"].as_str().unwrap();
+    assert_ne!(epoch, "0123456789abcdef0123456789abcdef");
+    assert_eq!(repaired["next"].as_str(), Some("0"));
+    let doc = f.search(&["--seed", "0", "--iterations", "1"], 1).unwrap();
+    assert_eq!(doc["stress"]["failures"][0]["id"], format!("f-{epoch}-0-0"));
+    for (path, bytes) in old {
+        assert_eq!(fs::read(path.join("failure.toml")).unwrap(), bytes);
+        verify_failure(&path);
+    }
+    assert_eq!(saved_count(&f), 3);
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn promotion_reports_native_refusals_and_post_commit_durability() {
+    for fault in ["cross_filesystem", "unsupported", "uncertain"] {
+        let f = Fixture::new();
+        always_fails(&f);
+        let doc = fault_report(&f, fault, "1");
+        if fault == "uncertain" {
+            assert_eq!(doc["stress"]["failures"][0]["saved"]["kind"], "promoted");
+            assert!(
+                doc["warnings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|w| w["kind"] == "durability")
+            );
+            verify_failure(&failure_path(&f, &doc, 0));
+        } else {
+            assert_eq!(
+                doc["stress"]["failures"][0]["saved"]["kind"],
+                "not_promoted"
+            );
+            assert_eq!(doc["stress"]["failures"][0]["saved"]["reason"], fault);
+            let staged = doc["stress"]["failures"][0]["saved"]["path"]
+                .as_str()
+                .unwrap()
+                .split('/')
+                .fold(f.jobs()[0].clone(), |p, c| p.join(c));
+            verify_failure(&staged);
+        }
     }
 }
