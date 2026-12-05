@@ -1221,6 +1221,26 @@ fn plan_invocation(
                 .map_err(|e| Error::Config(e.into()))?;
         }
     }
+    // Role limits are phase-3 configuration checks, before registration or
+    // capture, just as for the invocation's own stages. Preparation repeats
+    // this against the frozen role plans.
+    if command.kind() == JobKind::Test {
+        if let Some(check) = config.judging().map_err(|e| Error::Config(e.to_string()))? {
+            for (name, spec) in crate::storage::inputs::roles::declarations(check) {
+                let target = Box::new(TargetPlan::for_role(spec));
+                for stage in target.build.iter().chain(std::iter::once(&target.run)) {
+                    let errors = crate::exec::limit_errors(&stage.limits);
+                    if !errors.is_empty() {
+                        return Err(Error::Config(format!(
+                            "{} role: {}",
+                            name.wire_token(),
+                            errors.join("\n")
+                        )));
+                    }
+                }
+            }
+        }
+    }
     let baseline = Baseline::capture();
     let retention = config
         .retention()

@@ -69,7 +69,9 @@ fn reload(f: &Fixture, selected: &[&str]) -> Box<ReadyJob<'static>> {
         .unwrap();
     Box::new(prepare_job(job, frozen, &target, f.inputs(&PROBE)).unwrap())
 }
-async fn run(ready: ReadyJob<'static>) -> std::sync::Arc<cpforge::jobs::engine::FinalizedReport> {
+async fn run(
+    ready: impl Into<cpforge::jobs::ReadyExecutionJob<'static>>,
+) -> std::sync::Arc<cpforge::jobs::engine::FinalizedReport> {
     Engine::new(
         ready,
         JobRequest::Test {
@@ -614,4 +616,50 @@ fn vendored_header_and_license_hashes() {
         ),
         "edf4e4b144f24cc4d8070b7a18d700f9429e850f3353736dd628a0a3cacff6c9"
     );
+}
+
+#[test]
+fn cwd_limit_runs_after_report_extraction_and_staged_copy_removal() {
+    run_test(move || async move {
+        for own_file in [false, true] {
+            let f = Fixture::new();
+            let body = if own_file {
+                "FILE *file = fopen(\"own\", \"wb\"); if (!file) quitf(_fail, \"open\"); for (int i = 0; i < 4096; ++i) fputc('x', file); fclose(file); quitf(_ok, \"accepted\");"
+            } else {
+                "quitf(_ok, \"accepted\");"
+            };
+            drop(ready(&f, body, "", None, false));
+            f.write("problem/tests/a.in", &"i".repeat(4096));
+            f.write("problem/tests/a.ans", &"a".repeat(4096));
+            let ready = reload(&f, &["a"]);
+            let dir = ready.dir.clone();
+            let budget = ready.budget.clone();
+            let ready = cpforge::jobs::ReadyExecutionJob::from(*ready).with_cwd_bytes(Some(1024));
+            let report = run(ready).await;
+            assert_eq!(report.data().tests[0].verdict, Some(TestVerdict::Passed));
+            let judge = &report.data().tests[0].judges[0];
+            assert_eq!(judge.result, Some(JudgeResult::Passed));
+            let execution = &report.data().executions[judge.execution as usize];
+            assert_eq!(
+                execution
+                    .summary
+                    .as_ref()
+                    .unwrap()
+                    .notes
+                    .contains(&r::RunNote::CwdOverflow),
+                own_file
+            );
+            let run = dir.join(execution.run.as_ref().unwrap().as_str());
+            for name in ["input", "output", "answer"] {
+                assert!(!run.join("cwd").join(name).exists());
+            }
+            assert!(run.join("judge").join("report").is_file());
+            assert!(!run.join("cwd").join("own").exists());
+            r::wire::encode_report(&report).unwrap();
+            // The finalized report owns a lease clone through delivery.
+            drop(report);
+            super::ready_support::released(&dir);
+            assert_eq!(budget.usage().reserved, 0);
+        }
+    });
 }

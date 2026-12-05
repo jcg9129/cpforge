@@ -1480,3 +1480,91 @@ fn failed_io_scratch_unlinks_retain_only_the_copies_still_present() {
         },
     );
 }
+
+#[test]
+fn partial_judge_output_staging_failure_releases_every_copy_reservation() {
+    isolated_settings(
+        "partial_judge_output_staging_failure_releases_every_copy_reservation",
+        &[("CPF_STORAGE_JUDGE_FAULT", "output_write")],
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let engine = Box::new(engine(&f, 1, 4));
+                let dir = engine.ready.dir.clone();
+                let budget = engine.ready.budget.clone();
+                let before = budget.usage();
+                let directory = dir.join("judge-partial");
+                fs::create_dir_all(directory.join("cwd")).unwrap();
+                fs::write(directory.join("source"), b"abc").unwrap();
+                let mut scratch =
+                    super::super::judge_files::Scratch::new(engine.ready.owner.clone());
+                let files: Vec<_> = ["input", "output", "answer"]
+                    .into_iter()
+                    .map(|name| crate::jobs::roles::StagedFile {
+                        source: Some(directory.join("source")),
+                        destination: directory.join("cwd").join(name),
+                        bytes: Some(3),
+                    })
+                    .collect();
+                let error = scratch.stage(&files, &budget, None).unwrap_err();
+                assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+                assert_eq!(budget.usage().reserved, before.reserved + 6);
+                assert_eq!(scratch.clear(), 0);
+                drop(scratch);
+                assert_eq!(budget.usage(), before);
+                drop(engine);
+                ready_support::released(&dir);
+                assert_eq!(budget.usage().reserved, 0);
+                assert_eq!(budget.usage().retained, 0);
+                for name in ["input", "output", "answer"] {
+                    assert!(!directory.join("cwd").join(name).exists());
+                }
+            });
+        },
+    );
+}
+
+#[test]
+fn failed_judge_scratch_removal_keeps_exact_bytes_charged() {
+    isolated_settings(
+        "failed_judge_scratch_removal_keeps_exact_bytes_charged",
+        &[("CPF_STORAGE_JUDGE_FAULT", "scratch_remove")],
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let engine = Box::new(engine(&f, 1, 4));
+                let dir = engine.ready.dir.clone();
+                let budget = engine.ready.budget.clone();
+                let before = budget.usage();
+                let directory = dir.join("judge-kept");
+                fs::create_dir_all(directory.join("cwd")).unwrap();
+                fs::write(directory.join("source"), b"abc").unwrap();
+                let mut scratch =
+                    super::super::judge_files::Scratch::new(engine.ready.owner.clone());
+                scratch
+                    .stage(
+                        &[crate::jobs::roles::StagedFile {
+                            source: Some(directory.join("source")),
+                            destination: directory.join("cwd").join("input"),
+                            bytes: Some(3),
+                        }],
+                        &budget,
+                        None,
+                    )
+                    .unwrap();
+                assert_eq!(scratch.clear(), 3);
+                drop(scratch);
+                assert_eq!(budget.usage().reserved, before.reserved);
+                assert_eq!(budget.usage().retained, before.retained + 3);
+                drop(engine);
+                ready_support::released(&dir);
+                assert_eq!(budget.usage().reserved, 0);
+                assert_eq!(budget.usage().retained, 0);
+                assert_eq!(
+                    fs::read(directory.join("cwd").join("input")).unwrap(),
+                    b"abc"
+                );
+            });
+        },
+    );
+}

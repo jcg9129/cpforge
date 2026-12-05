@@ -25,6 +25,8 @@ struct StagedCopy {
 }
 impl StagedCopy {
     fn remove(&self) -> io::Result<()> {
+        #[cfg(feature = "storage-test-hooks")]
+        crate::storage::crash::judge_fault("scratch_remove")?;
         #[cfg(unix)]
         {
             use std::os::fd::AsRawFd;
@@ -160,6 +162,13 @@ impl Scratch {
                             return Err(io::ErrorKind::WriteZero.into());
                         }
                         copy.bytes += n as u64;
+                        #[cfg(feature = "storage-test-hooks")]
+                        if staged.bytes.is_some()
+                            && staged.destination.file_name()
+                                == Some(std::ffi::OsStr::new("output"))
+                        {
+                            crate::storage::crash::judge_fault("output_write")?;
+                        }
                         pending = &pending[n..];
                     }
                     remaining -= len as u64;

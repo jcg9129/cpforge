@@ -853,3 +853,48 @@ fn prebuilt_simple_checker_runs_with_declared_provenance() {
         assert!(report.data().details.roles[0].build.is_none());
     });
 }
+
+#[test]
+fn cancellation_after_real_checker_completion_keeps_its_result() {
+    run_test(move || async move {
+        for (script, verdict, judge) in [
+            ("exit 0", TestVerdict::Passed, r::JudgeResult::Passed),
+            (
+                "exit 1",
+                TestVerdict::WrongAnswer,
+                r::JudgeResult::Rejected {
+                    fail: r::JudgeFail::WrongAnswer,
+                },
+            ),
+        ] {
+            let f = Fixture::new();
+            let e = engine(*ready(&f, "printf answer", None, Some(script), ""));
+            let cancel = e.cancellation();
+            let report = e
+                .run(
+                    &mut CancelAfter {
+                        real: SupervisorExecutor::start().unwrap(),
+                        cancel,
+                        index: 1,
+                    },
+                    &mut MemoryPersistence::default(),
+                    &mut NoHooks,
+                )
+                .await;
+            assert_eq!(report.data().tests[0].verdict, Some(verdict));
+            assert_eq!(report.data().tests[0].judges[0].result, Some(judge));
+            assert_eq!(
+                report.data().result.cancellation.unwrap().phase,
+                cpforge::jobs::engine::CancelPhase::Primary
+            );
+            assert!(
+                report
+                    .data()
+                    .executions
+                    .iter()
+                    .all(|e| e.result.coverage == Coverage::Started)
+            );
+            wire::encode_report(&report).unwrap();
+        }
+    });
+}

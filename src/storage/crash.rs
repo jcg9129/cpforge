@@ -98,6 +98,10 @@
 //! each iteration artefact enqueue, and retired job file/byte samples.
 //! `judge.finish` pauses a judge run's evidence/scratch-removal work (on its
 //! post-run worker, or on the creation thread when no credit was free).
+//! `judge.before_test_verdict` pauses after all of a test's executions and
+//! evidence extraction, before its verdict is derived. `CPF_STORAGE_JUDGE_FAULT`
+//! selects `output_write` (ENOSPC after a partial checker output copy) or
+//! `scratch_remove` (permission denied removing judge staging copies).
 //! File-I/O workers share this barrier protocol at `file_io.before_listing`,
 //! `file_io.listing`, `file_io.listing.entry`, `file_io.type_check`,
 //! `file_io.open`, `file_io.read`, `file_io.write`, `file_io.staging.write`,
@@ -294,4 +298,26 @@ pub(crate) fn stress_retired(iteration: u64, job: &std::path::Path) {
     }
     let (files, bytes) = measure(job);
     stress_trace(format_args!("retired {iteration} {files} {bytes}"));
+}
+
+/// Faults at judge-only I/O boundaries, including platforms without job execution.
+#[cfg(feature = "storage-test-hooks")]
+pub(crate) fn judge_fault(point: &str) -> std::io::Result<()> {
+    if !std::env::var("CPF_STORAGE_JUDGE_FAULT").is_ok_and(|selected| selected == point) {
+        return Ok(());
+    }
+    match point {
+        "output_write" => {
+            #[cfg(unix)]
+            let code = libc::ENOSPC;
+            #[cfg(not(unix))]
+            let code = 112; // Windows ERROR_DISK_FULL.
+            Err(std::io::Error::from_raw_os_error(code))
+        }
+        "scratch_remove" => Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "judge scratch removal fault",
+        )),
+        _ => Ok(()),
+    }
 }

@@ -67,7 +67,12 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_cpf"))
+        self.run_with_env(args, &[])
+    }
+
+    fn command(&self, args: &[&str], settings: &[(&str, &str)]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cpf"));
+        command
             .current_dir(&self.0)
             .env("HOME", self.path("user"))
             .env("USERPROFILE", self.path("user"))
@@ -76,10 +81,33 @@ impl Fixture {
             .env_remove("CPF_STORAGE_CRASH_AT")
             .env_remove("CPF_STORAGE_PAUSE_AT")
             .env_remove("CPF_HOOK_DEPTH")
+            .env_remove("CPF_STORAGE_JUDGE_FAULT")
+            .env_remove("CPF_STORAGE_BARRIER_DIR")
+            .env_remove("CPF_STORAGE_SIGNAL_READY")
             .stdin(Stdio::null())
-            .args(args)
-            .output()
-            .unwrap()
+            .args(args);
+        command.envs(settings.iter().copied());
+        command
+    }
+
+    fn run_with_env(&self, args: &[&str], settings: &[(&str, &str)]) -> Output {
+        self.command(args, settings).output().unwrap()
+    }
+
+    fn test_report(&self, status: i32, settings: &[(&str, &str)]) -> Option<(PathBuf, Value)> {
+        let sequence = fs::read(self.path(".cpforge/job-seq")).unwrap();
+        let output = self.run_with_env(&["--problem", "A", "test", "--json"], settings);
+        let doc = document(&output);
+        if cfg!(windows) {
+            assert_eq!(output.status.code(), Some(10), "{output:?}");
+            assert_eq!(doc["refusal"]["class"], "infrastructure");
+            self.no_admission(&sequence);
+            return None;
+        }
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert_eq!(doc["outcome"], "finished");
+        assert_eq!(doc["result"]["pre_delivery_exit"]["code"], status);
+        Some((self.path(doc["job"]["dir"].as_str().unwrap()), doc))
     }
 
     fn no_admission(&self, sequence: &[u8]) {
@@ -784,4 +812,382 @@ fn testlib_execution_and_platform_refusal_with_config_precedence() {
     assert_eq!(output.status.code(), Some(7), "{output:?}");
     assert_eq!(document(&output)["refusal"]["class"], "config");
     fixture.no_admission(&sequence);
+}
+
+#[test]
+fn role_limits_refuse_before_admission() {
+    for role in ["checker", "validator"] {
+        for stage in ["build", "run"] {
+            let fixture = Fixture::new();
+            // Only the role uses this language; target stages have no limits.
+            fixture.write("cpforge.toml", &format!(
+                "schema = 1\n[languages.judge]\nextensions = ['judge']\nsources = ['judge.py']\nartifacts = {{ file = 'judge' }}\n[languages.judge.build]\nargv = ['unused-build']\n[languages.judge.run]\nargv = ['unused-run']\n[languages.judge.{stage}.limits]\njob_commit = 4096\n"
+            ));
+            let kind = if role == "checker" {
+                "kind = 'checker'\n"
+            } else {
+                ""
+            };
+            fixture.problem(&format!(
+                "[check]\n{kind}{role} = {{ sources = ['judge.py'], language = 'judge', profile = 'simple' }}\n"
+            ));
+            fixture.write("problems/A/judge.py", "unused\n");
+            let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
+            let output = fixture.run(&["--problem", "A", "test", "--json"]);
+            if cfg!(windows) {
+                // Local limits are phase 3; unsupported platforms stop earlier.
+                assert_eq!(output.status.code(), Some(10), "{output:?}");
+            } else {
+                assert_eq!(output.status.code(), Some(7), "{output:?}");
+                let doc = document(&output);
+                assert_eq!(doc["refusal"]["class"], "config");
+                let message = doc["refusal"]["error"]["message"].as_str().unwrap();
+                assert!(
+                    message.contains("limits.job_commit unsupported on this platform"),
+                    "{doc}"
+                );
+                assert!(message.contains("cpforge.toml"), "{doc}");
+                assert!(doc["job"].is_null());
+            }
+            fixture.no_admission(&sequence);
+        }
+    }
+}
+
+#[test]
+fn answer_file_requires_an_answer_only_for_selected_tests() {
+    let fixture = Fixture::new();
+    fixture.problem("[check]\nkind = 'checker'\nanswer = 'file'\nchecker = { sources = ['checker.py'], language = 'python', profile = 'simple' }\n");
+    fixture.write(
+        "problems/A/checker.py",
+        "import pathlib, sys\nassert pathlib.Path(sys.argv[3]).read_text() == 'ok\\n'\n",
+    );
+    fixture.write("problems/A/tests/b.in", "answerless\n");
+    let catalog = fs::read_to_string(fixture.path("problems/A/tests.toml")).unwrap();
+    fixture.write("problems/A/tests.toml", &format!("{catalog}\n[[test]]\nid = 'b'\ninput = 'tests/b.in'\norigin = 'custom'\nenabled = true\n"));
+    let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
+    for selection in [vec![], vec!["--case", "b"]] {
+        let mut args = vec!["--problem", "A", "test", "--json"];
+        args.extend(selection);
+        let output = fixture.run(&args);
+        let doc = document(&output);
+        if cfg!(windows) {
+            assert_eq!(output.status.code(), Some(10), "{output:?}");
+        } else {
+            assert_eq!(output.status.code(), Some(7), "{output:?}");
+            assert_eq!(doc["refusal"]["class"], "config");
+            assert!(
+                doc["refusal"]["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(": b"),
+                "{doc}"
+            );
+            assert!(doc["job"].is_null());
+        }
+        fixture.no_admission(&sequence);
+    }
+    let output = fixture.run(&["--problem", "A", "test", "--case", "a", "--json"]);
+    if cfg!(windows) {
+        assert_eq!(output.status.code(), Some(10), "{output:?}");
+        fixture.no_admission(&sequence);
+    } else {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let doc = document(&output);
+        assert_eq!(doc["tests"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["tests"][0]["id"], "a");
+        assert_eq!(doc["tests"][0]["verdict"]["kind"], "passed");
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn judge_output_staging_disk_full_is_setup_failure_and_clears_partial_copies() {
+    let fixture = Fixture::new();
+    fixture.problem("[check]\nkind = 'checker'\nchecker = { sources = ['checker.py'], language = 'python', profile = 'simple' }\n");
+    fixture.write(
+        "problems/A/checker.py",
+        "raise Exception('checker must not start')\n",
+    );
+    let Some((job, doc)) = fixture.test_report(10, &[("CPF_STORAGE_JUDGE_FAULT", "output_write")])
+    else {
+        return;
+    };
+    let judge = &doc["tests"][0]["judges"][0];
+    let checker_index = usize::try_from(judge["execution"].as_u64().unwrap()).unwrap();
+    let checker = &doc["executions"][checker_index];
+    assert_eq!(checker["coverage"]["kind"], "not_started");
+    assert_eq!(checker["coverage"]["reason"]["kind"], "setup");
+    #[cfg(unix)]
+    assert_eq!(checker["coverage"]["reason"]["os_error"], libc::ENOSPC);
+    assert_eq!(doc["tests"][0]["verdict"]["kind"], "infrastructure");
+    assert_eq!(doc["tests"][0]["check"]["kind"], "not_admitted");
+    assert_eq!(doc["tests"][0]["check"]["reason"], "run_not_eligible");
+    assert_eq!(judge["result"], Value::Null);
+    let cwd = job.join(checker["run"].as_str().unwrap()).join("cwd");
+    // Includes input and the partial output, not just a never-created answer.
+    for name in ["input", "output", "answer"] {
+        assert!(!cwd.join(name).exists(), "{name}: {doc}");
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn judge_scratch_removal_failure_warns_without_changing_verdict() {
+    let fixture = Fixture::new();
+    fixture.problem("[check]\nkind = 'checker'\nchecker = { sources = ['checker.py'], language = 'python', profile = 'simple' }\n");
+    fixture.write(
+        "problems/A/checker.py",
+        "import pathlib, sys\nassert pathlib.Path(sys.argv[2]).read_text() == 'ok'\n",
+    );
+    let Some((job, doc)) = fixture.test_report(0, &[("CPF_STORAGE_JUDGE_FAULT", "scratch_remove")])
+    else {
+        return;
+    };
+    assert_eq!(doc["tests"][0]["verdict"]["kind"], "passed");
+    let warnings: Vec<_> = doc["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["kind"] == "judge_scratch")
+        .collect();
+    assert_eq!(warnings.len(), 1, "{doc}");
+    assert_eq!(warnings[0]["run"], "r00001");
+    assert_eq!(warnings[0]["detail"], "staged_copy_kept");
+    assert_eq!(
+        fs::read(job.join("r00001").join("cwd").join("output")).unwrap(),
+        b"ok"
+    );
+}
+
+#[test]
+fn checker_cwd_limit_excludes_staged_files_and_preserves_extracted_report() {
+    for own_bytes in [0, 4096] {
+        let fixture = Fixture::new();
+        fixture.write("cpforge.toml", "schema = 1\n[retention]\ncwd_bytes = 128\n");
+        fixture.problem("[check]\nkind = 'checker'\nchecker = { sources = ['checker.py'], language = 'python', profile = 'testlib' }\n");
+        fixture.write("problems/A/tests/a.in", &"i".repeat(4096));
+        fixture.write("problems/A/tests/a.ans", &"a".repeat(4096));
+        fixture.write("problems/A/checker.py", &format!("import pathlib, sys\nassert pathlib.Path(sys.argv[1]).stat().st_size == 4096\nassert pathlib.Path(sys.argv[3]).stat().st_size == 4096\npathlib.Path('own').write_bytes(b'x' * {own_bytes})\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='accepted'/>\")\n"));
+        let Some((job, doc)) = fixture.test_report(0, &[]) else {
+            continue;
+        };
+        assert_eq!(doc["tests"][0]["verdict"]["kind"], "passed");
+        assert_eq!(doc["tests"][0]["judges"][0]["result"]["kind"], "passed");
+        let cwd = job.join("r00001").join("cwd");
+        for name in ["input", "output", "answer"] {
+            assert!(!cwd.join(name).exists());
+        }
+        let overflow = doc["warnings"].as_array().unwrap().iter().any(|w| {
+            w["kind"] == "retention" && w["detail"] == "cwd_overflow" && w["run"] == "r00001"
+        });
+        assert_eq!(overflow, own_bytes != 0, "{doc}");
+        if own_bytes == 0 {
+            assert_eq!(
+                fs::read(cwd.join("report")).unwrap(),
+                b"<result outcome='accepted'/>"
+            );
+        } else {
+            assert!(!cwd.exists() || fs::read_dir(&cwd).unwrap().next().is_none());
+        }
+        assert!(
+            !doc["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w["kind"] == "judge_scratch")
+        );
+        assert_eq!(
+            fs::read(job.join("r00001").join("judge").join("report")).unwrap(),
+            b"<result outcome='accepted'/>"
+        );
+    }
+}
+
+#[test]
+fn role_build_failure_and_creation_failure_with_and_without_selected_tests() {
+    for failed_role in ["checker", "validator"] {
+        for create_failed in [false, true] {
+            for selected in [false, true] {
+                let fixture = Fixture::new();
+                let build = if create_failed {
+                    fixture.write("bad-build/sh", "#!/cpf-missing-build-interpreter\n");
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        fs::set_permissions(
+                            fixture.path("bad-build/sh"),
+                            fs::Permissions::from_mode(0o700),
+                        )
+                        .unwrap();
+                    }
+                    format!(
+                        // The shell interpreter is literal and exempt from the
+                        // source-operand guard. Its basename must pass shell
+                        // policy too; exec then fails on its missing shebang interpreter.
+                        "shell = {{ interpreter = [{}, '-c'], script = 'unused' }}",
+                        toml_edit::Value::from(fixture.path("bad-build/sh").to_str().unwrap())
+                    )
+                } else {
+                    "argv = ['sh', '-c', 'exit 1']".into()
+                };
+                fixture.write("cpforge.toml", &format!("schema = 1\n[languages.failing]\nextensions = ['fail']\nsources = ['judge.py']\nartifacts = {{ file = 'judge' }}\n[languages.failing.build]\n{build}\n[languages.failing.run]\nargv = ['{{artifact}}']\n"));
+                fixture.write("problems/A/judge.py", "unused\n");
+                // Checker failure also proves that a later validator build is skipped.
+                // Validator-only failure has no checker to determine the job result.
+                let checker = if failed_role == "checker" {
+                    "kind = 'checker'\nchecker = { sources = ['judge.py'], language = 'failing', profile = 'simple' }\n"
+                } else {
+                    ""
+                };
+                fixture.problem(&format!("[check]\n{checker}validator = {{ sources = ['judge.py'], language = 'failing', profile = 'simple' }}\n"));
+                if !selected {
+                    let catalog =
+                        fs::read_to_string(fixture.path("problems/A/tests.toml")).unwrap();
+                    fixture.write(
+                        "problems/A/tests.toml",
+                        &catalog.replace("enabled = true", "enabled = false"),
+                    );
+                }
+                let status = if create_failed { 10 } else { 3 };
+                let Some((_, doc)) = fixture.test_report(status, &[]) else {
+                    continue;
+                };
+                assert_eq!(
+                    doc["result"]["verdict"],
+                    if create_failed {
+                        "infrastructure"
+                    } else {
+                        "build_failed"
+                    }
+                );
+                let roles = doc["roles"].as_array().unwrap();
+                assert_eq!(roles[0]["role"], failed_role);
+                assert_eq!(
+                    roles[0]["build"]["result"]["kind"],
+                    if create_failed {
+                        "infrastructure"
+                    } else {
+                        "failed"
+                    }
+                );
+                if create_failed {
+                    let coverage = &doc["executions"][0]["coverage"];
+                    assert_eq!(coverage["kind"], "not_started");
+                    assert_eq!(coverage["reason"]["kind"], "create_failed");
+                    #[cfg(unix)]
+                    assert_eq!(coverage["reason"]["os_error"], libc::ENOENT);
+                }
+                for execution in doc["executions"].as_array().unwrap().iter().skip(1) {
+                    assert_eq!(execution["coverage"]["kind"], "skipped");
+                    assert_eq!(execution["coverage"]["reason"], "build_not_succeeded");
+                    assert!(execution["run"].is_null());
+                }
+                for role in roles.iter().skip(1) {
+                    assert_eq!(role["build"]["result"]["kind"], "skipped");
+                    assert_eq!(role["build"]["result"]["reason"], "build_not_succeeded");
+                }
+                assert_eq!(
+                    doc["tests"].as_array().unwrap().len(),
+                    usize::from(selected)
+                );
+                if selected {
+                    assert_eq!(doc["tests"][0]["verdict"]["kind"], "not_run");
+                    assert_eq!(doc["tests"][0]["verdict"]["reason"], "build_not_succeeded");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn cancellation_after_checker_completion_preserves_test_and_suppresses_fact() {
+    let fixture = Fixture::new();
+    fixture.problem("[check]\nkind = 'checker'\nchecker = { sources = ['checker.py'], language = 'python', profile = 'simple' }\n");
+    fixture.write(
+        "problems/A/checker.py",
+        "import pathlib, sys\nassert pathlib.Path(sys.argv[2]).read_text() == 'ok'\n",
+    );
+    #[cfg(windows)]
+    assert!(fixture.test_report(10, &[]).is_none());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::io::Read;
+        use std::time::{Duration, Instant};
+        let signal_ready = fixture.path("signal-ready");
+        let mut child = fixture
+            .command(
+                &["--problem", "A", "test", "--json"],
+                &[
+                    ("CPF_STORAGE_PAUSE_AT", "judge.before_test_verdict"),
+                    ("CPF_STORAGE_BARRIER_DIR", fixture.0.to_str().unwrap()),
+                    ("CPF_STORAGE_SIGNAL_READY", signal_ready.to_str().unwrap()),
+                ],
+            )
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut marker = Vec::new();
+            loop {
+                let mut byte = [0];
+                stdout.read_exact(&mut byte).unwrap();
+                marker.push(byte[0]);
+                if byte[0] == b'\n' {
+                    break;
+                }
+            }
+            send.send((stdout, marker)).unwrap();
+        });
+        let paused = receive.recv_timeout(Duration::from_secs(60));
+        if paused.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let (stdout, marker) = paused.unwrap();
+        reader.join().unwrap();
+        child.stdout = Some(stdout);
+        assert_eq!(marker, b"CPF-PAUSED judge.before_test_verdict\n");
+        // The control thread acknowledges the signal before the primary thread resumes.
+        assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+        let until = Instant::now() + Duration::from_secs(10);
+        while !signal_ready.exists() {
+            if Instant::now() >= until {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("cancellation was not acknowledged");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        fixture.write("judge.before_test_verdict.release", "release");
+        let until = Instant::now() + Duration::from_secs(30);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= until {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("cancelled job did not finish");
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let output = child.wait_with_output().unwrap();
+        let doc = document(&output);
+        assert_eq!(
+            doc["result"]["pre_delivery_exit"]["code"], 130,
+            "{output:?}"
+        );
+        assert_eq!(doc["tests"][0]["verdict"]["kind"], "passed");
+        assert_eq!(doc["tests"][0]["judges"][0]["result"]["kind"], "passed");
+        assert_eq!(doc["result"]["cancellation"]["phase"], "primary");
+        assert_eq!(doc["fact"]["outcome"]["kind"], "not_attempted");
+        assert_eq!(doc["fact"]["outcome"]["reason"], "cancelled");
+        assert!(!fixture.path(".cpforge/facts/A/solution.toml").exists());
+        for execution in doc["executions"].as_array().unwrap() {
+            assert_eq!(execution["coverage"]["kind"], "started");
+            assert_eq!(execution["summary"]["class"]["kind"], "exited_zero");
+        }
+    }
 }

@@ -160,6 +160,16 @@ impl<'probe> From<ReadyJob<'probe>> for ReadyExecutionJob<'probe> {
     }
 }
 
+impl ReadyExecutionJob<'_> {
+    /// Set the post-run cwd measurement limit that job commands take from
+    /// `[retention] cwd_bytes`; for engine tests that bypass the commands.
+    #[doc(hidden)]
+    pub fn with_cwd_bytes(mut self, bytes: Option<u64>) -> Self {
+        self.cwd_bytes = bytes;
+        self
+    }
+}
+
 /// Freeze a command's selected tests without resolving or capturing a target.
 /// As with target preparation, the workspace lock has already been released.
 pub(crate) fn prepare_command_job(

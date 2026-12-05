@@ -191,6 +191,8 @@ pub(super) fn finish_test(
     } else {
         (r::CheckAdmission::NoIntent, r::Comparison::NotRun)
     };
+    #[cfg(feature = "storage-test-hooks")]
+    crate::storage::crash::barrier("judge.before_test_verdict");
     #[cfg(any(test, feature = "storage-test-hooks"))]
     context.phase_point(super::Point::BeforeTestVerdict(solution.plan.index));
     let (check, verdict) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
