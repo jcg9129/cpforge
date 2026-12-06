@@ -656,3 +656,135 @@ fn stage_manifests_compare_captured_files_and_the_effective_solution_list() {
     fs::remove_file(f.path("problems/p/grader.h")).unwrap();
     assert_eq!(f.submit_state()["state"], "stale");
 }
+
+#[test]
+fn malformed_manifest_paths_keep_every_version_during_clean() {
+    for path in [
+        "C:x",
+        r"C:\x",
+        r"\\server",
+        "/x",
+        "..",
+        "a/../x",
+        "a//b",
+        "a/CON",
+        "a/x.",
+        "a/x ",
+        "a/\u{1}",
+        "a/",
+    ] {
+        let f = Fixture::new("sources=['main.cpp']\n");
+        let old = f.prepare();
+        let current = f.prepare();
+        let mut manifest = f.manifest(id(&current));
+        for key in ["input", "file"] {
+            manifest[key]
+                .as_array_of_tables_mut()
+                .unwrap()
+                .get_mut(0)
+                .unwrap()["path"] = toml_edit::value(path);
+        }
+        manifest["primary"] = toml_edit::value(path);
+        fs::write(
+            f.version(id(&current)).join("manifest.toml"),
+            manifest.to_string(),
+        )
+        .unwrap();
+        let before = snapshot(&f.path(".cpforge/submit"));
+        assert_eq!(f.submit_state()["state"], "unknown", "{path:?}");
+        let out = f.run(&["fsck"], 0);
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("invalid or duplicate file path"),
+            "{out:?}"
+        );
+        f.run(&["clean", "--apply"], 0);
+        assert_eq!(snapshot(&f.path(".cpforge/submit")), before, "{path:?}");
+        assert!(f.version(id(&old)).exists());
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn source_copy_syncs_files_before_each_rename_and_parent_after_it() {
+    let f = Fixture::new("sources=['nested/main.cpp']\n");
+    f.write("problems/p/nested/main.cpp", "source");
+    let out = f
+        .command()
+        .args(["submit-prep", "--json"])
+        .env("CPF_STORAGE_FSYNC_TRACE", f.path("sync-trace"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let trace = fs::read_to_string(f.path("sync-trace")).unwrap();
+    let rows: Vec<_> = trace
+        .lines()
+        .map(|line| line.split_once('\t').unwrap())
+        .collect();
+    let renames: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, (op, _))| *op == "rename")
+        .collect();
+    assert_eq!(renames.len(), 2, "{trace}");
+    let (version_index, (_, version)) = renames[0];
+    assert_eq!(Path::new(version), f.version(id(&value)));
+    for tail in [
+        Path::new("manifest.toml").to_owned(),
+        Path::new("files").join("nested").join("main.cpp"),
+    ] {
+        assert!(
+            rows[..version_index]
+                .iter()
+                .any(|(op, path)| *op == "file_sync" && Path::new(path).ends_with(&tail)),
+            "{trace}"
+        );
+    }
+    let (current_index, (_, current)) = renames[1];
+    assert_eq!(Path::new(current), f.path(".cpforge/submit/p/current"));
+    assert!(
+        rows[version_index + 1..current_index]
+            .iter()
+            .any(|(op, path)| *op == "file_sync"
+                && Path::new(path)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(".cpf-tmp-")),
+        "{trace}"
+    );
+    #[cfg(unix)]
+    {
+        let parent = f.path(".cpforge/submit/p");
+        for (index, end) in [(version_index, current_index), (current_index, rows.len())] {
+            assert!(
+                rows[index + 1..end]
+                    .iter()
+                    .any(|(op, path)| *op == "dir_sync" && Path::new(path) == parent),
+                "{trace}"
+            );
+        }
+        // Staged files precede their containing directories, bottom-up.
+        let nested = rows
+            .iter()
+            .position(|(op, path)| {
+                *op == "dir_sync" && Path::new(path).ends_with(Path::new("files").join("nested"))
+            })
+            .unwrap();
+        let files = rows
+            .iter()
+            .position(|(op, path)| {
+                *op == "dir_sync"
+                    && Path::new(path)
+                        .file_name()
+                        .is_some_and(|name| name == "files")
+            })
+            .unwrap();
+        assert!(nested < files && files < version_index, "{trace}");
+    }
+    #[cfg(windows)]
+    assert!(rows.iter().all(|(op, _)| *op != "dir_sync"), "{trace}");
+}
+
+#[path = "cli_submit_copy/clipboard.rs"]
+mod clipboard;

@@ -117,5 +117,8 @@ pub(super) fn contains_nul(value: &OsStr) -> bool {
     value.as_encoded_bytes().contains(&0)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use resolve::helper_program;
+
 #[cfg(test)]
 mod tests;

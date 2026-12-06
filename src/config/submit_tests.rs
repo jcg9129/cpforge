@@ -306,6 +306,15 @@ fn solution_sources_is_multi_and_escaped_braces_remain_literal() {
 #[test]
 fn version_expect_is_bounded_and_reports_errors_with_invalid_argv() {
     for platform in platforms() {
+        let greek = layer(
+            r"[languages.cpp.submit]
+argv=['distill']
+version={argv=['distill'],expect='\p{Greek}+'}
+",
+            LayerKind::Workspace,
+            platform,
+        );
+        assert!(greek.diagnostics.is_empty(), "{:?}", greek.diagnostics);
         let raw = layer(
             "[languages.cpp.submit]\nargv=['distill']\nversion={argv=['distill','{sources}'],expect='('}\n",
             LayerKind::Workspace,

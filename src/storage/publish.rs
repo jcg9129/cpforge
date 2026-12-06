@@ -33,6 +33,7 @@ pub(crate) fn replace_with_commit(
     if let Err(error) = result {
         return Err(clean_file(guard, error, &temp));
     }
+    super::crash::fsync_trace("rename", &target);
     committed();
     super::crash::point("atomic_replace.renamed");
     let published = finish(
@@ -233,6 +234,7 @@ fn publish_directory(
         let published = exclusive_attempts(&source, &target);
         published
             .map_err(|error| publication_error("publish directory", &source, &target, error))?;
+        super::crash::fsync_trace("rename", &target);
         super::crash::point("dir_noclobber.renamed");
         guard.created.borrow_mut().retain_mut(|created| {
             if created.as_path() == source.as_path() {
@@ -356,6 +358,7 @@ fn prepare_temp(
         }
         pre_sync(guard).map_err(|e| StorageError::io(&temp, e))?;
         sys::sync_file(&file).map_err(|e| StorageError::io(&temp, e))?;
+        super::crash::fsync_trace("file_sync", &temp);
         #[cfg(windows)]
         let _ = copy_mode;
         Ok(())

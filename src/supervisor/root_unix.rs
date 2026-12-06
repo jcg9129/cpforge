@@ -134,6 +134,7 @@ pub(in crate::supervisor) struct Root {
     controls: Option<RunControls>,
     scan: Option<sys::CleanupScan>,
     cleanup_started: bool,
+    pub(in crate::supervisor) clipboard_helper: bool,
     // A normal return can still transfer a stalled writer. Only a public
     // drop before finalization adds cancellation to that transferred outcome.
     finalized: bool,
@@ -222,7 +223,9 @@ impl Drop for Root {
                 let deadline = outcome.timing.create_end + controls.wall_deadline;
                 note_late_triggers(&mut outcome, controls, deadline);
             }
-            request_kill(&lease, &mut outcome);
+            if outcome.termination.cleanup != Cleanup::Released {
+                request_kill(&lease, &mut outcome);
+            }
             push_note(&mut outcome, Note::Transferred);
             #[cfg(feature = "storage-test-hooks")]
             if let Some(stamps) = &outcome.milestones {
@@ -488,6 +491,7 @@ pub(in crate::supervisor) fn spawn_prepared(
         controls: None,
         scan: None,
         cleanup_started: false,
+        clipboard_helper: false,
         finalized: false,
         captures: Some(captures),
         outcome: Some(RootOutcome {
@@ -539,6 +543,7 @@ pub(in crate::supervisor) fn spawn_prepared(
     if let Some(gate) = &opts.pidfd_open_gate {
         gate.before_registration(pid);
     }
+    crate::storage::crash::spawn_counter(true);
     sys::register_observer(&mut root, pid, opts);
     #[cfg(feature = "storage-test-hooks")]
     crate::storage::crash::barrier("supervisor.after_registration");
@@ -638,53 +643,62 @@ async fn finish_observed(
 ) -> RootOutcome {
     let pid = root.pid() as i32;
     let deadline = root.outcome().timing.create_end + controls.wall_deadline;
-    // Post-exit containment kill retains the capability throughout verification.
-    request_kill(root.lease.as_ref().unwrap(), root.outcome.as_mut().unwrap());
-    let cleanup_deadline = Instant::now() + Duration::from_secs(1);
-    #[cfg(feature = "storage-test-hooks")]
-    {
-        if let Some(observed) = &root.opts.cleanup_kill_observed {
-            observed.cancel();
-        }
-        if let Some(gate) = &root.opts.cleanup_scan_gate {
-            gate.cancelled().await;
-        }
-    }
-    root.cleanup_started = true;
-    #[cfg(target_os = "linux")]
-    match sys::cleanup_scan(pid, root.observer.as_ref()) {
-        Ok(mut scan) => {
-            scan.set_entry_delay(root.opts.cleanup_entry_delay);
-            #[cfg(feature = "storage-test-hooks")]
-            scan.set_rescan_delay(root.opts.cleanup_rescan_delay);
-            root.scan = Some(scan);
-        }
-        Err(reason) => root.outcome().termination.cleanup = Cleanup::Unverified { reason },
-    }
-    while let Some(scan) = root.scan.as_mut() {
-        if let Some(cleanup) = scan.poll(cleanup_deadline, Some(reap_deadline)) {
-            root.outcome().termination.cleanup = cleanup;
-            if cleanup
-                == (Cleanup::Unverified {
-                    reason: UnverifiedReason::ReapDeadline,
-                })
-            {
-                // Retain the unfinished scan and signalling capability for the service.
-                return reap_timeout(root).await;
+    if root.clipboard_helper && root.outcome().stop_trigger.is_none() {
+        // The root still protects its numeric identity. Revoke every signalling
+        // capability before the consuming wait, and leave the selection server.
+        root.lease.as_mut().unwrap().revoke();
+        root.scan.take();
+        root.cleanup_started = true;
+        root.outcome().termination.cleanup = Cleanup::Released;
+    } else {
+        // Post-exit containment kill retains the capability throughout verification.
+        request_kill(root.lease.as_ref().unwrap(), root.outcome.as_mut().unwrap());
+        let cleanup_deadline = Instant::now() + Duration::from_secs(1);
+        #[cfg(feature = "storage-test-hooks")]
+        {
+            if let Some(observed) = &root.opts.cleanup_kill_observed {
+                observed.cancel();
             }
-            root.scan = None;
-            break;
+            if let Some(gate) = &root.opts.cleanup_scan_gate {
+                gate.cancelled().await;
+            }
         }
-        tokio::time::sleep_until(
-            (Instant::now() + Duration::from_millis(1))
-                .min(reap_deadline)
-                .into(),
-        )
-        .await;
-    }
-    #[cfg(feature = "storage-test-hooks")]
-    if let Some(stamps) = &root.outcome().milestones {
-        stamps.mark(Milestone::CleanupResult);
+        root.cleanup_started = true;
+        #[cfg(target_os = "linux")]
+        match sys::cleanup_scan(pid, root.observer.as_ref()) {
+            Ok(mut scan) => {
+                scan.set_entry_delay(root.opts.cleanup_entry_delay);
+                #[cfg(feature = "storage-test-hooks")]
+                scan.set_rescan_delay(root.opts.cleanup_rescan_delay);
+                root.scan = Some(scan);
+            }
+            Err(reason) => root.outcome().termination.cleanup = Cleanup::Unverified { reason },
+        }
+        while let Some(scan) = root.scan.as_mut() {
+            if let Some(cleanup) = scan.poll(cleanup_deadline, Some(reap_deadline)) {
+                root.outcome().termination.cleanup = cleanup;
+                if cleanup
+                    == (Cleanup::Unverified {
+                        reason: UnverifiedReason::ReapDeadline,
+                    })
+                {
+                    // Retain the unfinished scan and signalling capability for the service.
+                    return reap_timeout(root).await;
+                }
+                root.scan = None;
+                break;
+            }
+            tokio::time::sleep_until(
+                (Instant::now() + Duration::from_millis(1))
+                    .min(reap_deadline)
+                    .into(),
+            )
+            .await;
+        }
+        #[cfg(feature = "storage-test-hooks")]
+        if let Some(stamps) = &root.outcome().milestones {
+            stamps.mark(Milestone::CleanupResult);
+        }
     }
     root.lease.as_mut().unwrap().revoke();
     let mut backoff = 1;
@@ -702,6 +716,10 @@ async fn finish_observed(
                 #[cfg(feature = "storage-test-hooks")]
                 if let Some(stamps) = &root.outcome().milestones {
                     stamps.mark(Milestone::RootReaped);
+                }
+                if root.clipboard_helper {
+                    crate::storage::crash::clipboard_trace(format_args!("helper.reaped {pid}"));
+                    crate::storage::crash::point("helper.reaped");
                 }
                 root.outcome().status = status;
                 crate::supervisor::accounting::record_usage(root.outcome(), usage);

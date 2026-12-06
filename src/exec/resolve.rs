@@ -450,6 +450,19 @@ fn environment<'a>(
         .map(|(_, value)| value.as_os_str())
 }
 
+/// Clipboard helpers use the same absolute-PATH and executable policy as stages.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn helper_program(name: &OsStr, entries: &[(OsString, OsString)]) -> Option<PathBuf> {
+    select(
+        &ProgramRequest::Lookup(name.to_owned()),
+        entries,
+        &super::NativeProbe,
+        Platform::host(),
+    )
+    .ok()
+    .map(|program| program.path)
+}
+
 fn select(
     request: &ProgramRequest,
     environment_entries: &[(OsString, OsString)],

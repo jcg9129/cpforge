@@ -101,7 +101,8 @@ Cancellation exits by the signal on Unix (status 6 otherwise).
 This applies to `cpf build`, `cpf test`, `cpf run`, `cpf cmd`, `cpf stress`,
 `cpf interactor-test`, `cpf submit-prep` in stage mode and the `on_switch`
 hooks of `cpf switch`, on Linux and macOS.
-`interactor-test` and both forms of `submit-prep` are not available yet.
+`interactor-test` and stage mode of `submit-prep` are not available yet.
+Source-copy `submit-prep`, including `--copy`, is available on every OS.
 
 - **First Ctrl-C (`SIGINT`) or `SIGTERM`**: the job is cancelled. Running
   programs, including `after_test` and `on_switch` hooks, are stopped with
@@ -282,7 +283,7 @@ cpf status [<problem> | <contest> | contest:<contest> | --all] <filters> [--json
 - **Fetch status (not available yet):** for a fetched problem, its latest
   fetch attempt, superseded and unregistered upstream sample files, and `fetch_incomplete` while an
   interrupted fetch is pending (see "Fetching problems");
-- **Submission status (not available yet):** the current submission and
+- **Submission status:** the current submission and
   whether it is `stale` (see "Submission");
 - **Archive status (not available yet):** open archive transactions
   (`archive_incomplete`, see "Archiving").
@@ -609,7 +610,10 @@ by the signal on Unix (status 6 otherwise).
 
 # Submission
 
-`cpf submit-prep`, in both source copy and stage mode, is not available yet.
+`cpf submit-prep` source-copy mode is available on Linux, macOS and Windows,
+including `--copy`. Stage mode is not available yet: it is refused with
+status 2 on Linux and macOS, and status 10 on Windows after configuration
+and early problem-kind checks.
 
 ```
 cpf [--problem <ref>] submit-prep [--source-copy] [--no-test] [--profile <p>]
@@ -627,21 +631,11 @@ anything.
   sources and support files of the solution target) are copied as they
   are, without building or testing (`untested`). An explicitly empty
   `solution_files` is refused: nothing to submit (7).
-- **Stage mode** (the language has a `[languages.<l>.submit]` stage,
-  submission contract §3.2): a managed job
-  runs the declared tool (for example a bundler), optionally checks its
-  version first and selects the artifact (§6). Unless `--no-test` or
-  `test = false`, it then builds and tests the artifact like `cpf test`, in
-  a fresh directory **outside the workspace** holding only the artifact and
-  the provided files, with the accident guard's operand check (§6.5–§6.6,
-  §7). That isolation is narrower than it may sound: an absolute include
-  or file path into the workspace, an include path inherited from the
-  environment, or a wrapper program is not detected (§1.2). With
-  `--no-test` or `test = false` the artifact is neither built nor tested
-  and the version is `untested`. A version is published only when the job
-  passed (or scored the full scale), or, without the artifact test, once
-  an artifact was selected (§6.7). `--judge` sets `{judge}` for the stage; `--profile` selects the
-  build profile of the artifact test.
+- **Stage mode (not available yet)** is selected when the language has a
+  `[languages.<l>.submit]` stage (submission contract §3.2), unless
+  `--source-copy` overrides it. Configuration is validated, but the tool
+  is never started. The planned mode runs the tool and optionally builds
+  and tests the artifact outside the workspace (§§6–7).
 
 The new version becomes `current` only after it is complete. On stderr:
 `submission <id> (<mode>, tested|untested)`, the path of the file to
@@ -649,8 +643,10 @@ submit and, when known, the judge's submit page. `--copy` (or
 `submit.clipboard = true`, overridden by `--no-copy`) copies the primary
 file to the clipboard: `pbcopy` on macOS, `wl-copy` or `xclip` on Linux,
 the Win32 clipboard on Windows with no process; a clipboard failure is a
-warning and never changes the status (§9.3). `--json` prints the `submit`
-document in source copy and the job report in stage mode (report contract
+warning and never changes the status (§9.3). Copying requires a single
+primary file of at most 4 MiB; multiple files and larger files are skipped.
+Unix helpers have a two-second wall deadline. `--json` prints the `submit`
+document in source copy; stage mode will use the job report (report contract
 §6.1); `--events` is for stage mode only. `cpf status` says when the
 current submission is `stale` (sources changed since); `cpf clean`
 removes the versions that are not current.
@@ -660,7 +656,7 @@ removes the versions that are not current.
 (7). On Windows, source copy works; stage mode is refused with status 10
 before anything is created (7 first for a configuration error).
 
-| Status | Source copy | Stage mode |
+| Status | Source copy | Planned stage mode |
 |---|---|---|
 | 0 | the version was published and is `current` | the same (the artifact test passed, or `--no-test`) |
 | 1 | — | the artifact failed a test |
@@ -817,7 +813,8 @@ newer cpf and ones whose records cannot be read (each is reported).
 
 ## Submission and fetch cleanup
 
-Cleanup specific to `cpf fetch` and `cpf submit-prep` is not available yet.
+Submission versions are included in cleanup. Fetch cleanup and stage-mode
+submission jobs are not available yet.
 
 Running `cpf submit-prep` jobs will also be kept. Download areas left by an
 interrupted `cpf fetch` are removed by the leftover cleanup that every
@@ -991,10 +988,10 @@ judging, solution failure, not verified, success.
 | 3 | build_failed | a build failed, or the submission tool failed (not available yet) | `build`, `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
 | 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
 | 5 | checker_failed | judging could not decide: a checker, validator, interactor (not available yet), generator or brute failed, or invalid test data | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
-| 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived` (not available yet), `submit-prep` (not available yet) |
+| 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived` (not available yet), `submit-prep` (source copy; stage not available yet) |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version (not available yet) | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
-| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive` (not available yet), `restore` (not available yet), `quarantine purge --apply` (not available yet), `submit-prep` (not available yet) |
+| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive` (not available yet), `restore` (not available yet), `quarantine purge --apply` (not available yet), `submit-prep` (source copy; stage not available yet) |
 | 10 | infrastructure | a program could not be run or observed reliably, or its resources released; on Windows, every command that would start a program | job commands, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
 | 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` (not available yet) |

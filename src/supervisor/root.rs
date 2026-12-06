@@ -86,9 +86,15 @@ pub enum UnverifiedReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Cleanup {
+    /// Clipboard helper exited without a committed stop trigger.
+    Released,
     Confirmed,
-    Incomplete { survivors: u32 },
-    Unverified { reason: UnverifiedReason },
+    Incomplete {
+        survivors: u32,
+    },
+    Unverified {
+        reason: UnverifiedReason,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -399,6 +405,7 @@ pub async fn wait_root(spawned: Spawned, controls: RunControls) -> RootOutcome {
 pub fn init_process() -> io::Result<()> {
     static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _lock = INIT.lock().unwrap_or_else(|error| error.into_inner());
+    crate::storage::crash::spawn_counter(false);
     #[cfg(unix)]
     {
         super::sys::reset_sigchld()?;

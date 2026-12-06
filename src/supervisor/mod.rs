@@ -186,3 +186,10 @@ pub(crate) mod file_io_hooks;
 
 #[cfg(test)]
 pub(crate) use sys::{ProcessSample, process_sample, thread_report};
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod helper;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use helper::clipboard_helper;
+#[cfg(windows)]
+pub(crate) use sys::copy_text;

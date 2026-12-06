@@ -1105,3 +1105,69 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
     report.counters.saved = u64::from(u32::MAX) + 1;
     assert!(super::stress::stress(&report, &data).is_err());
 }
+
+#[test]
+fn submission_structural_maximum_fits_seventeen_kib() {
+    // Use maximal token slots even for current shorter discriminants. As in
+    // other bound vectors, summaries reserve u64::MAX and the longer false
+    // spelling independently. This is a structural reservation, not a manifest.
+    let native = |cap| {
+        let mut value = max_native(cap, false);
+        if let Value::Object(fields) = &mut value {
+            fields
+                .iter_mut()
+                .find(|(key, _)| *key == "truncated")
+                .unwrap()
+                .1 = b(false);
+        }
+        value
+    };
+    let file = obj([
+        ("path", native(128)),
+        ("sha256", hex(&[0xff; 32])),
+        ("bytes", u(u64::MAX)),
+    ]);
+    assert_eq!(encode(&file).len(), 515);
+    let value = obj([
+        ("mode", tok()),
+        ("id", s("v-20261124T153012345Z-1a2b3c4d")),
+        (
+            "publication",
+            obj([("kind", tok()), ("reason", tok()), ("message", txt())]),
+        ),
+        (
+            "preparation",
+            obj([("kind", tok()), ("reason", tok()), ("path", native(128))]),
+        ),
+        ("path", native(1024)),
+        ("primary", native(128)),
+        ("files", repeated(&file, 16)),
+        ("files_count", n(u32::MAX)),
+        ("bytes", u(u64::MAX)),
+        ("inputs_sha256", hex(&[0xff; 32])),
+        ("tested", b(false)),
+        (
+            "tool_version",
+            obj([("kind", tok()), ("line", native(256))]),
+        ),
+        ("judge", s("x".repeat(64))),
+        ("submit_url", native(512)),
+        (
+            "clipboard",
+            obj([("kind", tok()), ("reason", tok()), ("message", txt())]),
+        ),
+        (
+            "test_check",
+            obj([("kind", tok()), ("reasons", repeated(&tok(), 4))]),
+        ),
+        (
+            "external_dir",
+            obj([("path", native(1024)), ("state", tok())]),
+        ),
+    ]);
+    assert_eq!(encode(&value).len(), 16_809);
+    // The contract's 16,942 is a conservative sum with older nsum slack;
+    // it cannot be reached by the current canonical native-summary encoder.
+    assert!(encode(&value).len() <= 16_942);
+    bounded(&value, 17 * 1024).unwrap();
+}

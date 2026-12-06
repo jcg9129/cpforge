@@ -340,3 +340,58 @@ pub(crate) fn judge_fault(point: &str) -> std::io::Result<()> {
         _ => Ok(()),
     }
 }
+
+/// Helper lifecycle recorder; never opened by normal builds.
+pub(crate) fn clipboard_trace(row: impl std::fmt::Display) {
+    #[cfg(feature = "storage-test-hooks")]
+    {
+        use std::io::Write;
+        if let Some(path) = std::env::var_os("CPF_STORAGE_CLIPBOARD_TRACE") {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .expect("clipboard trace");
+            writeln!(file, "{row}").expect("clipboard trace row");
+        }
+    }
+    #[cfg(not(feature = "storage-test-hooks"))]
+    let _ = row;
+}
+
+/// Storage §10 order recorder. Rows describe successful calls, not durability.
+pub(crate) fn fsync_trace(operation: &str, path: &std::path::Path) {
+    #[cfg(feature = "storage-test-hooks")]
+    {
+        use std::io::Write;
+        if let Some(recorder) = std::env::var_os("CPF_STORAGE_FSYNC_TRACE") {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(recorder)
+                .expect("fsync trace");
+            writeln!(file, "{operation}\t{}", path.display()).expect("fsync trace row");
+        }
+    }
+    #[cfg(not(feature = "storage-test-hooks"))]
+    let _ = (operation, path);
+}
+
+/// Per-invocation creation count, including helpers, read by subprocess fixtures.
+pub(crate) fn spawn_counter(increment: bool) {
+    #[cfg(feature = "storage-test-hooks")]
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let count = if increment {
+            COUNT.fetch_add(1, Ordering::Relaxed) + 1
+        } else {
+            COUNT.load(Ordering::Relaxed)
+        };
+        if let Some(path) = std::env::var_os("CPF_STORAGE_SPAWN_COUNTER") {
+            std::fs::write(path, count.to_string()).expect("spawn counter");
+        }
+    }
+    #[cfg(not(feature = "storage-test-hooks"))]
+    let _ = increment;
+}

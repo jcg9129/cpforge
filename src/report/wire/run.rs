@@ -129,6 +129,7 @@ pub(super) fn stream_token(v: p::Stream) -> &'static str {
 }
 pub(super) fn cleanup(v: p::Cleanup) -> Value {
     match v {
+        p::Cleanup::Released => kind("released"),
         p::Cleanup::Confirmed => kind("confirmed"),
         p::Cleanup::Incomplete { survivors } => {
             obj([("kind", s("incomplete")), ("survivors", n(survivors))])

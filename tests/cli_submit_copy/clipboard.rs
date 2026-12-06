@@ -1,0 +1,485 @@
+use super::*;
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
+
+struct Running(Option<Child>);
+impl Running {
+    fn start(command: &mut Command) -> Self {
+        Self(Some(
+            command
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        ))
+    }
+    fn finish(mut self, bound: Duration) -> Output {
+        let deadline = Instant::now() + bound;
+        loop {
+            if self.0.as_mut().unwrap().try_wait().unwrap().is_some() {
+                return self.0.take().unwrap().wait_with_output().unwrap();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "clipboard command exceeded {bound:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+fn document(output: &Output, code: i32) -> Value {
+    assert_eq!(output.status.code(), Some(code), "{output:?}");
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    if doc["document"] == "submit" {
+        assert_eq!(doc["submission"]["publication"]["kind"], "published");
+    }
+    doc
+}
+
+#[cfg(unix)]
+fn helper(f: &Fixture, script: &str) -> Command {
+    use std::os::unix::fs::PermissionsExt;
+    for name in ["pbcopy", "wl-copy", "xclip"] {
+        let relative = format!("bin/{name}");
+        f.write(&relative, format!("#!/bin/sh\n{script}\n"));
+        fs::set_permissions(f.path(&relative), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut cmd = f.command();
+    cmd.args(["submit-prep", "--copy", "--json"])
+        .env("PATH", f.path("bin"))
+        .env("WAYLAND_DISPLAY", "wayland-test")
+        .env_remove("DISPLAY");
+    #[cfg(feature = "storage-test-hooks")]
+    cmd.env("CPF_STORAGE_SPAWN_COUNTER", f.path("spawn-count"));
+    cmd
+}
+
+#[cfg(unix)]
+#[test]
+fn helper_receives_the_exact_published_bytes_and_no_copy_overrides_config() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    let bytes = b"ASCII, \xce\xb1\xce\xb2\xce\xb3\n\xff\0";
+    f.write("problems/p/main.cpp", bytes);
+    let mut cmd = helper(
+        &f,
+        "/bin/cat > received; printf '%s\\n' \"$PWD\" > helper-cwd; printf '%s\\n' \"$@\" > helper-args",
+    );
+    let out = Running::start(&mut cmd).finish(Duration::from_secs(5));
+    let doc = document(&out, 0);
+    assert_eq!(doc["submission"]["clipboard"]["kind"], "copied");
+    assert_eq!(doc["warnings"], serde_json::json!([]));
+    assert_eq!(fs::read(f.path("received")).unwrap(), bytes);
+    assert_eq!(
+        fs::read_to_string(f.path("helper-cwd")).unwrap().trim(),
+        f.0.0.to_str().unwrap()
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let out = Running::start(cmd.env_remove("WAYLAND_DISPLAY").env("DISPLAY", ":test"))
+            .finish(Duration::from_secs(5));
+        assert_eq!(
+            document(&out, 0)["submission"]["clipboard"]["kind"],
+            "copied"
+        );
+        assert_eq!(
+            fs::read_to_string(f.path("helper-args")).unwrap(),
+            "-selection\nclipboard\n"
+        );
+    }
+    f.write(
+        "cpforge.toml",
+        "schema=1\ndefault_language='cpp'\n[submit]\nclipboard=true\n",
+    );
+    fs::remove_file(f.path("received")).unwrap();
+    let out = f.run(&["submit-prep", "--no-copy", "--json"], 0);
+    assert_eq!(
+        document(&out, 0)["submission"]["clipboard"]["kind"],
+        "not_requested"
+    );
+    assert!(!f.path("received").exists());
+    let _ = helper(&f, "/bin/cat > received");
+    // The setting alone requests the helper.
+    let mut cmd = {
+        let mut from_setting = f.command();
+        from_setting
+            .args(["submit-prep", "--json"])
+            .env("PATH", f.path("bin"))
+            .env("WAYLAND_DISPLAY", "test");
+        from_setting
+    };
+    let out = Running::start(&mut cmd).finish(Duration::from_secs(5));
+    assert_eq!(
+        document(&out, 0)["submission"]["clipboard"]["kind"],
+        "copied"
+    );
+    assert_eq!(fs::read(f.path("received")).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_helper_and_absent_display_are_warnings() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    fs::create_dir(f.path("empty-bin")).unwrap();
+    let mut cmd = f.command();
+    cmd.args(["submit-prep", "--copy", "--json"])
+        .env("PATH", f.path("empty-bin"))
+        .env("WAYLAND_DISPLAY", "test")
+        .env_remove("DISPLAY");
+    let out = Running::start(&mut cmd).finish(Duration::from_secs(5));
+    let doc = document(&out, 0);
+    let clipboard = serde_json::json!({"kind":"unavailable", "reason":"tool_missing"});
+    assert_eq!(doc["submission"]["clipboard"], clipboard);
+    assert_eq!(
+        doc["warnings"],
+        serde_json::json!([{"kind":"clipboard", "outcome":clipboard}])
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let out = Running::start(cmd.env("WAYLAND_DISPLAY", "").env("DISPLAY", ""))
+            .finish(Duration::from_secs(5));
+        assert_eq!(
+            document(&out, 0)["submission"]["clipboard"],
+            serde_json::json!({"kind":"unavailable", "reason":"no_display"})
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn no_primary_and_large_primary_skip_the_helper() {
+    let f = Fixture::new("sources=['main.cpp']\nsupport_files=['header.h']\n");
+    f.write("problems/p/header.h", "header");
+    for (settings, reason) in [
+        (
+            "sources=['main.cpp']\nsupport_files=['header.h']\n",
+            "no_primary",
+        ),
+        ("sources=['main.cpp']\n", "too_large"),
+    ] {
+        f.problem(settings);
+        if reason == "too_large" {
+            f.write("problems/p/main.cpp", vec![b'x'; 5 * 1024 * 1024]);
+        }
+        let mut cmd = helper(&f, "printf called > called");
+        let out = Running::start(&mut cmd).finish(Duration::from_secs(5));
+        assert_eq!(
+            document(&out, 0)["submission"]["clipboard"],
+            serde_json::json!({"kind":"skipped", "reason":reason})
+        );
+        assert!(!f.path("called").exists());
+        #[cfg(feature = "storage-test-hooks")]
+        assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "0");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn helper_exit_signal_and_blocked_reader_leave_publication_successful() {
+    for (script, reason) in [
+        ("exit 1", "exit"),
+        ("kill -TERM $$", "exit"),
+        ("exec /bin/sleep 10", "timeout"),
+    ] {
+        let f = Fixture::new("sources=['main.cpp']\n");
+        // Larger than pipe capacity: stdin must be File, never a cpf write loop.
+        f.write("problems/p/main.cpp", vec![b'x'; 1024 * 1024]);
+        let mut cmd = helper(&f, script);
+        #[cfg(feature = "storage-test-hooks")]
+        cmd.env("CPF_STORAGE_CLIPBOARD_TRACE", f.path("trace"));
+        let out = Running::start(&mut cmd).finish(Duration::from_secs(5));
+        let doc = document(&out, 0);
+        assert_eq!(doc["submission"]["clipboard"]["kind"], "failed");
+        assert_eq!(doc["submission"]["clipboard"]["reason"], reason);
+        assert!(f.version(id(&doc)).exists());
+        #[cfg(feature = "storage-test-hooks")]
+        {
+            let trace = fs::read_to_string(f.path("trace")).unwrap();
+            assert!(trace.contains("helper.reaped"), "{trace}");
+            assert!(!out.stdout.windows(7).any(|bytes| bytes == b"Unknown"));
+            assert!(
+                trace.contains(if reason == "timeout" {
+                    "Confirmed"
+                } else {
+                    "Released"
+                }),
+                "{trace}"
+            );
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+fn wait_file(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fs::metadata(path).is_ok_and(|metadata| metadata.len() != 0) {
+        assert!(Instant::now() < deadline, "missing {}", path.display());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn clipboard_rereads_the_primary_after_unlock_and_rejects_corruption() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    let mut cmd = helper(&f, "printf called > called");
+    cmd.env("CPF_STORAGE_PAUSE_AT", "submit.clipboard")
+        .env("CPF_STORAGE_BARRIER_DIR", &f.0.0)
+        .env("CPF_STORAGE_CLIPBOARD_TRACE", f.path("trace"));
+    let child = Running::start(&mut cmd);
+    wait_file(&f.path("trace"));
+    // The source-copy transaction has released the lock by this barrier.
+    let lock = f.0.lock();
+    let guard = lock.acquire("clipboard test").unwrap();
+    let current = f.current();
+    fs::write(
+        f.version(&current).join("files").join("main.cpp"),
+        "changed",
+    )
+    .unwrap();
+    drop(guard);
+    fs::write(f.path("submit.clipboard.release"), "release").unwrap();
+    let doc = document(&child.finish(Duration::from_secs(5)), 0);
+    assert_eq!(doc["submission"]["clipboard"]["reason"], "io");
+    assert!(!f.path("called").exists());
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn publication_failure_and_thread_exhaustion_create_no_helper() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    let mut cmd = helper(&f, "printf called > called");
+    cmd.env("CPF_STORAGE_HELPER_NO_CREDITS", "1")
+        .env("CPF_STORAGE_CLIPBOARD_TRACE", f.path("trace"));
+    let doc = document(&Running::start(&mut cmd).finish(Duration::from_secs(5)), 0);
+    assert_eq!(doc["submission"]["clipboard"]["reason"], "helper");
+    assert!(
+        doc["submission"]["clipboard"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Worker")
+    );
+    assert!(!f.path("called").exists());
+    assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "0");
+    assert!(
+        !fs::read_to_string(f.path("trace"))
+            .unwrap()
+            .contains("helper.created")
+    );
+    f.write(".cpforge/submit/p/current", "schema=2\n");
+    let out = Running::start(cmd.env_remove("CPF_STORAGE_HELPER_NO_CREDITS"))
+        .finish(Duration::from_secs(5));
+    assert_eq!(document(&out, 8)["document"], "error");
+    assert!(!f.path("called").exists());
+    assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "0");
+    // Commit point 1 suffices even if replacing current fails: clipboard work
+    // must neither hide the published file nor replace the partial status.
+    f.write(
+        ".cpforge/submit/p/current",
+        format!("schema=1\nversion='{}'\n", id(&doc)),
+    );
+    let out = Running::start(cmd.env("CPF_STORAGE_SUBMIT_FAULT", "current"))
+        .finish(Duration::from_secs(5));
+    assert_eq!(document(&out, 9)["document"], "error");
+    assert!(f.path("called").exists());
+    assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "1");
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+struct Descendant(Option<i32>);
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+impl Drop for Descendant {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn success_hands_off_the_selection_server_and_stop_triggers_kill_it() {
+    #[cfg(target_os = "linux")]
+    {
+        // Subreaper state belongs to this isolated runner only. It never waits
+        // for an arbitrary child: each adopted descendant is reaped by pid.
+        if std::env::var_os("CPF_CLIPBOARD_SUBREAPER_CHILD").is_none() {
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.args([
+                "--exact",
+                "clipboard::success_hands_off_the_selection_server_and_stop_triggers_kill_it",
+                "--test-threads=1",
+            ])
+            .env("CPF_CLIPBOARD_SUBREAPER_CHILD", "1");
+            let out = Running::start(&mut cmd).finish(Duration::from_secs(15));
+            assert!(out.status.success(), "{out:?}");
+            return;
+        }
+        assert_eq!(
+            unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
+            0
+        );
+    }
+    for mode in ["release", "timeout", "cancel"] {
+        let f = Fixture::new("sources=['main.cpp']\n");
+        let script = format!(
+            "/bin/sleep 30 &\nprintf '%s' \"$!\" > descendant\n{}",
+            if mode == "release" {
+                "exit 0"
+            } else {
+                "exec /bin/sleep 10"
+            }
+        );
+        let mut cmd = helper(&f, &script);
+        cmd.env("CPF_STORAGE_CLIPBOARD_TRACE", f.path("trace"))
+            .env("CPF_STORAGE_RUN_WAITING", f.path("waiting"));
+        let child = Running::start(&mut cmd);
+        wait_file(&f.path("waiting"));
+        wait_file(&f.path("descendant"));
+        let pid: i32 = fs::read_to_string(f.path("descendant"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut descendant = Descendant(Some(pid));
+        let started = Instant::now();
+        if mode == "cancel" {
+            assert_eq!(
+                unsafe { libc::kill(child.0.as_ref().unwrap().id() as i32, libc::SIGINT) },
+                0
+            );
+        }
+        let out = child.finish(Duration::from_secs(5));
+        if mode == "cancel" {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(out.status.signal(), Some(libc::SIGINT), "{out:?}");
+        } else {
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+        }
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(f.version(id(&doc)).exists());
+        let trace = fs::read_to_string(f.path("trace")).unwrap();
+        assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "1");
+        assert!(trace.contains("helper.reaped"), "{trace}");
+        if mode == "release" {
+            assert_eq!(doc["submission"]["clipboard"]["kind"], "copied");
+            assert!(trace.contains("Released"), "{trace}");
+            assert!(started.elapsed() < Duration::from_secs(1));
+            assert_eq!(
+                unsafe { libc::kill(pid, 0) },
+                0,
+                "selection server was killed"
+            );
+        } else {
+            assert_eq!(
+                doc["submission"]["clipboard"]["reason"],
+                if mode == "cancel" {
+                    "cancelled"
+                } else {
+                    "timeout"
+                }
+            );
+            assert!(
+                trace.contains("Confirmed") && !trace.contains("Released"),
+                "{trace}"
+            );
+            let deadline = Instant::now() + Duration::from_secs(1);
+            loop {
+                // A zombie has no live identity; its entry need not disappear.
+                let gone = unsafe { libc::kill(pid, 0) } != 0;
+                #[cfg(target_os = "linux")]
+                let zombie = fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                    stat.rsplit_once(')')
+                        .unwrap()
+                        .1
+                        .trim_start()
+                        .starts_with('Z')
+                });
+                #[cfg(target_os = "macos")]
+                let zombie = {
+                    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+                    let size = size_of::<libc::proc_bsdinfo>() as i32;
+                    let read = unsafe {
+                        libc::proc_pidinfo(
+                            pid,
+                            libc::PROC_PIDTBSDINFO,
+                            1,
+                            (&mut info as *mut libc::proc_bsdinfo).cast(),
+                            size,
+                        )
+                    };
+                    read == size && info.pbi_status == libc::SZOMB
+                };
+                if gone || zombie {
+                    #[cfg(target_os = "macos")]
+                    descendant.0.take();
+                    break;
+                }
+                assert!(Instant::now() < deadline, "descendant {pid} still live");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // After cpf exits this runner owns the adopted process. Reap only
+            // this pid, then assert disappearance on Linux, never on macOS.
+            if mode == "release" {
+                assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+            }
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let result = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+                if result == pid {
+                    break;
+                }
+                assert_eq!(result, 0, "{}", std::io::Error::last_os_error());
+                assert!(Instant::now() < deadline, "descendant reap deadline");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            descendant.0.take();
+            assert!(!Path::new(&format!("/proc/{pid}")).exists());
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn intent_before_host_creation_skips_clipboard_and_preserves_the_version() {
+    use std::os::unix::process::ExitStatusExt;
+    let f = Fixture::new("sources=['main.cpp']\n");
+    let mut cmd = helper(&f, "printf called > called");
+    cmd.env("CPF_STORAGE_PAUSE_AT", "submit.clipboard")
+        .env("CPF_STORAGE_BARRIER_DIR", &f.0.0)
+        .env("CPF_STORAGE_CLIPBOARD_TRACE", f.path("trace"));
+    let child = Running::start(&mut cmd);
+    wait_file(&f.path("trace"));
+    assert_eq!(
+        unsafe { libc::kill(child.0.as_ref().unwrap().id() as i32, libc::SIGINT) },
+        0
+    );
+    fs::write(f.path("submit.clipboard.release"), "release").unwrap();
+    let out = child.finish(Duration::from_secs(5));
+    assert_eq!(out.status.signal(), Some(libc::SIGINT), "{out:?}");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["submission"]["clipboard"]["reason"], "cancelled");
+    assert!(f.version(id(&doc)).exists());
+    assert!(!f.path("called").exists());
+    assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "0");
+    assert!(
+        !fs::read_to_string(f.path("trace"))
+            .unwrap()
+            .contains("helper.created")
+    );
+}
+
+#[cfg(windows)]
+#[path = "clipboard_windows.rs"]
+mod windows;

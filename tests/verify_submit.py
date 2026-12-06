@@ -29,6 +29,30 @@ def expected():
         test_check=None, external_dir=None), warnings=[], warnings_dropped=0)
 
 
+def verify_structural_bound():
+    token = "x" * 32
+    text = '"' * 129
+    def native(cap):
+        return dict(head=dict(utf8='"' * cap), len=str(2**64 - 1),
+                    truncated=False, sha256="f" * 64)
+    file = dict(path=native(128), sha256="f" * 64, bytes=str(2**64 - 1))
+    value = dict(mode=token, id=VID,
+                 publication=dict(kind=token, reason=token, message=text),
+                 preparation=dict(kind=token, reason=token, path=native(128)),
+                 path=native(1024), primary=native(128), files=[file] * 16,
+                 files_count=2**32 - 1, bytes=str(2**64 - 1), inputs_sha256="f" * 64,
+                 tested=False, tool_version=dict(kind=token, line=native(256)),
+                 judge="x" * 64, submit_url=native(512),
+                 clipboard=dict(kind=token, reason=token, message=text),
+                 test_check=dict(kind=token, reasons=[token] * 4),
+                 external_dir=dict(path=native(1024), state=token))
+    size = lambda item: len(json.dumps(item, separators=(",", ":")).encode())
+    assert size(file) == 515
+    assert size(value) == 16809
+    assert size(value) <= 16942 <= 17408
+    print("Submission: structural maximum 16809 <= contract sum 16942 <= bound 17408")
+
+
 def verify():
     raw = (ROOT / "submit.json").read_bytes()
     value = expected()
@@ -40,3 +64,4 @@ def verify():
 
 if __name__ == "__main__":
     verify()
+    verify_structural_bound()

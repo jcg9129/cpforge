@@ -354,8 +354,8 @@ pub struct SubmitProbe {
     pub expect: Sourced<String>,
 }
 
-pub(super) fn compile_submit_expect(pattern: &str) -> Result<regex_lite::Regex, regex_lite::Error> {
-    regex_lite::RegexBuilder::new(pattern)
+pub(super) fn compile_submit_expect(pattern: &str) -> Result<regex::Regex, regex::Error> {
+    regex::RegexBuilder::new(pattern)
         .size_limit(64 * 1024)
         .build()
 }

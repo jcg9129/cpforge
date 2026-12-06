@@ -20,6 +20,7 @@ fn source_copy_document_matches_independent_vector() {
         },
         path: PathBuf::from(format!("/workspace/.cpforge/submit/p/{id}/files/main.cpp")),
         current: true,
+        clipboard: clipboard::Clipboard::NotRequested,
         warnings: Vec::new(),
     };
     assert_eq!(

@@ -58,7 +58,7 @@ pub(crate) fn encode_submit(
         ("tool_version", Value::Null),
         ("judge", Value::Null),
         ("submit_url", opt(url, |url| nsum(url.as_bytes(), 512))),
-        ("clipboard", kind("not_requested")),
+        ("clipboard", clipboard(&outcome.clipboard)),
         ("test_check", Value::Null),
         ("external_dir", Value::Null),
     ]);
@@ -73,7 +73,9 @@ pub(crate) fn encode_submit(
                 "warnings",
                 array(outcome.warnings.iter().take(24), |warning| {
                     let mut members = vec![("kind", s(warning.kind))];
-                    if warning.kind == "recovery" {
+                    if warning.kind == "clipboard" {
+                        members.push(("outcome", clipboard(&outcome.clipboard)));
+                    } else if warning.kind == "recovery" {
                         members.push(("paths", n(warning.paths)));
                         members.push((
                             "first",
@@ -85,7 +87,9 @@ pub(crate) fn encode_submit(
                         members.push(("artefact", s("record")));
                         members.push(("detail", s(warning.detail)));
                     }
-                    members.push(("message", text(&warning.message)));
+                    if warning.kind != "clipboard" {
+                        members.push(("message", text(&warning.message)));
+                    }
                     Value::Object(members)
                 }),
             ),
@@ -99,4 +103,65 @@ pub(crate) fn encode_submit(
             ),
         ],
     )?))
+}
+
+fn clipboard(value: &crate::submit::clipboard::Clipboard) -> Value {
+    let mut members = vec![("kind", s(value.kind()))];
+    if let Some(reason) = value.reason() {
+        members.push(("reason", s(reason)));
+    }
+    if let Some(message) = value.message() {
+        members.push(("message", text(message)));
+    }
+    Value::Object(members)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::submit::clipboard::Clipboard;
+
+    #[test]
+    fn clipboard_variants_match_the_independent_json_shapes() {
+        for (outcome, expected) in [
+            (Clipboard::NotRequested, r#"{"kind":"not_requested"}"#),
+            (Clipboard::Copied, r#"{"kind":"copied"}"#),
+            (
+                Clipboard::Skipped("no_primary"),
+                r#"{"kind":"skipped","reason":"no_primary"}"#,
+            ),
+            (
+                Clipboard::Skipped("not_published"),
+                r#"{"kind":"skipped","reason":"not_published"}"#,
+            ),
+            (
+                Clipboard::Unavailable("tool_missing"),
+                r#"{"kind":"unavailable","reason":"tool_missing"}"#,
+            ),
+            (
+                Clipboard::Failed {
+                    reason: "exit",
+                    message: "exit 1".into(),
+                },
+                r#"{"kind":"failed","reason":"exit","message":"exit 1"}"#,
+            ),
+        ] {
+            assert_eq!(encode(&clipboard(&outcome)), expected.as_bytes());
+        }
+        let outcome = Clipboard::Failed {
+            reason: "helper",
+            message: "\"".repeat(2000),
+        };
+        let json: serde_json::Value =
+            serde_json::from_slice(&encode(&clipboard(&outcome))).unwrap();
+        assert!(serde_json::to_vec(&json["message"]).unwrap().len() <= 260);
+        assert!(
+            encode(&obj([
+                ("kind", s("clipboard")),
+                ("outcome", clipboard(&outcome))
+            ]))
+            .len()
+                <= 768
+        );
+    }
 }

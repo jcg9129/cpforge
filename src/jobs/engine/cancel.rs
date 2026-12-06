@@ -113,7 +113,7 @@ impl CancelState {
         self.lock().intent
     }
 
-    pub(super) fn token(&self) -> CancelToken {
+    pub(crate) fn token(&self) -> CancelToken {
         self.token.clone()
     }
 

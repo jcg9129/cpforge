@@ -17,22 +17,26 @@ Early development. The following commands are implemented:
   and `stress ls`.
 - Organisation: `ls`, `ls --contests`, workspace `search`, `tag`, `untag`,
   `mark`, `notes`, `status` with filters.
+- Submission: `submit-prep` source copy, immutable versions, `--copy`,
+  and submission staleness in `status`.
 - Configuration and maintenance: `config show/check/paths`, `doctor`,
   `clean`, `adopt`, `ignore`, `gitignore`, `fsck`.
 
 Process execution is supported and tested in CI on Linux and macOS. On
 Windows, commands that start processes refuse with exit status 10; commands
-that do not start processes, including `stress ls` and promotion of saved
-failures to tests, work on every OS.
+that do not start processes, including `stress ls`, promotion of saved
+failures to tests, and source-copy `submit-prep` (including `--copy`), work
+on every OS.
 
 Batch stress searches reuse checkers and validators, build each role once,
 and save up to 20 failures per job under the problem's `stress/failures/`
 directory, with evidence and preserved programs within fixed size caps.
 Replay uses current sources or verified preserved programs.
 
-`fetch`, `interactor-test`, `submit-prep`, `archive`, `quarantine`, `restore`,
-`ls --archived` and `search --root` are not available yet. Search currently
-reads only the workspace. Interactive problems refuse with exit status 7.
+`fetch`, `interactor-test`, stage-mode `submit-prep`, `archive`,
+`quarantine`, `restore`, `ls --archived` and `search --root` are not available
+yet. Search currently reads only the workspace. Interactive judging refuses
+with exit status 7.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own
 programs; it is not a security sandbox. See the [roadmap](ROADMAP.md) for

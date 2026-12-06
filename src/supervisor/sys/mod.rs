@@ -71,6 +71,11 @@ pub(crate) mod file_io;
 #[path = "file_io_stub.rs"]
 pub(crate) mod file_io;
 
+#[cfg(windows)]
+mod clipboard_windows;
+#[cfg(windows)]
+pub(crate) use clipboard_windows::copy_text;
+
 #[cfg(test)]
 mod process_sample;
 #[cfg(test)]

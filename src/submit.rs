@@ -1,4 +1,5 @@
 //! Submission selection, preflight and source-copy publication.
+pub(crate) mod clipboard;
 pub(crate) mod copy;
 pub(crate) mod inspect;
 mod records;
@@ -117,8 +118,12 @@ fn preflight(
                 "artifact test: unsupported in this version".into(),
             ));
         }
-        // Stage execution remains unavailable on every platform. The read-only
-        // checks below establish the selected configuration without admission.
+        if cfg!(windows) {
+            return Err(Error::Infrastructure(
+                "submit-prep stage mode is unsupported on Windows".into(),
+            ));
+        }
+        // The remaining checks establish the selected configuration without admission.
         stage_preflight(&loaded, &target, &submit, &selected, args, test)?;
     } else {
         if target.solution_files.is_empty() {
@@ -145,14 +150,13 @@ fn preflight(
         .map_err(config_error)?
         .clipboard
         .value;
-    if args.copy || (clipboard && !args.no_copy) {
-        return Err(usage("clipboard copying is not available yet"));
-    }
+    let requested = args.copy || (clipboard && !args.no_copy);
     let mut delivery = transport::Delivery::stdout();
     if args.json {
         delivery.preflight()?;
     }
-    let outcome = copy::run(&selected, &target)?;
+    let mut outcome = copy::run(&selected, &target)?;
+    let clipboard = requested.then(|| clipboard::run(&mut outcome, &selected.root));
     let url = submit_url(
         &selected.identity.to_string(),
         problem_url(&selected.dir).as_deref(),
@@ -176,7 +180,8 @@ fn preflight(
                 .map_err(|e| Error::Internal(e.to_string()))?;
         delivery.document(&bytes)?;
     }
-    Ok(outcome.exit())
+    let status = outcome.exit();
+    Ok(clipboard.map_or(status, |attempt| attempt.finish(status)))
 }
 
 fn stage_preflight(

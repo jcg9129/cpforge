@@ -331,8 +331,9 @@ fn file_list(table: &Table, key: &str) -> Result<Vec<File>, String> {
     for entry in entries {
         keys(entry, &["path", "sha256", "bytes"])?;
         let path = string(entry, "path")?;
-        if path.contains(['\0', '\\'])
-            || path.split('/').any(|p| matches!(p, "" | "." | ".."))
+        if path
+            .split('/')
+            .any(|component| crate::names::PortableComponent::new(component).is_err())
             || files.iter().any(|f| f.path == path)
         {
             return Err("invalid or duplicate file path".into());

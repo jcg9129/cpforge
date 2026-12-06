@@ -189,8 +189,15 @@ fn probe_has_fixed_limits_and_uses_submit_environment() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("target.submit: found"), "{text}");
     assert!(text.contains("target.submit.version: found"), "{text}");
-    let output = f.run(&["submit-prep", "--no-test"], 2);
-    assert!(stderr(&output).contains("not available yet"));
+    let output = f.run(
+        &["submit-prep", "--no-test"],
+        if cfg!(windows) { 10 } else { 2 },
+    );
+    assert!(stderr(&output).contains(if cfg!(windows) {
+        "unsupported on Windows"
+    } else {
+        "not available yet"
+    }));
 }
 
 #[test]
@@ -223,6 +230,7 @@ fn mode_combinations_and_configuration_precede_kind_and_storage() {
     assert!(stderr(&output).contains("nothing to submit"));
 }
 
+#[cfg(not(windows))]
 #[test]
 fn selected_submission_placeholders_are_checked_before_any_tool_or_job() {
     let f = Fixture::new();
@@ -250,6 +258,7 @@ fn selected_submission_placeholders_are_checked_before_any_tool_or_job() {
     assert!(stderr(&output).contains("not available yet"));
 }
 
+#[cfg(not(windows))]
 #[test]
 fn artifact_test_base_is_checked_only_when_an_artifact_test_is_planned() {
     let f = Fixture::new();
@@ -278,6 +287,7 @@ fn artifact_test_base_is_checked_only_when_an_artifact_test_is_planned() {
     }
 }
 
+#[cfg(not(windows))]
 #[test]
 fn submit_guard_and_tool_resolution_never_launch_or_admit() {
     let f = Fixture::new();
@@ -434,4 +444,22 @@ fn version_matching_uses_the_first_line_and_explicit_anchors() {
     let probe = f.loaded().submit().unwrap().unwrap().version.unwrap();
     assert!(probe.matches_version(b"distill 1.4.2\n"));
     assert!(!probe.matches_version(b"prefix distill 1.4.2\n"));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_stage_refusal_follows_configuration_and_precedes_phase_three() {
+    let f = Fixture::new();
+    f.workspace("[languages.cpp.submit]\nargv=['cpf-missing-submit-tool']\nversion={argv=['cpf-missing-probe'],expect='x'}\n[submit]\ntest_dir='missing'\n");
+    fs::remove_file(f.path("problems/p/main.cpp")).unwrap();
+    let out = f.run(&["submit-prep", "--json"], 10);
+    assert!(stderr(&out).contains("unsupported on Windows"));
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["exit"], 10);
+    f.workspace("[languages.cpp.submit]\ntest=false\n");
+    let out = f.run(&["submit-prep"], 7);
+    assert!(stderr(&out).contains("submit stage has no command"));
+    f.workspace("[languages.cpp.submit]\nargv=['unused']\nversion={argv=['unused'],expect='('}\n");
+    let out = f.run(&["submit-prep"], 7);
+    assert!(stderr(&out).contains("invalid version expect"));
 }

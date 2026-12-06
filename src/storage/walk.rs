@@ -347,6 +347,8 @@ impl Walker<'_> {
                 if let Err(error) = directory.sync_all() {
                     self.report.errors.push((frame.path.clone(), error));
                     frame.complete = false;
+                } else {
+                    super::crash::fsync_trace("dir_sync", &frame.path);
                 }
             }
             let parent_path = frame.path.parent().expect("below root");
@@ -493,6 +495,7 @@ impl Walker<'_> {
                 }
                 if self.action == Action::Sync {
                     sys::sync_file(&native::open_file(parent, name, path)?)?;
+                    super::crash::fsync_trace("file_sync", path);
                 }
             } else if self.action == Action::Sync {
                 return Err(io::Error::new(

@@ -76,7 +76,9 @@ pub(super) fn sync_file(file: &File) -> io::Result<()> {
 pub(super) fn sync_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        open_dir(path)?.sync_all()
+        open_dir(path)?.sync_all()?;
+        super::crash::fsync_trace("dir_sync", path);
+        Ok(())
     }
     #[cfg(windows)]
     {

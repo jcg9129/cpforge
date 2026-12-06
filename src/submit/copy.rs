@@ -17,6 +17,7 @@ pub(crate) struct Outcome {
     pub manifest: Manifest,
     pub path: std::path::PathBuf,
     pub current: bool,
+    pub clipboard: super::clipboard::Clipboard,
     pub warnings: Vec<Warning>,
 }
 
@@ -134,6 +135,7 @@ pub(crate) fn run(selected: &Selected, target: &TargetPlan) -> Result<Outcome, E
                     manifest,
                     path,
                     current,
+                    clipboard: super::clipboard::Clipboard::NotRequested,
                     warnings,
                 });
             }
@@ -181,6 +183,7 @@ fn write_exclusive(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     file.write_all(bytes)
         .and_then(|()| file.sync_all())
         .map_err(|e| storage::StorageError::io(path, e))?;
+    storage::crash::fsync_trace("file_sync", path);
     Ok(())
 }
 
@@ -237,6 +240,7 @@ fn copy_files(
         output_file
             .sync_all()
             .map_err(|e| storage::StorageError::io(&output, e))?;
+        storage::crash::fsync_trace("file_sync", &output);
         files.push(File {
             path: name,
             sha256: format!("{:x}", hash.finalize()),
