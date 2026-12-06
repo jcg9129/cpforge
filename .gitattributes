@@ -4,3 +4,5 @@ tests/fixtures/testlib/** -text
 tests/fixtures/judge_facts/** -text
 # Pinned TZif fixtures are hash-listed in their README and loaded byte for byte.
 tests/fixtures/timezones/** -text
+# Archive manifest and bounds vectors are compared byte for byte on every OS.
+src/archive/fixtures/** -text

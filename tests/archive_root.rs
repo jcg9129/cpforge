@@ -56,7 +56,12 @@ fn marker_bootstrap_validation_and_too_new_are_read_only() {
         "schema='1'\n",
     ] {
         fs::write(root.path(".cpforge-archive/root.toml"), bytes).unwrap();
-        fs::remove_file(root.path(".cpforge-archive/lock")).unwrap();
+        // Only the first pass finds a lock file left by the successful bootstrap.
+        match fs::remove_file(root.path(".cpforge-archive/lock")) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("{e}"),
+        }
         assert!(ArchiveRootLock::new(&workspace.0, &root.0).is_err());
         assert!(lock.acquire("invalid").is_err());
         assert_eq!(
