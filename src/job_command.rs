@@ -1655,7 +1655,7 @@ fn execute(
     }
 }
 
-fn final_warnings(report: &FinalizedReport) -> Vec<String> {
+pub(crate) fn final_warnings(report: &FinalizedReport) -> Vec<String> {
     use crate::jobs::engine::Warning;
     // The report's `warnings` list (§4.10): engine warnings, then the job's
     // own, then a late cancellation, at most 24, the rest counted. The final

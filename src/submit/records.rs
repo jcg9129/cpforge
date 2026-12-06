@@ -5,12 +5,7 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::storage::{self, Record};
 
-#[derive(Clone, Debug)]
-pub(crate) struct File {
-    pub path: String,
-    pub sha256: String,
-    pub bytes: u64,
-}
+pub(crate) use crate::jobs::engine::SubmissionFile as File;
 
 #[derive(Debug)]
 pub(crate) struct Manifest {
@@ -19,6 +14,21 @@ pub(crate) struct Manifest {
     pub created_at: String,
     pub language: String,
     pub files: Vec<File>,
+    pub stage: Option<Box<StageManifest>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct StageManifest {
+    pub profile: Option<String>,
+    pub job: String,
+    pub judge: Option<String>,
+    pub program: PathBuf,
+    pub spec_sha256: String,
+    pub version: String,
+    pub probe_program: Option<PathBuf>,
+    pub inputs: Vec<File>,
+    pub solutions: Vec<String>,
+    pub primary: Option<String>,
 }
 
 pub(crate) fn relative(root: &Path, path: &str) -> PathBuf {
@@ -89,31 +99,106 @@ pub(crate) fn read_current(path: &Path) -> Record<String, String> {
 }
 
 impl Manifest {
+    pub fn render_bounded(&self) -> Result<Vec<u8>, &'static str> {
+        let bytes = self.render();
+        if bytes.len() > 1024 * 1024 {
+            Err("submission manifest too large")
+        } else {
+            Ok(bytes)
+        }
+    }
+
+    pub fn primary(&self) -> Option<&str> {
+        match &self.stage {
+            Some(stage) => stage.primary.as_deref(),
+            None => match self.files.as_slice() {
+                [file] => Some(&file.path),
+                _ => None,
+            },
+        }
+    }
+
     pub fn render(&self) -> Vec<u8> {
         let mut doc = DocumentMut::new();
         doc["schema"] = value(1);
         doc["id"] = value(&self.id);
         doc["problem"] = value(&self.problem);
         doc["created_at"] = value(&self.created_at);
-        doc["mode"] = value("source_copy");
+        doc["mode"] = value(if self.stage.is_some() {
+            "stage"
+        } else {
+            "source_copy"
+        });
         doc["tested"] = value(false);
         doc["language"] = value(&self.language);
-        if let [file] = self.files.as_slice() {
-            doc["primary"] = value(&file.path);
+        if let Some(primary) = self.primary() {
+            doc["primary"] = value(primary);
+        }
+        if let Some(stage) = &self.stage {
+            for (key, text) in [
+                ("profile", stage.profile.as_ref()),
+                ("judge", stage.judge.as_ref()),
+            ] {
+                if let Some(text) = text {
+                    doc[key] = value(text);
+                }
+            }
+            doc["job"] = value(&stage.job);
+            let mut tool = Table::new();
+            tool["program"] = native(&stage.program);
+            tool["spec_sha256"] = value(&stage.spec_sha256);
+            tool["version"] = value(&stage.version);
+            if let Some(program) = &stage.probe_program {
+                tool["probe_program"] = native(program);
+            }
+            doc["tool"] = Item::Table(tool);
+            let mut solutions = ArrayOfTables::new();
+            for path in &stage.solutions {
+                let mut entry = Table::new();
+                entry["path"] = value(path);
+                solutions.push(entry);
+            }
+            doc["solution"] = if solutions.is_empty() {
+                value(toml_edit::Array::new())
+            } else {
+                Item::ArrayOfTables(solutions)
+            };
         }
         for key in ["input", "file"] {
             let mut entries = ArrayOfTables::new();
-            for file in &self.files {
+            let files = if key == "input" {
+                self.stage
+                    .as_ref()
+                    .map_or(&self.files, |stage| &stage.inputs)
+            } else {
+                &self.files
+            };
+            for file in files {
                 let mut entry = Table::new();
                 entry["path"] = value(&file.path);
                 entry["sha256"] = value(&file.sha256);
                 entry["bytes"] = value(file.bytes as i64);
                 entries.push(entry);
             }
-            doc[key] = Item::ArrayOfTables(entries);
+            doc[key] = if entries.is_empty() {
+                value(toml_edit::Array::new())
+            } else {
+                Item::ArrayOfTables(entries)
+            };
         }
         doc.to_string().into_bytes()
     }
+}
+
+fn native(path: &Path) -> Item {
+    let mut table = toml_edit::InlineTable::new();
+    if let Some(text) = path.to_str() {
+        table.insert("text", text.into());
+    } else {
+        let bytes = crate::report::wire::native_bytes(path.as_os_str());
+        table.insert("bytes_b64", crate::report::wire::base64(&bytes).into());
+    }
+    value(table)
 }
 
 #[derive(Debug)]
@@ -231,10 +316,8 @@ pub(crate) fn read_manifest(directory: &Path) -> Record<Stored, String> {
                     return Err("invalid tool version".into());
                 }
                 for name in ["program", "probe_program"] {
-                    if name == "probe_program" && version == "unpinned" {
-                        if tool.contains_key(name) {
-                            return Err("unpinned tool has a probe program".into());
-                        }
+                    if name == "probe_program" && !tool.contains_key(name) && version == "unpinned"
+                    {
                         continue;
                     }
                     let native = tool
@@ -250,14 +333,24 @@ pub(crate) fn read_manifest(directory: &Path) -> Record<Stored, String> {
                         crate::report::wire::decode_base64(raw).map_err(|e| e.to_string())?;
                     }
                 }
-                let list = root
-                    .get("solution")
-                    .and_then(Item::as_array_of_tables)
-                    .ok_or("missing solution list")?;
-                for entry in list {
+                let list = match root.get("solution") {
+                    Some(Item::ArrayOfTables(list)) => Some(list),
+                    Some(item) if item.as_array().is_some_and(|array| array.is_empty()) => None,
+                    _ => return Err("missing solution list".into()),
+                };
+                for entry in list.into_iter().flatten() {
                     keys(entry, &["path"])?;
                     let path = string(entry, "path")?;
-                    if !inputs.iter().any(|f| f.path == path) || solutions.contains(&path) {
+                    let equivalent = |a: &str, b: &str| {
+                        if cfg!(target_os = "linux") {
+                            a == b
+                        } else {
+                            a.eq_ignore_ascii_case(b)
+                        }
+                    };
+                    if !inputs.iter().any(|f| equivalent(&f.path, &path))
+                        || solutions.iter().any(|s: &String| equivalent(s, &path))
+                    {
                         return Err("invalid solution list".into());
                     }
                     solutions.push(path);
@@ -268,7 +361,7 @@ pub(crate) fn read_manifest(directory: &Path) -> Record<Stored, String> {
                         .and_then(Item::as_table)
                         .ok_or("missing test table")?;
                     keys(test, &["verdict", "tests", "score"])?;
-                    if !["passed", "score"].contains(&string(test, "verdict")?.as_str()) {
+                    if !["passed", "scored"].contains(&string(test, "verdict")?.as_str()) {
                         return Err("ineligible test verdict".into());
                     }
                     if test
@@ -323,6 +416,13 @@ fn digest(text: &str) -> Result<(), String> {
     Ok(())
 }
 fn file_list(table: &Table, key: &str) -> Result<Vec<File>, String> {
+    if table
+        .get(key)
+        .and_then(Item::as_array)
+        .is_some_and(|a| a.is_empty())
+    {
+        return Ok(Vec::new());
+    }
     let entries = table
         .get(key)
         .and_then(Item::as_array_of_tables)

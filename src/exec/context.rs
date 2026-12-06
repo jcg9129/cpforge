@@ -102,6 +102,22 @@ pub struct Context {
 }
 
 impl Context {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn submit_probe(plan: &crate::config::SubmitProbe, dirs: InvocationDirs) -> Self {
+        Self {
+            plan: plan.stage.clone(),
+            dirs,
+            target: None,
+            submission: None,
+            entry: None,
+            test: None,
+            iteration: None,
+            target_declared: false,
+            test_declared: false,
+            repeat_declared: false,
+            identity_requirement: None,
+        }
+    }
     pub fn target_build(
         plan: &TargetPlan,
         dirs: InvocationDirs,

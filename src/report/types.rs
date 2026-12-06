@@ -31,7 +31,16 @@ macro_rules! tokens {
 
 tokens! {
     /// Job populations follow report §§1 and 2.10.
-    pub enum JobKind { Build => "build", Test => "test", Run => "run", Cmd => "cmd", Hook => "hook", Stress => "stress" }
+    pub enum JobKind { Build => "build", Test => "test", Run => "run", Cmd => "cmd", Hook => "hook", Stress => "stress", Submit => "submit" }
+}
+impl JobKind {
+    pub const fn command_token(self) -> &'static str {
+        if matches!(self, Self::Submit) {
+            "submit_prep"
+        } else {
+            self.wire_token()
+        }
+    }
 }
 tokens! {
     /// Contract reasons, including reasons not yet provided by the supervisor.

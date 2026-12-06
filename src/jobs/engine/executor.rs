@@ -209,6 +209,23 @@ impl RunPreparation {
                     if !stage.shared_cwd {
                         stage.cwd = cwd;
                     }
+                    if matches!(
+                        stage.kind,
+                        crate::config::StageKind::Submit | crate::config::StageKind::SubmitProbe
+                    ) {
+                        let program = match &stage.command {
+                            crate::exec::ResolvedCommand::Argv { program, .. } => &program.path,
+                            crate::exec::ResolvedCommand::Shell { interpreter, .. } => {
+                                &interpreter.path
+                            }
+                        };
+                        // Preserve the phase-3 choice; never search PATH again.
+                        // A removed program is an admitted setup failure.
+                        if !fs::metadata(program).is_ok_and(|metadata| metadata.is_file()) {
+                            result.failure = Some(setup_failure());
+                            return None;
+                        }
+                    }
                     Some(stage)
                 }
             }

@@ -28,6 +28,9 @@ Also implemented, on Linux and macOS:
   promotion with `cpf test add --from-stress`.
 - Remote problem identities, tags, workflow status, notes, `cpf ls` with
   filters, and `cpf search` within a workspace.
+- Source-copy submission on every OS; untested submit stage jobs on Linux
+  and macOS (`--no-test` or `submit.test = false`), immutable versions,
+  clipboard copying and submission staleness.
 
 Limits of this version:
 
@@ -37,16 +40,15 @@ Limits of this version:
 - Interactive problems are refused before they start. Interactive judging is
   on hold until the core features below are done.
 - Commands and options that are parsed but not implemented yet refuse with
-  "not available yet": `fetch`, `interactor-test`, `submit-prep`, `archive`,
+  "not available yet": `fetch`, `interactor-test`, `archive`,
   `quarantine`, `restore`, `ls --archived` and `search --root`.
 
 ## Next
 
 In this order:
 
-- Submission artifacts: a plain source copy, or a configurable submit stage
-  (for example `distill`) whose artifact is by default built and tested
-  outside the workspace; an untested artifact is marked as such.
+- Artifact testing for submit stages: build and judge the prepared artifact
+  outside the workspace, including guarded directory cleanup and recovery.
 - Conservative archive snapshots, with trash or quarantine cleanup and
   restore.
 - Fetching from AtCoder (problems and contests) and the CSES problemset,

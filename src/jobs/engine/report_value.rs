@@ -66,6 +66,8 @@ pub struct Hook {
 }
 #[derive(Clone, Debug)]
 pub enum WarningKind {
+    ToolUnpinned,
+    Clipboard(crate::submit::clipboard::Clipboard),
     JudgeScratch {
         run: String,
         detail: crate::report::JudgeScratchDetail,
@@ -131,6 +133,7 @@ pub struct PreDeliveryExit {
 }
 #[derive(Clone, Debug)]
 pub struct ReportDetails {
+    pub submission: Option<Box<Submission>>,
     pub stress: Option<Box<super::stress::StressReport>>,
     /// The planned shape; None means comparison without file-I/O evidence.
     pub shape: Option<crate::report::wire::ReportShape>,
@@ -147,6 +150,70 @@ pub struct ReportDetails {
     pub warnings_dropped: u32,
     pub pre_delivery_exit: PreDeliveryExit,
     pub internal_message: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SubmissionFile {
+    pub path: String,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug)]
+pub enum SubmissionPublication {
+    Published {
+        current: bool,
+    },
+    NotPublished {
+        reason: &'static str,
+        message: Option<String>,
+    },
+    NotAttempted {
+        reason: &'static str,
+    },
+}
+
+impl SubmissionPublication {
+    pub(crate) fn failure(&self) -> Option<crate::error::FailureClass> {
+        match self {
+            Self::Published { current: false } => Some(crate::error::FailureClass::Partial),
+            Self::NotPublished { .. } => Some(crate::error::FailureClass::Workspace),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum SubmissionPreparation {
+    NotReached,
+    Selected,
+    ArtifactInvalid {
+        reason: &'static str,
+        path: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub enum ToolVersion {
+    Pinned(String),
+    Mismatch(Option<String>),
+    Unpinned,
+}
+
+/// Frozen stage submission evidence; artifact testing adds its own evidence.
+#[derive(Clone, Debug)]
+pub struct Submission {
+    pub id: Option<String>,
+    pub publication: SubmissionPublication,
+    pub preparation: SubmissionPreparation,
+    pub path: Option<PathBuf>,
+    pub primary: Option<String>,
+    pub files: Vec<SubmissionFile>,
+    pub inputs_sha256: [u8; 32],
+    pub tool_version: Option<ToolVersion>,
+    pub judge: Option<String>,
+    pub submit_url: Option<String>,
+    pub clipboard: crate::submit::clipboard::Clipboard,
 }
 #[derive(Clone, Debug)]
 pub enum ReportPersistence {

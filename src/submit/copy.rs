@@ -77,18 +77,21 @@ pub(crate) fn run(selected: &Selected, target: &TargetPlan) -> Result<Outcome, E
             return Err(error);
         }
     };
-    let mut manifest = Manifest {
+    let manifest = Manifest {
         id,
         problem: selected.identity.to_string(),
         created_at,
         language: target.language.value.clone(),
         files,
+        stage: None,
     };
-    let bytes = manifest.render();
-    if bytes.len() > 1024 * 1024 {
-        discard(&guard, &staging);
-        return Err(Error::Config("submission manifest too large".into()));
-    }
+    let bytes = match manifest.render_bounded() {
+        Ok(bytes) => bytes,
+        Err(message) => {
+            discard(&guard, &staging);
+            return Err(Error::Config(message.into()));
+        }
+    };
     let manifest_path = staging.join("manifest.toml");
     if let Err(error) = write_exclusive(&manifest_path, &bytes) {
         discard(&guard, &staging);
@@ -98,15 +101,57 @@ pub(crate) fn run(selected: &Selected, target: &TargetPlan) -> Result<Outcome, E
     storage::sync_submission_tree(&guard, &staging)?;
     storage::crash::point("submit.staged");
     guard.create_dir_all(&parent)?;
+    publish_staged(&guard, &staging, &parent, manifest, warnings, None)
+        .map_err(|failure| failure.error)
+}
+
+#[derive(Debug)]
+pub(super) struct PublicationError {
+    pub error: Error,
+    pub reason: &'static str,
+}
+impl From<Error> for PublicationError {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            reason: "io",
+        }
+    }
+}
+impl From<storage::StorageError> for PublicationError {
+    fn from(error: storage::StorageError) -> Self {
+        let reason = if matches!(error.kind, storage::ErrorKind::Exists { .. }) {
+            "exists"
+        } else {
+            "io"
+        };
+        Self {
+            error: error.into(),
+            reason,
+        }
+    }
+}
+
+/// Shared no-clobber version publication and atomic current replacement.
+pub(super) fn publish_staged(
+    guard: &WorkspaceGuard<'_>,
+    staging: &Path,
+    parent: &Path,
+    mut manifest: Manifest,
+    mut warnings: Vec<Warning>,
+    budget: Option<&std::sync::Arc<storage::budget::JobBudget>>,
+) -> Result<Outcome, PublicationError> {
+    let current = parent.join("current");
+    let manifest_path = staging.join("manifest.toml");
     for attempt in 0..3 {
         let destination = parent.join(&manifest.id);
-        let result = publish_version(&guard, &staging, &destination, attempt);
+        let result = publish_version(guard, staging, &destination, attempt);
         match result {
             Ok(published) => {
                 publication_warnings(&mut warnings, &published);
                 storage::crash::point("submit.version_published");
                 let bytes = format!("schema = 1\nversion = {:?}\n", manifest.id);
-                let published = replace_current(&guard, &current, bytes.as_bytes());
+                let published = replace_current(guard, &current, bytes.as_bytes());
                 let current = match published {
                     Ok(published) => {
                         publication_warnings(&mut warnings, &published);
@@ -127,9 +172,9 @@ pub(crate) fn run(selected: &Selected, target: &TargetPlan) -> Result<Outcome, E
                     storage::crash::point("submit.current_replaced");
                 }
                 let files = destination.join("files");
-                let path = match manifest.files.as_slice() {
-                    [file] => relative(&files, &file.path),
-                    _ => files,
+                let path = match manifest.primary() {
+                    Some(primary) => relative(&files, primary),
+                    None => files,
                 };
                 return Ok(Outcome {
                     manifest,
@@ -143,8 +188,22 @@ pub(crate) fn run(selected: &Selected, target: &TargetPlan) -> Result<Outcome, E
                 if matches!(error.kind, storage::ErrorKind::Exists { .. }) && attempt < 2 =>
             {
                 manifest.id = version_id()?.0;
-                let published =
-                    storage::atomic_replace(&guard, &manifest_path, &manifest.render(), || Ok(()))?;
+                let bytes = manifest.render();
+                let mut reservation = budget
+                    .map(|budget| budget.reserve(2 * bytes.len() as u64))
+                    .transpose()
+                    .map_err(|e| Error::Workspace(e.to_string()))?;
+                let published = storage::atomic_replace(guard, &manifest_path, &bytes, || Ok(()));
+                if let Some(reservation) = &mut reservation {
+                    crate::jobs::persist::account(reservation, bytes.len() as u64, &published);
+                    if published.is_ok() {
+                        budget
+                            .expect("reservation budget")
+                            .release_retained(bytes.len() as u64)
+                            .map_err(|e| Error::Internal(e.to_string()))?;
+                    }
+                }
+                let published = published?;
                 publication_warnings(&mut warnings, &published);
             }
             Err(error) => return Err(error.into()),
@@ -174,7 +233,7 @@ fn discard(guard: &WorkspaceGuard<'_>, path: &Path) {
     }
 }
 
-fn write_exclusive(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+pub(super) fn write_exclusive(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -250,7 +309,7 @@ fn copy_files(
     Ok(files)
 }
 
-fn publication_warnings(warnings: &mut Vec<Warning>, published: &storage::Published) {
+pub(super) fn publication_warnings(warnings: &mut Vec<Warning>, published: &storage::Published) {
     let mut warn = |detail, message| {
         warnings.push(Warning {
             kind: "durability",

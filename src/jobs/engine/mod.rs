@@ -181,6 +181,7 @@ type Observer = dyn Fn(Point) + Send + Sync;
 
 #[derive(Debug)]
 pub struct Engine<'probe> {
+    submission: Option<Box<crate::submit::stage::State>>,
     ready: ReadyExecutionJob<'probe>,
     stress: Option<Box<stress::StressRequest>>,
     plan: Vec<PlannedExecution>,
@@ -290,6 +291,8 @@ impl<'probe> Engine<'probe> {
                             Stage::Command
                         }
                         (CommandKind::Run, Role::Raw) => Stage::Run,
+                        (CommandKind::Submit, Role::SubmitProbe) => Stage::SubmitProbe,
+                        (CommandKind::Submit, Role::Submit) => Stage::Submit,
                         (CommandKind::Hook, Role::Hook { name, trigger })
                             if crate::names::Identifier::new(name.clone()).is_ok()
                                 && matches!(trigger.as_str(), "on_switch" | "after_test") =>
@@ -361,6 +364,7 @@ impl<'probe> Engine<'probe> {
             return Err(PlanError::TooManyExecutions);
         }
         let engine = Self {
+            submission: None,
             ready,
             stress: None,
             plan,
@@ -384,6 +388,13 @@ impl<'probe> Engine<'probe> {
             engine.validate_report_reservation()?;
         }
         Ok(engine)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn submission(mut self, state: Box<crate::submit::stage::State>) -> Self {
+        self.capture_enabled = true;
+        self.submission = Some(state);
+        self
     }
 
     /// Attach already prepared hooks to phase H, sharing this job's resources.
@@ -552,6 +563,7 @@ impl<'probe> Engine<'probe> {
         retirement: &mut dyn stress::RetirementHooks,
     ) -> Arc<FinalizedReport> {
         let Self {
+            mut submission,
             mut ready,
             stress,
             plan,
@@ -619,7 +631,7 @@ impl<'probe> Engine<'probe> {
             free: None,
             validated: None,
         };
-        match ready.planned_target {
+        match ready.planned_target.take() {
             Some(PlannedTarget::Build(pending)) => target.pending = Some(Box::new(pending)),
             Some(PlannedTarget::BuildFree(free)) => target.free = Some(free),
             None => {}
@@ -714,7 +726,19 @@ impl<'probe> Engine<'probe> {
                 report_shape,
             )
             .ok()
-            .and_then(|bytes| ready.budget.reserve(bytes).ok())
+            .and_then(|bytes| {
+                ready
+                    .budget
+                    .reserve(
+                        bytes
+                            + if kind == JobKind::Submit {
+                                2 * report::wire::SUBMISSION_ALLOWANCE as u64
+                            } else {
+                                0
+                            },
+                    )
+                    .ok()
+            })
         };
         let report_refused = report_reservation.is_none();
         let planned_count = (plan.len() + after_test.len()) as u32;
@@ -745,6 +769,13 @@ impl<'probe> Engine<'probe> {
             let earlier_retention_refusal = admission_closed;
             #[cfg(any(test, feature = "storage-test-hooks"))]
             context.phase_point(Point::BeforeAdmission(planned.index));
+            if kind == JobKind::Submit {
+                crate::storage::crash::barrier(if planned.stage == Stage::SubmitProbe {
+                    "submit.before_probe"
+                } else {
+                    "submit.before_stage"
+                });
+            }
             let active_target = match planned.role {
                 Role::RoleBuild { role } => {
                     &mut role_targets
@@ -764,6 +795,11 @@ impl<'probe> Engine<'probe> {
             // Report §2.1 order: cancelled, build_not_succeeded, admission_closed.
             let skip = if cancel.lock().intent.is_some() {
                 Some(SkipReason::Cancelled)
+            } else if submission
+                .as_ref()
+                .is_some_and(|state| state.blocks(planned.stage))
+            {
+                Some(SkipReason::SubmitNotSucceeded)
             } else if planned.depends_on_build && !builds_succeeded {
                 Some(SkipReason::BuildNotSucceeded)
             } else if admission_closed {
@@ -797,7 +833,9 @@ impl<'probe> Engine<'probe> {
                     depends_on_unsucceeded_build: execution.plan.depends_on_build
                         && !builds_succeeded,
                     earlier_retention_refusal,
-                    submit_not_succeeded: false,
+                    submit_not_succeeded: submission
+                        .as_ref()
+                        .is_some_and(|state| state.blocks(execution.plan.stage)),
                     input_not_validated,
                     not_eligible: checker_not_eligible,
                     keep_going,
@@ -816,6 +854,20 @@ impl<'probe> Engine<'probe> {
                         index: execution.plan.index,
                     },
                 );
+            }
+            if let Some(state) = submission.as_mut() {
+                if caught(async { state.observe(&execution, &ready.budget) })
+                    .await
+                    .is_err()
+                {
+                    record_internal(
+                        &cancel,
+                        Invariant::JobEvidence,
+                        InternalLocus::Execution {
+                            index: execution.plan.index,
+                        },
+                    );
+                }
             }
             if execution.plan.stage == Stage::Build {
                 if let (Role::RoleBuild { role }, Coverage::Skipped { reason }) =
@@ -1201,9 +1253,14 @@ impl<'probe> Engine<'probe> {
                 result.primary_verdict = verdict;
                 result.verdict = verdict;
             }
+            if let Some(submission) = &submission {
+                let verdict = submission.verdict(result.primary_verdict);
+                result.primary_verdict = verdict;
+                result.verdict = verdict;
+            }
             state.internal = result.internal.clone();
             state.primary = Some(result.primary_verdict);
-            state.phase = if kind == JobKind::Test {
+            state.phase = if matches!(kind, JobKind::Test | JobKind::Submit) {
                 CancelPhase::Fact
             } else {
                 CancelPhase::Settlement
@@ -1212,6 +1269,25 @@ impl<'probe> Engine<'probe> {
         };
         #[cfg(any(test, feature = "storage-test-hooks"))]
         context.phase_point(Point::AfterPrimaryFreeze);
+        if let Some(mut submission) = submission {
+            let mut snapshot = None;
+            let mut cutoff = || *snapshot.get_or_insert_with(|| cancel.lock().intent.is_some());
+            if caught(async {
+                submission.publish(result.primary_verdict, &mut cutoff, &ready, &cancel)
+            })
+            .await
+            .is_err()
+            {
+                record_internal(
+                    &cancel,
+                    Invariant::JobEvidence,
+                    InternalLocus::Phase { phase: "fact" },
+                );
+            }
+            details.warnings.append(&mut submission.warnings);
+            details.submission = Some(Box::new(submission.report));
+            cancel.lock().phase = CancelPhase::Settlement;
+        }
         if kind == JobKind::Test {
             let eligible = eligible(result.primary_verdict);
             if caught(async { details.fingerprints = hooks.fingerprints() })
@@ -1501,6 +1577,21 @@ impl<'probe> Engine<'probe> {
             // recorded cancellation still wins exit precedence (§5.2 row 5).
             details.pre_delivery_exit =
                 pre_delivery_exit(kind, result.verdict, cancellation, details.score.as_ref());
+            if let Some(failure) = details
+                .submission
+                .as_ref()
+                .and_then(|s| s.publication.failure())
+            {
+                let code = crate::exit::exit_status(&crate::exit::ExitInputs {
+                    failure: Some(failure),
+                    verdict: Some(result.verdict),
+                    cancellation: cancellation.is_some(),
+                    ..Default::default()
+                });
+                if code != crate::exit::ExitCode::Cancelled {
+                    details.pre_delivery_exit.code = code as i64;
+                }
+            }
             let report = FinalizedReport {
                 data: Arc::new(ReportData {
                     details,
@@ -2665,6 +2756,7 @@ fn report_details(
 ) -> ReportDetails {
     let target = ready.target.as_ref().filter(|_| capture);
     ReportDetails {
+        submission: None,
         stress: None,
         shape: None,
         roles: ready.judging.as_ref().map_or_else(Vec::new, |j| {

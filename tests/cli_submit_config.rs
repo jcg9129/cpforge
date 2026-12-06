@@ -22,6 +22,10 @@ impl Fixture {
         ));
         fixture.write("user/config.toml", "schema=1\n");
         fixture.workspace("");
+        fixture.write(
+            ".cpforge/job-seq",
+            "schema=1\nepoch='0123456789abcdef0123456789abcdef'\nnext='0'\n",
+        );
         fixture.problem("batch", "sources=['main.cpp']\n");
         fixture.write("problems/p/main.cpp", "int main() {}\n");
         fixture
@@ -66,6 +70,12 @@ impl Fixture {
             .env_remove("CPF_STORAGE_CRASH_AT")
             .env_remove("CPF_STORAGE_PAUSE_AT");
         command
+    }
+    #[cfg(not(windows))]
+    fn execute(&self, args: &[&str], expected: i32) -> Output {
+        let output = self.command().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{args:?}: {output:?}");
+        output
     }
     fn run(&self, args: &[&str], expected: i32) -> Output {
         let before = tree(&self.0);
@@ -189,15 +199,10 @@ fn probe_has_fixed_limits_and_uses_submit_environment() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("target.submit: found"), "{text}");
     assert!(text.contains("target.submit.version: found"), "{text}");
-    let output = f.run(
-        &["submit-prep", "--no-test"],
-        if cfg!(windows) { 10 } else { 2 },
-    );
-    assert!(stderr(&output).contains(if cfg!(windows) {
-        "unsupported on Windows"
-    } else {
-        "not available yet"
-    }));
+    if cfg!(windows) {
+        let output = f.run(&["submit-prep", "--no-test"], 10);
+        assert!(stderr(&output).contains("unsupported on Windows"));
+    }
 }
 
 #[test]
@@ -251,11 +256,20 @@ fn selected_submission_placeholders_are_checked_before_any_tool_or_job() {
         "batch",
         "sources=['main.cpp','grader.cpp']\nsolution_files=['main.cpp']\n",
     );
-    let output = f.run(&["submit-prep", "--no-test", "--judge", "atcoder"], 2);
-    assert!(stderr(&output).contains("not available yet"));
+    let output = f.execute(
+        &["submit-prep", "--no-test", "--judge", "atcoder", "--json"],
+        3,
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"]["verdict"],
+        "submit_failed"
+    );
     f.stage(&["{submit_file}", "{judge}"], "judge='cses'\n");
-    let output = f.run(&["submit-prep", "--no-test"], 2);
-    assert!(stderr(&output).contains("not available yet"));
+    let output = f.execute(&["submit-prep", "--no-test", "--json"], 3);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"]["verdict"],
+        "submit_failed"
+    );
 }
 
 #[cfg(not(windows))]
@@ -272,8 +286,6 @@ fn artifact_test_base_is_checked_only_when_an_artifact_test_is_planned() {
         );
         let output = f.run(&["submit-prep"], 7);
         assert!(stderr(&output).contains("test directory base"));
-        let output = f.run(&["submit-prep", "--no-test"], 2);
-        assert!(stderr(&output).contains("not available yet"));
     }
     #[cfg(unix)]
     {

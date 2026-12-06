@@ -95,6 +95,7 @@ fn command_engine(
                     iteration: index as u32 + 1,
                 },
                 CommandKind::Run => Role::Raw,
+                CommandKind::Submit => Role::Submit,
                 CommandKind::Hook => Role::Hook {
                     name: format!("hook{index}"),
                     trigger: "on_switch".into(),
@@ -518,7 +519,7 @@ fn late_cancellation_phase_is_total_for_every_job_kind() {
                 JobKind::Cmd => command_engine(&f, CommandKind::Cmd, 1, true),
                 JobKind::Run => command_engine(&f, CommandKind::Run, 1, true),
                 JobKind::Hook => command_engine(&f, CommandKind::Hook, 1, true),
-                JobKind::Stress => unreachable!("ordinary-job fixture"),
+                JobKind::Stress | JobKind::Submit => unreachable!("ordinary-job fixture"),
             };
             let cancel = engine.cancellation();
             let engine = engine.observe(move |observed| {

@@ -3,6 +3,7 @@ pub(crate) mod clipboard;
 pub(crate) mod copy;
 pub(crate) mod inspect;
 mod records;
+pub(crate) mod stage;
 pub(crate) use records::valid_id;
 use std::path::{Path, PathBuf};
 
@@ -25,10 +26,44 @@ pub(crate) fn run(
     problem: Option<&str>,
     config_path: Option<PathBuf>,
 ) -> Result<ExitCode, Error> {
-    let result = preflight(&args, problem, config_path);
+    let mut refusal = None;
+    let result = preflight(&args, problem, config_path, &mut refusal);
     match result {
-        // Keep the unavailable-stage refusal's existing usage surface. Other
-        // refusals can already use the report contract's non-job error document.
+        Err(error) if refusal.is_some() && !matches!(error, Error::Cli(_) | Error::Delivery(_)) => {
+            let mut refusal = refusal.expect("selected stage refusal");
+            let base = transport::early_refusal(crate::report::JobKind::Submit, &error);
+            refusal.class = base.class;
+            refusal.error = base.error;
+            refusal.pre_delivery_exit = base.pre_delivery_exit;
+            refusal.timing.finished_at = std::time::SystemTime::now();
+            refusal.timing.duration = refusal
+                .timing
+                .finished_at
+                .duration_since(refusal.timing.started_at)
+                .unwrap_or_default();
+            let machine = transport::MachineArgs {
+                json: args.json,
+                events: args.events.then_some(None),
+            };
+            let mut delivery = machine.prepare(crate::report::JobKind::Submit)?;
+            crate::stderrln!("cpf: error: {error}");
+            let delivered = delivery.refusal(&refusal, machine.mode());
+            if let Err(error) = &delivered {
+                crate::stderrln!("cpf: error: {error}");
+            }
+            Ok(crate::exit::exit_status(&crate::exit::ExitInputs {
+                failure: if error.class() == crate::error::FailureClass::Internal {
+                    Some(error.class())
+                } else {
+                    delivered
+                        .as_ref()
+                        .err()
+                        .map(Error::class)
+                        .or(Some(error.class()))
+                },
+                ..Default::default()
+            }))
+        }
         Err(error) if args.json && !matches!(error, Error::Cli(_) | Error::Delivery(_)) => {
             let exit = error.exit_code();
             let class = error.class();
@@ -60,6 +95,7 @@ fn preflight(
     args: &SubmitArgs,
     problem: Option<&str>,
     config_path: Option<PathBuf>,
+    refusal: &mut Option<Box<crate::report::wire::Refusal>>,
 ) -> Result<ExitCode, Error> {
     if args.source_copy && (args.profile.is_some() || args.judge.is_some() || args.events) {
         return Err(usage(
@@ -123,6 +159,23 @@ fn preflight(
                 "submit-prep stage mode is unsupported on Windows".into(),
             ));
         }
+        let mut evidence = transport::early_refusal(
+            crate::report::JobKind::Submit,
+            &Error::Internal("preparing submission".into()),
+        );
+        evidence.workspace = Some(selected.root.clone());
+        evidence.problem = Some(crate::jobs::engine::Problem {
+            identity: selected.identity.to_string(),
+            name: selected
+                .dir
+                .file_name()
+                .expect("problem")
+                .to_string_lossy()
+                .into_owned(),
+            kind: kind.into(),
+            dir: selected.dir.clone(),
+        });
+        *refusal = Some(Box::new(evidence));
         // The remaining checks establish the selected configuration without admission.
         stage_preflight(&loaded, &target, &submit, &selected, args, test)?;
     } else {
@@ -142,15 +195,31 @@ fn preflight(
         storage::inputs::sources::validate_declarations(&files, &selected.dir)
             .map_err(config_error)?;
     }
-    if mode == SubmitMode::Stage {
-        return Err(crate::unavailable_command("submit-prep"));
-    }
     let clipboard = loaded
         .submit_settings()
         .map_err(config_error)?
         .clipboard
         .value;
     let requested = args.copy || (clipboard && !args.no_copy);
+    if mode == SubmitMode::Stage {
+        let submit = loaded.submit().map_err(config_error)?.expect("stage mode");
+        if submit.test.value && !args.no_test {
+            return Err(Error::Config(
+                "artifact testing is not available yet; use --no-test or submit.test = false"
+                    .into(),
+            ));
+        }
+        stage::check_current(&selected)?;
+        return stage::run(
+            args,
+            &selected,
+            &target,
+            &submit,
+            &loaded,
+            requested,
+            refusal.as_deref_mut().expect("stage refusal"),
+        );
+    }
     let mut delivery = transport::Delivery::stdout();
     if args.json {
         delivery.preflight()?;
@@ -207,80 +276,14 @@ fn stage_preflight(
         .join(".cpforge")
         .join("runs")
         .join(".cpf-submit-plan");
-    let captured = job.join("inputs").join("src");
-    let submit_dir = job.join("submit").join("out");
-    let solutions: Vec<_> = target
-        .sources
-        .iter()
-        .filter(|source| {
-            target.solution_files.iter().any(|solution| {
-                solution.value.components().len() == source.value.components().len()
-                    && solution
-                        .value
-                        .components()
-                        .iter()
-                        .zip(source.value.components())
-                        .all(|(a, b)| {
-                            if cfg!(target_os = "linux") {
-                                a == b
-                            } else {
-                                a.eq_ignore_ascii_case(b)
-                            }
-                        })
-            })
-        })
-        .collect();
-    let join = |root: &Path, file: &config::ProblemPath| {
-        file.components()
-            .iter()
-            .fold(root.to_owned(), |path, component| path.join(component))
-    };
-    let submit_file = match solutions.as_slice() {
-        [source] => Some(join(&submit_dir, &source.value)),
-        _ => None,
-    };
-    let identity = selected.identity.to_string();
-    let site = identity
-        .split_once(':')
-        .map(|(site, _)| site)
-        .filter(|site| *site != "local");
-    let judge = args
-        .judge
-        .clone()
-        .or_else(|| submit.judge.as_ref().map(|j| j.value.clone()))
-        .or_else(|| site.map(str::to_owned));
-    let context = Context::submit(
-        submit,
+    let context = stage_context(
         target,
-        InvocationDirs {
-            run_cwd: job.join("submit").join("cwd"),
-            problem: Some(ProblemBinding {
-                dir: selected.dir.clone(),
-                id: identity,
-            }),
-            workspace: Some(selected.root.clone()),
-        },
-        SubmitBindings {
-            target: TargetBindings {
-                sources: target
-                    .sources
-                    .iter()
-                    .map(|file| join(&captured, &file.value))
-                    .collect(),
-                artifact: None,
-                artifact_dir: None,
-                entry: target.entry.as_ref().map(|e| e.value.clone()),
-            },
-            solution_sources: solutions
-                .iter()
-                .map(|file| join(&captured, &file.value))
-                .collect(),
-            submit_dir,
-            submit_file,
-            judge,
-        },
-    )
-    .map_err(config_error)?;
+        submit,
+        selected,
+        args,
+        &job,
+        job.join("submit").join("cwd"),
+    )?;
     let baseline = exec::Baseline::capture();
     let prepared = exec::prepare(
         &submit.stage,
@@ -331,6 +334,90 @@ fn stage_preflight(
         }
     }
     Ok(())
+}
+
+fn stage_context(
+    target: &TargetPlan,
+    submit: &SubmitPlan,
+    selected: &selection::Selected,
+    args: &SubmitArgs,
+    job: &Path,
+    cwd: PathBuf,
+) -> Result<Context, Error> {
+    let captured = job.join("inputs").join("src");
+    let submit_dir = job.join("submit").join("out");
+    let solutions: Vec<_> = target
+        .sources
+        .iter()
+        .filter(|source| {
+            target
+                .solution_files
+                .iter()
+                .any(|solution| same_path(&solution.value, &source.value))
+        })
+        .collect();
+    let join = |root: &Path, file: &config::ProblemPath| {
+        file.components()
+            .iter()
+            .fold(root.to_owned(), |path, component| path.join(component))
+    };
+    let submit_file = match solutions.as_slice() {
+        [source] => Some(join(&submit_dir, &source.value)),
+        _ => None,
+    };
+    let identity = selected.identity.to_string();
+    let site = identity
+        .split_once(':')
+        .map(|(site, _)| site)
+        .filter(|site| *site != "local");
+    let judge = args
+        .judge
+        .clone()
+        .or_else(|| submit.judge.as_ref().map(|j| j.value.clone()))
+        .or_else(|| site.map(str::to_owned));
+    Context::submit(
+        submit,
+        target,
+        InvocationDirs {
+            run_cwd: cwd,
+            problem: Some(ProblemBinding {
+                dir: selected.dir.clone(),
+                id: identity,
+            }),
+            workspace: Some(selected.root.clone()),
+        },
+        SubmitBindings {
+            target: TargetBindings {
+                sources: target
+                    .sources
+                    .iter()
+                    .map(|file| join(&captured, &file.value))
+                    .collect(),
+                artifact: None,
+                artifact_dir: None,
+                entry: target.entry.as_ref().map(|e| e.value.clone()),
+            },
+            solution_sources: solutions
+                .iter()
+                .map(|file| join(&captured, &file.value))
+                .collect(),
+            submit_dir,
+            submit_file,
+            judge,
+        },
+    )
+    .map_err(config_error)
+}
+
+fn same_path(a: &config::ProblemPath, b: &config::ProblemPath) -> bool {
+    a.components().len() == b.components().len()
+        && a.components().iter().zip(b.components()).all(|(a, b)| {
+            if cfg!(target_os = "linux") {
+                a == b
+            } else {
+                a.eq_ignore_ascii_case(b)
+            }
+        })
 }
 
 fn test_base(base: &Path, workspace: &Path) -> Result<PathBuf, Error> {

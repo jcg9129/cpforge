@@ -697,6 +697,11 @@ pub(super) fn warning(v: &Warning) -> Result<Value> {
         _ => {}
     }
     let (kind, mut fields) = match &v.kind {
+        WarningKind::ToolUnpinned => ("tool_unpinned", Vec::new()),
+        WarningKind::Clipboard(value) => (
+            "clipboard",
+            vec![("outcome", super::submit::clipboard(value))],
+        ),
         WarningKind::JudgeScratch { run, detail } => (
             "judge_scratch",
             vec![

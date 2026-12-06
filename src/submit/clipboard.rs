@@ -9,8 +9,8 @@ use crate::cancel_signals::CancelSignals;
 use crate::exit::ExitCode;
 use crate::jobs::engine::CancelState;
 
-#[derive(Debug, Default)]
-pub(crate) enum Clipboard {
+#[derive(Clone, Debug, Default)]
+pub enum Clipboard {
     #[default]
     NotRequested,
     Copied,
@@ -110,11 +110,17 @@ pub(crate) fn run(outcome: &mut Outcome, workspace: &Path) -> Attempt {
     Attempt { signals, cancel }
 }
 
-fn copy(outcome: &Outcome, workspace: &Path, cancel: &CancelState) -> Clipboard {
+pub(super) fn copy(outcome: &Outcome, workspace: &Path, cancel: &CancelState) -> Clipboard {
     if cancel.cancellation().is_some() {
         return Clipboard::Skipped("cancelled");
     }
-    let [file] = outcome.manifest.files.as_slice() else {
+    let Some(file) = outcome.manifest.primary().and_then(|primary| {
+        outcome
+            .manifest
+            .files
+            .iter()
+            .find(|file| file.path == primary)
+    }) else {
         return Clipboard::Skipped("no_primary");
     };
     if file.bytes > 4 * 1024 * 1024 {

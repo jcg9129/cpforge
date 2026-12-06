@@ -519,6 +519,8 @@ pub(super) fn reference(v: &e::ArtifactRef) -> Result<Value> {
 pub(super) fn role(v: &e::Role) -> Result<Value> {
     Ok(match v {
         e::Role::Build => kind("build"),
+        e::Role::SubmitProbe => kind("submit_probe"),
+        e::Role::Submit => kind("submit"),
         e::Role::RoleBuild { role } => {
             obj([("kind", s("role_build")), ("role", s(role.wire_token()))])
         }
@@ -553,11 +555,17 @@ pub(super) fn stage_role(stage: e::Stage, role: &e::Role) -> Result<()> {
         e::Role::Checker { .. } => Some(e::Stage::Checker),
         e::Role::Validator { .. } => Some(e::Stage::Validator),
         e::Role::Interactor { .. } => Some(e::Stage::Interactor),
+        e::Role::Submit => Some(e::Stage::Submit),
+        e::Role::SubmitProbe => Some(e::Stage::SubmitProbe),
         _ => None,
     };
     let judge_stage = matches!(
         stage,
-        e::Stage::Checker | e::Stage::Validator | e::Stage::Interactor
+        e::Stage::Checker
+            | e::Stage::Validator
+            | e::Stage::Interactor
+            | e::Stage::Submit
+            | e::Stage::SubmitProbe
     );
     match expected {
         Some(expected) if expected != stage => Err(Error("execution stage does not match role")),
@@ -576,6 +584,8 @@ pub(super) fn stage(v: e::Stage) -> Value {
         e::Stage::Checker => "checker",
         e::Stage::Validator => "validator",
         e::Stage::Interactor => "interactor",
+        e::Stage::SubmitProbe => "submit_probe",
+        e::Stage::Submit => "submit",
     })
 }
 pub(super) fn execution(v: &e::ExecutionReport) -> Result<Value> {

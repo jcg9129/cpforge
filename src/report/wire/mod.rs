@@ -53,6 +53,7 @@ pub const REPORT_HEADER_BOUND: usize = 128 * 1024;
 pub const EXECUTION_ALLOWANCE: usize = 9 * 1024;
 pub const REFUSAL_BOUND: usize = 104 * 1024;
 pub const EVENT_BOUND: usize = 7 * 1024;
+pub const SUBMISSION_ALLOWANCE: usize = 17 * 1024;
 
 /// Configuration contribution to the judge fingerprint (config §9.1.3).
 /// Keep Appendix A order while excluding the presentation-only member.
@@ -161,12 +162,13 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
     {
         return Err(Error("report shape does not match target I/O"));
     }
-    match v.details.shape {
+    let ordinary = match v.details.shape {
         Some(shape) => {
             shaped_report_bound(v.executions.len(), v.tests.len(), v.aggregates.len(), shape)
         }
         None => report_bound(v.executions.len(), v.tests.len(), v.aggregates.len()),
-    }
+    }?;
+    Ok(ordinary + usize::from(v.command == crate::report::JobKind::Submit) * SUBMISSION_ALLOWANCE)
 }
 fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Result<Value> {
     let meta = &v.details;
@@ -244,7 +246,7 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
     let mut fields = vec![
         ("outcome", s("finished")),
         ("cpf_version", s(v.cpf_version)),
-        ("command", s(v.command.wire_token())),
+        ("command", s(v.command.command_token())),
         ("job", job(&v.job, Some(&v.workspace))?),
         (
             "workspace",
@@ -314,7 +316,14 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
                 .transpose()?
                 .unwrap_or(Value::Null),
         ),
-        ("submission", Value::Null),
+        (
+            "submission",
+            meta.submission
+                .as_deref()
+                .map(submit::stage)
+                .transpose()?
+                .unwrap_or(Value::Null),
+        ),
         (
             "hooks",
             Value::Array(
@@ -418,7 +427,7 @@ fn refusal_value(v: &Refusal) -> Result<Value> {
         vec![
             ("outcome", s("refused")),
             ("cpf_version", s(&v.cpf_version)),
-            ("command", s(v.command.wire_token())),
+            ("command", s(v.command.command_token())),
             (
                 "job",
                 v.job

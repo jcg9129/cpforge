@@ -335,7 +335,14 @@ pub fn delivered_status(
         failure: if report.post_freeze_internal() {
             Some(FailureClass::Internal)
         } else {
-            delivery.as_ref().err().map(Error::class)
+            delivery.as_ref().err().map(Error::class).or_else(|| {
+                report
+                    .data()
+                    .details
+                    .submission
+                    .as_ref()
+                    .and_then(|s| s.publication.failure())
+            })
         },
         verdict: Some(report.data().result.verdict),
         score_full: matches!(

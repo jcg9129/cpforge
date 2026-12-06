@@ -103,6 +103,73 @@ pub fn exit_status(input: &ExitInputs) -> ExitCode {
 mod tests {
     use super::*;
     #[test]
+    fn submission_publication_and_delivery_precedence() {
+        use crate::jobs::engine::SubmissionPublication as P;
+        for (publication, verdict, expected) in [
+            (
+                P::NotAttempted {
+                    reason: "not_eligible",
+                },
+                JobVerdict::SubmitVersionMismatch,
+                ExitCode::Config,
+            ),
+            (
+                P::NotAttempted {
+                    reason: "not_eligible",
+                },
+                JobVerdict::SubmitFailed,
+                ExitCode::BuildFailed,
+            ),
+            (
+                P::Published { current: false },
+                JobVerdict::Passed,
+                ExitCode::Partial,
+            ),
+            (
+                P::NotPublished {
+                    reason: "io",
+                    message: None,
+                },
+                JobVerdict::Passed,
+                ExitCode::Workspace,
+            ),
+        ] {
+            let input = ExitInputs {
+                failure: publication.failure(),
+                verdict: Some(verdict),
+                ..ExitInputs::default()
+            };
+            assert_eq!(exit_status(&input), expected);
+            let delivery = ExitInputs {
+                machine_output: true,
+                delivery_failed: true,
+                ..input
+            };
+            assert_eq!(exit_status(&delivery), ExitCode::Delivery);
+            assert_eq!(
+                exit_status(&ExitInputs {
+                    verdict: Some(JobVerdict::InternalError),
+                    ..delivery
+                }),
+                ExitCode::Internal
+            );
+            assert_eq!(
+                exit_status(&ExitInputs {
+                    forced: true,
+                    ..delivery
+                }),
+                ExitCode::Cancelled
+            );
+            assert_eq!(
+                exit_status(&ExitInputs {
+                    cancellation: true,
+                    ..delivery
+                }),
+                ExitCode::Delivery
+            );
+        }
+    }
+    #[test]
     fn every_precedence_row_and_outcome() {
         use FailureClass as F;
         use JobVerdict as V;

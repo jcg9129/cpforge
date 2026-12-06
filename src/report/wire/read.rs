@@ -388,6 +388,8 @@ pub fn read_stage(v: &serde_json::Value) -> Result<crate::jobs::engine::Stage> {
         "checker" => Ok(S::Checker),
         "validator" => Ok(S::Validator),
         "interactor" => Ok(S::Interactor),
+        "submit_probe" => Ok(S::SubmitProbe),
+        "submit" => Ok(S::Submit),
         _ => Err(Error("unknown execution stage")),
     }
 }
@@ -400,6 +402,8 @@ pub fn read_execution_role(v: &serde_json::Value) -> Result<crate::jobs::engine:
     };
     let role = match string(member(v, "kind")?)? {
         "build" => R::Build,
+        "submit_probe" => R::SubmitProbe,
+        "submit" => R::Submit,
         "raw" => R::Raw,
         "test" => R::Test { test: id("test")? },
         "role_build" => R::RoleBuild {

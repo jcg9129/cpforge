@@ -136,6 +136,7 @@ pub(super) fn passing() -> e::ReportData {
     };
     e::ReportData {
         details: e::ReportDetails {
+            submission: None,
             stress: None,
             shape: None,
             roles: Vec::new(),

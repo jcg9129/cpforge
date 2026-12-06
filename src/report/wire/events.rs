@@ -15,7 +15,7 @@ pub fn encode_event_header(
             "event_stream",
             platform,
             vec![
-                ("command", s(command.wire_token())),
+                ("command", s(command.command_token())),
                 ("cpf_version", s(cpf_version)),
                 ("output", b(output)),
             ],

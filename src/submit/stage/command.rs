@@ -1,0 +1,384 @@
+use super::super::records::{StageManifest, relative};
+use super::*;
+use crate::cli::SubmitArgs;
+use crate::config::{LoadedConfig, Platform, TargetPlan};
+use crate::exec::{self, Baseline, Context, InvocationDirs, ProblemBinding, Resolution};
+use crate::exit::ExitCode;
+use crate::jobs::engine::{
+    CommandKind, Engine, Iteration, JobRequest, NoHooks, Recipe, ReportPresentation, Role,
+    SupervisorExecutor,
+};
+use crate::storage::admission::register_job;
+use crate::storage::inputs::CapturedSource;
+use crate::storage::prune::PrunePolicy;
+use crate::transport::{self, MachineArgs, MachineMode};
+
+pub(crate) fn run(
+    args: &SubmitArgs,
+    selected: &Selected,
+    target: &TargetPlan,
+    submit: &SubmitPlan,
+    loaded: &LoadedConfig,
+    requested: bool,
+    refusal: &mut crate::report::wire::Refusal,
+) -> Result<ExitCode, Error> {
+    let machine = MachineArgs {
+        json: args.json,
+        events: args.events.then_some(None),
+    };
+    let mode = machine.mode();
+    let mut delivery = Some(machine.prepare(crate::report::JobKind::Submit)?);
+    let cancel = CancelState::new();
+    let signals = crate::cancel_signals::CancelSignals::install(cancel.clone())
+        .map_err(|e| Error::Infrastructure(e.to_string()))?;
+    let retention = loaded.retention().map_err(super::super::config_error)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| Error::Infrastructure(e.to_string()))?;
+    let lock = WorkspaceLock::new(&selected.root)?;
+    let registered = register_job(
+        lock.acquire("submit-prep")?,
+        PrunePolicy::new(retention.keep_jobs.value, retention.workspace_bytes.value),
+        retention.job_bytes.value,
+        std::time::SystemTime::now(),
+    )
+    .map_err(|e| Error::Workspace(e.to_string()))?;
+    refusal.job = Some(crate::jobs::engine::JobIdentity {
+        id: registered.id.clone(),
+        dir: registered.dir.clone(),
+        sequence: registered.sequence.clone(),
+        kind: crate::report::JobKind::Submit,
+    });
+    refusal.timing.started_at = registered.started_at;
+    let frozen = registered
+        .inputs()
+        .freeze_sources(&CapturedSource::from_target(target), &selected.dir)
+        .map_err(|e| Error::Workspace(e.to_string()))?;
+    let inputs: Vec<_> = frozen
+        .sources()
+        .files()
+        .iter()
+        .map(|file| File {
+            path: file.problem_path.components().join("/"),
+            bytes: file.len,
+            sha256: digest_hex(&file.sha256),
+        })
+        .collect();
+    let baseline = Baseline::capture();
+    let index = usize::from(submit.version.is_some());
+    let context = super::super::stage_context(
+        target,
+        submit,
+        selected,
+        args,
+        &registered.dir,
+        registered.dir.join(format!("r{index:05}")).join("cwd"),
+    )?;
+    let prepared = exec::prepare(&submit.stage, &context, &baseline, Platform::host(), &[])
+        .map_err(super::super::config_error)?;
+    let check = crate::jobs::guard::check_capture(
+        &submit.stage,
+        &crate::build::ExpandedArguments::from_command(&prepared.command),
+        &prepared.cwd,
+        &selected.root,
+        &registered.dir,
+        Platform::host(),
+    )
+    .map_err(super::super::config_error)?;
+    let submit_stage = resolved(prepared)?;
+    let program = submit_stage
+        .launch_command(Platform::host())
+        .map_err(super::super::config_error)?
+        .program;
+    let identity = selected.identity.to_string();
+    let problem = ProblemBinding {
+        dir: selected.dir.clone(),
+        id: identity.clone(),
+    };
+    let mut iterations = Vec::new();
+    let mut probe_program = None;
+    if let Some(probe) = &submit.version {
+        let context = Context::submit_probe(
+            probe,
+            InvocationDirs {
+                run_cwd: registered.dir.join("r00000").join("cwd"),
+                problem: Some(problem.clone()),
+                workspace: Some(selected.root.clone()),
+            },
+        );
+        let stage = resolved(
+            exec::prepare(&probe.stage, &context, &baseline, Platform::host(), &[])
+                .map_err(super::super::config_error)?,
+        )?;
+        probe_program = Some(
+            stage
+                .launch_command(Platform::host())
+                .map_err(super::super::config_error)?
+                .program,
+        );
+        iterations.push(iteration(Role::SubmitProbe, stage));
+    }
+    iterations.push(iteration(Role::Submit, submit_stage));
+    let mut ready = crate::jobs::prepare_command_job(
+        registered,
+        selected.root.clone(),
+        Some((
+            problem,
+            ReportPresentation {
+                problem_name: selected
+                    .dir
+                    .file_name()
+                    .expect("problem")
+                    .to_string_lossy()
+                    .into_owned(),
+                problem_kind: loaded
+                    .problem_kind()
+                    .map_err(super::super::config_error)?
+                    .into(),
+                target_name: Some("solution".into()),
+                published_limits: None,
+            },
+        )),
+        &[],
+    )
+    .map_err(|e| Error::Workspace(e.to_string()))?;
+    ready.target = Some(target.clone());
+    let mut capture =
+        crate::jobs::engine::CaptureReport::from_sources(check.clone(), frozen.sources().files());
+    let source_paths = |role| {
+        frozen
+            .sources()
+            .files()
+            .iter()
+            .filter(|f| f.role == role)
+            .map(|f| f.problem_path.components().iter().collect::<PathBuf>())
+            .collect::<Vec<_>>()
+    };
+    let bytes = crate::report::wire::encode_capture_manifest(
+        transport::platform(),
+        &ready.id,
+        &check,
+        &source_paths(storage::inputs::SourceRole::Source),
+        &source_paths(storage::inputs::SourceRole::Support),
+        &capture.lists_sha256,
+        &[],
+    )
+    .map_err(|e| Error::Internal(e.to_string()))?;
+    let mut reservation = ready
+        .budget
+        .reserve(2 * bytes.len() as u64)
+        .map_err(|e| Error::Workspace(e.to_string()))?;
+    let guard = WorkspaceGuard::leased(&ready.owner);
+    let capture_path = ready.dir.join("inputs").join("capture.json");
+    let published = storage::publish_file_noclobber(&guard, &capture_path, &bytes);
+    crate::jobs::persist::account(&mut reservation, bytes.len() as u64, &published);
+    ready
+        .prune_report
+        .publications
+        .push((capture_path, published?));
+    capture.manifest = Some("inputs/capture.json".into());
+    ready.capture_report = Some(capture);
+    let out = ready.dir.join("submit").join("out");
+    guard.create_dir_all(&out)?;
+    let primary = if uses(&submit.stage, Placeholder::SubmitFile) {
+        let solutions: Vec<_> = target
+            .sources
+            .iter()
+            .filter(|source| {
+                target
+                    .solution_files
+                    .iter()
+                    .any(|file| super::super::same_path(&file.value, &source.value))
+            })
+            .collect();
+        let path = solutions
+            .first()
+            .expect("phase-3 primary source")
+            .value
+            .components()
+            .join("/");
+        guard.create_dir_all(relative(&out, &path).parent().expect("primary parent"))?;
+        Some(path)
+    } else {
+        None
+    };
+    drop(guard);
+    let judge = if uses(&submit.stage, Placeholder::Judge) {
+        args.judge
+            .clone()
+            .or_else(|| submit.judge.as_ref().map(|j| j.value.clone()))
+            .or_else(|| {
+                identity
+                    .split_once(':')
+                    .filter(|(s, _)| *s != "local")
+                    .map(|(s, _)| s.to_owned())
+            })
+    } else {
+        None
+    };
+    let (id, created_at) = version_id()?;
+    let mut warnings = Vec::new();
+    if submit.version.is_none() {
+        warnings.push(WireWarning {
+            kind: WarningKind::ToolUnpinned,
+            message: "submission tool has no version probe".into(),
+        });
+    }
+    let state = Box::new(State {
+        report: Submission {
+            id: None,
+            publication: Publication::NotAttempted {
+                reason: "not_eligible",
+            },
+            preparation: Preparation::NotReached,
+            path: None,
+            primary: None,
+            files: Vec::new(),
+            inputs_sha256: inputs_digest(&inputs),
+            tool_version: submit.version.is_none().then_some(ToolVersion::Unpinned),
+            judge: judge.clone(),
+            submit_url: super::super::submit_url(
+                &identity,
+                super::super::problem_url(&selected.dir).as_deref(),
+            ),
+            clipboard: if requested {
+                Clipboard::Skipped("not_published")
+            } else {
+                Clipboard::NotRequested
+            },
+        },
+        warnings,
+        manifest: Manifest {
+            id,
+            problem: identity,
+            created_at,
+            language: target.language.value.clone(),
+            files: Vec::new(),
+            stage: Some(Box::new(StageManifest {
+                profile: target.profile.as_ref().map(|p| p.value.clone()),
+                job: ready.id.to_string(),
+                judge,
+                program,
+                spec_sha256: "0".repeat(64),
+                version: "unpinned".into(),
+                probe_program,
+                inputs,
+                solutions: target
+                    .solution_files
+                    .iter()
+                    .map(|f| f.value.components().join("/"))
+                    .collect(),
+                primary,
+            })),
+        },
+        plan: submit.clone(),
+        out,
+        parent: selected
+            .root
+            .join(".cpforge")
+            .join("submit")
+            .join(selected.dir.file_name().expect("problem")),
+        requested,
+        probe_succeeded: submit.version.is_none(),
+        infrastructure: false,
+    });
+    let (mut executor, credit) = SupervisorExecutor::start_job()
+        .map_err(|e| Error::Infrastructure(format!("creation worker: {e:?}")))?;
+    let mut persistence = crate::jobs::persist::JobPersistence::for_execution(&ready, Some(credit))
+        .map_err(|e| Error::Infrastructure(e.to_string()))?;
+    let engine = Engine::with_cancellation(
+        ready,
+        JobRequest::Iterations {
+            kind: CommandKind::Submit,
+            iterations,
+            needs_build: false,
+            keep_going: true,
+        },
+        cancel,
+    )
+    .map_err(super::super::config_error)?
+    .submission(state);
+    let events = if let MachineMode::Events { output } = mode {
+        Some(delivery.take().expect("delivery").start_events(
+            engine.events().subscribe().expect("subscriber"),
+            crate::report::JobKind::Submit,
+            output,
+        )?)
+    } else {
+        None
+    };
+    let report = runtime.block_on(Box::pin(engine.run(
+        &mut executor,
+        &mut persistence,
+        &mut NoHooks,
+    )));
+    crate::process::freeze_report();
+    let delivered = if let Some(events) = events {
+        events.finish()
+    } else if mode == MachineMode::Json {
+        delivery.as_mut().expect("delivery").report(&report)
+    } else {
+        Ok(())
+    };
+    let submission = report
+        .data()
+        .details
+        .submission
+        .as_ref()
+        .expect("submission evidence");
+    if let Some(id) = &submission.id {
+        crate::stderrln!("submission {id} (stage, untested)");
+    }
+    if let Some(path) = &submission.path {
+        crate::stderrln!("path: {}", path.display());
+    }
+    if let Some(url) = &submission.submit_url {
+        crate::stderrln!("submit: {url}");
+    }
+    if submission.id.is_none() {
+        crate::stderrln!("submit-prep: {}", report.data().result.verdict.wire_token());
+    }
+    if let Publication::NotPublished { reason, message } = &submission.publication {
+        crate::stderrln!(
+            "cpf: error: publication {reason}: {}",
+            message.as_deref().unwrap_or(reason)
+        );
+    }
+    for line in crate::job_command::final_warnings(&report) {
+        crate::stderrln!("{line}");
+    }
+    if let Err(error) = &delivered {
+        crate::stderrln!("cpf: error: {error}");
+    }
+    Ok(signals.finish(transport::delivered_status(&report, mode, &delivered)))
+}
+
+fn iteration(role: Role, stage: exec::ResolvedStage) -> Iteration {
+    Iteration {
+        role,
+        recipe: Recipe::Resolved(Box::new(stage)),
+        stdin: None,
+        depends_on_build: false,
+    }
+}
+
+fn resolved(prepared: exec::PreparedStage) -> Result<exec::ResolvedStage, Error> {
+    match exec::resolve(prepared, &exec::NativeProbe, Platform::host())
+        .map_err(super::super::config_error)?
+    {
+        Resolution::Resolved(stage) => Ok(stage),
+        Resolution::AwaitingProducer(_) => {
+            Err(Error::Config("submit programs cannot be generated".into()))
+        }
+    }
+}
+
+fn digest_hex(bytes: &[u8; 32]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(64);
+    for byte in bytes {
+        write!(&mut out, "{byte:02x}").expect("string write");
+    }
+    out
+}

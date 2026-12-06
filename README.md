@@ -17,8 +17,9 @@ Early development. The following commands are implemented:
   and `stress ls`.
 - Organisation: `ls`, `ls --contests`, workspace `search`, `tag`, `untag`,
   `mark`, `notes`, `status` with filters.
-- Submission: `submit-prep` source copy, immutable versions, `--copy`,
-  and submission staleness in `status`.
+- Submission: `submit-prep` source copy, untested submit stage jobs on
+  Linux and macOS (`--no-test` or `submit.test = false`), immutable versions,
+  `--copy`, and submission staleness in `status`.
 - Configuration and maintenance: `config show/check/paths`, `doctor`,
   `clean`, `adopt`, `ignore`, `gitignore`, `fsck`.
 
@@ -33,7 +34,7 @@ and save up to 20 failures per job under the problem's `stress/failures/`
 directory, with evidence and preserved programs within fixed size caps.
 Replay uses current sources or verified preserved programs.
 
-`fetch`, `interactor-test`, stage-mode `submit-prep`, `archive`,
+Artifact testing for submit stages, `fetch`, `interactor-test`, `archive`,
 `quarantine`, `restore`, `ls --archived` and `search --root` are not available
 yet. Search currently reads only the workspace. Interactive judging refuses
 with exit status 7.

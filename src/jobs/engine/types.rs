@@ -51,10 +51,14 @@ pub enum Stage {
     Checker,
     Validator,
     Interactor,
+    SubmitProbe,
+    Submit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
+    SubmitProbe,
+    Submit,
     Build,
     RoleBuild {
         role: crate::report::RoleName,
@@ -105,6 +109,7 @@ pub enum CommandKind {
     Cmd,
     Run,
     Hook,
+    Submit,
 }
 impl CommandKind {
     pub(super) fn job_kind(self) -> JobKind {
@@ -112,6 +117,7 @@ impl CommandKind {
             Self::Cmd => JobKind::Cmd,
             Self::Run => JobKind::Run,
             Self::Hook => JobKind::Hook,
+            Self::Submit => JobKind::Submit,
         }
     }
 }

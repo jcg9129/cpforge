@@ -105,7 +105,7 @@ pub(crate) fn encode_submit(
     )?))
 }
 
-fn clipboard(value: &crate::submit::clipboard::Clipboard) -> Value {
+pub(super) fn clipboard(value: &crate::submit::clipboard::Clipboard) -> Value {
     let mut members = vec![("kind", s(value.kind()))];
     if let Some(reason) = value.reason() {
         members.push(("reason", s(reason)));
@@ -114,6 +114,82 @@ fn clipboard(value: &crate::submit::clipboard::Clipboard) -> Value {
         members.push(("message", text(message)));
     }
     Value::Object(members)
+}
+
+pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
+    use crate::jobs::engine::{
+        SubmissionPreparation as P, SubmissionPublication as U, ToolVersion as T,
+    };
+    let publication = match &value.publication {
+        U::Published { current } => obj([("kind", s("published")), ("current", b(*current))]),
+        U::NotAttempted { reason } => obj([("kind", s("not_attempted")), ("reason", s(reason))]),
+        U::NotPublished { reason, message } => {
+            let mut fields = vec![("kind", s("not_published")), ("reason", s(reason))];
+            if let Some(message) = message {
+                fields.push(("message", text(message)));
+            }
+            Value::Object(fields)
+        }
+    };
+    let preparation = match &value.preparation {
+        P::NotReached => kind("not_reached"),
+        P::Selected => kind("selected"),
+        P::ArtifactInvalid { reason, path } => obj([
+            ("kind", s("artifact_invalid")),
+            ("reason", s(reason)),
+            ("path", opt(path.as_ref(), |p| nsum(p.as_bytes(), 128))),
+        ]),
+    };
+    let tool = match &value.tool_version {
+        None => Value::Null,
+        Some(T::Unpinned) => kind("unpinned"),
+        Some(T::Pinned(line)) => obj([("kind", s("pinned")), ("line", nsum(line.as_bytes(), 256))]),
+        Some(T::Mismatch(line)) => obj([
+            ("kind", s("mismatch")),
+            ("line", opt(line.as_ref(), |l| nsum(l.as_bytes(), 256))),
+        ]),
+    };
+    let submission = obj([
+        ("mode", s("stage")),
+        ("id", opt(value.id.as_ref(), s)),
+        ("publication", publication),
+        ("preparation", preparation),
+        (
+            "path",
+            opt(value.path.as_ref(), |p| {
+                nsum(&native_bytes(p.as_os_str()), 1024)
+            }),
+        ),
+        (
+            "primary",
+            opt(value.primary.as_ref(), |p| nsum(p.as_bytes(), 128)),
+        ),
+        (
+            "files",
+            array(value.files.iter().take(16), |file| {
+                obj([
+                    ("path", nsum(file.path.as_bytes(), 128)),
+                    ("sha256", s(&file.sha256)),
+                    ("bytes", u(file.bytes)),
+                ])
+            }),
+        ),
+        ("files_count", n(value.files.len() as u32)),
+        ("bytes", u(value.files.iter().map(|file| file.bytes).sum())),
+        ("inputs_sha256", hex(&value.inputs_sha256)),
+        ("tested", b(false)),
+        ("tool_version", tool),
+        ("judge", opt(value.judge.as_ref(), s)),
+        (
+            "submit_url",
+            opt(value.submit_url.as_ref(), |url| nsum(url.as_bytes(), 512)),
+        ),
+        ("clipboard", clipboard(&value.clipboard)),
+        ("test_check", Value::Null),
+        ("external_dir", Value::Null),
+    ]);
+    bounded(&submission, 17 * 1024)?;
+    Ok(submission)
 }
 
 #[cfg(test)]
