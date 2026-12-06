@@ -698,18 +698,29 @@ already published stays published.
 # Archiving
 
 `cpf archive <problem>` prints a read-only plan, in human form or with
-`--json`. `--apply` computes the same read-only plan and reports its refusals;
-a successful plan then refuses with exit 2 because publication is not available.
-This includes `--apply --plan <hash>`: it refuses before comparing hashes.
-`--resume`, `--close`, contest archives, `cpf quarantine` and `cpf restore`
-are not available yet and refuse with exit 2. Root arguments still require
-absolute paths or `~/` (exit 7).
+`--json`. `--apply --cleanup keep` publishes a verified snapshot and reports
+`exported` (0); the problem, selection, facts and history stay active and unchanged.
+A plan whose problem belongs to an active contest also supports publication:
+with another cleanup mode it reports `snapshot_only`, reason
+`member_of_active_contest` (9). An uncertain publication is still committed and
+reports `snapshot_only`, reason `snapshot_durability_uncertain` (9), with a
+`durability_uncertain` warning.
+
+Plans that require retirement refuse with “archive retirement: not available yet”
+(2) before any archive-root write. Retirement, cleanup, pending-transaction
+recovery, `--resume`, `--close`, contest archives, `cpf quarantine` and `cpf restore`
+remain unavailable. Listing and searching snapshots in archive roots are also
+planned. Network filesystems warn `network_root` and do not block publication;
+network and cloud-synced roots are outside the storage guarantees (cloud sync
+cannot be detected). Root arguments require absolute paths or `~/` (7).
 
 The plan reports complete existing snapshots of the same identity directly
 under the expanded layout, newest first, on stderr (also with `--json`, whose
-schema has no existing-snapshot field). It reports invalid manifests separately.
-Existing-snapshot conflict checks and pending-retirement recovery are not
-available yet.
+schema has no existing-snapshot field). Invalid manifests are reported separately.
+Apply checks existing snapshots again under the root lock: the default refuses
+`snapshot_exists` (8); `--on-existing new` publishes another snapshot;
+`--on-existing reuse-identical` reuses the newest equivalent snapshot, rehashing
+its payload and reporting `reused: true` without creating a snapshot.
 
 ```
 cpf archive <target> [--to <dir>] [--keep-profile <name>] [--cleanup <mode>]
@@ -734,8 +745,20 @@ changes nothing: per class
 files and bytes kept or discarded, the destination, whether the problem
 will be retired and why not, what cleanup will do, and the plan hash
 (archive contract §3.7). `--json` writes it as the `archive_plan`
-document. Plans of unchanged inputs have the same binding hash. Applying a
-plan and checking a supplied hash will be available with archive publication.
+document. Plans of unchanged inputs have the same binding hash.
+`--apply --plan <hash>` compares a fresh plan before acquiring the archive-root
+lock: a mismatch prints the fresh plan on stderr and refuses `plan_changed` (8),
+with nothing written. Apply writes the `archive` JSON document; a refusal before
+publication writes an `error` document. Human output names the snapshot and outcome.
+
+Publication copies and hashes kept files into root-local staging, then checks
+all source names, kinds and sizes, including discarded entries. A changed file
+that has not yet been copied or an added name aborts `source_changed` (8).
+`problem.toml` in the snapshot gains `archived_at`; the manifest records its
+source hash. Every file and the staged directories are flushed before exclusive
+publication. An interrupted staging tree is removed at the next root-lock
+acquisition; a published snapshot survives. Disk-full, permission and I/O failures
+before publication return 8 and remove staging, leaving workspace content intact.
 
 **Configuration** (`[archive]`, configuration contract §7.6): `roots`
 (searched by `ls --archived`, `search` and `restore`), `default_root`,
@@ -744,7 +767,7 @@ profiles selected with `--keep-profile`. `--to <dir>` replaces the root for one 
 it is not in `roots`. No root from any source is a configuration error
 (7).
 
-**Planned operations (not available yet).** The snapshot is complete and verified
+**Retirement and cleanup (planned).** The snapshot is complete and verified
 before anything in the workspace changes. Then the problem directory is
 renamed into `.cpforge/archive/<txn>/` and cleaned up by `--cleanup`
 (archive contract §6):
@@ -755,7 +778,7 @@ renamed into `.cpforge/archive/<txn>/` and cleaned up by `--cleanup`
 - `quarantine`: to `.cpforge/quarantine/<txn>/`, kept until you purge it;
 - `delete`: removed after a last check; the plan warns that bytes written
   later through a file already open are lost;
-- `keep`: snapshot only (an export); the workspace is not changed.
+- `keep` (available now): snapshot only (an export); the workspace is not changed.
 
 A file that changed since the snapshot, or appeared after the plan, goes
 to the quarantine in every mode, and under `delete` so do the files the plan
@@ -772,7 +795,7 @@ with its own snapshot, then a contest snapshot that is complete only when
 every member is (§5.6). An interrupted contest archive is resumed by
 running it again or by `--resume --apply`.
 
-**Finishing interrupted work.** `cpf archive --resume` shows the archive
+**Finishing interrupted work (planned).** `cpf archive --resume` shows the archive
 transactions whose cleanup is not finished; `--apply` continues them
 (every `cpf archive --apply` also does this first). `cpf archive --close
 <txn> --apply` ends a transaction whose cleanup cannot finish (for
@@ -780,14 +803,14 @@ example a file the trash refuses) by moving what is left to the
 quarantine; nothing is deleted (§5.5). `cpf status` and `cpf fsck` report
 open transactions.
 
-**Quarantine.** `cpf quarantine ls` lists the quarantine entries with
+**Quarantine (planned).** `cpf quarantine ls` lists the quarantine entries with
 their state, age, origin and size; it only reads. `cpf quarantine purge`
 plans the removal of the named entries, or without ids every ready entry
 at least `archive.quarantine.retention_days` old (default 30);
 `--apply` deletes them. Nothing is ever purged automatically; an entry
 of an unfinished transaction is never purged (8 when named).
 
-**Restore.** `cpf restore <snapshot>` takes a snapshot id (looked up in
+**Restore (planned).** `cpf restore <snapshot>` takes a snapshot id (looked up in
 `archive.roots` and each `--root`; the same id in two roots is refused
 unless `--root` narrows it) or a path to a snapshot directory, verifies
 its manifest and every file's hash, and publishes the problem as
@@ -821,8 +844,8 @@ contract §5.4); `cpf restore` 0, 7, 8, 9 or 11; `cpf quarantine ls` 0 or 8;
 `cpf quarantine purge` 0 or 8, and 9 with `--apply`.
 
 ```sh
-cpf archive .                        # review the plan
-cpf archive . --apply --plan 3f5c…   # apply exactly that plan
+cpf archive . --cleanup keep                        # review the export plan
+cpf archive . --cleanup keep --apply --plan 3f5c…    # apply exactly that plan
 cpf archive contest:abc300 --cleanup quarantine --apply
 cpf ls --archived --tag dp
 cpf restore p-20261124T100000000Z-0123456789abcdef --into abc300a-again
@@ -1021,7 +1044,7 @@ judging, solution failure, not verified, success.
 | 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived` (not available yet), `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
-| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive` (not available yet), `restore` (not available yet), `quarantine purge --apply` (not available yet), `submit-prep` |
+| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive`, `restore` (not available yet), `quarantine purge --apply` (not available yet), `submit-prep` |
 | 10 | infrastructure | a program could not be run or observed reliably, or its resources released; on Windows, every command that would start a program | job commands, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
 | 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` (not available yet) |

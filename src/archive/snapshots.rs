@@ -7,7 +7,7 @@ use std::path::Path;
 pub(crate) use super::manifest::snapshot_id;
 use super::manifest::text;
 
-fn read(root: &Path, path: &Path) -> Result<Value, String> {
+pub(super) fn read(root: &Path, path: &Path) -> Result<Value, String> {
     let path = storage::checked_path(root, path, false).map_err(|e| e.to_string())?;
     let mut options = fs::OpenOptions::new();
     options.read(true);
@@ -34,12 +34,11 @@ fn read(root: &Path, path: &Path) -> Result<Value, String> {
     manifest::decode(file, sid).map_err(str::to_owned)
 }
 
-pub(super) fn report(
+pub(super) fn discover(
     root: &Path,
     layout: &str,
     identity: &str,
-    mode: &str,
-) -> Result<Vec<String>, Error> {
+) -> Result<(Vec<Existing>, Vec<String>), Error> {
     let parent = layout
         .split('/')
         .fold(root.to_owned(), |path, part| path.join(part));
@@ -68,11 +67,12 @@ pub(super) fn report(
         }
         match read(root, &manifest) {
             Ok(value) if value["identity"].as_str() == Some(identity) => {
-                existing.push((
-                    text(&value, "created_at").expect("validated").to_owned(),
-                    sid.to_owned(),
+                existing.push(Existing {
+                    created_at: text(&value, "created_at").expect("validated").to_owned(),
+                    sid: sid.to_owned(),
                     path,
-                ));
+                    manifest: value,
+                });
             }
             Ok(_) => {}
             Err(error) => {
@@ -80,11 +80,29 @@ pub(super) fn report(
             }
         }
     }
-    existing.sort_by(|a, b| (&b.0, &b.1).cmp(&(&a.0, &a.1)));
-    findings.extend(existing.into_iter().map(|(_, sid, path)| {
+    existing.sort_by(|a, b| (&b.created_at, &b.sid).cmp(&(&a.created_at, &a.sid)));
+    Ok((existing, findings))
+}
+
+pub(super) struct Existing {
+    pub sid: String,
+    pub path: std::path::PathBuf,
+    pub manifest: Value,
+    created_at: String,
+}
+
+pub(super) fn report(
+    root: &Path,
+    layout: &str,
+    identity: &str,
+    mode: &str,
+) -> Result<Vec<String>, Error> {
+    let (existing, mut findings) = discover(root, layout, identity)?;
+    findings.extend(existing.into_iter().map(|entry| {
         format!(
-            "existing_snapshot: {sid}: {} (on_existing={mode})",
-            path.display()
+            "existing_snapshot: {}: {} (on_existing={mode})",
+            entry.sid,
+            entry.path.display()
         )
     }));
     Ok(findings)

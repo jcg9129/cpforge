@@ -188,6 +188,12 @@ impl ArchiveRootGuard<'_> {
         publish::publish_reader_in(&self.inner, &target, reader, false, Some(&self.staging()))
     }
 
+    /// Flush files and directories bottom-up before the manifest-written boundary.
+    pub(crate) fn sync_stage(&self, sid: &str) -> Result<(), StorageError> {
+        let path = self.inner.check_path(self.staging().join(sid))?;
+        super::walk::sync_tree(&self.inner, &path)
+    }
+
     /// Sync a staged snapshot and publish it exclusively at a checked layout.
     /// A failed publication retains staging for the next root recovery.
     pub fn publish_directory(&self, sid: &str, layout: &str) -> Result<Published, StorageError> {

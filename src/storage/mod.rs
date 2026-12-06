@@ -38,8 +38,8 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-pub(crate) use edit::edit_organisation;
 pub use edit::{EditError, edit_text, edit_toml, edit_toml_replay};
+pub(crate) use edit::{edit_organisation, render_edited_toml};
 pub(crate) use lock::checked_path;
 pub use lock::{LockOptions, WorkspaceGuard, WorkspaceLock};
 pub(crate) use publish::copy_stream;
@@ -55,10 +55,12 @@ pub use record::{
 pub(crate) use record::{RECORD_SIZE_LIMIT, RecordBytes, read_record_bytes};
 pub(crate) use recovery::exact_temp_name;
 pub(crate) use sys::{archive_network_root, is_link};
+// Shared no-follow directory capability, including descriptor-relative creation on Unix.
+pub(crate) use submit_external::directory::Directory as StorageDirectory;
 pub(crate) use walk::sync_tree as sync_submission_tree;
 pub(crate) use walk::{
-    InventoryEntry, InventoryReader, inventory, inventory_record, measure_owned_tree,
-    remove_owned_tree, source_object, sync_owned_tree,
+    InventoryEntry, InventoryReader, inventory, inventory_record, inventory_shape,
+    measure_owned_tree, remove_owned_tree, source_object, sync_owned_tree,
 };
 pub use walk::{SkipReason, Skipped, WalkReport, measure_tree, remove_tree};
 #[cfg(all(

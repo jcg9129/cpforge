@@ -1,6 +1,6 @@
 mod inventory;
 pub(crate) use inventory::{
-    InventoryEntry, InventoryReader, inventory, inventory_record, source_object,
+    InventoryEntry, InventoryReader, inventory, inventory_record, inventory_shape, source_object,
 };
 
 use std::collections::{BTreeMap, HashSet};

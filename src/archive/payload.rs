@@ -127,6 +127,34 @@ pub(super) fn externals(loaded: &config::LoadedConfig, problem: &Path) -> (Vec<V
     (result, dropped)
 }
 
+/// Exact planned documents, retained for the snapshot writer.
+pub(super) struct Prepared {
+    pub summary: Value,
+    pub manifest: serde_json::Value,
+    pub summary_len: usize,
+    pub manifest_len: usize,
+}
+
+pub(super) fn archived_problem(bytes: &[u8], time: &str) -> Result<Vec<u8>, Error> {
+    let text = std::str::from_utf8(bytes).map_err(|e| Error::Workspace(e.to_string()))?;
+    let mut problem: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| Error::Workspace(e.to_string()))?;
+    let mut value = toml_edit::Value::from(time);
+    if let Some(old) = problem["problem"]
+        .get("archived_at")
+        .and_then(toml_edit::Item::as_value)
+    {
+        *value.decor_mut() = old.decor().clone();
+    }
+    problem["problem"]["archived_at"] = toml_edit::Item::Value(value);
+    let staged = storage::render_edited_toml(text, &problem).into_bytes();
+    if staged.len() > storage::RECORD_SIZE_LIMIT {
+        return Err(Error::Workspace("record_too_large: problem.toml".into()));
+    }
+    Ok(staged)
+}
+
 // All inputs belong to one planned snapshot; keeping them explicit avoids a second plan copy.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
@@ -143,7 +171,7 @@ pub(super) fn check(
     plan: &str,
     source_object: &str,
     externals_dropped: u32,
-) -> Result<(), Error> {
+) -> Result<Prepared, Error> {
     let bounds = Bounds::shared();
     storage::crash::barrier("archive.plan_before_payload");
     let source = entries
@@ -153,13 +181,11 @@ pub(super) fn check(
     let bytes = reader
         .read(&source.data, storage::RECORD_SIZE_LIMIT)
         .map_err(|e| Error::Workspace(format!("source_changed: problem.toml: {e}")))?;
-    let mut problem: toml_edit::DocumentMut = std::str::from_utf8(&bytes)
-        .map_err(|e| Error::Workspace(e.to_string()))?
+    let staged = archived_problem(&bytes, TIME)?;
+    let problem: toml_edit::DocumentMut = std::str::from_utf8(&staged)
+        .expect("rendered TOML")
         .parse()
-        .map_err(|e: toml_edit::TomlError| Error::Workspace(e.to_string()))?;
-    problem["problem"]["archived_at"] = toml_edit::value(TIME);
-    let staged = problem.to_string();
-    limit("problem.toml", staged.len() as u64, 1_048_576)?;
+        .expect("rendered TOML");
     let mut total = 0;
     let mut payload = Vec::new();
     for entry in entries.iter().filter(|e| e.decision == "keep") {
@@ -180,7 +206,7 @@ pub(super) fn check(
             (
                 "sha256",
                 if edited {
-                    s(hash(staged.as_bytes()))
+                    s(hash(&staged))
                 } else {
                     opt(entry.data.sha256.as_deref(), s)
                 },
@@ -265,8 +291,12 @@ pub(super) fn check(
         ],
     )
     .map_err(|e| Error::Internal(e.to_string()))?;
-    let summary = encode_summary(&summary)?;
-    limit("summary_bytes", summary.len() as u64, bounds.summary as u64)?;
+    let summary_bytes = encode_summary(&summary)?;
+    limit(
+        "summary_bytes",
+        summary_bytes.len() as u64,
+        bounds.summary as u64,
+    )?;
     let mut values = Vec::new();
     for (name, value) in [
         ("site", identity.split_once(':').expect("identity").0),
@@ -307,7 +337,7 @@ pub(super) fn check(
             ("omissions", Value::Array(omissions.to_vec())),
             ("externals", Value::Array(externals.to_vec())),
             ("externals_dropped", n(externals_dropped)),
-            ("summary_sha256", s(hash(&summary))),
+            ("summary_sha256", s(hash(&summary_bytes))),
             (
                 "config_sha256",
                 if config.len() <= 1_048_576 {
@@ -326,7 +356,13 @@ pub(super) fn check(
         "manifest_bytes",
         encoded.len() as u64,
         bounds.manifest as u64,
-    )
+    )?;
+    Ok(Prepared {
+        summary,
+        manifest: value,
+        summary_len: summary_bytes.len(),
+        manifest_len: encoded.len(),
+    })
 }
 
 /// The plan and the snapshot writer use the same bounded summary encoding.

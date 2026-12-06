@@ -30,6 +30,48 @@ pub(crate) struct InventoryReader {
 }
 
 impl InventoryReader {
+    pub(crate) fn source_object(&self) -> io::Result<String> {
+        Ok(object(sys::identity(&self.directory)?))
+    }
+
+    /// Open a planned payload through no-follow handles, one component at a time.
+    pub(crate) fn open(&self, entry: &InventoryEntry) -> io::Result<File> {
+        if entry.directory {
+            return Err(io::Error::other("source_changed: expected file"));
+        }
+        let mut parent = self.directory.try_clone()?;
+        let mut path = self.path.clone();
+        let mut parts = entry.path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            path.push(part);
+            let name = OsStr::new(part);
+            let info = native::info(&parent, name, &path)?;
+            if parts.peek().is_some() {
+                if info.kind != Kind::Directory {
+                    return Err(io::Error::other("source_changed: expected directory"));
+                }
+                parent = native::open_directory(&parent, name, &path)?;
+                if sys::identity(&parent)? != info.identity {
+                    return Err(io::Error::other("source_changed: directory replaced"));
+                }
+            } else {
+                if info.kind != Kind::File || info.bytes != entry.size {
+                    return Err(io::Error::other("source_changed: file kind or size"));
+                }
+                let file = open_read(&parent, name, &path)?;
+                if !file.metadata()?.is_file()
+                    || file.metadata()?.len() != entry.size
+                    || sys::identity(&file)? != info.identity
+                    || super::super::is_link(&file.metadata()?)
+                {
+                    return Err(io::Error::other("source_changed: file replaced"));
+                }
+                return Ok(file);
+            }
+        }
+        Err(io::Error::other("source_changed: empty path"))
+    }
+
     /// Only a top-level, inventoried regular file can be reopened here.
     pub(crate) fn read(&self, entry: &InventoryEntry, maximum: usize) -> io::Result<Vec<u8>> {
         if entry.directory || entry.path.contains('/') {
@@ -144,6 +186,25 @@ pub(crate) fn source_object(root: &Path, path: &Path) -> io::Result<Option<Strin
 
 /// The caller supplies the remaining global entry budget across all three trees.
 pub(crate) fn inventory(root: &Path, path: &Path, remaining: &mut usize) -> io::Result<Inventory> {
+    inventory_impl(root, path, remaining, true)
+}
+
+/// The post-copy check compares names, kinds and sizes, including discarded files.
+/// It deliberately does not re-read already copied content.
+pub(crate) fn inventory_shape(
+    root: &Path,
+    path: &Path,
+    remaining: &mut usize,
+) -> io::Result<Inventory> {
+    inventory_impl(root, path, remaining, false)
+}
+
+fn inventory_impl(
+    root: &Path,
+    path: &Path,
+    remaining: &mut usize,
+    hashes: bool,
+) -> io::Result<Inventory> {
     let path = super::super::checked_path(root, path, false).map_err(io::Error::other)?;
     let mut result = Inventory::default();
     let parent = sys::open_dir(
@@ -252,6 +313,7 @@ pub(crate) fn inventory(root: &Path, path: &Path, remaining: &mut usize) -> io::
                 let children = native::names(&child, &path)?.into_iter();
                 pending.push((child, path, relative, children, HashMap::new()));
             }
+            Kind::File if !hashes => entry.size = info.bytes,
             Kind::File => {
                 let mut file = open_read(directory, OsStr::new(name), &path)?;
                 if sys::identity(&file)? != info.identity || !file.metadata()?.is_file() {

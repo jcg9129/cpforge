@@ -20,6 +20,10 @@ pub(crate) struct Directory {
 }
 
 impl Directory {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
         let root = path
             .ancestors()

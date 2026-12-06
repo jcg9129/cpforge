@@ -213,7 +213,10 @@ impl Fixture {
             .env_remove("CPF_STORAGE_PAUSE_AT")
             .env_remove("CPF_STORAGE_ARCHIVE_ENTRIES")
             .env_remove("CPF_STORAGE_ARCHIVE_FILE_BYTES")
-            .env_remove("CPF_STORAGE_ARCHIVE_TOTAL_BYTES");
+            .env_remove("CPF_STORAGE_ARCHIVE_TOTAL_BYTES")
+            .env_remove("CPF_STORAGE_ARCHIVE_FAULT")
+            .env_remove("CPF_STORAGE_ARCHIVE_FILESYSTEM")
+            .env_remove("CPF_STORAGE_FSYNC_TRACE");
         c
     }
     fn unchanged(&self, mut command: Command, code: i32) -> Output {
@@ -581,8 +584,8 @@ fn binding_changes_and_future_forms_refuse_before_io() {
     assert_eq!(f.plan(&[])["problems"][0]["decision"], "snapshot_only");
     let mut apply = f.command(&["archive", "p", "--apply", "--plan", "old"]);
     apply.arg("--to").arg(&f.archive.0);
-    let out = f.unchanged(apply, 2);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("not available yet"));
+    let out = f.unchanged(apply, 8);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("plan_changed"));
     for args in [
         &["archive", "--resume"][..],
         &["archive", "--close", "txn"],
@@ -1121,6 +1124,37 @@ fn unscaled_gibibyte_payload_limits() {
         bytes + staged.to_string().len() as u64 - BASE.len() as u64,
         GIB
     );
+    let mut c = f.command(&["archive", "p", "--apply", "--cleanup", "keep", "--json"]);
+    c.arg("--to").arg(&f.archive.0);
+    let out = c.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let sid = report["problems"][0]["snapshot"]["id"].as_str().unwrap();
+    let path = f.archive.0.join("local").join("p").join(sid);
+    let manifest = cpforge::archive::manifest::decode(
+        fs::File::open(path.join("manifest.json")).unwrap(),
+        sid,
+    )
+    .unwrap();
+    assert_eq!(
+        manifest["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["size"].as_str().unwrap().parse::<u64>().unwrap())
+            .sum::<u64>(),
+        GIB
+    );
+    for entry in manifest["entries"].as_array().unwrap() {
+        let path = path.join("problem").join(entry["path"].as_str().unwrap());
+        assert_eq!(
+            saved_file(fs::File::open(path).unwrap()),
+            SavedEntry::File {
+                size: entry["size"].as_str().unwrap().parse().unwrap(),
+                sha256: entry["sha256"].as_str().unwrap().to_owned(),
+            }
+        );
+    }
     let last = fs::OpenOptions::new()
         .write(true)
         .open(f.path("problems/p/large-3"))
@@ -1589,3 +1623,6 @@ fn network_filesystem_overrides_warn_once_without_creating_root_metadata() {
             .any(|s| s == "network_root")
     );
 }
+
+#[path = "cli_archive/publication.rs"]
+mod publication;

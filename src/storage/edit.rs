@@ -233,15 +233,7 @@ fn edit_toml_scoped<E>(
             cleanup: Cleanup::Done,
         });
     }
-    let output = {
-        // Keep the original spelling only when the result is still the same
-        // document; otherwise publish toml_edit's own rendering.
-        let preserved = preserve_lines(text, &rendered);
-        let same = preserved.parse::<DocumentMut>().is_ok_and(|parsed| {
-            parsed.to_string().replace("\r\n", "\n") == rendered.replace("\r\n", "\n")
-        });
-        if same { preserved } else { rendered }
-    };
+    let output = render_edited_toml(text, &document);
     if output.len() > super::RECORD_SIZE_LIMIT {
         return Err(EditError::TooLarge { path });
     }
@@ -351,9 +343,18 @@ fn replay_scoped<E>(
     }
 }
 
-// toml_edit normalizes CRLF and supplies a final newline. Restore the exact
-// original spelling of unchanged lines, including multiline values and comments.
-// New/changed lines use the original document's first newline style.
+/// Render a data-only edit with the same line-ending preservation as publication.
+/// toml_edit normalizes CRLF and supplies a final newline; unchanged lines retain
+/// their original spelling and changed lines use the original newline style.
+pub(crate) fn render_edited_toml(original: &str, document: &DocumentMut) -> String {
+    let rendered = document.to_string();
+    let preserved = preserve_lines(original, &rendered);
+    let same = preserved.parse::<DocumentMut>().is_ok_and(|parsed| {
+        parsed.to_string().replace("\r\n", "\n") == rendered.replace("\r\n", "\n")
+    });
+    if same { preserved } else { rendered }
+}
+
 fn preserve_lines(original: &str, rendered: &str) -> String {
     use std::collections::{HashMap, VecDeque};
 

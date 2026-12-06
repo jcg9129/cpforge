@@ -55,6 +55,16 @@
 //!
 //! Pause barriers: set `CPF_STORAGE_PAUSE_AT=<name>` to print
 //! `CPF-PAUSED <name>` to stdout and block until one byte arrives on stdin.
+//! Snapshot crash points: `archive.root_staged`, `archive.copied#i` (files,
+//! one-based), `archive.manifest_written` (staged tree synced), `archive.published`
+//! (directory rename committed). `archive.copied#i` and `archive.published` are
+//! also pause barriers. `CPF_STORAGE_ARCHIVE_FAULT=write|publish|uncertain`
+//! injects disk full during staging or directory publication, or the existing
+//! post-commit sync failure hook. Windows uses native ERROR_DISK_FULL.
+//! `CPF_STORAGE_ARCHIVE_ENTRIES`, `CPF_STORAGE_ARCHIVE_FILE_BYTES` and
+//! `CPF_STORAGE_ARCHIVE_TOTAL_BYTES` lower the shared payload bounds.
+//! `CPF_STORAGE_FSYNC_TRACE` includes archive file_sync, manifest_write, rename
+//! and (Unix only) dir_sync rows, recorded only after successful flushes/renames.
 //! Archive plan barriers: `archive.plan_unlocked` (locked records and source
 //! identities captured, before inventory), `archive.plan_before_payload`
 //! (inventory and classification complete, before reopening problem.toml).

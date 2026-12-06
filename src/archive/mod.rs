@@ -1,7 +1,8 @@
-//! Archive planning, root capabilities and snapshot formats. Apply remains unavailable.
+//! Archive plans and verified snapshot publication.
 pub use crate::storage::{ArchiveRootGuard, ArchiveRootLock, resolve_archive_root};
 pub mod manifest;
 mod payload;
+mod publish;
 mod settings;
 pub(crate) mod snapshots;
 use crate::config::{self, ConfigRequest, Environment};
@@ -284,6 +285,7 @@ fn list(path: &Path) -> Result<Vec<PathBuf>, Error> {
 struct Planned {
     document: Value,
     snapshot_findings: Vec<String>,
+    snapshot: publish::SnapshotPlan,
 }
 
 fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<Planned, Error> {
@@ -443,7 +445,7 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
     let mut entries = Vec::new();
     let mut objects = Vec::new();
     let mut source_object = String::new();
-    let mut problem_reader = None;
+    let mut readers = BTreeMap::new();
     let mut refusals = Vec::new();
     let mut remaining = 20_000;
     for ((tree, source), expected_object) in sources.into_iter().zip(source_objects) {
@@ -468,7 +470,9 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         }
         if tree == "problem" {
             source_object = inventory.source_object.clone();
-            problem_reader = inventory.reader;
+        }
+        if let Some(reader) = inventory.reader {
+            readers.insert(tree, reader);
         }
         objects.push(obj([
             ("tree", s(tree)),
@@ -565,10 +569,10 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         ]));
     }
     let (externals, externals_dropped) = payload::externals(&loaded, &selected.dir);
-    payload::check(
+    let documents = payload::check(
         &entries,
-        problem_reader
-            .as_ref()
+        readers
+            .get("problem")
             .ok_or_else(|| Error::Workspace("source_changed: problem directory".into()))?,
         &selected,
         &settings,
@@ -595,19 +599,17 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
     }
     let snapshot_findings =
         snapshots::report(&destination_root, &layout, &identity, &settings.on_existing)?;
+    let decision = if settings.cleanup == "keep" {
+        "export"
+    } else if references.is_empty() {
+        "retire"
+    } else {
+        "snapshot_only"
+    };
     let problem = obj([
-        ("problem", s(identity)),
+        ("problem", s(&identity)),
         ("dir", s(dir)),
-        (
-            "decision",
-            s(if settings.cleanup == "keep" {
-                "export"
-            } else if references.is_empty() {
-                "retire"
-            } else {
-                "snapshot_only"
-            }),
-        ),
+        ("decision", s(decision)),
         (
             "reason",
             if settings.cleanup != "keep" && !references.is_empty() {
@@ -642,7 +644,7 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         "archive_plan",
         transport::platform(),
         vec![
-            ("plan", s(plan_hash)),
+            ("plan", s(&plan_hash)),
             ("target", target),
             ("problems", Value::Array(vec![problem])),
             ("warnings", Value::Array(warnings)),
@@ -652,6 +654,19 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
     Ok(Planned {
         document,
         snapshot_findings,
+        snapshot: publish::SnapshotPlan {
+            workspace: root,
+            root: destination_root,
+            layout,
+            entries,
+            readers,
+            documents,
+            config,
+            identity,
+            plan: plan_hash,
+            decision,
+            on_existing: settings.on_existing,
+        },
     })
 }
 
@@ -663,32 +678,48 @@ pub(crate) fn run(
     if args.json {
         delivery.preflight()?;
     }
-    match plan(&args, config) {
-        Ok(_) if args.apply => Err(crate::unavailable_command("archive")),
-        Ok(plan) => {
-            // The schema-1 plan has no existing-snapshot member. Keep discovery
-            // visible on stderr for human and JSON callers without changing it.
-            for finding in &plan.snapshot_findings {
-                eprintln!("cpf: {finding}");
-            }
-            let bytes = if args.json {
-                encode(&plan.document)
-            } else {
-                human(&plan.document)
-            };
-            if args.json {
-                delivery.document(&bytes)?;
-            } else {
-                use std::io::Write;
-                let mut stdout = std::io::stdout().lock();
-                stdout
-                    .write_all(&bytes)
-                    .and_then(|()| stdout.flush())
-                    .map_err(|e| Error::Workspace(format!("cannot write archive plan: {e}")))?;
-            }
-            Ok(ExitCode::Success)
+    let result = (|| {
+        let planned = plan(&args, config)?;
+        for finding in &planned.snapshot_findings {
+            eprintln!("cpf: {finding}");
         }
-        Err(error) if args.json => {
+        if args.apply
+            && args
+                .plan
+                .as_ref()
+                .is_some_and(|hash| hash != &planned.snapshot.plan)
+        {
+            eprint!("{}", String::from_utf8_lossy(&human(&planned.document)));
+            return Err(Error::Workspace("plan_changed".into()));
+        }
+        let (value, exit) = if args.apply {
+            for warning in publish::warnings(&planned.document) {
+                eprintln!("cpf: {warning}");
+            }
+            publish::apply(planned.snapshot)?
+        } else {
+            (planned.document, ExitCode::Success)
+        };
+        let bytes = if args.json {
+            encode(&value)
+        } else {
+            human(&value)
+        };
+        if args.json {
+            delivery.document(&bytes)?;
+        } else {
+            use std::io::Write;
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(&bytes)
+                .and_then(|()| stdout.flush())
+                .map_err(|e| Error::Workspace(format!("cannot write archive report: {e}")))?;
+        }
+        Ok(exit)
+    })();
+    match result {
+        Ok(exit) => Ok(exit),
+        Err(error) if args.json && !matches!(&error, Error::Delivery(_)) => {
             let exit = error.exit_code();
             let bytes = wire::encode_error(&wire::ErrorDocument {
                 platform: transport::platform(),
@@ -745,6 +776,9 @@ fn human(plan: &Value) -> Vec<u8> {
     }
     let mut out = String::new();
     render(plan, 0, &mut out);
-    out.push_str("Cleanup: matched files use the selected mode; divergent files go to quarantine; discarded files go to quarantine under delete and otherwise use the selected mode. Keep exports without retirement.\n");
+    if matches!(plan, Value::Object(fields) if fields.iter().any(|(key, value)| *key == "document" && matches!(value, Value::String(name) if name == "archive_plan")))
+    {
+        out.push_str("Cleanup: matched files use the selected mode; divergent files go to quarantine; discarded files go to quarantine under delete and otherwise use the selected mode. Keep exports without retirement.\n");
+    }
     out.into_bytes()
 }
