@@ -13,7 +13,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 // Ordered objects are intentional: serde_json::Map's ordering is not the schema.
 #[derive(Clone, Debug)]
-pub(super) enum Value {
+pub(crate) enum Value {
     Null,
     Verbatim(Vec<u8>),
     Bool(bool),
@@ -23,31 +23,31 @@ pub(super) enum Value {
     Object(Vec<(&'static str, Value)>),
 }
 use Value::*;
-pub(super) fn s(value: impl Into<std::string::String>) -> Value {
+pub(crate) fn s(value: impl Into<std::string::String>) -> Value {
     String(value.into())
 }
-pub(super) fn u(value: u64) -> Value {
+pub(crate) fn u(value: u64) -> Value {
     s(value.to_string())
 }
-pub(super) fn n(value: u32) -> Value {
+pub(crate) fn n(value: u32) -> Value {
     Number(i64::from(value))
 }
 pub(super) fn i(value: i32) -> Value {
     Number(i64::from(value))
 }
-pub(super) fn b(value: bool) -> Value {
+pub(crate) fn b(value: bool) -> Value {
     Bool(value)
 }
-pub(super) fn obj<const N: usize>(members: [(&'static str, Value); N]) -> Value {
+pub(crate) fn obj<const N: usize>(members: [(&'static str, Value); N]) -> Value {
     Object(members.into())
 }
 pub(super) fn kind(value: &str) -> Value {
     obj([("kind", s(value))])
 }
-pub(super) fn opt<T>(value: Option<T>, f: impl FnOnce(T) -> Value) -> Value {
+pub(crate) fn opt<T>(value: Option<T>, f: impl FnOnce(T) -> Value) -> Value {
     value.map_or(Null, f)
 }
-pub(super) fn array<T>(values: impl IntoIterator<Item = T>, f: impl FnMut(T) -> Value) -> Value {
+pub(crate) fn array<T>(values: impl IntoIterator<Item = T>, f: impl FnMut(T) -> Value) -> Value {
     Array(values.into_iter().map(f).collect())
 }
 pub(super) fn hex(bytes: &[u8]) -> Value {
@@ -135,7 +135,7 @@ pub(super) fn text(value: &str) -> Value {
     }
     s(format!("{head}…"))
 }
-pub(super) fn encode(value: &Value) -> Vec<u8> {
+pub(crate) fn encode(value: &Value) -> Vec<u8> {
     fn write(value: &Value, out: &mut Vec<u8>) {
         match value {
             Null => out.extend_from_slice(b"null"),
@@ -171,7 +171,7 @@ pub(super) fn encode(value: &Value) -> Vec<u8> {
     write(value, &mut out);
     out
 }
-pub(super) fn document(
+pub(crate) fn document(
     name: &str,
     platform: &str,
     mut fields: Vec<(&'static str, Value)>,

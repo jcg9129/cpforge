@@ -1,3 +1,6 @@
+mod inventory;
+pub(crate) use inventory::{InventoryEntry, inventory, source_object};
+
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;

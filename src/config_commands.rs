@@ -214,23 +214,8 @@ fn run_command(
                 return Ok(status);
             }
             let tree = effective_tree(&loaded);
-            let mut inspection = Inspection::default();
-            let value = inspection.node(&tree, &mut Vec::new());
-            inspection.histories(&loaded);
             if json {
-                let metadata: Vec<(String, Value)> = vec![
-                    ("origins".into(), Value::Array(inspection.origins)),
-                    ("deferred".into(), Value::Array(inspection.deferred)),
-                    ("history".into(), Value::Array(inspection.history)),
-                    ("capture_checks".into(), capture_values(&loaded)),
-                    (
-                        "hooks_disabled_by_config_override".into(),
-                        Value::Boolean(loaded.hook_settings().user_file_replaced),
-                    ),
-                ];
-                let bytes =
-                    wire::encode_config_inspection(transport::platform(), &value, &metadata)
-                        .map_err(|e| Error::Internal(e.to_string()))?;
+                let bytes = archive_config_document(&loaded)?;
                 delivery.document(&bytes)?;
             } else {
                 let mut output = String::new();
@@ -420,6 +405,26 @@ fn empty(name: &str) -> EffectiveNode {
         },
     )
 }
+/// The exact config-show document, also stored as inert archive data.
+pub(crate) fn archive_config_document(loaded: &LoadedConfig) -> Result<Vec<u8>, Error> {
+    let tree = effective_tree(loaded);
+    let mut inspection = Inspection::default();
+    let value = inspection.node(&tree, &mut Vec::new());
+    inspection.histories(loaded);
+    let metadata = vec![
+        ("origins".into(), Value::Array(inspection.origins)),
+        ("deferred".into(), Value::Array(inspection.deferred)),
+        ("history".into(), Value::Array(inspection.history)),
+        ("capture_checks".into(), capture_values(loaded)),
+        (
+            "hooks_disabled_by_config_override".into(),
+            Value::Boolean(loaded.hook_settings().user_file_replaced),
+        ),
+    ];
+    wire::encode_config_inspection(transport::platform(), &value, &metadata)
+        .map_err(|e| Error::Internal(e.to_string()))
+}
+
 fn insert(parent: &mut EffectiveNode, key: &str, mut value: EffectiveNode) {
     value.name = key.into();
     if let EffectiveValue::Table(table) = &mut parent.value {

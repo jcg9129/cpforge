@@ -697,7 +697,11 @@ already published stays published.
 
 # Archiving
 
-All forms of `cpf archive`, `cpf quarantine` and `cpf restore` are not
+`cpf archive <problem>` prints a read-only plan, in human form or with
+`--json`. `--apply`, `--resume`, `--close`, contest archives,
+`cpf quarantine` and `cpf restore` are not available yet and refuse with exit 2.
+This includes `--apply --plan <hash>`: it refuses before comparing hashes.
+Existing-snapshot conflict checks and pending-retirement recovery are not
 available yet.
 
 ```
@@ -710,9 +714,8 @@ cpf quarantine purge [<id>...] [--apply]
 cpf restore <snapshot> [--into <dir>] [--partial] [--root <dir>]... [--json]
 ```
 
-`cpf archive` moves a problem you are done with out of the workspace: it
-writes a verified **snapshot** to an archive root, then retires the problem
-from `problems/` (archive contract). `<target>` is a problem reference
+The plan describes a future verified **snapshot** in an archive root and
+retirement from `problems/` (archive contract). `<target>` is a problem reference
 (`.`, a name, an identity, `<contest>/<label>`) or `contest:<name>`. None
 of these commands starts a program, runs a hook or uses the network; they
 run the same on Linux, macOS and Windows.
@@ -724,9 +727,8 @@ changes nothing: per class
 files and bytes kept or discarded, the destination, whether the problem
 will be retired and why not, what cleanup will do, and the plan hash
 (archive contract §3.7). `--json` writes it as the `archive_plan`
-document. `--apply` computes a fresh plan and carries it out;
-`--apply --plan <hash>` refuses (8) when the fresh plan differs from the
-one you reviewed.
+document. Plans of unchanged inputs have the same binding hash. Applying a
+plan and checking a supplied hash will be available with archive publication.
 
 **Configuration** (`[archive]`, configuration contract §7.6): `roots`
 (searched by `ls --archived`, `search` and `restore`), `default_root`,
@@ -735,7 +737,7 @@ profiles selected with `--keep-profile`. `--to <dir>` replaces the root for one 
 it is not in `roots`. No root from any source is a configuration error
 (7).
 
-**What happens to the files.** The snapshot is complete and verified
+**Planned operations (not available yet).** The snapshot is complete and verified
 before anything in the workspace changes. Then the problem directory is
 renamed into `.cpforge/archive/<txn>/` and cleaned up by `--cleanup`
 (archive contract §6):

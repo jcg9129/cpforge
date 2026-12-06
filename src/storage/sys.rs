@@ -443,6 +443,10 @@ fn filesystem_name(path: &Path) -> io::Result<String> {
         0x58465342 => "xfs".into(),
         0x9123683e => "btrfs".into(),
         0x01021994 => "tmpfs".into(),
+        0x6969 => "nfs".into(),
+        0xff534d42 | 0xfe534d42 => "cifs".into(),
+        0x01021997 => "9p".into(),
+        0x65735546 => "fuse".into(),
         other => format!("filesystem type {other:#x}"),
     })
 }
@@ -494,6 +498,31 @@ fn filesystem_name(path: &Path) -> io::Result<String> {
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 fn filesystem_name(path: &Path) -> io::Result<String> {
     Ok(format!("unknown at {}", path.display()))
+}
+
+/// Read-only filesystem classification for archive plan warnings.
+pub(crate) fn archive_network_root(path: &Path) -> Result<bool, super::StorageError> {
+    #[cfg(unix)]
+    {
+        let name = filesystem_name(path).map_err(|e| super::StorageError::io(path, e))?;
+        Ok(matches!(
+            name.as_str(),
+            "nfs" | "smbfs" | "afpfs" | "webdav" | "cifs" | "9p" | "fuse"
+        ))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        // GetDriveTypeW expects a trailing separator, including on UNC roots.
+        let root = path.ancestors().last().unwrap_or(path);
+        let mut wide: Vec<u16> = root.as_os_str().encode_wide().collect();
+        if wide.last() != Some(&92) {
+            wide.push(92);
+        }
+        wide.push(0);
+        // SAFETY: wide is a live NUL-terminated native root path.
+        Ok(unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide.as_ptr()) } == 4)
+    }
 }
 
 #[cfg(test)]

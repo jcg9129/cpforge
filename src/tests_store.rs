@@ -83,12 +83,55 @@ pub enum Answer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Download {
+    pub input_sha256: String,
+    pub answer_sha256: String,
+    pub ordinal: u8,
+    pub fetched_at: String,
+    pub txn: String,
+}
+
+fn download(item: &Item) -> Result<Download, String> {
+    let table = item.as_table_like().ok_or("download must be a table")?;
+    let string = |key| {
+        table
+            .get(key)
+            .and_then(Item::as_str)
+            .ok_or_else(|| format!("missing or invalid download.{key}"))
+    };
+    let input = string("input_sha256")?;
+    let answer = string("answer_sha256")?;
+    let fetched_at = string("fetched_at")?;
+    let txn = string("txn")?;
+    let ordinal = table
+        .get("ordinal")
+        .and_then(Item::as_integer)
+        .filter(|n| storage::fetch::ordinal(*n))
+        .ok_or("invalid download.ordinal")?;
+    if !storage::fetch::hash(input)
+        || !storage::fetch::hash(answer)
+        || !storage::fetch::time(fetched_at)
+        || !storage::fetch::txn(txn)
+    {
+        return Err("invalid download hash, timestamp or transaction".into());
+    }
+    Ok(Download {
+        input_sha256: input.into(),
+        answer_sha256: answer.into(),
+        ordinal: ordinal as u8,
+        fetched_at: fetched_at.into(),
+        txn: txn.into(),
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TestEntry {
     pub id: Identifier,
     pub input: String,
     pub answer: Answer,
     pub origin: Origin,
     pub enabled: bool,
+    pub download: Option<Download>,
     /// Reserved execution-affecting declaration, preserved verbatim by edits.
     pub check: Option<Location>,
     /// The catalog location of this entry, independent of its provenance.
@@ -145,6 +188,24 @@ fn fields(table: &Table, file: &Path, source: Option<&str>) -> Result<Catalog, D
         ),
         message: message.into(),
     };
+    if let Some(fetch) = table.get("fetch") {
+        let fetch = fetch
+            .as_table_like()
+            .ok_or_else(|| root_error("fetch must be a table"))?;
+        if !fetch
+            .get("txn")
+            .and_then(Item::as_str)
+            .is_some_and(storage::fetch::txn)
+            || ["upstream_samples", "max_ordinal"].iter().any(|key| {
+                !fetch
+                    .get(key)
+                    .and_then(Item::as_integer)
+                    .is_some_and(|n| (0..=64).contains(&n))
+            })
+        {
+            return Err(root_error("invalid fetch transaction or sample count"));
+        }
+    }
     let Some(item) = table.get("test") else {
         return Ok(Catalog::default());
     };
@@ -215,12 +276,23 @@ fn fields(table: &Table, file: &Path, source: Option<&str>) -> Result<Catalog, D
                     "enabled is required and must be a boolean".into(),
                 )
             })?;
+        let download = record
+            .get("download")
+            .map(|item| {
+                if origin != Origin::Sample || matches!(answer, Answer::Absent) {
+                    return Err("download requires sample origin and an answer".into());
+                }
+                download(item)
+            })
+            .transpose()
+            .map_err(|reason| error("download", reason))?;
         entries.push(TestEntry {
             id,
             input,
             answer,
             origin,
             enabled,
+            download,
             check: record.get("check").map(|_| at("check")),
             origin_location: at("id"),
         });
@@ -804,6 +876,7 @@ impl TestStore {
                 },
                 origin,
                 enabled: true,
+                download: None,
                 check: None,
                 origin_location: location(&self.catalog_path(), String::new(), None, None),
             });
@@ -870,6 +943,7 @@ impl TestStore {
                 answer,
                 origin: Origin::Custom,
                 enabled: true,
+                download: None,
                 check: None,
                 origin_location: location(&self.catalog_path(), String::new(), None, None),
             };

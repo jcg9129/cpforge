@@ -14,6 +14,7 @@ macro_rules! stderrln {
 extern crate self as cpforge;
 
 mod add;
+mod archive;
 pub mod build;
 pub mod cancel_signals;
 pub mod cli;
@@ -71,7 +72,17 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         let unavailable = match command {
             Command::Fetch(_) => Some("fetch"),
             Command::InteractorTest { .. } => Some("interactor-test"),
-            Command::Archive(_) => Some("archive"),
+            Command::Archive(args)
+                if args.apply
+                    || args.resume
+                    || args.close.is_some()
+                    || args
+                        .target
+                        .as_deref()
+                        .is_some_and(|t| t.starts_with("contest:")) =>
+            {
+                Some("archive")
+            }
             Command::Quarantine { command } => Some(match command {
                 cli::QuarantineCommand::Ls => "quarantine ls",
                 cli::QuarantineCommand::Purge { .. } => "quarantine purge",
@@ -84,6 +95,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
     }
     match cli.command {
+        Some(Command::Archive(args)) => return archive::run(args, cli.config),
         Some(Command::SubmitPrep(args)) => {
             return submit::run(args, cli.problem.as_deref(), cli.config);
         }
