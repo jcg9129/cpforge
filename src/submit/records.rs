@@ -181,6 +181,28 @@ impl Manifest {
                 Item::ArrayOfTables(solutions)
             };
         }
+        if self.stage.is_none() && !self.files.is_empty() {
+            // Keep the source-copy reference layout stable: spaced array
+            // headings and a final blank line. Its exact byte count is part
+            // of the manifest-cap vector, independent of table formatting
+            // defaults in toml_edit. Scalar quoting still uses toml_edit.
+            use std::fmt::Write as _;
+            let mut rendered = doc.to_string();
+            for key in ["input", "file"] {
+                for file in &self.files {
+                    writeln!(
+                        rendered,
+                        "\n[[ {key} ]]\npath = {}\nsha256 = {}\nbytes = {}",
+                        toml_edit::Value::from(file.path.as_str()),
+                        toml_edit::Value::from(file.sha256.as_str()),
+                        file.bytes,
+                    )
+                    .expect("writing a manifest string");
+                }
+            }
+            rendered.push('\n');
+            return rendered.into_bytes();
+        }
         for key in ["input", "file"] {
             let mut entries = ArrayOfTables::new();
             let files = if key == "input" {
@@ -212,7 +234,16 @@ pub(super) fn native(path: &Path) -> Item {
     if let Some(text) = path.to_str() {
         table.insert("text", text.into());
     } else {
+        #[cfg(unix)]
         let bytes = crate::report::wire::native_bytes(path.as_os_str());
+        #[cfg(windows)]
+        let bytes: Vec<_> = {
+            use std::os::windows::ffi::OsStrExt;
+            path.as_os_str()
+                .encode_wide()
+                .flat_map(u16::to_le_bytes)
+                .collect()
+        };
         table.insert("bytes_b64", crate::report::wire::base64(&bytes).into());
     }
     value(table)

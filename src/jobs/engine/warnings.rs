@@ -58,6 +58,9 @@ pub(crate) fn admission(report: &AdmissionReport) -> Vec<Warning> {
             },
         });
     }
+    for (_, detail) in &report.reclaim.external {
+        push(Warning::Prune { job: None, detail });
+    }
     for _ in 0..report.reclaim.errors.len()
         + report.reclaim.walk.errors.len()
         + report.reclaim.walk.skipped.len()

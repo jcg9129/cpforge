@@ -372,6 +372,15 @@ impl Inspection<'_, '_> {
                     }
                     "report.json" => self.json_schema(&path),
                     "inputs" => self.inputs(&path),
+                    "submit" => {
+                        let record = crate::storage::submit_external::read(&dir);
+                        if !matches!(record, Record::Missing) {
+                            if let Some(external) = self.record(&path.join("external.toml"), record)
+                            {
+                                self.note(&external.path(), external.state());
+                            }
+                        }
+                    }
                     "builds" => {
                         if !self.directory(&path) {
                             continue;

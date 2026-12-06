@@ -1,8 +1,8 @@
-use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::{fs, io};
 
 use super::{ExecutionRecord, ExecutionSpec, JobFuture, Recipe, RunEvents, StartFailure};
 use crate::build::{self, BuildExecutionOutcome, PendingBuild, ValidatedBuild};
@@ -137,7 +137,7 @@ impl RunPreparation {
             if let Err(error) = fs::create_dir(path) {
                 result.writable = false;
                 result.failure = Some(StartFailure {
-                    os_error: error.raw_os_error(),
+                    os_error: Some(error.raw_os_error().unwrap_or(0)),
                     ..setup_failure()
                 });
                 break;
@@ -156,7 +156,7 @@ impl RunPreparation {
                     } else {
                         NotStartedReason::Setup
                     },
-                    os_error: error.raw_os_error(),
+                    os_error: Some(error.raw_os_error().unwrap_or(0)),
                     ..setup_failure()
                 });
             }
@@ -221,8 +221,19 @@ impl RunPreparation {
                         };
                         // Preserve the phase-3 choice; never search PATH again.
                         // A removed program is an admitted setup failure.
-                        if !fs::metadata(program).is_ok_and(|metadata| metadata.is_file()) {
-                            result.failure = Some(setup_failure());
+                        let error = match fs::metadata(program) {
+                            Ok(metadata) if metadata.is_file() => None,
+                            Ok(_) => Some(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                "resolved program is not a regular file",
+                            )),
+                            Err(error) => Some(error),
+                        };
+                        if let Some(error) = error {
+                            result.failure = Some(StartFailure {
+                                os_error: Some(error.raw_os_error().unwrap_or(0)),
+                                ..setup_failure()
+                            });
                             return None;
                         }
                     }
@@ -257,7 +268,7 @@ fn setup_failure() -> StartFailure {
     StartFailure {
         reason: NotStartedReason::Setup,
         api: None,
-        os_error: None,
+        os_error: Some(0),
         invalid_limit: None,
     }
 }
@@ -600,7 +611,7 @@ pub(super) fn start_failure(reason: crate::supervisor::NotStarted) -> StartFailu
             R::CreateFailed
         }
         N::Setup(error) => {
-            failure.os_error = error.raw_os_error();
+            failure.os_error = Some(error.raw_os_error().unwrap_or(0));
             R::Setup
         }
     };

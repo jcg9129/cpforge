@@ -72,7 +72,7 @@ fn long_portable_paths_exceed_the_manifest_cap_in_both_modes() {
         stage: None,
     };
     let source_bytes = manifest.render().len();
-    assert!(source_bytes > 1024 * 1024);
+    assert_eq!(source_bytes, 1_294_755);
     assert_eq!(
         manifest.render_bounded(),
         Err("submission manifest too large")
@@ -94,5 +94,29 @@ fn long_portable_paths_exceed_the_manifest_cap_in_both_modes() {
     assert_eq!(
         manifest.render_bounded(),
         Err("submission manifest too large")
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn submission_native_storage_uses_lossless_wtf16le() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    let units = [b'C' as u16, b':' as u16, b'\\' as u16, 0xd800];
+    let path = PathBuf::from(OsString::from_wide(&units));
+    let item = records::native(&path);
+    let raw = item
+        .as_table_like()
+        .unwrap()
+        .get("bytes_b64")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        crate::report::wire::decode_base64(raw).unwrap(),
+        units
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
     );
 }

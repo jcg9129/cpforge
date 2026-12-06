@@ -214,6 +214,9 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
         partial |= !reclaimed.errors.is_empty()
             || !reclaimed.walk.errors.is_empty()
             || !reclaimed.walk.skipped.is_empty();
+        for (path, detail) in &reclaimed.external {
+            let _ = writeln!(output, "{detail}: {}", path.display());
+        }
         for error in reclaimed.errors {
             crate::stderrln!("cpf: warning: {error}");
         }

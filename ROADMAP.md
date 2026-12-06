@@ -28,9 +28,12 @@ Also implemented, on Linux and macOS:
   promotion with `cpf test add --from-stress`.
 - Remote problem identities, tags, workflow status, notes, `cpf ls` with
   filters, and `cpf search` within a workspace.
-- Source-copy submission on every OS; untested submit stage jobs on Linux
-  and macOS (`--no-test` or `submit.test = false`), immutable versions,
-  clipboard copying and submission staleness.
+- Source-copy submission on every OS; submit stage jobs on Linux and
+  macOS with artifact testing outside the workspace, conservative cleanup
+  and recovery, immutable versions, clipboard copying and submission
+  staleness. The artifact test provides the
+  [isolation guarantees and limits](docs/contracts/submit.md#12-what-it-narrows-scope-changes-design-ratification)
+  documented for submission.
 
 Limits of this version:
 
@@ -47,8 +50,6 @@ Limits of this version:
 
 In this order:
 
-- Artifact testing for submit stages: build and judge the prepared artifact
-  outside the workspace, including guarded directory cleanup and recovery.
 - Conservative archive snapshots, with trash or quarantine cleanup and
   restore.
 - Fetching from AtCoder (problems and contests) and the CSES problemset,

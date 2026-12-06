@@ -101,8 +101,7 @@ Cancellation exits by the signal on Unix (status 6 otherwise).
 This applies to `cpf build`, `cpf test`, `cpf run`, `cpf cmd`, `cpf stress`,
 `cpf interactor-test`, `cpf submit-prep` in stage mode and the `on_switch`
 hooks of `cpf switch`, on Linux and macOS.
-`interactor-test` is not available yet. Submit stage jobs currently require
-`--no-test` or `submit.test = false`.
+`interactor-test` is not available yet.
 Source-copy `submit-prep`, including `--copy`, is available on every OS.
 
 - **First Ctrl-C (`SIGINT`) or `SIGTERM`**: the job is cancelled. Running
@@ -612,10 +611,9 @@ by the signal on Unix (status 6 otherwise).
 # Submission
 
 `cpf submit-prep` source-copy mode is available on Linux, macOS and Windows,
-including `--copy`. Stage mode is available on Linux and macOS with
-`--no-test` or `submit.test = false`; it runs the configured tool and
-publishes an untested artifact. Artifact testing outside the workspace is
-not available yet; requesting it refuses before admission with status 7.
+including `--copy`. Stage mode is available on Linux and macOS: it runs
+the configured tool, then builds and judges its artifact outside the workspace.
+`--no-test` or `submit.test = false` publishes an untested artifact instead.
 Windows refuses stage mode with status 10 after configuration and early
 problem-kind checks.
 
@@ -637,12 +635,27 @@ anything.
   `solution_files` is refused: nothing to submit (7).
 - **Stage mode** is selected when the language has a
   `[languages.<l>.submit]` stage (submission contract §3.2), unless
-  `--source-copy` overrides it. With `--no-test` or `test = false`, the
-  job captures the sources, probes the tool version when configured, runs
-  the submit stage, validates its output and publishes it as `untested`.
-  Build and run stages are not needed for this mode. A missing version
-  probe produces a `tool_unpinned` warning. Artifact testing (§§6–7) is
-  planned for a later version.
+  `--source-copy` overrides it. The job captures the sources, probes the
+  tool version when configured, runs the submit stage and validates its
+  output. By default it builds and judges the artifact on every enabled
+  test, using the selected checker (including testlib). Only a passing
+  artifact, or a full aggregate score, is published as `tested`. With
+  `--no-test` or `test = false`, it publishes as `untested`; build and run
+  stages are then not needed. A missing version probe produces a
+  `tool_unpinned` warning.
+
+The artifact test uses a fresh directory outside the workspace containing
+only the artifact and provided files. Its source-consuming stage passes
+an operand guard that also rejects captured workspace inputs. This is an
+accident check, not a sandbox: absolute includes, imports or file opens,
+inherited include/import environment variables, wrapper programs and shell
+script text can still access workspace files. These limits are specified
+in [submission §1.2](contracts/submit.md#12-what-it-narrows-scope-changes-design-ratification).
+`submit.test_dir` chooses the external base; it must exist outside the
+workspace. The directory is removed after the job. `fsck` reports leftover
+external records and their directory state; `clean --apply` removes proven
+leftovers through inactive jobs, preserving directories without a matching
+marker and jobs whose records are unreadable or need a newer cpf.
 
 The new version becomes `current` only after it is complete. On stderr:
 `submission <id> (<mode>, tested|untested)`, the path of the file to
@@ -991,11 +1004,11 @@ judging, solution failure, not verified, success.
 | Status | Name | Meaning | Returned by |
 |---|---|---|---|
 | 0 | success | the command did what was asked | every command |
-| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, idle and session limit (not available yet), output limit, runtime error, a score below the full scale); `interactor-test` (not available yet): an expectation contradicted | `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
+| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, idle and session limit (not available yet), output limit, runtime error, a score below the full scale); `interactor-test` (not available yet): an expectation contradicted | `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection (not available yet), refused after its one listing request) | every command |
 | 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
-| 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
-| 5 | checker_failed | judging could not decide: a checker, validator, interactor (not available yet), generator or brute failed, or invalid test data | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage; not available yet) |
+| 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
+| 5 | checker_failed | judging could not decide: a checker, validator, interactor (not available yet), generator or brute failed, or invalid test data | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived` (not available yet), `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |

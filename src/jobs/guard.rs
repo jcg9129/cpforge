@@ -102,7 +102,6 @@ fn check_inner(
     platform: Platform,
     reject_inputs: bool,
 ) -> Result<CaptureCheck, GuardError> {
-    let inputs = lexical(job.join("inputs").as_os_str().as_encoded_bytes(), platform);
     let texts = match &stage.command {
         StageCommand::Argv(argv) => argv,
         StageCommand::Shell { args, .. } => args,
@@ -127,6 +126,8 @@ fn check_inner(
     if !job.inside(&workspace) {
         return Err(GuardError::JobOutsideWorkspace);
     }
+    let mut inputs = job.clone();
+    inputs.apply(b"inputs", platform);
     let forbidden = |path: &LexicalPath| {
         (path.inside(&workspace) && !path.inside(&job)) || (reject_inputs && path.inside(&inputs))
     };

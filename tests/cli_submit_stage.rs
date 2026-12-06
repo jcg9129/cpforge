@@ -390,10 +390,10 @@ fn stage_reports_use_events_and_solution_list_staleness() {
         .current_dir(&f.0.0)
         .arg("--config")
         .arg(f.path("user.toml"))
-        .args(["status", "--json"])
+        .args(["--problem", "p", "status", "--json"])
         .output()
         .unwrap();
-    assert!(status.status.success());
+    assert!(status.status.success(), "{status:?}");
     let status: Value = serde_json::from_slice(&status.stdout).unwrap();
     assert_eq!(status["problems"][0]["submit"]["state"], "stale");
     assert!(
@@ -533,6 +533,10 @@ fn phase_three_program_choice_survives_removal_before_registration() {
                 report["executions"][0]["coverage"]["reason"]["kind"],
                 "setup"
             );
+            assert_eq!(
+                report["executions"][0]["coverage"]["reason"]["os_error"],
+                libc::ENOENT
+            );
             if pinned {
                 assert_eq!(
                     report["executions"][1]["coverage"]["reason"],
@@ -573,6 +577,10 @@ fn removed_probe_is_infrastructure_and_cancellation_beats_the_probe_gate() {
         "setup"
     );
     assert_eq!(
+        report["executions"][0]["coverage"]["reason"]["os_error"],
+        libc::ENOENT
+    );
+    assert_eq!(
         report["executions"][1]["coverage"]["reason"],
         "submit_not_succeeded"
     );
@@ -606,3 +614,6 @@ fn removed_probe_is_infrastructure_and_cancellation_beats_the_probe_gate() {
 
 #[path = "cli_submit_stage/tested.rs"]
 mod tested;
+
+#[cfg(feature = "storage-test-hooks")]
+mod recovery;

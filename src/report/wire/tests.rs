@@ -1110,3 +1110,106 @@ fn site_error_wire_and_document_kind_envelope() {
         assert!(read::read_document_kind(invalid.as_bytes()).is_err());
     }
 }
+
+#[test]
+fn stage_submission_report_matches_independent_vector() {
+    use crate::jobs::CaptureCheck;
+    use crate::submit::clipboard::Clipboard;
+    let mut report = passing();
+    report.command = r::JobKind::Submit;
+    report.job.kind = r::JobKind::Submit;
+    report.details.fact = None;
+    report.details.target = Some(e::Target {
+        name: Some("solution".into()),
+        language: Some("python".into()),
+        profile: None,
+        build_free: true,
+        compare: Some(crate::config::Comparator::Tokens),
+        check: Some(r::CheckConfig::default()),
+        io: None,
+        run_deadline: Some((3, "configured")),
+        published_limits: None,
+        local_limits: Vec::new(),
+    });
+    let file = e::SubmissionFile {
+        path: "main.py".into(),
+        sha256: format!("{:x}", Sha256::digest(b"pass\n")),
+        bytes: 5,
+    };
+    let mut inputs = Sha256::new();
+    inputs.update(1_u64.to_le_bytes());
+    for bytes in [file.path.as_bytes(), file.sha256.as_bytes()] {
+        inputs.update((bytes.len() as u64).to_le_bytes());
+        inputs.update(bytes);
+    }
+    inputs.update(file.bytes.to_le_bytes());
+    let mut lists = Sha256::new();
+    lists.update(1_u64.to_le_bytes());
+    lists.update(7_u64.to_le_bytes());
+    lists.update(b"main.py");
+    lists.update(0_u64.to_le_bytes());
+    report.capture = Some(e::CaptureReport {
+        check: CaptureCheck::Checked,
+        sources: vec!["main.py".into()],
+        support_files: Vec::new(),
+        sources_dropped: 0,
+        support_files_dropped: 0,
+        counts: [1, 0],
+        bytes: 5,
+        lists_sha256: lists.finalize().into(),
+        manifest: Some("inputs/capture.json".into()),
+    });
+    let mut run = report.executions[0].clone();
+    run.plan.index = 2;
+    run.run = Some(e::wire_fixture_run(2));
+    run.spec.as_mut().unwrap().path = Some("r00002/spec.json".into());
+    run.record.as_mut().unwrap().path = Some("r00002/record.json".into());
+    let mut submit = report.executions[0].clone();
+    submit.plan.index = 1;
+    submit.plan.stage = e::Stage::Submit;
+    submit.plan.role = e::Role::Submit;
+    submit.run = Some(e::wire_fixture_run(1));
+    submit.spec.as_mut().unwrap().path = Some("r00001/spec.json".into());
+    submit.record.as_mut().unwrap().path = Some("r00001/record.json".into());
+    let mut probe = report.executions[0].clone();
+    probe.plan.stage = e::Stage::SubmitProbe;
+    probe.plan.role = e::Role::SubmitProbe;
+    report.executions = vec![probe, submit, run];
+    report.tests[0].first_execution = 2;
+    report.result.counts.primary.planned = 3;
+    report.result.counts.primary.started = 3;
+    report.result.counts.by_class.exited_zero = 3;
+    let id = "v-20261124T153012345Z-1a2b3c4d";
+    report.details.submission = Some(Box::new(e::Submission {
+        tested: true,
+        test_check: Some(CaptureCheck::Checked),
+        external_dir: Some((
+            "/tmp/cpforge-submit-0123456789abcdef0123456789abcdef".into(),
+            "removed",
+        )),
+        id: Some(id.into()),
+        publication: e::SubmissionPublication::Published { current: true },
+        preparation: e::SubmissionPreparation::Selected,
+        path: Some(format!("/workspace/.cpforge/submit/a/{id}/files/main.py").into()),
+        primary: Some("main.py".into()),
+        files: vec![file],
+        inputs_sha256: inputs.finalize().into(),
+        tool_version: Some(e::ToolVersion::Pinned("distill 1.4.2".into())),
+        judge: None,
+        submit_url: None,
+        clipboard: Clipboard::NotRequested,
+    }));
+    let actual = encode_report_data(&report).unwrap();
+    assert_eq!(
+        actual,
+        include_bytes!("../../../tests/fixtures/submit/submit_stage.json")
+    );
+    assert_eq!(
+        read::read_document_kind(&actual).unwrap(),
+        r::DocumentKind::JobReport
+    );
+    let parsed = read::read_json(&actual).unwrap();
+    assert_eq!(parsed["document"], "job_report");
+    assert_eq!(parsed["command"], "submit_prep");
+    assert!(serde_json::to_vec(&parsed["submission"]).unwrap().len() <= SUBMISSION_ALLOWANCE);
+}

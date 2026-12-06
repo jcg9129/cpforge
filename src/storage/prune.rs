@@ -7,7 +7,8 @@
 //! suffixes. JSON schema reads reuse the small-record reader's 1 MiB bound and
 //! oversize classification. Governed metadata is recognised only at its §6.1
 //! layout positions (`<job>/job.toml`, `<job>/report.json`,
-//! `<job>/<run>/spec.json`, `<job>/<run>/record.json`): files of those names
+//! `<job>/<run>/spec.json`, `<job>/<run>/record.json`, and
+//! `<job>/submit/external.toml`): files of those names
 //! deeper down (captured sources, child output in `cwd/`) are not records and
 //! must not pin a job.
 
@@ -207,6 +208,7 @@ fn select(guard: &WorkspaceGuard<'_>, policy: PrunePolicy, apply: bool) -> Prune
         let mut paths = metadata.remove(OsStr::new(id.as_str())).unwrap_or_default();
         // Also check direct records if measurement failed before reaching them.
         paths.extend(["job.toml", "report.json"].map(|n| path.join(n)));
+        paths.push(path.join("submit").join("external.toml"));
         let mut eligible = true;
         // A job or run directory that cannot be listed hides records whose
         // schema is unknown, so it keeps the job (§6.3: unreadable record).
@@ -365,6 +367,7 @@ fn metadata_job<'p>(runs: &Path, path: &'p Path) -> Option<&'p OsStr> {
     let parts: Vec<&OsStr> = relative.iter().collect();
     match parts.as_slice() {
         [job, name] if *name == "job.toml" || *name == "report.json" => Some(*job),
+        [job, dir, name] if *dir == "submit" && *name == "external.toml" => Some(*job),
         [job, _, name] if *name == "spec.json" || *name == "record.json" => Some(*job),
         _ => None,
     }
@@ -372,6 +375,17 @@ fn metadata_job<'p>(runs: &Path, path: &'p Path) -> Option<&'p OsStr> {
 
 fn metadata_schema(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<Option<u64>, StorageError> {
     guard.check_path(path)?;
+    if path.file_name() == Some(OsStr::new("external.toml")) {
+        let job = path
+            .parent()
+            .and_then(Path::parent)
+            .expect("external record layout");
+        return match super::submit_external::read(job) {
+            Record::TooNew { schema, .. } => Ok(Some(schema as u64)),
+            Record::Unreadable(error) => Err(StorageError::io(path, error)),
+            _ => Ok(None),
+        };
+    }
     if path.file_name() == Some(OsStr::new("job.toml")) {
         return match read_job_record(path) {
             Record::TooNew { schema, .. } => Ok(Some(schema as u64)),
@@ -411,6 +425,8 @@ fn is_reclaim(name: &OsStr) -> bool {
 
 #[derive(Debug, Default)]
 pub struct ReclaimReport {
+    /// External submit directories kept without proof, or lost record pointers.
+    pub external: Vec<(PathBuf, &'static str)>,
     /// Successfully removed (or concurrently disappeared) entries.
     pub reclaimed: Vec<PathBuf>,
     /// Skipped mount/device boundaries and individual deletion errors.
@@ -483,6 +499,12 @@ fn reclaim_impl(
     }
     paths.sort();
     for path in paths {
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !sys::is_link(&m)) {
+            if let Err(error) = super::submit_external::reclaim(&path, &mut report.external) {
+                report.errors.push(error);
+                continue;
+            }
+        }
         match reclaim_tree(
             runs,
             &path,

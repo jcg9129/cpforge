@@ -248,10 +248,10 @@ impl State {
     }
 
     /// Lazily create D only after successful selection and before its first run.
-    /// The returned flag becomes NotStarted{Setup} on that execution.
-    pub fn prepare_external(&mut self, ready: &ReadyExecutionJob<'_>) -> bool {
+    /// Preserve setup errors for the first artifact-test execution.
+    pub fn prepare_external(&mut self, ready: &ReadyExecutionJob<'_>) -> Option<i32> {
         let Some(artifact) = self.artifact.as_mut() else {
-            return false;
+            return None;
         };
         let tool = self.manifest.stage.as_ref().expect("stage manifest");
         let mut copies = Vec::new();
@@ -270,15 +270,15 @@ impl State {
             .iter()
             .map(|(path, file)| (path.as_path(), *file))
             .collect();
-        if artifact
+        match artifact
             .external
             .prepare(&ready.dir, ready.id.as_str(), &files, &ready.budget)
-            .is_err()
         {
-            self.infrastructure = true;
-            true
-        } else {
-            false
+            Err(error) => {
+                self.infrastructure = true;
+                Some(error.raw_os_error().unwrap_or(0))
+            }
+            Ok(()) => None,
         }
     }
 
@@ -451,6 +451,7 @@ impl State {
         }
         self.report.path = Some(source.join("files"));
         storage::crash::barrier("submit.publication_staged");
+        storage::crash::point("submit.publication_staged");
         let published = super::copy::publish_staged(
             &guard,
             &source,

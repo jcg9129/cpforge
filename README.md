@@ -17,9 +17,11 @@ Early development. The following commands are implemented:
   and `stress ls`.
 - Organisation: `ls`, `ls --contests`, workspace `search`, `tag`, `untag`,
   `mark`, `notes`, `status` with filters.
-- Submission: `submit-prep` source copy, untested submit stage jobs on
-  Linux and macOS (`--no-test` or `submit.test = false`), immutable versions,
-  `--copy`, and submission staleness in `status`.
+- Submission: `submit-prep` source copy on every OS, stage jobs with
+  artifact testing outside the workspace on Linux and macOS, immutable
+  versions, `--copy`, and submission staleness in `status`. The artifact
+  test's [isolation limits](docs/contracts/submit.md#12-what-it-narrows-scope-changes-design-ratification)
+  include absolute imports/includes and inherited environment variables.
 - Configuration and maintenance: `config show/check/paths`, `doctor`,
   `clean`, `adopt`, `ignore`, `gitignore`, `fsck`.
 
@@ -34,7 +36,7 @@ and save up to 20 failures per job under the problem's `stress/failures/`
 directory, with evidence and preserved programs within fixed size caps.
 Replay uses current sources or verified preserved programs.
 
-Artifact testing for submit stages, `fetch`, `interactor-test`, `archive`,
+`fetch`, `interactor-test`, `archive`,
 `quarantine`, `restore`, `ls --archived` and `search --root` are not available
 yet. Search currently reads only the workspace. Interactive judging refuses
 with exit status 7.

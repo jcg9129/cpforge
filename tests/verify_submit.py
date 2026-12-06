@@ -1,4 +1,4 @@
-"""Independent source-copy wire oracle; run with python3 -B tests/verify_submit.py."""
+"""Independent submission wire oracle; run with python3 -B tests/verify_submit.py."""
 import hashlib
 import json
 from pathlib import Path
@@ -27,6 +27,83 @@ def expected():
         bytes="7", inputs_sha256=hashlib.sha256(encoded).hexdigest(), tested=False,
         tool_version=None, judge=None, submit_url=None, clipboard=dict(kind="not_requested"),
         test_check=None, external_dir=None), warnings=[], warnings_dropped=0)
+
+
+def expected_stage():
+    # The ordinary report vector supplies the shared envelope. Stage-specific
+    # populations, indices, hashes and summaries are constructed independently.
+    import copy
+    value = json.loads((ROOT.parents[2] / "src/report/wire/fixtures/passing.json").read_bytes())
+    value["command"] = "submit_prep"
+    value["job"]["kind"] = "submit"
+    value["fact"] = None
+    value["target"] = dict(name="solution", language="python", profile=None, build_free=True,
+        compare=dict(kind="tokens"), check=dict(kind="compare", answer="file",
+        scoring=dict(kind="pass_fail"), display="cpf", interactive=None), io=None,
+        run_deadline=dict(us="3", source="configured"), published_limits=None, local_limits=[])
+    file = dict(path=summary("main.py", 128), sha256=hashlib.sha256(b"pass\n").hexdigest(), bytes="5")
+    encoded = (1).to_bytes(8, "little")
+    for field in [b"main.py", file["sha256"].encode()]:
+        encoded += len(field).to_bytes(8, "little") + field
+    encoded += (5).to_bytes(8, "little")
+    lists = (1).to_bytes(8, "little") + (7).to_bytes(8, "little") + b"main.py" + (0).to_bytes(8, "little")
+    value["capture"] = dict(check=dict(kind="checked"), sources=[summary("main.py", 128)],
+        sources_dropped=0, support_files=[], support_files_dropped=0, counts=dict(sources=1, support_files=0),
+        bytes="5", lists_sha256=hashlib.sha256(lists).hexdigest(), manifest="inputs/capture.json")
+    original = value["executions"][0]
+    executions = []
+    for i, stage in enumerate(["submit_probe", "submit", "run"]):
+        execution = copy.deepcopy(original)
+        execution["index"] = i
+        execution["stage"] = stage
+        execution["role"] = dict(kind=stage) if i < 2 else dict(kind="test", test="a")
+        execution["run"] = f"r{i:05}"
+        execution["spec"]["path"] = f"r{i:05}/spec.json"
+        execution["record"]["path"] = f"r{i:05}/record.json"
+        executions.append(execution)
+    value["executions"] = executions
+    value["tests"][0]["executions"]["first"] = 2
+    value["result"]["counts"]["primary"].update(planned=3, started=3)
+    value["result"]["counts"]["by_class"]["exited_zero"] = 3
+    value["submission"] = dict(mode="stage", id=VID, publication=dict(kind="published", current=True),
+        preparation=dict(kind="selected"), path=summary(f"/workspace/.cpforge/submit/a/{VID}/files/main.py", 1024),
+        primary=summary("main.py", 128), files=[file], files_count=1, bytes="5",
+        inputs_sha256=hashlib.sha256(encoded).hexdigest(), tested=True,
+        tool_version=dict(kind="pinned", line=summary("distill 1.4.2", 256)), judge=None, submit_url=None,
+        clipboard=dict(kind="not_requested"), test_check=dict(kind="checked"),
+        external_dir=dict(path=summary("/tmp/cpforge-submit-0123456789abcdef0123456789abcdef", 1024), state="removed"))
+    return value
+
+
+def verify_stage():
+    raw = (ROOT / "submit_stage.json").read_bytes()
+    value = expected_stage()
+    assert json.loads(raw) == value
+    assert json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode() == raw
+    assert len(json.dumps(value["submission"], separators=(",", ":")).encode()) <= 17408
+    assert value["fact"] is None
+    assert value["tests"][0]["executions"] == dict(first=2, count=1)
+    print("submit_stage: canonical job report, stage populations, capture and artifact hashes, external state")
+
+
+def verify_manifest_size():
+    header = ('schema = 1\n'
+              f'id = "{VID}"\n'
+              'problem = "local:p"\n'
+              'created_at = "2026-11-24T15:30:12.345Z"\n'
+              'mode = "source_copy"\n'
+              'tested = false\n'
+              'language = "cpp"\n')
+    directories = "/".join(f"d{k}" + "x" * 238 for k in range(9))
+    paths = [f"{directories}/f{i:03}" + "y" * 247 for i in range(256)]
+    assert all(len(p.encode()) == 2420 for p in paths)
+    rendered = header
+    for key in ["input", "file"]:
+        for path in paths:
+            rendered += f'\n[[ {key} ]]\npath = "{path}"\nsha256 = "' + "f" * 64 + '"\nbytes = 1\n'
+    rendered += "\n"
+    assert len(rendered.encode()) == 1294755 > 1048576
+    print("submission manifest: exact reference layout 1294755 > 1048576 bytes")
 
 
 def verify_structural_bound():
@@ -64,4 +141,6 @@ def verify():
 
 if __name__ == "__main__":
     verify()
+    verify_stage()
+    verify_manifest_size()
     verify_structural_bound()

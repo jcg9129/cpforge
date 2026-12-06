@@ -863,7 +863,7 @@ impl<'probe> Engine<'probe> {
                         // The failed execution still gets its Setup record;
                         // later executions use ordinary dependency/admission
                         // skips rather than a fabricated submit failure.
-                        admission_closed |= setup_failed;
+                        admission_closed |= setup_failed.is_some();
                         if matches!(planned.role, Role::Test { .. }) {
                             artifact_runs += 1;
                             crate::storage::crash::barrier(&format!(
@@ -882,6 +882,14 @@ impl<'probe> Engine<'probe> {
                 ))
                 .await
             };
+            // The crash harness observes the first artifact run after its
+            // supervisor has reaped the processes, before external cleanup.
+            if submission.is_some()
+                && matches!(execution.plan.role, Role::Test { .. })
+                && execution.run.is_some()
+            {
+                crate::storage::crash::point("submit.test_started");
+            }
             execution.result = report::validate_execution(
                 execution.result,
                 &report::SkipConditions {
@@ -1803,7 +1811,7 @@ struct Context<'a> {
     staged: &'a std::collections::BTreeMap<u32, Vec<crate::jobs::roles::StagedFile>>,
     runs: std::cell::RefCell<std::collections::BTreeMap<u32, RunId>>,
     frozen_outputs: std::cell::RefCell<std::collections::BTreeMap<u32, u64>>,
-    external_setup_failed: std::cell::Cell<bool>,
+    external_setup_failed: std::cell::Cell<Option<i32>>,
     /// Set while this job's post-run cwd walker runs (at most one).
     cwd_walker: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(any(test, feature = "storage-test-hooks"))]
@@ -2006,11 +2014,11 @@ impl Context<'_> {
             interrupted: false,
             scratch: None,
         });
-        if self.external_setup_failed.replace(false) {
+        if let Some(os_error) = self.external_setup_failed.take() {
             failure = Some(StartFailure {
                 reason: NotStartedReason::Setup,
                 api: None,
-                os_error: None,
+                os_error: Some(os_error),
                 invalid_limit: None,
             });
         }

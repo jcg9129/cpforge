@@ -417,8 +417,9 @@ fn artifact_guard_rejects_capture_operands_on_every_platform() {
             ("builds/B/main", true),
             ("cwd/scratch", true),
         ] {
-            let path = tail.split('/').fold(job.clone(), |p, c| p.join(c));
-            let args = ExpandedArguments::Argv(vec![format!("-I{}", path.display()).into()]);
+            // The guard emulates each platform regardless of the host.
+            let path = format!("{}/{tail}", job.display());
+            let args = ExpandedArguments::Argv(vec![format!("-I{path}").into()]);
             assert_eq!(
                 check_artifact_capture(&stage, &args, &cwd, &workspace, &job, platform).is_ok(),
                 accepted

@@ -83,6 +83,7 @@ impl Directory {
         result?;
         fs::File::open(&submit)?.sync_all()?;
         storage::crash::point("submit.external_recorded");
+        storage::crash::barrier("submit.external_recorded");
         #[cfg(unix)]
         let mut builder = fs::DirBuilder::new();
         #[cfg(not(unix))]
@@ -128,6 +129,13 @@ impl Directory {
     pub fn remove(&mut self, job: &Path, id: &str, budget: &Arc<JobBudget>) -> io::Result<()> {
         if !self.attempted {
             return Ok(());
+        }
+        #[cfg(feature = "storage-test-hooks")]
+        if std::env::var("CPF_STORAGE_SUBMIT_EXTERNAL_FAULT").as_deref() == Ok("remove") {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "external removal fault",
+            ));
         }
         remove_marked(&self.base, &self.path, &self.token, id)?;
         budget
@@ -193,34 +201,15 @@ fn copy(source: &Path, destination: &Path, expected: &File) -> io::Result<()> {
 }
 
 fn remove_marked(base: &Path, path: &Path, token: &str, job: &str) -> io::Result<()> {
-    let root = base
-        .ancestors()
-        .last()
-        .ok_or_else(|| io::Error::other("relative base"))?;
-    storage::checked_path(root, base, false).map_err(io::Error::other)?;
-    storage::checked_path(root, path, false).map_err(io::Error::other)?;
-    match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
-        _ => {
-            return Err(io::Error::other(
-                "external test directory is not a directory",
-            ));
-        }
+    storage::submit_external::External {
+        base: base.into(),
+        name: path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| io::Error::other("invalid external name"))?
+            .into(),
+        token: token.into(),
+        job: job.into(),
     }
-    let file = storage::stress_failures::open_regular(&path.join(".cpforge-submit"))?;
-    let mut bytes = Vec::new();
-    file.take(257).read_to_end(&mut bytes)?;
-    if bytes.len() > 256 || bytes != marker(token, job).as_bytes() {
-        return Err(io::Error::other(
-            "external test directory marker does not match",
-        ));
-    }
-    let walk = storage::remove_owned_tree(base, path).map_err(io::Error::other)?;
-    if !walk.errors.is_empty() || !walk.skipped.is_empty() {
-        return Err(io::Error::other(
-            "external test directory could not be completely removed",
-        ));
-    }
-    Ok(())
+    .remove()
 }

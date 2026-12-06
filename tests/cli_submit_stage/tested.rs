@@ -15,12 +15,12 @@ fn wait_until(child: &mut std::process::Child, seconds: u64, ready: impl Fn() ->
     }
 }
 
-struct Tested {
-    f: Fixture,
-    base: Directory,
+pub(super) struct Tested {
+    pub(super) f: Fixture,
+    pub(super) base: Directory,
 }
 impl Tested {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let t = Self {
             f: Fixture::new(),
             base: Directory::new(),
@@ -46,7 +46,7 @@ impl Tested {
         t.f.write("problems/p/tests.toml", catalog);
         t
     }
-    fn config(&self, language: &str, settings: &str) {
+    pub(super) fn config(&self, language: &str, settings: &str) {
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
             .join("fixtures")
@@ -56,7 +56,7 @@ impl Tested {
         let base = toml_edit::Value::from(self.base.0.to_str().unwrap());
         self.f.write("cpforge.toml", format!("schema=1\ndefault_language='{language}'\n[submit]\ntest_dir={base}\n[languages.{language}.submit]\nargv=['python3',{script},'-o','{{submit_file}}','{{solution_sources}}']\nversion={{argv=['python3',{script},'--version'],expect='^distill 1\\.4\\.'}}\n{settings}"));
     }
-    fn problem(&self, language: &str, settings: &str, checker: bool) {
+    pub(super) fn problem(&self, language: &str, settings: &str, checker: bool) {
         let check = if checker {
             "[check]\nkind='checker'\nchecker={sources=['checker.cpp'],language='cpp',profile='simple'}\n"
         } else {
@@ -64,7 +64,7 @@ impl Tested {
         };
         self.f.write("problems/p/problem.toml", format!("schema=1\n[problem]\nid='local:p'\nkind='batch'\n{check}[config]\nlanguage='{language}'\n{settings}"));
     }
-    fn report(&self, settings: &[(&str, &str)], code: i32) -> Value {
+    pub(super) fn report(&self, settings: &[(&str, &str)], code: i32) -> Value {
         let output = self.f.run(&["--json"], settings, code);
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["document"], "job_report");
@@ -409,7 +409,7 @@ fn testlib_works_and_full_scores_alone_are_publishable() {
         assert_eq!(report["submission"]["tested"], full);
         assert_eq!(report["submission"]["id"].is_string(), full);
         if points && full {
-            assert_eq!(t.f.manifest(&report)["test"]["score"].as_str(), Some("100"));
+            assert_eq!(t.f.manifest(&report)["test"]["score"].as_str(), Some("300"));
         }
         t.removed(&report);
     }

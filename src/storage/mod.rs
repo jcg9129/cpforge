@@ -24,6 +24,7 @@ mod publish;
 mod record;
 mod recovery;
 pub(crate) mod stress_failures;
+pub(crate) mod submit_external;
 mod sys;
 mod walk;
 
