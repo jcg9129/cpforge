@@ -139,7 +139,7 @@ impl External {
     }
 
     fn open(&self) -> io::Result<Option<(Directory, Directory)>> {
-        let result = (|| {
+        let result: io::Result<(Directory, Directory)> = (|| {
             let base = Directory::open(&self.base)?;
             let directory = base.child(std::ffi::OsStr::new(&self.name))?;
             Ok((base, directory))
