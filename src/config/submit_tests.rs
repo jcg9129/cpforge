@@ -253,7 +253,9 @@ fn version_argv_never_accepts_braces_and_problem_submit_is_unknown() {
         assert!(
             raw.diagnostics
                 .iter()
-                .any(|d| d.message.contains("unknown key"))
+                .any(|d| d.message == "unknown configuration key"),
+            "{:?}",
+            raw.diagnostics
         );
     }
 }
