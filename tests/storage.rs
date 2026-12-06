@@ -256,10 +256,15 @@ fn directory_publication_refuses_sources_outside_staging_without_deleting_them()
     fs::write(user.join("source"), b"keep").unwrap();
     let stage = guard.create_dir_all(".cpforge/staging/tx").unwrap();
     fs::write(stage.join("data"), b"staged").unwrap();
+    let version = guard
+        .create_dir_all(".cpforge/runs/20261206120000000-0123456789abcdef/submit/version")
+        .unwrap();
+    fs::write(version.join("artifact"), b"keep job artifact").unwrap();
     for source in [
         "problems",
         ".cpforge/staging",
         ".cpforge/staging/../../problems",
+        ".cpforge/runs/20261206120000000-0123456789abcdef/submit/version",
     ] {
         for target in ["problems/user/../bad", "problems/user", "new"] {
             let error = publish_dir_noclobber(&guard, source, target).unwrap_err();
@@ -267,6 +272,10 @@ fn directory_publication_refuses_sources_outside_staging_without_deleting_them()
             assert!(matches!(error.kind, ErrorKind::InvalidPath { .. }));
             assert_eq!(fs::read(user.join("source")).unwrap(), b"keep");
             assert_eq!(fs::read(stage.join("data")).unwrap(), b"staged");
+            assert_eq!(
+                fs::read(version.join("artifact")).unwrap(),
+                b"keep job artifact"
+            );
             assert!(!dir.path("new").exists());
         }
     }

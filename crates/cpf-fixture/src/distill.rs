@@ -44,6 +44,15 @@ fn artifact(output: &Path, inputs: &[String]) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("output parent"))?;
     match std::env::var("CPF_DISTILL_MODE").as_deref() {
         Ok("empty") => return Ok(()),
+        Ok("remove_out") => {
+            fs::remove_dir(parent)?;
+            return Err(io::Error::other("output directory removed"));
+        }
+        #[cfg(target_os = "linux")]
+        Ok("badbytes") => {
+            use std::os::unix::ffi::OsStrExt;
+            return fs::write(parent.join(std::ffi::OsStr::from_bytes(b"a\xff")), "x");
+        }
         Ok("renamed") => return fs::write(parent.join("sol.cpp"), "int main() {}\n"),
         Ok("many") => {
             for index in 0..257 {

@@ -102,7 +102,6 @@ pub struct Context {
 }
 
 impl Context {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) fn submit_probe(plan: &crate::config::SubmitProbe, dirs: InvocationDirs) -> Self {
         Self {
             plan: plan.stage.clone(),

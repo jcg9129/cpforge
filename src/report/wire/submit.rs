@@ -137,7 +137,10 @@ pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
         P::ArtifactInvalid { reason, path } => obj([
             ("kind", s("artifact_invalid")),
             ("reason", s(*reason)),
-            ("path", opt(path.as_ref(), |p| nsum(p.as_bytes(), 128))),
+            (
+                "path",
+                opt(path.as_ref(), |p| nsum(&native_bytes(p.as_os_str()), 128)),
+            ),
         ]),
     };
     let tool = match &value.tool_version {
@@ -197,7 +200,7 @@ pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
             opt(value.external_dir.as_ref(), |(path, state)| {
                 obj([
                     ("path", nsum(&native_bytes(path.as_os_str()), 1024)),
-                    ("state", s(state)),
+                    ("state", s(*state)),
                 ])
             }),
         ),

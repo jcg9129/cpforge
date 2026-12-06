@@ -190,7 +190,7 @@ pub enum SubmissionPreparation {
     Selected,
     ArtifactInvalid {
         reason: &'static str,
-        path: Option<String>,
+        path: Option<PathBuf>,
     },
 }
 

@@ -204,6 +204,7 @@ fn pinned_job_captures_inputs_inlines_and_publishes_without_builds() {
         assert!(execution["spec"]["path"].is_string());
         assert!(execution["record"]["path"].is_string());
     }
+    assert_eq!(fs::read_dir(f.path(".cpforge/staging")).unwrap().count(), 0);
     let manifest = f.manifest(&report);
     assert_eq!(manifest["mode"].as_str(), Some("stage"));
     assert_eq!(manifest["tested"].as_bool(), Some(false));
@@ -315,6 +316,48 @@ fn submit_exit_and_deadline_are_submit_failures() {
 }
 
 #[test]
+fn removed_output_directory_is_not_named_in_the_final_report() {
+    let f = Fixture::new();
+    let report = f.json(&[("CPF_DISTILL_MODE", "remove_out")], 3);
+    assert_eq!(report["result"]["verdict"], "submit_failed");
+    assert_eq!(report["submission"]["preparation"]["kind"], "not_reached");
+    assert!(report["submission"]["path"].is_null());
+    assert!(!f.path(".cpforge/submit/p/current").exists());
+    let job = f
+        .path(".cpforge/runs")
+        .join(report["job"]["id"].as_str().unwrap());
+    assert!(!job.join("submit").join("out").exists());
+    let persisted: Value =
+        serde_json::from_slice(&fs::read(job.join("report.json")).unwrap()).unwrap();
+    assert!(persisted["submission"]["path"].is_null());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn invalid_native_artifact_name_is_preserved_in_the_report() {
+    use sha2::{Digest, Sha256};
+
+    let f = Fixture::new();
+    let report = f.json(&[("CPF_DISTILL_MODE", "badbytes")], 3);
+    assert_eq!(report["result"]["verdict"], "submit_failed");
+    let preparation = &report["submission"]["preparation"];
+    assert_eq!(preparation["kind"], "artifact_invalid");
+    assert_eq!(preparation["reason"], "name");
+    assert_eq!(preparation["path"]["head"]["bytes_b64"], "Yf8=");
+    assert_eq!(preparation["path"]["len"], "2");
+    assert_eq!(preparation["path"]["truncated"], false);
+    assert_eq!(
+        preparation["path"]["sha256"],
+        format!("{:x}", Sha256::digest(b"a\xff"))
+    );
+    let out = report["submission"]["path"]["head"]["utf8"]
+        .as_str()
+        .unwrap();
+    assert!(std::path::Path::new(out).is_dir());
+    assert!(!f.path(".cpforge/submit/p/current").exists());
+}
+
+#[test]
 fn missing_build_program_and_newer_current_refuse_without_admission() {
     let f = Fixture::new();
     let output = f.run(&["--json"], &[], 7);
@@ -381,6 +424,15 @@ fn current_replace_failure_and_collision_retries_preserve_artifact_paths() {
     );
     let report = f.json(&[("CPF_STORAGE_SUBMIT_EXISTS", "3")], 8);
     assert_eq!(report["submission"]["publication"]["kind"], "not_published");
+    assert_eq!(report["submission"]["publication"]["reason"], "exists");
+    let staged = f
+        .path(".cpforge/runs")
+        .join(report["job"]["id"].as_str().unwrap())
+        .join("submit")
+        .join("version");
+    assert!(staged.join("files").join("main.cpp").is_file());
+    assert!(staged.join("manifest.toml").is_file());
+    assert_eq!(fs::read_dir(f.path(".cpforge/staging")).unwrap().count(), 0);
     assert!(
         std::path::Path::new(
             report["submission"]["path"]["head"]["utf8"]
@@ -417,10 +469,91 @@ fn busy_publication_preserves_the_complete_staged_version() {
 
 #[cfg(feature = "storage-test-hooks")]
 #[test]
+fn publication_hands_the_complete_version_to_workspace_staging() {
+    let f = Fixture::new();
+    let point = "submit.publication_staged";
+    let child = paused(&f, point, &[]);
+    let handoffs: Vec<_> = fs::read_dir(f.path(".cpforge/staging"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(handoffs.len(), 1);
+    let version = &handoffs[0];
+    assert!(version.join("files").join("main.cpp").is_file());
+    assert!(version.join("manifest.toml").is_file());
+    assert!(!f.path(".cpforge/submit/p/current").exists());
+    release(&f, point);
+    let output = Fixture::finish(child);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["submission"]["publication"]["current"], true);
+    assert_eq!(fs::read_dir(f.path(".cpforge/staging")).unwrap().count(), 0);
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn phase_three_program_choice_survives_removal_before_registration() {
+    for pinned in [false, true] {
+        for fallback in [false, true] {
+            let f = Fixture::new();
+            f.stage(pinned, "");
+            let tools = Directory::new();
+            let first = tools.path("first");
+            let second = tools.path("second");
+            fs::create_dir(&first).unwrap();
+            fs::create_dir(&second).unwrap();
+            let chosen = first.join("distill-choice");
+            fs::copy(cpf_fixture::harness::fixture_path(), &chosen).unwrap();
+            if fallback {
+                fs::copy(
+                    cpf_fixture::harness::fixture_path(),
+                    second.join("distill-choice"),
+                )
+                .unwrap();
+            }
+            let config = fs::read_to_string(f.path("cpforge.toml")).unwrap().replace(
+                &toml_edit::Value::from(cpf_fixture::harness::fixture_path().to_str().unwrap())
+                    .to_string(),
+                &toml_edit::Value::from("distill-choice").to_string(),
+            );
+            f.write("cpforge.toml", config);
+            let path = std::env::join_paths([&first, &second]).unwrap();
+            let point = "submit.after_preflight";
+            let child = paused(&f, point, &[("PATH", path.to_str().unwrap())]);
+            assert!(!f.path(".cpforge/runs").exists());
+            fs::remove_file(chosen).unwrap();
+            release(&f, point);
+            let output = Fixture::finish(child);
+            assert_eq!(output.status.code(), Some(10), "{output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["outcome"], "finished");
+            assert_eq!(report["result"]["verdict"], "infrastructure");
+            assert_eq!(report["executions"][0]["coverage"]["kind"], "not_started");
+            assert_eq!(
+                report["executions"][0]["coverage"]["reason"]["kind"],
+                "setup"
+            );
+            if pinned {
+                assert_eq!(
+                    report["executions"][1]["coverage"]["reason"],
+                    "submit_not_succeeded"
+                );
+            }
+            assert!(report["submission"]["id"].is_null());
+            assert!(!f.path(".cpforge/submit/p/current").exists());
+        }
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
 fn removed_probe_is_infrastructure_and_cancellation_beats_the_probe_gate() {
     use std::os::unix::process::ExitStatusExt;
     let f = Fixture::new();
-    let probe = f.path("probe");
+    // The submit argv also names this executable; keep it outside the workspace
+    // so the required source-capture guard permits the command.
+    let tools = Directory::new();
+    let probe = tools.path("probe");
     fs::copy(cpf_fixture::harness::fixture_path(), &probe).unwrap();
     let config = fs::read_to_string(f.path("cpforge.toml")).unwrap().replace(
         &toml_edit::Value::from(cpf_fixture::harness::fixture_path().to_str().unwrap()).to_string(),

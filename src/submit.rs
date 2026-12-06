@@ -140,7 +140,7 @@ fn preflight(
         )));
     }
     let target = loaded.target().map_err(config_error)?;
-    let artifact = if mode == SubmitMode::Stage {
+    let (artifact, stages) = if mode == SubmitMode::Stage {
         let submit = loaded
             .submit()
             .map_err(config_error)?
@@ -180,8 +180,8 @@ fn preflight(
             .then(|| stage::artifact::Plan::new(&loaded, &target, &selected, &submit))
             .transpose()?;
         // The remaining checks establish the selected configuration without admission.
-        stage_preflight(&target, &submit, &selected, args)?;
-        artifact
+        let stages = stage_preflight(&target, &submit, &selected, args)?;
+        (artifact, Some(stages))
     } else {
         if target.solution_files.is_empty() {
             return Err(Error::Config(
@@ -198,7 +198,7 @@ fn preflight(
             .collect();
         storage::inputs::sources::validate_declarations(&files, &selected.dir)
             .map_err(config_error)?;
-        None
+        (None, None)
     };
     let clipboard = loaded
         .submit_settings()
@@ -215,6 +215,7 @@ fn preflight(
             &target,
             &submit,
             &loaded,
+            stages.expect("stage preflight"),
             artifact,
             requested,
             refusal.as_deref_mut().expect("stage refusal"),
@@ -253,12 +254,19 @@ fn preflight(
     Ok(clipboard.map_or(status, |attempt| attempt.finish(status)))
 }
 
+// Keep resolved stages boxed while carrying frozen phase-3 evidence into a job.
+type StagePreflight = (
+    exec::Baseline,
+    Box<exec::ResolvedStage>,
+    Option<Box<exec::ResolvedStage>>,
+);
+
 fn stage_preflight(
     target: &TargetPlan,
     submit: &SubmitPlan,
     selected: &selection::Selected,
     args: &SubmitArgs,
-) -> Result<(), Error> {
+) -> Result<StagePreflight, Error> {
     // Prospective paths suffice for phase 3: nothing is created or opened in
     // this reserved subtree. Execution will allocate a real job before capture.
     let job = selected
@@ -302,28 +310,48 @@ fn stage_preflight(
     if !limit_errors.is_empty() {
         return Err(Error::Config(limit_errors.join("\n")));
     }
-    exec::resolve(prepared, &exec::NativeProbe, config::Platform::host()).map_err(config_error)?;
-    if let Some(probe) = &submit.version {
-        match exec::inspect_program(
-            &probe.stage,
-            &selected.root,
-            Some(&selected.root),
-            Some((&selected.dir, &selected.identity.to_string())),
-            target.entry.as_ref().map(|e| e.value.as_str()),
-            &baseline,
-            &exec::NativeProbe,
-            config::Platform::host(),
-        ) {
-            exec::ToolStatus::Found(_) => {}
-            exec::ToolStatus::NotFound(error) => return Err(config_error(error)),
-            _ => {
-                return Err(Error::Config(
-                    "submit version probe program could not be resolved".into(),
-                ));
-            }
-        }
-    }
-    Ok(())
+    let stage = resolve_submit_stage(prepared)?;
+    let probe = submit
+        .version
+        .as_ref()
+        .map(|probe| {
+            let context = Context::submit_probe(
+                probe,
+                InvocationDirs {
+                    run_cwd: job.join("r00000").join("cwd"),
+                    problem: Some(ProblemBinding {
+                        dir: selected.dir.clone(),
+                        id: selected.identity.to_string(),
+                    }),
+                    workspace: Some(selected.root.clone()),
+                },
+            );
+            resolve_submit_stage(
+                exec::prepare(
+                    &probe.stage,
+                    &context,
+                    &baseline,
+                    config::Platform::host(),
+                    &[],
+                )
+                .map_err(config_error)?,
+            )
+        })
+        .transpose()?;
+    Ok((baseline, stage, probe))
+}
+
+fn resolve_submit_stage(prepared: exec::PreparedStage) -> Result<Box<exec::ResolvedStage>, Error> {
+    let exec::Resolution::Resolved(stage) =
+        exec::resolve(prepared, &exec::NativeProbe, config::Platform::host())
+            .map_err(config_error)?
+    else {
+        return Err(Error::Config("submit programs cannot be generated".into()));
+    };
+    stage
+        .launch_command(config::Platform::host())
+        .map_err(config_error)?;
+    Ok(Box::new(stage))
 }
 
 fn stage_context(

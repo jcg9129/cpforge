@@ -2,7 +2,7 @@ use super::super::records::{StageManifest, relative};
 use super::*;
 use crate::cli::SubmitArgs;
 use crate::config::{LoadedConfig, Platform, TargetPlan};
-use crate::exec::{self, Baseline, Context, InvocationDirs, ProblemBinding, Resolution};
+use crate::exec::{self, Context, InvocationDirs, ProblemBinding};
 use crate::exit::ExitCode;
 use crate::jobs::engine::{
     CommandKind, Engine, Iteration, JobRequest, NoHooks, Recipe, ReportPresentation, Role,
@@ -20,6 +20,7 @@ pub(crate) fn run(
     target: &TargetPlan,
     submit: &SubmitPlan,
     loaded: &LoadedConfig,
+    stages: super::super::StagePreflight,
     artifact: Option<artifact::Plan>,
     requested: bool,
     refusal: &mut crate::report::wire::Refusal,
@@ -38,6 +39,8 @@ pub(crate) fn run(
         .enable_all()
         .build()
         .map_err(|e| Error::Infrastructure(e.to_string()))?;
+    storage::crash::barrier("submit.after_preflight");
+    let (baseline, submit_stage, probe_stage) = stages;
     let lock = WorkspaceLock::new(&selected.root)?;
     let registered = register_job(
         lock.acquire("submit-prep")?,
@@ -83,7 +86,6 @@ pub(crate) fn run(
             sha256: digest_hex(&file.sha256),
         })
         .collect();
-    let baseline = Baseline::capture();
     let index = usize::from(submit.version.is_some());
     let context = super::super::stage_context(
         target,
@@ -104,7 +106,7 @@ pub(crate) fn run(
         Platform::host(),
     )
     .map_err(super::super::config_error)?;
-    let submit_stage = resolved(prepared)?;
+    let submit_stage = bind(submit_stage, prepared);
     let program = submit_stage
         .launch_command(Platform::host())
         .map_err(super::super::config_error)?
@@ -125,10 +127,11 @@ pub(crate) fn run(
                 workspace: Some(selected.root.clone()),
             },
         );
-        let stage = resolved(
+        let stage = bind(
+            probe_stage.expect("phase-3 probe"),
             exec::prepare(&probe.stage, &context, &baseline, Platform::host(), &[])
                 .map_err(super::super::config_error)?,
-        )?;
+        );
         probe_program = Some(
             stage
                 .launch_command(Platform::host())
@@ -458,24 +461,32 @@ pub(crate) fn run(
     Ok(signals.finish(transport::delivered_status(&report, mode, &delivered)))
 }
 
-fn iteration(role: Role, stage: exec::ResolvedStage) -> Iteration {
+fn iteration(role: Role, stage: Box<exec::ResolvedStage>) -> Iteration {
     Iteration {
         role,
-        recipe: Recipe::Resolved(Box::new(stage)),
+        recipe: Recipe::Resolved(stage),
         stdin: None,
         depends_on_build: false,
     }
 }
 
-fn resolved(prepared: exec::PreparedStage) -> Result<exec::ResolvedStage, Error> {
-    match exec::resolve(prepared, &exec::NativeProbe, Platform::host())
-        .map_err(super::super::config_error)?
-    {
-        Resolution::Resolved(stage) => Ok(stage),
-        Resolution::AwaitingProducer(_) => {
-            Err(Error::Config("submit programs cannot be generated".into()))
+/// Re-expand job-dependent arguments and cwd while retaining phase-3 program
+/// selection and its audit record. This performs no filesystem lookup.
+fn bind(
+    mut stage: Box<exec::ResolvedStage>,
+    prepared: exec::PreparedStage,
+) -> Box<exec::ResolvedStage> {
+    let args = match prepared.command {
+        exec::PreparedCommand::Argv { args, .. } | exec::PreparedCommand::Shell { args, .. } => {
+            args
         }
+    };
+    match &mut stage.command {
+        exec::ResolvedCommand::Argv { args: bound, .. }
+        | exec::ResolvedCommand::Shell { args: bound, .. } => *bound = args,
     }
+    stage.cwd = prepared.cwd;
+    stage
 }
 
 fn digest_hex(bytes: &[u8; 32]) -> String {

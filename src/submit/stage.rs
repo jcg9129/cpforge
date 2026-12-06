@@ -36,6 +36,7 @@ pub(super) fn run(
     _target: &crate::config::TargetPlan,
     _submit: &SubmitPlan,
     _loaded: &crate::config::LoadedConfig,
+    _stages: super::StagePreflight,
     _artifact: Option<artifact::Plan>,
     _clipboard: bool,
     _refusal: &mut crate::report::wire::Refusal,
@@ -105,7 +106,7 @@ impl State {
 
     pub fn observe(&mut self, execution: &ExecutionReport, budget: &Arc<JobBudget>) {
         if execution.plan.stage == Stage::Submit && execution.run.is_some() {
-            self.report.path = Some(self.out.clone());
+            self.report.path = self.out.is_dir().then(|| self.out.clone());
         }
         if matches!(
             execution.result.class,
@@ -152,7 +153,6 @@ impl State {
                 });
             }
             Stage::Submit => {
-                self.report.path = Some(self.out.clone());
                 let Some(digest) = execution.spec.as_ref().and_then(|spec| spec.digest) else {
                     self.infrastructure = true;
                     return;
@@ -171,7 +171,7 @@ impl State {
                         if let Some(primary) = &tool.primary {
                             if !self.manifest.files.iter().any(|file| file.path == *primary) {
                                 let missing = primary.clone();
-                                self.invalid("submit_file_missing", Some(missing));
+                                self.invalid("submit_file_missing", Some(missing.into()));
                                 return;
                             }
                         } else if let [file] = self.manifest.files.as_slice() {
@@ -191,7 +191,7 @@ impl State {
                                 .find(|f| provided.iter().any(|p| equivalent(p, &f.path)))
                             {
                                 let path = file.path.clone();
-                                self.invalid("provided_collision", Some(path));
+                                self.invalid("provided_collision", Some(path.into()));
                                 return;
                             }
                             if let Some(source) = self.sources.iter().find(|s| {
@@ -199,7 +199,7 @@ impl State {
                                     && !self.manifest.files.iter().any(|f| equivalent(&f.path, s))
                             }) {
                                 let path = source.clone();
-                                self.invalid("source_missing", Some(path));
+                                self.invalid("source_missing", Some(path.into()));
                                 return;
                             }
                         }
@@ -220,7 +220,7 @@ impl State {
         }
     }
 
-    fn invalid(&mut self, reason: &'static str, path: Option<String>) {
+    fn invalid(&mut self, reason: &'static str, path: Option<PathBuf>) {
         self.report.preparation = Preparation::ArtifactInvalid { reason, path };
     }
 
@@ -350,6 +350,7 @@ impl State {
                 };
             }
         }
+        self.report.path = self.report.path.take().filter(|path| path.exists());
         if self.requested && !matches!(self.report.clipboard, Clipboard::Copied) {
             self.warnings.push(WireWarning {
                 kind: WarningKind::Clipboard(self.report.clipboard.clone()),
@@ -370,7 +371,8 @@ impl State {
         let staging = self.out.parent().expect("submit directory").join("version");
         let guard = WorkspaceGuard::leased(&ready.owner);
         guard.create_dir_all(&staging)?;
-        let files = staging.join("files");
+        let files = guard.check_path(staging.join("files"))?;
+        guard.check_path(&self.out)?;
         fs::rename(&self.out, &files).map_err(|e| storage::StorageError::io(&self.out, e))?;
         self.report.path = Some(files);
         let bytes = self.manifest.render();
@@ -434,14 +436,39 @@ impl State {
                 stage: None,
             },
         );
-        let mut outcome = match super::copy::publish_staged(
+        // Storage §4.3 confines workspace directory publication to root
+        // staging. Keep the completed version in the leased job until this
+        // locked handoff; a failed publish returns it there for inspection.
+        let staging_parent = guard.create_dir_all(Path::new(".cpforge").join("staging"))?;
+        let source = guard.check_path(staging_parent.join(format!("submit-{}", manifest.id)))?;
+        guard.check_path(&staging)?;
+        // Exclusively reserve the destination, then replace only this empty
+        // directory on the supported execution platforms (Linux and macOS).
+        fs::create_dir(&source).map_err(|e| storage::StorageError::io(&source, e))?;
+        if let Err(error) = fs::rename(&staging, &source) {
+            let _ = fs::remove_dir(&source);
+            return Err(storage::StorageError::io(&staging, error).into());
+        }
+        self.report.path = Some(source.join("files"));
+        storage::crash::barrier("submit.publication_staged");
+        let published = super::copy::publish_staged(
             &guard,
-            &staging,
+            &source,
             &self.parent,
             manifest,
             Vec::new(),
             Some(&ready.budget),
-        ) {
+        );
+        if published.is_err()
+            && guard.check_path(&source).is_ok()
+            && guard.check_path(&staging).is_ok()
+            && fs::rename(&source, &staging).is_ok()
+        {
+            self.report.path = Some(staging.join("files"));
+        }
+        // On a failed rollback the source stays in root staging, and the
+        // report retains its existing path for inspection and recovery.
+        let mut outcome = match published {
             Ok(outcome) => outcome,
             Err(failure) => {
                 self.report.publication = Publication::NotPublished {
@@ -489,7 +516,7 @@ fn read_bounded(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
 }
 
 enum SelectionError {
-    Invalid(&'static str, Option<String>),
+    Invalid(&'static str, Option<PathBuf>),
     Io,
 }
 
@@ -509,24 +536,27 @@ fn select(root: &Path, budget: &Arc<JobBudget>) -> Result<Vec<File>, SelectionEr
             let entry = entry.map_err(|_| SelectionError::Io)?;
             let path = entry.path();
             let relative = path.strip_prefix(root).map_err(|_| SelectionError::Io)?;
-            let name = relative
-                .components()
-                .map(|c| c.as_os_str().to_str())
-                .collect::<Option<Vec<_>>>()
-                .map(|c| c.join("/"));
             let kind = entry.file_type().map_err(|_| SelectionError::Io)?;
             if !kind.is_dir() && !kind.is_file() {
-                return Err(SelectionError::Invalid("not_regular", name));
+                return Err(SelectionError::Invalid(
+                    "not_regular",
+                    Some(relative.into()),
+                ));
             }
-            let Some(name) = name else {
-                return Err(SelectionError::Invalid("name", None));
+            let Some(name) = relative.to_str() else {
+                return Err(SelectionError::Invalid("name", Some(relative.into())));
             };
-            if name
-                .split('/')
-                .any(|c| crate::names::PortableComponent::new(c).is_err())
+            if relative
+                .components()
+                .any(|c| crate::names::PortableComponent::from_os_str(c.as_os_str()).is_err())
             {
-                return Err(SelectionError::Invalid("name", Some(name)));
+                return Err(SelectionError::Invalid("name", Some(relative.into())));
             }
+            let name = Path::new(name)
+                .components()
+                .map(|c| c.as_os_str().to_str().expect("UTF-8 relative path"))
+                .collect::<Vec<_>>()
+                .join("/");
             if kind.is_dir() {
                 pending.push(path);
             } else {
@@ -548,11 +578,12 @@ fn select(root: &Path, budget: &Arc<JobBudget>) -> Result<Vec<File>, SelectionEr
         let mut file =
             storage::stress_failures::open_regular(&path).map_err(|_| SelectionError::Io)?;
         let bytes = file.metadata().map_err(|_| SelectionError::Io)?.len();
-        total = total
-            .checked_add(bytes)
-            .ok_or(SelectionError::Invalid("too_large", Some(name.clone())))?;
+        total = total.checked_add(bytes).ok_or(SelectionError::Invalid(
+            "too_large",
+            Some(name.clone().into()),
+        ))?;
         if total > 64 * 1024 * 1024 {
-            return Err(SelectionError::Invalid("too_large", Some(name)));
+            return Err(SelectionError::Invalid("too_large", Some(name.into())));
         }
         let mut reservation = budget.reserve(bytes).map_err(|_| SelectionError::Io)?;
         reservation.commit(bytes).map_err(|_| SelectionError::Io)?;
