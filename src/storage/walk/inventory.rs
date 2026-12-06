@@ -7,6 +7,7 @@ use std::io::Read;
 #[derive(Debug)]
 pub(crate) struct InventoryEntry {
     pub path: String,
+    pub object: String,
     pub directory: bool,
     pub size: u64,
     pub sha256: Option<String>,
@@ -16,8 +17,110 @@ pub(crate) struct InventoryEntry {
 #[derive(Debug, Default)]
 pub(crate) struct Inventory {
     pub source_object: String,
+    pub reader: Option<InventoryReader>,
     pub entries: Vec<InventoryEntry>,
     pub refusals: Vec<String>,
+}
+
+/// Keeps the inventoried source directory open for later metadata reads.
+#[derive(Debug)]
+pub(crate) struct InventoryReader {
+    directory: File,
+    path: PathBuf,
+}
+
+impl InventoryReader {
+    /// Only a top-level, inventoried regular file can be reopened here.
+    pub(crate) fn read(&self, entry: &InventoryEntry, maximum: usize) -> io::Result<Vec<u8>> {
+        if entry.directory || entry.path.contains('/') {
+            return Err(io::Error::other("source_changed: invalid record entry"));
+        }
+        let name = OsStr::new(&entry.path);
+        let path = self.path.join(name);
+        let info = native::info(&self.directory, name, &path)?;
+        if info.kind != Kind::File || object(info.identity) != entry.object {
+            return Err(io::Error::other("source_changed: record replaced"));
+        }
+        let file = open_read(&self.directory, name, &path)?;
+        if !file.metadata()?.is_file() || object(sys::identity(&file)?) != entry.object {
+            return Err(io::Error::other("source_changed: record replaced"));
+        }
+        let mut bytes = Vec::new();
+        file.take(maximum as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > maximum {
+            return Err(io::Error::other("record exceeds size limit"));
+        }
+        if bytes.len() as u64 != entry.size
+            || entry.sha256.as_deref() != Some(format!("{:x}", Sha256::digest(&bytes)).as_str())
+        {
+            return Err(io::Error::other("source_changed: record contents changed"));
+        }
+        Ok(bytes)
+    }
+}
+
+/// Fingerprint the exact bytes used for classification under the lock. Large
+/// histories still get a hash, but are not retained or parsed as small records.
+pub(crate) fn inventory_record(
+    root: &Path,
+    path: &Path,
+) -> io::Result<Option<(String, super::super::RecordBytes)>> {
+    use super::super::{RECORD_SIZE_LIMIT, RecordBytes};
+    let path = super::super::checked_path(root, path, false).map_err(io::Error::other)?;
+    let parent = sys::open_dir(
+        path.parent()
+            .ok_or_else(|| io::Error::other("missing parent"))?,
+    );
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("missing name"))?;
+    let (parent, info) = match parent
+        .and_then(|parent| native::info(&parent, name, &path).map(|info| (parent, info)))
+    {
+        Ok(value) => value,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    if info.kind != Kind::File {
+        return Err(io::Error::other("record is not a regular file"));
+    }
+    let mut file = open_read(&parent, name, &path)?;
+    if !file.metadata()?.is_file() || sys::identity(&file)? != info.identity {
+        return Err(io::Error::other("source_changed: record replaced"));
+    }
+    let mut hash = Sha256::new();
+    let mut bytes = Vec::new();
+    let mut size = 0_u64;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        size = size
+            .checked_add(count as u64)
+            .ok_or_else(|| io::Error::other("size overflow"))?;
+        hash.update(&buffer[..count]);
+        if size <= RECORD_SIZE_LIMIT as u64 {
+            bytes.extend_from_slice(&buffer[..count]);
+        }
+    }
+    if size != info.bytes {
+        return Err(io::Error::other("source_changed: record contents changed"));
+    }
+    let record = if size > RECORD_SIZE_LIMIT as u64 {
+        RecordBytes::TooLarge
+    } else {
+        RecordBytes::Present(bytes)
+    };
+    Ok(Some((format!("{:x}", hash.finalize()), record)))
 }
 
 fn object(identity: sys::Identity) -> String {
@@ -64,6 +167,10 @@ pub(crate) fn inventory(root: &Path, path: &Path, remaining: &mut usize) -> io::
         return Err(io::Error::other("source changed during inventory"));
     }
     result.source_object = object(identity);
+    result.reader = Some(InventoryReader {
+        directory: directory.try_clone()?,
+        path: path.clone(),
+    });
     if mounts.contains(&path) {
         result
             .refusals
@@ -130,6 +237,7 @@ pub(crate) fn inventory(root: &Path, path: &Path, remaining: &mut usize) -> io::
         }
         let mut entry = InventoryEntry {
             path: relative.clone(),
+            object: object(info.identity),
             directory: info.kind == Kind::Directory,
             size: 0,
             sha256: None,

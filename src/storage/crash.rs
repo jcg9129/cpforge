@@ -55,6 +55,9 @@
 //!
 //! Pause barriers: set `CPF_STORAGE_PAUSE_AT=<name>` to print
 //! `CPF-PAUSED <name>` to stdout and block until one byte arrives on stdin.
+//! Archive plan barriers: `archive.plan_unlocked` (locked records and source
+//! identities captured, before inventory), `archive.plan_before_payload`
+//! (inventory and classification complete, before reopening problem.toml).
 //! Barriers: `inputs.source_copied` (after the first captured source copy),
 //! `fact.cutoff`, `fact.after_cutoff`, `fact.after_replace`;
 //! `atomic_replace.failed` (after a native failed replace, before retry);

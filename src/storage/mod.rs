@@ -52,8 +52,8 @@ pub(crate) use recovery::exact_temp_name;
 pub(crate) use sys::{archive_network_root, is_link};
 pub(crate) use walk::sync_tree as sync_submission_tree;
 pub(crate) use walk::{
-    InventoryEntry, inventory, measure_owned_tree, remove_owned_tree, source_object,
-    sync_owned_tree,
+    InventoryEntry, InventoryReader, inventory, inventory_record, measure_owned_tree,
+    remove_owned_tree, source_object, sync_owned_tree,
 };
 pub use walk::{SkipReason, Skipped, WalkReport, measure_tree, remove_tree};
 #[cfg(all(

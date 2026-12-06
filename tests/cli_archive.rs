@@ -1289,3 +1289,251 @@ fn existing_snapshots_are_reported_without_applying_conflict_policy() {
         );
     }
 }
+
+#[cfg(feature = "storage-test-hooks")]
+mod plan_races {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Child, Stdio};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    #[derive(Debug)]
+    struct Running(Child);
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn refuse_after_change(f: &Fixture, point: &str, reason: &str, change: impl FnOnce()) {
+        let mut command = f.command(&["archive", "p", "--json"]);
+        command
+            .arg("--to")
+            .arg(&f.archive.0)
+            .env("CPF_STORAGE_PAUSE_AT", point)
+            .env_remove("CPF_STORAGE_BARRIER_DIR")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = Running(command.spawn().unwrap());
+        let stdout = child.0.stdout.take().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        // Keep stdout open and drain it through process exit, including on
+        // Windows where closing it early can affect other concurrent tests.
+        let reader = std::thread::spawn(move || {
+            let mut stdout = BufReader::new(stdout);
+            let mut marker = String::new();
+            stdout.read_line(&mut marker).unwrap();
+            sender.send(marker).unwrap();
+            let mut bytes = Vec::new();
+            stdout.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
+        let marker = receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("archive plan barrier");
+        assert_eq!(marker.trim_end(), format!("CPF-PAUSED {point}"));
+        change();
+        let workspace = snapshot(&f.workspace.0);
+        let archive = snapshot(&f.archive.0);
+        child.0.stdin.as_mut().unwrap().write_all(b"x").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.0.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "archive plan hung after {point}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let stdout = reader.join().unwrap();
+        let mut stderr = Vec::new();
+        child
+            .0
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_end(&mut stderr)
+            .unwrap();
+        let output = Output {
+            status,
+            stdout,
+            stderr,
+        };
+        assert_eq!(output.status.code(), Some(8), "{output:?}");
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(document["document"], "error", "{output:?}");
+        assert!(
+            document["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(reason),
+            "{output:?}"
+        );
+        assert_eq!(snapshot(&f.workspace.0), workspace);
+        assert_eq!(snapshot(&f.archive.0), archive);
+    }
+
+    #[test]
+    fn catalog_changes_between_locked_read_and_inventory_refuse() {
+        for change in ["edit", "remove", "add", "directory", "comment"] {
+            let f = Fixture::new();
+            f.write(
+                "cpforge.toml",
+                "schema=1\n[archive]\ndiscard=['tests:sample']\n",
+            );
+            f.write("problems/p/tests/sample.in", b"input");
+            f.write("problems/p/tests/sample.ans", b"answer");
+            if change != "add" {
+                f.catalog(&[("sample", "sample", Some((b"input", b"answer")))]);
+                assert_eq!(f.classes(&[])["tests:sample"], (2, false));
+            } else {
+                assert_eq!(f.classes(&[])["tests:custom"], (2, true));
+            }
+            refuse_after_change(
+                &f,
+                "archive.plan_unlocked",
+                "source_changed: tests.toml",
+                || match change {
+                    "edit" => f.catalog(&[("sample", "sample", None)]),
+                    "remove" => fs::remove_file(f.path("problems/p/tests.toml")).unwrap(),
+                    "add" => f.catalog(&[("sample", "sample", Some((b"input", b"answer")))]),
+                    "directory" => {
+                        fs::remove_file(f.path("problems/p/tests.toml")).unwrap();
+                        fs::create_dir(f.path("problems/p/tests.toml")).unwrap();
+                    }
+                    "comment" => {
+                        let path = f.path("problems/p/tests.toml");
+                        let mut bytes = fs::read(&path).unwrap();
+                        bytes.extend_from_slice(b"# changed\n");
+                        fs::write(path, bytes).unwrap();
+                    }
+                    _ => unreachable!(),
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn history_changes_between_locked_read_and_inventory_refuse() {
+        for change in [
+            "edit",
+            "remove",
+            "add",
+            "malformed-add",
+            "too-new-add",
+            "large-edit",
+        ] {
+            let f = Fixture::new();
+            f.write(
+                "cpforge.toml",
+                "schema=1\n[archive]\ndiscard=['tests:sample']\n",
+            );
+            f.write("problems/p/tests/old.in", b"input");
+            f.write("problems/p/tests/old.ans", b"answer");
+            fs::create_dir_all(f.path(".cpforge/fetch/p")).unwrap();
+            let path = format!(".cpforge/fetch/p/txn-{TXN}.toml");
+            let history = || {
+                f.history(
+                    TXN,
+                    &[
+                        ("tests/old.in", b"input", "input", "superseded"),
+                        ("tests/old.ans", b"answer", "answer", "superseded"),
+                    ],
+                    "committed",
+                );
+            };
+            if matches!(change, "edit" | "remove") {
+                history();
+                assert_eq!(f.classes(&[])["tests:sample"], (2, false));
+            } else if change == "large-edit" {
+                // Oversized records establish no provenance, but their exact
+                // hashes must still be captured and compared.
+                f.write(&path, vec![b'x'; 1_048_577]);
+                assert_eq!(f.classes(&[])["tests:custom"], (2, true));
+            }
+            refuse_after_change(
+                &f,
+                "archive.plan_unlocked",
+                "source_changed: fetch history",
+                || match change {
+                    "edit" => f.write(&path, "schema=99\n"),
+                    "remove" => fs::remove_file(f.path(&path)).unwrap(),
+                    "add" => history(),
+                    "malformed-add" => f.write(&path, "broken ["),
+                    "too-new-add" => f.write(&path, "schema=99\n"),
+                    "large-edit" => f.write(&path, vec![b'y'; 1_048_577]),
+                    _ => unreachable!(),
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn problem_record_replaced_by_link_after_inventory_refuses() {
+        let f = Fixture::new();
+        let external = Directory::new();
+        // Equal content makes a hash-only recheck insufficient.
+        fs::write(external.path("problem.toml"), BASE).unwrap();
+        let before = snapshot(&external.0);
+        refuse_after_change(
+            &f,
+            "archive.plan_before_payload",
+            "source_changed: problem.toml",
+            || {
+                let path = f.path("problems/p/problem.toml");
+                fs::remove_file(&path).unwrap();
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(external.path("problem.toml"), &path).unwrap();
+                #[cfg(windows)]
+                std::os::windows::fs::symlink_file(external.path("problem.toml"), &path).unwrap();
+            },
+        );
+        assert_eq!(snapshot(&external.0), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn problem_record_replaced_by_fifo_after_inventory_refuses_without_blocking() {
+        use std::os::unix::ffi::OsStrExt;
+        let f = Fixture::new();
+        refuse_after_change(
+            &f,
+            "archive.plan_before_payload",
+            "source_changed: problem.toml",
+            || {
+                let path = f.path("problems/p/problem.toml");
+                fs::remove_file(&path).unwrap();
+                let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+                // SAFETY: name is terminated and mkfifo retains no pointers.
+                assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            },
+        );
+    }
+
+    #[test]
+    fn problem_record_replacement_and_growth_after_inventory_refuse() {
+        for replace in [false, true] {
+            let f = Fixture::new();
+            refuse_after_change(
+                &f,
+                "archive.plan_before_payload",
+                "source_changed: problem.toml",
+                || {
+                    if replace {
+                        // Keep the original inode alive to prevent inode reuse.
+                        fs::rename(
+                            f.path("problems/p/problem.toml"),
+                            f.path("problems/p/old.toml"),
+                        )
+                        .unwrap();
+                        f.write("problems/p/problem.toml", BASE);
+                    } else {
+                        f.write("problems/p/problem.toml", vec![b'x'; 1_048_577]);
+                    }
+                },
+            );
+        }
+    }
+}

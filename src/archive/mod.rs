@@ -70,19 +70,21 @@ impl Entry {
     }
 }
 
-fn history(
-    root: &Path,
-    dir: &str,
-    identity: &str,
-) -> Result<BTreeMap<(String, String), String>, Error> {
+#[derive(Default)]
+struct History {
+    roles: BTreeMap<(String, String), String>,
+    records: BTreeMap<String, String>,
+}
+
+fn history(root: &Path, dir: &str, identity: &str) -> Result<History, Error> {
     let directory = root.join(".cpforge").join("fetch").join(dir);
     let directory = storage::checked_path(root, &directory, false)?;
     let names = match fs::read_dir(&directory) {
         Ok(names) => names,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(History::default()),
         Err(e) => return Err(io(&directory, e)),
     };
-    let mut roles = BTreeMap::new();
+    let mut history = History::default();
     let rank = |r: &str| match r {
         "superseded" => 4,
         "registered" => 3,
@@ -95,14 +97,19 @@ fn history(
         let Some(filename) = filename.to_str() else {
             continue;
         };
-        let Some(txn) = filename
-            .strip_prefix("txn-")
-            .and_then(|n| n.strip_suffix(".toml"))
-        else {
+        let Some(txn) = history_transaction(filename) else {
             continue;
         };
-        let record_path = storage::checked_path(root, &name.path(), false)?;
-        let record = match storage::read_record_bytes(&record_path) {
+        let record_path = name.path();
+        let (sha256, bytes) = storage::inventory_record(root, &record_path)
+            .map_err(|e| io(&record_path, e))?
+            .ok_or_else(|| {
+                Error::Workspace(format!("source_changed: {}", record_path.display()))
+            })?;
+        // Bind even malformed and too-new histories: they cannot establish
+        // provenance, but additions/removals and edits still change the source.
+        history.records.insert(filename.to_owned(), sha256);
+        let record = match bytes {
             storage::RecordBytes::Present(bytes) => storage::fetch::classify_history(&bytes),
             _ => continue,
         };
@@ -113,7 +120,8 @@ fn history(
             continue;
         }
         for file in record.files {
-            let role = roles
+            let role = history
+                .roles
                 .entry((file.path, file.sha256))
                 .or_insert_with(|| file.role.clone());
             if rank(&file.role) > rank(role) {
@@ -121,7 +129,43 @@ fn history(
             }
         }
     }
-    Ok(roles)
+    Ok(history)
+}
+
+fn history_transaction(filename: &str) -> Option<&str> {
+    if filename.contains('/') {
+        return None;
+    }
+    filename.strip_prefix("txn-")?.strip_suffix(".toml")
+}
+
+fn check_classification_sources(
+    entries: &[Entry],
+    catalog_hash: Option<&str>,
+    history: &History,
+) -> Result<(), Error> {
+    let current_catalog = entries
+        .iter()
+        .find(|e| e.tree == "problem" && e.data.path == "tests.toml");
+    if current_catalog.and_then(|e| e.data.sha256.as_deref()) != catalog_hash
+        || current_catalog.is_some_and(|e| e.data.directory)
+    {
+        return Err(Error::Workspace("source_changed: tests.toml".into()));
+    }
+    let current_history: BTreeMap<_, _> = entries
+        .iter()
+        .filter(|e| e.tree == "fetch" && history_transaction(&e.data.path).is_some())
+        .map(|e| (e.data.path.as_str(), e.data.sha256.as_deref()))
+        .collect();
+    if current_history.len() != history.records.len()
+        || history
+            .records
+            .iter()
+            .any(|(path, hash)| current_history.get(path.as_str()) != Some(&Some(hash.as_str())))
+    {
+        return Err(Error::Workspace("source_changed: fetch history".into()));
+    }
+    Ok(())
 }
 
 fn classify(
@@ -292,7 +336,22 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
             }
         }
     }
-    let catalog = match tests_store::read_catalog(&selected.dir.join("tests.toml")) {
+    let catalog_path = selected.dir.join("tests.toml");
+    let (catalog_hash, catalog) = match storage::read_record_bytes(&catalog_path) {
+        storage::RecordBytes::Present(bytes) => (
+            Some(hash(&bytes)),
+            tests_store::classify_catalog(&bytes, &catalog_path),
+        ),
+        storage::RecordBytes::TooLarge => (
+            None,
+            Record::Malformed(storage::MalformedRecord::TooLarge {
+                limit: storage::RECORD_SIZE_LIMIT,
+            }),
+        ),
+        storage::RecordBytes::Missing => (None, Record::Missing),
+        storage::RecordBytes::Unreadable(e) => (None, Record::Unreadable(e)),
+    };
+    let catalog = match catalog {
         Record::Missing => tests_store::Catalog::default(),
         Record::Valid(catalog) => catalog,
         Record::Unreadable(e) => {
@@ -366,7 +425,7 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
             ])
         })
         .collect();
-    let roles = history(&root, dir, &identity)?;
+    let history = history(&root, dir, &identity)?;
     let sources = [
         ("problem", selected.dir.clone()),
         ("fetch", fetch),
@@ -377,10 +436,12 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         .map(|(_, path)| storage::source_object(&root, path).map_err(|e| io(path, e)))
         .collect::<Result<Vec<_>, _>>()?;
     drop(guard);
+    storage::crash::barrier("archive.plan_unlocked");
     let (destination_root, layout) = settings::destination(&root, &settings, &identity)?;
     let mut entries = Vec::new();
     let mut objects = Vec::new();
     let mut source_object = String::new();
+    let mut problem_reader = None;
     let mut refusals = Vec::new();
     let mut remaining = 20_000;
     for ((tree, source), expected_object) in sources.into_iter().zip(source_objects) {
@@ -405,6 +466,7 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         }
         if tree == "problem" {
             source_object = inventory.source_object.clone();
+            problem_reader = inventory.reader;
         }
         objects.push(obj([
             ("tree", s(tree)),
@@ -425,7 +487,8 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
     if !refusals.is_empty() {
         return Err(Error::Workspace(refusals.join("\n")));
     }
-    classify(&mut entries, &catalog, &roles, &loaded, &settings)?;
+    check_classification_sources(&entries, catalog_hash.as_deref(), &history)?;
+    classify(&mut entries, &catalog, &history.roles, &loaded, &settings)?;
     let config = crate::config_commands::archive_config_document(&loaded)?;
     let config_sha256 = hash(&config);
     let destination = obj([("root", native(&destination_root)), ("path", s(&layout))]);
@@ -502,6 +565,9 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
     let (externals, externals_dropped) = payload::externals(&loaded, &selected.dir);
     payload::check(
         &entries,
+        problem_reader
+            .as_ref()
+            .ok_or_else(|| Error::Workspace("source_changed: problem directory".into()))?,
         &selected,
         &settings,
         &layout,

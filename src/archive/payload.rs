@@ -131,6 +131,7 @@ pub(super) fn externals(loaded: &config::LoadedConfig, problem: &Path) -> (Vec<V
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     entries: &[Entry],
+    reader: &storage::InventoryReader,
     selected: &selection::Selected,
     settings: &Settings,
     layout: &str,
@@ -144,14 +145,14 @@ pub(super) fn check(
     externals_dropped: u32,
 ) -> Result<(), Error> {
     let bounds = Bounds::shared();
-    let bytes = fs::read(selected.dir.join("problem.toml")).map_err(|e| io(&selected.dir, e))?;
-    let source_hash = entries
+    storage::crash::barrier("archive.plan_before_payload");
+    let source = entries
         .iter()
         .find(|e| e.tree == "problem" && e.data.path == "problem.toml")
-        .and_then(|e| e.data.sha256.as_deref());
-    if source_hash != Some(hash(&bytes).as_str()) {
-        return Err(Error::Workspace("source_changed: problem.toml".into()));
-    }
+        .ok_or_else(|| Error::Workspace("source_changed: problem.toml".into()))?;
+    let bytes = reader
+        .read(&source.data, storage::RECORD_SIZE_LIMIT)
+        .map_err(|e| Error::Workspace(format!("source_changed: problem.toml: {e}")))?;
     let mut problem: toml_edit::DocumentMut = std::str::from_utf8(&bytes)
         .map_err(|e| Error::Workspace(e.to_string()))?
         .parse()
