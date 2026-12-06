@@ -19,6 +19,7 @@ pub(crate) struct Manifest {
 
 #[derive(Debug)]
 pub(crate) struct StageManifest {
+    pub test: Option<ArtifactTest>,
     pub profile: Option<String>,
     pub job: String,
     pub judge: Option<String>,
@@ -29,6 +30,13 @@ pub(crate) struct StageManifest {
     pub inputs: Vec<File>,
     pub solutions: Vec<String>,
     pub primary: Option<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ArtifactTest {
+    pub verdict: &'static str,
+    pub tests: u32,
+    pub score: Option<String>,
 }
 
 pub(crate) fn relative(root: &Path, path: &str) -> PathBuf {
@@ -129,7 +137,7 @@ impl Manifest {
         } else {
             "source_copy"
         });
-        doc["tested"] = value(false);
+        doc["tested"] = value(self.stage.as_ref().is_some_and(|s| s.test.is_some()));
         doc["language"] = value(&self.language);
         if let Some(primary) = self.primary() {
             doc["primary"] = value(primary);
@@ -144,6 +152,15 @@ impl Manifest {
                 }
             }
             doc["job"] = value(&stage.job);
+            if let Some(test) = &stage.test {
+                let mut table = Table::new();
+                table["verdict"] = value(test.verdict);
+                table["tests"] = value(i64::from(test.tests));
+                if let Some(score) = &test.score {
+                    table["score"] = value(score);
+                }
+                doc["test"] = Item::Table(table);
+            }
             let mut tool = Table::new();
             tool["program"] = native(&stage.program);
             tool["spec_sha256"] = value(&stage.spec_sha256);
@@ -190,7 +207,7 @@ impl Manifest {
     }
 }
 
-fn native(path: &Path) -> Item {
+pub(super) fn native(path: &Path) -> Item {
     let mut table = toml_edit::InlineTable::new();
     if let Some(text) = path.to_str() {
         table.insert("text", text.into());

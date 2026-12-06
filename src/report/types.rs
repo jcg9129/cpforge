@@ -446,6 +446,7 @@ impl BuildCause {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BuildResult {
+    Skipped { reason: SkipReason },
     Succeeded,
     Cancelled,
     Infrastructure { causes: InfrastructureCauses },
@@ -455,6 +456,7 @@ pub enum BuildResult {
 impl BuildResult {
     pub const fn wire_token(&self) -> &'static str {
         match self {
+            Self::Skipped { .. } => "skipped",
             Self::Succeeded => "succeeded",
             Self::Cancelled => "cancelled",
             Self::Infrastructure { .. } => "infrastructure",

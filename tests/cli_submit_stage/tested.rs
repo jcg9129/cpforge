@@ -1,0 +1,679 @@
+//! The positive and negative cases traverse the same real engine and checker.
+use super::*;
+use std::path::Path;
+
+#[cfg(feature = "storage-test-hooks")]
+fn wait_until(child: &mut std::process::Child, seconds: u64, ready: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    while !ready() {
+        if Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("submit observation exceeded real-time watchdog");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+struct Tested {
+    f: Fixture,
+    base: Directory,
+}
+impl Tested {
+    fn new() -> Self {
+        let t = Self {
+            f: Fixture::new(),
+            base: Directory::new(),
+        };
+        t.f.write("problems/p/main.cpp", "#include <iostream>\n#include \"lib.h\"\nint main() { int x; std::cin >> x; std::cout << answer(x) << '\\n'; }\n");
+        t.f.write("problems/p/lib.h", "int answer(int x) { return x * 2; }\n");
+        t.f.write("problems/p/checker.cpp", "#include <fstream>\nint main(int n, char** a) { if(n != 4) return 3; int x,y; std::ifstream(a[2]) >> x; std::ifstream(a[3]) >> y; return x == y ? 0 : 1; }\n");
+        t.config("cpp", "");
+        t.problem(
+            "cpp",
+            "sources=['main.cpp']\nsupport_files=['lib.h']\n",
+            true,
+        );
+        let mut catalog = String::from("schema=1\n");
+        for i in 1..=3 {
+            catalog.push_str(&format!("[[test]]\nid='t{i}'\ninput='tests/t{i}.in'\nanswer='tests/t{i}.ans'\norigin='custom'\nenabled=true\n"));
+            t.f.write(&format!("problems/p/tests/t{i}.in"), format!("{i}\n"));
+            t.f.write(
+                &format!("problems/p/tests/t{i}.ans"),
+                format!("{}\n", i * 2),
+            );
+        }
+        t.f.write("problems/p/tests.toml", catalog);
+        t
+    }
+    fn config(&self, language: &str, settings: &str) {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("submit")
+            .join("distill.py");
+        let script = toml_edit::Value::from(script.to_str().unwrap());
+        let base = toml_edit::Value::from(self.base.0.to_str().unwrap());
+        self.f.write("cpforge.toml", format!("schema=1\ndefault_language='{language}'\n[submit]\ntest_dir={base}\n[languages.{language}.submit]\nargv=['python3',{script},'-o','{{submit_file}}','{{solution_sources}}']\nversion={{argv=['python3',{script},'--version'],expect='^distill 1\\.4\\.'}}\n{settings}"));
+    }
+    fn problem(&self, language: &str, settings: &str, checker: bool) {
+        let check = if checker {
+            "[check]\nkind='checker'\nchecker={sources=['checker.cpp'],language='cpp',profile='simple'}\n"
+        } else {
+            ""
+        };
+        self.f.write("problems/p/problem.toml", format!("schema=1\n[problem]\nid='local:p'\nkind='batch'\n{check}[config]\nlanguage='{language}'\n{settings}"));
+    }
+    fn report(&self, settings: &[(&str, &str)], code: i32) -> Value {
+        let output = self.f.run(&["--json"], settings, code);
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["document"], "job_report");
+        assert!(report["fact"].is_null());
+        assert_eq!(report["hooks"], serde_json::json!([]));
+        report
+    }
+    fn removed(&self, report: &Value) {
+        assert_eq!(report["submission"]["external_dir"]["state"], "removed");
+        assert_eq!(fs::read_dir(&self.base.0).unwrap().count(), 0);
+        let job = self
+            .f
+            .path(".cpforge/runs")
+            .join(report["job"]["id"].as_str().unwrap());
+        assert!(!job.join("submit").join("external.toml").exists());
+    }
+    fn tests(&self, report: &Value, expected: &str) {
+        assert_eq!(report["tests"].as_array().unwrap().len(), 3);
+        for test in report["tests"].as_array().unwrap() {
+            assert_eq!(test["verdict"]["kind"], expected, "{test}");
+        }
+    }
+}
+
+#[test]
+fn inline_artifact_passes_checker_and_leaky_artifact_fails_at_the_seam() {
+    let t = Tested::new();
+    let report = t.report(&[], 0);
+    assert_eq!(report["result"]["verdict"], "passed");
+    assert_eq!(report["executions"].as_array().unwrap().len(), 10);
+    assert_eq!(report["result"]["counts"]["primary"]["started"], 10);
+    let stages: Vec<_> = report["executions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|execution| execution["stage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            "submit_probe",
+            "submit",
+            "build",
+            "build",
+            "run",
+            "checker",
+            "run",
+            "checker",
+            "run",
+            "checker"
+        ]
+    );
+    t.tests(&report, "passed");
+    assert_eq!(report["submission"]["tested"], true);
+    assert_eq!(report["submission"]["test_check"]["kind"], "checked");
+    let manifest = t.f.manifest(&report);
+    assert_eq!(manifest["test"]["verdict"].as_str(), Some("passed"));
+    assert_eq!(manifest["test"]["tests"].as_integer(), Some(3));
+    assert_eq!(manifest["tested"].as_bool(), Some(true));
+    assert!(
+        !fs::read_to_string(
+            report["submission"]["path"]["head"]["utf8"]
+                .as_str()
+                .unwrap()
+        )
+        .unwrap()
+        .contains("#include \"lib.h\"")
+    );
+    t.removed(&report);
+    let current = fs::read(t.f.path(".cpforge/submit/p/current")).unwrap();
+    let failed = t.report(&[("CPF_DISTILL_MODE", "leaky")], 3);
+    assert_eq!(failed["result"]["verdict"], "build_failed");
+    assert_eq!(
+        failed["roles"][0]["build"]["result"]["reason"],
+        "build_not_succeeded"
+    );
+    assert_eq!(
+        fs::read(t.f.path(".cpforge/submit/p/current")).unwrap(),
+        current
+    );
+    let job =
+        t.f.path(".cpforge/runs")
+            .join(failed["job"]["id"].as_str().unwrap());
+    assert!(job.join("inputs").join("src").join("lib.h").is_file());
+    assert!(
+        fs::read_to_string(job.join("r00002").join("out").join("stderr"))
+            .unwrap()
+            .contains("lib.h")
+    );
+    t.removed(&failed);
+    // The original source remains usable with exactly the same checker.
+    let mut control = Command::new(env!("CARGO_BIN_EXE_cpf"));
+    control
+        .current_dir(&t.f.0.0)
+        .arg("--config")
+        .arg(t.f.path("user.toml"))
+        .args(["--problem", "p", "test", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = Fixture::finish(control.spawn().unwrap());
+    assert!(output.status.success(), "{output:?}");
+    let control: Value = serde_json::from_slice(&output.stdout).unwrap();
+    t.tests(&control, "passed");
+}
+
+#[test]
+fn probe_and_selection_failures_skip_the_entire_test_plan() {
+    let t = Tested::new();
+    let config = fs::read_to_string(t.f.path("cpforge.toml"))
+        .unwrap()
+        .replace("^distill 1", "^distill 2");
+    t.f.write("cpforge.toml", config);
+    let mismatch = t.report(&[], 7);
+    assert_eq!(mismatch["result"]["verdict"], "submit_version_mismatch");
+    assert_eq!(mismatch["result"]["counts"]["primary"]["started"], 1);
+    assert_eq!(mismatch["result"]["counts"]["primary"]["skipped"], 9);
+    t.tests(&mismatch, "not_run");
+    for (probe, code, verdict) in [
+        ("empty", 7, "submit_version_mismatch"),
+        ("long", 7, "submit_version_mismatch"),
+        ("invalid", 7, "submit_version_mismatch"),
+        ("exit", 3, "submit_failed"),
+    ] {
+        let t = Tested::new();
+        let report = t.report(&[("CPF_DISTILL_PROBE", probe)], code);
+        assert_eq!(report["result"]["verdict"], verdict);
+        assert_eq!(report["build"]["result"]["reason"], "submit_not_succeeded");
+        assert_eq!(
+            report["roles"][0]["build"]["result"]["reason"],
+            "submit_not_succeeded"
+        );
+        for execution in &report["executions"].as_array().unwrap()[1..] {
+            assert_eq!(execution["coverage"]["reason"], "submit_not_succeeded");
+        }
+        t.tests(&report, "not_run");
+        assert!(report["submission"]["external_dir"].is_null());
+        assert_eq!(fs::read_dir(&t.base.0).unwrap().count(), 0);
+    }
+    for (mode, reason) in [
+        ("empty", "empty"),
+        ("link", "not_regular"),
+        ("badname", "name"),
+        ("many", "too_many"),
+        ("renamed", "submit_file_missing"),
+    ] {
+        let t = Tested::new();
+        let report = t.report(&[("CPF_DISTILL_MODE", mode)], 3);
+        assert_eq!(report["result"]["verdict"], "submit_failed");
+        assert_eq!(report["submission"]["preparation"]["reason"], reason);
+        t.tests(&report, "not_run");
+        assert!(report["submission"]["external_dir"].is_null());
+    }
+    for (mode, reason) in [
+        ("renamed", "source_missing"),
+        ("collision", "provided_collision"),
+    ] {
+        let t = Tested::new();
+        t.problem("cpp", "sources=['solution.cpp','grader.cpp']\nsupport_files=['grader.h']\nsolution_files=['solution.cpp']\n", true);
+        t.f.write(
+            "problems/p/solution.cpp",
+            "int answer(int x) { return x*2; }\n",
+        );
+        t.f.write("problems/p/grader.cpp", "int main() {}\n");
+        t.f.write("problems/p/grader.h", "int answer(int);\n");
+        // Without submit_file, a renamed source reaches source_missing.
+        let config = fs::read_to_string(t.f.path("cpforge.toml"))
+            .unwrap()
+            .replace("{submit_file}", "{submit_dir}/solution.cpp");
+        t.f.write("cpforge.toml", config);
+        let report = t.report(&[("CPF_DISTILL_MODE", mode)], 3);
+        assert_eq!(report["submission"]["preparation"]["reason"], reason);
+        assert!(report["submission"]["external_dir"].is_null());
+        t.tests(&report, "not_run");
+    }
+}
+
+#[test]
+fn wrong_answer_and_no_tests_never_replace_current() {
+    let t = Tested::new();
+    let passed = t.report(&[], 0);
+    let current = fs::read(t.f.path(".cpforge/submit/p/current")).unwrap();
+    t.f.write("problems/p/main.cpp", "#include <iostream>\n#include \"lib.h\"\nint main() { int x; std::cin >> x; std::cout << (answer(x) + (x == 2 ? 1 : 0)) << '\\n'; }\n");
+    let report = t.report(&[], 1);
+    assert_eq!(report["result"]["verdict"], "wrong_answer");
+    for (index, verdict) in ["passed", "wrong_answer", "passed"].iter().enumerate() {
+        assert_eq!(report["tests"][index]["verdict"]["kind"], *verdict);
+    }
+    assert!(report["submission"]["id"].is_null());
+    assert_eq!(
+        fs::read(t.f.path(".cpforge/submit/p/current")).unwrap(),
+        current
+    );
+    t.removed(&report);
+    t.f.write("problems/p/tests.toml", "schema=1\n");
+    let report = t.report(&[], 4);
+    assert_eq!(report["result"]["verdict"], "no_tests");
+    assert!(report["submission"]["id"].is_null());
+    assert_eq!(
+        fs::read(t.f.path(".cpforge/submit/p/current")).unwrap(),
+        current
+    );
+    assert_ne!(passed["submission"]["id"], Value::Null);
+}
+
+#[test]
+fn grader_and_build_free_python_supply_only_provided_files() {
+    let t = Tested::new();
+    t.problem("cpp", "sources=['solution.cpp','grader.cpp']\nsupport_files=['grader.h']\nsolution_files=['solution.cpp']\n", true);
+    t.f.write(
+        "problems/p/solution.cpp",
+        "int answer(int x) { return x*2; }\n",
+    );
+    t.f.write("problems/p/grader.cpp", "#include <iostream>\n#include \"grader.h\"\nint main() { int x; std::cin >> x; std::cout << answer(x) << '\\n'; }\n");
+    t.f.write("problems/p/grader.h", "int answer(int);\n");
+    let report = t.report(&[], 0);
+    t.tests(&report, "passed");
+    assert_eq!(
+        t.f.manifest(&report)["file"]
+            .as_array_of_tables()
+            .unwrap()
+            .len(),
+        1
+    );
+    t.removed(&report);
+    let t = Tested::new();
+    t.config("python", "");
+    t.problem(
+        "python",
+        "sources=['main.py']\nsupport_files=['helper.py']\n",
+        false,
+    );
+    t.f.write(
+        "problems/p/main.py",
+        "import helper\nprint(helper.answer(int(input())))\n",
+    );
+    t.f.write("problems/p/helper.py", "def answer(x): return x*2\n");
+    let report = t.report(&[], 0);
+    assert!(report["build"].is_null());
+    t.tests(&report, "passed");
+    t.removed(&report);
+    let failed = t.report(&[("CPF_DISTILL_MODE", "leaky")], 1);
+    assert_eq!(failed["result"]["verdict"], "nonzero_exit");
+    for execution in failed["executions"].as_array().unwrap().iter().skip(2) {
+        assert_eq!(execution["summary"]["class"]["kind"], "nonzero_exit");
+    }
+    let job =
+        t.f.path(".cpforge/runs")
+            .join(failed["job"]["id"].as_str().unwrap());
+    for i in 2..5 {
+        assert!(
+            fs::read_to_string(job.join(format!("r{i:05}")).join("out").join("stderr"))
+                .unwrap()
+                .contains("ModuleNotFoundError")
+        );
+    }
+    t.removed(&failed);
+}
+
+#[test]
+fn operand_and_cwd_guards_refuse_before_admission_but_absolute_include_is_documented() {
+    for build in [
+        "argv=['g++','-I{problem_dir}','{sources}','-o','{artifact}']",
+        "argv=['g++','{sources}','-o','{artifact}']\ncwd={selector='problem'}",
+    ] {
+        let t = Tested::new();
+        let config = fs::read_to_string(t.f.path("cpforge.toml")).unwrap();
+        t.f.write(
+            "cpforge.toml",
+            format!("{config}\n[languages.cpp.build]\n{build}\n"),
+        );
+        t.f.run(&["--json"], &[], 7);
+        assert!(!t.f.path(".cpforge/runs").exists());
+    }
+    for run in [true, false] {
+        let t = Tested::new();
+        let config = fs::read_to_string(t.f.path("cpforge.toml")).unwrap();
+        let extra = if run {
+            "[languages.cpp.run]\ncwd={selector='problem'}\n".to_owned()
+        } else {
+            let captured = t.f.path(".cpforge/runs/.cpf-submit-plan/inputs/src");
+            let operand = toml_edit::Value::from(format!("-I{}", captured.display()));
+            format!(
+                "[languages.cpp.build]\nargv=['g++',{operand},'{{sources}}','-o','{{artifact}}']\n"
+            )
+        };
+        t.f.write("cpforge.toml", format!("{config}\n{extra}"));
+        t.f.run(&["--json"], &[], 7);
+        assert!(!t.f.path(".cpforge/runs").exists());
+    }
+    let t = Tested::new();
+    t.f.write("problems/p/main.cpp", format!("#include <iostream>\n#include \"{}\"\nint main() {{ int x; std::cin >> x; std::cout << answer(x) << '\\n'; }}\n", t.f.path("problems/p/lib.h").display()));
+    let report = t.report(&[], 0);
+    assert_eq!(report["submission"]["tested"], true);
+    t.removed(&report);
+}
+
+#[test]
+fn artifact_runs_apply_file_io_with_the_selected_checker() {
+    let t = Tested::new();
+    t.config("python", "");
+    t.problem(
+        "python",
+        "sources=['main.py']\nio={input='task.in',output='task.out'}\n",
+        true,
+    );
+    t.f.write("problems/p/main.py", "from pathlib import Path\nPath('task.out').write_text(str(int(Path('task.in').read_text())*2)+'\\n')\n");
+    let report = t.report(&[], 0);
+    assert_eq!(report["target"]["io"]["input"], "task.in");
+    assert_eq!(report["target"]["io"]["output"], "task.out");
+    t.tests(&report, "passed");
+    assert_eq!(report["submission"]["tested"], true);
+    t.removed(&report);
+}
+
+#[test]
+fn testlib_works_and_full_scores_alone_are_publishable() {
+    for (points, full, code) in [(false, true, 0), (true, true, 0), (true, false, 1)] {
+        let t = Tested::new();
+        let points_config = if points {
+            "scoring={points=true,scale=100}\n"
+        } else {
+            ""
+        };
+        t.f.write("problems/p/problem.toml", format!("schema=1\n[problem]\nid='local:p'\nkind='batch'\n[check]\nkind='checker'\nchecker={{sources=['checker.py'],language='python',profile='testlib'}}\n{points_config}[config]\nlanguage='cpp'\nsources=['main.cpp']\nsupport_files=['lib.h']\n"));
+        let xml = if points {
+            if full {
+                "<result outcome='points' points='100'/>"
+            } else {
+                "<result outcome='points' points='50'/>"
+            }
+        } else {
+            "<result outcome='accepted'/>"
+        };
+        let exit = if points { 7 } else { 0 };
+        t.f.write("problems/p/checker.py", format!("import pathlib,sys\nassert sys.argv[5] == '-appes'\npathlib.Path(sys.argv[4]).write_text(\"{xml}\")\nsys.exit({exit})\n"));
+        let report = t.report(&[], code);
+        assert_eq!(
+            report["result"]["verdict"],
+            if points { "scored" } else { "passed" }
+        );
+        assert_eq!(report["submission"]["tested"], full);
+        assert_eq!(report["submission"]["id"].is_string(), full);
+        if points && full {
+            assert_eq!(t.f.manifest(&report)["test"]["score"].as_str(), Some("100"));
+        }
+        t.removed(&report);
+    }
+    let t = Tested::new();
+    let text = fs::read_to_string(t.f.path("problems/p/problem.toml")).unwrap()
+        .replace("kind='batch'", "kind='interactive'")
+        .replace("kind='checker'", "kind='interactive'\n[check.interactive]\nchecking='interactor'\ninteractor={sources=['checker.cpp'],language='cpp',profile='testlib'}");
+    // Use a complete interactive declaration; no role planning may occur.
+    t.f.write(
+        "problems/p/problem.toml",
+        text.replace(
+            "checker={sources=['checker.cpp'],language='cpp',profile='simple'}\n",
+            "",
+        ),
+    );
+    let output = t.f.run(&["--json"], &[], 7);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported in this version"));
+    assert!(!t.f.path(".cpforge/runs").exists());
+    t.f.run(&["--json", "--no-test"], &[], 0);
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn external_seam_keeps_only_artifact_and_provided_files_and_preserves_job_evidence() {
+    for grader in [false, true] {
+        let t = Tested::new();
+        if grader {
+            t.problem("cpp", "sources=['solution.cpp','grader.cpp']\nsupport_files=['grader.h']\nsolution_files=['solution.cpp']\n", true);
+            t.f.write(
+                "problems/p/solution.cpp",
+                "int answer(int x) { return x*2; }\n",
+            );
+            t.f.write("problems/p/grader.h", "int answer(int);\n");
+            t.f.write("problems/p/grader.cpp", "#include <iostream>\n#include \"grader.h\"\nint main() { int x; std::cin >> x; std::cout << answer(x) << '\\n'; }\n");
+        }
+        let mut child = paused_args(&t.f, "submit.test_started#1", &[], &["--json"]);
+        let external = fs::read_dir(&t.base.0)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mut names: Vec<_> = fs::read_dir(&external)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            if grader {
+                vec![".cpforge-submit", "grader.cpp", "grader.h", "solution.cpp"]
+            } else {
+                vec![".cpforge-submit", "main.cpp"]
+            }
+        );
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&external).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let job = fs::read_dir(t.f.path(".cpforge/runs"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        wait_until(&mut child, 5, || {
+            (0..4).all(|i| {
+                let run = job.join(format!("r{i:05}"));
+                run.join("record.json").is_file() && run.join("spec.json").is_file()
+            })
+        });
+        assert!(job.join("builds").join("r00003").is_dir());
+        assert!(
+            job.join("inputs")
+                .join("src")
+                .join(if grader { "solution.cpp" } else { "lib.h" })
+                .is_file()
+        );
+        if grader {
+            for name in ["grader.cpp", "grader.h"] {
+                assert_eq!(
+                    fs::read(external.join(name)).unwrap(),
+                    fs::read(job.join("inputs").join("src").join(name)).unwrap()
+                );
+            }
+        }
+        release(&t.f, "submit.test_started#1");
+        let output = Fixture::finish(child);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        t.removed(&serde_json::from_slice(&output.stdout).unwrap());
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn artifact_run_setup_failure_keeps_normal_test_admission() {
+    let t = Tested::new();
+    let child = paused_args(&t.f, "submit.test_started#1", &[], &["--json"]);
+    let job = fs::read_dir(t.f.path(".cpforge/runs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::remove_file(job.join("builds").join("r00002").join("main")).unwrap();
+    release(&t.f, "submit.test_started#1");
+    let output = Fixture::finish(child);
+    assert_eq!(output.status.code(), Some(10), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"]["verdict"], "infrastructure");
+    t.tests(&report, "infrastructure");
+    for index in [4, 6, 8] {
+        assert_eq!(
+            report["executions"][index]["coverage"]["kind"],
+            "not_started"
+        );
+    }
+    assert!(!t.f.path(".cpforge/submit/p/current").exists());
+    t.removed(&report);
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn cancellation_during_test_submit_and_before_publication_preserves_current() {
+    use std::os::unix::process::ExitStatusExt;
+    for point in ["submit.test_started#1", "submit.before_publication"] {
+        let t = Tested::new();
+        let ack = t.f.path("signal-ready");
+        let mut child = paused_args(
+            &t.f,
+            point,
+            &[("CPF_STORAGE_SIGNAL_READY", ack.to_str().unwrap())],
+            &["--json"],
+        );
+        assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+        wait_until(&mut child, 5, || ack.exists());
+        release(&t.f, point);
+        let output = Fixture::finish(child);
+        assert_eq!(output.status.signal(), Some(libc::SIGINT), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if point == "submit.before_publication" {
+            assert_eq!(report["submission"]["publication"]["reason"], "cancelled");
+        } else {
+            assert_eq!(report["result"]["verdict"], "cancelled");
+        }
+        assert!(!t.f.path(".cpforge/submit/p/current").exists());
+        t.removed(&report);
+    }
+    for submit in [true, false] {
+        let t = Tested::new();
+        if !submit {
+            t.config("python", "");
+            t.problem("python", "sources=['main.py']\n", false);
+            t.f.write("problems/p/main.py", "import os,pathlib,time\npathlib.Path(os.environ['CPF_ARTIFACT_READY']).write_text('ready')\ntime.sleep(30)\n");
+        }
+        let marker = t.f.path("live-stage");
+        let settings = if submit {
+            vec![
+                ("CPF_DISTILL_MODE", "sleep"),
+                ("CPF_DISTILL_READY", marker.to_str().unwrap()),
+            ]
+        } else {
+            vec![("CPF_ARTIFACT_READY", marker.to_str().unwrap())]
+        };
+        let args = if submit {
+            vec!["--no-test", "--json"]
+        } else {
+            vec!["--json"]
+        };
+        let mut child =
+            t.f.command(&args, &settings)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+        wait_until(&mut child, 20, || marker.exists());
+        assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+        let output = Fixture::finish(child);
+        assert_eq!(output.status.signal(), Some(libc::SIGINT), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["result"]["verdict"], "cancelled");
+        assert!(!t.f.path(".cpforge/submit/p/current").exists());
+        if submit {
+            assert_eq!(report["submission"]["preparation"]["kind"], "not_reached");
+        } else {
+            t.removed(&report);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn manifest_cap_rejects_exact_long_path_population_in_copy_and_stage_modes() {
+    let t = Tested::new();
+    assert!(t.f.0.0.as_os_str().len() <= 200);
+    let directories = (0..9)
+        .map(|k| format!("d{k}{}", "x".repeat(238)))
+        .collect::<Vec<_>>()
+        .join("/");
+    let paths: Vec<_> = (0..256)
+        .map(|i| format!("{directories}/f{i:03}{}", "y".repeat(247)))
+        .collect();
+    for path in &paths {
+        assert_eq!(path.len(), 2420);
+        t.f.write(&format!("problems/p/{path}"), "x");
+    }
+    let quoted: Vec<_> = paths
+        .iter()
+        .map(|s| toml_edit::Value::from(s.as_str()).to_string())
+        .collect();
+    t.problem(
+        "cpp",
+        &format!(
+            "sources=[{}]\nsupport_files=[{}]\n",
+            quoted[0],
+            quoted[1..].join(",")
+        ),
+        false,
+    );
+    let config = fs::read_to_string(t.f.path("cpforge.toml"))
+        .unwrap()
+        .replace("{submit_file}", "{submit_dir}");
+    t.f.write("cpforge.toml", config);
+    let output = t.f.run(&["--source-copy", "--json"], &[], 7);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("submission manifest too large"));
+    let report = t.report(&[("CPF_DISTILL_MODE", "copy-tree")], 3);
+    assert_eq!(
+        report["submission"]["preparation"]["reason"],
+        "manifest_too_large"
+    );
+    assert!(!t.f.path(".cpforge/submit/p/current").exists());
+    assert_eq!(
+        fs::read_dir(t.f.path(".cpforge/staging")).unwrap().count(),
+        0
+    );
+    assert_eq!(fs::read_dir(&t.base.0).unwrap().count(), 0);
+}
+
+#[test]
+fn tested_unpinned_stage_records_one_warning_and_no_probe() {
+    let t = Tested::new();
+    let config = fs::read_to_string(t.f.path("cpforge.toml")).unwrap();
+    let config = config
+        .lines()
+        .filter(|line| !line.starts_with("version="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    t.f.write("cpforge.toml", config);
+    let report = t.report(&[], 0);
+    assert_eq!(report["executions"].as_array().unwrap().len(), 9);
+    assert_eq!(
+        t.f.manifest(&report)["tool"]["version"].as_str(),
+        Some("unpinned")
+    );
+    assert_eq!(
+        report["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| w["kind"] == "tool_unpinned")
+            .count(),
+        1
+    );
+    t.removed(&report);
+}

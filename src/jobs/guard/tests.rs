@@ -404,3 +404,25 @@ fn shell_build_sources_require_run_cwd() {
         }
     }
 }
+
+#[test]
+fn artifact_guard_rejects_capture_operands_on_every_platform() {
+    let fixture = Fixture::new();
+    let stage = fixture.stage();
+    for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        let (workspace, job, cwd) = paths(platform);
+        for (tail, accepted) in [
+            ("inputs/src/main.cpp", false),
+            ("inputs/./src/../src/lib", false),
+            ("builds/B/main", true),
+            ("cwd/scratch", true),
+        ] {
+            let path = tail.split('/').fold(job.clone(), |p, c| p.join(c));
+            let args = ExpandedArguments::Argv(vec![format!("-I{}", path.display()).into()]);
+            assert_eq!(
+                check_artifact_capture(&stage, &args, &cwd, &workspace, &job, platform).is_ok(),
+                accepted
+            );
+        }
+    }
+}

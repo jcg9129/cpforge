@@ -78,6 +78,7 @@ fn long_portable_paths_exceed_the_manifest_cap_in_both_modes() {
         Err("submission manifest too large")
     );
     manifest.stage = Some(Box::new(records::StageManifest {
+        test: None,
         profile: None,
         job: "20261124153012345-0123456789abcdef".into(),
         judge: None,

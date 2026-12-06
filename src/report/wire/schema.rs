@@ -252,6 +252,9 @@ pub(super) fn capture(v: &e::CaptureReport) -> Result<Value> {
 }
 pub(super) fn build_result(v: &r::BuildResult) -> Result<Value> {
     Ok(match v {
+        r::BuildResult::Skipped { reason } => {
+            obj([("kind", s("skipped")), ("reason", s(reason.wire_token()))])
+        }
         r::BuildResult::Succeeded => kind("succeeded"),
         r::BuildResult::Cancelled => kind("cancelled"),
         r::BuildResult::InternalError { invariant } => obj([
@@ -697,6 +700,7 @@ pub(super) fn warning(v: &Warning) -> Result<Value> {
         _ => {}
     }
     let (kind, mut fields) = match &v.kind {
+        WarningKind::SubmitTestDir => ("submit_test_dir", vec![("detail", s("leftover"))]),
         WarningKind::ToolUnpinned => ("tool_unpinned", Vec::new()),
         WarningKind::Clipboard(value) => (
             "clipboard",

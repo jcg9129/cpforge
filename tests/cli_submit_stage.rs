@@ -1,4 +1,4 @@
-//! Real CLI coverage for explicitly untested submit jobs on both execution OSes.
+//! Real CLI coverage for submit jobs on both execution OSes.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 #[allow(dead_code)]
 mod storage_support;
@@ -136,10 +136,20 @@ impl Fixture {
 
 #[cfg(feature = "storage-test-hooks")]
 fn paused(f: &Fixture, point: &str, env: &[(&str, &str)]) -> std::process::Child {
+    paused_args(f, point, env, &["--no-test", "--json"])
+}
+
+#[cfg(feature = "storage-test-hooks")]
+fn paused_args(
+    f: &Fixture,
+    point: &str,
+    env: &[(&str, &str)],
+    args: &[&str],
+) -> std::process::Child {
     let barriers = f.path("barriers");
     fs::create_dir_all(&barriers).unwrap();
     let mut child = f
-        .command(&["--no-test", "--json"], env)
+        .command(args, env)
         .env("CPF_STORAGE_PAUSE_AT", point)
         .env("CPF_STORAGE_BARRIER_DIR", barriers)
         .stdin(Stdio::null())
@@ -305,9 +315,8 @@ fn submit_exit_and_deadline_are_submit_failures() {
 }
 
 #[test]
-fn tested_path_and_newer_current_refuse_without_admission() {
+fn missing_build_program_and_newer_current_refuse_without_admission() {
     let f = Fixture::new();
-    // The artifact test is the next independent capability; never publish as tested.
     let output = f.run(&["--json"], &[], 7);
     let refusal: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(refusal["document"], "job_report");
@@ -461,3 +470,6 @@ fn removed_probe_is_infrastructure_and_cancellation_beats_the_probe_gate() {
     assert_eq!(report["submission"]["preparation"]["kind"], "not_reached");
     assert!(!f.path(".cpforge/submit/p/current").exists());
 }
+
+#[path = "cli_submit_stage/tested.rs"]
+mod tested;

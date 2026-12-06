@@ -78,6 +78,7 @@ fn name(value: &std::ffi::OsStr) -> JudgeText {
 
 pub(super) fn report(build: BuildReport, artifact_count: usize) -> RoleBuild {
     let result = match build.result {
+        BuildResult::Skipped { reason } => RoleBuildResult::Skipped { reason },
         BuildResult::Succeeded => RoleBuildResult::Succeeded,
         BuildResult::Cancelled => RoleBuildResult::Cancelled,
         BuildResult::Infrastructure { causes } => RoleBuildResult::Infrastructure { causes },

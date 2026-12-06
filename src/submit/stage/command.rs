@@ -13,12 +13,14 @@ use crate::storage::inputs::CapturedSource;
 use crate::storage::prune::PrunePolicy;
 use crate::transport::{self, MachineArgs, MachineMode};
 
+#[allow(clippy::too_many_arguments)] // Frozen preflight context and optional artifact plan.
 pub(crate) fn run(
     args: &SubmitArgs,
     selected: &Selected,
     target: &TargetPlan,
     submit: &SubmitPlan,
     loaded: &LoadedConfig,
+    artifact: Option<artifact::Plan>,
     requested: bool,
     refusal: &mut crate::report::wire::Refusal,
 ) -> Result<ExitCode, Error> {
@@ -51,10 +53,26 @@ pub(crate) fn run(
         kind: crate::report::JobKind::Submit,
     });
     refusal.timing.started_at = registered.started_at;
-    let frozen = registered
-        .inputs()
-        .freeze_sources(&CapturedSource::from_target(target), &selected.dir)
-        .map_err(|e| Error::Workspace(e.to_string()))?;
+    let store = crate::tests_store::TestStore::new(selected.dir.clone());
+    let frozen = if let Some(artifact) = &artifact {
+        if let Some(check) = loaded.judging().map_err(super::super::config_error)? {
+            registered
+                .inputs()
+                .freeze_judged(&store, &artifact.tests, target, check, &selected.dir)
+        } else {
+            registered.inputs().freeze(
+                &store,
+                &artifact.tests,
+                &CapturedSource::from_target(target),
+                &selected.dir,
+            )
+        }
+    } else {
+        registered
+            .inputs()
+            .freeze_sources(&CapturedSource::from_target(target), &selected.dir)
+    }
+    .map_err(|e| Error::Workspace(e.to_string()))?;
     let inputs: Vec<_> = frozen
         .sources()
         .files()
@@ -120,65 +138,120 @@ pub(crate) fn run(
         iterations.push(iteration(Role::SubmitProbe, stage));
     }
     iterations.push(iteration(Role::Submit, submit_stage));
-    let mut ready = crate::jobs::prepare_command_job(
-        registered,
-        selected.root.clone(),
-        Some((
-            problem,
-            ReportPresentation {
-                problem_name: selected
-                    .dir
-                    .file_name()
-                    .expect("problem")
-                    .to_string_lossy()
-                    .into_owned(),
-                problem_kind: loaded
-                    .problem_kind()
-                    .map_err(super::super::config_error)?
-                    .into(),
-                target_name: Some("solution".into()),
-                published_limits: None,
-            },
-        )),
-        &[],
-    )
-    .map_err(|e| Error::Workspace(e.to_string()))?;
-    ready.target = Some(target.clone());
-    let mut capture =
-        crate::jobs::engine::CaptureReport::from_sources(check.clone(), frozen.sources().files());
-    let source_paths = |role| {
-        frozen
-            .sources()
-            .files()
-            .iter()
-            .filter(|f| f.role == role)
-            .map(|f| f.problem_path.components().iter().collect::<PathBuf>())
-            .collect::<Vec<_>>()
+    let file_io = if artifact.is_some() {
+        loaded
+            .file_io()
+            .map_err(super::super::config_error)?
+            .map(|io| io.value)
+    } else {
+        None
     };
-    let bytes = crate::report::wire::encode_capture_manifest(
-        transport::platform(),
-        &ready.id,
-        &check,
-        &source_paths(storage::inputs::SourceRole::Source),
-        &source_paths(storage::inputs::SourceRole::Support),
-        &capture.lists_sha256,
-        &[],
-    )
-    .map_err(|e| Error::Internal(e.to_string()))?;
-    let mut reservation = ready
-        .budget
-        .reserve(2 * bytes.len() as u64)
+    let presentation = ReportPresentation {
+        problem_name: selected
+            .dir
+            .file_name()
+            .expect("problem")
+            .to_string_lossy()
+            .into_owned(),
+        problem_kind: loaded
+            .problem_kind()
+            .map_err(super::super::config_error)?
+            .into(),
+        target_name: Some("solution".into()),
+        published_limits: None,
+    };
+    let mut ready: crate::jobs::ReadyExecutionJob<'_> = if let Some(artifact) = &artifact {
+        let ready = Box::new(
+            crate::jobs::prepare_submit_job(
+                registered,
+                frozen,
+                target,
+                crate::jobs::PrepareJobInputs {
+                    workspace_root: selected.root.clone(),
+                    problem,
+                    report: presentation,
+                    baseline: baseline.clone(),
+                    platform: Platform::host(),
+                    build_bytes: retention.build_bytes.value,
+                    judge_options: crate::jobs::plan::JudgeOptions {
+                        hooks: 0,
+                        output_file: file_io.as_ref().is_some_and(|io| io.output.is_some()),
+                    },
+                    probe: &exec::NativeProbe,
+                },
+                &artifact.external.path,
+                iterations.len(),
+                &check,
+            )
+            .map_err(|e| Error::Workspace(e.to_string()))?,
+        );
+        (*ready).into()
+    } else {
+        let mut ready = crate::jobs::prepare_command_job(
+            registered,
+            selected.root.clone(),
+            Some((
+                problem,
+                ReportPresentation {
+                    problem_name: selected
+                        .dir
+                        .file_name()
+                        .expect("problem")
+                        .to_string_lossy()
+                        .into_owned(),
+                    problem_kind: loaded
+                        .problem_kind()
+                        .map_err(super::super::config_error)?
+                        .into(),
+                    target_name: Some("solution".into()),
+                    published_limits: None,
+                },
+            )),
+            &[],
+        )
         .map_err(|e| Error::Workspace(e.to_string()))?;
+        ready.target = Some(target.clone());
+        let mut capture = crate::jobs::engine::CaptureReport::from_sources(
+            check.clone(),
+            frozen.sources().files(),
+        );
+        let source_paths = |role| {
+            frozen
+                .sources()
+                .files()
+                .iter()
+                .filter(|f| f.role == role)
+                .map(|f| f.problem_path.components().iter().collect::<PathBuf>())
+                .collect::<Vec<_>>()
+        };
+        let bytes = crate::report::wire::encode_capture_manifest(
+            transport::platform(),
+            &ready.id,
+            &check,
+            &source_paths(storage::inputs::SourceRole::Source),
+            &source_paths(storage::inputs::SourceRole::Support),
+            &capture.lists_sha256,
+            &[],
+        )
+        .map_err(|e| Error::Internal(e.to_string()))?;
+        let mut reservation = ready
+            .budget
+            .reserve(2 * bytes.len() as u64)
+            .map_err(|e| Error::Workspace(e.to_string()))?;
+        let guard = WorkspaceGuard::leased(&ready.owner);
+        let capture_path = ready.dir.join("inputs").join("capture.json");
+        let published = storage::publish_file_noclobber(&guard, &capture_path, &bytes);
+        crate::jobs::persist::account(&mut reservation, bytes.len() as u64, &published);
+        ready
+            .prune_report
+            .publications
+            .push((capture_path, published?));
+        capture.manifest = Some("inputs/capture.json".into());
+        ready.capture_report = Some(capture);
+        drop(guard);
+        ready
+    };
     let guard = WorkspaceGuard::leased(&ready.owner);
-    let capture_path = ready.dir.join("inputs").join("capture.json");
-    let published = storage::publish_file_noclobber(&guard, &capture_path, &bytes);
-    crate::jobs::persist::account(&mut reservation, bytes.len() as u64, &published);
-    ready
-        .prune_report
-        .publications
-        .push((capture_path, published?));
-    capture.manifest = Some("inputs/capture.json".into());
-    ready.capture_report = Some(capture);
     let out = ready.dir.join("submit").join("out");
     guard.create_dir_all(&out)?;
     let primary = if uses(&submit.stage, Placeholder::SubmitFile) {
@@ -225,8 +298,13 @@ pub(crate) fn run(
             message: "submission tool has no version probe".into(),
         });
     }
+    ready.cwd_bytes = Some(retention.cwd_bytes.value);
+    let tested = artifact.is_some();
     let state = Box::new(State {
         report: Submission {
+            tested: false,
+            test_check: artifact.as_ref().map(|a| a.check.clone()),
+            external_dir: None,
             id: None,
             publication: Publication::NotAttempted {
                 reason: "not_eligible",
@@ -256,6 +334,12 @@ pub(crate) fn run(
             language: target.language.value.clone(),
             files: Vec::new(),
             stage: Some(Box::new(StageManifest {
+                // Reserve the maximal fixed-width test evidence at selection.
+                test: tested.then(|| super::super::records::ArtifactTest {
+                    verdict: "scored",
+                    tests: 10_000,
+                    score: Some("9".repeat(32)),
+                }),
                 profile: target.profile.as_ref().map(|p| p.value.clone()),
                 job: ready.id.to_string(),
                 judge,
@@ -282,23 +366,36 @@ pub(crate) fn run(
         requested,
         probe_succeeded: submit.version.is_none(),
         infrastructure: false,
+        cancelled: false,
+        artifact,
+        sources: target
+            .sources
+            .iter()
+            .map(|s| s.value.components().join("/"))
+            .collect(),
     });
     let (mut executor, credit) = SupervisorExecutor::start_job()
         .map_err(|e| Error::Infrastructure(format!("creation worker: {e:?}")))?;
     let mut persistence = crate::jobs::persist::JobPersistence::for_execution(&ready, Some(credit))
         .map_err(|e| Error::Infrastructure(e.to_string()))?;
-    let engine = Engine::with_cancellation(
-        ready,
+    let request = if tested {
+        JobRequest::Test {
+            comparator: target.compare.value.clone(),
+        }
+    } else {
         JobRequest::Iterations {
             kind: CommandKind::Submit,
-            iterations,
+            iterations: std::mem::take(&mut iterations),
             needs_build: false,
             keep_going: true,
-        },
-        cancel,
-    )
-    .map_err(super::super::config_error)?
-    .submission(state);
+        }
+    };
+    let engine = Engine::with_cancellation(ready, request, cancel)
+        .map_err(super::super::config_error)?
+        .file_io(file_io)
+        .map_err(super::super::config_error)?
+        .submission(state, iterations)
+        .map_err(super::super::config_error)?;
     let events = if let MachineMode::Events { output } = mode {
         Some(delivery.take().expect("delivery").start_events(
             engine.events().subscribe().expect("subscriber"),
@@ -328,7 +425,14 @@ pub(crate) fn run(
         .as_ref()
         .expect("submission evidence");
     if let Some(id) = &submission.id {
-        crate::stderrln!("submission {id} (stage, untested)");
+        crate::stderrln!(
+            "submission {id} (stage, {})",
+            if submission.tested {
+                "tested"
+            } else {
+                "untested"
+            }
+        );
     }
     if let Some(path) = &submission.path {
         crate::stderrln!("path: {}", path.display());

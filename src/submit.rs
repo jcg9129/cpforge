@@ -8,7 +8,7 @@ pub(crate) use records::valid_id;
 use std::path::{Path, PathBuf};
 
 use crate::cli::SubmitArgs;
-use crate::config::{self, ConfigRequest, LoadedConfig, SubmitMode, SubmitPlan, TargetPlan};
+use crate::config::{self, ConfigRequest, SubmitMode, SubmitPlan, TargetPlan};
 use crate::error::Error;
 use crate::exec::{self, Context, InvocationDirs, ProblemBinding, SubmitBindings, TargetBindings};
 use crate::exit::ExitCode;
@@ -140,7 +140,7 @@ fn preflight(
         )));
     }
     let target = loaded.target().map_err(config_error)?;
-    if mode == SubmitMode::Stage {
+    let artifact = if mode == SubmitMode::Stage {
         let submit = loaded
             .submit()
             .map_err(config_error)?
@@ -176,8 +176,12 @@ fn preflight(
             dir: selected.dir.clone(),
         });
         *refusal = Some(Box::new(evidence));
+        let artifact = test
+            .then(|| stage::artifact::Plan::new(&loaded, &target, &selected, &submit))
+            .transpose()?;
         // The remaining checks establish the selected configuration without admission.
-        stage_preflight(&loaded, &target, &submit, &selected, args, test)?;
+        stage_preflight(&target, &submit, &selected, args)?;
+        artifact
     } else {
         if target.solution_files.is_empty() {
             return Err(Error::Config(
@@ -194,7 +198,8 @@ fn preflight(
             .collect();
         storage::inputs::sources::validate_declarations(&files, &selected.dir)
             .map_err(config_error)?;
-    }
+        None
+    };
     let clipboard = loaded
         .submit_settings()
         .map_err(config_error)?
@@ -203,12 +208,6 @@ fn preflight(
     let requested = args.copy || (clipboard && !args.no_copy);
     if mode == SubmitMode::Stage {
         let submit = loaded.submit().map_err(config_error)?.expect("stage mode");
-        if submit.test.value && !args.no_test {
-            return Err(Error::Config(
-                "artifact testing is not available yet; use --no-test or submit.test = false"
-                    .into(),
-            ));
-        }
         stage::check_current(&selected)?;
         return stage::run(
             args,
@@ -216,6 +215,7 @@ fn preflight(
             &target,
             &submit,
             &loaded,
+            artifact,
             requested,
             refusal.as_deref_mut().expect("stage refusal"),
         );
@@ -254,21 +254,11 @@ fn preflight(
 }
 
 fn stage_preflight(
-    loaded: &LoadedConfig,
     target: &TargetPlan,
     submit: &SubmitPlan,
     selected: &selection::Selected,
     args: &SubmitArgs,
-    test: bool,
 ) -> Result<(), Error> {
-    if test {
-        let base = loaded
-            .submit_settings()
-            .map_err(config_error)?
-            .test_dir
-            .map_or_else(std::env::temp_dir, |path| path.value);
-        test_base(&base, &selected.root)?;
-    }
     // Prospective paths suffice for phase 3: nothing is created or opened in
     // this reserved subtree. Execution will allocate a real job before capture.
     let job = selected

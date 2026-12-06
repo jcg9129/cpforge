@@ -66,6 +66,7 @@ pub struct Hook {
 }
 #[derive(Clone, Debug)]
 pub enum WarningKind {
+    SubmitTestDir,
     ToolUnpinned,
     Clipboard(crate::submit::clipboard::Clipboard),
     JudgeScratch {
@@ -203,6 +204,9 @@ pub enum ToolVersion {
 /// Frozen stage submission evidence; artifact testing adds its own evidence.
 #[derive(Clone, Debug)]
 pub struct Submission {
+    pub tested: bool,
+    pub test_check: Option<crate::jobs::CaptureCheck>,
+    pub external_dir: Option<(PathBuf, &'static str)>,
     pub id: Option<String>,
     pub publication: SubmissionPublication,
     pub preparation: SubmissionPreparation,

@@ -391,10 +391,46 @@ impl<'probe> Engine<'probe> {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(crate) fn submission(mut self, state: Box<crate::submit::stage::State>) -> Self {
+    pub(crate) fn submission(
+        mut self,
+        state: Box<crate::submit::stage::State>,
+        prefix: Vec<Iteration>,
+    ) -> Result<Self, PlanError> {
+        if state.report.test_check.is_some() {
+            let count = prefix.len() as u32;
+            if self.ready.judging.is_none() {
+                for planned in &mut self.plan {
+                    planned.index += count;
+                }
+            }
+            let mut plan = Vec::with_capacity(prefix.len() + self.plan.len());
+            for iteration in prefix {
+                let stage = match iteration.role {
+                    Role::SubmitProbe => Stage::SubmitProbe,
+                    Role::Submit => Stage::Submit,
+                    _ => return Err(PlanError::InvalidIteration),
+                };
+                plan.push(PlannedExecution {
+                    index: plan.len() as u32,
+                    stage,
+                    role: iteration.role,
+                    recipe: iteration.recipe,
+                    stdin: None,
+                    depends_on_build: false,
+                    test: None,
+                });
+            }
+            plan.append(&mut self.plan);
+            self.plan = plan;
+        }
+        if self.plan.len() > MAX_EXECUTIONS {
+            return Err(PlanError::TooManyExecutions);
+        }
+        self.kind = JobKind::Submit;
         self.capture_enabled = true;
         self.submission = Some(state);
-        self
+        self.validate_report_reservation()?;
+        Ok(self)
     }
 
     /// Attach already prepared hooks to phase H, sharing this job's resources.
@@ -680,6 +716,7 @@ impl<'probe> Engine<'probe> {
             staged: &staged,
             runs: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             frozen_outputs: Default::default(),
+            external_setup_failed: Default::default(),
             dir: &ready.dir,
             workspace: &ready.workspace,
             problem: ready.problem.as_ref(),
@@ -761,6 +798,7 @@ impl<'probe> Engine<'probe> {
             generated.extend(request.generated());
         }
         let judged = !details.roles.is_empty();
+        let mut artifact_runs = 0_u32;
         let mut plan = plan.into_iter().peekable();
         while let Some(planned) = plan.next() {
             if kind == JobKind::Cmd && executions.len() == 1 {
@@ -769,7 +807,9 @@ impl<'probe> Engine<'probe> {
             let earlier_retention_refusal = admission_closed;
             #[cfg(any(test, feature = "storage-test-hooks"))]
             context.phase_point(Point::BeforeAdmission(planned.index));
-            if kind == JobKind::Submit {
+            if kind == JobKind::Submit
+                && matches!(planned.stage, Stage::SubmitProbe | Stage::Submit)
+            {
                 crate::storage::crash::barrier(if planned.stage == Stage::SubmitProbe {
                     "submit.before_probe"
                 } else {
@@ -816,6 +856,22 @@ impl<'probe> Engine<'probe> {
             let mut execution = if let Some(reason) = skip {
                 skipped(planned, reason)
             } else {
+                if !matches!(planned.stage, Stage::SubmitProbe | Stage::Submit) {
+                    if let Some(state) = submission.as_mut() {
+                        let setup_failed = state.prepare_external(&ready);
+                        context.external_setup_failed.set(setup_failed);
+                        // The failed execution still gets its Setup record;
+                        // later executions use ordinary dependency/admission
+                        // skips rather than a fabricated submit failure.
+                        admission_closed |= setup_failed;
+                        if matches!(planned.role, Role::Test { .. }) {
+                            artifact_runs += 1;
+                            crate::storage::crash::barrier(&format!(
+                                "submit.test_started#{artifact_runs}"
+                            ));
+                        }
+                    }
+                }
                 Box::pin(context.execute(
                     planned,
                     active_target,
@@ -971,7 +1027,9 @@ impl<'probe> Engine<'probe> {
             }
 
             if let Some(test) = execution.plan.test.as_ref().filter(|_| {
-                kind == JobKind::Test && !judged && matches!(execution.plan.role, Role::Test { .. })
+                matches!(kind, JobKind::Test | JobKind::Submit)
+                    && !judged
+                    && matches!(execution.plan.role, Role::Test { .. })
             }) {
                 let test = test.clone();
                 let check = context.check(
@@ -1220,6 +1278,14 @@ impl<'probe> Engine<'probe> {
                 message: "judge staged copies could not be removed".into(),
             });
         }
+        if let Some(state) = submission.as_mut() {
+            if caught(async { state.remove_external(&ready) })
+                .await
+                .is_err()
+            {
+                record_internal(&cancel, Invariant::JobEvidence, InternalLocus::Job);
+            }
+        }
         let scoring = details
             .target
             .as_ref()
@@ -1231,16 +1297,27 @@ impl<'probe> Engine<'probe> {
                 .flatten();
         let primary: Vec<_> = executions.iter().map(|e| e.result.clone()).collect();
         let test_verdicts: Vec<_> = tests.iter().filter_map(|t| t.verdict.clone()).collect();
+        // Probe/selection failures have precedence over the deliberately skipped
+        // test plan. Deriving an ordinary test verdict from only NotRun entries
+        // would invent JobEvidence instead of the submit failure.
+        let artifact_test = submission.as_ref().is_some_and(|s| {
+            s.report.test_check.is_some()
+                && matches!(s.report.preparation, SubmissionPreparation::Selected)
+        });
         let mut result = {
             let mut state = cancel.lock();
             let mut result = report::job_verdict(&report::JobInput {
                 roles: &details.roles,
                 scoring,
-                kind,
+                kind: if artifact_test { JobKind::Test } else { kind },
                 build: build.as_ref().map(|b| &b.result),
                 primary: &primary,
-                tests: &test_verdicts,
-                selected_tests: if kind == JobKind::Test {
+                tests: if kind == JobKind::Submit && !artifact_test {
+                    &[]
+                } else {
+                    &test_verdicts
+                },
+                selected_tests: if kind == JobKind::Test || artifact_test {
                     tests.len() as u32
                 } else {
                     0
@@ -1253,10 +1330,11 @@ impl<'probe> Engine<'probe> {
                 result.primary_verdict = verdict;
                 result.verdict = verdict;
             }
-            if let Some(submission) = &submission {
+            if let Some(submission) = submission.as_mut() {
                 let verdict = submission.verdict(result.primary_verdict);
                 result.primary_verdict = verdict;
                 result.verdict = verdict;
+                submission.test_evidence(verdict, tests.len(), details.score.as_ref());
             }
             state.internal = result.internal.clone();
             state.primary = Some(result.primary_verdict);
@@ -1725,6 +1803,7 @@ struct Context<'a> {
     staged: &'a std::collections::BTreeMap<u32, Vec<crate::jobs::roles::StagedFile>>,
     runs: std::cell::RefCell<std::collections::BTreeMap<u32, RunId>>,
     frozen_outputs: std::cell::RefCell<std::collections::BTreeMap<u32, u64>>,
+    external_setup_failed: std::cell::Cell<bool>,
     /// Set while this job's post-run cwd walker runs (at most one).
     cwd_walker: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(any(test, feature = "storage-test-hooks"))]
@@ -1927,6 +2006,14 @@ impl Context<'_> {
             interrupted: false,
             scratch: None,
         });
+        if self.external_setup_failed.replace(false) {
+            failure = Some(StartFailure {
+                reason: NotStartedReason::Setup,
+                api: None,
+                os_error: None,
+                invalid_limit: None,
+            });
+        }
         if let (Some(iteration), Some(stage)) = (iteration.as_ref(), stage.as_mut()) {
             use stress::BatchRole;
             let args = match &mut stage.command {
@@ -2654,7 +2741,7 @@ async fn caught<T>(future: impl Future<Output = T>) -> Result<T, ()> {
 /// on the same test (see `run`), so runs are counted, not distinct ids.
 fn report_populations(kind: JobKind, plan: &[PlannedExecution], selected: usize) -> (usize, usize) {
     let tests = match kind {
-        JobKind::Test => selected,
+        JobKind::Test | JobKind::Submit => selected,
         JobKind::Cmd => {
             let mut previous = None;
             let mut runs = 0;

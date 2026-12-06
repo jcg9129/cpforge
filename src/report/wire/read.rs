@@ -255,12 +255,14 @@ fn validate_file_io_members(value: &serde_json::Value) -> Result<()> {
         .map(read_file_io)
         .transpose()?;
     if io.is_some()
-        && (value.get("command").and_then(serde_json::Value::as_str) != Some("test")
-            || value
-                .get("problem")
-                .and_then(|v| v.get("kind"))
-                .and_then(serde_json::Value::as_str)
-                == Some("interactive"))
+        && (!matches!(
+            value.get("command").and_then(serde_json::Value::as_str),
+            Some("test" | "submit_prep")
+        ) || value
+            .get("problem")
+            .and_then(|v| v.get("kind"))
+            .and_then(serde_json::Value::as_str)
+            == Some("interactive"))
     {
         return Err(Error("file I/O is only applied to test jobs"));
     }

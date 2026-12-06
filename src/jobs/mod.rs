@@ -38,7 +38,7 @@ pub mod roles;
 
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::build::{self, BuildArea, BuildId, PlanInputs, PlannedTarget};
@@ -274,6 +274,36 @@ pub fn prepare_job<'probe>(
     target: &TargetPlan,
     inputs: PrepareJobInputs<'probe>,
 ) -> Result<ReadyJob<'probe>, ReadyError> {
+    prepare_job_inner(registered, frozen, target, inputs, None)
+}
+
+/// Bind only the artifact target to D; roles retain their ordinary captures.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn prepare_submit_job<'probe>(
+    registered: RegisteredJob,
+    frozen: FrozenInputs,
+    target: &TargetPlan,
+    inputs: PrepareJobInputs<'probe>,
+    external: &Path,
+    prefix: usize,
+    capture_check: &CaptureCheck,
+) -> Result<ReadyJob<'probe>, ReadyError> {
+    prepare_job_inner(
+        registered,
+        frozen,
+        target,
+        inputs,
+        Some((external, prefix, capture_check)),
+    )
+}
+
+fn prepare_job_inner<'probe>(
+    registered: RegisteredJob,
+    frozen: FrozenInputs,
+    target: &TargetPlan,
+    inputs: PrepareJobInputs<'probe>,
+    submission: Option<(&Path, usize, &CaptureCheck)>,
+) -> Result<ReadyJob<'probe>, ReadyError> {
     if frozen.job_dir() != registered.dir.as_path() {
         return Err(ReadyError::WrongJob {
             registered: registered.dir.clone(),
@@ -334,7 +364,8 @@ pub fn prepare_job<'probe>(
     };
     let area = BuildArea::new(create("builds")?).map_err(ReadyError::Storage)?;
     let outputs = if target.build.is_some() {
-        let id = BuildId::new("r00000").expect("first build admission id");
+        let id = BuildId::new(format!("r{:05}", submission.map_or(0, |(_, n, _)| n)))
+            .expect("first build admission id");
         Some(build::allocate(&area, id).map_err(ReadyError::Storage)?)
     } else {
         None
@@ -342,7 +373,21 @@ pub fn prepare_job<'probe>(
     let planned_target = build::plan_target(
         target,
         PlanInputs {
-            sources: frozen.sources().source_bindings(),
+            sources: submission.map_or_else(
+                || frozen.sources().source_bindings(),
+                |(external, _, _)| {
+                    target
+                        .sources
+                        .iter()
+                        .map(|f| {
+                            f.value
+                                .components()
+                                .iter()
+                                .fold(external.to_owned(), |p, c| p.join(c))
+                        })
+                        .collect()
+                },
+            ),
             dirs: InvocationDirs {
                 run_cwd: cwd.clone(),
                 problem: Some(inputs.problem.clone()),
@@ -374,7 +419,12 @@ pub fn prepare_job<'probe>(
                 .cwd,
         ),
     };
-    let capture_check = guard::check_capture(
+    let check = if submission.is_some() {
+        guard::check_artifact_capture
+    } else {
+        guard::check_capture
+    };
+    let capture_check = check(
         stage,
         arguments,
         &stage_cwd,
@@ -383,9 +433,19 @@ pub fn prepare_job<'probe>(
         inputs.platform,
     )
     .map_err(ReadyError::Guard)?;
+    let capture_check = submission.map_or(capture_check, |(_, _, check)| check.clone());
     let (manifest, sources, frozen_judging) = frozen.into_parts();
     let mut judging = frozen_judging
-        .map(|frozen| roles::prepare_roles(*frozen, &manifest, target, &registered, &inputs))
+        .map(|frozen| {
+            roles::prepare_roles(
+                *frozen,
+                &manifest,
+                target,
+                &registered,
+                &inputs,
+                submission.map_or(0, |(_, n, _)| n),
+            )
+        })
         .transpose()?
         .map(Box::new);
     if let Some(judging) = judging.as_mut().filter(|j| {

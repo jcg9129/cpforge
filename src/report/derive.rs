@@ -214,6 +214,8 @@ pub fn build_result(execution: &ExecutionResult, post: &PostBuild) -> BuildResul
     if let Coverage::Skipped { reason } = execution.coverage {
         return if reason == SkipReason::Cancelled {
             BuildResult::Cancelled
+        } else if reason == SkipReason::SubmitNotSucceeded {
+            BuildResult::Skipped { reason }
         } else {
             BuildResult::InternalError {
                 invariant: Invariant::BuildCoverage,

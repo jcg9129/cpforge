@@ -1302,7 +1302,7 @@ fn plan_invocation(
     })
 }
 
-fn refuse_test_overrides<'a>(
+pub(crate) fn refuse_test_overrides<'a>(
     entries: impl IntoIterator<Item = &'a crate::tests_store::TestEntry>,
 ) -> Result<(), Error> {
     let errors = entries
@@ -1547,7 +1547,7 @@ fn ready_error(error: ReadyError) -> Error {
     }
 }
 
-fn preflight(
+pub(crate) fn preflight(
     selected: &Selected,
     target: &TargetPlan,
     baseline: &Baseline,

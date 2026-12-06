@@ -21,18 +21,22 @@ use crate::report::{JobVerdict, RunClass};
 use crate::selection::Selected;
 use crate::storage::{self, Record, WorkspaceGuard, WorkspaceLock, budget::JobBudget};
 
+pub(crate) mod artifact;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod command;
+mod external;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) use command::run;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[allow(clippy::too_many_arguments)] // Same entry point on unsupported execution platforms.
 pub(super) fn run(
     _args: &crate::cli::SubmitArgs,
     _selected: &Selected,
     _target: &crate::config::TargetPlan,
     _submit: &SubmitPlan,
     _loaded: &crate::config::LoadedConfig,
+    _artifact: Option<artifact::Plan>,
     _clipboard: bool,
     _refusal: &mut crate::report::wire::Refusal,
 ) -> Result<crate::exit::ExitCode, Error> {
@@ -83,16 +87,34 @@ pub(crate) struct State {
     pub(super) requested: bool,
     pub(super) probe_succeeded: bool,
     pub(super) infrastructure: bool,
+    pub(super) cancelled: bool,
+    pub(super) artifact: Option<artifact::Plan>,
+    pub(super) sources: Vec<String>,
 }
 
 impl State {
     pub fn blocks(&self, stage: Stage) -> bool {
-        stage != Stage::SubmitProbe && self.plan.version.is_some() && !self.probe_succeeded
+        if stage == Stage::SubmitProbe {
+            return false;
+        }
+        if self.plan.version.is_some() && !self.probe_succeeded {
+            return true;
+        }
+        stage != Stage::Submit && !matches!(self.report.preparation, Preparation::Selected)
     }
 
     pub fn observe(&mut self, execution: &ExecutionReport, budget: &Arc<JobBudget>) {
         if execution.plan.stage == Stage::Submit && execution.run.is_some() {
             self.report.path = Some(self.out.clone());
+        }
+        if matches!(
+            execution.result.class,
+            Some(RunClass::Infrastructure { .. })
+        ) {
+            self.infrastructure = true;
+        }
+        if execution.result.class == Some(RunClass::Cancelled) {
+            self.cancelled = true;
         }
         if execution.result.class != Some(RunClass::ExitedZero) {
             return;
@@ -155,6 +177,32 @@ impl State {
                         } else if let [file] = self.manifest.files.as_slice() {
                             tool.primary = Some(file.path.clone());
                         }
+                        if self.artifact.is_some() {
+                            let provided: Vec<_> = tool
+                                .inputs
+                                .iter()
+                                .filter(|f| !tool.solutions.iter().any(|s| equivalent(s, &f.path)))
+                                .map(|f| f.path.clone())
+                                .collect();
+                            if let Some(file) = self
+                                .manifest
+                                .files
+                                .iter()
+                                .find(|f| provided.iter().any(|p| equivalent(p, &f.path)))
+                            {
+                                let path = file.path.clone();
+                                self.invalid("provided_collision", Some(path));
+                                return;
+                            }
+                            if let Some(source) = self.sources.iter().find(|s| {
+                                !provided.iter().any(|p| equivalent(p, s))
+                                    && !self.manifest.files.iter().any(|f| equivalent(&f.path, s))
+                            }) {
+                                let path = source.clone();
+                                self.invalid("source_missing", Some(path));
+                                return;
+                            }
+                        }
                         if self.manifest.render_bounded().is_err() {
                             self.invalid("manifest_too_large", None);
                             return;
@@ -183,8 +231,8 @@ impl State {
         if ordinary == JobVerdict::Infrastructure || self.infrastructure {
             return JobVerdict::Infrastructure;
         }
-        if ordinary == JobVerdict::Cancelled {
-            return ordinary;
+        if ordinary == JobVerdict::Cancelled || self.cancelled {
+            return JobVerdict::Cancelled;
         }
         if matches!(self.report.tool_version, Some(ToolVersion::Mismatch(_))) {
             return JobVerdict::SubmitVersionMismatch;
@@ -192,7 +240,98 @@ impl State {
         if !matches!(self.report.preparation, Preparation::Selected) {
             return JobVerdict::SubmitFailed;
         }
-        JobVerdict::Succeeded
+        if self.artifact.is_some() {
+            ordinary
+        } else {
+            JobVerdict::Succeeded
+        }
+    }
+
+    /// Lazily create D only after successful selection and before its first run.
+    /// The returned flag becomes NotStarted{Setup} on that execution.
+    pub fn prepare_external(&mut self, ready: &ReadyExecutionJob<'_>) -> bool {
+        let Some(artifact) = self.artifact.as_mut() else {
+            return false;
+        };
+        let tool = self.manifest.stage.as_ref().expect("stage manifest");
+        let mut copies = Vec::new();
+        for file in &tool.inputs {
+            if !tool.solutions.iter().any(|s| equivalent(s, &file.path)) {
+                copies.push((
+                    super::records::relative(&ready.dir.join("inputs").join("src"), &file.path),
+                    file,
+                ));
+            }
+        }
+        for file in &self.manifest.files {
+            copies.push((super::records::relative(&self.out, &file.path), file));
+        }
+        let files: Vec<_> = copies
+            .iter()
+            .map(|(path, file)| (path.as_path(), *file))
+            .collect();
+        if artifact
+            .external
+            .prepare(&ready.dir, ready.id.as_str(), &files, &ready.budget)
+            .is_err()
+        {
+            self.infrastructure = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn remove_external(&mut self, ready: &ReadyExecutionJob<'_>) {
+        let Some(artifact) = self.artifact.as_mut() else {
+            return;
+        };
+        let removed = artifact
+            .external
+            .remove(&ready.dir, ready.id.as_str(), &ready.budget);
+        if artifact.external.created {
+            self.report.external_dir = Some((
+                artifact.external.path.clone(),
+                if removed.is_ok() {
+                    "removed"
+                } else {
+                    "leftover"
+                },
+            ));
+        }
+        if let Err(error) = removed {
+            self.warnings.push(WireWarning {
+                kind: WarningKind::SubmitTestDir,
+                message: format!("external test directory left over: {error}"),
+            });
+        }
+    }
+
+    pub fn test_evidence(
+        &mut self,
+        verdict: JobVerdict,
+        tests: usize,
+        score: Option<&crate::report::AggregateScore>,
+    ) {
+        let full = matches!(
+            score,
+            Some(crate::report::AggregateScore::Points { full: true, .. })
+        );
+        let eligible = verdict == JobVerdict::Passed || verdict == JobVerdict::Scored && full;
+        self.report.tested = self.artifact.is_some() && eligible;
+        if self.report.tested {
+            self.manifest.stage.as_mut().expect("stage manifest").test =
+                Some(super::records::ArtifactTest {
+                    verdict: verdict.wire_token(),
+                    tests: tests as u32,
+                    score: match score {
+                        Some(crate::report::AggregateScore::Points { value, .. }) => {
+                            Some(value.to_string())
+                        }
+                        _ => None,
+                    },
+                });
+        }
     }
 
     pub fn publish(
@@ -202,7 +341,7 @@ impl State {
         ready: &ReadyExecutionJob<'_>,
         cancel: &CancelState,
     ) {
-        if verdict == JobVerdict::Succeeded {
+        if verdict == JobVerdict::Succeeded || self.report.tested {
             storage::crash::barrier("submit.before_publication");
             if let Err(error) = self.publish_inner(cutoff, ready, cancel) {
                 self.report.publication = Publication::NotPublished {
@@ -455,4 +594,12 @@ pub(super) fn inputs_digest(files: &[File]) -> [u8; 32] {
         hash.update(file.bytes.to_le_bytes());
     }
     hash.finalize().into()
+}
+
+fn equivalent(a: &str, b: &str) -> bool {
+    if cfg!(target_os = "linux") {
+        a == b
+    } else {
+        a.eq_ignore_ascii_case(b)
+    }
 }

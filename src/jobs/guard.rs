@@ -59,7 +59,7 @@ impl fmt::Display for GuardError {
             }
             Self::Operand { element, candidate } => write!(
                 f,
-                "element {element:?}, candidate {candidate:?} resolves inside the workspace outside the job"
+                "element {element:?}, candidate {candidate:?} resolves to workspace content rejected by the capture guard"
             ),
         }
     }
@@ -77,6 +77,32 @@ pub fn check_capture(
     job: &Path,
     platform: Platform,
 ) -> Result<CaptureCheck, GuardError> {
+    check_inner(stage, arguments, cwd, workspace, job, platform, false)
+}
+
+/// Submission tests also reject the job's captured workspace inputs.
+pub(crate) fn check_artifact_capture(
+    stage: &crate::config::StagePlan,
+    arguments: &ExpandedArguments,
+    cwd: &Path,
+    workspace: &Path,
+    job: &Path,
+    platform: Platform,
+) -> Result<CaptureCheck, GuardError> {
+    check_inner(stage, arguments, cwd, workspace, job, platform, true)
+}
+
+#[allow(clippy::too_many_arguments)] // Same guard with one additional rejected area.
+fn check_inner(
+    stage: &crate::config::StagePlan,
+    arguments: &ExpandedArguments,
+    cwd: &Path,
+    workspace: &Path,
+    job: &Path,
+    platform: Platform,
+    reject_inputs: bool,
+) -> Result<CaptureCheck, GuardError> {
+    let inputs = lexical(job.join("inputs").as_os_str().as_encoded_bytes(), platform);
     let texts = match &stage.command {
         StageCommand::Argv(argv) => argv,
         StageCommand::Shell { args, .. } => args,
@@ -101,7 +127,9 @@ pub fn check_capture(
     if !job.inside(&workspace) {
         return Err(GuardError::JobOutsideWorkspace);
     }
-    let forbidden = |path: &LexicalPath| path.inside(&workspace) && !path.inside(&job);
+    let forbidden = |path: &LexicalPath| {
+        (path.inside(&workspace) && !path.inside(&job)) || (reject_inputs && path.inside(&inputs))
+    };
     if forbidden(&cwd) {
         return Err(GuardError::CwdPath);
     }

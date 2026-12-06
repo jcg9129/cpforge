@@ -62,6 +62,7 @@ pub(super) fn prepare_roles<'probe>(
     target: &TargetPlan,
     registered: &crate::storage::admission::RegisteredJob,
     inputs: &PrepareJobInputs<'probe>,
+    prefix: usize,
 ) -> Result<ReadyJudging<'probe>, ReadyError> {
     let stress = frozen.roles.iter().any(|r| r.role == RoleName::Generator);
     let mut plan = plan::plan_test_job(
@@ -73,6 +74,22 @@ pub(super) fn prepare_roles<'probe>(
         &registered.dir,
     )
     .map_err(ReadyError::JudgingPlan)?;
+    for execution in &mut plan.executions {
+        execution.index += prefix as u32;
+        execution.layout = plan::RunLayout::new(&registered.dir, execution.index as usize);
+    }
+    plan.report_bytes = crate::report::wire::report_reservation(
+        plan.executions.len() + prefix,
+        plan.tests,
+        0,
+        Some(plan.shape),
+    )
+    .map_err(|_| ReadyError::JudgingPlan(plan::PlanError::ReportCap))?
+        + if prefix > 0 {
+            2 * crate::report::wire::SUBMISSION_ALLOWANCE as u64
+        } else {
+            0
+        };
     for role in frozen
         .roles
         .iter()

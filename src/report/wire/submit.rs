@@ -177,7 +177,7 @@ pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
         ("files_count", n(value.files.len() as u32)),
         ("bytes", u(value.files.iter().map(|file| file.bytes).sum())),
         ("inputs_sha256", hex(&value.inputs_sha256)),
-        ("tested", b(false)),
+        ("tested", b(value.tested)),
         ("tool_version", tool),
         ("judge", opt(value.judge.as_ref(), s)),
         (
@@ -185,8 +185,22 @@ pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
             opt(value.submit_url.as_ref(), |url| nsum(url.as_bytes(), 512)),
         ),
         ("clipboard", clipboard(&value.clipboard)),
-        ("test_check", Value::Null),
-        ("external_dir", Value::Null),
+        (
+            "test_check",
+            match &value.test_check {
+                Some(check) => super::schema::capture_check(check)?,
+                None => Value::Null,
+            },
+        ),
+        (
+            "external_dir",
+            opt(value.external_dir.as_ref(), |(path, state)| {
+                obj([
+                    ("path", nsum(&native_bytes(path.as_os_str()), 1024)),
+                    ("state", s(state)),
+                ])
+            }),
+        ),
     ]);
     bounded(&submission, 17 * 1024)?;
     Ok(submission)

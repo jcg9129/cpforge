@@ -174,11 +174,13 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
     let meta = &v.details;
     let io = meta.target.as_ref().and_then(|v| v.io.as_ref());
     if io.is_some()
-        && (v.command != crate::report::JobKind::Test
-            || meta
-                .problem
-                .as_ref()
-                .is_some_and(|v| v.kind == "interactive"))
+        && (!matches!(
+            v.command,
+            crate::report::JobKind::Test | crate::report::JobKind::Submit
+        ) || meta
+            .problem
+            .as_ref()
+            .is_some_and(|v| v.kind == "interactive"))
     {
         return Err(Error("file I/O is only applied to test jobs"));
     }

@@ -517,6 +517,14 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
             (Some(token), class, check, invariant, reason, None)
         }
         LabelSubject::Build(result) => match result {
+            BuildResult::Skipped { reason } => (
+                Some(LabelToken::NotRun),
+                None,
+                None,
+                None,
+                Some(*reason),
+                None,
+            ),
             BuildResult::Succeeded => (Some(LabelToken::Ok), None, None, None, None, None),
             BuildResult::Cancelled => (Some(LabelToken::Cancelled), None, None, None, None, None),
             BuildResult::Infrastructure { causes } => {
