@@ -349,7 +349,7 @@ pub(super) fn apply(plan: &publish::SnapshotPlan, sid: &str) -> Result<Outcome, 
         }
         let state = guard.check_path(guard.root().join(".cpforge").join("state.toml"))?;
         doc["clear_selection"] = toml_edit::value(
-            matches!(selection::read_state(state), Record::Valid(state) if state.current_problem.is_some_and(|id| id.to_string() == plan.identity)),
+            matches!(selection::read_state(state), Record::Valid(state) if state.current_problem.as_ref().is_some_and(|id| id.to_string() == plan.identity)),
         );
         let mut sides = toml_edit::ArrayOfTables::new();
         for tree in ["fetch", "submit", "facts"] {
