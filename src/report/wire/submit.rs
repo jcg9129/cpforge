@@ -122,9 +122,9 @@ pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
     };
     let publication = match &value.publication {
         U::Published { current } => obj([("kind", s("published")), ("current", b(*current))]),
-        U::NotAttempted { reason } => obj([("kind", s("not_attempted")), ("reason", s(reason))]),
+        U::NotAttempted { reason } => obj([("kind", s("not_attempted")), ("reason", s(*reason))]),
         U::NotPublished { reason, message } => {
-            let mut fields = vec![("kind", s("not_published")), ("reason", s(reason))];
+            let mut fields = vec![("kind", s("not_published")), ("reason", s(*reason))];
             if let Some(message) = message {
                 fields.push(("message", text(message)));
             }
@@ -136,7 +136,7 @@ pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
         P::Selected => kind("selected"),
         P::ArtifactInvalid { reason, path } => obj([
             ("kind", s("artifact_invalid")),
-            ("reason", s(reason)),
+            ("reason", s(*reason)),
             ("path", opt(path.as_ref(), |p| nsum(p.as_bytes(), 128))),
         ]),
     };
