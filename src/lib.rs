@@ -41,6 +41,7 @@ pub mod selection;
 mod status;
 pub mod storage;
 mod stress_list;
+mod submit;
 pub mod supervisor;
 mod test_commands;
 pub mod tests_store;
@@ -70,7 +71,6 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         let unavailable = match command {
             Command::Fetch(_) => Some("fetch"),
             Command::InteractorTest { .. } => Some("interactor-test"),
-            Command::SubmitPrep(_) => Some("submit-prep"),
             Command::Archive(_) => Some("archive"),
             Command::Quarantine { command } => Some(match command {
                 cli::QuarantineCommand::Ls => "quarantine ls",
@@ -84,6 +84,9 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
     }
     match cli.command {
+        Some(Command::SubmitPrep(args)) => {
+            return submit::run(args, cli.problem.as_deref(), cli.config);
+        }
         Some(Command::Ls(args)) => return list::run(args),
         Some(Command::Search(args)) => return search::run(args),
         Some(Command::Tag(args)) => {

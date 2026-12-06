@@ -234,6 +234,9 @@ impl Expansion<'_> {
             Some(
                 Placeholder::Source
                     | Placeholder::Sources
+                    | Placeholder::SolutionSources
+                    | Placeholder::SubmitDir
+                    | Placeholder::SubmitFile
                     | Placeholder::Artifact
                     | Placeholder::ArtifactDir
                     | Placeholder::ProblemDir
@@ -295,16 +298,26 @@ impl Expansion<'_> {
     fn arguments(&mut self, texts: &[TextValue]) -> Vec<OsString> {
         let mut args: Vec<OsString> = Vec::new();
         for text in texts {
-            if text.tokens == [Token::Placeholder(Placeholder::Sources)] {
+            if let [
+                Token::Placeholder(
+                    placeholder @ (Placeholder::Sources | Placeholder::SolutionSources),
+                ),
+            ] = text.tokens.as_slice()
+            {
                 let ctx = self.ctx;
-                match ctx.sources() {
+                let sources = if *placeholder == Placeholder::Sources {
+                    ctx.sources()
+                } else {
+                    ctx.solution_sources()
+                };
+                match sources {
                     Ok(sources) => {
                         for source in sources {
-                            self.check_value(text, Some(Placeholder::Sources), source.as_os_str());
+                            self.check_value(text, Some(*placeholder), source.as_os_str());
                             args.push(source.as_os_str().to_owned());
                         }
                     }
-                    Err(kind) => self.text_error(text, Some(Placeholder::Sources), kind),
+                    Err(kind) => self.text_error(text, Some(*placeholder), kind),
                 }
             } else if let Some(value) = self.scalar(text) {
                 args.push(value);

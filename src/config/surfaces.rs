@@ -25,8 +25,8 @@ pub(super) enum Surface {
     StressRole,
 }
 
-/// Declarative defaults for future consumers; deliberately not injected into
-/// gate-1 inspection output or execution plans. Optional/derived values are absent.
+/// Registered defaults. Consumers inject only the surfaces they implement;
+/// optional and context-derived values are absent.
 pub const WORKFLOW_DEFAULTS: &str = r#"
 [status]
 values = []
@@ -200,13 +200,9 @@ impl Validator<'_> {
                 self.string(n);
             }
             (S::SubmitStage, _) => {
-                // Validate the future submit grammar without teaching gate-1
-                // stages to accept submit-only placeholders or executing them.
-                let mut view = n.clone();
-                submit_grammar_view(&mut view);
                 self.field(
                     key,
-                    &mut view,
+                    n,
                     Context::Stage {
                         command: false,
                         overlays: false,
@@ -214,7 +210,6 @@ impl Validator<'_> {
                     active,
                     overlaid,
                 );
-                adopt_view(view, n);
             }
             (S::Check, "kind") => self.choice(n, &["compare", "checker", "interactive"]),
             (S::Check, "answer") => self.choice(n, &["file", "none"]),
@@ -424,52 +419,4 @@ fn layout_valid(s: &str) -> bool {
                 == segment.bytes().filter(|b| *b == b'}').count()
                 && crate::names::PortableComponent::new(rendered).is_ok()
         })
-}
-/// Copies the phase-1 results of the validated view back onto the written
-/// node at every depth, so composition skips rejected keys and sees typed
-/// values. Text parsed from a rewritten string is not copied: its tokens
-/// would name the substitute placeholder.
-fn adopt_view(view: RawNode, n: &mut RawNode) {
-    n.invalid = view.invalid;
-    n.rejected = view.rejected;
-    n.overlay = view.overlay;
-    let rewritten = matches!(
-        (&view.value, &n.value),
-        (RawValue::String(a), RawValue::String(b)) if a != b
-    );
-    if !rewritten {
-        n.typed = view.typed;
-    }
-    match (view.value, &mut n.value) {
-        (RawValue::Array(from), RawValue::Array(to)) => {
-            for (from, to) in from.into_iter().zip(to.iter_mut()) {
-                adopt_view(from, to);
-            }
-        }
-        (RawValue::Table(from), RawValue::Table(to)) => {
-            for (key, from) in from {
-                if let Some(to) = to.get_mut(&key) {
-                    adopt_view(from, to);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-fn submit_grammar_view(n: &mut RawNode) {
-    match &mut n.value {
-        RawValue::String(s) => {
-            for (from, to) in [
-                ("{submit_dir}", "{entry}"),
-                ("{submit_file}", "{entry}"),
-                ("{judge}", "{entry}"),
-                ("{solution_sources}", "{sources}"),
-            ] {
-                *s = s.replace(from, to);
-            }
-        }
-        RawValue::Array(a) => a.iter_mut().for_each(submit_grammar_view),
-        RawValue::Table(t) => t.values_mut().for_each(submit_grammar_view),
-        _ => {}
-    }
 }

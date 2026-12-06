@@ -2,7 +2,8 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use crate::config::{
-    Artifacts, CommandPlan, HookPlan, Placeholder, Sourced, StageKind, StagePlan, TargetPlan,
+    Artifacts, CommandPlan, HookPlan, Placeholder, Sourced, StageKind, StagePlan, SubmitPlan,
+    TargetPlan,
 };
 
 use super::{PrepareError, PrepareErrorKind as Reason, PrepareErrors};
@@ -34,6 +35,17 @@ pub struct TargetBindings {
     pub artifact: Option<PathBuf>,
     pub artifact_dir: Option<PathBuf>,
     pub entry: Option<String>,
+}
+
+/// Submission bindings refer only to the caller's captured inputs and output
+/// tree. No workspace fallback exists for either source list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubmitBindings {
+    pub target: TargetBindings,
+    pub solution_sources: Vec<PathBuf>,
+    pub submit_dir: PathBuf,
+    pub submit_file: Option<PathBuf>,
+    pub judge: Option<String>,
 }
 
 /// Frozen absolute test paths supplied by job admission.
@@ -79,6 +91,7 @@ pub struct Context {
     pub(super) plan: StagePlan,
     pub(super) dirs: InvocationDirs,
     target: Option<TargetBindings>,
+    submission: Option<Box<SubmitBindings>>,
     entry: Option<String>,
     test: Option<TestBinding>,
     iteration: Option<NonZeroU64>,
@@ -151,6 +164,7 @@ impl Context {
                 dirs,
                 entry: bindings.entry.clone(),
                 target: Some(bindings),
+                submission: None,
                 test: None,
                 iteration: None,
                 target_declared: true,
@@ -249,6 +263,7 @@ impl Context {
                 plan: plan.stage.clone(),
                 dirs,
                 target,
+                submission: None,
                 entry,
                 test,
                 iteration,
@@ -268,6 +283,41 @@ impl Context {
         }
     }
 
+    pub fn submit(
+        plan: &SubmitPlan,
+        target: &TargetPlan,
+        dirs: InvocationDirs,
+        bindings: SubmitBindings,
+    ) -> Result<Self, PrepareErrors> {
+        if plan.stage.kind != StageKind::Submit
+            || bindings.target.artifact.is_some()
+            || bindings.target.artifact_dir.is_some()
+            || bindings.target.entry.as_deref() != target.entry.as_ref().map(|e| e.value.as_str())
+        {
+            return Err(PrepareErrors {
+                errors: vec![binding_error(
+                    &plan.stage,
+                    &plan.stage.cwd,
+                    "context",
+                    Reason::ContextMismatch,
+                )],
+            });
+        }
+        Ok(Self {
+            plan: plan.stage.clone(),
+            dirs,
+            entry: bindings.target.entry.clone(),
+            target: None,
+            submission: Some(Box::new(bindings)),
+            test: None,
+            iteration: None,
+            target_declared: true,
+            test_declared: false,
+            repeat_declared: false,
+            identity_requirement: None,
+        })
+    }
+
     /// Hooks expose only problem/workspace identity; there are no parameters
     /// through which target, test or repeat values could be supplied.
     pub fn hook(plan: &HookPlan, dirs: InvocationDirs) -> Result<Self, PrepareErrors> {
@@ -285,6 +335,7 @@ impl Context {
             plan: plan.stage.clone(),
             dirs,
             target: None,
+            submission: None,
             entry: None,
             test: None,
             iteration: None,
@@ -297,6 +348,15 @@ impl Context {
 
     pub(super) fn sources(&self) -> Result<&[PathBuf], Reason> {
         self.target().map(|target| target.sources.as_slice())
+    }
+
+    pub(super) fn solution_sources(&self) -> Result<&[PathBuf], Reason> {
+        self.submission
+            .as_ref()
+            .map(|s| s.solution_sources.as_slice())
+            .ok_or(Reason::Undeclared {
+                declaration: "submit stage",
+            })
     }
 
     pub(super) fn artifact_dir(&self) -> Option<&PathBuf> {
@@ -314,7 +374,11 @@ impl Context {
                 declaration: "needs_build = true",
             });
         }
-        self.target.as_ref().ok_or(Reason::MissingBinding("target"))
+        self.submission
+            .as_ref()
+            .map(|s| &s.target)
+            .or(self.target.as_ref())
+            .ok_or(Reason::MissingBinding("target"))
     }
 
     pub(super) fn scalar(&self, placeholder: Placeholder) -> Result<std::ffi::OsString, Reason> {
@@ -325,7 +389,28 @@ impl Context {
             return Err(Reason::HookPlaceholder);
         }
         match placeholder {
-            P::Sources => Err(Reason::MultiInScalar),
+            P::Sources | P::SolutionSources => Err(Reason::MultiInScalar),
+            P::SubmitDir | P::SubmitFile | P::Judge => {
+                let submit = self.submission.as_ref().ok_or(Reason::Undeclared {
+                    declaration: "submit stage",
+                })?;
+                match placeholder {
+                    P::SubmitDir => Ok(submit.submit_dir.as_os_str().to_owned()),
+                    P::SubmitFile => submit
+                        .submit_file
+                        .as_ref()
+                        .map(|p| p.as_os_str().to_owned())
+                        .ok_or(Reason::InvalidBinding(
+                            "submit_file requires exactly one solution source",
+                        )),
+                    P::Judge => submit.judge.as_ref().map(std::ffi::OsString::from).ok_or(
+                        Reason::InvalidBinding(
+                            "judge requires --judge, submit.judge or a remote site",
+                        ),
+                    ),
+                    _ => unreachable!("submit scalar"),
+                }
+            }
             P::Source => match self.sources()? {
                 [source] => Ok(source.as_os_str().to_owned()),
                 sources => Err(Reason::SourceCount(sources.len())),

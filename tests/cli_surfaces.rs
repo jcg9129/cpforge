@@ -92,22 +92,6 @@ fn forms() -> Vec<Vec<&'static str>> {
             "1s",
         ],
         vec![
-            "submit-prep",
-            "--source-copy",
-            "--no-test",
-            "--copy",
-            "--json",
-        ],
-        vec![
-            "submit-prep",
-            "--profile",
-            "p",
-            "--judge",
-            "atcoder",
-            "--no-copy",
-            "--events",
-        ],
-        vec![
             "archive",
             ".",
             "--to",

@@ -50,6 +50,8 @@ pub enum StageKind {
     Run,
     Command,
     Hook,
+    Submit,
+    SubmitProbe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +116,7 @@ pub struct ComposedTarget {
     /// Also retained when the last existence contribution is a reset.
     pub build_history: StageHistory,
     pub run: ComposedStage,
+    pub submit: Option<Box<ComposedStage>>,
     pub settings: TargetSettings,
     /// Global/problem build modifiers ignored for a build-free target.
     pub ignored: StageHistory,
@@ -177,11 +180,14 @@ pub(super) fn defaults(kind: StageKind, raw_run: bool) -> EffectiveNode {
     let deadline = match kind {
         StageKind::Run => 10_000,
         StageKind::Hook => 30_000,
-        StageKind::Build | StageKind::Command => 60_000,
+        StageKind::Build | StageKind::Command | StageKind::Submit => 60_000,
+        StageKind::SubmitProbe => 10_000,
     };
     insert(&mut node, duration(deadline));
     for key in ["stdout_cap", "stderr_cap"] {
-        let bytes = if kind == StageKind::Run && (key == "stdout_cap" || raw_run) {
+        let bytes = if kind == StageKind::SubmitProbe {
+            64 << 10
+        } else if kind == StageKind::Run && (key == "stdout_cap" || raw_run) {
             64 << 20
         } else {
             1 << 20
@@ -418,7 +424,7 @@ fn finish(
         node,
         explicit_fields,
         history,
-        stdout_policy: if kind == StageKind::Run {
+        stdout_policy: if matches!(kind, StageKind::Run | StageKind::SubmitProbe) {
             CapPolicy::Kill
         } else {
             CapPolicy::Discard
@@ -447,6 +453,34 @@ pub(super) fn command(merged: &MergedConfig, name: &str, hook: bool) -> Composed
         .unwrap_or_default();
     apply_row(&mut node, &mut history, merged, &input, ResetMode::Preserve);
     finish(node, history, kind, explicit, vec![input], merged)
+}
+
+/// Submit has only a language row: profiles and global build/run modifiers
+/// never contribute to it. An inactive overlay-only table has no merged row.
+fn submit(merged: &MergedConfig, language: &str) -> Option<Box<ComposedStage>> {
+    let input = path(&["languages", language, "submit"]);
+    let row = merged.at(&["languages", language, "submit"])?;
+    let explicit = row.table()?.keys().cloned().collect();
+    let mut node = defaults(StageKind::Submit, false);
+    let mut history = BTreeMap::new();
+    node_history(&node, &[], &mut history);
+    apply_row(&mut node, &mut history, merged, &input, ResetMode::Preserve);
+    // The defaults' container must not obscure the supplying table's location.
+    node.origin = row.origin.clone();
+    node.provenance = row.provenance.clone();
+    if node.get("test").is_none() {
+        let child = scalar("test", RawValue::Boolean(true), None);
+        node_history(&child, &path(&["test"]), &mut history);
+        insert(&mut node, child);
+    }
+    Some(Box::new(finish(
+        node,
+        history,
+        StageKind::Submit,
+        explicit,
+        vec![input],
+        merged,
+    )))
 }
 
 /// Returns a checked derivation rather than a saturated or fallback deadline.
@@ -713,6 +747,7 @@ pub(super) fn target(
                 .cloned(),
             build_free: build.is_none(),
         },
+        submit: submit(merged, language),
         build,
         build_history,
         run,

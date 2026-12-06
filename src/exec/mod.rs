@@ -31,8 +31,8 @@ use std::path::PathBuf;
 use crate::config::{Deadline, Limits, ProgramValue, Sourced, StageKind, StagePlan, StreamCap};
 
 pub use context::{
-    CommandBindings, Context, InvocationDirs, LanguageBinding, ProblemBinding, TargetBindings,
-    TestBinding,
+    CommandBindings, Context, InvocationDirs, LanguageBinding, ProblemBinding, SubmitBindings,
+    TargetBindings, TestBinding,
 };
 pub use error::{PrepareError, PrepareErrorKind, PrepareErrors};
 pub(crate) use inspect::{ToolStatus, inspect_program};

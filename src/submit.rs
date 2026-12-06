@@ -1,0 +1,321 @@
+//! Read-only submission selection and preflight. Publication is a separate
+//! transaction; no execution or workspace admission happens in this module.
+use std::path::{Path, PathBuf};
+
+use crate::cli::SubmitArgs;
+use crate::config::{self, ConfigRequest, LoadedConfig, SubmitMode, SubmitPlan, TargetPlan};
+use crate::error::Error;
+use crate::exec::{self, Context, InvocationDirs, ProblemBinding, SubmitBindings, TargetBindings};
+use crate::exit::ExitCode;
+use crate::{selection, storage, transport};
+
+fn usage(message: &str) -> Error {
+    clap::Error::raw(clap::error::ErrorKind::ArgumentConflict, message).into()
+}
+fn config_error(error: impl std::fmt::Display) -> Error {
+    Error::Config(error.to_string())
+}
+
+pub(crate) fn run(
+    args: SubmitArgs,
+    problem: Option<&str>,
+    config_path: Option<PathBuf>,
+) -> Result<ExitCode, Error> {
+    let result = preflight(&args, problem, config_path);
+    match result {
+        // Keep the unavailable-stage refusal's existing usage surface. Other
+        // refusals can already use the report contract's non-job error document.
+        Err(error) if args.json && !matches!(error, Error::Cli(_)) => {
+            let exit = error.exit_code();
+            let class = error.class();
+            let bytes = crate::report::wire::encode_error(&crate::report::wire::ErrorDocument {
+                platform: transport::platform(),
+                command: "submit_prep".into(),
+                class,
+                exit: i64::from(exit as u8),
+                error: crate::report::wire::DocumentError {
+                    kind: class.token(),
+                    message: error.to_string(),
+                    path: None,
+                },
+                diagnostics: Vec::new(),
+                diagnostics_dropped: 0,
+            })
+            .map_err(|e| Error::Internal(e.to_string()))?;
+            let mut delivery = transport::Delivery::stdout();
+            delivery.preflight()?;
+            crate::stderrln!("cpf: error: {error}");
+            delivery.document(&bytes)?;
+            Ok(exit)
+        }
+        other => other,
+    }
+}
+
+fn preflight(
+    args: &SubmitArgs,
+    problem: Option<&str>,
+    config_path: Option<PathBuf>,
+) -> Result<ExitCode, Error> {
+    if args.source_copy && (args.profile.is_some() || args.judge.is_some() || args.events) {
+        return Err(usage(
+            "--source-copy cannot be combined with --profile, --judge or --events",
+        ));
+    }
+    let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
+    let root = crate::workspace::find_root(&cwd)?;
+    let selected = selection::resolve(&root, &cwd, problem)?;
+    // A source-copy profile is a usage error once the mode is known. Do not
+    // validate an artifact-test profile until it has a stage-mode consumer.
+    let mut request = selected.config_request(ConfigRequest {
+        environment: config::Environment {
+            home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(PathBuf::from),
+            xdg_config_home: std::env::var_os("XDG_CONFIG_HOME"),
+            appdata: std::env::var_os("APPDATA"),
+        },
+        current_dir: cwd,
+        config_path,
+        operation: config::Operation::Inspect,
+        ..ConfigRequest::default()
+    });
+    let mut loaded = config::load_config(&request);
+    let mode = loaded.submit_mode(args.source_copy).map_err(config_error)?;
+    if mode == SubmitMode::SourceCopy
+        && (args.profile.is_some() || args.judge.is_some() || args.events)
+    {
+        return Err(usage(
+            "source-copy mode does not accept --profile, --judge or --events",
+        ));
+    }
+    if mode == SubmitMode::Stage && args.profile.is_some() {
+        request.profile = args.profile.clone();
+        loaded = config::load_config(&request);
+        loaded.target().map_err(config_error)?;
+    }
+    let kind = loaded.problem_kind().map_err(config_error)?;
+    if !matches!(kind, "batch" | "interactive") {
+        return Err(Error::Config(format!(
+            "problem kind {kind:?}: submit-prep unsupported in this version"
+        )));
+    }
+    let target = loaded.target().map_err(config_error)?;
+    if mode == SubmitMode::Stage {
+        let submit = loaded
+            .submit()
+            .map_err(config_error)?
+            .expect("stage mode has a submit table");
+        let test = submit.test.value && !args.no_test;
+        if test
+            && (kind == "interactive"
+                || !crate::jobs::plan::judging_supported(loaded.judging().map_err(config_error)?))
+        {
+            return Err(Error::Config(
+                "artifact test: unsupported in this version".into(),
+            ));
+        }
+        // Stage execution remains unavailable on every platform. The read-only
+        // checks below establish the selected configuration without admission.
+        stage_preflight(&loaded, &target, &submit, &selected, args, test)?;
+    } else {
+        if target.solution_files.is_empty() {
+            return Err(Error::Config(
+                "nothing to submit: `solution_files` is empty".into(),
+            ));
+        }
+        let files: Vec<_> = target
+            .solution_files
+            .iter()
+            .map(|file| storage::inputs::CapturedSource {
+                role: storage::inputs::SourceRole::Source,
+                problem_path: file.value.clone(),
+            })
+            .collect();
+        storage::inputs::sources::validate_declarations(&files, &selected.dir)
+            .map_err(config_error)?;
+    }
+    Err(crate::unavailable_command("submit-prep"))
+}
+
+fn stage_preflight(
+    loaded: &LoadedConfig,
+    target: &TargetPlan,
+    submit: &SubmitPlan,
+    selected: &selection::Selected,
+    args: &SubmitArgs,
+    test: bool,
+) -> Result<(), Error> {
+    if test {
+        let base = loaded
+            .submit_settings()
+            .map_err(config_error)?
+            .test_dir
+            .map_or_else(std::env::temp_dir, |path| path.value);
+        test_base(&base, &selected.root)?;
+    }
+    // Prospective paths suffice for phase 3: nothing is created or opened in
+    // this reserved subtree. Execution will allocate a real job before capture.
+    let job = selected
+        .root
+        .join(".cpforge")
+        .join("runs")
+        .join(".cpf-submit-plan");
+    let captured = job.join("inputs").join("src");
+    let submit_dir = job.join("submit").join("out");
+    let solutions: Vec<_> = target
+        .sources
+        .iter()
+        .filter(|source| {
+            target.solution_files.iter().any(|solution| {
+                solution.value.components().len() == source.value.components().len()
+                    && solution
+                        .value
+                        .components()
+                        .iter()
+                        .zip(source.value.components())
+                        .all(|(a, b)| {
+                            if cfg!(target_os = "linux") {
+                                a == b
+                            } else {
+                                a.eq_ignore_ascii_case(b)
+                            }
+                        })
+            })
+        })
+        .collect();
+    let join = |root: &Path, file: &config::ProblemPath| {
+        file.components()
+            .iter()
+            .fold(root.to_owned(), |path, component| path.join(component))
+    };
+    let submit_file = match solutions.as_slice() {
+        [source] => Some(join(&submit_dir, &source.value)),
+        _ => None,
+    };
+    let identity = selected.identity.to_string();
+    let site = identity
+        .split_once(':')
+        .map(|(site, _)| site)
+        .filter(|site| *site != "local");
+    let judge = args
+        .judge
+        .clone()
+        .or_else(|| submit.judge.as_ref().map(|j| j.value.clone()))
+        .or_else(|| site.map(str::to_owned));
+    let context = Context::submit(
+        submit,
+        target,
+        InvocationDirs {
+            run_cwd: job.join("submit").join("cwd"),
+            problem: Some(ProblemBinding {
+                dir: selected.dir.clone(),
+                id: identity,
+            }),
+            workspace: Some(selected.root.clone()),
+        },
+        SubmitBindings {
+            target: TargetBindings {
+                sources: target
+                    .sources
+                    .iter()
+                    .map(|file| join(&captured, &file.value))
+                    .collect(),
+                artifact: None,
+                artifact_dir: None,
+                entry: target.entry.as_ref().map(|e| e.value.clone()),
+            },
+            solution_sources: solutions
+                .iter()
+                .map(|file| join(&captured, &file.value))
+                .collect(),
+            submit_dir,
+            submit_file,
+            judge,
+        },
+    )
+    .map_err(config_error)?;
+    let baseline = exec::Baseline::capture();
+    let prepared = exec::prepare(
+        &submit.stage,
+        &context,
+        &baseline,
+        config::Platform::host(),
+        &[],
+    )
+    .map_err(config_error)?;
+    let arguments = crate::build::ExpandedArguments::from_command(&prepared.command);
+    crate::jobs::guard::check_capture(
+        &submit.stage,
+        &arguments,
+        &prepared.cwd,
+        &selected.root,
+        &job,
+        config::Platform::host(),
+    )
+    .map_err(config_error)?;
+    storage::inputs::sources::validate_declarations(
+        &storage::inputs::CapturedSource::from_target(target),
+        &selected.dir,
+    )
+    .map_err(config_error)?;
+    let limit_errors = exec::limit_errors(&submit.stage.limits);
+    if !limit_errors.is_empty() {
+        return Err(Error::Config(limit_errors.join("\n")));
+    }
+    exec::resolve(prepared, &exec::NativeProbe, config::Platform::host()).map_err(config_error)?;
+    if let Some(probe) = &submit.version {
+        match exec::inspect_program(
+            &probe.stage,
+            &selected.root,
+            Some(&selected.root),
+            Some((&selected.dir, &selected.identity.to_string())),
+            target.entry.as_ref().map(|e| e.value.as_str()),
+            &baseline,
+            &exec::NativeProbe,
+            config::Platform::host(),
+        ) {
+            exec::ToolStatus::Found(_) => {}
+            exec::ToolStatus::NotFound(error) => return Err(config_error(error)),
+            _ => {
+                return Err(Error::Config(
+                    "submit version probe program could not be resolved".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn test_base(base: &Path, workspace: &Path) -> Result<PathBuf, Error> {
+    let base = std::fs::canonicalize(base).map_err(|e| {
+        Error::Config(format!(
+            "the test directory base does not exist or cannot be resolved: {}: {e}",
+            base.display()
+        ))
+    })?;
+    if !base.is_dir() {
+        return Err(Error::Config(
+            "the test directory base must be a directory".into(),
+        ));
+    }
+    let base = storage::paths::plain(&base);
+    let workspace = storage::paths::plain(workspace);
+    let inside = if cfg!(target_os = "macos") {
+        let mut base = base.components();
+        workspace.components().all(|component| {
+            base.next().is_some_and(|part| {
+                part.as_os_str()
+                    .as_encoded_bytes()
+                    .eq_ignore_ascii_case(component.as_os_str().as_encoded_bytes())
+            })
+        })
+    } else {
+        base.starts_with(workspace)
+    };
+    if inside {
+        return Err(Error::Config(
+            "the test directory base must be outside the workspace".into(),
+        ));
+    }
+    Ok(base)
+}

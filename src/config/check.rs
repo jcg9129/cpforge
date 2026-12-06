@@ -220,7 +220,15 @@ impl Validator<'_> {
         if !command_blocked {
             match (argv, shell) {
                 (None, None) if !self.unknown_field(stage, "argv") => {
-                    self.error(node.origin.clone(), "stage requires argv or shell", None);
+                    self.error(
+                        node.origin.clone(),
+                        if stage.kind == StageKind::Submit {
+                            "submit stage has no command"
+                        } else {
+                            "stage requires argv or shell"
+                        },
+                        None,
+                    );
                 }
                 (Some(a), Some(b)) => self.error(
                     a.origin.clone(),
@@ -260,6 +268,7 @@ impl Validator<'_> {
                 }
             }
         }
+        self.submit_placeholders(stage);
         if !matches!(stage.kind, StageKind::Command | StageKind::Hook) {
             return;
         }
@@ -290,6 +299,44 @@ impl Validator<'_> {
         }
         // Walk only tokenized fields. Scripts, interpreters and env are literal.
         self.command_placeholders(stage, node, &[]);
+    }
+
+    fn submit_placeholders(&mut self, stage: &ComposedStage) {
+        use Placeholder as P;
+        // Hook declarations have their own stricter check below.
+        if stage.kind == StageKind::Hook {
+            return;
+        }
+        for value in &stage.deferred {
+            let submit_only = matches!(
+                value.placeholder,
+                P::SubmitDir | P::SubmitFile | P::SolutionSources | P::Judge
+            );
+            let forbidden = if stage.kind == StageKind::Submit {
+                matches!(
+                    value.placeholder,
+                    P::Workspace
+                        | P::ProblemDir
+                        | P::Artifact
+                        | P::ArtifactDir
+                        | P::TestInput
+                        | P::TestAnswer
+                        | P::Iteration
+                )
+            } else {
+                submit_only
+            };
+            if forbidden {
+                self.error(
+                    value.origin.clone(),
+                    format!(
+                        "{{{}}} is not available in this stage",
+                        value.placeholder.name()
+                    ),
+                    None,
+                );
+            }
+        }
     }
 
     fn command_placeholders(
@@ -422,6 +469,9 @@ impl Validator<'_> {
 
     fn target(&mut self, target: &ComposedTarget) {
         self.stage(&target.run);
+        if let Some(submit) = &target.submit {
+            self.stage(submit);
+        }
         if let Some(build) = &target.build {
             self.stage(build);
         }

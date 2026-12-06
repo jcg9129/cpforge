@@ -338,6 +338,89 @@ impl StagePlan {
     }
 }
 
+/// Language submission settings; still declarative until phase 3 supplies
+/// captured paths, resolves the tools and checks the accident guard.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubmitPlan {
+    pub stage: StagePlan,
+    pub version: Option<Box<SubmitProbe>>,
+    pub test: Sourced<bool>,
+    pub judge: Option<Sourced<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubmitProbe {
+    pub stage: StagePlan,
+    pub expect: Sourced<String>,
+}
+
+impl SubmitPlan {
+    fn from_composed(submit: &super::ComposedStage) -> Self {
+        let stage = StagePlan::from_composed(submit);
+        let version = submit.node.get("version").map(|version| {
+            let mut probe = stage.clone();
+            probe.kind = StageKind::SubmitProbe;
+            probe.command =
+                StageCommand::Argv(array(field(version, "argv")).iter().map(text).collect());
+            probe.cwd = built_in("submit.version.cwd", Cwd::Run);
+            probe.deadline = Deadline {
+                milliseconds: built_in("submit.version.deadline_s", 10_000),
+                explicit: false,
+            };
+            probe.stdout = StreamCap {
+                bytes: built_in("submit.version.stdout_cap", 64 << 10),
+                policy: CapPolicy::Kill,
+            };
+            probe.stderr = StreamCap {
+                bytes: built_in("submit.version.stderr_cap", 64 << 10),
+                policy: CapPolicy::Discard,
+            };
+            probe.limits = Limits::default();
+            probe.deferred.clear();
+            probe.explicit_fields.clear();
+            probe.history.clear();
+            probe.context = ContextRequirements::default();
+            Box::new(SubmitProbe {
+                stage: probe,
+                expect: string(field(version, "expect")),
+            })
+        });
+        Self {
+            stage,
+            version,
+            test: sourced(
+                field(&submit.node, "test"),
+                field(&submit.node, "test")
+                    .boolean()
+                    .expect("validated submit.test"),
+            ),
+            judge: submit.node.get("judge").map(string),
+        }
+    }
+}
+
+/// The mode depends only on the effective language table and the force flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubmitMode {
+    SourceCopy,
+    Stage,
+}
+impl SubmitMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SourceCopy => "source_copy",
+            Self::Stage => "stage",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubmitSettings {
+    pub clipboard: Sourced<bool>,
+    /// None means the OS temporary directory, chosen by the phase-3 consumer.
+    pub test_dir: Option<Sourced<PathBuf>>,
+}
+
 /// Validated problem-relative components. Constructed only from phase-1
 /// validated source strings; no host-path parsing or filesystem access occurs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -747,8 +830,23 @@ impl LoadedConfig {
             stages.push(InspectionStage {
                 name: format!("{name}.run"),
                 stage: StagePlan::from_composed(&target.run),
-                entry,
+                entry: entry.clone(),
             });
+            if let Some(submit) = &target.submit {
+                let submit = SubmitPlan::from_composed(submit);
+                stages.push(InspectionStage {
+                    name: format!("{name}.submit"),
+                    stage: submit.stage,
+                    entry: entry.clone(),
+                });
+                if let Some(probe) = submit.version {
+                    stages.push(InspectionStage {
+                        name: format!("{name}.submit.version"),
+                        stage: probe.stage,
+                        entry,
+                    });
+                }
+            }
         };
         for ((language, profile), target) in &self.universe().languages {
             let name = profile.as_ref().map_or_else(
@@ -774,6 +872,61 @@ impl LoadedConfig {
             });
         }
         Ok(stages)
+    }
+
+    /// Record-owned kind, defaulting to batch when the problem omitted it.
+    pub fn problem_kind(&self) -> Result<&str, ConfigErrors> {
+        self.clean()?;
+        Ok(self
+            .merged
+            .problem_kind
+            .as_deref()
+            .and_then(EffectiveNode::string)
+            .unwrap_or("batch"))
+    }
+
+    /// Obtain the selected language's submit table after complete validation.
+    pub fn submit(&self) -> Result<Option<SubmitPlan>, ConfigErrors> {
+        self.target()?;
+        Ok(self
+            .universe()
+            .selected
+            .as_ref()
+            .and_then(|target| target.submit.as_deref())
+            .map(SubmitPlan::from_composed))
+    }
+
+    pub fn submit_mode(&self, source_copy: bool) -> Result<SubmitMode, ConfigErrors> {
+        self.target()?;
+        Ok(
+            if !source_copy
+                && self
+                    .universe()
+                    .selected
+                    .as_ref()
+                    .is_some_and(|target| target.submit.is_some())
+            {
+                SubmitMode::Stage
+            } else {
+                SubmitMode::SourceCopy
+            },
+        )
+    }
+
+    pub fn submit_settings(&self) -> Result<SubmitSettings, ConfigErrors> {
+        self.clean()?;
+        Ok(SubmitSettings {
+            clipboard: self.merged.at(&["submit", "clipboard"]).map_or_else(
+                || built_in("submit.clipboard", false),
+                |node| sourced(node, node.boolean().expect("validated clipboard boolean")),
+            ),
+            test_dir: self.merged.at(&["submit", "test_dir"]).map(|node| {
+                let Some(TypedValue::Path(path)) = &node.typed else {
+                    unreachable!("validated config-relative path")
+                };
+                sourced(node, path.clone())
+            }),
+        })
     }
 
     /// Raw default-user trust inputs, available for inspection even after errors.

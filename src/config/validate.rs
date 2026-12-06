@@ -597,9 +597,12 @@ impl<'a> Validator<'a> {
                 }
             }
         };
-        let multi = tokens
-            .iter()
-            .any(|t| matches!(t, Token::Placeholder(Placeholder::Sources)));
+        let multi = tokens.iter().any(|t| {
+            matches!(
+                t,
+                Token::Placeholder(Placeholder::Sources | Placeholder::SolutionSources)
+            )
+        });
         if multi && (tokens.len() != 1 || matches!(kind, TextKind::Program | TextKind::Cwd)) {
             self.error(n, "multi placeholder must be a whole argument and cannot occupy program or cwd position");
         }

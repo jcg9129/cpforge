@@ -100,8 +100,9 @@ use std::path::PathBuf;
 pub use api::{
     Artifacts, CommandPlan, ConfigErrors, ConfigRequest, Cwd, Deadline, EnvEdit, HookPlan,
     HookPlans, HookSettings, LanguageSource, Limits, LoadedConfig, ProblemPath, ProgramValue,
-    Retention as RetentionPlan, Sourced, StageCommand, StagePlan, Stdin, StreamCap, TargetPlan,
-    TemplateDestination, TemplateDestinationError, TextValue, load_config,
+    Retention as RetentionPlan, Sourced, StageCommand, StagePlan, Stdin, StreamCap, SubmitMode,
+    SubmitPlan, SubmitProbe, SubmitSettings, TargetPlan, TemplateDestination,
+    TemplateDestinationError, TextValue, load_config,
 };
 pub use built_in::built_in;
 pub use check::{
@@ -387,3 +388,6 @@ mod surface_tests;
 
 #[cfg(test)]
 mod judging_tests;
+
+#[cfg(test)]
+mod submit_tests;

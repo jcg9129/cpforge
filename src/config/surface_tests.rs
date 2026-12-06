@@ -398,10 +398,13 @@ fn submit_stage_keeps_phase_one_results_on_the_written_nodes() {
             .unwrap()
             .rejected
     );
-    // The written spelling is kept; the substitute placeholder never leaks.
+    // Written spelling and typed tokens agree, including submit-only fields.
     let RawValue::Array(argv) = &submit.get("argv").unwrap().value else {
         panic!("argv");
     };
     assert_eq!(argv[1].string(), Some("{submit_file}"));
-    assert!(argv[1].typed.is_none());
+    let Some(TypedValue::Text(text)) = &argv[1].typed else {
+        panic!("submit argument was not tokenized");
+    };
+    assert_eq!(text.tokens, [Token::Placeholder(Placeholder::SubmitFile)]);
 }

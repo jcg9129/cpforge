@@ -16,6 +16,10 @@ pub enum Placeholder {
     TestInput,
     TestAnswer,
     Iteration,
+    SubmitDir,
+    SubmitFile,
+    SolutionSources,
+    Judge,
 }
 
 impl Placeholder {
@@ -33,6 +37,10 @@ impl Placeholder {
             Self::TestInput => "test_input",
             Self::TestAnswer => "test_answer",
             Self::Iteration => "iteration",
+            Self::SubmitDir => "submit_dir",
+            Self::SubmitFile => "submit_file",
+            Self::SolutionSources => "solution_sources",
+            Self::Judge => "judge",
         }
     }
 }
@@ -83,6 +91,10 @@ pub fn tokenize(text: &str) -> Result<Vec<Token>, Vec<String>> {
                 "test_input" => Some(Placeholder::TestInput),
                 "test_answer" => Some(Placeholder::TestAnswer),
                 "iteration" => Some(Placeholder::Iteration),
+                "submit_dir" => Some(Placeholder::SubmitDir),
+                "submit_file" => Some(Placeholder::SubmitFile),
+                "solution_sources" => Some(Placeholder::SolutionSources),
+                "judge" => Some(Placeholder::Judge),
                 _ => None,
             };
             if let Some(placeholder) = placeholder {
