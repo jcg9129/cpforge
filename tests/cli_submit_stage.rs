@@ -62,6 +62,7 @@ impl Fixture {
             .env_remove("CPF_DISTILL_PROBE")
             .env_remove("CPF_DISTILL_VERSION")
             .env_remove("CPF_STORAGE_CRASH_AT")
+            .env_remove("CPF_STORAGE_CRASH_FILE")
             .env_remove("CPF_STORAGE_PAUSE_AT")
             .env_remove("CPF_STORAGE_SUBMIT_FAULT")
             .env_remove("CPF_STORAGE_SUBMIT_EXISTS")

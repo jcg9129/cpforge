@@ -59,6 +59,12 @@ impl Recovery {
         let mut f = Self::new();
         fs::remove_dir_all(f.job()).unwrap();
         fs::remove_dir_all(f.external()).unwrap();
+        // A real stage job must enter through ordinary sequence admission.
+        fs::write(
+            f.workspace.path(".cpforge/job-seq"),
+            "schema=1\nepoch='0123456789abcdef0123456789abcdef'\nnext='0'\n",
+        )
+        .unwrap();
         let problem = f.workspace.path("problems/p");
         fs::create_dir_all(problem.join("tests")).unwrap();
         fs::write(problem.join("problem.toml"), "schema=1\n[problem]\nid='local:p'\nkind='batch'\n[config]\nlanguage='python'\nsources=['main.py']\n").unwrap();

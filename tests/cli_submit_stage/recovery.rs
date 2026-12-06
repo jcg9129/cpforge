@@ -95,7 +95,7 @@ fn stage_crash_matrix_preserves_versions_and_reconciles_external_directories() {
         let t = Tested::new();
         // Build-free artifact keeps the matrix fast; it still traverses the
         // same external lifecycle and judges every one of three own answers.
-        t.config("python", "env_remove=['CPF_STORAGE_CRASH_AT']\n");
+        t.config("python", "");
         t.problem("python", "sources=['main.py']\n", false);
         t.f.write("problems/p/main.py", "print(int(input()) * 2)\n");
         let initial = t.report(&[], 0);
@@ -104,7 +104,16 @@ fn stage_crash_matrix_preserves_versions_and_reconciles_external_directories() {
         let old_bytes = snapshot(&old_version);
         // An uninterrupted V1 is the reference for the new artifact and fields.
         let fixed_job = "20261124153012345-1123456789abcdef";
-        let reference = t.report(&[("CPF_STORAGE_FIXED_JOB_ID", fixed_job)], 0);
+        // Keep the entire submit spec identical: its environment is hashed,
+        // and configuration cannot remove reserved CPF_ names. Arm the crash
+        // through file contents only after the uninterrupted reference run.
+        let crash_file = t.f.path("crash-at");
+        fs::write(&crash_file, "").unwrap();
+        let settings = [
+            ("CPF_STORAGE_CRASH_FILE", crash_file.to_str().unwrap()),
+            ("CPF_STORAGE_FIXED_JOB_ID", fixed_job),
+        ];
+        let reference = t.report(&settings, 0);
         let reference_id = reference["submission"]["id"].as_str().unwrap();
         let reference_version = t.f.path(".cpforge/submit/p").join(reference_id);
         let expected = normalized_version(&reference_version);
@@ -116,19 +125,14 @@ fn stage_crash_matrix_preserves_versions_and_reconciles_external_directories() {
         );
         command(&t, &["clean", "--apply"]); // retire completed reference jobs
         let problems = snapshot(&t.f.path("problems"));
+        fs::write(&crash_file, point).unwrap();
         let output = Fixture::finish(
-            t.f.command(
-                &["--json"],
-                &[
-                    ("CPF_STORAGE_CRASH_AT", point),
-                    ("CPF_STORAGE_FIXED_JOB_ID", fixed_job),
-                ],
-            )
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
+            t.f.command(&["--json"], &settings)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
         );
         assert!(!output.status.success(), "{point}: {output:?}");
         assert!(

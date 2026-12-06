@@ -3,6 +3,10 @@
 //! Set `CPF_STORAGE_CRASH_AT=<operation>.<phase>[#<n>]` to abort at the
 //! one-based occurrence (default 1), counted independently for each point in
 //! this process. The marker is flushed to stderr before aborting.
+//! Alternatively, `CPF_STORAGE_CRASH_FILE=<path>` reads the selector from a
+//! file at each point (taking precedence over `CPF_STORAGE_CRASH_AT`). An
+//! empty file disables crashes. This lets reference and interrupted jobs use
+//! identical environments and execution-spec digests.
 //!
 //! Points: `atomic_replace.temp_synced`, `atomic_replace.renamed`,
 //! `atomic_replace.directory_synced`; `file_noclobber.before_publish`,
@@ -140,15 +144,20 @@ pub(crate) fn point(name: &'static str) {
         use std::sync::{Mutex, OnceLock};
 
         static COUNTS: OnceLock<Mutex<HashMap<&'static str, u64>>> = OnceLock::new();
-        let Ok(setting) = std::env::var("CPF_STORAGE_CRASH_AT") else {
+        let setting = match std::env::var_os("CPF_STORAGE_CRASH_FILE") {
+            Some(path) => std::fs::read_to_string(path),
+            None => std::env::var("CPF_STORAGE_CRASH_AT").map_err(std::io::Error::other),
+        };
+        let Ok(setting) = setting else {
             return;
         };
+        let setting = setting.trim();
         let (selected, occurrence) = match setting.rsplit_once('#') {
             Some((selected, count)) => match count.parse::<u64>() {
                 Ok(count) if count > 0 => (selected, count),
                 _ => return,
             },
-            None => (setting.as_str(), 1),
+            None => (setting, 1),
         };
         if selected != name {
             return;

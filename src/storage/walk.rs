@@ -374,9 +374,9 @@ impl Walker<'_> {
 
     fn visit_opened(&mut self, mut directory: File, frame: Frame) {
         let mut stack = vec![frame];
-        'walk: loop {
+        'walk: while let Some((frame, _ancestors)) = stack.split_last_mut() {
             #[cfg(windows)]
-            for frame in &stack {
+            for frame in _ancestors.iter().chain(std::iter::once(&*frame)) {
                 let verified = sys::open_dir(&frame.path).and_then(|file| {
                     if sys::is_link(&file.metadata()?) || sys::identity(&file)? != frame.identity {
                         return Err(io::Error::other("directory changed during walk"));
@@ -388,9 +388,6 @@ impl Walker<'_> {
                     return;
                 }
             }
-            let Some(frame) = stack.last_mut() else {
-                break;
-            };
             if let Some(child) = frame.children.next() {
                 let child_path = frame.path.join(&child);
                 // Discover names even when inspecting the entry fails: a

@@ -6,6 +6,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+#[path = "../../../tests/ready_support/mod.rs"]
+#[allow(dead_code)]
+#[allow(clippy::duplicate_mod)] // Other wire and engine tests share this fixture.
+mod ready_support;
+
 pub(super) fn identity() -> e::JobIdentity {
     e::JobIdentity {
         id: crate::storage::job::JobId::parse("20260101000000000-0123456789abcdef").unwrap(),
@@ -1115,10 +1120,13 @@ fn site_error_wire_and_document_kind_envelope() {
 fn stage_submission_report_matches_independent_vector() {
     use crate::jobs::CaptureCheck;
     use crate::submit::clipboard::Clipboard;
+    let fixture = ready_support::Fixture::new();
+    fixture.write("problem/main.py", "pass\n");
     let mut report = passing();
     report.command = r::JobKind::Submit;
     report.job.kind = r::JobKind::Submit;
     report.details.fact = None;
+    report.target = Some(fixture.target("python", ""));
     report.details.target = Some(e::Target {
         name: Some("solution".into()),
         language: Some("python".into()),
