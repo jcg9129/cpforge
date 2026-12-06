@@ -515,8 +515,13 @@ fn pinned_creation_parents_cannot_redirect_staging_or_layout_outside_root() {
                 panic!("swap pinned parent: {error}");
                 #[cfg(windows)]
                 {
-                    // Windows denies replacement while the parent is pinned.
-                    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+                    // Windows denies replacement while the parent is pinned:
+                    // access denied (5) or a sharing violation (32).
+                    assert!(
+                        error.kind() == std::io::ErrorKind::PermissionDenied
+                            || matches!(error.raw_os_error(), Some(5 | 32)),
+                        "{error:?}"
+                    );
                     false
                 }
             }
