@@ -14,7 +14,7 @@ macro_rules! stderrln {
 extern crate self as cpforge;
 
 mod add;
-mod archive;
+pub mod archive;
 pub mod build;
 pub mod cancel_signals;
 pub mod cli;

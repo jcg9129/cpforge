@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Component, Path, PathBuf};
@@ -33,6 +33,10 @@ struct State {
 
 type Registry = HashMap<PathBuf, Arc<Mutex<State>>>;
 static LOCKS: OnceLock<Mutex<Registry>> = OnceLock::new();
+thread_local! {
+    // Guards cannot cross threads. Check before even opening a workspace lock.
+    static ROOT_LOCKS_HELD: Cell<usize> = const { Cell::new(0) };
+}
 
 /// Handles for the same canonical root share one local mutex and one OS handle.
 /// The registry retains the handle until its directory entry is replaced.
@@ -40,14 +44,27 @@ static LOCKS: OnceLock<Mutex<Registry>> = OnceLock::new();
 pub struct WorkspaceLock {
     root: PathBuf,
     state: Arc<Mutex<State>>,
+    archive: bool,
 }
 
 impl WorkspaceLock {
     /// Canonicalize the root once; a link used to reach the root is allowed.
     pub fn new(root: impl AsRef<Path>) -> Result<Self, StorageError> {
-        let root = fs::canonicalize(root.as_ref())
-            .map(|path| super::paths::plain(&path))
-            .map_err(|e| StorageError::io(root.as_ref(), e))?;
+        Self::new_kind(root.as_ref(), false)
+    }
+
+    pub(crate) fn archive(root: &Path) -> Result<Self, StorageError> {
+        Self::new_kind(root, true)
+    }
+
+    fn new_kind(root: &Path, archive: bool) -> Result<Self, StorageError> {
+        let root = if archive {
+            root.to_path_buf()
+        } else {
+            fs::canonicalize(root)
+                .map(|path| super::paths::plain(&path))
+                .map_err(|e| StorageError::io(root, e))?
+        };
         if !fs::metadata(&root)
             .map_err(|e| StorageError::io(&root, e))?
             .is_dir()
@@ -58,8 +75,20 @@ impl WorkspaceLock {
             .get_or_init(Mutex::default)
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        let state = Arc::clone(registry.entry(root.clone()).or_default());
-        Ok(Self { root, state })
+        let state = Arc::clone(
+            registry
+                .entry(root.join(if archive {
+                    ".cpforge-archive"
+                } else {
+                    ".cpforge"
+                }))
+                .or_default(),
+        );
+        Ok(Self {
+            root,
+            state,
+            archive,
+        })
     }
 
     pub fn acquire(&self, op: impl Into<String>) -> Result<WorkspaceGuard<'_>, StorageError> {
@@ -71,6 +100,17 @@ impl WorkspaceLock {
         op: impl Into<String>,
         options: LockOptions,
     ) -> Result<WorkspaceGuard<'_>, StorageError> {
+        if !self.archive {
+            ROOT_LOCKS_HELD.with(|count| {
+                assert_eq!(
+                    count.get(),
+                    0,
+                    "a root-lock holder must never acquire a workspace lock"
+                )
+            });
+        } else {
+            super::archive_root::validate_marker(&self.root, true)?;
+        }
         let op = op.into();
         let start = Instant::now();
         let bound = options.timeout.min(Duration::from_secs(10));
@@ -87,13 +127,18 @@ impl WorkspaceLock {
             }
         };
         let mut created = Vec::new();
-        let lock_path = self.root.join(".cpforge/lock");
+        let metadata_name = if self.archive {
+            ".cpforge-archive"
+        } else {
+            ".cpforge"
+        };
+        let lock_path = self.root.join(metadata_name).join("lock");
         loop {
             // Check even cached handles: structural directories may have changed
             // between outer operations in a long-lived process.
             checked_path(&self.root, &lock_path, false)?;
             if state.file.is_none() {
-                let metadata = checked_path(&self.root, Path::new(".cpforge"), false)?;
+                let metadata = checked_path(&self.root, Path::new(metadata_name), false)?;
                 match fs::create_dir(&metadata) {
                     Ok(()) => created.push(metadata.clone()),
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -116,9 +161,27 @@ impl WorkspaceLock {
                     use std::os::unix::fs::OpenOptionsExt;
                     open.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
                 }
-                let file = open
-                    .open(&lock_path)
-                    .map_err(|e| StorageError::io(&lock_path, e))?;
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    open.custom_flags(
+                        windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+                    );
+                }
+                let file = if self.archive {
+                    match open.create_new(true).open(&lock_path) {
+                        Ok(file) => file,
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => open
+                            .create_new(false)
+                            .create(false)
+                            .open(&lock_path)
+                            .map_err(|e| StorageError::io(&lock_path, e))?,
+                        Err(error) => return Err(StorageError::io(&lock_path, error)),
+                    }
+                } else {
+                    open.open(&lock_path)
+                        .map_err(|e| StorageError::io(&lock_path, e))?
+                };
                 if !file
                     .metadata()
                     .map_err(|e| StorageError::io(&lock_path, e))?
@@ -162,8 +225,12 @@ impl WorkspaceLock {
                 return Err(StorageError::new(ErrorKind::Busy { op }));
             }
         }
+        if self.archive {
+            ROOT_LOCKS_HELD.with(|count| count.set(count.get() + 1));
+        }
         let mut guard = WorkspaceGuard {
             root: &self.root,
+            archive: self.archive,
             state: Some(state),
             created: RefCell::new(created),
             recovery: None,
@@ -172,9 +239,15 @@ impl WorkspaceLock {
         };
         // Bootstrap of the metadata directory and lock is the only creation
         // before recovery: both are needed to serialize first-time initialization.
-        super::crash::point("lock.acquired");
-        guard.recovery = recovery::recover(&guard);
-        super::crash::point("lock.recovered");
+        if self.archive {
+            super::archive_root::validate_marker(guard.root(), true)?;
+            super::crash::point("archive.root_locked");
+            guard.recovery = recovery::recover_root(&guard);
+        } else {
+            super::crash::point("lock.acquired");
+            guard.recovery = recovery::recover(&guard);
+            super::crash::point("lock.recovered");
+        }
         Ok(guard)
     }
 }
@@ -183,6 +256,7 @@ impl WorkspaceLock {
 #[derive(Debug)]
 pub struct WorkspaceGuard<'a> {
     root: &'a Path,
+    archive: bool,
     state: Option<MutexGuard<'a, State>>,
     pub(crate) created: RefCell<Vec<PathBuf>>,
     recovery: Option<RecoveryIncomplete>,
@@ -197,6 +271,7 @@ impl<'a> WorkspaceGuard<'a> {
     pub(crate) fn leased(owner: &'a super::job::JobOwner) -> Self {
         Self {
             root: owner.directory(),
+            archive: false,
             state: None,
             created: RefCell::new(Vec::new()),
             recovery: None,
@@ -259,6 +334,9 @@ impl<'a> WorkspaceGuard<'a> {
 
 impl Drop for WorkspaceGuard<'_> {
     fn drop(&mut self) {
+        if self.archive {
+            ROOT_LOCKS_HELD.with(|count| count.set(count.get() - 1));
+        }
         if let Some(state) = &self.state {
             sys::unlock(state.file.as_ref().expect("opened lock"));
         }

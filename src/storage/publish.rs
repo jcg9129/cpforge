@@ -80,7 +80,24 @@ fn publish_reader(
     notes: bool,
 ) -> Result<Published, StorageError> {
     let target = destination(guard, target)?;
-    let temp = prepare_temp(guard, &target, reader, false)?;
+    publish_reader_in(guard, &target, reader, notes, None)
+}
+
+pub(super) fn publish_reader_in(
+    guard: &WorkspaceGuard<'_>,
+    target: &Path,
+    reader: &mut impl Read,
+    notes: bool,
+    temporary_parent: Option<&Path>,
+) -> Result<Published, StorageError> {
+    let target = destination(guard, target)?;
+    let temp_target = temporary_parent.map(|p| p.join("record"));
+    let temp = prepare_temp(
+        guard,
+        temp_target.as_deref().unwrap_or(&target),
+        reader,
+        false,
+    )?;
     if notes {
         super::crash::barrier("notes.before_publish");
         super::crash::point("notes.before_publish");
@@ -105,7 +122,7 @@ fn publish_reader(
     let cleanup = match result {
         Ok(()) => Cleanup::Done,
         #[cfg(target_os = "linux")]
-        Err(error) if filesystem_refuses_noreplace(&error) => {
+        Err(error) if temporary_parent.is_none() && filesystem_refuses_noreplace(&error) => {
             // Only a native refusal of RENAME_NOREPLACE permits this fallback.
             if let Err(error) = fs::hard_link(&temp, &target) {
                 return Err(clean_file(
@@ -172,7 +189,7 @@ pub(crate) fn publish_failure_noclobber(
     publish_directory(guard, &staging, source, target)
 }
 
-fn publish_directory(
+pub(super) fn publish_directory(
     guard: &WorkspaceGuard<'_>,
     staging: &Path,
     source: &Path,

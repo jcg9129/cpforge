@@ -1537,3 +1537,55 @@ mod plan_races {
         }
     }
 }
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn network_filesystem_overrides_warn_once_without_creating_root_metadata() {
+    let f = Fixture::new();
+    #[cfg(target_os = "linux")]
+    let types = [
+        "0x6969",
+        "0x517b",
+        "0xff534d42",
+        "0xfe534d42",
+        "0x01021997",
+        "0x65735546",
+    ];
+    #[cfg(target_os = "macos")]
+    let types = ["nfs", "smbfs", "afpfs", "webdav"];
+    #[cfg(windows)]
+    let types = ["4"];
+    for kind in types {
+        let mut command = f.command(&["archive", "p", "--json"]);
+        command
+            .arg("--to")
+            .arg(&f.archive.0)
+            .env("CPF_STORAGE_ARCHIVE_FILESYSTEM", kind);
+        let out = f.unchanged(command, 0);
+        let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            plan["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| **s == "network_root")
+                .count(),
+            1
+        );
+        assert!(!f.archive.path(".cpforge-archive").exists());
+    }
+    let mut command = f.command(&["archive", "p", "--json"]);
+    command
+        .arg("--to")
+        .arg(&f.archive.0)
+        .env("CPF_STORAGE_ARCHIVE_FILESYSTEM", "local");
+    let out = f.unchanged(command, 0);
+    let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        !plan["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "network_root")
+    );
+}

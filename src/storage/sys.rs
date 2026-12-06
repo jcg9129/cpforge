@@ -444,7 +444,7 @@ fn filesystem_name(path: &Path) -> io::Result<String> {
         0x9123683e => "btrfs".into(),
         0x01021994 => "tmpfs".into(),
         0x6969 => "nfs".into(),
-        0xff534d42 | 0xfe534d42 => "cifs".into(),
+        0x517b | 0xff534d42 | 0xfe534d42 => "cifs".into(),
         0x01021997 => "9p".into(),
         0x65735546 => "fuse".into(),
         other => format!("filesystem type {other:#x}"),
@@ -502,6 +502,22 @@ fn filesystem_name(path: &Path) -> io::Result<String> {
 
 /// Read-only filesystem classification for archive plan warnings.
 pub(crate) fn archive_network_root(path: &Path) -> Result<bool, super::StorageError> {
+    // Process-scoped override: integration tests pass it only to their child.
+    #[cfg(feature = "storage-test-hooks")]
+    if let Ok(kind) = std::env::var("CPF_STORAGE_ARCHIVE_FILESYSTEM") {
+        #[cfg(target_os = "linux")]
+        return Ok(matches!(
+            u64::from_str_radix(kind.trim_start_matches("0x"), 16).ok(),
+            Some(0x6969 | 0x517b | 0xff534d42 | 0xfe534d42 | 0x01021997 | 0x65735546)
+        ));
+        #[cfg(target_os = "macos")]
+        return Ok(matches!(
+            kind.as_str(),
+            "nfs" | "smbfs" | "afpfs" | "webdav"
+        ));
+        #[cfg(windows)]
+        return Ok(kind == "4");
+    }
     #[cfg(unix)]
     {
         let name = filesystem_name(path).map_err(|e| super::StorageError::io(path, e))?;

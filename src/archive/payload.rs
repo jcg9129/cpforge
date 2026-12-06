@@ -265,7 +265,7 @@ pub(super) fn check(
         ],
     )
     .map_err(|e| Error::Internal(e.to_string()))?;
-    let summary = encode(&summary);
+    let summary = encode_summary(&summary)?;
     limit("summary_bytes", summary.len() as u64, bounds.summary as u64)?;
     let mut values = Vec::new();
     for (name, value) in [
@@ -319,9 +319,19 @@ pub(super) fn check(
         ],
     )
     .map_err(|e| Error::Internal(e.to_string()))?;
+    let value =
+        wire::read::read_json(&encode(&manifest)).map_err(|e| Error::Internal(e.to_string()))?;
+    let encoded = manifest::encode(&value).map_err(|e| Error::Internal(e.into()))?;
     limit(
         "manifest_bytes",
-        encode(&manifest).len() as u64,
+        encoded.len() as u64,
         bounds.manifest as u64,
     )
+}
+
+/// The plan and the snapshot writer use the same bounded summary encoding.
+pub(super) fn encode_summary(value: &Value) -> Result<Vec<u8>, Error> {
+    let bytes = encode(value);
+    limit("summary_bytes", bytes.len() as u64, SUMMARY_BYTES as u64)?;
+    Ok(bytes)
 }

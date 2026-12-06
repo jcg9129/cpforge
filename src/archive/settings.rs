@@ -142,70 +142,11 @@ pub(super) fn destination(
     settings: &Settings,
     identity: &str,
 ) -> Result<(PathBuf, String), Error> {
-    let root = std::fs::canonicalize(&settings.root)
-        .map(|p| storage::paths::plain(&p))
-        .map_err(|e| Error::Workspace(format!("{}: {e}", settings.root.display())))?;
-    if !root.is_dir() {
-        return Err(Error::Workspace("archive root is not a directory".into()));
-    }
-    if root.starts_with(workspace) || workspace.starts_with(&root) {
-        return Err(Error::Workspace("root_overlap".into()));
-    }
-    let marker = root.join(".cpforge-archive");
-    let marker_exists = match std::fs::symlink_metadata(&marker) {
-        Ok(_) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(e) => return Err(Error::Workspace(e.to_string())),
-    };
-    if marker_exists {
-        storage::checked_path(&root, &marker, false)?;
-        let record = storage::checked_path(&root, &marker.join("root.toml"), false)?;
-        if !matches!(
-            storage::read_tool_record(record, 1, |doc| {
-                if doc.iter().any(|(key, _)| key != "schema") {
-                    return Err("unknown root field");
-                }
-                Ok(())
-            }),
-            storage::Record::Valid(())
-        ) {
-            return Err(Error::Workspace("invalid archive root.toml".into()));
-        }
-    }
+    let root = storage::resolve_archive_root(workspace, &settings.root)?;
+    storage::validate_archive_marker(&root, false)?;
     let (site, native) = identity.split_once(':').expect("validated identity");
     let layout = render(&settings.layout, site, native)?;
-    let mut parent = root.clone();
-    for segment in layout.split('/') {
-        match std::fs::read_dir(&parent) {
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = entry.map_err(|e| Error::Workspace(e.to_string()))?;
-                    if crate::names::collides_with_native(segment, &entry.file_name())
-                        && entry.file_name() != segment
-                    {
-                        return Err(Error::Workspace(format!(
-                            "layout_collision: {}",
-                            entry.path().display()
-                        )));
-                    }
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-            Err(e) => return Err(Error::Workspace(format!("{}: {e}", parent.display()))),
-        }
-        parent.push(segment);
-        match std::fs::symlink_metadata(&parent) {
-            Ok(meta) if storage::is_link(&meta) || !meta.is_dir() => {
-                return Err(Error::Workspace(format!(
-                    "link_in_destination: {}",
-                    parent.display()
-                )));
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-            Err(e) => return Err(Error::Workspace(e.to_string())),
-        }
-    }
+    storage::check_archive_layout(&root, &layout)?;
     Ok((root, layout))
 }
 

@@ -635,7 +635,7 @@ impl Walker<'_> {
 }
 
 #[cfg(target_os = "linux")]
-fn mount_points() -> io::Result<HashSet<PathBuf>> {
+pub(super) fn mount_points() -> io::Result<HashSet<PathBuf>> {
     use std::os::unix::ffi::OsStringExt;
     // mountinfo escapes spaces, tabs, newlines and backslashes as octal bytes.
     let data = fs::read("/proc/self/mountinfo")?;
@@ -669,7 +669,7 @@ fn mount_points() -> io::Result<HashSet<PathBuf>> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn mount_points() -> io::Result<HashSet<PathBuf>> {
+pub(super) fn mount_points() -> io::Result<HashSet<PathBuf>> {
     Ok(HashSet::new())
 }
 

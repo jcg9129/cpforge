@@ -61,7 +61,24 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
         }
     }
     let staging = guard.root().join(".cpforge/staging");
-    for entry in entries(guard, &staging, &mut warning) {
+    clear_staging(guard, &staging, &mut warning);
+    if warning.paths.is_empty() {
+        None
+    } else {
+        Some(warning)
+    }
+}
+
+/// Root recovery is deliberately separate: no workspace metadata scan runs here.
+pub(crate) fn recover_root(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> {
+    let mut warning = RecoveryIncomplete::default();
+    let staging = guard.root().join(".cpforge-archive").join("staging");
+    clear_staging(guard, &staging, &mut warning);
+    (!warning.paths.is_empty()).then_some(warning)
+}
+
+fn clear_staging(guard: &WorkspaceGuard<'_>, staging: &Path, warning: &mut RecoveryIncomplete) {
+    for entry in entries(guard, staging, warning) {
         if fail_remove(guard, &entry) {
             warning.push(
                 entry,
@@ -86,11 +103,6 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
             }
             Err(error) => warning.push(entry, io::Error::other(error)),
         }
-    }
-    if warning.paths.is_empty() {
-        None
-    } else {
-        Some(warning)
     }
 }
 

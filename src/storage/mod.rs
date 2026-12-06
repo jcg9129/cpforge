@@ -10,6 +10,11 @@
 //! are inherited from the destination directory rather than preserved.
 
 pub mod admission;
+mod archive_root;
+pub use archive_root::{ArchiveRootGuard, ArchiveRootLock, resolve_archive_root};
+pub(crate) use archive_root::{
+    check_layout as check_archive_layout, validate_marker as validate_archive_marker,
+};
 pub mod budget;
 pub(crate) mod crash;
 mod edit;
@@ -108,6 +113,13 @@ pub enum ErrorKind {
     InvalidPath {
         path: PathBuf,
     },
+    RootOverlap {
+        path: PathBuf,
+    },
+    InvalidArchiveMarker {
+        path: PathBuf,
+        reason: &'static str,
+    },
     InvalidName(crate::names::NameError),
     Busy {
         op: String,
@@ -171,6 +183,10 @@ impl fmt::Display for ErrorKind {
             Self::PathTooLong { path } => write!(f, "path too long: {}", path.display()),
             Self::LinkInPath { path } => {
                 write!(f, "refusing a link or junction at {}", path.display())
+            }
+            Self::RootOverlap { path } => write!(f, "root_overlap: {}", path.display()),
+            Self::InvalidArchiveMarker { path, reason } => {
+                write!(f, "{}: {reason}", path.display())
             }
             Self::InvalidPath { path } => write!(f, "invalid path: {}", path.display()),
             Self::InvalidName(error) => write!(f, "invalid name: {error}"),

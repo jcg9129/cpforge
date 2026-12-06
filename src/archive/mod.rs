@@ -1,7 +1,9 @@
-//! Read-only problem archive planning. No archive publication or retirement lives here.
+//! Archive planning, root capabilities and snapshot formats. Apply remains unavailable.
+pub use crate::storage::{ArchiveRootGuard, ArchiveRootLock, resolve_archive_root};
+pub mod manifest;
 mod payload;
 mod settings;
-mod snapshots;
+pub(crate) mod snapshots;
 use crate::config::{self, ConfigRequest, Environment};
 use crate::error::Error;
 use crate::exit::ExitCode;
