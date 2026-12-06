@@ -28,7 +28,7 @@ pub mod paths;
 pub mod prune;
 mod publish;
 mod record;
-mod recovery;
+pub(crate) mod recovery;
 pub(crate) mod stress_failures;
 pub(crate) mod submit_external;
 mod sys;
@@ -42,11 +42,11 @@ pub use edit::{EditError, edit_text, edit_toml, edit_toml_replay};
 pub(crate) use edit::{edit_organisation, render_edited_toml};
 pub(crate) use lock::checked_path;
 pub use lock::{LockOptions, WorkspaceGuard, WorkspaceLock};
-pub(crate) use publish::copy_stream;
 pub use publish::{
     atomic_replace, publish_dir_noclobber, publish_file_noclobber,
     publish_file_noclobber_from_reader,
 };
+pub(crate) use publish::{copy_stream, retire_directory, sync_retirement};
 pub(crate) use publish::{publish_failure_noclobber, publish_notes};
 pub use record::{
     MalformedRecord, Record, classify_tool_record, classify_user_record,

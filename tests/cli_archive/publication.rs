@@ -7,14 +7,14 @@ fn command(f: &Fixture) -> Command {
     command
 }
 
-fn output(mut command: Command, code: i32) -> (Output, Value) {
+pub(super) fn output(mut command: Command, code: i32) -> (Output, Value) {
     let out = command.output().unwrap();
     assert_eq!(out.status.code(), Some(code), "{out:?}");
     let value = serde_json::from_slice(&out.stdout).unwrap();
     (out, value)
 }
 
-fn published(f: &Fixture) -> Vec<PathBuf> {
+pub(super) fn published(f: &Fixture) -> Vec<PathBuf> {
     let parent = f.archive.0.join("local").join(f.problem);
     let mut paths: Vec<_> = fs::read_dir(parent)
         .into_iter()
@@ -157,6 +157,17 @@ fn export_publishes_verified_payload_and_preserves_workspace() {
     );
     f.write(".cpforge/facts/p/sentinel", b"derived, untouched");
     f.write(".cpforge/submit/p/version.txt", b"submission");
+    f.write(
+        "contests/c/contest.toml",
+        "schema=1\n[[problem]]\nid='local:p'\nlabel='A'\n",
+    );
+    let identities: BTreeMap<_, _> = snapshot(&f.workspace.0)
+        .keys()
+        .map(|p| {
+            let path = f.workspace.0.join(p);
+            (p.clone(), object_identity(&path))
+        })
+        .collect();
     let before = snapshot(&f.workspace.0);
     let mut c = command(&f);
     c.args(["--on-existing", "new"]);
@@ -167,6 +178,9 @@ fn export_publishes_verified_payload_and_preserves_workspace() {
     assert_eq!(report["problems"][0]["reused"], false);
     assert!(report["problems"][0]["cleanup"].is_null());
     assert_eq!(snapshot(&f.workspace.0), before);
+    for (relative, identity) in identities {
+        assert_eq!(object_identity(&f.workspace.0.join(relative)), identity);
+    }
     let paths = published(&f);
     assert_eq!(paths.len(), 1);
     let value = verify_payload(&f, &paths[0]);
@@ -184,12 +198,8 @@ fn export_publishes_verified_payload_and_preserves_workspace() {
 }
 
 #[test]
-fn retirement_refuses_before_root_writes_and_contest_member_is_snapshot_only() {
+fn contest_member_is_snapshot_only() {
     let f = Fixture::new();
-    let mut c = f.command(&["archive", "p", "--apply", "--json"]);
-    c.arg("--to").arg(&f.archive.0);
-    let out = f.unchanged(c, 2);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("not available yet"));
     f.write(
         "contests/c/contest.toml",
         "schema=1\n[[problem]]\nid='local:p'\nlabel='A'\n",

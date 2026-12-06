@@ -4,6 +4,8 @@ use std::io::{Read, Write};
 
 pub(super) struct SnapshotPlan {
     pub workspace: PathBuf,
+    pub source_objects: Vec<Option<String>>,
+    pub cleanup: String,
     pub root: PathBuf,
     pub layout: String,
     pub entries: Vec<Entry>,
@@ -370,10 +372,7 @@ impl SnapshotPlan {
     }
 }
 
-pub(super) fn apply(plan: SnapshotPlan) -> Result<(Value, ExitCode), Error> {
-    if plan.decision == "retire" {
-        return Err(crate::unavailable_command("archive retirement"));
-    }
+pub(super) fn apply(mut plan: SnapshotPlan) -> Result<(Value, ExitCode), Error> {
     let time = crate::organisation::now()?;
     let lock = ArchiveRootLock::new(&plan.workspace, &plan.root).map_err(storage_error)?;
     let guard = lock
@@ -389,7 +388,10 @@ pub(super) fn apply(plan: SnapshotPlan) -> Result<(Value, ExitCode), Error> {
     }
     if let Some(newest) = existing.first() {
         if plan.on_existing == "reuse-identical" && equivalent(&plan, newest) {
-            return outcome(&plan, &newest.sid, true, false);
+            let sid = newest.sid.clone();
+            drop(guard);
+            plan.readers.clear();
+            return outcome(&plan, &sid, true, false);
         }
         if plan.on_existing != "new" {
             return Err(Error::Workspace(format!(
@@ -434,6 +436,7 @@ pub(super) fn apply(plan: SnapshotPlan) -> Result<(Value, ExitCode), Error> {
                     );
                 }
                 drop(guard);
+                plan.readers.clear();
                 return outcome(&plan, &sid, false, uncertain);
             }
             Ok(None) => discard(&guard, &sid),
@@ -461,12 +464,27 @@ fn outcome(
     reused: bool,
     uncertain: bool,
 ) -> Result<(Value, ExitCode), Error> {
-    let retirement = if uncertain || plan.decision == "snapshot_only" {
+    let result = if !uncertain && plan.decision == "retire" {
+        retire::apply(plan, sid).unwrap_or_else(|error| {
+            eprintln!("cpf: retire_failed: {error}");
+            retire::Outcome {
+                reason: Some("retire_failed"),
+                ..retire::Outcome::default()
+            }
+        })
+    } else {
+        retire::Outcome::default()
+    };
+    let retirement = if result.txn.is_some() {
+        "retired"
+    } else if result.reason.is_some() || uncertain || plan.decision == "snapshot_only" {
         "snapshot_only"
     } else {
         "exported"
     };
-    let reason = if uncertain {
+    let reason = if let Some(reason) = result.reason {
+        s(reason)
+    } else if uncertain {
         s("snapshot_durability_uncertain")
     } else if plan.decision == "snapshot_only" {
         s("member_of_active_contest")
@@ -495,9 +513,9 @@ fn outcome(
                     ("reused", b(reused)),
                     ("retirement", s(retirement)),
                     ("reason", reason),
-                    ("txn", Null),
-                    ("selection_cleared", b(false)),
-                    ("cleanup", Null),
+                    ("txn", opt(result.txn.as_deref(), s)),
+                    ("selection_cleared", b(result.selection_cleared)),
+                    ("cleanup", result.cleanup()),
                 ])]),
             ),
             ("contest", Null),

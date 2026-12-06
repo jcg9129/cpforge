@@ -68,6 +68,12 @@
 //! Root setup: `archive.root_locked` crashes after marker/lock creation, before
 //! root.toml publication. `archive.before_stage_create` and
 //! `archive.before_layout_create` pause after opening the creation parent.
+//! Retirement crash points: `archive.txn_created`, `archive.plan_published`,
+//! `archive.journal_published`, `archive.retired`, `archive.side_retired#k`,
+//! `archive.selection_cleared`, `archive.facts_removed`, `archive.phase_retired`.
+//! `archive.phase_retired` is also a pause barrier. Retirement fault injection:
+//! `CPF_STORAGE_RETIRE_FAULT=rename|side|selection|journal` fails before the
+//! selected mutation, leaving the same recovery state as a native I/O failure.
 //! Archive plan barriers: `archive.plan_unlocked` (locked records and source
 //! identities captured, before inventory), `archive.plan_before_payload`
 //! (inventory and classification complete, before reopening problem.toml).

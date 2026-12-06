@@ -426,6 +426,24 @@ fn publication_attempts(mut attempt: impl FnMut() -> io::Result<()>) -> io::Resu
     attempt()
 }
 
+/// Retirement rename: no replacement, same Windows retry policy as publication.
+pub(crate) fn retire_directory(
+    guard: &WorkspaceGuard<'_>,
+    source: &Path,
+    target: &Path,
+) -> Result<(), StorageError> {
+    guard.check_path(source)?;
+    guard.check_path(target)?;
+    exclusive_attempts(source, target)
+        .map_err(|error| publication_error("retire", source, target, error))?;
+    super::crash::fsync_trace("rename", target);
+    Ok(())
+}
+
+pub(crate) fn sync_retirement(path: &Path) -> io::Result<()> {
+    sys::sync_dir(path)
+}
+
 fn exclusive_attempts(source: &Path, target: &Path) -> io::Result<()> {
     publication_attempts(|| match sys::rename_exclusive(source, target) {
         // Windows reports an existing directory target as access denied; an

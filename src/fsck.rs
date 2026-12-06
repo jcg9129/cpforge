@@ -116,7 +116,9 @@ impl Inspection<'_, '_> {
         for path in self.entries(&metadata) {
             let name = path.file_name().and_then(|s| s.to_str());
             match name {
-                Some("runs" | "cache" | "staging" | "facts" | "submit") => {
+                Some(
+                    "runs" | "cache" | "staging" | "facts" | "submit" | "archive" | "quarantine",
+                ) => {
                     self.directory(&path);
                 }
                 Some("lock") => {} // Never open, read, replace or remove the lock file.
@@ -142,6 +144,36 @@ impl Inspection<'_, '_> {
         self.contests()?;
         self.facts()?;
         self.runs();
+        let archive = metadata.join("archive");
+        for transaction in self.entries(&archive) {
+            if !self.directory(&transaction) {
+                continue;
+            }
+            if !transaction
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| job::JobId::parse(n).is_ok())
+            {
+                self.note(&transaction, "unexpected archive entry; kept");
+                continue;
+            }
+            let journal = transaction.join("journal.toml");
+            if let Some(journal) = self.record(&journal, crate::archive::retire::read(&journal)) {
+                let lease = match job::probe(&transaction) {
+                    ProbeOutcome::Held => "held",
+                    ProbeOutcome::Acquired(_) => "free",
+                    ProbeOutcome::Absent => "absent",
+                    ProbeOutcome::Failed(_) => "failed",
+                };
+                self.note(
+                    &transaction,
+                    format!(
+                        "open transaction: kind=problem phase={} lease={lease} cleanup=incomplete",
+                        journal.phase
+                    ),
+                );
+            }
+        }
         self.output
             .push_str(&crate::submit::inspect::inspect(self.guard, None).0);
         Ok(())

@@ -62,6 +62,7 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
     }
     let staging = guard.root().join(".cpforge/staging");
     clear_staging(guard, &staging, &mut warning);
+    crate::archive::retire::recover(guard, &mut warning);
     if warning.paths.is_empty() {
         None
     } else {
@@ -144,7 +145,11 @@ fn entries(
     }
 }
 
-fn scan_temps(guard: &WorkspaceGuard<'_>, location: &Path, warning: &mut RecoveryIncomplete) {
+pub(crate) fn scan_temps(
+    guard: &WorkspaceGuard<'_>,
+    location: &Path,
+    warning: &mut RecoveryIncomplete,
+) {
     for path in entries(guard, location, warning) {
         if !path
             .file_name()

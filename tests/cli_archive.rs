@@ -215,6 +215,7 @@ impl Fixture {
             .env_remove("CPF_STORAGE_ARCHIVE_FILE_BYTES")
             .env_remove("CPF_STORAGE_ARCHIVE_TOTAL_BYTES")
             .env_remove("CPF_STORAGE_ARCHIVE_FAULT")
+            .env_remove("CPF_STORAGE_RETIRE_FAULT")
             .env_remove("CPF_STORAGE_ARCHIVE_FILESYSTEM")
             .env_remove("CPF_STORAGE_FSYNC_TRACE");
         c
@@ -1626,3 +1627,6 @@ fn network_filesystem_overrides_warn_once_without_creating_root_metadata() {
 
 #[path = "cli_archive/publication.rs"]
 mod publication;
+
+#[path = "cli_archive/retirement.rs"]
+mod retirement;

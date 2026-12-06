@@ -3,6 +3,7 @@ pub use crate::storage::{ArchiveRootGuard, ArchiveRootLock, resolve_archive_root
 pub mod manifest;
 mod payload;
 mod publish;
+pub(crate) mod retire;
 mod settings;
 pub(crate) mod snapshots;
 use crate::config::{self, ConfigRequest, Environment};
@@ -307,7 +308,9 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         Path::new(".cpforge").join("runs").as_path(),
         false,
     )?)? {
-        let job = guard.check_path(job)?;
+        let job = guard
+            .check_path(job)
+            .map_err(|e| Error::Workspace(format!("lease_held: {e}")))?;
         if matches!(
             storage::job::probe(&job),
             storage::job::ProbeOutcome::Held | storage::job::ProbeOutcome::Failed(_)
@@ -324,20 +327,21 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
     }
     for transaction in list(&root.join(".cpforge").join("archive"))? {
         guard.check_path(&transaction)?;
-        // An unfinished retirement is never repaired by the plan's lock-free walk.
-        if let Record::Valid(doc) = storage::read_tool_record(
-            guard.check_path(transaction.join("journal.toml"))?,
-            1,
-            |doc| Ok::<_, String>(doc.clone()),
-        ) {
-            if doc.get("phase").and_then(toml_edit::Item::as_str) == Some("retiring")
-                && doc.get("identity").and_then(toml_edit::Item::as_str) == Some(identity.as_str())
-            {
+        match retire::read(&guard.check_path(transaction.join("journal.toml"))?) {
+            Record::Valid(journal) if journal.phase == "retiring" && journal.dir == dir => {
                 return Err(Error::Workspace(format!(
                     "archive_incomplete: {}",
                     transaction.display()
                 )));
             }
+            Record::Valid(_) => {}
+            other if args.apply => {
+                return Err(Error::Workspace(format!(
+                    "archive_incomplete: {}: {other:?}",
+                    transaction.display()
+                )));
+            }
+            _ => {}
         }
     }
     let catalog_path = selected.dir.join("tests.toml");
@@ -435,10 +439,12 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         ("fetch", fetch),
         ("submit", root.join(".cpforge").join("submit").join(dir)),
     ];
-    let source_objects = sources
+    let mut source_objects = sources
         .iter()
         .map(|(_, path)| storage::source_object(&root, path).map_err(|e| io(path, e)))
         .collect::<Result<Vec<_>, _>>()?;
+    let facts = root.join(".cpforge").join("facts").join(dir);
+    source_objects.push(storage::source_object(&root, &facts).map_err(|e| io(&facts, e))?);
     drop(guard);
     storage::crash::barrier("archive.plan_unlocked");
     let (destination_root, layout) =
@@ -449,7 +455,7 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
     let mut readers = BTreeMap::new();
     let mut refusals = Vec::new();
     let mut remaining = 20_000;
-    for ((tree, source), expected_object) in sources.into_iter().zip(source_objects) {
+    for ((tree, source), expected_object) in sources.into_iter().zip(&source_objects) {
         if expected_object.is_none() {
             match fs::symlink_metadata(&source) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -512,6 +518,9 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         ("on_existing", s(&settings.on_existing)),
         ("layout", s(&settings.layout)),
     ]);
+    if let Some(object) = &source_objects[3] {
+        objects.push(obj([("tree", s("facts")), ("object", s(object))]));
+    }
     let reference = obj([
         ("selection", b(selection)),
         ("contests", array(&references, s)),
@@ -656,6 +665,8 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         document,
         snapshot_findings,
         snapshot: publish::SnapshotPlan {
+            source_objects,
+            cleanup: settings.cleanup,
             workspace: root,
             root: destination_root,
             layout,
