@@ -329,11 +329,19 @@ fn success_hands_off_the_selection_server_and_stop_triggers_kill_it() {
             0
         );
     }
-    for mode in ["release", "timeout", "cancel"] {
+    for mode in [
+        "release",
+        "timeout",
+        "cancel",
+        "handoff_cancel",
+        "released_cancel",
+    ] {
+        let hands_off = matches!(mode, "release" | "handoff_cancel" | "released_cancel");
+        let cancelled = matches!(mode, "cancel" | "handoff_cancel" | "released_cancel");
         let f = Fixture::new("sources=['main.cpp']\n");
         let script = format!(
             "/bin/sleep 30 &\nprintf '%s' \"$!\" > descendant\n{}",
-            if mode == "release" {
+            if hands_off {
                 "exit 0"
             } else {
                 "exec /bin/sleep 10"
@@ -341,7 +349,17 @@ fn success_hands_off_the_selection_server_and_stop_triggers_kill_it() {
         );
         let mut cmd = helper(&f, &script);
         cmd.env("CPF_STORAGE_CLIPBOARD_TRACE", f.path("trace"))
-            .env("CPF_STORAGE_RUN_WAITING", f.path("waiting"));
+            .env("CPF_STORAGE_RUN_WAITING", f.path("waiting"))
+            .env("CPF_STORAGE_SIGNAL_READY", f.path("signal-ready"));
+        let handoff_barrier = match mode {
+            "handoff_cancel" => Some("helper.before_handoff"),
+            "released_cancel" => Some("helper.handoff"),
+            _ => None,
+        };
+        if let Some(barrier) = handoff_barrier {
+            cmd.env("CPF_STORAGE_PAUSE_AT", barrier)
+                .env("CPF_STORAGE_BARRIER_DIR", &f.0.0);
+        }
         let child = Running::start(&mut cmd);
         wait_file(&f.path("waiting"));
         wait_file(&f.path("descendant"));
@@ -351,14 +369,29 @@ fn success_hands_off_the_selection_server_and_stop_triggers_kill_it() {
             .unwrap();
         let mut descendant = Descendant(Some(pid));
         let started = Instant::now();
-        if mode == "cancel" {
+        if let Some(barrier) = handoff_barrier {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !fs::read_to_string(f.path("trace"))
+                .unwrap()
+                .lines()
+                .any(|line| line == barrier)
+            {
+                assert!(Instant::now() < deadline, "handoff barrier {barrier}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        if cancelled {
             assert_eq!(
                 unsafe { libc::kill(child.0.as_ref().unwrap().id() as i32, libc::SIGINT) },
                 0
             );
+            wait_file(&f.path("signal-ready"));
+        }
+        if let Some(barrier) = handoff_barrier {
+            fs::write(f.path(&format!("{barrier}.release")), "release").unwrap();
         }
         let out = child.finish(Duration::from_secs(5));
-        if mode == "cancel" {
+        if cancelled {
             use std::os::unix::process::ExitStatusExt;
             assert_eq!(out.status.signal(), Some(libc::SIGINT), "{out:?}");
         } else {
@@ -369,7 +402,7 @@ fn success_hands_off_the_selection_server_and_stop_triggers_kill_it() {
         let trace = fs::read_to_string(f.path("trace")).unwrap();
         assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "1");
         assert!(trace.contains("helper.reaped"), "{trace}");
-        if mode == "release" {
+        if matches!(mode, "release" | "released_cancel") {
             assert_eq!(doc["submission"]["clipboard"]["kind"], "copied");
             assert!(trace.contains("Released"), "{trace}");
             assert!(started.elapsed() < Duration::from_secs(1));
@@ -381,11 +414,7 @@ fn success_hands_off_the_selection_server_and_stop_triggers_kill_it() {
         } else {
             assert_eq!(
                 doc["submission"]["clipboard"]["reason"],
-                if mode == "cancel" {
-                    "cancelled"
-                } else {
-                    "timeout"
-                }
+                if cancelled { "cancelled" } else { "timeout" }
             );
             assert!(
                 trace.contains("Confirmed") && !trace.contains("Released"),
@@ -431,7 +460,7 @@ fn success_hands_off_the_selection_server_and_stop_triggers_kill_it() {
         {
             // After cpf exits this runner owns the adopted process. Reap only
             // this pid, then assert disappearance on Linux, never on macOS.
-            if mode == "release" {
+            if matches!(mode, "release" | "released_cancel") {
                 assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
             }
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -458,6 +487,7 @@ fn intent_before_host_creation_skips_clipboard_and_preserves_the_version() {
     let mut cmd = helper(&f, "printf called > called");
     cmd.env("CPF_STORAGE_PAUSE_AT", "submit.clipboard")
         .env("CPF_STORAGE_BARRIER_DIR", &f.0.0)
+        .env("CPF_STORAGE_SIGNAL_READY", f.path("signal-ready"))
         .env("CPF_STORAGE_CLIPBOARD_TRACE", f.path("trace"));
     let child = Running::start(&mut cmd);
     wait_file(&f.path("trace"));
@@ -465,6 +495,9 @@ fn intent_before_host_creation_skips_clipboard_and_preserves_the_version() {
         unsafe { libc::kill(child.0.as_ref().unwrap().id() as i32, libc::SIGINT) },
         0
     );
+    // The control thread polls intent before acknowledging the first signal;
+    // no verdict lock is held at the publication barrier.
+    wait_file(&f.path("signal-ready"));
     fs::write(f.path("submit.clipboard.release"), "release").unwrap();
     let out = child.finish(Duration::from_secs(5));
     assert_eq!(out.status.signal(), Some(libc::SIGINT), "{out:?}");

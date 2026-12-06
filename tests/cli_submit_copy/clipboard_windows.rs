@@ -1,7 +1,7 @@
 //! Isolated Win32 clipboard and inherited Job Object accounting fixtures.
 use super::*;
 use std::ptr::{null, null_mut};
-use std::sync::{Arc, Barrier};
+use std::sync::{Arc, Barrier, mpsc};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
@@ -129,18 +129,44 @@ fn windows_clipboard_child() {
         assert_eq!(read_clipboard(), text);
         assert_eq!(job.total() - before, 1);
     }
+    let previous = read_clipboard();
+    f.write("problems/p/main.cpp", b"a\0b");
+    let before = job.total();
+    let out = f.run(&["submit-prep", "--source-copy", "--copy", "--json"], 0);
+    let doc = document(&out, 0);
+    assert_eq!(doc["submission"]["clipboard"]["kind"], "failed", "{out:?}");
+    assert_eq!(doc["submission"]["clipboard"]["reason"], "win32", "{out:?}");
+    assert!(
+        doc["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning["kind"] == "clipboard")
+    );
+    assert!(f.version(id(&doc)).exists());
+    assert_eq!(
+        read_clipboard(),
+        previous,
+        "NUL rejection cleared the clipboard"
+    );
+    assert_eq!(job.total() - before, 1);
+    f.write("problems/p/main.cpp", "contention\n");
     let barrier = Arc::new(Barrier::new(2));
     let ready = barrier.clone();
+    let (release, released) = mpsc::channel();
     let holder = std::thread::spawn(move || {
         let _open = ClipboardOpen::open();
         ready.wait();
-        std::thread::sleep(Duration::from_secs(2));
+        // Publication may take arbitrarily long. Only completion of cpf's
+        // attempt (or teardown of this sender on failure) releases the lock.
+        let _ = released.recv();
     });
     barrier.wait();
     let before = job.total();
     let mut command = f.command();
     command.args(["submit-prep", "--source-copy", "--copy", "--json"]);
     let out = Running::start(&mut command).finish(Duration::from_secs(5));
+    release.send(()).unwrap();
     holder.join().unwrap();
     let doc = document(&out, 0);
     assert_eq!(doc["submission"]["clipboard"]["reason"], "win32", "{out:?}");
@@ -149,9 +175,11 @@ fn windows_clipboard_child() {
     f.write("problems/p/main.cpp", b"\xff\xfe");
     let before = job.total();
     let out = f.run(&["submit-prep", "--source-copy", "--copy", "--json"], 0);
+    let doc = document(&out, 0);
     assert_eq!(
-        document(&out, 0)["submission"]["clipboard"],
+        doc["submission"]["clipboard"],
         serde_json::json!({"kind":"skipped", "reason":"not_text"})
     );
+    assert!(f.version(id(&doc)).exists());
     assert_eq!(job.total() - before, 1);
 }

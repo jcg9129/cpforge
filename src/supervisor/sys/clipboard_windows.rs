@@ -34,8 +34,15 @@ impl Drop for Owner {
     }
 }
 
-/// False is cancellation; every OS failure retains its Win32 error code.
+/// False is cancellation; every failure retains a Win32 error code.
 pub(crate) fn copy_text(text: &str, cancel: &crate::supervisor::CancelToken) -> io::Result<bool> {
+    if text.as_bytes().contains(&0) {
+        // CF_UNICODETEXT ends at the first NUL. Reject unrepresentable text
+        // before opening or clearing the clipboard, preserving its old value.
+        return Err(io::Error::from_raw_os_error(
+            windows_sys::Win32::Foundation::ERROR_INVALID_DATA as i32,
+        ));
+    }
     let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let class: Vec<u16> = "STATIC".encode_utf16().chain([0]).collect();
     // SAFETY: the built-in STATIC class needs no registration; class is

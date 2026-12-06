@@ -185,7 +185,9 @@ impl Drop for Root {
             let mut outcome = self.outcome.take().expect("full outcome transfers");
             // A public drop is cancellation intent. Internal reap-timeout
             // transfer is not another trigger and must not invent cancellation.
-            if !outcome.errors.contains(&SupervisorError::ReapTimeout) {
+            if outcome.termination.cleanup != Cleanup::Released
+                && !outcome.errors.contains(&SupervisorError::ReapTimeout)
+            {
                 let reconciled =
                     if outcome.timing.exit_observed.is_none() && outcome.stop_trigger.is_none() {
                         let exited = if self.opts.observer_never_ready {
@@ -270,7 +272,9 @@ impl Drop for Root {
                 }
                 let key = admission.key();
                 if !self.finalized {
-                    if outcome.stop_trigger != Some(StopTrigger::Cancelled) {
+                    if outcome.termination.cleanup != Cleanup::Released
+                        && outcome.stop_trigger != Some(StopTrigger::Cancelled)
+                    {
                         push_note(&mut outcome, Note::LateTrigger(StopTrigger::Cancelled));
                     }
                     push_note(&mut outcome, Note::Transferred);
@@ -643,13 +647,15 @@ async fn finish_observed(
 ) -> RootOutcome {
     let pid = root.pid() as i32;
     let deadline = root.outcome().timing.create_end + controls.wall_deadline;
-    if root.clipboard_helper && root.outcome().stop_trigger.is_none() {
-        // The root still protects its numeric identity. Revoke every signalling
-        // capability before the consuming wait, and leave the selection server.
-        root.lease.as_mut().unwrap().revoke();
-        root.scan.take();
-        root.cleanup_started = true;
-        root.outcome().termination.cleanup = Cleanup::Released;
+    if root.clipboard_helper {
+        crate::storage::crash::clipboard_trace("helper.before_handoff");
+        crate::storage::crash::stderr_barrier("helper.before_handoff");
+    }
+    let released =
+        root.clipboard_helper && commit_clipboard_handoff(&mut root, &controls, deadline);
+    if released {
+        crate::storage::crash::clipboard_trace("helper.handoff");
+        crate::storage::crash::stderr_barrier("helper.handoff");
     } else {
         // Post-exit containment kill retains the capability throughout verification.
         request_kill(root.lease.as_ref().unwrap(), root.outcome.as_mut().unwrap());
@@ -750,6 +756,45 @@ async fn finish_observed(
     finish_capture(&mut root, false).await
 }
 
+fn commit_clipboard_handoff(root: &mut Root, controls: &RunControls, deadline: Instant) -> bool {
+    // Keep the watch read lock until the decision and capability revocation
+    // are committed. CancelToken::cancel publishes under its write lock, so
+    // cancellation either wins here or belongs to the caller after handoff.
+    // No await, OS wait or cleanup scan occurs while holding this lock.
+    let requested = controls.cancel.0.borrow();
+    let now = Instant::now();
+    if root.outcome().stop_trigger.is_none() {
+        if requested.is_some() {
+            root.outcome().stop_trigger = Some(StopTrigger::Cancelled);
+        } else if now >= deadline {
+            // The helper's containment unit remains ours until handoff, even
+            // when its root has exited and only a selection server remains.
+            root.outcome().stop_trigger = Some(StopTrigger::WallDeadline);
+            root.outcome().enforced_at = Some(now - root.outcome().timing.create_end);
+            if !root
+                .outcome()
+                .violations
+                .iter()
+                .any(|v| matches!(v, Violation::WallDeadline { .. }))
+            {
+                root.outcome()
+                    .violations
+                    .push(Violation::WallDeadline { observed_by: now });
+            }
+        }
+    }
+    if root.outcome().stop_trigger.is_some() {
+        return false;
+    }
+    // The unreaped root still protects the numeric identity. A winning stop
+    // trigger instead retains this capability through kill and verification.
+    root.lease.as_mut().unwrap().revoke();
+    root.scan.take();
+    root.cleanup_started = true;
+    root.outcome().termination.cleanup = Cleanup::Released;
+    true
+}
+
 async fn finish_capture(root: &mut Root, transferred: bool) -> RootOutcome {
     if let Some(captures) = &mut root.captures {
         captures
@@ -783,6 +828,9 @@ async fn finish_capture(root: &mut Root, transferred: bool) -> RootOutcome {
 }
 
 fn note_late_triggers(outcome: &mut RootOutcome, controls: &RunControls, deadline: Instant) {
+    if outcome.termination.cleanup == Cleanup::Released {
+        return;
+    }
     let observed = outcome.timing.exit_observed.unwrap_or_else(Instant::now);
     if controls
         .cancel
@@ -1088,6 +1136,101 @@ pub(in crate::supervisor) mod tests {
     use cpf_fixture::harness::fixture_path;
 
     pub(in crate::supervisor) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn helper_handoff_rechecks_controls_after_exit_reconciliation() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::supervisor::init_process().unwrap();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    for trigger in [
+                        None,
+                        Some(StopTrigger::Cancelled),
+                        Some(StopTrigger::WallDeadline),
+                    ] {
+                        let mut root = Box::new(
+                            spawn(
+                                ProgramSpec {
+                                    program: fixture_path(),
+                                    args: vec!["exit:0".into()],
+                                    cwd: std::env::current_dir().unwrap(),
+                                    env: Vec::new(),
+                                    stdin: StdinSpec::Null,
+                                    stdout: OutputSpec::Null,
+                                    stderr: OutputSpec::Null,
+                                    limits: Vec::new(),
+                                    measure: Vec::new(),
+                                },
+                                crate::supervisor::admit().unwrap(),
+                                &SpawnOptions::default(),
+                            )
+                            .unwrap(),
+                        );
+                        root.clipboard_helper = true;
+                        let controls = RunControls {
+                            wall_deadline: Duration::from_secs(60),
+                            cancel: CancelToken::new(),
+                            events: None,
+                        };
+                        let pid = root.pid() as i32;
+                        observe(&mut root, pid).await.unwrap();
+                        record_exit(root.outcome(), Some(controls.wall_deadline));
+                        let deadline = root.outcome().timing.create_end + controls.wall_deadline;
+                        note_late_triggers(root.outcome(), &controls, deadline);
+                        assert!(root.outcome().stop_trigger.is_none());
+
+                        // Model a trigger in the gap after the waiter's final
+                        // reconciliation, without relying on scheduler timing.
+                        if trigger == Some(StopTrigger::Cancelled) {
+                            controls.cancel.cancel();
+                        } else if trigger == Some(StopTrigger::WallDeadline) {
+                            // Shift the saved creation clock, leaving the reap
+                            // deadline real and bounded. The handoff sees an
+                            // expired wall deadline after an earlier root exit.
+                            let created =
+                                Instant::now() - controls.wall_deadline - Duration::from_secs(1);
+                            root.outcome().timing.create_end = created;
+                            root.outcome().timing.exit_observed = Some(created);
+                        }
+                        let mut outcome =
+                            finish_observed(root, Instant::now() + REAP_DEADLINE, controls.clone())
+                                .await;
+                        assert_eq!(outcome.status, Termination::Exited { code: 0 });
+                        assert_eq!(outcome.stop_trigger, trigger);
+                        assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+                        if trigger.is_some() {
+                            assert!(outcome.kill_attempts > 0);
+                            assert_eq!(outcome.termination.cleanup, Cleanup::Confirmed);
+                        } else {
+                            assert_eq!(outcome.kill_attempts, 0);
+                            assert_eq!(outcome.termination.cleanup, Cleanup::Released);
+                            // Even bookkeeping using an earlier observation
+                            // must respect a release that has already committed.
+                            controls.cancel.cancel();
+                            outcome.timing.exit_observed = Some(Instant::now());
+                            note_late_triggers(
+                                &mut outcome,
+                                &controls,
+                                Instant::now() - Duration::from_secs(1),
+                            );
+                            assert!(
+                                !outcome
+                                    .notes
+                                    .iter()
+                                    .any(|note| matches!(note, Note::LateTrigger(_)))
+                            );
+                            assert!(outcome.stop_trigger.is_none());
+                        }
+                    }
+                })
+                .await
+                .expect("helper handoff test timed out");
+            });
+    }
 
     #[test]
     fn observed_wall_judgment_has_exact_grace_boundaries_and_keeps_enforcement() {

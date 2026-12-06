@@ -58,6 +58,8 @@
 //! `config.load`, `selection.resolve` (planning, before admission);
 //! `supervisor.before_cancel_kill` (live root before orderly cancellation kill);
 //! `supervisor.after_registration` (registered root before creation replies);
+//! `helper.before_handoff` and `helper.handoff` (clipboard containment decision,
+//! before commitment and after signalling authority is revoked, on stderr);
 //! `job.after_delivery` (after the final summary, while signals remain installed),
 //! `stderr.write` (before the first progress-writer write), `stderr.lock`
 //! (inside the stderr queue lock, at every offer while selected),
