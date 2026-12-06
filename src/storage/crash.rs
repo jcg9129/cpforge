@@ -65,6 +65,9 @@
 //! `CPF_STORAGE_ARCHIVE_TOTAL_BYTES` lower the shared payload bounds.
 //! `CPF_STORAGE_FSYNC_TRACE` includes archive file_sync, manifest_write, rename
 //! and (Unix only) dir_sync rows, recorded only after successful flushes/renames.
+//! Root setup: `archive.root_locked` crashes after marker/lock creation, before
+//! root.toml publication. `archive.before_stage_create` and
+//! `archive.before_layout_create` pause after opening the creation parent.
 //! Archive plan barriers: `archive.plan_unlocked` (locked records and source
 //! identities captured, before inventory), `archive.plan_before_payload`
 //! (inventory and classification complete, before reopening problem.toml).

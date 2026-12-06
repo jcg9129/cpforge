@@ -441,7 +441,8 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         .collect::<Result<Vec<_>, _>>()?;
     drop(guard);
     storage::crash::barrier("archive.plan_unlocked");
-    let (destination_root, layout) = settings::destination(&root, &settings, &identity)?;
+    let (destination_root, layout) =
+        settings::destination(&root, &settings, &identity, args.apply)?;
     let mut entries = Vec::new();
     let mut objects = Vec::new();
     let mut source_object = String::new();

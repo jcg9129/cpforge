@@ -28,6 +28,13 @@ fn overlap_refused_before_bootstrap_and_root_must_exist() {
     assert!(resolve_archive_root(&workspace.0, &workspace.path("absent")).is_err());
     assert!(!workspace.path("absent").exists());
     let root = Directory::new();
+    fs::write(root.path("file"), b"not a directory").unwrap();
+    assert!(matches!(
+        resolve_archive_root(&workspace.0, &root.path("file"))
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidPath { .. }
+    ));
     fs::create_dir(root.path("child")).unwrap();
     assert_eq!(
         resolve_archive_root(&workspace.0, &root.path("child/..")).unwrap(),
@@ -186,16 +193,53 @@ fn link(source: &std::path::Path, target: &std::path::Path) {
 }
 
 #[test]
-fn links_to_roots_markers_layouts_and_staging_are_refused() {
+fn root_aliases_resolve_before_overlap_and_bootstrap() {
     let workspace = Directory::new();
     let root = Directory::new();
     let outside = Directory::new();
     let alias = workspace.path("alias");
     link(&root.0, &alias);
+    assert_eq!(resolve_archive_root(&workspace.0, &alias).unwrap(), root.0);
+    fs::create_dir(root.path("child")).unwrap();
+    assert_eq!(
+        resolve_archive_root(&workspace.0, &alias.join("child")).unwrap(),
+        root.path("child")
+    );
+    let lock = ArchiveRootLock::new(&workspace.0, &alias).unwrap();
+    assert!(!root.path(".cpforge-archive").exists());
+    let guard = lock.acquire("canonical root").unwrap();
+    assert_eq!(guard.root(), root.0);
+    assert!(root.path(".cpforge-archive/root.toml").is_file());
+    drop(guard);
+    link(&workspace.0, &outside.path("workspace-alias"));
+    fs::create_dir(workspace.path("nested")).unwrap();
+    for path in [
+        outside.path("workspace-alias"),
+        outside.path("workspace-alias/nested"),
+    ] {
+        assert!(matches!(
+            ArchiveRootLock::new(&workspace.0, &path).unwrap_err().kind,
+            ErrorKind::RootOverlap { .. }
+        ));
+    }
+    link(
+        workspace.0.parent().unwrap(),
+        &outside.path("ancestor-alias"),
+    );
     assert!(matches!(
-        ArchiveRootLock::new(&workspace.0, &alias).unwrap_err().kind,
-        ErrorKind::LinkInPath { .. }
+        ArchiveRootLock::new(&workspace.0, &outside.path("ancestor-alias"))
+            .unwrap_err()
+            .kind,
+        ErrorKind::RootOverlap { .. }
     ));
+    assert!(!workspace.path(".cpforge-archive").exists());
+}
+
+#[test]
+fn links_below_roots_in_markers_layouts_and_staging_are_refused() {
+    let workspace = Directory::new();
+    let root = Directory::new();
+    let outside = Directory::new();
     assert!(fs::read_dir(&root.0).unwrap().next().is_none());
     let lock = ArchiveRootLock::new(&workspace.0, &root.0).unwrap();
     let guard = lock.acquire("links").unwrap();
@@ -405,6 +449,115 @@ fn independent_layout_creator_is_rechecked_for_directory_or_file() {
         fs::write(barriers.join("archive.before_layout_create.release"), b"").unwrap();
         assert!(wait_child(&mut child).success());
         output.join().unwrap();
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn pinned_creation_parents_cannot_redirect_staging_or_layout_outside_root() {
+    use std::io::{BufRead, Write};
+    use std::process::Stdio;
+
+    for mode in ["stage", "layout"] {
+        let workspace = Directory::new();
+        let root = Directory::new();
+        let outside = Directory::new();
+        let controls = Directory::new();
+        fs::create_dir(root.path("local")).unwrap();
+        let point = if mode == "stage" {
+            "archive.before_stage_create"
+        } else {
+            "archive.before_layout_create"
+        };
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "creation_swap_driver",
+                "--nocapture",
+            ])
+            .env("CPF_ROOT_DRIVER_WORKSPACE", &workspace.0)
+            .env("CPF_ROOT_DRIVER_ROOT", &root.0)
+            .env("CPF_ROOT_DRIVER_CONTROLS", &controls.0)
+            .env("CPF_ROOT_DRIVER_MODE", mode)
+            .env("CPF_STORAGE_PAUSE_AT", point)
+            .env_remove("CPF_STORAGE_BARRIER_DIR")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (ready, paused) = std::sync::mpsc::channel();
+        let output = std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout).lines() {
+                if line.unwrap().contains("CPF-PAUSED archive.") {
+                    ready.send(()).unwrap();
+                }
+            }
+        });
+        paused.recv_timeout(Duration::from_secs(15)).unwrap();
+        if mode == "layout" {
+            // The first component opens local/; pause again with that parent
+            // pinned immediately before creating its child p/.
+            child.stdin.as_mut().unwrap().write_all(b"x").unwrap();
+            paused.recv_timeout(Duration::from_secs(15)).unwrap();
+        }
+        let parent = if mode == "stage" {
+            root.path(".cpforge-archive/staging")
+        } else {
+            root.path("local")
+        };
+        let moved = root.path("moved-parent");
+        let swapped = match fs::rename(&parent, &moved) {
+            Ok(()) => true,
+            Err(error) => {
+                #[cfg(unix)]
+                panic!("swap pinned parent: {error}");
+                #[cfg(windows)]
+                {
+                    // Windows denies replacement while the parent is pinned.
+                    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+                    false
+                }
+            }
+        };
+        if swapped {
+            link(&outside.0, &parent);
+            fs::write(controls.path("swapped"), b"").unwrap();
+        }
+        child.stdin.as_mut().unwrap().write_all(b"x").unwrap();
+        assert!(wait_child(&mut child).success());
+        output.join().unwrap();
+        assert!(fs::read_dir(&outside.0).unwrap().next().is_none());
+        #[cfg(unix)]
+        assert!(moved.join(if mode == "stage" { SID } else { "p" }).is_dir());
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+#[ignore = "subprocess-only pinned creation barrier driver"]
+fn creation_swap_driver() {
+    let Some(workspace) = std::env::var_os("CPF_ROOT_DRIVER_WORKSPACE") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(std::env::var_os("CPF_ROOT_DRIVER_ROOT").unwrap());
+    let controls = std::path::PathBuf::from(std::env::var_os("CPF_ROOT_DRIVER_CONTROLS").unwrap());
+    let mode = std::env::var("CPF_ROOT_DRIVER_MODE").unwrap();
+    let lock = ArchiveRootLock::new(std::path::Path::new(&workspace), &root).unwrap();
+    let guard = lock.acquire("pinned creation").unwrap();
+    let result = if mode == "stage" {
+        guard.stage(SID)
+    } else {
+        guard.create_layout("local/p")
+    };
+    if controls.join("swapped").exists() {
+        let error = result.unwrap_err();
+        if mode == "layout" {
+            assert!(error.to_string().contains("link_in_destination"));
+        }
+    } else {
+        assert!(result.unwrap().is_dir());
     }
 }
 

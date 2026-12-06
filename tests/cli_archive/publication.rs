@@ -92,6 +92,59 @@ fn verify_payload(f: &Fixture, path: &Path) -> Value {
     value
 }
 
+fn directory_link(source: &Path, target: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(source, target).unwrap();
+    #[cfg(windows)]
+    assert!(
+        Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(target)
+            .arg(source)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn root_alias_is_planned_and_applied_at_the_canonical_path() {
+    let f = Fixture::new();
+    let alias = f.path("archive-alias");
+    directory_link(&f.archive.0, &alias);
+    let before = snapshot(&f.workspace.0);
+    let mut c = f.command(&["archive", "p", "--cleanup", "keep", "--json"]);
+    c.arg("--to").arg(&alias);
+    let out = f.unchanged(c, 0);
+    let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let root = cpforge::report::wire::decode_native(
+        &serde_json::to_vec(&plan["problems"][0]["destination"]["root"]).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(PathBuf::from(root), f.archive.0);
+    assert!(!f.archive.path(".cpforge-archive").exists());
+    let mut c = f.command(&["archive", "p", "--apply", "--cleanup", "keep", "--json"]);
+    c.arg("--to").arg(&alias);
+    let (_, report) = output(c, 0);
+    let root = cpforge::report::wire::decode_native(
+        &serde_json::to_vec(&report["problems"][0]["snapshot"]["root"]).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(PathBuf::from(root), f.archive.0);
+    verify_payload(&f, &published(&f)[0]);
+    assert_eq!(snapshot(&f.workspace.0), before);
+}
+
+#[test]
+fn layout_link_is_refused_by_plan_and_apply() {
+    let f = Fixture::new();
+    let outside = Directory::new();
+    directory_link(&outside.0, &f.archive.path("local"));
+    f.refuse("link_in_destination");
+    assert!(fs::read_dir(&outside.0).unwrap().next().is_none());
+    assert!(!f.archive.path(".cpforge-archive").exists());
+}
+
 #[test]
 fn export_publishes_verified_payload_and_preserves_workspace() {
     let f = Fixture::new();
@@ -514,6 +567,46 @@ mod hooks {
         let out = f.unchanged(c, 8);
         assert!(String::from_utf8_lossy(&out.stdout).contains("snapshot_exists"));
         assert_eq!(published(&f).len(), 2);
+    }
+
+    #[test]
+    fn interrupted_marker_bootstrap_is_completed_only_by_apply() {
+        let f = Fixture::new();
+        let before = snapshot(&f.workspace.0);
+        let marker = f.archive.path(".cpforge-archive");
+        let record = marker.join("root.toml");
+        let mut c = command(&f);
+        c.env("CPF_STORAGE_CRASH_AT", "archive.root_locked");
+        let out = c.output().unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("CPF-CRASH-AT archive.root_locked"));
+        assert!(marker.join("lock").is_file());
+        assert!(!record.exists());
+        assert!(published(&f).is_empty());
+        assert_eq!(snapshot(&f.workspace.0), before);
+
+        // A reader reports the incomplete marker without attempting repair.
+        let mut c = f.command(&["archive", "p", "--json"]);
+        c.arg("--to").arg(&f.archive.0);
+        let out = f.unchanged(c, 8);
+        assert!(String::from_utf8_lossy(&out.stdout).contains("invalid archive root.toml"));
+        assert!(!record.exists());
+
+        // Apply may complete a missing record, never replace an invalid one.
+        for (bytes, reason) in [
+            ("schema=1\nextra=true\n", "invalid archive root.toml"),
+            ("schema=2\nfuture=true\n", "archive root.toml too_new"),
+        ] {
+            fs::write(&record, bytes).unwrap();
+            f.refuse(reason);
+        }
+        fs::remove_file(&record).unwrap();
+        output(command(&f), 0);
+        assert_eq!(fs::read(&record).unwrap(), b"schema = 1\n");
+        assert_eq!(published(&f).len(), 1);
+        verify_payload(&f, &published(&f)[0]);
+        staging_empty(&f);
+        assert_eq!(snapshot(&f.workspace.0), before);
     }
 
     #[test]

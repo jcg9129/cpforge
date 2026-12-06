@@ -141,9 +141,12 @@ pub(super) fn destination(
     workspace: &Path,
     settings: &Settings,
     identity: &str,
+    applying: bool,
 ) -> Result<(PathBuf, String), Error> {
     let root = storage::resolve_archive_root(workspace, &settings.root)?;
-    storage::validate_archive_marker(&root, false)?;
+    // An interrupted first use is completed only by apply, under the root
+    // lock. Both modes still refuse an existing malformed or newer record.
+    storage::validate_archive_marker(&root, applying)?;
     let (site, native) = identity.split_once(':').expect("validated identity");
     let layout = render(&settings.layout, site, native)?;
     storage::check_archive_layout(&root, &layout)?;

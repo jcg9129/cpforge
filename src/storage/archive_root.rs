@@ -1,8 +1,10 @@
 //! Archive capabilities reuse the storage lock, no-follow walker and publications.
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use super::submit_external::directory::Directory;
 use super::{
     ErrorKind, LockOptions, Published, Record, RecoveryIncomplete, StorageError, WorkspaceGuard,
     WorkspaceLock, checked_path, publish, read_tool_record,
@@ -10,31 +12,22 @@ use super::{
 
 const MARKER: &str = ".cpforge-archive";
 
-/// Resolve an existing root without writing. Links used to reach it are refused,
-/// as are overlap in either direction and non-directory roots.
+/// Canonicalize an existing directory without writing. Links used to reach the
+/// root are permitted; overlap in either direction is checked after resolution.
 pub fn resolve_archive_root(workspace: &Path, root: &Path) -> Result<PathBuf, StorageError> {
     if !root.is_absolute() {
         return Err(StorageError::new(ErrorKind::InvalidPath {
             path: root.into(),
         }));
     }
-    let mut current = PathBuf::new();
-    for component in root.components() {
-        current.push(component);
-        #[cfg(windows)]
-        if matches!(component, std::path::Component::Prefix(_)) {
-            continue;
-        }
-        let metadata = fs::symlink_metadata(&current).map_err(|e| StorageError::io(&current, e))?;
-        if super::sys::is_link(&metadata) {
-            return Err(StorageError::new(ErrorKind::LinkInPath { path: current }));
-        }
-        if !metadata.is_dir() {
-            return Err(StorageError::new(ErrorKind::InvalidPath { path: current }));
-        }
-    }
     let root = fs::canonicalize(root).map_err(|e| StorageError::io(root, e))?;
     let root = super::paths::plain(&root);
+    if !fs::symlink_metadata(&root)
+        .map_err(|e| StorageError::io(&root, e))?
+        .is_dir()
+    {
+        return Err(StorageError::new(ErrorKind::InvalidPath { path: root }));
+    }
     let workspace = fs::canonicalize(workspace).map_err(|e| StorageError::io(workspace, e))?;
     let workspace = super::paths::plain(&workspace);
     if root.starts_with(&workspace) || workspace.starts_with(&root) {
@@ -104,7 +97,9 @@ impl ArchiveRootLock {
         };
         // Recovery has run under the lock, before staging or marker publication.
         let valid = validate_marker(guard.root(), true)?;
-        guard.inner.create_dir_all(guard.staging())?;
+        let marker = guard.inner.check_path(guard.root().join(MARKER))?;
+        let marker = Directory::open(&marker).map_err(|e| StorageError::io(&marker, e))?;
+        guard.create_child(&marker, OsStr::new("staging"), true)?;
         check_device(guard.root(), &guard.staging())?;
         if !valid {
             let target = guard.root().join(MARKER).join("root.toml");
@@ -143,14 +138,17 @@ impl ArchiveRootGuard<'_> {
     /// creator's real directory is accepted, after the same checks as our own.
     pub fn create_layout(&self, layout: &str) -> Result<PathBuf, StorageError> {
         self.check_layout(layout)?;
-        let mut current = self.root().to_path_buf();
+        let mut parent =
+            Directory::open(self.root()).map_err(|e| StorageError::io(self.root(), e))?;
         for component in layout.split('/') {
-            current.push(component);
             super::crash::barrier("archive.before_layout_create");
-            self.inner.create_dir_all(&current)?;
+            let child = self.create_child(&parent, OsStr::new(component), true);
+            // Preserve the layout diagnostic even if a concurrent creator made
+            // a link or non-directory while the parent handle was pinned.
             self.check_layout(layout)?;
+            parent = child?;
         }
-        Ok(current)
+        Ok(parent.path().to_path_buf())
     }
 
     pub fn stage(&self, sid: &str) -> Result<PathBuf, StorageError> {
@@ -160,10 +158,39 @@ impl ArchiveRootGuard<'_> {
             }));
         }
         let path = self.inner.check_path(self.staging().join(sid))?;
-        fs::create_dir(&path).map_err(|e| StorageError::io(&path, e))?;
-        self.inner.created.borrow_mut().push(path.clone());
+        let staging = self.staging();
+        let parent = Directory::open(&staging).map_err(|e| StorageError::io(&staging, e))?;
+        super::crash::barrier("archive.before_stage_create");
+        self.create_child(&parent, OsStr::new(sid), false)?;
         super::crash::point("archive.root_staged");
         Ok(path)
+    }
+
+    /// Create through an opened, no-follow parent. Unix uses mkdirat; Windows
+    /// keeps the parent and its ancestors pinned against rename or replacement.
+    fn create_child(
+        &self,
+        parent: &Directory,
+        name: &OsStr,
+        allow_existing: bool,
+    ) -> Result<Directory, StorageError> {
+        let path = parent.path().join(name);
+        let child = match parent.create_directory(name) {
+            Ok(child) => {
+                self.inner.created.borrow_mut().push(path.clone());
+                child
+            }
+            Err(error) if allow_existing && error.kind() == io::ErrorKind::AlreadyExists => {
+                parent.child(name).map_err(|e| StorageError::io(&path, e))?
+            }
+            Err(error) => return Err(StorageError::io(&path, error)),
+        };
+        // Do not return a path whose spelling was replaced during creation.
+        self.inner.check_path(&path)?;
+        child
+            .verify_path()
+            .map_err(|e| StorageError::io(&path, e))?;
+        Ok(child)
     }
 
     /// Abort an unpublished snapshot with the same no-follow walker as recovery.
