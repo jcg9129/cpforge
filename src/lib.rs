@@ -68,13 +68,22 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         )
         .into());
     }
+    // Root syntax is shared even by archive readers whose traversal is not available yet.
+    let roots = match cli.command.as_ref() {
+        Some(Command::Ls(args)) => args.root.as_slice(),
+        Some(Command::Search(args)) => args.root.as_slice(),
+        Some(Command::Restore { root, .. }) => root.as_slice(),
+        _ => &[],
+    };
+    for root in roots {
+        archive::validate_root(root)?;
+    }
     if let Some(command) = cli.command.as_ref() {
         let unavailable = match command {
             Command::Fetch(_) => Some("fetch"),
             Command::InteractorTest { .. } => Some("interactor-test"),
             Command::Archive(args)
-                if args.apply
-                    || args.resume
+                if args.resume
                     || args.close.is_some()
                     || args
                         .target

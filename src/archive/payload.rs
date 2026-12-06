@@ -1,6 +1,11 @@
 //! Payload limits and the exact documents that determine the planned encoded sizes.
 use super::*;
 const TIME: &str = "2000-01-01T00:00:00.000Z";
+pub(super) const ENTRY_LIMIT: usize = 10_000;
+pub(super) const FILE_BYTES: u64 = 268_435_456;
+pub(super) const TOTAL_BYTES: u64 = 1_073_741_824;
+pub(super) const MANIFEST_BYTES: usize = 16_408_576;
+pub(super) const SUMMARY_BYTES: usize = 65_536;
 const SID: &str = "p-20000101T000000000Z-0000000000000000";
 
 #[derive(Debug)]
@@ -14,11 +19,11 @@ struct Bounds {
 impl Bounds {
     fn shared() -> Self {
         let bounds = Self {
-            entries: 10_000,
-            file: 268_435_456,
-            total: 1_073_741_824,
-            manifest: 16_408_576,
-            summary: 65_536,
+            entries: ENTRY_LIMIT,
+            file: FILE_BYTES,
+            total: TOTAL_BYTES,
+            manifest: MANIFEST_BYTES,
+            summary: SUMMARY_BYTES,
         };
         #[cfg(feature = "storage-test-hooks")]
         {

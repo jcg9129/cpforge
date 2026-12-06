@@ -105,6 +105,16 @@ jobs:
           test -x "$test_binary"
           sudo "$test_binary" --exact linux_bind_mount_boundary --ignored --nocapture
 
+  archive-limits:
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify the unscaled archive payload limits
+        timeout-minutes: 15
+        run: cargo test --locked --all-features --test cli_archive unscaled_gibibyte_payload_limits -- --ignored --exact --test-threads=1 --nocapture
+
   msrv:
     timeout-minutes: 60
     runs-on: ubuntu-latest

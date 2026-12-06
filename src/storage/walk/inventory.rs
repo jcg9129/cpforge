@@ -1,6 +1,7 @@
 //! Read-only inventory using the storage walker's no-follow handles and mount list.
 use super::*;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::io::Read;
 
 #[derive(Debug)]
@@ -70,7 +71,13 @@ pub(crate) fn inventory(root: &Path, path: &Path, remaining: &mut usize) -> io::
         return Ok(result);
     }
     let names = native::names(&directory, &path)?.into_iter();
-    let mut pending = vec![(directory, path, String::new(), names, HashSet::new())];
+    let mut pending = vec![(
+        directory,
+        path,
+        String::new(),
+        names,
+        HashMap::<String, PathBuf>::new(),
+    )];
     while let Some((directory, absolute, prefix, names, keys)) = pending.last_mut() {
         let Some(name) = names.next() else {
             pending.pop();
@@ -92,10 +99,16 @@ pub(crate) fn inventory(root: &Path, path: &Path, remaining: &mut usize) -> io::
             }
         };
         let name = component.as_str();
-        if !keys.insert(crate::names::collision_key(name)) {
+        let key = crate::names::collision_key(name);
+        if let Some(first) = keys.get(&key) {
+            result
+                .refusals
+                .push(format!("name_collision: {}", first.display()));
             result
                 .refusals
                 .push(format!("name_collision: {}", path.display()));
+        } else {
+            keys.insert(key, path.clone());
         }
         let relative = if prefix.is_empty() {
             name.to_owned()
@@ -129,7 +142,7 @@ pub(crate) fn inventory(root: &Path, path: &Path, remaining: &mut usize) -> io::
                     return Err(io::Error::other("source changed during inventory"));
                 }
                 let children = native::names(&child, &path)?.into_iter();
-                pending.push((child, path, relative, children, HashSet::new()));
+                pending.push((child, path, relative, children, HashMap::new()));
             }
             Kind::File => {
                 let mut file = open_read(directory, OsStr::new(name), &path)?;

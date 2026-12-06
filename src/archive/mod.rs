@@ -1,6 +1,7 @@
 //! Read-only problem archive planning. No archive publication or retirement lives here.
 mod payload;
 mod settings;
+mod snapshots;
 use crate::config::{self, ConfigRequest, Environment};
 use crate::error::Error;
 use crate::exit::ExitCode;
@@ -38,6 +39,13 @@ fn io(path: &Path, error: std::io::Error) -> Error {
 }
 fn native(path: &Path) -> Value {
     Value::Verbatim(wire::encode_native(path.as_os_str()))
+}
+
+/// Validate the same lexical root grammar on all archive command surfaces.
+pub(crate) fn validate_root(path: &Path) -> Result<(), Error> {
+    let home =
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    settings::root_path(path, home.as_deref()).map(|_| ())
 }
 
 #[derive(Debug)]
@@ -227,7 +235,12 @@ fn list(path: &Path) -> Result<Vec<PathBuf>, Error> {
     }
 }
 
-fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<Value, Error> {
+struct Planned {
+    document: Value,
+    snapshot_findings: Vec<String>,
+}
+
+fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<Planned, Error> {
     let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
     let root = crate::workspace::find_root(&cwd)?;
     let lock = storage::WorkspaceLock::new(&root)?;
@@ -512,6 +525,8 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
     {
         warnings.push(s("root_not_in_roots"));
     }
+    let snapshot_findings =
+        snapshots::report(&destination_root, &layout, &identity, &settings.on_existing)?;
     let problem = obj([
         ("problem", s(identity)),
         ("dir", s(dir)),
@@ -555,7 +570,7 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
             },
         ),
     ]);
-    document(
+    let document = document(
         "archive_plan",
         transport::platform(),
         vec![
@@ -565,7 +580,11 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
             ("warnings", Value::Array(warnings)),
         ],
     )
-    .map_err(|e| Error::Internal(e.to_string()))
+    .map_err(|e| Error::Internal(e.to_string()))?;
+    Ok(Planned {
+        document,
+        snapshot_findings,
+    })
 }
 
 pub(crate) fn run(
@@ -577,11 +596,17 @@ pub(crate) fn run(
         delivery.preflight()?;
     }
     match plan(&args, config) {
+        Ok(_) if args.apply => Err(crate::unavailable_command("archive")),
         Ok(plan) => {
+            // The schema-1 plan has no existing-snapshot member. Keep discovery
+            // visible on stderr for human and JSON callers without changing it.
+            for finding in &plan.snapshot_findings {
+                eprintln!("cpf: {finding}");
+            }
             let bytes = if args.json {
-                encode(&plan)
+                encode(&plan.document)
             } else {
-                human(&plan)
+                human(&plan.document)
             };
             if args.json {
                 delivery.document(&bytes)?;

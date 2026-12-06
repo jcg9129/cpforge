@@ -698,9 +698,16 @@ already published stays published.
 # Archiving
 
 `cpf archive <problem>` prints a read-only plan, in human form or with
-`--json`. `--apply`, `--resume`, `--close`, contest archives,
-`cpf quarantine` and `cpf restore` are not available yet and refuse with exit 2.
+`--json`. `--apply` computes the same read-only plan and reports its refusals;
+a successful plan then refuses with exit 2 because publication is not available.
 This includes `--apply --plan <hash>`: it refuses before comparing hashes.
+`--resume`, `--close`, contest archives, `cpf quarantine` and `cpf restore`
+are not available yet and refuse with exit 2. Root arguments still require
+absolute paths or `~/` (exit 7).
+
+The plan reports complete existing snapshots of the same identity directly
+under the expanded layout, newest first, on stderr (also with `--json`, whose
+schema has no existing-snapshot field). It reports invalid manifests separately.
 Existing-snapshot conflict checks and pending-retirement recovery are not
 available yet.
 

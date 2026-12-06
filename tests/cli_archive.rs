@@ -1,4 +1,5 @@
 //! Read-only archive plans use real binaries and contract-shaped on-disk records.
+#[allow(dead_code)] // Shared helpers; this file uses only some of them.
 mod storage_support;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -13,23 +14,149 @@ const BASE: &str = "schema=1\n[problem]\nid='local:p'\n[config]\nlanguage='cpp'\
 fn sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+#[derive(Debug, PartialEq, Eq)]
+enum SavedEntry {
+    Directory,
+    File { size: u64, sha256: String },
+    Link(PathBuf),
+    Special,
+}
+fn saved_file(mut file: fs::File) -> SavedEntry {
+    use std::io::Read;
+    let mut hash = Sha256::new();
+    let mut size = 0;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer).unwrap();
+        if n == 0 {
+            break;
+        }
+        size += n as u64;
+        hash.update(&buffer[..n]);
+    }
+    SavedEntry::File {
+        size,
+        sha256: format!("{:x}", hash.finalize()),
+    }
+}
+#[cfg(windows)]
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, SavedEntry> {
+    use std::os::windows::fs::MetadataExt;
+    // Extended paths also let the fixture inspect reserved device spellings.
+    let root = fs::canonicalize(root).unwrap();
     let mut result = BTreeMap::new();
     for entry in fs::read_dir(root).unwrap() {
         let entry = entry.unwrap();
         let name = PathBuf::from(entry.file_name());
         let meta = fs::symlink_metadata(entry.path()).unwrap();
-        if meta.is_dir() && !meta.file_type().is_symlink() {
-            result.insert(name.clone(), None);
+        if meta.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            != 0
+        {
+            result.insert(name, SavedEntry::Link(fs::read_link(entry.path()).unwrap()));
+        } else if meta.is_dir() {
+            result.insert(name.clone(), SavedEntry::Directory);
             for (path, bytes) in snapshot(&entry.path()) {
                 result.insert(name.join(path), bytes);
             }
         } else if meta.is_file() {
-            result.insert(name, Some(fs::read(entry.path()).unwrap()));
+            result.insert(name, saved_file(fs::File::open(entry.path()).unwrap()));
+        } else {
+            result.insert(name, SavedEntry::Special);
         }
     }
     result
 }
+#[cfg(unix)]
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, SavedEntry> {
+    use std::ffi::{CStr, CString, OsString};
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStringExt;
+    fn walk(parent: fs::File) -> BTreeMap<PathBuf, SavedEntry> {
+        let mut result = BTreeMap::new();
+        // SAFETY: parent is a live directory; fdopendir owns the duplicated descriptor.
+        let fd = unsafe { libc::fcntl(parent.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+        assert!(fd >= 0);
+        let dir = unsafe { libc::fdopendir(fd) };
+        assert!(!dir.is_null());
+        loop {
+            // SAFETY: dir is live and this is its only iterator.
+            let entry = unsafe { libc::readdir(dir) };
+            if entry.is_null() {
+                break;
+            }
+            // SAFETY: readdir returned a terminated name, copied before advancing.
+            let bytes = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+            if bytes == b"." || bytes == b".." {
+                continue;
+            }
+            let name = PathBuf::from(OsString::from_vec(bytes.to_vec()));
+            let c_name = CString::new(bytes).unwrap();
+            let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+            // SAFETY: the descriptor, name and writable stat are live; links are not followed.
+            assert_eq!(
+                unsafe {
+                    libc::fstatat(
+                        parent.as_raw_fd(),
+                        c_name.as_ptr(),
+                        stat.as_mut_ptr(),
+                        libc::AT_SYMLINK_NOFOLLOW,
+                    )
+                },
+                0
+            );
+            // SAFETY: fstatat succeeded.
+            let stat = unsafe { stat.assume_init() };
+            let kind = stat.st_mode & libc::S_IFMT;
+            if kind == libc::S_IFLNK {
+                let mut target = vec![0; 65_536];
+                // SAFETY: parent, terminated name and writable buffer are live.
+                let len = unsafe {
+                    libc::readlinkat(
+                        parent.as_raw_fd(),
+                        c_name.as_ptr(),
+                        target.as_mut_ptr().cast(),
+                        target.len(),
+                    )
+                };
+                assert!(len >= 0 && (len as usize) < target.len());
+                target.truncate(len as usize);
+                result.insert(
+                    name,
+                    SavedEntry::Link(PathBuf::from(OsString::from_vec(target))),
+                );
+            } else if kind == libc::S_IFDIR || kind == libc::S_IFREG {
+                // SAFETY: parent and name are live; O_NOFOLLOW prevents opening a link.
+                let child = unsafe {
+                    libc::openat(
+                        parent.as_raw_fd(),
+                        c_name.as_ptr(),
+                        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    )
+                };
+                assert!(child >= 0, "{}", std::io::Error::last_os_error());
+                // SAFETY: openat returned a newly owned descriptor.
+                let file = unsafe { fs::File::from_raw_fd(child) };
+                if kind == libc::S_IFDIR {
+                    result.insert(name.clone(), SavedEntry::Directory);
+                    for (path, entry) in walk(file) {
+                        result.insert(name.join(path), entry);
+                    }
+                } else {
+                    result.insert(name, saved_file(file));
+                }
+            } else {
+                result.insert(name, SavedEntry::Special);
+            }
+        }
+        // SAFETY: dir owns the duplicated descriptor and is no longer used.
+        assert_eq!(unsafe { libc::closedir(dir) }, 0);
+        result
+    }
+    walk(fs::File::open(root).unwrap())
+}
+/// A catalog entry: id, origin and the download's (input, answer) bytes.
+type CatalogRecord<'a> = (&'a str, &'a str, Option<(&'a [u8], &'a [u8])>);
 struct Fixture {
     workspace: Directory,
     archive: Directory,
@@ -83,7 +210,10 @@ impl Fixture {
             .env("XDG_CONFIG_HOME", &self.workspace.0)
             .env_remove("CPF_STORAGE_CRASH_AT")
             .env_remove("CPF_STORAGE_CRASH_FILE")
-            .env_remove("CPF_STORAGE_PAUSE_AT");
+            .env_remove("CPF_STORAGE_PAUSE_AT")
+            .env_remove("CPF_STORAGE_ARCHIVE_ENTRIES")
+            .env_remove("CPF_STORAGE_ARCHIVE_FILE_BYTES")
+            .env_remove("CPF_STORAGE_ARCHIVE_TOTAL_BYTES");
         c
     }
     fn unchanged(&self, mut command: Command, code: i32) -> Output {
@@ -94,6 +224,31 @@ impl Fixture {
         assert_eq!(snapshot(&self.workspace.0), workspace);
         assert_eq!(snapshot(&self.archive.0), archive);
         out
+    }
+    fn refuse(&self, reason: &str) {
+        for apply in [false, true] {
+            for json in [false, true] {
+                let mut c = self.command(&["archive", "p"]);
+                c.arg("--to").arg(&self.archive.0);
+                if apply {
+                    c.arg("--apply");
+                }
+                if json {
+                    c.arg("--json");
+                }
+                let out = self.unchanged(c, 8);
+                let message = if json {
+                    let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+                    assert_eq!(error["document"], "error");
+                    error["error"]["message"].as_str().unwrap().to_owned()
+                } else {
+                    String::from_utf8(out.stderr).unwrap()
+                };
+                for reason in reason.lines() {
+                    assert!(message.contains(reason), "expected {reason:?}: {message}");
+                }
+            }
+        }
     }
     fn plan(&self, extra: &[&str]) -> Value {
         let mut c = self.command(&["archive", "p", "--json"]);
@@ -148,7 +303,7 @@ impl Fixture {
         }
         self.write(&format!(".cpforge/fetch/p/txn-{txn}.toml"), record);
     }
-    fn catalog(&self, records: &[(&str, &str, Option<(&[u8], &[u8])>)]) {
+    fn catalog(&self, records: &[CatalogRecord<'_>]) {
         let mut doc = String::from("schema=1\n");
         for (name, origin, download) in records {
             doc.push_str(&format!("[[test]]\nid='{name}'\ninput='tests/{name}.in'\nanswer='tests/{name}.ans'\norigin='{origin}'\nenabled=true\n"));
@@ -419,9 +574,12 @@ fn binding_changes_and_future_forms_refuse_before_io() {
     );
     assert_ne!(f.plan(&[])["plan"], hash);
     assert_eq!(f.plan(&[])["problems"][0]["decision"], "snapshot_only");
+    let mut apply = f.command(&["archive", "p", "--apply", "--plan", "old"]);
+    apply.arg("--to").arg(&f.archive.0);
+    let out = f.unchanged(apply, 2);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not available yet"));
     for args in [
-        &["archive", "p", "--apply", "--plan", "old"][..],
-        &["archive", "--resume"],
+        &["archive", "--resume"][..],
         &["archive", "--close", "txn"],
         &["archive", "contest:c"],
         &["quarantine", "ls"],
@@ -435,11 +593,23 @@ fn binding_changes_and_future_forms_refuse_before_io() {
 fn roots_configuration_and_layout_refusals() {
     let f = Fixture::new();
     for args in [
-        &["archive", "p", "--to", "relative"][..],
+        &["archive", "p", "--to", "rel/dir"][..],
         &["archive", "p", "--to", "~other/x"],
         &["archive", "p"],
+        &["ls", "--archived", "--root", "rel"],
+        &["search", "x", "--root", "rel"],
+        &["restore", "snapshot", "--root", "rel"],
     ] {
-        f.unchanged(f.command(args), 7);
+        let out = f.unchanged(f.command(args), 7);
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            message.contains(if args.len() == 2 {
+                "no archive root"
+            } else {
+                "absolute or start with ~/"
+            }),
+            "{message}"
+        );
     }
     for config in [
         "discard=['metadata']",
@@ -460,9 +630,9 @@ fn roots_configuration_and_layout_refusals() {
     }
     f.write(
         "cpforge.toml",
-        "schema=1\n[archive]\nroots=['~/archive','~/second']\n",
+        "schema=1\n[archive]\nroots=['~/cp-archive','~/second']\n",
     );
-    fs::create_dir(f.path("archive")).unwrap();
+    fs::create_dir(f.path("cp-archive")).unwrap();
     // This root is inside the workspace, so successful home expansion reaches overlap refusal.
     f.unchanged(f.command(&["archive", "p"]), 8);
     f.write("cpforge.toml", "schema=1\n");
@@ -484,36 +654,162 @@ fn journals_and_bad_metadata_refuse_read_only() {
         "schema=1\ntxn='{TXN}'\nidentity='local:p'\ncreate=false\nphase='files'\n[base]\nproblem='{}'\ncatalog='absent'\n[catalog]\nupstream_samples=0\nmax_ordinal=0\n[history]\nfetched_at='{TIME}'\nurl='https://example.test/p'\n",
         sha(BASE.as_bytes())
     );
+    // valid, too_new, malformed syntax, malformed fields, unreadable (non-file).
     for journal in [
         valid,
         "schema=99\n".into(),
-        "schema=1\nunknown=true\n".into(),
         "broken [".into(),
+        "schema=1\nunknown=true\n".into(),
     ] {
         f.write(".cpforge/fetch/p/journal.toml", journal);
-        let mut c = f.command(&["archive", "p"]);
-        c.arg("--to").arg(&f.archive.0);
-        let out = f.unchanged(c, 8);
-        assert!(String::from_utf8_lossy(&out.stderr).contains("fetch_incomplete"));
+        f.refuse("fetch_incomplete");
     }
     fs::remove_file(f.path(".cpforge/fetch/p/journal.toml")).unwrap();
     fs::create_dir(f.path(".cpforge/fetch/p/journal.toml")).unwrap();
-    let mut c = f.command(&["archive", "p"]);
-    c.arg("--to").arg(&f.archive.0);
-    f.unchanged(c, 8);
+    f.refuse("fetch_incomplete");
     fs::remove_dir(f.path(".cpforge/fetch/p/journal.toml")).unwrap();
-    for record in ["schema=99\n", "bad [", "[problem]\nid='local:q'\n"] {
+    #[cfg(unix)]
+    {
+        // An existing dangling journal link must also block planning, even
+        // though a reader following it would classify its target as missing.
+        std::os::unix::fs::symlink("missing.toml", f.path(".cpforge/fetch/p/journal.toml"))
+            .unwrap();
+        f.refuse("fetch_incomplete");
+        fs::remove_file(f.path(".cpforge/fetch/p/journal.toml")).unwrap();
+    }
+    for (record, reason) in [
+        ("schema=99\n", "too_new"),
+        ("bad [", "malformed"),
+        ("schema=1\n[problem]\nid='local:q'\n", "IdentityMismatch"),
+    ] {
         f.write("problems/p/problem.toml", record);
-        let mut c = f.command(&["archive", "p"]);
-        c.arg("--to").arg(&f.archive.0);
-        f.unchanged(c, 8);
+        f.refuse(reason);
     }
     f.write("problems/p/problem.toml", BASE);
-    for catalog in ["schema=99\n", "bad [", "[[test]]\nid='bad'\n"] {
+    for (catalog, reason) in [
+        ("schema=99\n", "too_new"),
+        ("bad [", "malformed"),
+        ("[[test]]\nid='bad'\n", "malformed"),
+    ] {
         f.write("problems/p/tests.toml", catalog);
-        let mut c = f.command(&["archive", "p"]);
-        c.arg("--to").arg(&f.archive.0);
-        f.unchanged(c, 8);
+        f.refuse(reason);
+    }
+}
+fn object_identity(path: &Path) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = fs::metadata(path).unwrap();
+        format!("unix:{}:{}", metadata.dev(), metadata.ino())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_READ_ATTRIBUTES, GetFileInformationByHandle,
+        };
+        let file = fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .unwrap();
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the handle is live and info is writable during the call.
+        assert_ne!(
+            unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) },
+            0
+        );
+        format!(
+            "windows:{}:{}",
+            info.dwVolumeSerialNumber,
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)
+        )
+    }
+}
+#[test]
+fn retiring_transaction_with_a_missing_source_object_refuses() {
+    let f = Fixture::new();
+    let source_object = object_identity(&f.path("problems/p"));
+    let sid = "p-20261123T101500000Z-0123456789abcdef";
+    let (snapshot_path, mut manifest) =
+        complete_snapshot(&f, sid, "local:p", "2026-11-23T10:15:00.000Z");
+    manifest["plan"] = f.plan(&["--cleanup", "quarantine"])["plan"].clone();
+    manifest["cleanup"] = "quarantine".into();
+    manifest["source_object"] = source_object.clone().into();
+    let manifest = serde_json::to_vec(&manifest).unwrap();
+    fs::write(snapshot_path.join("manifest.json"), &manifest).unwrap();
+    let entries: Vec<_> = [("main.cpp", "sources", "keep"), ("problem.toml", "metadata", "keep")].into_iter().map(|(name, class, decision)| {
+        let path = f.path("problems/p").join(name);
+        let bytes = fs::read(&path).unwrap();
+        serde_json::json!({"tree": "problem", "path": name, "kind": "file", "size": bytes.len().to_string(),
+            "sha256": sha(&bytes), "exec": false, "object": object_identity(&path), "class": class, "decision": decision})
+    }).collect();
+    let inventory = serde_json::json!({"schema": 1, "document": "archive_plan_inventory",
+        "platform": if cfg!(windows) { "windows" } else { "unix" }, "entries": entries});
+    let path = format!(".cpforge/archive/{TXN}");
+    f.write(
+        &format!("{path}/plan.json"),
+        serde_json::to_vec(&inventory).unwrap(),
+    );
+    // A different, otherwise valid problem now occupies the source path. Neither
+    // that object nor retired/ is the recorded source, so recovery must leave it.
+    fs::rename(f.path("problems/p"), f.path("previous-problem")).unwrap();
+    f.write("problems/p/problem.toml", BASE);
+    f.write("problems/p/main.cpp", b"replacement source");
+    assert_ne!(object_identity(&f.path("problems/p")), source_object);
+    fs::remove_dir_all(f.path("previous-problem")).unwrap();
+    // TOML literal strings retain native Windows separators in snapshot_path.
+    let journal = format!(
+        "schema=1\nkind='problem'\ntxn='{TXN}'\nphase='retiring'\nidentity='local:p'\ndir='p'\nsnapshot='{sid}'\nsnapshot_path='{}'\nmanifest_sha256='{}'\ncleanup='quarantine'\nsource_object='{source_object}'\nclear_selection=false\n",
+        snapshot_path.display(),
+        sha(&manifest),
+    );
+    f.write(&format!("{path}/journal.toml"), journal);
+    f.write(&format!("{path}/lease"), b"");
+    f.refuse(&format!("archive_incomplete: {}", f.path(&path).display()));
+}
+#[cfg(unix)]
+#[test]
+fn unreadable_catalog_and_fetch_journal_refuse_in_both_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid only reads process identity; root bypasses permission bits.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("permission fixture skipped: root bypasses mode 000");
+        return;
+    }
+    let f = Fixture::new();
+    for (path, reason) in [
+        ("problems/p/tests.toml", "tests.toml: unreadable"),
+        (".cpforge/fetch/p/journal.toml", "fetch_incomplete"),
+    ] {
+        f.write(path, "schema=1\n");
+        let workspace = snapshot(&f.workspace.0);
+        let archive = snapshot(&f.archive.0);
+        let permissions = fs::metadata(f.path(path)).unwrap().permissions();
+        for apply in [false, true] {
+            let mut c = f.command(&["archive", "p"]);
+            c.arg("--to").arg(&f.archive.0);
+            if apply {
+                c.arg("--apply");
+            }
+            fs::set_permissions(f.path(path), fs::Permissions::from_mode(0o000)).unwrap();
+            let out = c.output().unwrap();
+            assert_eq!(
+                fs::metadata(f.path(path)).unwrap().permissions().mode() & 0o777,
+                0
+            );
+            fs::set_permissions(f.path(path), permissions.clone()).unwrap();
+            assert_eq!(out.status.code(), Some(8), "{out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(reason),
+                "{out:?}"
+            );
+            assert_eq!(snapshot(&f.workspace.0), workspace);
+            assert_eq!(snapshot(&f.archive.0), archive);
+        }
+        fs::remove_file(f.path(path)).unwrap();
     }
 }
 #[cfg(feature = "storage-test-hooks")]
@@ -521,14 +817,25 @@ fn journals_and_bad_metadata_refuse_read_only() {
 fn scaled_shared_limits_check_written_payload() {
     let f = Fixture::new();
     f.write("problems/p/large", vec![0; 512]);
-    let run = |file, total, entries, code| {
+    let run = |file: &str, total: &str, entries: &str, code: i32| {
         let mut c = f.command(&["archive", "p", "--json"]);
         c.arg("--to")
             .arg(&f.archive.0)
             .env("CPF_STORAGE_ARCHIVE_FILE_BYTES", file)
             .env("CPF_STORAGE_ARCHIVE_TOTAL_BYTES", total)
             .env("CPF_STORAGE_ARCHIVE_ENTRIES", entries);
-        f.unchanged(c, code)
+        let out = f.unchanged(c, code);
+        if code == 8 {
+            let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert!(
+                error["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("snapshot_too_large"),
+                "{error}"
+            );
+        }
+        out
     };
     let mut staged: toml_edit::DocumentMut = BASE.parse().unwrap();
     staged["problem"]["archived_at"] = toml_edit::value("2000-01-01T00:00:00.000Z");
@@ -538,49 +845,126 @@ fn scaled_shared_limits_check_written_payload() {
     run("511", "1024", "3", 8);
     run("512", "512", "3", 8);
     run("512", "1024", "2", 8);
+    // The staged metadata, including archived_at, must fit even when the
+    // source metadata would fit the lower bound.
+    f.write("problems/p/large", b"");
+    let staged_size = staged.to_string().len();
+    run(&staged_size.to_string(), "1024", "3", 0);
+    let out = run(&(staged_size - 1).to_string(), "1024", "3", 8);
+    let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("file_bytes={staged_size}"))
+    );
+    f.write("problems/p/large", vec![0; 512]);
     f.write("cpforge.toml", "schema=1\n[archive]\ndiscard=['sources']\n");
     f.write("problems/p/main.cpp", vec![0; 513]);
     run("512", "1024", "3", 0);
 }
 
-#[test]
-fn payload_depth_and_portable_names_refuse_with_paths() {
-    let f = Fixture::new();
-    for (depth, width) in [(33, 1), (5, 204)] {
-        // APFS needs a handle-relative fixture for the 1,025-byte path.
-        #[cfg(target_os = "macos")]
-        if depth == 5 {
-            continue;
+// Use descriptor-relative creation on Unix: macOS PATH_MAX is smaller than
+// this deliberately invalid tree-relative path plus the temporary root.
+fn payload_file(root: &Path, components: &[String]) {
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let mut parent = fs::File::open(root).unwrap();
+        for (index, component) in components.iter().enumerate() {
+            let name = CString::new(component.as_str()).unwrap();
+            let last = index == components.len() - 1;
+            if !last {
+                // SAFETY: parent and the terminated component are live.
+                assert_eq!(
+                    unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) },
+                    0
+                );
+            }
+            let flags = if last {
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL
+            } else {
+                libc::O_RDONLY | libc::O_DIRECTORY
+            };
+            // SAFETY: descriptor and name are live, and mode accompanies O_CREAT.
+            let fd = unsafe {
+                libc::openat(
+                    parent.as_raw_fd(),
+                    name.as_ptr(),
+                    flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    0o600,
+                )
+            };
+            assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+            // SAFETY: openat returned a newly owned descriptor.
+            let file = unsafe { fs::File::from_raw_fd(fd) };
+            if last {
+                use std::io::Write;
+                (&file).write_all(b"payload").unwrap();
+            }
+            parent = file;
         }
-        let mut path = f.path("problems/p");
-        for index in 0..depth {
-            path.push("x".repeat(width + usize::from(depth == 5 && index == depth - 1)));
+    }
+    #[cfg(windows)]
+    {
+        let mut path = fs::canonicalize(root).unwrap();
+        for component in components {
+            path.push(component);
         }
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, b"x").unwrap();
-        let mut c = f.command(&["archive", "p"]);
-        c.arg("--to").arg(&f.archive.0);
-        let out = f.unchanged(c, 8);
-        assert!(String::from_utf8_lossy(&out.stderr).contains("path_too_long"));
-        fs::remove_dir_all(f.path("problems/p").join("x".repeat(width))).unwrap();
+        fs::write(path, b"payload").unwrap();
     }
-    #[cfg(unix)]
-    for name in ["a:b", "CON.txt", "x."] {
-        f.write(&format!("problems/p/{name}"), b"x");
+}
+#[test]
+fn payload_depth_and_portable_names_refuse_with_paths() {
+    for (depth, width) in [(33, 1), (5, 204)] {
+        let f = Fixture::new();
+        let components: Vec<_> = (0..depth)
+            .map(|index| "x".repeat(width + usize::from(depth == 5 && index == depth - 1)))
+            .collect();
+        let relative = components.join("/");
+        assert_eq!(relative.split('/').count(), depth);
+        if depth == 5 {
+            assert_eq!(relative.len(), 1025);
+        }
+        payload_file(&f.path("problems/p"), &components);
         let mut c = f.command(&["archive", "p"]);
         c.arg("--to").arg(&f.archive.0);
         let out = f.unchanged(c, 8);
-        assert!(String::from_utf8_lossy(&out.stderr).contains(name));
-        fs::remove_file(f.path(&format!("problems/p/{name}"))).unwrap();
+        let message = String::from_utf8_lossy(&out.stderr);
+        let path = components
+            .iter()
+            .fold(f.path("problems/p"), |base, part| base.join(part));
+        assert!(message.contains("path_too_long"), "{message}");
+        assert!(message.contains(&path.display().to_string()), "{message}");
+    }
+    // Extended paths allow CON.txt to exist on Windows without device aliasing.
+    let f = Fixture::new();
+    payload_file(&f.path("problems/p"), &["CON.txt".into()]);
+    f.refuse(&format!(
+        "unportable_name: {}",
+        f.path("problems/p/CON.txt").display()
+    ));
+    #[cfg(unix)]
+    for name in ["a:b", "x."] {
+        let f = Fixture::new();
+        f.write(&format!("problems/p/{name}"), b"x");
+        f.refuse(&format!(
+            "unportable_name: {}",
+            f.path(&format!("problems/p/{name}")).display()
+        ));
     }
     #[cfg(target_os = "linux")]
     {
+        let f = Fixture::new();
         f.write("problems/p/A.txt", b"A");
         f.write("problems/p/a.txt", b"a");
-        let mut c = f.command(&["archive", "p"]);
-        c.arg("--to").arg(&f.archive.0);
-        let out = f.unchanged(c, 8);
-        assert!(String::from_utf8_lossy(&out.stderr).contains("name_collision"));
+        f.refuse(&format!(
+            "name_collision: {}\nname_collision: {}",
+            f.path("problems/p/A.txt").display(),
+            f.path("problems/p/a.txt").display()
+        ));
     }
 }
 #[cfg(unix)]
@@ -590,19 +974,32 @@ fn links_and_special_files_are_never_opened() {
     let f = Fixture::new();
     let path = f.path("problems/p/link");
     std::os::unix::fs::symlink("main.cpp", &path).unwrap();
-    let mut c = f.command(&["archive", "p"]);
-    c.arg("--to").arg(&f.archive.0);
-    let out = f.unchanged(c, 8);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("link_in_payload"));
+    f.refuse(&format!("link_in_payload: {}", path.display()));
     fs::remove_file(&path).unwrap();
     let path = f.path("problems/p/pipe");
     let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
     // SAFETY: name is NUL-terminated and mkfifo retains no pointers.
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-    let mut c = f.command(&["archive", "p"]);
-    c.arg("--to").arg(&f.archive.0);
-    let out = f.unchanged(c, 8);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("special_file"));
+    f.refuse(&format!("special_file: {}", path.display()));
+}
+#[cfg(windows)]
+#[test]
+fn junction_in_payload_is_refused_without_following_it() {
+    let f = Fixture::new();
+    let target = Directory::new();
+    fs::write(target.path("sentinel"), b"outside payload").unwrap();
+    let before = snapshot(&target.0);
+    let path = f.path("problems/p/junction");
+    let out = Command::new("cmd.exe")
+        .args(["/C", "mklink", "/J"])
+        .arg(&path)
+        .arg(&target.0)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    f.refuse(&format!("link_in_payload: {}", path.display()));
+    assert_eq!(snapshot(&target.0), before);
+    fs::remove_dir(path).unwrap();
 }
 #[test]
 fn snapshot_and_inventory_entry_limits() {
@@ -620,7 +1017,7 @@ fn snapshot_and_inventory_entry_limits() {
     let mut c = f.command(&["archive", "p"]);
     c.arg("--to").arg(&f.archive.0);
     let out = f.unchanged(c, 8);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("snapshot_too_large"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("snapshot_too_large: entries=10001"));
     for i in 9_998..19_998 {
         f.write(&format!("problems/p/e{i:05}"), b"");
     }
@@ -634,11 +1031,11 @@ fn snapshot_and_inventory_entry_limits() {
 fn home_roots_choose_first_without_creating_a_marker() {
     let f = Fixture::new();
     let home = Directory::new();
-    fs::create_dir(home.path("archive")).unwrap();
+    fs::create_dir(home.path("cp-archive")).unwrap();
     fs::create_dir(home.path("second")).unwrap();
     f.write(
         "cpforge.toml",
-        "schema=1\n[archive]\nroots=['~/archive','~/second']\n",
+        "schema=1\n[archive]\nroots=['~/cp-archive','~/second']\n",
     );
     let before = snapshot(&home.0);
     let mut c = f.command(&["archive", "p", "--json"]);
@@ -651,7 +1048,7 @@ fn home_roots_choose_first_without_creating_a_marker() {
     .unwrap();
     assert_eq!(
         PathBuf::from(root),
-        cpforge::storage::paths::plain(&fs::canonicalize(home.path("archive")).unwrap())
+        cpforge::storage::paths::plain(&fs::canonicalize(home.path("cp-archive")).unwrap())
     );
     assert_eq!(snapshot(&home.0), before);
 }
@@ -687,4 +1084,203 @@ fn binding_includes_discarded_bytes_layout_root_and_execute_bit() {
     let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_ne!(plan["plan"], before);
     assert!(snapshot(&root.0).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "hashes an unscaled 1 GiB logical payload; run separately in CI"]
+fn unscaled_gibibyte_payload_limits() {
+    const GIB: u64 = 1_073_741_824;
+    const FILE: u64 = 268_435_456;
+    let f = Fixture::new();
+    let mut staged: toml_edit::DocumentMut = BASE.parse().unwrap();
+    staged["problem"]["archived_at"] = toml_edit::value("2000-01-01T00:00:00.000Z");
+    let metadata = staged.to_string().len() as u64
+        + fs::metadata(f.path("problems/p/main.cpp")).unwrap().len();
+    for index in 0..4 {
+        let size = if index == 3 { FILE - metadata } else { FILE };
+        fs::File::create(f.path(&format!("problems/p/large-{index}")))
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+    }
+    // The walker must count and hash logical zero bytes, regardless of allocation.
+    let plan = f.plan(&[]);
+    let bytes: u64 = plan["problems"][0]["classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["bytes"].as_str().unwrap().parse::<u64>().unwrap())
+        .sum();
+    assert_eq!(
+        bytes + staged.to_string().len() as u64 - BASE.len() as u64,
+        GIB
+    );
+    let last = fs::OpenOptions::new()
+        .write(true)
+        .open(f.path("problems/p/large-3"))
+        .unwrap();
+    last.set_len(FILE - metadata + 1).unwrap();
+    let mut c = f.command(&["archive", "p"]);
+    c.arg("--to").arg(&f.archive.0);
+    let out = f.unchanged(c, 8);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("snapshot_too_large: total_bytes=1073741825")
+    );
+    last.set_len(FILE - metadata).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(f.path("problems/p/large-0"))
+        .unwrap()
+        .set_len(FILE + 1)
+        .unwrap();
+    let mut c = f.command(&["archive", "p"]);
+    c.arg("--to").arg(&f.archive.0);
+    let out = f.unchanged(c, 8);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("snapshot_too_large: file_bytes=268435457")
+    );
+}
+
+fn complete_snapshot(f: &Fixture, sid: &str, identity: &str, time: &str) -> (PathBuf, Value) {
+    fs::create_dir_all(f.archive.path(".cpforge-archive")).unwrap();
+    fs::write(
+        f.archive.path(".cpforge-archive").join("root.toml"),
+        "schema=1\n",
+    )
+    .unwrap();
+    fs::write(f.archive.path(".cpforge-archive").join("lock"), b"").unwrap();
+    let identity_parsed = cpforge::names::ProblemIdentity::parse(identity).unwrap();
+    let dir = identity_parsed.name().as_str();
+    let path = f.archive.path("local").join("p").join(sid);
+    fs::create_dir_all(path.join("problem")).unwrap();
+    let mut metadata: toml_edit::DocumentMut = BASE.replace("local:p", identity).parse().unwrap();
+    metadata["problem"]["archived_at"] = toml_edit::value(time);
+    let metadata = metadata.to_string();
+    fs::write(path.join("problem").join("problem.toml"), &metadata).unwrap();
+    let config = f
+        .command(&["--problem", "p", "config", "show", "--json"])
+        .output()
+        .unwrap();
+    assert!(config.status.success(), "{config:?}");
+    fs::write(path.join("config.json"), &config.stdout).unwrap();
+    let summary = serde_json::json!({
+        "schema": 1, "document": "archive_summary", "platform": if cfg!(windows) { "windows" } else { "unix" },
+        "snapshot": sid, "kind": "problem", "identity": identity, "dir": dir,
+        "title": null, "url": null, "tags": [], "status": null,
+        "created_at": null, "updated_at": null, "solved_at": null, "archived_at": time,
+        "contests": [], "layout_path": "local/p", "title_truncated": false, "url_truncated": false
+    });
+    let summary = serde_json::to_vec(&summary).unwrap();
+    fs::write(path.join("summary.json"), &summary).unwrap();
+    let source = BASE.replace("local:p", identity);
+    let plan = f.plan(&["--cleanup", "keep"]);
+    let main = fs::read(f.path("problems/p/main.cpp")).unwrap();
+    fs::write(path.join("problem").join("main.cpp"), &main).unwrap();
+    let layout = if identity == "local:p" {
+        serde_json::json!({"template": "{site}/{problem_id}", "values": [{"name": "site", "value": "local"}, {"name": "problem_id", "value": "p"}], "path": "local/p"})
+    } else {
+        serde_json::json!({"template": "local/p", "values": [], "path": "local/p"})
+    };
+    let manifest = serde_json::json!({
+        "schema": 1, "document": "archive_manifest", "platform": if cfg!(windows) { "windows" } else { "unix" },
+        "snapshot": sid, "kind": "problem", "created_at": time, "cpf_version": env!("CARGO_PKG_VERSION"),
+        "identity": identity, "dir": dir, "layout": layout,
+        "plan": plan["plan"], "profile": null, "cleanup": "keep", "contests": [], "contests_dropped": 0,
+        "source_object": object_identity(&f.path("problems/p")),
+        "entries": [
+            {"tree": "problem", "path": "main.cpp", "kind": "file", "class": "sources",
+             "size": main.len().to_string(), "sha256": sha(&main), "source_sha256": null, "exec": false},
+            {"tree": "problem", "path": "problem.toml", "kind": "file", "class": "metadata",
+             "size": metadata.len().to_string(), "sha256": sha(metadata.as_bytes()), "source_sha256": sha(source.as_bytes()), "exec": false}],
+        "omissions": [], "externals": plan["problems"][0]["externals"], "externals_dropped": 0,
+        "summary_sha256": sha(&summary), "config_sha256": sha(&config.stdout)
+    });
+    fs::write(
+        path.join("manifest.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    (path, manifest)
+}
+
+#[test]
+fn existing_snapshots_are_reported_without_applying_conflict_policy() {
+    let f = Fixture::new();
+    let older = "p-20261123T101500000Z-0123456789abcdef";
+    let newer = "p-20261124T101500000Z-0123456789abcdef";
+    complete_snapshot(&f, older, "local:p", "2026-11-23T10:15:00.000Z");
+    let (newer_path, newer_manifest) =
+        complete_snapshot(&f, newer, "local:p", "2026-11-24T10:15:00.000Z");
+    let other = "p-20261125T101500000Z-0123456789abcdef";
+    complete_snapshot(&f, other, "local:q", "2026-11-25T10:15:00.000Z");
+    let incomplete = "p-20261126T101500000Z-0123456789abcdef";
+    fs::create_dir(f.archive.path("local").join("p").join(incomplete)).unwrap();
+    // Snapshot-like directories in a nested layout are not direct children.
+    let nested = f.archive.path("local").join("p").join("nested").join(newer);
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(
+        nested.join("manifest.json"),
+        serde_json::to_vec(&newer_manifest).unwrap(),
+    )
+    .unwrap();
+    for mode in ["error", "new", "reuse-identical"] {
+        for json in [false, true] {
+            let mut c = f.command(&["archive", "p", "--on-existing", mode]);
+            c.arg("--to").arg(&f.archive.0);
+            if json {
+                c.arg("--json");
+            }
+            let out = f.unchanged(c, 0);
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(stderr.matches("existing_snapshot:").count(), 2, "{stderr}");
+            assert!(
+                stderr.find(newer).unwrap() < stderr.find(older).unwrap(),
+                "{stderr}"
+            );
+            assert!(
+                !stderr.contains(other) && !stderr.contains(incomplete),
+                "{stderr}"
+            );
+            assert!(stderr.contains(&format!("on_existing={mode}")));
+            if json {
+                let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(plan["document"], "archive_plan");
+            }
+        }
+    }
+    for invalid in [
+        {
+            let mut v = newer_manifest.clone();
+            v["schema"] = 2.into();
+            serde_json::to_vec(&v).unwrap()
+        },
+        {
+            let mut v = newer_manifest.clone();
+            v["entries"][0]["size"] = "01".into();
+            serde_json::to_vec(&v).unwrap()
+        },
+        {
+            let mut v = newer_manifest.clone();
+            v["entries"][0]["path"] = "../escape".into();
+            serde_json::to_vec(&v).unwrap()
+        },
+        {
+            let mut v = newer_manifest.clone();
+            v["entries"][1]["source_sha256"] = Value::Null;
+            serde_json::to_vec(&v).unwrap()
+        },
+        b"{\"schema\":1,\"schema\":1}".to_vec(),
+    ] {
+        fs::write(newer_path.join("manifest.json"), invalid).unwrap();
+        let mut c = f.command(&["archive", "p", "--json"]);
+        c.arg("--to").arg(&f.archive.0);
+        let out = f.unchanged(c, 0);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr.matches("existing_snapshot:").count(), 1, "{stderr}");
+        assert!(
+            stderr.contains("snapshot_invalid:") && stderr.contains(newer),
+            "{stderr}"
+        );
+    }
 }
