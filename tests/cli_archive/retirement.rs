@@ -559,6 +559,11 @@ mod hooks {
     #[test]
     fn rechecks_contest_identity_and_fetch_after_snapshot() {
         for change in ["contest", "identity", "fetch"] {
+            // Windows cannot rename a directory cpf still holds open while it
+            // is paused after publication, so the swap cannot happen there.
+            if cfg!(windows) && change == "identity" {
+                continue;
+            }
             let f = Fixture::new();
             selected(&f);
             let (out, report) = at_publication(&f, || match change {

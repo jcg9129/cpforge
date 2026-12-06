@@ -149,10 +149,10 @@ impl Inspection<'_, '_> {
             if !self.directory(&transaction) {
                 continue;
             }
-            if !transaction
+            if transaction
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| job::JobId::parse(n).is_ok())
+                .is_none_or(|n| job::JobId::parse(n).is_err())
             {
                 self.note(&transaction, "unexpected archive entry; kept");
                 continue;
