@@ -116,7 +116,7 @@ impl Inspection<'_, '_> {
         for path in self.entries(&metadata) {
             let name = path.file_name().and_then(|s| s.to_str());
             match name {
-                Some("runs" | "cache" | "staging" | "facts") => {
+                Some("runs" | "cache" | "staging" | "facts" | "submit") => {
                     self.directory(&path);
                 }
                 Some("lock") => {} // Never open, read, replace or remove the lock file.
@@ -142,6 +142,8 @@ impl Inspection<'_, '_> {
         self.contests()?;
         self.facts()?;
         self.runs();
+        self.output
+            .push_str(&crate::submit::inspect::inspect(self.guard, None).0);
         Ok(())
     }
 

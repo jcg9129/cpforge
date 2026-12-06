@@ -228,26 +228,7 @@ fn crash_child() {
     let Some(root) = std::env::var_os("CPF_STORAGE_HELPER_ROOT") else {
         return;
     };
-    #[cfg(unix)]
-    {
-        // Process-crash tests need no core file (which can be very large).
-        let limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        // SAFETY: limit is valid and only this helper's core limit is changed.
-        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) }, 0);
-    }
-    #[cfg(windows)]
-    {
-        // Suppress the OS crash dialog in unattended test runs.
-        // SAFETY: changes only this helper process's error-reporting mode.
-        unsafe {
-            windows_sys::Win32::System::Diagnostics::Debug::SetErrorMode(
-                windows_sys::Win32::System::Diagnostics::Debug::SEM_NOGPFAULTERRORBOX,
-            );
-        }
-    }
+    suppress_crash_artifacts();
     let selected = std::env::var("CPF_STORAGE_CRASH_AT").unwrap();
     let point = selected.split('#').next().unwrap();
     let lock = WorkspaceLock::new(root).unwrap();
@@ -581,4 +562,280 @@ fn st_c01_kill_during_live_candidate_leaves_only_an_inactive_prunable_job() {
 #[test]
 fn st_c05_kill_after_keep_persistence_preserves_records_without_failure_findings() {
     stress_crash("stress.iteration_persisted#1", false, false);
+}
+
+fn suppress_crash_artifacts() {
+    #[cfg(unix)]
+    {
+        // Process-crash tests need no core file (which can be very large).
+        let limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: limit is valid and only this helper's core limit is changed.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) }, 0);
+    }
+    #[cfg(windows)]
+    {
+        // Suppress the OS crash dialog in unattended test runs.
+        // SAFETY: changes only this helper process's error-reporting mode.
+        unsafe {
+            windows_sys::Win32::System::Diagnostics::Debug::SetErrorMode(
+                windows_sys::Win32::System::Diagnostics::Debug::SEM_NOGPFAULTERRORBOX,
+            );
+        }
+    }
+}
+
+fn submit_command(dir: &Directory) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cpf"));
+    command
+        .current_dir(&dir.0)
+        .args(["--config", "user.toml", "--problem", "p"])
+        .env_remove("CPF_STORAGE_CRASH_AT")
+        .env_remove("CPF_STORAGE_PAUSE_AT");
+    command
+}
+
+fn submit_snapshot(
+    root: &std::path::Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
+    let mut result = std::collections::BTreeMap::new();
+    if !root.exists() {
+        return result;
+    }
+    for entry in fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        let name = std::path::PathBuf::from(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            result.insert(name.clone(), None);
+            for (tail, bytes) in submit_snapshot(&entry.path()) {
+                result.insert(name.join(tail), bytes);
+            }
+        } else {
+            result.insert(name, Some(fs::read(entry.path()).unwrap()));
+        }
+    }
+    result
+}
+
+#[test]
+fn source_copy_crash_states_recover_without_mutating_surviving_versions() {
+    let baseline = submit_fixture();
+    assert!(
+        submit_command(&baseline)
+            .arg("submit-prep")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let current: toml_edit::DocumentMut =
+        fs::read_to_string(baseline.path(".cpforge/submit/p/current"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    let baseline = normalized_submission(
+        &baseline
+            .path(".cpforge/submit/p")
+            .join(current["version"].as_str().unwrap()),
+    );
+    for initial in [false, true] {
+        for point in [
+            "submit.staging_created",
+            "submit.staged",
+            "dir_noclobber.renamed",
+            "submit.version_published",
+            "submit.current_validated",
+            "submit.current_replaced",
+        ] {
+            let dir = submit_fixture();
+            let parent = dir.path(".cpforge/submit/p");
+            let current = parent.join("current");
+            if initial {
+                assert!(
+                    submit_command(&dir)
+                        .arg("submit-prep")
+                        .output()
+                        .unwrap()
+                        .status
+                        .success()
+                );
+            }
+            let before = submit_snapshot(&parent);
+            let problems = submit_snapshot(&dir.path("problems"));
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "submit_crash_driver", "--nocapture"])
+                .env("CPF_STORAGE_HELPER_ROOT", &dir.0)
+                .env("CPF_STORAGE_CRASH_AT", point)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{point}: {output:?}");
+            let after = submit_snapshot(&parent);
+            for (path, bytes) in &before {
+                if path == std::path::Path::new("current") && point == "submit.current_replaced" {
+                    continue;
+                }
+                assert_eq!(after.get(path), Some(bytes), "{point}: {path:?}");
+            }
+            assert_eq!(submit_snapshot(&dir.path("problems")), problems);
+            let out = submit_command(&dir)
+                .args(["status", "--json"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(
+                status["problems"][0]["submit"]["state"],
+                if initial || point == "submit.current_replaced" {
+                    "current"
+                } else {
+                    "none"
+                }
+            );
+            let survivor = if current.exists() {
+                let doc: toml_edit::DocumentMut =
+                    fs::read_to_string(&current).unwrap().parse().unwrap();
+                Some(doc["version"].as_str().unwrap().to_owned())
+            } else {
+                None
+            };
+            let survivor_bytes = survivor
+                .as_ref()
+                .map(|id| submit_snapshot(&parent.join(id)));
+            let clean = submit_command(&dir)
+                .args(["clean", "--apply"])
+                .output()
+                .unwrap();
+            assert!(clean.status.success(), "{clean:?}");
+            let names: Vec<_> = if parent.exists() {
+                fs::read_dir(&parent)
+                    .unwrap()
+                    .map(|e| e.unwrap().file_name())
+                    .collect()
+            } else {
+                vec![]
+            };
+            assert_eq!(
+                names.len(),
+                if survivor.is_some() { 2 } else { 0 },
+                "{point}: {names:?}"
+            );
+            if let Some(id) = &survivor {
+                assert_eq!(normalized_submission(&parent.join(id)), baseline);
+                assert_eq!(submit_snapshot(&parent.join(id)), survivor_bytes.unwrap());
+            }
+            assert_eq!(submit_snapshot(&dir.path("problems")), problems);
+            assert!(
+                !dir.path(".cpforge/staging").exists()
+                    || fs::read_dir(dir.path(".cpforge/staging"))
+                        .unwrap()
+                        .next()
+                        .is_none()
+            );
+            if parent.exists() {
+                assert_no_temps(&parent);
+            }
+            let fsck = submit_command(&dir).arg("fsck").output().unwrap();
+            assert!(fsck.status.success(), "{fsck:?}");
+            assert!(
+                !String::from_utf8_lossy(&fsck.stdout).contains(".cpforge/submit"),
+                "{fsck:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn submit_crash_driver() {
+    let Some(root) = std::env::var_os("CPF_STORAGE_HELPER_ROOT") else {
+        return;
+    };
+    suppress_crash_artifacts();
+    let point = std::env::var("CPF_STORAGE_CRASH_AT").unwrap();
+    let args: &[&str] = if std::env::var_os("CPF_STORAGE_SUBMIT_CRASH_CLEAN").is_some() {
+        &["clean", "--apply"]
+    } else {
+        &["submit-prep"]
+    };
+    let out = Command::new(env!("CARGO_BIN_EXE_cpf"))
+        .current_dir(root)
+        .args(["--config", "user.toml", "--problem", "p"])
+        .args(args)
+        .env("CPF_STORAGE_CRASH_AT", &point)
+        .output()
+        .unwrap();
+    assert_aborted(&out, &point);
+}
+
+fn submit_fixture() -> Directory {
+    let dir = Directory::new();
+    fs::create_dir_all(dir.path("problems/p")).unwrap();
+    fs::write(
+        dir.path("cpforge.toml"),
+        "schema=1\ndefault_language='cpp'\n",
+    )
+    .unwrap();
+    fs::write(dir.path("user.toml"), "schema=1\n").unwrap();
+    fs::write(dir.path("problems/p/problem.toml"), "schema=1\n[problem]\nid='local:p'\nkind='batch'\n[config]\nlanguage='cpp'\nsources=['main.cpp']\n").unwrap();
+    fs::write(dir.path("problems/p/main.cpp"), "source\n").unwrap();
+    dir
+}
+
+fn normalized_submission(
+    root: &std::path::Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
+    let mut snapshot = submit_snapshot(root);
+    let mut manifest: toml_edit::DocumentMut = fs::read_to_string(root.join("manifest.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    manifest["id"] = toml_edit::value("<id>");
+    manifest["created_at"] = toml_edit::value("<time>");
+    snapshot.insert(
+        std::path::PathBuf::from("manifest.toml"),
+        Some(manifest.to_string().into_bytes()),
+    );
+    snapshot
+}
+
+#[test]
+fn source_copy_clean_crash_recovers_reclamation_and_keeps_current() {
+    let dir = submit_fixture();
+    for _ in 0..2 {
+        assert!(
+            submit_command(&dir)
+                .arg("submit-prep")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    let parent = dir.path(".cpforge/submit/p");
+    let current: toml_edit::DocumentMut = fs::read_to_string(parent.join("current"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let version = parent.join(current["version"].as_str().unwrap());
+    let before = submit_snapshot(&version);
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "submit_crash_driver", "--nocapture"])
+        .env("CPF_STORAGE_HELPER_ROOT", &dir.0)
+        .env("CPF_STORAGE_CRASH_AT", "submit_clean.renamed")
+        .env("CPF_STORAGE_SUBMIT_CRASH_CLEAN", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        submit_command(&dir)
+            .args(["clean", "--apply"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(submit_snapshot(&version), before);
+    assert_eq!(fs::read_dir(parent).unwrap().count(), 2);
 }

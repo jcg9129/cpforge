@@ -231,6 +231,26 @@ fn human(status: &ProblemStatus, output: &mut String) {
             let _ = writeln!(output, " ({reason})");
         }
     }
+    let submit = &status.submit;
+    let detail = if submit.state == "stale" {
+        status
+            .diagnostics
+            .iter()
+            .find_map(|m| m.strip_prefix("submission: "))
+            .map_or_else(String::new, |reason| format!(" ({reason})"))
+    } else {
+        String::new()
+    };
+    if let (Some(id), Some(mode), Some(tested)) = (&submit.id, &submit.mode, submit.tested) {
+        let _ = writeln!(
+            output,
+            "  submission: {id} ({mode}, {}), {}{detail}",
+            if tested { "tested" } else { "untested" },
+            submit.state
+        );
+    } else {
+        let _ = writeln!(output, "  submission: {}", submit.state);
+    }
     for message in &status.diagnostics {
         let _ = writeln!(output, "  note: {message}");
     }
@@ -277,6 +297,7 @@ fn problem_status(
         comparison: "unknown",
         judge: "unknown",
         fact: None,
+        submit: crate::submit::inspect::Status::none(),
     };
     let request = crate::workspace_files::request(root, cwd, &problem.dir, config_path);
     let loaded = config::load_config(&request);
@@ -289,6 +310,13 @@ fn problem_status(
             None
         }
     };
+    result.submit = crate::submit::inspect::status(
+        root,
+        &problem.dir,
+        &result.problem,
+        target.as_ref(),
+        &mut result.diagnostics,
+    );
     let patterns = loaded.workspace_ignore().unwrap_or_else(|_| {
         result
             .diagnostics
@@ -673,6 +701,7 @@ mod tests {
                     comparison,
                     judge,
                     fact: Some(status_fact(None)),
+                    submit: crate::submit::inspect::Status::none(),
                 };
                 let mut text = String::new();
                 human(&status, &mut text);

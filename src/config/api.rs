@@ -354,6 +354,36 @@ pub struct SubmitProbe {
     pub expect: Sourced<String>,
 }
 
+pub(super) fn compile_submit_expect(pattern: &str) -> Result<regex_lite::Regex, regex_lite::Error> {
+    regex_lite::RegexBuilder::new(pattern)
+        .size_limit(64 * 1024)
+        .build()
+}
+
+impl SubmitProbe {
+    /// The first stdout line only, with one trailing CR removed. An empty
+    /// stream has no line. Matching searches unless the pattern anchors itself.
+    pub fn version_line<'a>(&self, stdout: &'a [u8]) -> Option<&'a str> {
+        if stdout.is_empty() {
+            return None;
+        }
+        let line = stdout.split(|byte| *byte == b'\n').next()?;
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.len() > 256 {
+            return None;
+        }
+        std::str::from_utf8(line).ok()
+    }
+
+    pub fn matches_version(&self, stdout: &[u8]) -> bool {
+        self.version_line(stdout).is_some_and(|line| {
+            compile_submit_expect(&self.expect.value)
+                .expect("phase-1 validated version expect")
+                .is_match(line)
+        })
+    }
+}
+
 impl SubmitPlan {
     fn from_composed(submit: &super::ComposedStage) -> Self {
         let stage = StagePlan::from_composed(submit);

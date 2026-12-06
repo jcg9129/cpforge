@@ -197,7 +197,11 @@ impl Validator<'_> {
                 }
             }
             (S::Version, "expect") => {
-                self.string(n);
+                if let Some(pattern) = self.string(n) {
+                    if let Err(error) = crate::config::api::compile_submit_expect(&pattern) {
+                        self.error(n, format!("invalid version expect: {error}"));
+                    }
+                }
             }
             (S::SubmitStage, _) => {
                 self.field(

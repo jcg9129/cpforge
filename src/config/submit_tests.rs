@@ -302,3 +302,30 @@ fn solution_sources_is_multi_and_escaped_braces_remain_literal() {
         assert_eq!(text.tokens, [Token::Literal("{submit_file}".into())]);
     }
 }
+
+#[test]
+fn version_expect_is_bounded_and_reports_errors_with_invalid_argv() {
+    for platform in platforms() {
+        let raw = layer(
+            "[languages.cpp.submit]\nargv=['distill']\nversion={argv=['distill','{sources}'],expect='('}\n",
+            LayerKind::Workspace,
+            platform,
+        );
+        assert_eq!(raw.diagnostics.len(), 2, "{:?}", raw.diagnostics);
+        assert!(
+            raw.diagnostics
+                .iter()
+                .any(|d| d.message.contains("invalid version expect"))
+        );
+        let raw = layer(
+            "[languages.cpp.submit]\nargv=['distill']\nversion={argv=['distill'],expect='a{100000}'}\n",
+            LayerKind::Workspace,
+            platform,
+        );
+        assert!(
+            raw.diagnostics
+                .iter()
+                .any(|d| d.message.contains("invalid version expect"))
+        );
+    }
+}

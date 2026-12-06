@@ -607,6 +607,8 @@ def verify():
         if isinstance(value, dict) and value.get("document") == "status":
             for problem in value["problems"]:
                 assert "findings" in problem, path
+                assert list(problem["submit"]) == ["state", "id", "mode", "tested"], path
+                assert problem["submit"]["state"] in ["none", "current", "stale", "unknown"], path
                 for target in problem["targets"]:
                     assert list(target) == ["target", "fact_state", "comparison", "last_verdict", "finished_at", "capture_check", "judge"]
                     assert target["judge"] in ["none", "unchanged", "changed", "unknown"]

@@ -48,6 +48,7 @@ pub use record::{
 pub(crate) use record::{RECORD_SIZE_LIMIT, RecordBytes, read_record_bytes};
 pub(crate) use recovery::exact_temp_name;
 pub(crate) use sys::is_link;
+pub(crate) use walk::sync_tree as sync_submission_tree;
 pub use walk::{SkipReason, Skipped, WalkReport, measure_tree, remove_tree};
 pub(crate) use walk::{measure_owned_tree, remove_owned_tree, sync_owned_tree};
 #[cfg(all(

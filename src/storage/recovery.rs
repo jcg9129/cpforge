@@ -29,6 +29,37 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
             }
         }
     }
+    let submissions = guard.root().join(".cpforge").join("submit");
+    for problem in entries(guard, &submissions, &mut warning) {
+        if !fs::symlink_metadata(&problem).is_ok_and(|m| m.is_dir() && !sys::is_link(&m)) {
+            continue;
+        }
+        scan_temps(guard, &problem, &mut warning);
+        for path in entries(guard, &problem, &mut warning) {
+            if !path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix(".reclaim-"))
+                .is_some_and(crate::submit::valid_id)
+            {
+                continue;
+            }
+            match remove_tree(guard, &path) {
+                Ok(report) => {
+                    for (path, error) in report.errors {
+                        warning.push(path, error);
+                    }
+                    for skipped in report.skipped {
+                        warning.push(
+                            skipped.path,
+                            io::Error::other("recovery skipped mount boundary"),
+                        );
+                    }
+                }
+                Err(error) => warning.push(path, io::Error::other(error)),
+            }
+        }
+    }
     let staging = guard.root().join(".cpforge/staging");
     for entry in entries(guard, &staging, &mut warning) {
         if fail_remove(guard, &entry) {

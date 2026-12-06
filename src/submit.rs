@@ -1,5 +1,8 @@
-//! Read-only submission selection and preflight. Publication is a separate
-//! transaction; no execution or workspace admission happens in this module.
+//! Submission selection, preflight and source-copy publication.
+pub(crate) mod copy;
+pub(crate) mod inspect;
+mod records;
+pub(crate) use records::valid_id;
 use std::path::{Path, PathBuf};
 
 use crate::cli::SubmitArgs;
@@ -25,7 +28,7 @@ pub(crate) fn run(
     match result {
         // Keep the unavailable-stage refusal's existing usage surface. Other
         // refusals can already use the report contract's non-job error document.
-        Err(error) if args.json && !matches!(error, Error::Cli(_)) => {
+        Err(error) if args.json && !matches!(error, Error::Cli(_) | Error::Delivery(_)) => {
             let exit = error.exit_code();
             let class = error.class();
             let bytes = crate::report::wire::encode_error(&crate::report::wire::ErrorDocument {
@@ -134,7 +137,46 @@ fn preflight(
         storage::inputs::sources::validate_declarations(&files, &selected.dir)
             .map_err(config_error)?;
     }
-    Err(crate::unavailable_command("submit-prep"))
+    if mode == SubmitMode::Stage {
+        return Err(crate::unavailable_command("submit-prep"));
+    }
+    let clipboard = loaded
+        .submit_settings()
+        .map_err(config_error)?
+        .clipboard
+        .value;
+    if args.copy || (clipboard && !args.no_copy) {
+        return Err(usage("clipboard copying is not available yet"));
+    }
+    let mut delivery = transport::Delivery::stdout();
+    if args.json {
+        delivery.preflight()?;
+    }
+    let outcome = copy::run(&selected, &target)?;
+    let url = submit_url(
+        &selected.identity.to_string(),
+        problem_url(&selected.dir).as_deref(),
+    );
+    crate::stderrln!("submission {} (source_copy, untested)", outcome.manifest.id);
+    crate::stderrln!("path: {}", outcome.path.display());
+    if let Some(url) = &url {
+        crate::stderrln!("submit: {url}");
+    }
+    for warning in &outcome.warnings {
+        crate::stderrln!("cpf: warning: {}", warning.message);
+    }
+    if !outcome.current {
+        return Err(Error::Partial(
+            "submission published, but current could not be replaced".into(),
+        ));
+    }
+    if args.json {
+        let bytes =
+            crate::report::wire::encode_submit(transport::platform(), &outcome, url.as_deref())
+                .map_err(|e| Error::Internal(e.to_string()))?;
+        delivery.document(&bytes)?;
+    }
+    Ok(outcome.exit())
 }
 
 fn stage_preflight(
@@ -319,3 +361,47 @@ fn test_base(base: &Path, workspace: &Path) -> Result<PathBuf, Error> {
     }
     Ok(base)
 }
+
+fn problem_url(problem: &Path) -> Option<String> {
+    let record = storage::read_user_record(problem.join("problem.toml"), 1, |doc| {
+        Ok::<_, String>(
+            doc.get("problem")
+                .and_then(|p| p.get("url"))
+                .and_then(toml_edit::Item::as_str)
+                .map(str::to_owned),
+        )
+    });
+    match record {
+        storage::Record::Valid(url) => url,
+        _ => None,
+    }
+}
+
+fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
+    let (site, task) = identity.split_once(':')?;
+    if site == "cses" {
+        return Some(format!("https://cses.fi/problemset/submit/{task}/"));
+    }
+    if site != "atcoder" {
+        return None;
+    }
+    let tail = url?.strip_prefix("https://atcoder.jp/contests/")?;
+    let (contest, url_task) = tail.split_once("/tasks/")?;
+    let valid = |s: &str| {
+        (1..=56).contains(&s.len())
+            && s.as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    };
+    if !valid(contest) || url_task != task {
+        return None;
+    }
+    Some(format!(
+        "https://atcoder.jp/contests/{contest}/submit?taskScreenName={task}"
+    ))
+}
+
+#[cfg(test)]
+mod tests;

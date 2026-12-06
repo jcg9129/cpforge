@@ -305,8 +305,14 @@ fn source_copy_preflight_reads_only_solution_files_and_rejects_reserved_inputs()
         "batch",
         "sources=['main.cpp']\nsupport_files=['missing.h']\nsolution_files=['main.cpp']\n",
     );
-    let output = f.run(&["submit-prep", "--source-copy", "--no-test"], 2);
-    assert!(stderr(&output).contains("not available yet"));
+    let output = f
+        .command()
+        .args(["submit-prep", "--source-copy", "--no-test"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(stderr(&output).contains("source_copy, untested"));
+    fs::remove_dir_all(f.path(".cpforge")).unwrap();
     for directory in ["submit", "downloads", "fetch", "archive", "quarantine"] {
         f.write(
             &format!("problems/p/.cpforge/{directory}/input.cpp"),
@@ -404,4 +410,28 @@ fn submit_expansion_keeps_tool_inputs_and_solution_sources_distinct() {
             .collect::<Vec<_>>(),
         [config::Placeholder::SubmitFile, config::Placeholder::Judge]
     );
+}
+
+#[test]
+fn version_matching_uses_the_first_line_and_explicit_anchors() {
+    let f = Fixture::new();
+    f.stage(
+        &["--version"],
+        "version={argv=['cpf','--version'],expect='distill 1\\.4\\.'}\n",
+    );
+    let loaded = f.loaded();
+    let probe = loaded.submit().unwrap().unwrap().version.unwrap();
+    assert!(probe.matches_version(b"prefix distill 1.4.2\r\nignored"));
+    assert!(!probe.matches_version(b"another tool\ndistill 1.4.2"));
+    assert!(!probe.matches_version(b""));
+    assert!(!probe.matches_version(b"\xffdistill 1.4.2\n"));
+    let long = format!("distill 1.4.{}\n", "x".repeat(245));
+    assert!(!probe.matches_version(long.as_bytes()));
+    f.stage(
+        &["--version"],
+        "version={argv=['cpf','--version'],expect='^distill 1\\.4\\.'}\n",
+    );
+    let probe = f.loaded().submit().unwrap().unwrap().version.unwrap();
+    assert!(probe.matches_version(b"distill 1.4.2\n"));
+    assert!(!probe.matches_version(b"prefix distill 1.4.2\n"));
 }

@@ -144,6 +144,9 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     } else {
         prune::plan(&guard, prune::PrunePolicy::zero())
     };
+    let (submit_output, submit_reclaim, submit_partial) =
+        crate::submit::inspect::inspect(&guard, Some(apply));
+    partial |= submit_partial;
     // Step 3 runs outside the workspace lock (§6.3).
     drop(guard);
     let report = &selection.report;
@@ -180,7 +183,18 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
         crate::stderrln!("cpf: warning: unexpected entry kept: {}", path.display());
     }
     partial |= !report.failed_renames.is_empty();
-    let mut output = String::new();
+    let mut output = submit_output;
+    for path in submit_reclaim {
+        match storage::remove_owned_tree(&root, &path) {
+            Ok(report) if report.errors.is_empty() && report.skipped.is_empty() => {
+                let _ = writeln!(output, "removed {}", path.display());
+            }
+            result => {
+                partial = true;
+                crate::stderrln!("cpf: warning: {} not removed: {result:?}", path.display());
+            }
+        }
+    }
     if apply {
         let reclaimed = prune::reclaim(&selection.runs_dir);
         let removed = |path: &Path| reclaimed.reclaimed.iter().any(|done| done == path);

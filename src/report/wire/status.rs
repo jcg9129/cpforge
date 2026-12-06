@@ -18,6 +18,7 @@ pub(crate) struct ProblemStatus {
     pub comparison: &'static str,
     pub judge: &'static str,
     pub fact: Option<FactRecord>,
+    pub submit: crate::submit::inspect::Status,
 }
 
 /// A problem-relative path as `ns` of its native components joined by `/`
@@ -79,6 +80,15 @@ pub(crate) fn encode_status(platform: &str, problems: &[ProblemStatus]) -> Resul
                     ])
                 }),
             ),
+            (
+                "submit",
+                obj([
+                    ("state", token(problem.submit.state)?),
+                    ("id", opt(problem.submit.id.as_ref(), s)),
+                    ("mode", opt(problem.submit.mode.as_ref(), s)),
+                    ("tested", opt(problem.submit.tested, b)),
+                ]),
+            ),
         ]));
     }
     Ok(encode(&document(
@@ -125,6 +135,7 @@ mod tests {
                     comparison: "unknown",
                     judge: "unknown",
                     fact: None,
+                    submit: crate::submit::inspect::Status::none(),
                 },
                 ProblemStatus {
                     problem: "local:B".into(),
@@ -138,6 +149,7 @@ mod tests {
                     comparison: "source_changed",
                     judge: "none",
                     fact: Some(fact),
+                    submit: crate::submit::inspect::Status::none(),
                 },
             ],
         )
@@ -162,6 +174,7 @@ mod tests {
             comparison: "unknown",
             judge: "unknown",
             fact: None,
+            submit: crate::submit::inspect::Status::none(),
         };
         assert_eq!(
             encode_status("unix", &[problem]).unwrap(),
