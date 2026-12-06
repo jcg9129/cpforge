@@ -616,4 +616,5 @@ fn removed_probe_is_infrastructure_and_cancellation_beats_the_probe_gate() {
 mod tested;
 
 #[cfg(feature = "storage-test-hooks")]
+#[path = "cli_submit_stage/recovery.rs"]
 mod recovery;

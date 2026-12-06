@@ -344,3 +344,78 @@ fn preexisting_foreign_directory_is_never_adopted_or_removed() {
     assert!(!String::from_utf8_lossy(&second.stdout).contains("test_dir_kept"));
     assert_eq!(fs::read_dir(external).unwrap().count(), 0);
 }
+
+#[test]
+fn setup_writes_stay_in_opened_directories_when_external_names_are_swapped() {
+    for (point, swap_base) in [
+        ("submit.external_recorded", true),
+        ("submit.external_base_opened", true),
+        ("submit.external_created", true),
+        ("submit.external_created", false),
+        ("submit.external_marked", false),
+    ] {
+        for link in [false, true] {
+            let t = Tested::new();
+            let moved = Directory::new();
+            t.config("python", "");
+            t.problem("python", "sources=['main.py']\n", false);
+            t.f.write("problems/p/main.py", "print(int(input()) * 2)\n");
+            t.f.write("foreign/sentinel", "unrelated workspace bytes\n");
+            let foreign = t.f.path("foreign");
+            let before = snapshot(&foreign);
+            let child = paused_args(&t.f, point, &[], &["--json"]);
+            let job = fs::read_dir(t.f.path(".cpforge/runs"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            let record: toml_edit::DocumentMut =
+                fs::read_to_string(job.join("submit").join("external.toml"))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+            let external = t.base.0.join(record["name"].as_str().unwrap());
+            let replace = if swap_base { &t.base.0 } else { &external };
+            let saved = moved.path("owned");
+            fs::rename(replace, &saved).unwrap();
+            if link {
+                std::os::unix::fs::symlink(&foreign, replace).unwrap();
+            } else {
+                fs::create_dir(replace).unwrap();
+                fs::write(replace.join("sentinel"), "replacement bytes\n").unwrap();
+            }
+            let replacement = snapshot(replace);
+            release(&t.f, point);
+            let output = Fixture::finish(child);
+            // A fresh directory replacing B before it was opened is usable;
+            // all other replacements are refused before any artifact runs.
+            let expected = if point == "submit.external_recorded" && !link {
+                0
+            } else {
+                10
+            };
+            assert_eq!(
+                output.status.code(),
+                Some(expected),
+                "{point}, base={swap_base}, link={link}: {output:?}"
+            );
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            if expected == 10 {
+                assert_eq!(report["result"]["verdict"], "infrastructure");
+                assert!(report["submission"]["id"].is_null());
+            }
+            assert_eq!(snapshot(&foreign), before);
+            assert_eq!(snapshot(replace), replacement);
+            command(&t, &["clean", "--apply"]);
+            assert_eq!(snapshot(&foreign), before);
+            assert_eq!(snapshot(replace), replacement);
+            if link {
+                fs::remove_file(replace).unwrap();
+            } else {
+                fs::remove_dir_all(replace).unwrap();
+            }
+            fs::rename(saved, replace).unwrap();
+        }
+    }
+}

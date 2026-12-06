@@ -8,8 +8,9 @@ use sha2::{Digest, Sha256};
 use toml_edit::{DocumentMut, value};
 
 use crate::error::Error;
+use crate::storage::submit_external::directory::Directory as OpenedDirectory;
 use crate::storage::{self, budget::JobBudget};
-use crate::submit::records::{File, native, relative};
+use crate::submit::records::{File, native};
 
 #[derive(Debug)]
 pub(crate) struct Directory {
@@ -84,44 +85,41 @@ impl Directory {
         fs::File::open(&submit)?.sync_all()?;
         storage::crash::point("submit.external_recorded");
         storage::crash::barrier("submit.external_recorded");
-        #[cfg(unix)]
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(not(unix))]
-        let builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
+        let base = OpenedDirectory::open(&self.base)?;
+        storage::crash::barrier("submit.external_base_opened");
         // Never adopt even an empty directory created by somebody else.
-        builder.create(&self.path)?;
+        let directory = base.create_directory(self.path.file_name().expect("chosen name"))?;
         self.created = true;
         storage::crash::point("submit.external_created");
+        storage::crash::barrier("submit.external_created");
         let marker = marker(&self.token, id);
         let mut reservation = budget
             .reserve(marker.len() as u64)
             .map_err(io::Error::other)?;
-        let marker_path = self.path.join(".cpforge-submit");
-        let result = write(&marker_path, marker.as_bytes());
-        self.retained = fs::symlink_metadata(marker_path).map_or(0, |m| m.len());
+        let mut marker_file = directory.create_file(std::ffi::OsStr::new(".cpforge-submit"))?;
+        let result = marker_file
+            .write_all(marker.as_bytes())
+            .and_then(|()| marker_file.sync_all());
+        self.retained = marker_file.metadata().map_or(0, |m| m.len());
         reservation
             .commit(self.retained)
             .map_err(io::Error::other)?;
         result?;
         storage::crash::point("submit.external_marked");
+        storage::crash::barrier("submit.external_marked");
         for (source, file) in files {
             let mut reservation = budget.reserve(file.bytes).map_err(io::Error::other)?;
-            let destination = relative(&self.path, &file.path);
-            storage::checked_path(&self.path, &destination, false).map_err(io::Error::other)?;
-            fs::create_dir_all(destination.parent().expect("relative parent"))?;
-            storage::checked_path(&self.path, &destination, false).map_err(io::Error::other)?;
-            let result = copy(source, &destination, file);
-            let actual = fs::symlink_metadata(&destination).map_or(0, |m| m.len());
+            let mut destination = directory.create_relative(&file.path)?;
+            let result = copy(source, &mut destination, file);
+            let actual = destination.metadata().map_or(0, |m| m.len());
             reservation.commit(actual).map_err(io::Error::other)?;
             self.retained += actual;
             result?;
         }
         storage::crash::point("submit.external_filled");
+        // Runs use pathname operands: refuse a name swapped during setup even
+        // though all writes above stayed bound to our opened directory.
+        directory.verify_path()?;
         Ok(())
     }
 
@@ -167,12 +165,8 @@ fn marker(token: &str, job: &str) -> String {
     format!("{token}\n{job}\n")
 }
 
-fn copy(source: &Path, destination: &Path, expected: &File) -> io::Result<()> {
+fn copy(source: &Path, destination: &mut fs::File, expected: &File) -> io::Result<()> {
     let mut source = storage::stress_failures::open_regular(source)?;
-    let mut destination = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(destination)?;
     let mut hash = Sha256::new();
     let mut count = 0_u64;
     let mut bytes = [0; 64 * 1024];

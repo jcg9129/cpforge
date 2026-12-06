@@ -1,0 +1,191 @@
+//! Directory capabilities for the external scratch lifecycle. Unix operations
+//! use only opened parents; Windows pins ancestors and checks handle identity.
+use std::ffi::OsStr;
+#[cfg(windows)]
+use std::fs;
+use std::fs::File;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+use crate::storage::sys;
+#[cfg(unix)]
+use crate::storage::walk::native;
+
+#[derive(Debug)]
+pub(crate) struct Directory {
+    pub(super) file: File,
+    pub(super) path: PathBuf,
+    #[cfg(windows)]
+    ancestors: Vec<File>,
+}
+
+impl Directory {
+    pub(crate) fn open(path: &Path) -> io::Result<Self> {
+        let root = path
+            .ancestors()
+            .last()
+            .filter(|p| p.is_absolute())
+            .ok_or_else(|| io::Error::other("relative external directory"))?;
+        let mut directory = Self {
+            #[cfg(unix)]
+            file: sys::open_dir(root)?,
+            #[cfg(windows)]
+            file: sys::open_pinned_dir(root)?,
+            path: root.into(),
+            #[cfg(windows)]
+            ancestors: Vec::new(),
+        };
+        directory.check()?;
+        for component in path
+            .strip_prefix(root)
+            .map_err(io::Error::other)?
+            .components()
+        {
+            let Component::Normal(name) = component else {
+                return Err(io::Error::other("invalid external directory component"));
+            };
+            directory = directory.child(name)?;
+        }
+        Ok(directory)
+    }
+
+    pub(crate) fn child(&self, name: &OsStr) -> io::Result<Self> {
+        self.check()?;
+        let path = self.path.join(name);
+        #[cfg(unix)]
+        let file = native::open_directory(&self.file, name, &path)?;
+        #[cfg(windows)]
+        let file = sys::open_pinned_dir(&path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_dir() || sys::is_link(&metadata) {
+            return Err(io::Error::other("external path is a link or non-directory"));
+        }
+        #[cfg(windows)]
+        let ancestors = {
+            let mut ancestors = self
+                .ancestors
+                .iter()
+                .map(File::try_clone)
+                .collect::<io::Result<Vec<_>>>()?;
+            ancestors.push(self.file.try_clone()?);
+            ancestors
+        };
+        let directory = Self {
+            file,
+            path,
+            #[cfg(windows)]
+            ancestors,
+        };
+        directory.check()?;
+        Ok(directory)
+    }
+
+    pub(crate) fn check(&self) -> io::Result<()> {
+        let metadata = self.file.metadata()?;
+        if !metadata.is_dir() || sys::is_link(&metadata) {
+            return Err(io::Error::other("external directory is not a directory"));
+        }
+        #[cfg(windows)]
+        if !sys::same_file(&self.file, &self.path)? {
+            return Err(io::Error::other("external directory changed"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify_path(&self) -> io::Result<()> {
+        let current = Self::open(&self.path)?;
+        if sys::identity(&current.file)? != sys::identity(&self.file)? {
+            return Err(io::Error::other("external directory changed during setup"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn create_directory(&self, name: &OsStr) -> io::Result<Self> {
+        self.check()?;
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let name = sys::c_path(Path::new(name))?;
+            // SAFETY: the parent descriptor is live and name is terminated.
+            if unsafe { libc::mkdirat(self.file.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        #[cfg(windows)]
+        fs::create_dir(self.path.join(name))?;
+        self.child(name)
+    }
+
+    pub(crate) fn create_file(&self, name: &OsStr) -> io::Result<File> {
+        self.check()?;
+        #[cfg(unix)]
+        {
+            use std::os::fd::{AsRawFd, FromRawFd};
+            let name = sys::c_path(Path::new(name))?;
+            // SAFETY: the parent is live, name is terminated, and mode is supplied for O_CREAT.
+            let fd = unsafe {
+                libc::openat(
+                    self.file.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::O_WRONLY
+                        | libc::O_CREAT
+                        | libc::O_EXCL
+                        | libc::O_NOFOLLOW
+                        | libc::O_CLOEXEC,
+                    0o600,
+                )
+            };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: openat returned a new owned descriptor.
+            Ok(unsafe { File::from_raw_fd(fd) })
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(self.path.join(name))
+        }
+    }
+
+    pub(super) fn open_file(&self, name: &OsStr) -> io::Result<File> {
+        self.check()?;
+        #[cfg(unix)]
+        let file = native::open_file(&self.file, name, &self.path.join(name))?;
+        #[cfg(windows)]
+        let file = crate::storage::stress_failures::open_regular(&self.path.join(name))?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || sys::is_link(&metadata) {
+            return Err(io::Error::other("external marker is not a regular file"));
+        }
+        Ok(file)
+    }
+
+    /// Create each parent through its predecessor, refusing preexisting links.
+    pub(crate) fn create_relative(&self, relative: &str) -> io::Result<File> {
+        let mut components = Path::new(relative).components().peekable();
+        let mut parent = None;
+        while let Some(component) = components.next() {
+            let Component::Normal(name) = component else {
+                return Err(io::Error::other("invalid external file path"));
+            };
+            let directory = parent.as_ref().unwrap_or(self);
+            if components.peek().is_none() {
+                return directory.create_file(name);
+            }
+            parent = Some(match directory.create_directory(name) {
+                Ok(child) => child,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    directory.child(name)?
+                }
+                Err(error) => return Err(error),
+            });
+        }
+        Err(io::Error::other("empty external file path"))
+    }
+}

@@ -1,11 +1,14 @@
 //! External submit scratch is reclaimed only through its owning inactive job.
-use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use toml_edit::Item;
 
-use super::{Record, StorageError, checked_path, is_link, read_tool_record};
+use super::{Record, StorageError, checked_path, read_tool_record};
+
+pub(crate) mod directory;
+
+use directory::Directory;
 
 #[derive(Debug)]
 pub(crate) struct External {
@@ -135,35 +138,23 @@ impl External {
         self.base.join(&self.name)
     }
 
-    /// Check every ancestor as a directory without following links. Missing D
-    /// is harmless; a missing base is harmless too, but another type is not.
-    fn directory_present(&self) -> io::Result<bool> {
-        let path = self.path();
-        let root = path
-            .ancestors()
-            .last()
-            .ok_or_else(|| io::Error::other("relative external path"))?;
-        let mut current = root.to_path_buf();
-        for component in path
-            .strip_prefix(root)
-            .map_err(io::Error::other)?
-            .components()
-        {
-            current.push(component);
-            match fs::symlink_metadata(&current) {
-                Ok(m) if m.is_dir() && !is_link(&m) => {}
-                Ok(_) => return Err(io::Error::other("external path is a link or non-directory")),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-                Err(e) => return Err(e),
-            }
+    fn open(&self) -> io::Result<Option<(Directory, Directory)>> {
+        let result = (|| {
+            let base = Directory::open(&self.base)?;
+            let directory = base.child(std::ffi::OsStr::new(&self.name))?;
+            Ok((base, directory))
+        })();
+        match result {
+            Ok(opened) => Ok(Some(opened)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
         }
-        Ok(true)
     }
 
     pub fn state(&self) -> &'static str {
-        match self.directory_present() {
-            Ok(false) => "absent",
-            Ok(true) => match self.prove_marker() {
+        match self.open() {
+            Ok(None) => "absent",
+            Ok(Some((_, directory))) => match self.prove_marker(&directory) {
                 Ok(()) => "present and marked",
                 Err(e) if e.kind() == io::ErrorKind::NotFound => "unmarked",
                 Err(_) => "foreign",
@@ -172,8 +163,8 @@ impl External {
         }
     }
 
-    fn prove_marker(&self) -> io::Result<()> {
-        let file = super::stress_failures::open_regular(&self.path().join(".cpforge-submit"))?;
+    fn prove_marker(&self, directory: &Directory) -> io::Result<()> {
+        let file = directory.open_file(std::ffi::OsStr::new(".cpforge-submit"))?;
         let mut bytes = Vec::new();
         file.take(257).read_to_end(&mut bytes)?;
         if bytes.len() > 256 || bytes != format!("{}\n{}\n", self.token, self.job).as_bytes() {
@@ -183,11 +174,13 @@ impl External {
     }
 
     pub fn remove(&self) -> io::Result<()> {
-        if !self.directory_present()? {
+        let Some((base, directory)) = self.open()? else {
             return Ok(());
-        }
-        self.prove_marker()?;
-        let walk = super::remove_owned_tree(&self.base, &self.path()).map_err(io::Error::other)?;
+        };
+        self.prove_marker(&directory)?;
+        super::crash::barrier("submit.external_proven");
+        directory.check()?;
+        let walk = super::walk::remove_opened_tree(base.file, directory.file, &self.path())?;
         if !walk.errors.is_empty() || !walk.skipped.is_empty() {
             return Err(io::Error::other("external directory removal incomplete"));
         }

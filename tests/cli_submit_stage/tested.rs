@@ -677,3 +677,93 @@ fn tested_unpinned_stage_records_one_warning_and_no_probe() {
     );
     t.removed(&report);
 }
+
+#[test]
+fn build_free_artifact_cannot_publish_output_it_rewrites_during_tests() {
+    let t = Tested::new();
+    t.config("python", "");
+    t.problem("python", "sources=['main.py']\n", false);
+    t.f.write("problems/p/main.py", "print(int(input()) * 2)\n");
+    let initial = t.report(&[], 0);
+    let current = fs::read(t.f.path(".cpforge/submit/p/current")).unwrap();
+    let version =
+        t.f.path(".cpforge/submit/p")
+            .join(initial["submission"]["id"].as_str().unwrap());
+    let old_manifest = fs::read(version.join("manifest.toml")).unwrap();
+    let old_artifact = fs::read(version.join("files").join("main.py")).unwrap();
+    t.f.write("problems/p/main.py", "from pathlib import Path\nPath('../../submit/out/main.py').write_text('print(0)\\n')\nprint(int(input()) * 2)\n");
+    let report = t.report(&[], 8);
+    assert_eq!(report["result"]["verdict"], "passed");
+    t.tests(&report, "passed");
+    assert_eq!(report["submission"]["tested"], true);
+    assert_eq!(report["submission"]["publication"]["kind"], "not_published");
+    assert_eq!(report["submission"]["publication"]["reason"], "io");
+    assert!(report["submission"]["id"].is_null());
+    let job =
+        t.f.path(".cpforge/runs")
+            .join(report["job"]["id"].as_str().unwrap());
+    assert_eq!(
+        fs::read(job.join("submit").join("out").join("main.py")).unwrap(),
+        b"print(0)\n"
+    );
+    assert_eq!(
+        fs::read(t.f.path(".cpforge/submit/p/current")).unwrap(),
+        current
+    );
+    assert_eq!(
+        fs::read(version.join("manifest.toml")).unwrap(),
+        old_manifest
+    );
+    assert_eq!(
+        fs::read(version.join("files").join("main.py")).unwrap(),
+        old_artifact
+    );
+    t.removed(&report);
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn publication_rechecks_the_complete_selected_file_set() {
+    for change in ["edit", "add", "remove", "link", "nested_link"] {
+        let t = Tested::new();
+        t.config("python", "");
+        t.problem("python", "sources=['main.py']\n", false);
+        t.f.write("problems/p/main.py", "print(int(input()) * 2)\n");
+        let point = "submit.before_publication";
+        let child = paused_args(&t.f, point, &[], &["--json"]);
+        let job = fs::read_dir(t.f.path(".cpforge/runs"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let out = job.join("submit").join("out");
+        match change {
+            "edit" => fs::write(out.join("main.py"), "print(0)\n").unwrap(),
+            "add" => {
+                fs::create_dir(out.join("extra")).unwrap();
+                fs::write(out.join("extra").join("new.py"), "print(0)\n").unwrap();
+            }
+            "remove" => fs::remove_file(out.join("main.py")).unwrap(),
+            "link" => {
+                fs::remove_file(out.join("main.py")).unwrap();
+                std::os::unix::fs::symlink(t.f.path("problems/p/main.py"), out.join("main.py"))
+                    .unwrap();
+            }
+            "nested_link" => {
+                std::os::unix::fs::symlink(t.f.path("problems/p"), out.join("extra")).unwrap()
+            }
+            _ => unreachable!(),
+        }
+        release(&t.f, point);
+        let output = Fixture::finish(child);
+        assert_eq!(output.status.code(), Some(8), "{change}: {output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["result"]["verdict"], "passed");
+        assert_eq!(report["submission"]["publication"]["kind"], "not_published");
+        assert_eq!(report["submission"]["publication"]["reason"], "io");
+        assert!(!t.f.path(".cpforge/submit/p/current").exists());
+        assert!(!job.join("submit").join("version").exists());
+        t.removed(&report);
+    }
+}

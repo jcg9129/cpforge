@@ -134,6 +134,7 @@ struct Info {
     kind: Kind,
     bytes: u64,
     device: u64,
+    identity: sys::Identity,
 }
 
 struct Walker<'a> {
@@ -234,6 +235,60 @@ pub(crate) fn remove_owned_tree(root: &Path, path: &Path) -> Result<WalkReport, 
     )
 }
 
+/// Remove the very directory whose ownership was proven by the caller.
+/// Never reopen its root through its mutable pathname.
+pub(super) fn remove_opened_tree(
+    parent: File,
+    directory: File,
+    path: &Path,
+) -> io::Result<WalkReport> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("missing directory name"))?;
+    if !native::is_entry(&parent, name, &directory, path)? {
+        return Err(io::Error::other(
+            "external directory changed before removal",
+        ));
+    }
+    let info = native::info(&parent, name, path)?;
+    if info.identity != sys::identity(&directory)? {
+        return Err(io::Error::other(
+            "external directory changed before removal",
+        ));
+    }
+    let mut walker = Walker {
+        _scope: std::marker::PhantomData,
+        #[cfg(feature = "storage-test-hooks")]
+        test_hooks: None,
+        action: Action::Remove,
+        device: info.device,
+        mounts: mount_points()?,
+        report: WalkReport::default(),
+        child_bytes: None,
+        on_entry: None,
+    };
+    if walker.mounts.contains(path) {
+        walker.report.skipped.push(Skipped {
+            path: path.into(),
+            reason: SkipReason::MountPoint,
+        });
+        return Ok(walker.report);
+    }
+    let frame = Frame {
+        name: name.into(),
+        path: path.into(),
+        children: native::names(&directory, path)?.into_iter(),
+        complete: true,
+        identity: sys::identity(&directory)?,
+        parent_identity: sys::identity(&parent)?,
+        #[cfg(windows)]
+        pin: directory.try_clone()?,
+    };
+    super::crash::barrier("submit.external_walk_opened");
+    walker.visit_opened(directory, frame);
+    Ok(walker.report)
+}
+
 #[cfg(feature = "storage-test-hooks")]
 pub(super) fn remove_owned_tree_with_hooks(
     root: &Path,
@@ -291,15 +346,18 @@ fn run_owned(
     }
 }
 
-// Frames retain names and completion state, never directory handles. The
-// current directory is the only retained traversal handle; ascend via its
-// verified parent on Unix, so neither PATH_MAX nor descriptor limits grow with
-// tree depth. Structural ancestors are stable for the operation (§1).
+// Unix frames retain identities, names and completion state; ascend via the
+// verified parent so neither PATH_MAX nor descriptor limits grow with depth.
+// Windows pins ancestor names while its path-based child operations run.
 struct Frame {
     name: OsString,
     path: PathBuf,
     children: std::vec::IntoIter<OsString>,
     complete: bool,
+    identity: sys::Identity,
+    parent_identity: sys::Identity,
+    #[cfg(windows)]
+    pin: File,
 }
 
 impl Walker<'_> {
@@ -307,12 +365,32 @@ impl Walker<'_> {
         if let Some(on_entry) = &mut self.on_entry {
             on_entry(path);
         }
-        let Ok(Some((mut directory, frame))) = self.enter(&parent, name, path, info, false) else {
+        let Ok(Some((directory, frame))) = self.enter(&parent, name, path, info, false) else {
             return;
         };
         drop(parent);
+        self.visit_opened(directory, frame);
+    }
+
+    fn visit_opened(&mut self, mut directory: File, frame: Frame) {
         let mut stack = vec![frame];
-        'walk: while let Some(frame) = stack.last_mut() {
+        'walk: loop {
+            #[cfg(windows)]
+            for frame in &stack {
+                let verified = sys::open_dir(&frame.path).and_then(|file| {
+                    if sys::is_link(&file.metadata()?) || sys::identity(&file)? != frame.identity {
+                        return Err(io::Error::other("directory changed during walk"));
+                    }
+                    Ok(())
+                });
+                if let Err(error) = verified {
+                    self.report.errors.push((frame.path.clone(), error));
+                    return;
+                }
+            }
+            let Some(frame) = stack.last_mut() else {
+                break;
+            };
             if let Some(child) = frame.children.next() {
                 let child_path = frame.path.join(&child);
                 // Discover names even when inspecting the entry fails: a
@@ -363,6 +441,13 @@ impl Walker<'_> {
                         while let Some(live) = stack.last() {
                             match sys::open_dir(&live.path) {
                                 Ok(handle) => {
+                                    if sys::identity(&handle).ok() != Some(live.identity) {
+                                        self.report.errors.push((
+                                            live.path.clone(),
+                                            io::Error::other("directory changed during walk"),
+                                        ));
+                                        return;
+                                    }
                                     directory = handle;
                                     continue 'walk;
                                 }
@@ -381,9 +466,16 @@ impl Walker<'_> {
                     return; // All unprocessed ancestors are retained.
                 }
             };
+            if sys::identity(&parent).ok() != Some(frame.parent_identity) {
+                self.report.errors.push((
+                    frame.path.clone(),
+                    io::Error::other("directory parent changed during walk"),
+                ));
+                return;
+            }
             // A concurrent rename could make `..` a different directory; only
             // act through a parent whose entry still names the directory left.
-            match native::is_entry(&parent, &frame.name, &directory) {
+            match native::is_entry(&parent, &frame.name, &directory, &frame.path) {
                 Ok(true) => {}
                 Ok(false) => {
                     self.report.errors.push((
@@ -400,7 +492,18 @@ impl Walker<'_> {
                     return;
                 }
             }
-            // Close the current handle before deletion (required on Windows).
+            if let Some(parent_frame) = stack.last() {
+                if sys::identity(&parent).ok() != Some(parent_frame.identity) {
+                    self.report.errors.push((
+                        parent_frame.path.clone(),
+                        io::Error::other("parent changed during walk"),
+                    ));
+                    return;
+                }
+            }
+            // Close both current handles before deletion (required on Windows).
+            #[cfg(windows)]
+            drop(frame.pin);
             drop(directory);
             if frame.complete && self.action == Action::Remove {
                 if let Err(error) = native::remove(
@@ -469,7 +572,13 @@ impl Walker<'_> {
         let result = (|| {
             if info.kind == Kind::Directory {
                 let directory = native::open_directory(parent, name, path)?;
+                let identity = sys::identity(&directory)?;
+                if identity != info.identity {
+                    return Err(io::Error::other("directory changed before entering walk"));
+                }
                 let children = native::names(&directory, path)?.into_iter();
+                #[cfg(windows)]
+                let pin = directory.try_clone()?;
                 return Ok(Some((
                     directory,
                     Frame {
@@ -477,6 +586,10 @@ impl Walker<'_> {
                         path: path.into(),
                         children,
                         complete: true,
+                        identity,
+                        parent_identity: sys::identity(parent)?,
+                        #[cfg(windows)]
+                        pin,
                     },
                 )));
             }
@@ -559,7 +672,7 @@ fn mount_points() -> io::Result<HashSet<PathBuf>> {
 }
 
 #[cfg(unix)]
-mod native {
+pub(super) mod native {
     use super::*;
     use std::ffi::{CStr, CString};
     use std::os::fd::{AsRawFd, FromRawFd};
@@ -598,6 +711,7 @@ mod native {
             kind,
             bytes: stat.st_size.max(0) as u64,
             device: stat.st_dev as u64,
+            identity: sys::Identity(stat.st_dev as u64, stat.st_ino as u64),
         })
     }
 
@@ -618,7 +732,11 @@ mod native {
         Ok(unsafe { File::from_raw_fd(fd) })
     }
 
-    pub(super) fn open_directory(parent: &File, name: &OsStr, _path: &Path) -> io::Result<File> {
+    pub(in crate::storage) fn open_directory(
+        parent: &File,
+        name: &OsStr,
+        _path: &Path,
+    ) -> io::Result<File> {
         open(parent, name, libc::O_RDONLY | libc::O_DIRECTORY)
     }
     pub(super) fn open_parent(directory: &File, _path: &Path) -> io::Result<File> {
@@ -628,12 +746,21 @@ mod native {
             libc::O_RDONLY | libc::O_DIRECTORY,
         )
     }
-    pub(super) fn open_file(parent: &File, name: &OsStr, _path: &Path) -> io::Result<File> {
+    pub(in crate::storage) fn open_file(
+        parent: &File,
+        name: &OsStr,
+        _path: &Path,
+    ) -> io::Result<File> {
         open(parent, name, libc::O_RDONLY | libc::O_NONBLOCK)
     }
 
     /// Whether `parent`'s entry `name` (not followed) is the open `directory`.
-    pub(super) fn is_entry(parent: &File, name: &OsStr, directory: &File) -> io::Result<bool> {
+    pub(super) fn is_entry(
+        parent: &File,
+        name: &OsStr,
+        directory: &File,
+        _path: &Path,
+    ) -> io::Result<bool> {
         use std::os::unix::fs::MetadataExt;
         let name = c_name(name)?;
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
@@ -753,7 +880,7 @@ mod native {
 }
 
 #[cfg(windows)]
-mod native {
+pub(super) mod native {
     use super::*;
     use std::os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
@@ -788,20 +915,37 @@ mod native {
             kind,
             bytes: metadata.file_size(),
             device: info.dwVolumeSerialNumber as u64,
+            identity: sys::Identity(
+                u64::from(info.dwVolumeSerialNumber),
+                (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+            ),
         })
     }
-    pub(super) fn open_directory(_parent: &File, _name: &OsStr, path: &Path) -> io::Result<File> {
-        sys::open_dir(path)
+    pub(in crate::storage) fn open_directory(
+        _parent: &File,
+        _name: &OsStr,
+        path: &Path,
+    ) -> io::Result<File> {
+        sys::open_pinned_dir(path)
     }
     pub(super) fn open_parent(_directory: &File, path: &Path) -> io::Result<File> {
         sys::open_dir(path)
     }
     // Windows traversal is path-based; each entry's reparse attributes are
     // checked when it is examined.
-    pub(super) fn is_entry(_parent: &File, _name: &OsStr, _directory: &File) -> io::Result<bool> {
-        Ok(true)
+    pub(super) fn is_entry(
+        _parent: &File,
+        _name: &OsStr,
+        directory: &File,
+        path: &Path,
+    ) -> io::Result<bool> {
+        sys::same_file(directory, path)
     }
-    pub(super) fn open_file(_parent: &File, _name: &OsStr, path: &Path) -> io::Result<File> {
+    pub(in crate::storage) fn open_file(
+        _parent: &File,
+        _name: &OsStr,
+        path: &Path,
+    ) -> io::Result<File> {
         fs::OpenOptions::new()
             .read(true)
             .write(true)

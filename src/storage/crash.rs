@@ -64,6 +64,11 @@
 //! `stderr.write` (before the first progress-writer write), `stderr.lock`
 //! (inside the stderr queue lock, at every offer while selected),
 //! `manifest.publish` (before publishing inputs/capture.json).
+//! External scratch barriers: `submit.external_recorded` (before opening B),
+//! `submit.external_base_opened` (before mkdirat), `submit.external_created`
+//! (D opened, before its marker), `submit.external_marked` (before copying),
+//! `submit.external_proven` (marker checked through D), and
+//! `submit.external_walk_opened` (walker bound to that same D).
 //! Multiple names may be selected with commas. With `CPF_STORAGE_BARRIER_DIR`,
 //! each selected barrier awaits a file named `<name>.release` in that directory
 //! instead of stdin (hard deadline: 20 s). This keeps independent threads and

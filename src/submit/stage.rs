@@ -165,7 +165,7 @@ impl State {
                         write!(&mut tool.spec_sha256, "{byte:02x}").expect("string write");
                     }
                 }
-                match select(&self.out, budget) {
+                match select(&self.out, Some(budget)) {
                     Ok(files) => {
                         self.manifest.files = files;
                         if let Some(primary) = &tool.primary {
@@ -250,9 +250,7 @@ impl State {
     /// Lazily create D only after successful selection and before its first run.
     /// Preserve setup errors for the first artifact-test execution.
     pub fn prepare_external(&mut self, ready: &ReadyExecutionJob<'_>) -> Option<i32> {
-        let Some(artifact) = self.artifact.as_mut() else {
-            return None;
-        };
+        let artifact = self.artifact.as_mut()?;
         let tool = self.manifest.stage.as_ref().expect("stage manifest");
         let mut copies = Vec::new();
         for file in &tool.inputs {
@@ -365,6 +363,26 @@ impl State {
         ready: &ReadyExecutionJob<'_>,
         cancel: &CancelState,
     ) -> Result<(), Error> {
+        // The test consumed a copy. The source tree can have been changed by
+        // the artifact itself; publish only the complete selected byte set.
+        let unchanged = select(&self.out, None).is_ok_and(|files| {
+            files.len() == self.manifest.files.len()
+                && files
+                    .iter()
+                    .zip(&self.manifest.files)
+                    .all(|(actual, expected)| {
+                        actual.path == expected.path
+                            && actual.bytes == expected.bytes
+                            && actual.sha256 == expected.sha256
+                    })
+        });
+        if !unchanged {
+            self.report.publication = Publication::NotPublished {
+                reason: "io",
+                message: Some("submission output changed after selection".into()),
+            };
+            return Ok(());
+        }
         let (id, time) = version_id()?;
         self.manifest.id = id;
         self.manifest.created_at = time;
@@ -521,11 +539,9 @@ enum SelectionError {
     Io,
 }
 
-fn select(root: &Path, budget: &Arc<JobBudget>) -> Result<Vec<File>, SelectionError> {
-    if !fs::symlink_metadata(root)
-        .map_err(|_| SelectionError::Io)?
-        .is_dir()
-    {
+fn select(root: &Path, budget: Option<&Arc<JobBudget>>) -> Result<Vec<File>, SelectionError> {
+    let metadata = fs::symlink_metadata(root).map_err(|_| SelectionError::Io)?;
+    if !metadata.is_dir() || storage::is_link(&metadata) {
         return Err(SelectionError::Invalid("not_regular", None));
     }
     let mut pending = vec![root.to_owned()];
@@ -586,8 +602,10 @@ fn select(root: &Path, budget: &Arc<JobBudget>) -> Result<Vec<File>, SelectionEr
         if total > 64 * 1024 * 1024 {
             return Err(SelectionError::Invalid("too_large", Some(name.into())));
         }
-        let mut reservation = budget.reserve(bytes).map_err(|_| SelectionError::Io)?;
-        reservation.commit(bytes).map_err(|_| SelectionError::Io)?;
+        if let Some(budget) = budget {
+            let mut reservation = budget.reserve(bytes).map_err(|_| SelectionError::Io)?;
+            reservation.commit(bytes).map_err(|_| SelectionError::Io)?;
+        }
         let mut hash = Sha256::new();
         let mut count = 0_u64;
         let mut buf = [0; 64 * 1024];

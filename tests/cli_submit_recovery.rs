@@ -500,3 +500,135 @@ fn external_lease_holder() {
         .unwrap();
     drop(lock);
 }
+
+#[cfg(feature = "storage-test-hooks")]
+fn paused_removal(f: &Recovery, point: &'static str) -> std::process::Child {
+    let barriers = f.workspace.path("barriers");
+    fs::create_dir(&barriers).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cpf"))
+        .current_dir(&f.workspace.0)
+        .arg("--config")
+        .arg(f.workspace.path("user.toml"))
+        .args(["clean", "--apply"])
+        .env("CPF_STORAGE_PAUSE_AT", point)
+        .env("CPF_STORAGE_BARRIER_DIR", barriers)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            if line.trim() == format!("CPF-PAUSED {point}") {
+                break;
+            }
+            line.clear();
+        }
+        // Preserve any bytes read beyond the notification in this buffer.
+        send.send(reader).unwrap();
+    });
+    let result = receive.recv_timeout(Duration::from_secs(10));
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let buffered = result.expect("external removal barrier watchdog");
+    assert!(
+        buffered.buffer().is_empty(),
+        "unexpected output after pause"
+    );
+    child.stdout = Some(buffered.into_inner());
+    reader.join().unwrap();
+    child
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn removal_never_deletes_a_replacement_after_proving_the_original_marker() {
+    for point in ["submit.external_proven", "submit.external_walk_opened"] {
+        for swap_base in [false, true] {
+            for link in [false, true] {
+                #[cfg(windows)]
+                let _ = link;
+                let f = Recovery::new();
+                let moved = Directory::new();
+                let foreign = Directory::new();
+                fs::write(foreign.path("sentinel"), "unrelated bytes\n").unwrap();
+                let before = snapshot(&foreign.0);
+                #[cfg(unix)]
+                let original = snapshot(&f.external());
+                let child = paused_removal(&f, point);
+                let external = f.external();
+                let replace = if swap_base { &f.base.0 } else { &external };
+                let saved = moved.path("owned");
+                let renamed = fs::rename(replace, &saved);
+                #[cfg(unix)]
+                renamed.unwrap();
+                #[cfg(windows)]
+                {
+                    // Open ancestors and D deny delete sharing. A swap at
+                    // either boundary must fail while their handles are live.
+                    assert!(renamed.is_err(), "pinned external directory was renamed");
+                    fs::write(
+                        f.workspace
+                            .path("barriers")
+                            .join(format!("{point}.release")),
+                        "",
+                    )
+                    .unwrap();
+                    let output = finish(child);
+                    assert!(output.status.success(), "{output:?}");
+                    assert!(!f.external().exists());
+                    assert_eq!(snapshot(&foreign.0), before);
+                    continue;
+                }
+                #[cfg(unix)]
+                {
+                    if link {
+                        std::os::unix::fs::symlink(&foreign.0, replace).unwrap();
+                    } else {
+                        fs::create_dir(replace).unwrap();
+                        fs::write(replace.join("sentinel"), "replacement bytes\n").unwrap();
+                        // Nested entries ensure this exercises traversal too.
+                        fs::create_dir(replace.join("nested")).unwrap();
+                        fs::write(replace.join("nested").join("payload"), "keep\n").unwrap();
+                    }
+                    let replacement = snapshot(replace);
+                    fs::write(
+                        f.workspace
+                            .path("barriers")
+                            .join(format!("{point}.release")),
+                        "",
+                    )
+                    .unwrap();
+                    let output = finish(child);
+                    assert!(output.status.success(), "{output:?}");
+                    assert_eq!(snapshot(&foreign.0), before);
+                    assert_eq!(snapshot(replace), replacement);
+                    let owned = if swap_base {
+                        saved.join(&f.name)
+                    } else {
+                        saved.clone()
+                    };
+                    // Replacing just D is refused before traversal. A moved
+                    // B still grants access to its original child.
+                    if point == "submit.external_proven" && !swap_base {
+                        assert_eq!(snapshot(&owned), original);
+                    }
+                    if link {
+                        fs::remove_file(replace).unwrap();
+                    } else {
+                        fs::remove_dir_all(replace).unwrap();
+                    }
+                    fs::rename(saved, replace).unwrap();
+                }
+            }
+        }
+    }
+}
