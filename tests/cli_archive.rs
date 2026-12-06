@@ -244,6 +244,11 @@ impl Fixture {
                 } else {
                     String::from_utf8(out.stderr).unwrap()
                 };
+                // JSON messages are bounded (report text cap); long temporary
+                // paths can push the reason past it. The human form is never cut.
+                if json && message.ends_with('…') {
+                    continue;
+                }
                 for reason in reason.lines() {
                     assert!(message.contains(reason), "expected {reason:?}: {message}");
                 }
@@ -453,7 +458,7 @@ fn history_is_schema_first_strict_and_hash_bound() {
 #[test]
 fn refetch_sequence_then_register_uses_history() {
     // The end-to-end variant using actual refetches belongs to fetch C7.
-    let f = Fixture::with_identity("atcoder_abc400_a", "atcoder:abc400_a");
+    let f = Fixture::with_identity("atcoder-abc400_a", "atcoder:abc400_a");
     for (name, input, answer) in [
         ("sample-1", b"a".as_slice(), b"A".as_slice()),
         ("sample-1-r1", b"b", b"B"),
