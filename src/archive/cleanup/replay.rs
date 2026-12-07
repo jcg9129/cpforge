@@ -622,7 +622,10 @@ const RECORDS: [&str; 11] = [
     "finishing",
     "redirect",
 ];
-pub(super) fn check_teardown(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<(), Error> {
+pub(in crate::archive) fn check_teardown(
+    guard: &WorkspaceGuard<'_>,
+    path: &Path,
+) -> Result<(), Error> {
     guard.check_path(path)?;
     for entry in list(path)? {
         if !RECORDS
