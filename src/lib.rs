@@ -79,14 +79,6 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         let unavailable = match command {
             Command::Fetch(_) => Some("fetch"),
             Command::InteractorTest { .. } => Some("interactor-test"),
-            Command::Archive(args)
-                if args
-                    .target
-                    .as_deref()
-                    .is_some_and(|t| t.starts_with("contest:")) =>
-            {
-                Some("archive")
-            }
             _ => None,
         };
         if let Some(name) = unavailable {
