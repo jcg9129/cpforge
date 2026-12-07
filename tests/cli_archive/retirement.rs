@@ -126,9 +126,20 @@ fn all_cleanup_modes_finish_and_release_their_transaction() {
         assert!(!f.path("problems/p").exists());
         assert_eq!(published(&f).len(), 1);
         assert!(transactions(&f).is_empty());
-        if cleanup == "trash" {
-            assert_eq!(outcome["cleanup"]["trashed"], 2);
-        }
+        // Unchanged source metadata follows the selected mode even though
+        // archived_at makes its snapshot payload larger. Side records delete.
+        assert_eq!(
+            outcome["cleanup"]["trashed"],
+            if cleanup == "trash" { 2 } else { 0 }
+        );
+        assert_eq!(
+            outcome["cleanup"]["quarantined"],
+            if cleanup == "quarantine" { 2 } else { 0 }
+        );
+        assert_eq!(
+            outcome["cleanup"]["deleted"],
+            if cleanup == "delete" { 5 } else { 3 }
+        );
     }
 }
 
@@ -322,6 +333,37 @@ fn deny_read_acl_on_job_lease_refuses_archive() {
     assert_eq!(out.status.code(), Some(8), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("lease_held"));
     assert!(published(&f).is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_pre_retirement_writer_refuses_retirement_without_changing_the_source() {
+    use std::io::Write;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let f = Fixture::new();
+    selected(&f);
+    let mut writer = fs::OpenOptions::new()
+        .write(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(f.path("problems/p/main.cpp"))
+        .unwrap();
+    let before = snapshot(&f.path("problems/p"));
+    let state = fs::read(f.path(".cpforge/state.toml")).unwrap();
+    let (_, report) = output(command(&f, "quarantine"), 9);
+    assert_eq!(report["problems"][0]["retirement"], "snapshot_only");
+    assert_eq!(report["problems"][0]["reason"], "retire_failed");
+    assert_eq!(snapshot(&f.path("problems/p")), before);
+    assert_eq!(fs::read(f.path(".cpforge/state.toml")).unwrap(), state);
+    assert!(transactions(&f).is_empty());
+    assert_eq!(published(&f).len(), 1);
+    writer.write_all(b"still writable").unwrap();
+    writer.flush().unwrap();
+    assert!(
+        fs::read(f.path("problems/p/main.cpp"))
+            .unwrap()
+            .starts_with(b"still writable")
+    );
 }
 
 #[cfg(windows)]

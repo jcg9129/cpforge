@@ -5,7 +5,7 @@ use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct Running(Child);
 impl Drop for Running {
@@ -34,6 +34,12 @@ pub(super) fn at_points(
         .stderr(Stdio::piped());
     let mut child = Running(command.spawn().unwrap());
     let stdout = child.0.stdout.take().unwrap();
+    let mut stderr = child.0.stderr.take().unwrap();
+    let errors = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stderr.read_to_end(&mut bytes).unwrap();
+        bytes
+    });
     let (tx, rx) = mpsc::channel();
     // Drain through exit: dropping a child's stdout can affect concurrent tests.
     let reader = std::thread::spawn(move || {
@@ -52,23 +58,21 @@ pub(super) fn at_points(
     });
     for point in points {
         assert_eq!(
-            rx.recv_timeout(Duration::from_secs(15)).unwrap().trim(),
+            rx.recv_timeout(Duration::from_secs(120)).unwrap().trim(),
             format!("CPF-PAUSED {point}")
         );
         change(point);
         fs::write(controls.0.join(format!("{point}.release")), b"").unwrap();
     }
-    let status = wait(&mut child.0);
+    let status = finish_cleanup(&mut child.0);
     let stdout = reader.join().unwrap();
-    let mut stderr = Vec::new();
-    child
-        .0
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_end(&mut stderr)
-        .unwrap();
-    let value = serde_json::from_slice(&stdout).unwrap();
+    let stderr = errors.join().unwrap();
+    let value = serde_json::from_slice(&stdout).unwrap_or_else(|error| {
+        panic!(
+            "cleanup output ({status}): {error}; stderr: {}",
+            String::from_utf8_lossy(&stderr)
+        )
+    });
     (
         Output {
             status,
@@ -78,6 +82,61 @@ pub(super) fn at_points(
         value,
     )
 }
+// Windows refuses retirement while a file inside the directory is open (§5.3).
+// Open there after retirement; Unix exercises the pre-retirement handle itself.
+pub(super) fn with_writer(
+    f: &Fixture,
+    command: Command,
+    point: &str,
+    change: impl FnOnce(&mut fs::File),
+) -> (Output, Value) {
+    let mut file = if cfg!(windows) {
+        None
+    } else {
+        Some(
+            fs::OpenOptions::new()
+                .write(true)
+                .open(f.path("problems/p/main.cpp"))
+                .unwrap(),
+        )
+    };
+    let mut points = Vec::new();
+    if cfg!(windows) {
+        points.push("archive.phase_retired");
+    }
+    points.push(point);
+    let mut change = Some(change);
+    at_points(command, &points, |point| {
+        if point == "archive.phase_retired" {
+            println!(
+                "Windows: writer opened after retirement; pre-retirement sharing refusal is tested separately"
+            );
+            file = Some(
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(transactions(f).remove(0).join("retired").join("main.cpp"))
+                    .unwrap(),
+            );
+        } else {
+            change.take().unwrap()(file.as_mut().unwrap());
+            // The writer closes before the backend moves the whole directory.
+            drop(file.take());
+        }
+    })
+}
+
+// A real-time bound also covers the 20,001-entry NTFS walk and subtree record.
+fn finish_cleanup(child: &mut Child) -> std::process::ExitStatus {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "cleanup child did not finish");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn quarantine(f: &Fixture, report: &Value) -> PathBuf {
     f.path(".cpforge/quarantine").join(
         report["problems"][0]["cleanup"]["quarantine"]
@@ -152,6 +211,48 @@ fn revalidation_quarantines_edits_and_new_files_in_each_mode() {
         assert_eq!(reason(&saved, "main.cpp"), "divergent");
         assert_eq!(reason(&saved, "helper2.hpp"), "new");
         assert!(transactions(&f).is_empty());
+    }
+}
+
+#[test]
+fn metadata_revalidation_uses_source_bytes_in_every_cleanup_mode() {
+    for mode in ["quarantine", "delete", "trash"] {
+        for staged in [false, true] {
+            let f = Fixture::new();
+            let mut changed = Vec::new();
+            let (out, report) = at(&f, mode, "archive.phase_retired", || {
+                // Also try the exact staged payload: its size and payload hash
+                // match the manifest, but it is not the recorded source.
+                changed = if staged {
+                    fs::read(published(&f).remove(0).join("problem").join("problem.toml")).unwrap()
+                } else {
+                    BASE.replace("local:p", "local:q").into_bytes()
+                };
+                fs::write(
+                    transactions(&f)
+                        .remove(0)
+                        .join("retired")
+                        .join("problem.toml"),
+                    &changed,
+                )
+                .unwrap();
+            });
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            let saved = record(&f, &report);
+            assert_eq!(reason(&saved, "problem.toml"), "divergent");
+            assert_eq!(
+                fs::read(
+                    quarantine(&f, &report)
+                        .join("files")
+                        .join("1")
+                        .join("problem")
+                        .join("problem.toml")
+                )
+                .unwrap(),
+                changed
+            );
+            assert!(transactions(&f).is_empty());
+        }
     }
 }
 
@@ -499,25 +600,66 @@ fn old_workspace_path_is_outside_cleanup_and_human_output_reports_completion() {
 fn a_long_native_path_collapses_at_its_nearest_recordable_ancestor() {
     // AR-5.07: 2,000 bytes, portable components, no raw names on APFS.
     let f = Fixture::new();
-    let mut relative = String::new();
-    let (out, report) = at(&f, "delete", "archive.phase_retired", || {
-        let mut path = transactions(&f).remove(0).join("retired");
-        for index in 0..20 {
-            let component = format!(
+    let components: Vec<_> = (0..20)
+        .map(|index| {
+            format!(
                 "{index:02}{}",
                 "x".repeat(if index == 19 { 96 } else { 97 })
-            );
-            path.push(&component);
-            if !relative.is_empty() {
-                relative.push('/');
+            )
+        })
+        .collect();
+    let relative = format!("{}/z", components.join("/"));
+    assert_eq!(relative.len(), 2000);
+    let (out, report) = at(&f, "delete", "archive.phase_retired", || {
+        let root = transactions(&f).remove(0).join("retired");
+        #[cfg(unix)]
+        {
+            use std::ffi::CString;
+            use std::os::fd::{AsRawFd, FromRawFd};
+            let mut parent = fs::File::open(root).unwrap();
+            for component in &components {
+                let name = CString::new(component.as_str()).unwrap();
+                // SAFETY: live parent and terminated single-component name.
+                assert_eq!(
+                    unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) },
+                    0
+                );
+                let fd = unsafe {
+                    libc::openat(
+                        parent.as_raw_fd(),
+                        name.as_ptr(),
+                        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                    )
+                };
+                assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+                // SAFETY: openat returned an owned descriptor.
+                parent = unsafe { fs::File::from_raw_fd(fd) };
             }
-            relative.push_str(&component);
-            fs::create_dir(&path).unwrap();
+            let name = CString::new("z").unwrap();
+            // SAFETY: live parent, terminated name, and mode supplied for O_CREAT.
+            let fd = unsafe {
+                libc::openat(
+                    parent.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC,
+                    0o600,
+                )
+            };
+            assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+            // SAFETY: openat returned an owned descriptor.
+            unsafe { fs::File::from_raw_fd(fd) }
+                .write_all(b"long path content")
+                .unwrap();
         }
-        path.push("z");
-        relative.push_str("/z");
-        assert_eq!(relative.len(), 2000);
-        fs::write(path, b"long path content").unwrap();
+        #[cfg(windows)]
+        {
+            let mut path = root;
+            for component in &components {
+                path.push(component);
+                fs::create_dir(&path).unwrap();
+            }
+            fs::write(path.join("z"), b"long path content").unwrap();
+        }
     });
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let saved = record(&f, &report);
@@ -529,16 +671,22 @@ fn a_long_native_path_collapses_at_its_nearest_recordable_ancestor() {
     let ancestor = item["path"].as_str().unwrap();
     assert!(ancestor.len() <= 1024);
     assert_eq!(ancestor.split('/').count(), 10);
-    let path = entry_path(
-        &quarantine(&f, &report)
-            .join("files")
-            .join("1")
-            .join("problem"),
-        &relative,
+    // Snapshot walks by directory handles too, so verification exceeds APFS's
+    // absolute-path syscall limit without shortening the required 2,000 bytes.
+    let files = quarantine(&f, &report)
+        .join("files")
+        .join("1")
+        .join("problem");
+    assert_eq!(
+        snapshot(&files).get(&entry_path(Path::new(""), &relative)),
+        Some(&SavedEntry::File {
+            size: 17,
+            sha256: sha(b"long path content")
+        })
     );
-    assert_eq!(fs::read(path).unwrap(), b"long path content");
     assert!(serde_json::to_vec(item).unwrap().len() <= 1600);
     assert_eq!(item["files"], "1");
+    assert_eq!(item["bytes"], "17");
     assert!(transactions(&f).is_empty());
 }
 
@@ -546,11 +694,14 @@ fn a_long_native_path_collapses_at_its_nearest_recordable_ancestor() {
 fn excess_entries_collapse_the_whole_tree_without_losing_content() {
     // AR-5.07: overflow is decided before anything moves.
     let f = Fixture::new();
+    let extras = f.path("extras");
+    fs::create_dir(&extras).unwrap();
+    for index in 0..19_999 {
+        fs::write(extras.join(format!("extra-{index:05}")), b"x").unwrap();
+    }
     let (out, report) = at(&f, "delete", "archive.phase_retired", || {
         let retired = transactions(&f).remove(0).join("retired");
-        for index in 0..19_999 {
-            fs::write(retired.join(format!("extra-{index:05}")), b"x").unwrap();
-        }
+        fs::rename(&extras, retired.join("extras")).unwrap();
     });
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let saved = record(&f, &report);
@@ -560,14 +711,19 @@ fn excess_entries_collapse_the_whole_tree_without_losing_content() {
     assert_eq!(items[0]["kind"], "subtree");
     assert_eq!(items[0]["reason"], "too_many_entries");
     assert_eq!(items[0]["files"], "20001");
+    assert_eq!(
+        items[0]["bytes"],
+        (19_999 + b"int main() {}\n".len() + BASE.len()).to_string()
+    );
     let tree = quarantine(&f, &report)
         .join("files")
         .join("1")
         .join("problem");
-    assert_eq!(fs::read_dir(&tree).unwrap().count(), 20_001);
+    assert_eq!(fs::read_dir(&tree).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(tree.join("extras")).unwrap().count(), 19_999);
     for index in 0..19_999 {
         assert_eq!(
-            fs::read(tree.join(format!("extra-{index:05}"))).unwrap(),
+            fs::read(tree.join("extras").join(format!("extra-{index:05}"))).unwrap(),
             b"x"
         );
     }
@@ -584,14 +740,15 @@ fn excess_entries_collapse_the_whole_tree_without_losing_content() {
 fn late_write_through_an_open_handle_follows_quarantine_and_delete_warning_is_visible() {
     // AR-5.02 without a job command: Windows job admission is unsupported.
     let f = Fixture::new();
-    let mut handle = fs::OpenOptions::new()
-        .write(true)
-        .open(f.path("problems/p/main.cpp"))
-        .unwrap();
-    let (out, report) = at(&f, "quarantine", "archive.before_item_move#1", || {
-        handle.write_all(&[b'x'; 1024]).unwrap();
-        handle.flush().unwrap();
-    });
+    let (out, report) = with_writer(
+        &f,
+        command(&f, "quarantine"),
+        "archive.before_item_move#1",
+        |handle| {
+            handle.write_all(&[b'x'; 1024]).unwrap();
+            handle.flush().unwrap();
+        },
+    );
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let bytes = fs::read(
         quarantine(&f, &report)
@@ -602,7 +759,6 @@ fn late_write_through_an_open_handle_follows_quarantine_and_delete_warning_is_vi
     )
     .unwrap();
     assert_eq!(bytes, [b'x'; 1024]);
-    drop(handle);
     let f = Fixture::new();
     let plan = f.plan(&["--cleanup", "delete"]);
     assert!(
@@ -611,14 +767,15 @@ fn late_write_through_an_open_handle_follows_quarantine_and_delete_warning_is_vi
             .unwrap()
             .contains("delete removes files permanently")
     );
-    let mut handle = fs::OpenOptions::new()
-        .write(true)
-        .open(f.path("problems/p/main.cpp"))
-        .unwrap();
-    let (out, report) = at(&f, "delete", "archive.before_unlink#1", || {
-        handle.write_all(&[b'x'; 1024]).unwrap();
-        handle.flush().unwrap();
-    });
+    let (out, report) = with_writer(
+        &f,
+        command(&f, "delete"),
+        "archive.before_unlink#1",
+        |handle| {
+            handle.write_all(&[b'x'; 1024]).unwrap();
+            handle.flush().unwrap();
+        },
+    );
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(report["problems"][0]["cleanup"]["deleted"], 2);
     assert!(report["problems"][0]["cleanup"]["quarantine"].is_null());

@@ -1,7 +1,7 @@
 mod cleanup;
 pub(crate) use cleanup::{
-    CleanupEntry, cleanup_capture, cleanup_count, cleanup_inspect, cleanup_inventory, cleanup_move,
-    cleanup_prune, cleanup_unlink,
+    CleanupEntry, cleanup_capture, cleanup_inspect, cleanup_inventory, cleanup_measure,
+    cleanup_move, cleanup_prune, cleanup_unlink,
 };
 mod inventory;
 pub(crate) use inventory::{

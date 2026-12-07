@@ -173,18 +173,26 @@ fn decision(
         .iter()
         .find(|e| e["tree"] == tree && e["path"].as_str() == Some(entry.path.as_str()));
     let matches = if let Some(kept) = kept {
-        let key = if tree == "problem" && entry.path == "problem.toml" {
+        let source_metadata = tree == "problem" && entry.path == "problem.toml";
+        let key = if source_metadata {
             "source_sha256"
         } else {
             "sha256"
         };
+        // The manifest size describes the payload after archived_at was added.
+        // Its source hash must be paired with the original inventory size.
+        let size = if source_metadata {
+            wanted.data.size
+        } else {
+            kept["size"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .expect("validated size")
+        };
         kept["kind"] == "file"
             && same(
                 entry,
-                kept["size"]
-                    .as_str()
-                    .and_then(|s| s.parse().ok())
-                    .expect("validated size"),
+                size,
                 kept["exec"].as_bool().expect("validated exec"),
                 kept[key].as_str(),
             )
@@ -391,17 +399,9 @@ impl Cleanup<'_> {
             ("outcome", s("quarantined")),
         ];
         if item.entry.kind == "subtree" {
-            let measured = storage::measure_owned_tree(&self.plan.workspace, &target)?;
-            if !measured.errors.is_empty() || !measured.skipped.is_empty() {
-                return Err(Error::Workspace(
-                    "quarantine subtree measurement incomplete".into(),
-                ));
-            }
-            fields.push((
-                "files",
-                u(storage::cleanup_count(&target).map_err(|e| io(&target, e))?),
-            ));
-            fields.push(("bytes", u(measured.bytes)));
+            let (files, bytes) = storage::cleanup_measure(&target).map_err(|e| io(&target, e))?;
+            fields.push(("files", u(files)));
+            fields.push(("bytes", u(bytes)));
         }
         self.saved
             .push((Value::Object(fields), target, item.entry.object.clone()));
@@ -733,22 +733,17 @@ impl Cleanup<'_> {
                 let Value::Object(mut fields) = value.clone() else {
                     unreachable!("quarantine item")
                 };
+                let totals = if actual.kind == "dir" {
+                    Some(storage::cleanup_measure(path).map_err(|e| io(path, e))?)
+                } else {
+                    None
+                };
                 for (key, value) in &mut fields {
                     match *key {
                         "size" => *value = u(actual.size),
                         "sha256" => *value = opt(actual.sha256.as_deref(), s),
-                        "files" => {
-                            *value = u(storage::cleanup_count(path).map_err(|e| io(path, e))?)
-                        }
-                        "bytes" => {
-                            let measured = storage::measure_owned_tree(&self.plan.workspace, path)?;
-                            if !measured.errors.is_empty() || !measured.skipped.is_empty() {
-                                return Err(Error::Workspace(
-                                    "quarantine subtree measurement incomplete".into(),
-                                ));
-                            }
-                            *value = u(measured.bytes);
-                        }
+                        "files" => *value = u(totals.expect("subtree totals").0),
+                        "bytes" => *value = u(totals.expect("subtree totals").1),
                         _ => {}
                     }
                 }

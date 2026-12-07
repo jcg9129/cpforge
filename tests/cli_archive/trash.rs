@@ -1,5 +1,5 @@
 //! Backend doubles run on every OS. Linux also exercises its real home trash.
-use super::cleanup::{at_command, at_points};
+use super::cleanup::{at_command, at_points, with_writer};
 use super::publication::output;
 use super::retirement::{command, transactions};
 use super::*;
@@ -195,14 +195,10 @@ fn an_occupied_fallback_destination_preserves_both_generations_and_advances_othe
 
 #[test]
 fn late_write_keeps_the_object_in_the_trash_bundle() {
-    // AR-5.02: a handle opened before retirement follows both staging renames.
+    // AR-5.02: the writer follows staging renames (on Unix, retirement too).
     let f = Fixture::new();
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .open(f.path("problems/p/main.cpp"))
-        .unwrap();
     let mut original = String::new();
-    let (out, report) = at_command(command(&f, "trash"), "archive.trash_marked", || {
+    let (out, report) = with_writer(&f, command(&f, "trash"), "archive.trash_marked", |file| {
         let path = bundle(&f);
         original = object_identity(&path);
         let started: Value = serde_json::from_slice(
@@ -375,10 +371,15 @@ fn real_linux_trash_preserves_bundle_identity_and_late_writes() {
     // AR-6.03: no desktop needed; both workspace and XDG_DATA_HOME are test-owned
     // directories on the CI runner's temporary filesystem.
     let f = Fixture::new();
+    for directory in ["files", "info"] {
+        fs::create_dir_all(f.path("data").join("Trash").join(directory)).unwrap();
+    }
+    let trace = f.path("trash-trace");
     let mut cmd = command(&f, "trash");
     cmd.env_remove("CPF_STORAGE_TRASH_BACKEND")
         .env_remove("CPF_STORAGE_TRASH_DIR")
-        .env("XDG_DATA_HOME", f.path("data"));
+        .env("XDG_DATA_HOME", f.path("data"))
+        .env("CPF_STORAGE_FSYNC_TRACE", &trace);
     let mut file = fs::OpenOptions::new()
         .write(true)
         .open(f.path("problems/p/main.cpp"))
@@ -391,6 +392,16 @@ fn real_linux_trash_preserves_bundle_identity_and_late_writes() {
     });
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(report["problems"][0]["cleanup"]["trashed"], 2);
+    assert_eq!(
+        fs::read_to_string(trace)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains("trash-call"))
+            .count(),
+        1
+    );
+    assert!(transactions(&f).is_empty());
+
     let files: Vec<_> = fs::read_dir(f.path("data/Trash/files"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -636,13 +647,16 @@ fn real_macos_trash_uses_nsfilemanager_with_an_empty_path() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "requires CPF_TRASH_WINDOWS_VOLUME: a disposable NTFS volume with a usable Recycle Bin"]
 fn real_windows_trash_on_a_disposable_volume() {
     use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-    let volume = PathBuf::from(
-        std::env::var_os("CPF_TRASH_WINDOWS_VOLUME").expect("disposable NTFS volume"),
-    );
+    let Some(volume) = std::env::var_os("CPF_TRASH_WINDOWS_VOLUME") else {
+        println!(
+            "skipping real Windows trash: CPF_TRASH_WINDOWS_VOLUME must name a disposable NTFS volume with a usable Recycle Bin"
+        );
+        return;
+    };
+    let volume = PathBuf::from(volume);
     assert!(volume.is_absolute() && volume.is_dir());
     let policy = std::env::var("CPF_TRASH_WINDOWS_POLICY").unwrap_or_else(|_| "normal".into());
     assert!(matches!(policy.as_str(), "normal" | "disabled" | "small"));
@@ -668,19 +682,29 @@ fn real_windows_trash_on_a_disposable_volume() {
         let mut cmd = command(&f, "trash");
         cmd.env_remove("CPF_STORAGE_TRASH_BACKEND")
             .env("CPF_STORAGE_FSYNC_TRACE", &trace);
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .open(f.path("problems/p/main.cpp"))
-            .unwrap();
+        let mut writer = None;
         let mut held = None;
         let mut object = String::new();
         let mut name = std::ffi::OsString::new();
         let mut original_parent = PathBuf::new();
         let (out, report) = at_points(
             cmd,
-            &["archive.trash_marked", "archive.trash_result"],
+            &[
+                "archive.phase_retired",
+                "archive.trash_marked",
+                "archive.trash_result",
+            ],
             |point| {
-                if point == "archive.trash_marked" {
+                if point == "archive.phase_retired" {
+                    // NTFS refuses retirement with this handle open. Keep it
+                    // across the individual staging move instead.
+                    writer = Some(
+                        fs::OpenOptions::new()
+                            .write(true)
+                            .open(transactions(&f).remove(0).join("retired").join("main.cpp"))
+                            .unwrap(),
+                    );
+                } else if point == "archive.trash_marked" {
                     let path = bundle(&f);
                     if case == "long" {
                         assert!(path.as_os_str().encode_wide().count() > 260);
@@ -688,8 +712,10 @@ fn real_windows_trash_on_a_disposable_volume() {
                     object = object_identity(&path);
                     name = path.file_name().unwrap().to_owned();
                     original_parent = path.parent().unwrap().to_owned();
+                    let mut file = writer.take().unwrap();
                     file.write_all(&[b'w'; 1024]).unwrap();
                     file.flush().unwrap();
+                    drop(file);
                     if case == "sharing" {
                         // Open after staging, so the backend meets the sharing
                         // violation. Release only after both calls and settlement.
@@ -710,8 +736,10 @@ fn real_windows_trash_on_a_disposable_volume() {
                             .count(),
                         2
                     );
+                    let saved = result(&f);
+                    assert_eq!(saved["items"].as_array().unwrap().len(), 3);
                     assert!(
-                        result(&f)["items"]
+                        saved["items"]
                             .as_array()
                             .unwrap()
                             .iter()

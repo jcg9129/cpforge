@@ -202,6 +202,18 @@ fn parents(path: &Path) -> io::Result<StorageDirectory> {
     Ok(directory)
 }
 
+// The capability can name a directory beyond the native absolute-path limit.
+fn sync_directory(directory: &StorageDirectory) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        sys::sync_file(&directory.file)?;
+        super::super::crash::fsync_trace("dir_sync", directory.path());
+    }
+    #[cfg(windows)]
+    let _ = directory;
+    Ok(())
+}
+
 /// Same-filesystem, exclusive rename, with both parents pinned and the source
 /// identity checked on each Windows retry. No link-and-unlink fallback.
 pub(crate) fn cleanup_move(source: &Path, target: &Path, expected: &str) -> io::Result<()> {
@@ -245,11 +257,14 @@ fn move_item(
     })?;
     super::super::crash::fsync_trace("rename", target);
     // Sync all created destination ancestors, as well as the source parent.
-    sys::sync_dir(from.path())?;
-    let mut directory = Some(to.path());
-    while let Some(path) = directory {
-        sys::sync_dir(path)?;
-        directory = path.parent();
+    sync_directory(&from)?;
+    #[cfg(unix)]
+    {
+        let mut directory = Some(to.path());
+        while let Some(path) = directory {
+            sync_directory(&StorageDirectory::open(path)?)?;
+            directory = path.parent();
+        }
     }
     Ok(())
 }
@@ -336,7 +351,7 @@ pub(crate) fn cleanup_prune(path: &Path) -> io::Result<bool> {
     }
     drop(directory);
     native::remove(&parent.file, name, path, Kind::Directory, false)?;
-    sys::sync_dir(parent.path())?;
+    sync_directory(&parent)?;
     Ok(true)
 }
 
@@ -361,22 +376,39 @@ pub(crate) fn cleanup_unlink(path: &Path, expected: &CleanupEntry, index: usize)
     super::super::crash::point("archive.before_unlink");
     super::super::crash::barrier(&format!("archive.before_unlink#{index}"));
     native::remove(&parent.file, name, path, Kind::File, false)?;
-    sys::sync_dir(parent.path())
+    sync_directory(&parent)
 }
 
-/// Count through no-follow directory capabilities, including raw native names.
-pub(crate) fn cleanup_count(path: &Path) -> io::Result<u64> {
-    let mut pending = vec![StorageDirectory::open(path)?];
+/// Measure through no-follow capabilities, including names beyond PATH_MAX.
+/// Refuse boundaries just as the owned-tree walker does.
+pub(crate) fn cleanup_measure(path: &Path) -> io::Result<(u64, u64)> {
+    let root = StorageDirectory::open(path)?;
+    let device = sys::identity(&root.file)?.0;
+    let mounts = mount_points()?;
+    let mut pending = vec![root];
     let mut count = 0;
+    let mut bytes = 0_u64;
     while let Some(directory) = pending.pop() {
+        if mounts.contains(directory.path()) {
+            return Err(io::Error::other("quarantine subtree crosses a mount point"));
+        }
         for name in native::names(&directory.file, directory.path())? {
-            let info = native::info(&directory.file, &name, &directory.path().join(&name))?;
+            let path = directory.path().join(&name);
+            let info = native::info(&directory.file, &name, &path)?;
+            if info.device != device || mounts.contains(&path) {
+                return Err(io::Error::other("quarantine subtree crosses a boundary"));
+            }
             match info.kind {
-                Kind::File => count += 1,
+                Kind::File => {
+                    count += 1;
+                    bytes = bytes
+                        .checked_add(info.bytes)
+                        .ok_or_else(|| io::Error::other("tree size overflow"))?;
+                }
                 Kind::Directory => pending.push(directory.child(&name)?),
                 _ => {}
             }
         }
     }
-    Ok(count)
+    Ok((count, bytes))
 }
