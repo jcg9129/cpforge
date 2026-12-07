@@ -47,6 +47,18 @@ fn directory_entries(path: &Path) -> Result<Vec<PathBuf>, Error> {
 fn owned(path: &Path, object: &str) -> Result<bool, Error> {
     Ok(inspect(path)?.is_some_and(|e| e.object == object))
 }
+fn trash_holds(path: &Path, item: &Item, object: &str) -> Result<bool, Error> {
+    for bundle in directory_entries(path)? {
+        // Close preserves arbitrary staging entries, including files and links.
+        // Only real directories can contain an earlier trash generation.
+        if inspect(&bundle)?.is_some_and(|entry| entry.kind == "dir")
+            && owned(&child(&bundle.join(item.tree), &item.entry.path), object)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 fn destination(workspace: &Path, txn: &str) -> PathBuf {
     workspace.join(".cpforge").join("quarantine").join(txn)
 }
@@ -407,11 +419,8 @@ fn prior(path: &Path, quarantine: &Path, intent: &mut Intent) -> Result<Vec<Valu
                         &closed.join("delete").join(&item.pass).join(item.tree),
                         &item.entry.path,
                     );
-                    let mut covered = owned(&staged, object)?;
-                    for bundle in directory_entries(&closed.join("trash"))? {
-                        covered |=
-                            owned(&child(&bundle.join(item.tree), &item.entry.path), object)?;
-                    }
+                    let covered = owned(&staged, object)?
+                        || trash_holds(&closed.join("trash"), &item, object)?;
                     if !covered {
                         result.push(value(
                             &redirected,
@@ -459,26 +468,14 @@ fn prior(path: &Path, quarantine: &Path, intent: &mut Intent) -> Result<Vec<Valu
                         let bundle = path.join("trash");
                         let closed = quarantine.join("files").join("close").join("trash");
                         let root = if bundle.exists() { bundle } else { closed };
-                        let mut found = false;
-                        for bundle in directory_entries(&root)? {
-                            found |= owned(
-                                &child(&bundle.join(item.tree), &item.entry.path),
-                                &item.entry.object,
-                            )?;
-                        }
+                        let found = trash_holds(&root, &item, &item.entry.object)?;
                         if !found {
                             result.push(value(&item, &item.entry, "vanished", "unsettled"));
                         }
                     }
                 } else if !owned(&from, &item.entry.object)? {
                     let root = quarantine.join("files").join("close").join("trash");
-                    let mut found = false;
-                    for bundle in directory_entries(&root)? {
-                        found |= owned(
-                            &child(&bundle.join(item.tree), &item.entry.path),
-                            &item.entry.object,
-                        )?;
-                    }
+                    let found = trash_holds(&root, &item, &item.entry.object)?;
                     if !found {
                         result.push(value(&item, &item.entry, "vanished", "unsettled"));
                     }

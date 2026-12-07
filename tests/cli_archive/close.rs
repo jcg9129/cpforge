@@ -410,9 +410,51 @@ fn close_preserves_a_linked_staging_root_without_enumerating_its_target() {
 }
 
 #[test]
+fn close_preserves_non_bundle_trash_entries_when_a_generation_vanished() {
+    // AR-5.10: preserve unexpected staging content without treating files or
+    // links as bundles that could account for a missing generation.
+    let f = Fixture::new();
+    abort(command(&f, "trash"), "archive.cleanup_planned");
+    let txn = transactions(&f).remove(0);
+    let outside = f.path("bundle-target");
+    fs::create_dir_all(outside.join("problem")).unwrap();
+    fs::rename(
+        txn.join("retired").join("main.cpp"),
+        outside.join("problem").join("main.cpp"),
+    )
+    .unwrap();
+    let trash = txn.join("trash");
+    fs::create_dir_all(&trash).unwrap();
+    fs::write(trash.join("sentinel"), b"preserve staging bytes").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, trash.join("linked-bundle")).unwrap();
+    let outside_before = snapshot(&outside);
+    let trash_before = snapshot(&trash);
+    close(&f, &txn, 0);
+    assert!(!txn.exists());
+    assert_eq!(snapshot(&outside), outside_before);
+    let closed_trash = quarantine(&f, &txn)
+        .join("files")
+        .join("close")
+        .join("trash");
+    assert_eq!(snapshot(&closed_trash), trash_before);
+    assert!(
+        record(&f, &txn)["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["path"] == "main.cpp"
+                && item["pass"] == "1"
+                && item["reason"] == "vanished"
+                && item["outcome"] == "unsettled")
+    );
+}
+
+#[test]
 fn full_quarantine_bound_replays_journals_redirects_and_close_without_truncation() {
     // AR-5.11: omitted submit output permits 19,994 delete files without
-    // exceeding the snapshot payload limits. All long paths are recordable.
+    // exceeding the snapshot payload limits. Paths reach the shared 1,024-byte
+    // limit where native absolute paths permit it (macOS has a 1,024-byte cap).
     // Outside removals leave most redirects and both sweeps vanished.
     use super::recovery::execute_bounded;
     use std::collections::BTreeSet;
@@ -425,16 +467,62 @@ fn full_quarantine_bound_replays_journals_redirects_and_close_without_truncation
     f.write("replacement", b"replacement generation");
     let replacement = object_identity(&f.path("replacement"));
     let digest = sha(b"replacement generation");
-    let prefix = [
-        "a".repeat(250),
-        "b".repeat(250),
-        "c".repeat(250),
-        "d".repeat(250),
+    let quarantine = quarantine(&f, &txn);
+    #[cfg(target_os = "macos")]
+    let absolute_limit = 1_024_usize;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let absolute_limit = 4_096_usize;
+    // std's Windows file operations use extended paths. Reserve the verbatim
+    // prefix as well as the terminating NUL, rather than applying MAX_PATH.
+    #[cfg(windows)]
+    let absolute_limit = 32_767_usize - 4;
+    let longest_base = [
+        f.path("record-ancestors"),
+        txn.join("submit"),
+        quarantine.join("files").join("3").join("submit"),
+        quarantine
+            .join("files")
+            .join("redirect")
+            .join("19994")
+            .join("submit"),
+        quarantine
+            .join("files")
+            .join("close")
+            .join("delete")
+            .join("1")
+            .join("submit"),
     ]
-    .join("/");
+    .iter()
+    .map(|path| {
+        #[cfg(unix)]
+        {
+            path.as_os_str().len()
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            path.as_os_str().encode_wide().count()
+        }
+    })
+    .max()
+    .unwrap();
+    // Include the base's separator and the syscall's terminating NUL.
+    let path_length = 1_024_usize.min(absolute_limit.checked_sub(longest_base + 2).unwrap());
+    // Four directory components, four separators, and a 20-digit file name.
+    let component_bytes = path_length.checked_sub(24).unwrap();
+    assert!(component_bytes >= 4, "fixture root leaves no path budget");
+    let prefix = ["a", "b", "c", "d"]
+        .iter()
+        .enumerate()
+        .map(|(index, letter)| {
+            letter.repeat(component_bytes / 4 + usize::from(index < component_bytes % 4))
+        })
+        .collect::<Vec<_>>()
+        .join("/");
     let long_path = |index: usize| format!("{prefix}/{index:020}");
     let first_path = long_path(0);
-    assert_eq!(first_path.len(), 1024);
+    assert_eq!(first_path.len(), path_length);
+    assert!(first_path.split('/').count() <= 32);
     let make_item = |pass: &str, index: usize, decision: &str, reason: Value| {
         serde_json::json!({
             "pass":pass, "tree":"submit", "path":long_path(index),
@@ -468,7 +556,6 @@ fn full_quarantine_bound_replays_journals_redirects_and_close_without_truncation
         );
     }
     fs::create_dir(txn.join("redirect")).unwrap();
-    let quarantine = quarantine(&f, &txn);
     for index in 0..19_994 {
         let item = make_item("1", index, "delete", Value::Null);
         let mut entry = item.clone();
