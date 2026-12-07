@@ -25,6 +25,7 @@ pub(crate) mod fetch;
 pub mod fetch_test {
     pub use super::fetch::engine::{Attempt, Outcome, ParsedProblem};
 }
+pub(crate) mod http;
 pub mod inputs;
 pub mod job;
 pub mod job_seq;

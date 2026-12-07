@@ -1,0 +1,515 @@
+//! Sequential invocation budget, redirects and retries over the host permit.
+use super::{
+    Failure,
+    body::{BodyDecoder, BodyError, BodyProgress, Encoding},
+    client::{self, ClientError},
+    outcome::Headers,
+    permit::{self, BUDGET_TIME, Host, PermitStore, REQUESTS},
+};
+use crate::supervisor::CancelToken;
+use reqwest::{
+    Url,
+    header::{self, HeaderMap},
+};
+use sha2::{Digest, Sha256};
+use std::{error::Error as _, future::Future};
+use tokio::time::Instant;
+
+/// Adapters implement identity/login checks and their ordered body marker table.
+/// These callbacks run under the permit and must do no I/O or blocking work.
+pub trait Policy {
+    fn redirect(&self, target: &Url) -> Result<(), Failure>;
+    fn body(&self, status: u16, headers: &HeaderMap, body: &[u8]) -> Result<(), Failure>;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Conditional {
+    /// Validators apply only to this exact final URL from the cache entry.
+    pub final_url: String,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub body: Vec<u8>,
+    pub content_type: Option<String>,
+}
+#[derive(Debug)]
+pub struct Response {
+    pub final_url: Url,
+    pub status: u16,
+    pub body: Vec<u8>,
+    pub content_type: Option<String>,
+    pub from_cache: bool,
+    pub fetched_at_ms: u64,
+    pub body_sha256: String,
+    pub wire_requests: u32,
+    pub hops: u32,
+    pub retries: u32,
+    /// Raw headers allow the cache layer to merge validators and Vary.
+    pub headers: HeaderMap,
+}
+
+#[derive(Debug)]
+pub struct Dispatcher {
+    pub permits: PermitStore,
+    deadline: Option<Instant>,
+    sent: u32,
+    exhausted: bool,
+}
+impl Dispatcher {
+    pub fn new(permits: PermitStore) -> Self {
+        Self {
+            permits,
+            deadline: None,
+            sent: 0,
+            exhausted: false,
+        }
+    }
+    pub fn wire_requests(&self) -> u32 {
+        self.sent
+    }
+    pub async fn get(
+        &mut self,
+        host: Host,
+        url: &str,
+        policy: &impl Policy,
+        conditional: Option<&Conditional>,
+        cancel: &CancelToken,
+    ) -> Result<Response, Failure> {
+        if self.exhausted {
+            return Err(Failure::network("budget"));
+        }
+        let result = self.dispatch(host, url, policy, conditional, cancel).await;
+        if result.as_ref().is_err_and(|error| error.reason == "budget") {
+            self.exhausted = true;
+        }
+        result
+    }
+    async fn dispatch(
+        &mut self,
+        host: Host,
+        url: &str,
+        policy: &impl Policy,
+        conditional: Option<&Conditional>,
+        cancel: &CancelToken,
+    ) -> Result<Response, Failure> {
+        let mut url = initial_url(host, url)?;
+        let client = client::shared().map_err(client_failure)?;
+        let initial_count = self.sent;
+        let (mut hops, mut retries) = (0, 0);
+        loop {
+            let deadline = *self
+                .deadline
+                .get_or_insert_with(|| Instant::now() + self.permits.timing.duration(BUDGET_TIME));
+            permit::check(deadline, cancel)?;
+            if self.sent >= REQUESTS {
+                return Err(Failure::network("budget"));
+            }
+            let mut request = client.get(url.as_str()).map_err(client_failure)?;
+            let cached = conditional.filter(|cached| cached.final_url == url.as_str());
+            let mut is_conditional = false;
+            if let Some(cached) = cached {
+                if let Some(value) = &cached.etag {
+                    request = request.header(header::IF_NONE_MATCH, value);
+                    is_conditional = true;
+                }
+                if let Some(value) = &cached.last_modified {
+                    request = request.header(header::IF_MODIFIED_SINCE, value);
+                    is_conditional = true;
+                }
+            }
+            // Invalid validators fail before a reservation or a connection.
+            let request = request.build().map_err(|_| Failure::network("protocol"))?;
+            let mut permit = self.permits.acquire(host, deadline, cancel).await?;
+            let attempt_deadline = permit.deadline(deadline);
+            if let Err(error) = permit.before_send(deadline, cancel) {
+                permit.finish(
+                    self.permits.timing.now(),
+                    None,
+                    None,
+                    error.class == "cancelled",
+                );
+                return Err(error);
+            }
+            self.permits.timing.point("http.t_send");
+            self.sent += 1;
+            let mut connect_failed = false;
+            let transfer = async {
+                let result = client.execute(request).await;
+                connect_failed = result.as_ref().is_err_and(reqwest::Error::is_connect);
+                result
+            };
+            let wire = bounded(transfer, deadline, attempt_deadline, cancel).await;
+            if connect_failed {
+                self.sent -= 1;
+            }
+            let mut ended_at = None;
+            let mut header_expiry = None;
+            let mut body_expiry = None;
+            let mut backoff = false;
+            let mut retry = false;
+            let mut redirect = None;
+            let result = match wire {
+                Err(error) => {
+                    retry = retryable(&error);
+                    backoff = retry;
+                    Err(error)
+                }
+                Ok(mut wire) => {
+                    let headers_at = self.permits.timing.now();
+                    self.permits.timing.point("http.t_headers");
+                    let status = wire.status().as_u16();
+                    let headers = wire.headers().clone();
+                    let info = Headers::new(status, &headers, headers_at, &self.permits.timing);
+                    header_expiry = info.expiry;
+                    // No await or body read between receiving headers and this write.
+                    let persisted = permit.headers(info.expiry).is_ok();
+                    let classified = info.classify(status, headers_at);
+                    let bytes = if !persisted {
+                        Err(Failure::network("permit"))
+                    } else if (!info.challenge && matches!(status, 301..=304 | 307 | 308))
+                        || matches!(&classified, Some((failure, _, _)) if failure.class == "rate_limited")
+                    {
+                        Ok(Vec::new())
+                    } else {
+                        read_body(&mut wire, status, deadline, attempt_deadline, cancel).await
+                    };
+                    let fetched_at_ms = self.permits.timing.now();
+                    ended_at = Some(fetched_at_ms);
+                    let content_type = headers
+                        .get(header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned);
+                    if bytes
+                        .as_ref()
+                        .is_err_and(|error| error.class == "cancelled" || error.reason == "budget")
+                    {
+                        Err(bytes.unwrap_err())
+                    } else if let Some((mut failure, again, delay)) = classified {
+                        if failure.class == "challenge" {
+                            if let Ok(body) = &bytes {
+                                if let Err(body_class) = policy.body(status, &headers, body) {
+                                    if status == 200
+                                        && matches!(body_class.class, "challenge" | "auth_required")
+                                    {
+                                        body_expiry = Some(
+                                            fetched_at_ms
+                                                .saturating_add(self.permits.timing.ms(60_000)),
+                                        );
+                                    }
+                                    if body_class.class == "auth_required" {
+                                        failure = body_class;
+                                    }
+                                }
+                            }
+                        }
+                        retry = again && persisted;
+                        backoff = delay;
+                        Err(failure)
+                    } else if !persisted {
+                        Err(Failure::network("permit"))
+                    } else if matches!(status, 301..=303 | 307 | 308) {
+                        match redirect_url(&url, &headers, hops, policy) {
+                            Ok(target) => {
+                                redirect = Some(target);
+                                Err(Failure::network("redirect"))
+                            }
+                            Err(error) => Err(error),
+                        }
+                    } else if status == 304 {
+                        if is_conditional {
+                            let cached = cached.expect("conditional cache entry");
+                            if cached.body.len() > super::body::DECODED_CAP {
+                                permit.finish(fetched_at_ms, None, None, false);
+                                return Err(Failure::network("too_large_decoded"));
+                            }
+                            Ok(Response {
+                                final_url: url.clone(),
+                                status,
+                                body: cached.body.clone(),
+                                content_type: content_type.or_else(|| cached.content_type.clone()),
+                                from_cache: true,
+                                fetched_at_ms,
+                                body_sha256: String::new(),
+                                wire_requests: 0,
+                                hops,
+                                retries,
+                                headers,
+                            })
+                        } else {
+                            Err(Failure::network("protocol"))
+                        }
+                    } else {
+                        match bytes {
+                            Err(error) => {
+                                retry = retryable(&error);
+                                backoff = retry;
+                                Err(error)
+                            }
+                            Ok(body) => match policy.body(status, &headers, &body) {
+                                Err(error) => {
+                                    if matches!(error.class, "challenge" | "auth_required") {
+                                        body_expiry = Some(
+                                            fetched_at_ms
+                                                .saturating_add(self.permits.timing.ms(60_000)),
+                                        );
+                                    }
+                                    Err(error)
+                                }
+                                Ok(()) => Ok(Response {
+                                    final_url: url.clone(),
+                                    status,
+                                    body,
+                                    content_type,
+                                    from_cache: false,
+                                    fetched_at_ms,
+                                    body_sha256: String::new(),
+                                    wire_requests: 0,
+                                    hops,
+                                    retries,
+                                    headers,
+                                }),
+                            },
+                        }
+                    }
+                }
+            };
+            let result = if cancel.is_cancelled() {
+                Err(Failure::cancelled())
+            } else {
+                result
+            };
+            let end = ended_at.unwrap_or_else(|| self.permits.timing.now());
+            self.permits.timing.point("http.t_end");
+            let cancelled = result
+                .as_ref()
+                .is_err_and(|error| error.class == "cancelled");
+            let delay = backoff.then(|| {
+                self.permits
+                    .timing
+                    .ms(host.spacing_ms() * (1 << (retries + 1)))
+            });
+            permit.finish(end, delay, body_expiry, cancelled);
+            retry &= !permit.failed();
+            drop(permit);
+            if cancelled {
+                return result;
+            }
+            if let Some(target) = redirect {
+                url = target;
+                hops += 1;
+                continue;
+            }
+            if retry && retries < 2 {
+                // The next acquisition observes the persisted header/backoff expiry.
+                retries += 1;
+                continue;
+            }
+            return result
+                .map(|mut response| {
+                    response.body_sha256 = format!("{:x}", Sha256::digest(&response.body));
+                    response.wire_requests = self.sent - initial_count;
+                    response
+                })
+                .map_err(|mut failure| {
+                    if failure.class == "rate_limited" {
+                        failure.retry_at_ms = header_expiry;
+                    }
+                    failure
+                });
+        }
+    }
+}
+
+fn initial_url(host: Host, input: &str) -> Result<Url, Failure> {
+    if userinfo(input) {
+        return Err(Failure {
+            class: "unsupported",
+            reason: "userinfo",
+            retry_at_ms: None,
+        });
+    }
+    let url = Url::parse(input).map_err(|_| Failure::network("url"))?;
+    if url.scheme() != "https"
+        || url.host_str() != Some(host.name())
+        || url.port_or_known_default() != Some(443)
+    {
+        return Err(Failure::network("url"));
+    }
+    Ok(url)
+}
+fn userinfo(value: &str) -> bool {
+    let value = value.trim();
+    let rest = if let Some((_, rest)) = value.split_once(':') {
+        rest
+    } else if value.starts_with(['/', '\\'])
+        && value
+            .as_bytes()
+            .get(1)
+            .is_some_and(|b| matches!(b, b'/' | b'\\'))
+    {
+        value
+    } else {
+        return false;
+    };
+    rest.trim_start_matches(['/', '\\'])
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .contains('@')
+}
+fn redirect_url(
+    url: &Url,
+    headers: &HeaderMap,
+    hops: u32,
+    policy: &impl Policy,
+) -> Result<Url, Failure> {
+    let mut locations = headers.get_all(header::LOCATION).iter();
+    let location = locations
+        .next()
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| Failure::network("protocol"))?;
+    if locations.next().is_some() {
+        return Err(Failure::network("protocol"));
+    }
+    if userinfo(location) {
+        return Err(Failure::network("redirect_userinfo"));
+    }
+    let target = url
+        .join(location)
+        .map_err(|_| Failure::network("protocol"))?;
+    if !target.username().is_empty() || target.password().is_some() {
+        return Err(Failure::network("redirect_userinfo"));
+    }
+    if target.scheme() != "https"
+        || target.host_str() != url.host_str()
+        || target.port_or_known_default() != Some(443)
+    {
+        return Err(Failure::network("redirect_offsite"));
+    }
+    if hops >= 5 {
+        return Err(Failure::network("too_many_redirects"));
+    }
+    policy.redirect(&target)?;
+    Ok(target)
+}
+fn client_failure(error: ClientError) -> Failure {
+    match error {
+        ClientError::ProxyCredentials => Failure::network("proxy_credentials"),
+        ClientError::InvalidProxy => Failure::network("proxy"),
+        ClientError::Tls(_) => Failure::network("tls"),
+        _ => Failure::network("protocol"),
+    }
+}
+fn transport_failure(error: reqwest::Error) -> Failure {
+    if error.is_timeout() {
+        return Failure::network("timeout");
+    }
+    let mut source = error.source();
+    while let Some(error) = source {
+        if error.downcast_ref::<rustls::Error>().is_some() {
+            return Failure::network("tls");
+        }
+        let text = error.to_string().to_ascii_lowercase();
+        if text.contains("certificate") || text.contains("tls") || text.contains("alpn") {
+            return Failure::network("tls");
+        }
+        if text.contains("dns")
+            || text.contains("lookup")
+            || text.contains("getaddrinfo")
+            || text.contains("no such host")
+        {
+            return Failure::network("dns");
+        }
+        source = error.source();
+    }
+    if error.is_builder() {
+        Failure::network("protocol")
+    } else {
+        Failure::network("transport")
+    }
+}
+fn retryable(error: &Failure) -> bool {
+    error.class == "network" && matches!(error.reason, "transport" | "timeout")
+}
+async fn bounded<T>(
+    future: impl Future<Output = Result<T, reqwest::Error>>,
+    budget: Instant,
+    attempt: Instant,
+    cancel: &CancelToken,
+) -> Result<T, Failure> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(Failure::cancelled()),
+        _ = tokio::time::sleep_until(budget) => Err(Failure::network("budget")),
+        _ = tokio::time::sleep_until(attempt) => Err(Failure::network("timeout")),
+        result = future => result.map_err(transport_failure),
+    }
+}
+async fn read_body(
+    wire: &mut reqwest::Response,
+    status: u16,
+    budget: Instant,
+    attempt: Instant,
+    cancel: &CancelToken,
+) -> Result<Vec<u8>, Failure> {
+    let encoding = Encoding::parse(
+        wire.headers()
+            .get_all(header::CONTENT_ENCODING)
+            .iter()
+            .map(|v| v.to_str().unwrap_or("invalid")),
+    )
+    .map_err(body_failure)?;
+    let length = wire.content_length();
+    let mut decoder = if status == 200 {
+        BodyDecoder::new(encoding, length)
+    } else {
+        BodyDecoder::classification_prefix(encoding, length)
+    }
+    .map_err(body_failure)?;
+    while let Some(chunk) = bounded(wire.chunk(), budget, attempt, cancel).await? {
+        let mut offset = 0;
+        while offset < chunk.len() {
+            permit::check(budget, cancel)?;
+            if Instant::now() >= attempt {
+                return Err(Failure::network("timeout"));
+            }
+            let end = (offset + decoder.read_limit()).min(chunk.len());
+            let progress = decoder
+                .push(&chunk[offset..end], || {
+                    if Instant::now() >= attempt
+                        || Instant::now() >= budget
+                        || cancel.is_cancelled()
+                    {
+                        Err(BodyError::Timeout)
+                    } else {
+                        Ok(())
+                    }
+                })
+                .map_err(|error| {
+                    if cancel.is_cancelled() {
+                        Failure::cancelled()
+                    } else if Instant::now() >= budget {
+                        Failure::network("budget")
+                    } else {
+                        body_failure(error)
+                    }
+                })?;
+            offset = end;
+            if progress == BodyProgress::PrefixComplete {
+                return decoder.finish().map_err(body_failure);
+            }
+        }
+    }
+    decoder.finish().map_err(body_failure)
+}
+fn body_failure(error: BodyError) -> Failure {
+    Failure::network(match error {
+        BodyError::TooLargeWire => "too_large_wire",
+        BodyError::TooLargeDecoded => "too_large_decoded",
+        BodyError::BadEncoding => "bad_encoding",
+        BodyError::Timeout => "timeout",
+    })
+}
+
+#[cfg(test)]
+mod tests;

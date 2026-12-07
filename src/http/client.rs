@@ -1,4 +1,4 @@
-//! One credential-free, HTTP/1.1 client per process; no request dispatcher.
+//! One credential-free, HTTP/1.1 client per process.
 
 use reqwest::{Client, ClientBuilder, Proxy, header};
 use rustls_platform_verifier::Verifier;
@@ -49,6 +49,13 @@ pub struct HttpClient {
 }
 
 impl HttpClient {
+    pub(crate) async fn execute(
+        &self,
+        request: reqwest::Request,
+    ) -> Result<reqwest::Response, reqwest::Error> {
+        self.client.execute(request).await
+    }
+
     /// Adapter host/identity policy belongs to the dispatcher. Reject userinfo
     /// here before reqwest can synthesize an Authorization header from a URL.
     pub fn get(&self, url: &str) -> Result<reqwest::RequestBuilder, ClientError> {

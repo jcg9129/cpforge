@@ -1,0 +1,587 @@
+//! One lock and durable reservation for every wire request, including hops.
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsString,
+    fs::File,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{sync::OwnedMutexGuard, time::Instant};
+
+use super::{Failure, Warning};
+use crate::{storage::http as disk, supervisor::CancelToken};
+
+pub const ATTEMPT: u64 = 30_000;
+pub const FALLBACK: u64 = ATTEMPT + 60_000;
+pub const LOCK_WAIT: u64 = 120_000;
+pub const BUDGET_TIME: u64 = 900_000;
+pub const REQUESTS: u32 = 200;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Host {
+    AtCoder,
+    Cses,
+}
+impl Host {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::AtCoder => "atcoder.jp",
+            Self::Cses => "cses.fi",
+        }
+    }
+    pub fn spacing_ms(self) -> u64 {
+        match self {
+            Self::AtCoder => 2000,
+            Self::Cses => 1000,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Timing {
+    #[cfg(feature = "http-test-hooks")]
+    pub test: TestTiming,
+}
+
+#[cfg(feature = "http-test-hooks")]
+#[derive(Clone, Default)]
+pub struct TestTiming {
+    /// Integration fixtures use ten; zero means production time.
+    pub divisor: u32,
+    pub wall_offset_ms: Option<Arc<std::sync::atomic::AtomicI64>>,
+    pub barrier: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    pub refuse_filesystem: bool,
+    pub fail_writes: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub fail_sync: bool,
+}
+#[cfg(feature = "http-test-hooks")]
+impl std::fmt::Debug for TestTiming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TestTiming")
+            .field("divisor", &self.divisor)
+            .finish_non_exhaustive()
+    }
+}
+impl Timing {
+    pub(crate) fn ms(&self, milliseconds: u64) -> u64 {
+        #[cfg(feature = "http-test-hooks")]
+        {
+            milliseconds / u64::from(self.test.divisor.max(1))
+        }
+        #[cfg(not(feature = "http-test-hooks"))]
+        {
+            milliseconds
+        }
+    }
+    pub(crate) fn duration(&self, milliseconds: u64) -> Duration {
+        Duration::from_millis(self.ms(milliseconds))
+    }
+    pub(crate) fn now(&self) -> u64 {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+            .min(i64::MAX as u128) as u64;
+        #[cfg(feature = "http-test-hooks")]
+        if let Some(offset) = &self.test.wall_offset_ms {
+            return now.saturating_add_signed(offset.load(std::sync::atomic::Ordering::SeqCst));
+        }
+        now
+    }
+    pub(crate) fn point(&self, _name: &str) {
+        #[cfg(feature = "http-test-hooks")]
+        if let Some(barrier) = &self.test.barrier {
+            barrier(_name);
+        }
+    }
+}
+
+/// Resolve without mutating the environment. `configured` is the user layer.
+pub fn cache_base(configured: Option<&Path>) -> Result<PathBuf, Failure> {
+    cache_base_with(configured, |name| std::env::var_os(name))
+}
+fn cache_base_with(
+    configured: Option<&Path>,
+    mut env: impl FnMut(&str) -> Option<OsString>,
+) -> Result<PathBuf, Failure> {
+    fn absolute(value: OsString) -> Result<PathBuf, Failure> {
+        let path = PathBuf::from(value);
+        if path.is_absolute() {
+            Ok(path)
+        } else {
+            Err(Failure::network("permit"))
+        }
+    }
+    if let Some(value) = env("CPF_CACHE_DIR") {
+        return absolute(value);
+    }
+    if let Some(value) = configured {
+        return absolute(value.as_os_str().to_owned());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(value) = env("XDG_CACHE_HOME").filter(|value| Path::new(value).is_absolute()) {
+            return Ok(PathBuf::from(value).join("cpforge"));
+        }
+        Ok(
+            absolute(env("HOME").ok_or_else(|| Failure::network("permit"))?)?
+                .join(".cache")
+                .join("cpforge"),
+        )
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Ok(
+            absolute(env("HOME").ok_or_else(|| Failure::network("permit"))?)?
+                .join("Library")
+                .join("Caches")
+                .join("cpforge"),
+        )
+    }
+    #[cfg(windows)]
+    {
+        Ok(
+            absolute(env("LOCALAPPDATA").ok_or_else(|| Failure::network("permit"))?)?
+                .join("cpforge"),
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Pending {
+    Request(u64),
+    Body(u64),
+}
+impl Pending {
+    fn since(self) -> u64 {
+        match self {
+            Self::Request(since) | Self::Body(since) => since,
+        }
+    }
+}
+#[derive(Clone, Debug, Default)]
+struct State {
+    next: u64,
+    written: u64,
+    pending: Option<Pending>,
+}
+impl State {
+    fn parse(bytes: &[u8], timing: &Timing) -> Result<Self, Failure> {
+        let bad = || Failure::network("malformed_state");
+        if bytes.len() > 4096 {
+            return Err(bad());
+        }
+        let doc: toml_edit::DocumentMut = std::str::from_utf8(bytes)
+            .map_err(|_| bad())?
+            .parse()
+            .map_err(|_| bad())?;
+        let schema = doc
+            .get("schema")
+            .and_then(toml_edit::Item::as_integer)
+            .ok_or_else(bad)?;
+        if schema > 1 {
+            return Err(Failure::network("permit_state"));
+        }
+        if schema != 1 {
+            return Err(bad());
+        }
+        let number = |item: Option<&toml_edit::Item>| {
+            item.and_then(toml_edit::Item::as_integer)
+                .and_then(|n| u64::try_from(n).ok())
+                .ok_or_else(bad)
+        };
+        let next = number(doc.get("next_allowed_at_ms"))?;
+        let written = number(doc.get("written_at_ms"))?;
+        let pending = if let Some(value) = doc.get("pending") {
+            let since = number(value.get("since_ms"))?;
+            if since > written {
+                return Err(bad());
+            }
+            Some(match value.get("kind").and_then(toml_edit::Item::as_str) {
+                Some("request") => Pending::Request(since),
+                Some("body") => Pending::Body(since),
+                _ => return Err(bad()),
+            })
+        } else {
+            None
+        };
+        if next < written || next > written.saturating_add(timing.ms(3_600_000 + FALLBACK + 2000)) {
+            return Err(bad());
+        }
+        Ok(Self {
+            next,
+            written,
+            pending,
+        })
+    }
+    fn recover(&mut self, now: u64, timing: &Timing) -> bool {
+        let mut changed = false;
+        if let Some(pending) = self.pending.take() {
+            self.next = self
+                .next
+                .max(pending.since().saturating_add(timing.ms(FALLBACK)));
+            changed = true;
+        }
+        if now.saturating_add(timing.ms(1000)) < self.written {
+            self.next = now.saturating_add(self.next.saturating_sub(self.written));
+            self.written = now;
+            changed = true;
+        }
+        changed
+    }
+    fn render(&self) -> Vec<u8> {
+        let mut text = format!(
+            "schema = 1\nnext_allowed_at_ms = {}\nwritten_at_ms = {}\n",
+            self.next, self.written
+        );
+        if let Some(pending) = self.pending {
+            let kind = match pending {
+                Pending::Request(_) => "request",
+                Pending::Body(_) => "body",
+            };
+            text.push_str(&format!(
+                "[pending]\nkind = \"{kind}\"\nsince_ms = {}\n",
+                pending.since()
+            ));
+        }
+        text.into_bytes()
+    }
+}
+
+type Registry = HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>;
+static LOCAL: OnceLock<Mutex<Registry>> = OnceLock::new();
+
+#[derive(Debug)]
+pub struct PermitStore {
+    base: PathBuf,
+    pub timing: Timing,
+    blocked: Mutex<HashSet<&'static str>>,
+    warnings: Mutex<Vec<Warning>>,
+}
+impl PermitStore {
+    pub fn new(base: PathBuf, timing: Timing) -> Self {
+        Self {
+            base,
+            timing,
+            blocked: Mutex::default(),
+            warnings: Mutex::default(),
+        }
+    }
+    pub fn take_warnings(&self) -> Vec<Warning> {
+        std::mem::take(&mut *self.warnings.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+    pub(crate) async fn acquire(
+        &self,
+        host: Host,
+        deadline: Instant,
+        cancel: &CancelToken,
+    ) -> Result<Permit<'_>, Failure> {
+        check(deadline, cancel)?;
+        if self
+            .blocked
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(host.name())
+        {
+            return Err(Failure::network("permit"));
+        }
+        let root = disk::directory(&self.base).map_err(|_| Failure::network("permit"))?;
+        #[cfg(feature = "http-test-hooks")]
+        if self.timing.test.refuse_filesystem {
+            return Err(Failure::network("permit_fs"));
+        }
+        if disk::refused_filesystem(&root).map_err(|_| Failure::network("permit"))? {
+            return Err(Failure::network("permit_fs"));
+        }
+        let path = root.join(format!("{}.lock", host.name()));
+        let local = LOCAL
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(path.clone())
+            .or_default()
+            .clone();
+        let lock_deadline = (Instant::now() + self.timing.duration(LOCK_WAIT)).min(deadline);
+        let local = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(Failure::cancelled()),
+            _ = tokio::time::sleep_until(lock_deadline) => return Err(lock_expiry(deadline)),
+            guard = local.lock_owned() => guard,
+        };
+        let file = disk::open_lock(&path).map_err(|_| Failure::network("permit"))?;
+        loop {
+            check(deadline, cancel)?;
+            if Instant::now() >= lock_deadline {
+                return Err(lock_expiry(deadline));
+            }
+            if disk::try_lock(&file, &path).map_err(|_| Failure::network("permit"))? {
+                break;
+            }
+            wait(
+                (Instant::now() + self.timing.duration(50)).min(lock_deadline),
+                deadline,
+                cancel,
+            )
+            .await?;
+        }
+        if self
+            .blocked
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(host.name())
+        {
+            disk::unlock(&file);
+            return Err(Failure::network("permit"));
+        }
+        let mut permit = Permit {
+            store: self,
+            root,
+            file,
+            _local: local,
+            host,
+            state: State::default(),
+            start: Instant::now(),
+            since: 0,
+            header_expiry: None,
+            failed: false,
+        };
+        let bytes = disk::read(&permit.root, &permit.state_path())
+            .map_err(|_| Failure::network("permit"))?;
+        let now = self.timing.now();
+        let (mut state, mut changed) = match bytes {
+            None => (State::default(), false),
+            Some(bytes) => match State::parse(&bytes, &self.timing) {
+                Ok(state) => (state, false),
+                Err(error) if error.reason == "permit_state" => return Err(error),
+                Err(_) => (
+                    State {
+                        next: now.saturating_add(self.timing.ms(FALLBACK)),
+                        written: now,
+                        pending: None,
+                    },
+                    true,
+                ),
+            },
+        };
+        changed |= state.recover(now, &self.timing);
+        permit.state = state;
+        let remaining = permit.state.next.saturating_sub(now);
+        if remaining > self.timing.ms(60_000) {
+            if changed {
+                permit.write(None)?;
+            }
+            return Err(Failure::rate(permit.state.next));
+        }
+        if remaining != 0 {
+            let until = Instant::now() + Duration::from_millis(remaining);
+            let result = wait(until, deadline, cancel).await;
+            if let Err(error) = result {
+                if changed {
+                    let written = permit.write(None);
+                    if error.class != "cancelled" {
+                        written?;
+                    }
+                }
+                return Err(error);
+            }
+        }
+        if let Err(error) = check(deadline, cancel) {
+            if changed {
+                let _ = permit.write(None);
+            }
+            return Err(error);
+        }
+        // t_start is sampled in the rendering callback, at the reservation.
+        permit.write(Some(Pending::Request(0)))?;
+        self.timing.point("http.after_reserve");
+        Ok(permit)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Permit<'a> {
+    store: &'a PermitStore,
+    root: PathBuf,
+    file: File,
+    _local: OwnedMutexGuard<()>,
+    host: Host,
+    state: State,
+    pub(crate) start: Instant,
+    since: u64,
+    header_expiry: Option<u64>,
+    failed: bool,
+}
+impl Permit<'_> {
+    fn state_path(&self) -> PathBuf {
+        self.root.join(format!("{}.next", self.host.name()))
+    }
+    fn write(&mut self, pending: Option<Pending>) -> Result<(), Failure> {
+        if self.failed {
+            return Err(Failure::network("permit"));
+        }
+        let path = self.state_path();
+        let tries = if self.since == 0 { 1 } else { 3 };
+        for _ in 0..tries {
+            #[cfg(feature = "http-test-hooks")]
+            if self
+                .store
+                .timing
+                .test
+                .fail_writes
+                .as_ref()
+                .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
+            {
+                continue;
+            }
+            let result = disk::replace(&self.root, &path, || {
+                let now = self.store.timing.now().max(self.state.written);
+                if matches!(pending, Some(Pending::Request(0))) && self.since == 0 {
+                    self.since = now;
+                    self.start = Instant::now();
+                }
+                self.state.written = now;
+                self.state.next = self
+                    .state
+                    .next
+                    .max(now.saturating_add(self.store.timing.ms(self.host.spacing_ms())));
+                self.state.pending = match pending {
+                    Some(Pending::Request(0)) => Some(Pending::Request(self.since)),
+                    other => other,
+                };
+                self.state.render()
+            });
+            if let Ok(uncertain) = result {
+                #[cfg(feature = "http-test-hooks")]
+                let uncertain = uncertain || self.store.timing.test.fail_sync;
+                if uncertain {
+                    self.store
+                        .warnings
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .push(Warning::DurabilityUncertain {
+                            host: self.host.name(),
+                        });
+                }
+                return Ok(());
+            }
+        }
+        self.failed = true;
+        self.store
+            .blocked
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(self.host.name());
+        Err(Failure::network("permit"))
+    }
+    pub(crate) fn failed(&self) -> bool {
+        self.failed
+    }
+    pub(crate) fn deadline(&self, budget: Instant) -> Instant {
+        (self.start + self.store.timing.duration(ATTEMPT)).min(budget)
+    }
+    pub(crate) fn before_send(&self, budget: Instant, cancel: &CancelToken) -> Result<(), Failure> {
+        self.store.timing.point("http.before_send");
+        check(budget, cancel)?;
+        if Instant::now() >= self.deadline(budget) {
+            return Err(Failure::network("timeout"));
+        }
+        Ok(())
+    }
+    /// Must be called immediately upon receipt of headers, without an await.
+    pub(crate) fn headers(&mut self, expiry: Option<u64>) -> Result<(), Failure> {
+        self.store.timing.point("http.after_headers");
+        self.header_expiry = expiry;
+        if let Some(expiry) = expiry {
+            self.state.next = self.state.next.max(expiry);
+        }
+        self.store.timing.point("http.before_header_write");
+        let result = self.write(Some(Pending::Body(self.since)));
+        if result.is_err() {
+            self.warn_cooldown(expiry);
+        }
+        self.store.timing.point("http.after_header_write");
+        result
+    }
+    fn warn_cooldown(&self, expiry: Option<u64>) {
+        if let Some(retry_at_ms) = expiry {
+            self.store
+                .warnings
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(Warning::CooldownNotPersisted {
+                    host: self.host.name(),
+                    retry_at_ms,
+                });
+        }
+    }
+    pub(crate) fn finish(
+        &mut self,
+        end: u64,
+        backoff: Option<u64>,
+        body_expiry: Option<u64>,
+        cancelled: bool,
+    ) {
+        self.store.timing.point("http.after_classify");
+        if self.failed {
+            return;
+        }
+        if let Some(expiry) = body_expiry {
+            self.state.next = self.state.next.max(expiry);
+        }
+        if let Some(backoff) = backoff {
+            self.state.next = self.state.next.max(end.saturating_add(backoff));
+        }
+        if cancelled && matches!(self.state.pending, Some(Pending::Request(_))) {
+            self.state.next = self
+                .state
+                .next
+                .max(self.since.saturating_add(self.store.timing.ms(FALLBACK)));
+        }
+        self.store.timing.point("http.before_outcome_write");
+        if self.write(None).is_err() {
+            self.warn_cooldown(body_expiry.into_iter().chain(self.header_expiry).max());
+        }
+        self.store.timing.point("http.after_outcome_write");
+    }
+}
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        disk::unlock(&self.file);
+    }
+}
+
+pub(crate) fn check(deadline: Instant, cancel: &CancelToken) -> Result<(), Failure> {
+    if cancel.is_cancelled() {
+        Err(Failure::cancelled())
+    } else if Instant::now() >= deadline {
+        Err(Failure::network("budget"))
+    } else {
+        Ok(())
+    }
+}
+fn lock_expiry(deadline: Instant) -> Failure {
+    Failure::network(if Instant::now() >= deadline {
+        "budget"
+    } else {
+        "permit_busy"
+    })
+}
+pub(crate) async fn wait(
+    until: Instant,
+    deadline: Instant,
+    cancel: &CancelToken,
+) -> Result<(), Failure> {
+    check(deadline, cancel)?;
+    if until > deadline {
+        return Err(Failure::network("budget"));
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(Failure::cancelled()),
+        _ = tokio::time::sleep_until(until) => check(deadline, cancel),
+    }
+}
+
+#[cfg(test)]
+mod tests;
