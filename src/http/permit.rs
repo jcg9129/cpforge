@@ -44,15 +44,22 @@ pub struct Timing {
     pub test: TestTiming,
 }
 
+/// A test barrier called with a point name.
+#[cfg(feature = "http-test-hooks")]
+pub type TestBarrier = Arc<dyn Fn(&str) + Send + Sync>;
+/// A test recorder called with a sample name and its wall-clock value.
+#[cfg(feature = "http-test-hooks")]
+pub type TestRecorder = Arc<dyn Fn(&str, u64) + Send + Sync>;
+
 #[cfg(feature = "http-test-hooks")]
 #[derive(Clone, Default)]
 pub struct TestTiming {
     /// Integration fixtures use ten; zero means production time.
     pub divisor: u32,
     pub wall_offset_ms: Option<Arc<std::sync::atomic::AtomicI64>>,
-    pub barrier: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    pub barrier: Option<TestBarrier>,
     /// Exact wall-clock samples used in expiry calculations, not later reads.
-    pub record: Option<Arc<dyn Fn(&str, u64) + Send + Sync>>,
+    pub record: Option<TestRecorder>,
     pub refuse_filesystem: bool,
     pub filesystem: Option<TestFilesystem>,
     pub fail_writes: Option<Arc<std::sync::atomic::AtomicBool>>,
