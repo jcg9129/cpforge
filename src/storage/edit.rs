@@ -179,6 +179,98 @@ fn identity_and_links(file: &File) -> std::io::Result<([u64; 2], u64)> {
     }
 }
 
+/// A shared-record edit whose exact output can be journalled before publication.
+#[derive(Debug)]
+pub(crate) struct PreparedEdit {
+    path: PathBuf,
+    baseline: Baseline,
+    output: String,
+}
+
+impl PreparedEdit {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.output.as_bytes()
+    }
+
+    pub(crate) fn publish<E>(
+        self,
+        guard: &WorkspaceGuard<'_>,
+        mut validate: impl FnMut() -> Result<(), Conflict>,
+    ) -> Result<Published, EditError<E>> {
+        let unchanged =
+            || read_baseline::<E>(guard, &self.path).is_ok_and(|now| now == self.baseline);
+        let mut check = || {
+            if !unchanged() {
+                return Err(Conflict {
+                    path: self.path.clone(),
+                });
+            }
+            validate()
+        };
+        if self.bytes() == self.baseline.bytes.as_slice() {
+            check().map_err(|conflict| EditError::Conflict {
+                conflict,
+                cleanup: Cleanup::Done,
+                previous_cleanup: Cleanup::Done,
+            })?;
+            return Ok(Published {
+                committed: false,
+                durability: super::Durability::Ok,
+                cleanup: Cleanup::Done,
+            });
+        }
+        atomic_replace(guard, &self.path, self.bytes(), &mut check).map_err(|error| {
+            if matches!(&error.kind, ErrorKind::Conflict(_)) || !unchanged() {
+                EditError::Conflict {
+                    conflict: Conflict {
+                        path: self.path.clone(),
+                    },
+                    cleanup: error.cleanup,
+                    previous_cleanup: Cleanup::Done,
+                }
+            } else {
+                EditError::Storage(error)
+            }
+        })
+    }
+}
+
+/// Expected hashes are checked against the raw baseline, before applying ops.
+pub(crate) fn prepare_toml<E>(
+    guard: &WorkspaceGuard<'_>,
+    path: &Path,
+    expected: Option<&str>,
+    check: impl FnOnce(&DocumentMut) -> Result<(), E>,
+    ops: impl FnOnce(&mut DocumentMut) -> Result<(), E>,
+) -> Result<PreparedEdit, EditError<E>> {
+    let path = guard.check_path(path).map_err(EditError::Storage)?;
+    let baseline = read_baseline(guard, &path)?;
+    if expected.is_some_and(|hash| hash != format!("{:x}", Sha256::digest(&baseline.bytes))) {
+        return Err(EditError::Conflict {
+            conflict: Conflict { path },
+            cleanup: Cleanup::Done,
+            previous_cleanup: Cleanup::Done,
+        });
+    }
+    #[cfg(feature = "storage-test-hooks")]
+    if let Some(hook) = guard.test_hooks.edit_after_read {
+        hook(&path);
+    }
+    let text = std::str::from_utf8(&baseline.bytes).map_err(EditError::Encoding)?;
+    let mut doc = text.parse::<DocumentMut>().map_err(EditError::Parse)?;
+    check(&doc).map_err(EditError::Check)?;
+    ops(&mut doc).map_err(EditError::Operations)?;
+    let output = render_edited_toml(text, &doc);
+    if output.len() > super::RECORD_SIZE_LIMIT {
+        return Err(EditError::TooLarge { path });
+    }
+    Ok(PreparedEdit {
+        path,
+        baseline,
+        output,
+    })
+}
+
 /// Edit a fresh TOML document, checking its schema before applying operations.
 /// An unchanged document is validated but never rewritten (`committed = false`).
 /// Untouched items retain their original formatting and comments. Neither this

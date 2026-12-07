@@ -20,6 +20,11 @@ pub(crate) mod crash;
 mod edit;
 pub mod facts;
 pub(crate) mod fetch;
+/// Prepared adapter harness; intentionally supplies no fetch CLI or networking.
+#[cfg(feature = "storage-test-hooks")]
+pub mod fetch_test {
+    pub use super::fetch::engine::{Attempt, Outcome, ParsedProblem};
+}
 pub mod inputs;
 pub mod job;
 pub mod job_seq;

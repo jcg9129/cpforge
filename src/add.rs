@@ -171,6 +171,67 @@ fn create_problem(
     materialize_problem(guard, name, language, &loaded, now, report)
 }
 
+type ProblemMaterial = (DocumentMut, Option<(String, Vec<u8>)>);
+
+/// Fetch shares add's configuration and template rules, but stages its catalog
+/// and samples before the single directory publication.
+pub(crate) fn fetch_material(
+    guard: &WorkspaceGuard<'_>,
+    name: &Identifier,
+    identity: &str,
+    now: &str,
+) -> Result<ProblemMaterial, Error> {
+    let mut document = problem_record(name, None, None)
+        .parse::<DocumentMut>()
+        .expect("problem record");
+    document["problem"]["id"] = value(identity);
+    let loaded = load_config(&ConfigRequest {
+        environment: Environment {
+            home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(PathBuf::from),
+            xdg_config_home: std::env::var_os("XDG_CONFIG_HOME"),
+            appdata: std::env::var_os("APPDATA"),
+        },
+        current_dir: guard.root().into(),
+        workspace_root: Some(guard.root().into()),
+        problem_file: Some(
+            guard
+                .root()
+                .join("problems")
+                .join(name.as_str())
+                .join("problem.toml"),
+        ),
+        prospective_problem: Some(document.to_string()),
+        operation: Operation::Other,
+        ..ConfigRequest::default()
+    });
+    if loaded.has_errors() {
+        return Err(configuration_error(loaded.diagnostics()));
+    }
+    let template = if loaded.merged().default_language().is_some() {
+        loaded
+            .target()
+            .map_err(|e| configuration_error(&e.diagnostics))?
+            .template_destination()
+            .map_err(|e| Error::Config(e.to_string()))?
+            .map(|(template, destination)| {
+                Ok::<_, Error>((
+                    solution_destination(destination.value.components())?,
+                    read_template(&template.value)?,
+                ))
+            })
+            .transpose()?
+    } else {
+        None
+    };
+    document = problem_record(name, None, template.as_ref().map(|(p, _)| p.as_str()))
+        .parse::<DocumentMut>()
+        .expect("problem record");
+    document["problem"]["id"] = value(identity);
+    document["problem"]["created_at"] = value(now);
+    Ok((document, template))
+}
+
 /// Resolve the prospective record before staging or publishing any files.
 fn materialize_problem(
     guard: &WorkspaceGuard<'_>,

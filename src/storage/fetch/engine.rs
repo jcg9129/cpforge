@@ -1,0 +1,1142 @@
+//! One prepared adapter response, with no network or command-line dependency.
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+
+use super::download::DownloadArea;
+use super::journal::{Journal, classify_journal};
+use super::status::Status;
+use crate::names::{Identifier, ProblemIdentity, RemoteIdentity, Resolution, collision_key};
+use crate::storage::{
+    self, Conflict, EditError, ErrorKind, Published, Record, WorkspaceGuard, WorkspaceLock,
+};
+use crate::tests_store::{self, Answer, Catalog};
+
+mod plan;
+mod reconcile;
+pub(crate) use reconcile::{reconcile, recover};
+
+/// Unavailable metadata is represented by None; canonical sample sides always exist.
+#[derive(Debug)]
+pub struct ParsedProblem {
+    pub identity: String,
+    pub url: String,
+    pub title: Option<String>,
+    pub kind: Option<String>,
+    pub time_ms: Option<i64>,
+    pub memory_bytes: Option<i64>,
+    pub samples: Vec<[Vec<u8>; 2]>,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub outcome: String,
+    pub findings: Vec<String>,
+    pub warnings: Vec<String>,
+    status_attempted: bool,
+}
+
+impl Outcome {
+    fn new(outcome: &str) -> Self {
+        Self {
+            outcome: outcome.into(),
+            ..Self::default()
+        }
+    }
+    fn publication(&mut self, result: Published) {
+        if let storage::Durability::Uncertain(error) = result.durability {
+            self.warnings.push(error.to_string());
+        }
+        if let storage::Cleanup::Pending(path) = result.cleanup {
+            self.warnings
+                .push(format!("cleanup pending: {}", path.display()));
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Failure {
+    reason: String,
+    conflict: bool,
+}
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            conflict: false,
+        }
+    }
+}
+impl From<storage::StorageError> for Failure {
+    fn from(error: storage::StorageError) -> Self {
+        Self {
+            reason: if matches!(error.kind, ErrorKind::Exists { .. }) {
+                "name_taken".into()
+            } else {
+                error.to_string()
+            },
+            conflict: matches!(error.kind, ErrorKind::Conflict(_)),
+        }
+    }
+}
+impl From<EditError<String>> for Failure {
+    fn from(error: EditError<String>) -> Self {
+        Self {
+            conflict: matches!(
+                &error,
+                EditError::Conflict { .. } | EditError::Check(_) | EditError::Operations(_)
+            ),
+            reason: error.to_string(),
+        }
+    }
+}
+pub(crate) type Result<T> = std::result::Result<T, Failure>;
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+fn file_state(path: &Path) -> String {
+    let Ok(mut file) = tests_store::open_regular(path) else {
+        return "missing".into();
+    };
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 16384];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return format!("{:x}", hash.finalize()),
+            Ok(n) => hash.update(&buffer[..n]),
+            Err(_) => return "missing".into(),
+        }
+    }
+}
+fn test_path(problem: &Path, path: &str) -> PathBuf {
+    problem
+        .join("tests")
+        .join(path.strip_prefix("tests/").expect("checked test path"))
+}
+fn doc(bytes: &[u8]) -> Result<DocumentMut> {
+    std::str::from_utf8(bytes)
+        .map_err(|e| e.to_string())?
+        .parse::<DocumentMut>()
+        .map_err(|e| e.to_string().into())
+}
+fn record_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+    match storage::read_record_bytes(path) {
+        storage::RecordBytes::Missing => Ok(None),
+        storage::RecordBytes::Present(bytes) => Ok(Some(bytes)),
+        other => Err(format!("record unavailable: {other:?}").into()),
+    }
+}
+fn check_problem(doc: &DocumentMut, identity: &str) -> std::result::Result<(), String> {
+    crate::workspace_files::check_problem(doc)?;
+    if crate::selection::problem_identity(doc)? != identity {
+        return Err("unbound".into());
+    }
+    Ok(())
+}
+fn catalog(bytes: &[u8], path: &Path) -> Result<Catalog> {
+    match tests_store::classify_catalog(bytes, path) {
+        Record::Valid(catalog) => Ok(catalog),
+        _ => Err("invalid catalog".to_owned().into()),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Bases {
+    create: bool,
+    problem: String,
+    catalog: String,
+    entries: BTreeMap<String, [String; 2]>,
+}
+impl Bases {
+    fn read(guard: &WorkspaceGuard<'_>, name: &Identifier, identity: &str) -> Result<Self> {
+        let directory = guard.check_path(guard.root().join("problems").join(name.as_str()))?;
+        let expected = ProblemIdentity::parse(identity).map_err(|e| e.to_string())?;
+        let (resolution, _, _) =
+            crate::selection::inspect_problem_for(guard.root(), name, Some(&expected))
+                .map_err(|e| e.to_string())?;
+        let create = match resolution {
+            Resolution::Create => true,
+            Resolution::Exists => false,
+            _ => return Err("problem name collision".to_owned().into()),
+        };
+        let problem = record_bytes(&guard.check_path(directory.join("problem.toml"))?)?;
+        if let Some(bytes) = &problem {
+            check_problem(&doc(bytes)?, identity)?;
+        } else if !create {
+            return Err("problem record missing".to_owned().into());
+        }
+        let path = guard.check_path(directory.join("tests.toml"))?;
+        let bytes = record_bytes(&path)?;
+        let mut entries = BTreeMap::new();
+        if let Some(bytes) = &bytes {
+            for entry in catalog(bytes, &path)?.entries {
+                if entry.download.is_some() {
+                    let Answer::Named(answer) = &entry.answer else {
+                        unreachable!("checked download")
+                    };
+                    entries.insert(
+                        entry.id.to_string(),
+                        [
+                            file_state(&test_path(&directory, &entry.input)),
+                            file_state(&test_path(&directory, answer)),
+                        ],
+                    );
+                }
+            }
+        }
+        Ok(Self {
+            create,
+            problem: problem.as_deref().map_or_else(|| "absent".into(), digest),
+            catalog: bytes.as_deref().map_or_else(|| "absent".into(), digest),
+            entries,
+        })
+    }
+    fn table(&self) -> Table {
+        let mut base = Table::new();
+        base["problem"] = value(&self.problem);
+        base["catalog"] = value(&self.catalog);
+        let mut entries = ArrayOfTables::new();
+        for (id, [input, answer]) in &self.entries {
+            let mut entry = Table::new();
+            entry["id"] = value(id);
+            entry["input"] = value(input);
+            entry["answer"] = value(answer);
+            entries.push(entry);
+        }
+        if !entries.is_empty() {
+            base["entry"] = Item::ArrayOfTables(entries);
+        }
+        base
+    }
+}
+
+/// Owns the sole download lease while the caller supplies its adapter response.
+#[derive(Debug)]
+pub struct Attempt {
+    identity: String,
+    name: Identifier,
+    bases: Bases,
+    root: PathBuf,
+    area: DownloadArea,
+}
+impl Attempt {
+    pub fn prepare(
+        lock: &WorkspaceLock,
+        identity: &str,
+        attempted_at: &str,
+    ) -> std::result::Result<Self, String> {
+        RemoteIdentity::parse(identity).map_err(|e| e.to_string())?;
+        let name = ProblemIdentity::parse(identity)
+            .map_err(|e| e.to_string())?
+            .name()
+            .clone();
+        let guard = lock.acquire("fetch prepare").map_err(|e| e.to_string())?;
+        let result: Result<Self> = (|| {
+            reconcile(&guard, &name)?;
+            storage::crash::barrier("fetch.after_reconcile");
+            if super::incomplete(guard.root(), &name).is_some() {
+                return Err("fetch_incomplete".to_owned().into());
+            }
+            let bases = Bases::read(&guard, &name, identity)?;
+            let area = DownloadArea::create(&guard)?;
+            Ok(Self {
+                identity: identity.into(),
+                name: name.clone(),
+                bases,
+                root: guard.root().into(),
+                area,
+            })
+        })();
+        result.map_err(|error: Failure| {
+            let mut outcome = Outcome::new("refused");
+            outcome.findings.push(error.reason.clone());
+            if super::incomplete(guard.root(), &name).is_none() {
+                status(&guard, &name, attempted_at, None, false, &mut outcome);
+            }
+            error.reason
+        })
+    }
+
+    /// Network and scratch writes happen before the second acquisition. The
+    /// guard below remains borrowed continuously through finish and owner release.
+    pub fn finish(
+        mut self,
+        lock: &WorkspaceLock,
+        parsed: std::result::Result<Box<ParsedProblem>, String>,
+        attempted_at: &str,
+    ) -> Outcome {
+        let downloaded = parsed.map_err(Failure::from).and_then(|parsed| {
+            self.validate(&parsed)?;
+            let mut hashes = Vec::new();
+            for [input, answer] in &parsed.samples {
+                hashes.push(
+                    self.area
+                        .write_pair(&mut input.as_slice(), &mut answer.as_slice())
+                        .map_err(|e| e.to_string())?,
+                );
+            }
+            storage::crash::point("fetch.downloaded");
+            storage::crash::barrier("fetch.downloaded");
+            Ok((parsed, hashes))
+        });
+        let guard = match lock.acquire("fetch commit") {
+            Ok(guard) => guard,
+            Err(error) => {
+                let mut out = Outcome::new("failed");
+                out.warnings.push(error.to_string());
+                return out;
+            }
+        };
+        if guard.root() != self.root {
+            let mut out = Outcome::new("failed");
+            out.warnings
+                .push("download belongs to another workspace".into());
+            return out;
+        }
+        let mut outcome = match downloaded {
+            Ok((parsed, hashes)) => self.commit(&guard, &parsed, &hashes),
+            Err(error) => {
+                let mut out = Outcome::new("failed");
+                out.findings.push(error.reason);
+                out
+            }
+        };
+        if let Some(warning) = guard.recovery_warning() {
+            outcome
+                .warnings
+                .extend(warning.errors.iter().map(ToString::to_string));
+        }
+        if !outcome.status_attempted && super::incomplete(guard.root(), &self.name).is_none() {
+            status(&guard, &self.name, attempted_at, None, false, &mut outcome);
+        }
+        let released = self.area.release(&guard);
+        drop(guard);
+        match released {
+            Ok(area) => match area.remove() {
+                Ok(report) => {
+                    for (_, error) in report.errors {
+                        outcome.warnings.push(error.to_string());
+                    }
+                    for skipped in report.skipped {
+                        outcome
+                            .warnings
+                            .push(format!("cleanup skipped: {}", skipped.path.display()));
+                    }
+                }
+                Err(error) => outcome.warnings.push(error.to_string()),
+            },
+            Err(error) => outcome.warnings.push(error.to_string()),
+        }
+        outcome
+    }
+
+    fn validate(&self, parsed: &ParsedProblem) -> Result<()> {
+        if parsed.identity != self.identity
+            || parsed.samples.len() > 64
+            || parsed.url.is_empty()
+            || parsed.url.len() > 2048
+            || !super::time(&parsed.fetched_at)
+            || parsed.title.as_ref().is_some_and(|s| s.len() > 1024)
+            || parsed.kind.as_ref().is_some_and(|s| s.len() > 64)
+            || [parsed.time_ms, parsed.memory_bytes]
+                .into_iter()
+                .flatten()
+                .any(|n| !(1..=9_007_199_254_740_992).contains(&n))
+        {
+            return Err("invalid adapter result".to_owned().into());
+        }
+        Ok(())
+    }
+
+    fn commit(
+        &self,
+        guard: &WorkspaceGuard<'_>,
+        parsed: &ParsedProblem,
+        hashes: &[[String; 2]],
+    ) -> Outcome {
+        let mut out = Outcome::new("failed");
+        let before: Result<Option<Journal>> = (|| {
+            reconcile(guard, &self.name)?;
+            if super::incomplete(guard.root(), &self.name).is_some() {
+                return Err("fetch_incomplete".to_owned().into());
+            }
+            if Bases::read(guard, &self.name, &self.identity).ok().as_ref() != Some(&self.bases) {
+                return Err(Failure {
+                    reason: "base_changed".into(),
+                    conflict: true,
+                });
+            }
+            let journal = plan::build(self, guard, parsed, hashes, &mut out)?;
+            storage::crash::point("fetch.revalidated");
+            Ok(journal)
+        })();
+        let journal = match before {
+            Ok(Some(journal)) => journal,
+            Ok(None) => {
+                out.outcome = "unchanged".into();
+                return out;
+            }
+            Err(error) => {
+                out.outcome = if error.conflict {
+                    "conflict"
+                } else {
+                    "refused"
+                }
+                .into();
+                out.findings.push(error.reason);
+                return out;
+            }
+        };
+        match journal.publish(guard, &self.name) {
+            Ok(published) => out.publication(published),
+            Err(error) => {
+                out.findings.push(error.to_string());
+                return out;
+            }
+        }
+        storage::crash::point("fetch.journal_published");
+        let mut published = Vec::new();
+        let result: Result<()> = (|| {
+            if journal.create {
+                return publish_creation(guard, &self.name, &journal, &self.area, &mut out);
+            }
+            for (index, file) in journal.planned.iter().enumerate() {
+                self.publish_sample(guard, &journal, index, &mut out)?;
+                published.push(file.clone());
+                storage::crash::point("fetch.file_published");
+            }
+            storage::crash::point("fetch.files_published");
+            commit_catalog(guard, &self.name, &journal, false, &mut out)?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            out.outcome = if error.conflict { "conflict" } else { "failed" }.into();
+            out.findings.push(error.reason);
+            settle(
+                guard, &self.name, &journal, &published, false, false, &mut out,
+            );
+        } else {
+            out.outcome = "committed".into();
+            if metadata(guard, &self.name, &journal, false, &mut out) {
+                settle(guard, &self.name, &journal, &[], false, true, &mut out);
+            } else {
+                status(
+                    guard,
+                    &self.name,
+                    &parsed.fetched_at,
+                    Some(&journal.txn),
+                    false,
+                    &mut out,
+                );
+            }
+        }
+        out
+    }
+
+    fn publish_sample(
+        &self,
+        guard: &WorkspaceGuard<'_>,
+        journal: &Journal,
+        index: usize,
+        out: &mut Outcome,
+    ) -> Result<()> {
+        let planned = &journal.planned[index];
+        let table = journal.document["planned"]
+            .as_array_of_tables()
+            .expect("checked plan")
+            .get(index)
+            .expect("planned file");
+        let ordinal = table["ordinal"].as_integer().expect("checked ordinal");
+        let extension = if table["side"].as_str() == Some("input") {
+            "in"
+        } else {
+            "ans"
+        };
+        let source = self.area.path().join(format!("{ordinal}.{extension}"));
+        let mut source = tests_store::open_regular(&source).map_err(|e| e.to_string())?;
+        let hash = RefCell::new(Sha256::new());
+        struct Reader<'a> {
+            source: &'a mut fs::File,
+            hash: &'a RefCell<Sha256>,
+        }
+        impl Read for Reader<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                let n = self.source.read(buffer)?;
+                self.hash.borrow_mut().update(&buffer[..n]);
+                Ok(n)
+            }
+        }
+        let problem = guard.root().join("problems").join(self.name.as_str());
+        let tests = guard.create_dir_all(problem.join("tests"))?;
+        let target = test_path(&problem, &planned.path);
+        let published = storage::publish::publish_reader_checked(
+            guard,
+            &target,
+            &mut Reader {
+                source: &mut source,
+                hash: &hash,
+            },
+            false,
+            None,
+            || {
+                if format!("{:x}", hash.borrow().clone().finalize()) != planned.sha256 {
+                    return Err(storage::StorageError::io(
+                        &target,
+                        io::Error::other("hash mismatch"),
+                    ));
+                }
+                storage::crash::barrier(&format!("fetch.before_publish#{}", index + 1));
+                storage::crash::point("fetch.before_publish");
+                for entry in
+                    fs::read_dir(&tests).map_err(|e| storage::StorageError::io(&tests, e))?
+                {
+                    let entry = entry.map_err(|e| storage::StorageError::io(&tests, e))?;
+                    if crate::names::collides_with_native(
+                        target
+                            .file_name()
+                            .expect("name")
+                            .to_str()
+                            .expect("portable"),
+                        &entry.file_name(),
+                    ) {
+                        return Err(storage::StorageError::new(ErrorKind::Exists {
+                            path: target.clone(),
+                        }));
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        out.publication(published);
+        Ok(())
+    }
+}
+
+fn status(
+    guard: &WorkspaceGuard<'_>,
+    name: &Identifier,
+    at: &str,
+    txn: Option<&str>,
+    recovered: bool,
+    out: &mut Outcome,
+) {
+    out.status_attempted = true;
+    let mut doc = DocumentMut::new();
+    doc["schema"] = value(1);
+    doc["attempted_at"] = value(at);
+    doc["outcome"] = value(&out.outcome);
+    doc["recovered"] = value(recovered);
+    doc["reason"] = value("");
+    if let Some(txn) = txn {
+        doc["txn"] = value(txn);
+    }
+    let mut findings = ArrayOfTables::new();
+    for kind in out.findings.iter().take(128) {
+        let mut finding = Table::new();
+        finding["kind"] = value(kind);
+        findings.push(finding);
+    }
+    if !findings.is_empty() {
+        doc["finding"] = Item::ArrayOfTables(findings);
+    }
+    match Status::from_bytes(doc.to_string().as_bytes())
+        .and_then(|s| s.replace(guard, name).map_err(|e| e.to_string()))
+    {
+        Ok(published) => out.publication(published),
+        Err(error) => out.warnings.push(error),
+    }
+}
+
+fn check_catalog(doc: &DocumentMut, path: &Path) -> std::result::Result<(), String> {
+    match tests_store::classify_catalog(doc.to_string().as_bytes(), path) {
+        Record::Valid(_) => Ok(()),
+        _ => Err("invalid catalog".into()),
+    }
+}
+
+type CreationMaterial = (DocumentMut, Option<(String, Vec<u8>)>);
+
+fn creation_material(
+    guard: &WorkspaceGuard<'_>,
+    name: &Identifier,
+    journal: &Journal,
+) -> Result<CreationMaterial> {
+    let (mut document, template) = crate::add::fetch_material(
+        guard,
+        name,
+        &journal.identity,
+        journal.document["history"]["fetched_at"]
+            .as_str()
+            .expect("time"),
+    )
+    .map_err(|e| e.to_string())?;
+    apply_metadata(&mut document, journal, &mut Vec::new())?;
+    super::encoded(&document)?;
+    Ok((document, template))
+}
+
+fn publish_creation(
+    guard: &WorkspaceGuard<'_>,
+    name: &Identifier,
+    journal: &Journal,
+    area: &DownloadArea,
+    out: &mut Outcome,
+) -> Result<()> {
+    let (document, template) = creation_material(guard, name, journal)?;
+    let stage = guard.create_dir_all(
+        guard
+            .root()
+            .join(".cpforge")
+            .join("staging")
+            .join(&journal.txn),
+    )?;
+    let result: Result<()> = (|| {
+        let write = |path: &Path, bytes: &[u8]| -> Result<()> {
+            use std::io::Write;
+            guard.create_dir_all(path.parent().expect("staged parent"))?;
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .map_err(|e| e.to_string())?;
+            file.write_all(bytes).map_err(|e| e.to_string())?;
+            Ok(())
+        };
+        write(&stage.join("problem.toml"), document.to_string().as_bytes())?;
+        let mut catalog = doc(b"schema = 1\n")?;
+        apply_catalog(&mut catalog, journal)?;
+        write(&stage.join("tests.toml"), catalog.to_string().as_bytes())?;
+        if let Some((path, bytes)) = template {
+            let path = path.split('/').fold(stage.clone(), |p, c| p.join(c));
+            write(&path, &bytes)?;
+        }
+        guard.create_dir_all(stage.join("tests"))?;
+        for planned in journal
+            .document
+            .get("planned")
+            .and_then(Item::as_array_of_tables)
+            .into_iter()
+            .flatten()
+        {
+            let ordinal = planned["ordinal"].as_integer().expect("ordinal");
+            let ext = if planned["side"].as_str() == Some("input") {
+                "in"
+            } else {
+                "ans"
+            };
+            let source = area.path().join(format!("{ordinal}.{ext}"));
+            let target = test_path(&stage, planned["path"].as_str().expect("path"));
+            let mut input = tests_store::open_regular(&source).map_err(|e| e.to_string())?;
+            let mut output = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(|e| e.to_string())?;
+            storage::copy_stream(&mut input, &mut output).map_err(|e| e.to_string())?;
+            drop(output);
+            if file_state(&target) != planned["sha256"].as_str().expect("digest") {
+                return Err("hash mismatch".to_owned().into());
+            }
+        }
+        storage::crash::point("fetch.staged");
+        let expected = ProblemIdentity::parse(&journal.identity).map_err(|e| e.to_string())?;
+        if !matches!(
+            crate::selection::inspect_problem_for(guard.root(), name, Some(&expected))?.0,
+            Resolution::Create
+        ) {
+            return Err("problem name collision".to_owned().into());
+        }
+        let target = guard
+            .create_dir_all(guard.root().join("problems"))?
+            .join(name.as_str());
+        out.publication(storage::publish_dir_noclobber(guard, &stage, &target)?);
+        storage::crash::point("fetch.problem_published");
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = storage::remove_tree(guard, &stage);
+    }
+    result
+}
+
+fn apply_catalog(doc: &mut DocumentMut, journal: &Journal) -> std::result::Result<(), String> {
+    let ops = journal.document["catalog"]
+        .get("op")
+        .and_then(Item::as_array_of_tables);
+    for op in ops.into_iter().flatten() {
+        let kind = op["kind"].as_str().expect("checked operation");
+        let id = op["id"].as_str().expect("checked id");
+        if doc.get("test").is_none() {
+            doc["test"] = Item::ArrayOfTables(ArrayOfTables::new());
+        }
+        let entries = doc["test"]
+            .as_array_of_tables_mut()
+            .ok_or("invalid tests")?;
+        let index = entries
+            .iter()
+            .position(|entry| entry["id"].as_str() == Some(id));
+        if kind == "add" {
+            if index.is_some()
+                || entries.iter().any(|entry| {
+                    ["input", "answer"].iter().any(|key| {
+                        entry.get(key).and_then(Item::as_str).is_some_and(|p| {
+                            ["input", "answer"].iter().any(|k| {
+                                collision_key(p)
+                                    == collision_key(op[*k].as_str().expect("checked path"))
+                            })
+                        })
+                    })
+                })
+            {
+                return Err("base_changed".into());
+            }
+            let mut entry = Table::new();
+            for key in ["id", "input", "answer", "download"] {
+                entry[key] = op[key].clone();
+            }
+            entry["origin"] = value("sample");
+            entry["enabled"] = value(true);
+            entries.push(entry);
+        } else {
+            let entry = entries
+                .get_mut(index.ok_or("base_changed")?)
+                .expect("found entry");
+            if tests_store::download(&entry["download"])?
+                != tests_store::download(&op["expect_download"])?
+            {
+                return Err("base_changed".into());
+            }
+            if kind == "disable" {
+                entry["enabled"] = value(false);
+            } else {
+                if ["input", "answer"].iter().any(|key| {
+                    entry[*key].as_str() != op[format!("expect_{key}").as_str()].as_str()
+                }) {
+                    return Err("base_changed".into());
+                }
+                for key in ["input", "answer", "download"] {
+                    entry[key] = op[key].clone();
+                }
+            }
+        }
+    }
+    if doc.get("fetch").is_none() {
+        doc["fetch"] = Item::Table(Table::new());
+    }
+    doc["fetch"]["txn"] = value(&journal.txn);
+    for key in ["upstream_samples", "max_ordinal"] {
+        doc["fetch"][key] = journal.document["catalog"][key].clone();
+    }
+    Ok(())
+}
+
+fn point(recovered: bool, live: &'static str, recovery: &'static str) {
+    storage::crash::point(if recovered { recovery } else { live });
+}
+
+fn commit_catalog(
+    guard: &WorkspaceGuard<'_>,
+    name: &Identifier,
+    journal: &Journal,
+    recovered: bool,
+    out: &mut Outcome,
+) -> Result<()> {
+    let directory = guard.root().join("problems").join(name.as_str());
+    let path = directory.join("tests.toml");
+    let base = journal.document["base"]["catalog"]
+        .as_str()
+        .expect("checked base");
+    let expected = if base == "absent" {
+        if !(recovered && record_bytes(&path)?.as_deref() == Some(b"schema = 1\n")) {
+            out.publication(
+                storage::publish_file_noclobber(guard, &path, b"schema = 1\n").map_err(
+                    |error| {
+                        if matches!(error.kind, ErrorKind::Exists { .. }) {
+                            Failure {
+                                reason: "base_changed".into(),
+                                conflict: true,
+                            }
+                        } else {
+                            error.into()
+                        }
+                    },
+                )?,
+            );
+            point(
+                recovered,
+                "fetch.catalog_created",
+                "fetch_reconcile.catalog_created",
+            );
+        }
+        digest(b"schema = 1\n")
+    } else {
+        base.into()
+    };
+    let prepared = storage::edit::prepare_toml(
+        guard,
+        &path,
+        Some(&expected),
+        |doc| check_catalog(doc, &path),
+        |doc| {
+            apply_catalog(doc, journal)?;
+            check_catalog(doc, &path)
+        },
+    )?;
+    let published = prepared
+        .publish::<String>(guard, || {
+            let fail = || Conflict { path: path.clone() };
+            for op in journal.document["catalog"]
+                .get("op")
+                .and_then(Item::as_array_of_tables)
+                .into_iter()
+                .flatten()
+            {
+                if op["kind"].as_str() == Some("replace") {
+                    let id = op["id"].as_str();
+                    let entry = journal.document["base"]
+                        .get("entry")
+                        .and_then(Item::as_array_of_tables)
+                        .into_iter()
+                        .flatten()
+                        .find(|e| e["id"].as_str() == id)
+                        .ok_or_else(fail)?;
+                    for key in ["input", "answer"] {
+                        if file_state(&test_path(
+                            &directory,
+                            op[format!("expect_{key}").as_str()]
+                                .as_str()
+                                .expect("checked path"),
+                        )) != entry[key].as_str().expect("checked hash")
+                        {
+                            return Err(fail());
+                        }
+                    }
+                }
+            }
+            for file in &journal.planned {
+                if file.role == "registered"
+                    && file_state(&test_path(&directory, &file.path)) != file.sha256
+                {
+                    return Err(fail());
+                }
+            }
+            storage::crash::barrier(if recovered {
+                "fetch_reconcile.catalog_validated"
+            } else {
+                "fetch.catalog_validated"
+            });
+            point(
+                recovered,
+                "fetch.catalog_validated",
+                "fetch_reconcile.catalog_validated",
+            );
+            Ok(())
+        })
+        .map_err(|error| {
+            let mut failure = Failure::from(error);
+            if failure.conflict {
+                failure.reason = "edited_during_commit".into();
+            }
+            failure
+        })?;
+    out.publication(published);
+    point(
+        recovered,
+        "fetch.catalog_committed",
+        "fetch_reconcile.catalog_committed",
+    );
+    Ok(())
+}
+
+fn metadata_value<'a>(doc: &'a DocumentMut, field: &str) -> Option<&'a Item> {
+    field
+        .split('.')
+        .try_fold(doc.get("problem")?, |item, key| item.get(key))
+}
+fn apply_metadata(
+    doc: &mut DocumentMut,
+    journal: &Journal,
+    findings: &mut Vec<String>,
+) -> std::result::Result<(), String> {
+    for diff in journal
+        .document
+        .get("metadata")
+        .and_then(Item::as_array_of_tables)
+        .into_iter()
+        .flatten()
+    {
+        let field = diff["field"].as_str().expect("checked field");
+        let equal = |a: Option<&Item>, b: Option<&Item>| {
+            a.map(ToString::to_string) == b.map(ToString::to_string)
+        };
+        let current = metadata_value(doc, field);
+        // Compare values, not their quotes or comments.
+        let same = |a: Option<&Item>, b: Option<&Item>| match (a, b) {
+            (Some(a), Some(b)) if a.as_str().is_some() && b.as_str().is_some() => {
+                a.as_str() == b.as_str()
+            }
+            (Some(a), Some(b)) if a.as_integer().is_some() && b.as_integer().is_some() => {
+                a.as_integer() == b.as_integer()
+            }
+            _ => equal(a, b),
+        };
+        if same(current, Some(&diff["new"])) {
+            continue;
+        }
+        if !same(current, diff.get("old")) {
+            findings.push(format!("metadata_conflict:{field}"));
+            continue;
+        }
+        let mut parts = field.split('.');
+        let first = parts.next().expect("field");
+        if let Some(second) = parts.next() {
+            if doc["problem"].get(first).is_none() {
+                doc["problem"][first] = Item::Table(Table::new());
+            }
+            if doc["problem"][first].as_table_like().is_none() {
+                return Err("invalid limits table".into());
+            }
+            doc["problem"][first][second] = diff["new"].clone();
+        } else {
+            doc["problem"][first] = diff["new"].clone();
+        }
+    }
+    Ok(())
+}
+
+/// false means retryable metadata_pending: preserve the undecided journal.
+fn metadata(
+    guard: &WorkspaceGuard<'_>,
+    name: &Identifier,
+    journal: &Journal,
+    recovered: bool,
+    out: &mut Outcome,
+) -> bool {
+    if journal.create || journal.document.get("metadata").is_none() {
+        return true;
+    }
+    let path = guard
+        .root()
+        .join("problems")
+        .join(name.as_str())
+        .join("problem.toml");
+    if recovered && journal.document["phase"].as_str() == Some("metadata") {
+        if file_state(&path)
+            != journal.document["metadata_step"]["after_sha256"]
+                .as_str()
+                .expect("checked digest")
+        {
+            out.findings.push("metadata_not_applied:interrupted".into());
+        }
+        return true;
+    }
+    match storage::read_user_record(&path, 1, |doc| {
+        crate::workspace_files::check_problem(doc)?;
+        crate::selection::problem_identity(doc)
+    }) {
+        Record::Valid(identity) if identity == journal.identity => {}
+        record => {
+            out.findings.push(
+                if matches!(record, Record::Valid(_)) {
+                    "metadata_not_applied:unbound"
+                } else {
+                    "metadata_not_applied:invalid"
+                }
+                .into(),
+            );
+            return true;
+        }
+    }
+    for attempt in 0..2 {
+        let mut findings = Vec::new();
+        let prepared = storage::edit::prepare_toml(
+            guard,
+            &path,
+            None,
+            |doc| check_problem(doc, &journal.identity),
+            |doc| apply_metadata(doc, journal, &mut findings),
+        );
+        let prepared = match prepared {
+            Ok(edit) => edit,
+            Err(error) => return metadata_error(error, out),
+        };
+        out.findings.extend(findings);
+        if record_bytes(&path).ok().flatten().as_deref() == Some(prepared.bytes()) {
+            return true;
+        }
+        match journal.replace_metadata(guard, name, &digest(prepared.bytes())) {
+            Ok(published) => out.publication(published),
+            Err(error) => {
+                out.warnings.push(error.to_string());
+                out.findings.push("metadata_pending".into());
+                return false;
+            }
+        }
+        point(
+            recovered,
+            "fetch.metadata_prepared",
+            "fetch_reconcile.metadata_prepared",
+        );
+        match prepared.publish::<String>(guard, || {
+            storage::crash::barrier(if recovered {
+                "fetch_reconcile.metadata_validated"
+            } else {
+                "fetch.metadata_validated"
+            });
+            point(
+                recovered,
+                "fetch.metadata_validated",
+                "fetch_reconcile.metadata_validated",
+            );
+            Ok(())
+        }) {
+            Ok(published) => {
+                out.publication(published);
+                point(
+                    recovered,
+                    "fetch.metadata_committed",
+                    "fetch_reconcile.metadata_committed",
+                );
+                return true;
+            }
+            Err(EditError::Conflict { .. }) if attempt == 0 => continue,
+            Err(error) => return metadata_error(error, out),
+        }
+    }
+    unreachable!("two metadata attempts")
+}
+fn metadata_error(error: EditError<String>, out: &mut Outcome) -> bool {
+    let reason = match &error {
+        EditError::Conflict { .. } => None,
+        EditError::Storage(storage::StorageError {
+            kind: ErrorKind::Io { .. },
+            ..
+        }) => None,
+        EditError::NotSingleRegularFile { .. } => Some("not_single_file"),
+        EditError::TooLarge { .. } => Some("too_large"),
+        EditError::Operations(_) => Some("unbound"),
+        EditError::Check(reason) if reason == "unbound" => Some("unbound"),
+        _ => Some("invalid"),
+    };
+    out.warnings.push(error.to_string());
+    if let Some(reason) = reason {
+        out.findings.push(format!("metadata_not_applied:{reason}"));
+        true
+    } else {
+        out.findings.push("metadata_pending".into());
+        false
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // One settlement shares the journal, decision and publication set.
+fn settle(
+    guard: &WorkspaceGuard<'_>,
+    name: &Identifier,
+    journal: &Journal,
+    present: &[super::PublishedFile],
+    recovered: bool,
+    committed: bool,
+    out: &mut Outcome,
+) {
+    if committed || !present.is_empty() {
+        let result = journal
+            .history(if committed { "committed" } else { &out.outcome }, present)
+            .map_err(Failure::from)
+            .and_then(|h| h.publish(guard, name).map_err(Failure::from));
+        match result {
+            Ok(published) => out.publication(published),
+            Err(error) => {
+                out.findings.push(
+                    if error.reason == "name_taken" {
+                        "history_blocked"
+                    } else if committed {
+                        "history_pending"
+                    } else {
+                        "abort_unrecorded"
+                    }
+                    .into(),
+                );
+                out.warnings.push(error.reason);
+                status(
+                    guard,
+                    name,
+                    journal.document["history"]["fetched_at"]
+                        .as_str()
+                        .expect("time"),
+                    Some(&journal.txn),
+                    recovered,
+                    out,
+                );
+                return;
+            }
+        }
+        if committed {
+            point(
+                recovered,
+                "fetch.history_published",
+                "fetch_reconcile.history_published",
+            );
+        } else {
+            point(
+                recovered,
+                "fetch.abort_recorded",
+                "fetch_reconcile.rolled_back_recorded",
+            );
+        }
+    }
+    finish_decided(guard, name, journal, recovered, out);
+}
+fn finish_decided(
+    guard: &WorkspaceGuard<'_>,
+    name: &Identifier,
+    journal: &Journal,
+    recovered: bool,
+    out: &mut Outcome,
+) {
+    status(
+        guard,
+        name,
+        journal.document["history"]["fetched_at"]
+            .as_str()
+            .expect("time"),
+        Some(&journal.txn),
+        recovered,
+        out,
+    );
+    point(
+        recovered,
+        "fetch.status_replaced",
+        "fetch_reconcile.status_replaced",
+    );
+    if let Err(error) = unlink_journal(guard, name) {
+        out.findings.push("journal_pending".into());
+        out.warnings.push(error.to_string());
+        status(
+            guard,
+            name,
+            journal.document["history"]["fetched_at"]
+                .as_str()
+                .expect("time"),
+            Some(&journal.txn),
+            recovered,
+            out,
+        );
+    }
+}
+fn unlink_journal(guard: &WorkspaceGuard<'_>, name: &Identifier) -> io::Result<()> {
+    let path = super::directory(guard.root(), name).join("journal.toml");
+    guard.check_path(&path).map_err(io::Error::other)?;
+    storage::publish::publication_attempts(|| fs::remove_file(&path))?;
+    storage::crash::fsync_trace("unlink", &path);
+    storage::crash::point("fetch.journal_unlinked");
+    storage::sys::sync_dir(path.parent().expect("journal parent"))?;
+    storage::crash::point("fetch.journal_removed");
+    Ok(())
+}

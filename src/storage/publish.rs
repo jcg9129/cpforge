@@ -90,6 +90,18 @@ pub(super) fn publish_reader_in(
     notes: bool,
     temporary_parent: Option<&Path>,
 ) -> Result<Published, StorageError> {
+    publish_reader_checked(guard, target, reader, notes, temporary_parent, || Ok(()))
+}
+
+/// Fetch checks the streamed digest and collision key after writing the temp.
+pub(super) fn publish_reader_checked(
+    guard: &WorkspaceGuard<'_>,
+    target: &Path,
+    reader: &mut impl Read,
+    notes: bool,
+    temporary_parent: Option<&Path>,
+    before_publish: impl FnOnce() -> Result<(), StorageError>,
+) -> Result<Published, StorageError> {
     let target = destination(guard, target)?;
     let temp_target = temporary_parent.map(|p| p.join("record"));
     let temp = prepare_temp(
@@ -98,6 +110,9 @@ pub(super) fn publish_reader_in(
         reader,
         false,
     )?;
+    if let Err(error) = before_publish() {
+        return Err(clean_file(guard, error, &temp));
+    }
     if notes {
         super::crash::barrier("notes.before_publish");
         super::crash::point("notes.before_publish");
@@ -154,6 +169,7 @@ pub(super) fn publish_reader_in(
         super::crash::point("notes.published");
     }
     super::crash::point("file_noclobber.after_publish");
+    super::crash::fsync_trace("rename", &target);
     let published = finish(guard, &target, temp.parent().expect("temp parent"), cleanup);
     super::crash::point("file_noclobber.directory_synced");
     Ok(published)

@@ -552,6 +552,19 @@ impl Inspection<'_, '_> {
     }
 
     fn apply(&mut self) -> Result<(), Error> {
+        let fetch = self.guard.root().join(".cpforge").join("fetch");
+        for directory in self.entries(&fetch) {
+            let path = directory.join("journal.toml");
+            if self.guard.check_path(&path).is_ok()
+                && matches!(storage::fetch::read_journal(&path), Record::Malformed(_))
+            {
+                // A malformed intent grants no provenance or authority over files.
+                fs::remove_file(&path).map_err(|e| storage::StorageError::io(&path, e))?;
+                storage::sync_retirement(&directory)
+                    .map_err(|e| storage::StorageError::io(&directory, e))?;
+                self.note(&path, "removed malformed fetch journal; samples kept");
+            }
+        }
         // Preflight sequence repair before any other repair; a live or
         // unprobeable job refuses it without partially repairing other records.
         let sequence = self.guard.root().join(".cpforge").join("job-seq");

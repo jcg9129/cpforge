@@ -103,7 +103,11 @@ pub(crate) fn incomplete(root: &Path, problem: &crate::names::Identifier) -> Opt
     }
 }
 
-fn marker(root: &Path, problem: &crate::names::Identifier, journal: &Journal) -> Option<bool> {
+pub(super) fn marker(
+    root: &Path,
+    problem: &crate::names::Identifier,
+    journal: &Journal,
+) -> Option<bool> {
     let directory = root.join("problems").join(problem.as_str());
     if journal.create {
         match fs::metadata(&directory) {

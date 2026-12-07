@@ -452,15 +452,13 @@ fn recovery_reclaims_dead_missing_lease_and_renamed_downloads_only() {
             .path(&[".cpforge", "fetch", problem().as_str(), temp])
             .exists()
     );
-    assert_eq!(
-        fs::read_to_string(fixture.path(&[
-            ".cpforge",
-            "fetch",
-            problem().as_str(),
-            "journal.toml"
-        ]))
-        .unwrap(),
-        journal_text(true)
+    assert!(
+        !fixture
+            .path(&[".cpforge", "fetch", problem().as_str(), "journal.toml"])
+            .exists()
+    );
+    assert!(
+        matches!(read_status(&super::directory(guard.root(), &problem()).join("status.toml")), Record::Valid(s) if s.outcome == "rolled_back" && s.recovered)
     );
 }
 

@@ -13,7 +13,7 @@ pub(crate) struct Journal {
     pub identity: String,
     pub create: bool,
     pub planned: Vec<PublishedFile>,
-    document: DocumentMut,
+    pub(super) document: DocumentMut,
 }
 
 fn table<'a>(parent: &'a dyn TableLike, key: &str) -> Result<&'a dyn TableLike, String> {

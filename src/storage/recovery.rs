@@ -63,6 +63,7 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
     let staging = guard.root().join(".cpforge/staging");
     clear_staging(guard, &staging, &mut warning);
     super::fetch::download::recover(guard, &mut warning);
+    super::fetch::engine::recover(guard, &mut warning);
     crate::archive::retire::recover(guard, &mut warning);
     if warning.paths.is_empty() {
         None
