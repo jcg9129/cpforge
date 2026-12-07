@@ -83,6 +83,8 @@ fn accept(
             Err(error) => panic!("loopback accept: {error}"),
         }
     };
+    // Windows sockets inherit the listener's non-blocking mode; Unix ones do not.
+    socket.set_nonblocking(false).unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -251,6 +253,8 @@ async fn environment_proxy_connect_has_no_authorization() {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(5));
         };
+        // Windows sockets inherit the listener's non-blocking mode.
+        socket.set_nonblocking(false).unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
