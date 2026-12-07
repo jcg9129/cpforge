@@ -7,6 +7,7 @@ mod payload;
 mod publish;
 pub(crate) mod quarantine;
 mod recover;
+pub(crate) mod restore;
 pub(crate) mod retire;
 mod settings;
 pub(crate) mod snapshots;

@@ -625,6 +625,9 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::Recover
                 {
                     return Ok(());
                 }
+                if super::restore::recover(guard, &path)? {
+                    return Ok(());
+                }
                 let journal = match read(&path.join("journal.toml")) {
                     Record::Missing => {
                         cleanup::close::versions(&path)?;

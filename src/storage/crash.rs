@@ -71,6 +71,12 @@
 //! Root setup: `archive.root_locked` crashes after marker/lock creation, before
 //! root.toml publication. `archive.before_stage_create` and
 //! `archive.before_layout_create` pause after opening the creation parent.
+//! Restore crash points: `restore.journal`, `restore.staged`, `restore.published`,
+//! `restore.fetch_published`, `restore.finished`. The next workspace lock rolls
+//! unpublished restores back or publishes the verified history copy by object
+//! identity. `restore.before_publish` and `restore.before_fetch_publish` pause
+//! immediately before the final containment checks. `CPF_STORAGE_RESTORE_FAULT=history`
+//! fails history publication after problem publication, leaving recovery work.
 //! Retirement crash points: `archive.txn_created`, `archive.plan_published`,
 //! `archive.journal_published`, `archive.retired`, `archive.side_retired#k`,
 //! `archive.selection_cleared`, `archive.facts_removed`, `archive.phase_retired`.

@@ -121,6 +121,11 @@ impl Directory {
     }
 
     pub(crate) fn create_file(&self, name: &OsStr) -> io::Result<File> {
+        self.create_file_mode(name, 0o600)
+    }
+
+    /// Creation mode is filtered by umask on Unix; Windows inherits its ACL.
+    pub(crate) fn create_file_mode(&self, name: &OsStr, mode: u32) -> io::Result<File> {
         self.check()?;
         #[cfg(unix)]
         {
@@ -136,7 +141,7 @@ impl Directory {
                         | libc::O_EXCL
                         | libc::O_NOFOLLOW
                         | libc::O_CLOEXEC,
-                    0o600,
+                    mode,
                 )
             };
             if fd < 0 {
@@ -147,6 +152,7 @@ impl Directory {
         }
         #[cfg(windows)]
         {
+            let _ = mode;
             use std::os::windows::fs::OpenOptionsExt;
             use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
             fs::OpenOptions::new()

@@ -47,7 +47,7 @@ pub use publish::{
     atomic_replace, publish_dir_noclobber, publish_file_noclobber,
     publish_file_noclobber_from_reader,
 };
-pub(crate) use publish::{copy_stream, retire_directory, sync_retirement};
+pub(crate) use publish::{copy_stream, publish_restore_history, retire_directory, sync_retirement};
 pub(crate) use publish::{publish_failure_noclobber, publish_notes};
 pub use record::{
     MalformedRecord, Record, classify_tool_record, classify_user_record,

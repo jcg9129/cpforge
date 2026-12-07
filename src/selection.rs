@@ -48,7 +48,7 @@ pub(crate) fn inspect_problem(
     Ok((resolution, detail))
 }
 
-fn inspect_problem_for(
+pub(crate) fn inspect_problem_for(
     root: &Path,
     name: &Identifier,
     expected: Option<&ProblemIdentity>,

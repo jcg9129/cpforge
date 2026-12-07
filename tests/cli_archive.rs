@@ -592,10 +592,8 @@ fn binding_changes_and_future_forms_refuse_before_io() {
     let out = f.unchanged(apply, 8);
     assert!(String::from_utf8_lossy(&out.stderr).contains("plan_changed"));
     f.unchanged(f.command(&["archive", "--resume"]), 0);
-    for args in [&["archive", "contest:c"][..], &["restore", "snapshot"]] {
-        let out = f.unchanged(f.command(args), 2);
-        assert!(String::from_utf8_lossy(&out.stderr).contains("not available yet"));
-    }
+    let out = f.unchanged(f.command(&["archive", "contest:c"]), 2);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not available yet"));
 }
 #[test]
 fn roots_configuration_and_layout_refusals() {
@@ -1155,6 +1153,28 @@ fn unscaled_gibibyte_payload_limits() {
             }
         );
     }
+    // Exercise the same unscaled boundary through the real restore command.
+    fs::rename(f.path("problems/p"), f.path("original-p")).unwrap();
+    let mut restore = f.command(&["restore"]);
+    restore.arg(&path).arg("--json");
+    let out = restore.output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    for entry in manifest["entries"].as_array().unwrap() {
+        let restored = entry["path"]
+            .as_str()
+            .unwrap()
+            .split('/')
+            .fold(f.path("problems/p"), |p, c| p.join(c));
+        assert_eq!(
+            saved_file(fs::File::open(restored).unwrap()),
+            SavedEntry::File {
+                size: entry["size"].as_str().unwrap().parse().unwrap(),
+                sha256: entry["sha256"].as_str().unwrap().to_owned(),
+            }
+        );
+    }
+    fs::remove_dir_all(f.path("problems/p")).unwrap();
+    fs::rename(f.path("original-p"), f.path("problems/p")).unwrap();
     let last = fs::OpenOptions::new()
         .write(true)
         .open(f.path("problems/p/large-3"))
@@ -1652,3 +1672,6 @@ mod maintenance;
 #[cfg(feature = "storage-test-hooks")]
 #[path = "cli_archive/quarantine.rs"]
 mod quarantine;
+
+#[path = "cli_archive/restore.rs"]
+mod restore;

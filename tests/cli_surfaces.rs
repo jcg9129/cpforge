@@ -91,18 +91,6 @@ fn forms() -> Vec<Vec<&'static str>> {
             "--deadline",
             "1s",
         ],
-        vec![
-            "restore",
-            "snapshot",
-            "--into",
-            "copy",
-            "--partial",
-            "--root",
-            "~/one",
-            "--root",
-            "~/two",
-            "--json",
-        ],
     ]
 }
 

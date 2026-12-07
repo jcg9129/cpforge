@@ -711,8 +711,9 @@ Trash files are bundled, sent to the OS trash and reconciled before any
 fallback to quarantine. `--resume [<txn>]` inspects interrupted transactions;
 `--resume [<txn>] --apply` continues their cleanup. `--close <txn>` plans
 preservation of remaining subtrees; `--apply` moves them to quarantine and
-closes the transaction. Contest archives and `cpf restore` remain unavailable. Listing and searching snapshots in archive roots are also
-planned.
+closes the transaction. Problem restore is available. Contest archives and
+contest restore remain unavailable. Listing and searching snapshots in archive
+roots are also planned.
 Network filesystems warn `network_root` and do not block publication;
 network and cloud-synced roots are outside the storage guarantees (cloud sync
 cannot be detected). Root arguments require absolute paths or `~/` (7).
@@ -858,21 +859,56 @@ id and the fields above; a purge plan prefixes each selected entry with
 Text is escaped to keep each entry on one line. Neither command accepts
 `--json` (exit 2).
 
-**Restore (planned).** `cpf restore <snapshot>` takes a snapshot id (looked up in
-`archive.roots` and each `--root`; the same id in two roots is refused
-unless `--root` narrows it) or a path to a snapshot directory, verifies
-its manifest and every file's hash, and publishes the problem as
-`problems/<dir>` with its fetch history, without overwriting anything
-(archive contract §7). It needs no `--apply` because it never replaces or
-removes anything. `--into <dir>` restores a copy as the local problem
-`local:<dir>`, keeping the original identity as `origin` (its fetch
-history is not restored). A contest snapshot restores its members and then
-the contest; an incomplete one needs `--partial` (`--into` with a contest
-→ 2). Restoring a problem that is already restored changes nothing and
-exits 0. Content that the keep profile discarded, run facts and job
-directories are not restored; external programs and paths the snapshot
-refers to are listed, with whether they exist now. `--json` writes the
-`restore` document.
+**Restore.** `cpf restore <snapshot>` accepts a snapshot id or a path to a
+snapshot directory. An id is searched in `archive.roots`; explicit `--root`
+arguments narrow the search to those roots. The same id in several roots is
+refused with their paths. Lookup checks root markers and traverses without
+following links, up to eight layout segments and 100,000 filesystem actions,
+with a 64 MiB summary-read allowance. A direct snapshot path needs no root
+marker and loads no configuration, so it also works when configuration is
+unreadable. Its last component must be a snapshot id.
+Restore still refuses APFS snapshots whose expanded layout makes the full
+snapshot path exceed the OS path limit; long paths inside the payload are
+opened component by component.
+
+Restore validates the manifest before writing, then verifies each copied file's
+type, size and SHA-256 using no-follow opens. It reports links, special files
+and extra entries without reading them. Staged `problem.toml` and `tests.toml`
+are validated before publication. The problem is published as `problems/<dir>`
+and fetch history under `.cpforge/fetch/<dir>`, without overwriting an existing
+destination. Restore needs no `--apply`, runs no hooks, leaves selection alone
+and keeps the snapshot. `--json` writes one `restore` document; refusals write
+an `error` document with command `restore`.
+
+`--into <dir>` takes an Identifier and restores a copy as `local:<dir>`.
+Only the identity and, when absent, `origin` are edited in `problem.toml`;
+comments, other fields, relative catalog paths and stress ids are preserved.
+An existing `origin` is kept, including across successive copies. Fetch
+history is omitted with `fetch_history_not_restored`. Submission versions,
+facts, job directories and discarded content are not restored. Retained
+submission data produces `submit_not_restored`. External programs and paths
+are reported as data: full paths have an existence check, while programs and
+truncated summaries have `exists: null`.
+
+A matching destination reports `already_restored` (0). Later fetch history
+records of the same identity are allowed; `status.toml` may have changed or
+be malformed. Missing or changed snapshot history records, a fetch journal,
+foreign history or other destination contents refuse restore (8). A problem
+published without its history gives 9; rerunning the same snapshot completes
+history without rewriting the problem. After interruption, any locked command
+rolls back unpublished staging or completes history by the recorded directory
+identities. A conflicting history directory is preserved and reported.
+
+Publication checks every structural ancestor and freshly checks destination
+name collisions immediately before a no-clobber rename. A link swap before
+that check is refused. As with other workspace writes, a structural ancestor
+swapped between the final check and rename is outside the guarantee; this is
+path-based containment. A read-only destination parent fails with the OS error.
+
+Contest snapshots are currently refused (8); `--into` with one is a usage
+error (2), before taking the workspace lock. A problem snapshot recording
+contest membership requires `--partial`. Full contest restoration, including
+incomplete contest validation and member ordering, remains planned.
 
 The global `--problem` flag is rejected by these commands (2).
 
@@ -1093,7 +1129,7 @@ judging, solution failure, not verified, success.
 | 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived` (not available yet), `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
-| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive`, `restore` (not available yet), `quarantine purge --apply`, `submit-prep` |
+| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
 | 10 | infrastructure | a program could not be run or observed reliably, or its resources released; on Windows, every command that would start a program | job commands, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
 | 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` (not available yet) |

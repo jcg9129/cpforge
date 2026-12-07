@@ -361,6 +361,20 @@ fn published_payload_accepts_maximum_depth_and_relative_path() {
         .find(|e| e["path"].as_str().is_some_and(|p| p.len() == 1024))
         .unwrap();
     assert_eq!(file["sha256"], sha(b"payload"));
+    let mut restore = f.command(&["restore"]);
+    restore
+        .arg(&published(&f)[0])
+        .args(["--into", "boundary", "--json"]);
+    output(restore, 0);
+    let restored = snapshot(&f.path("problems/boundary"));
+    let relative: PathBuf = components.iter().collect();
+    assert_eq!(
+        restored[&relative],
+        SavedEntry::File {
+            size: 7,
+            sha256: sha(b"payload")
+        }
+    );
 }
 
 #[test]

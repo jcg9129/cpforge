@@ -184,6 +184,26 @@ pub fn publish_dir_noclobber(
     publish_directory(guard, &staging, source.as_ref(), target.as_ref())
 }
 
+/// Restore history is owned by a journaled transaction, under the workspace lock.
+pub(crate) fn publish_restore_history(
+    guard: &WorkspaceGuard<'_>,
+    transaction: &Path,
+    target: &Path,
+) -> Result<Published, StorageError> {
+    let parent = guard.root().join(".cpforge").join("archive");
+    let valid = transaction.parent() == Some(parent.as_path())
+        && transaction
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| super::job::JobId::parse(n).is_ok());
+    if !valid {
+        return Err(StorageError::new(ErrorKind::InvalidPath {
+            path: transaction.into(),
+        }));
+    }
+    publish_directory(guard, transaction, &transaction.join("fetch"), target)
+}
+
 /// Publication from a leased job's failure staging area. The owner capability
 /// prevents admission pruning while the caller stages, publishes and reports.
 pub(crate) fn publish_failure_noclobber(

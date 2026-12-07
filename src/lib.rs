@@ -90,7 +90,6 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             {
                 Some("archive")
             }
-            Command::Restore { .. } => Some("restore"),
             _ => None,
         };
         if let Some(name) = unavailable {
@@ -99,6 +98,15 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
     }
     match cli.command {
         Some(Command::Archive(args)) => return archive::run(args, cli.config),
+        Some(Command::Restore {
+            snapshot,
+            into,
+            partial,
+            root,
+            json,
+        }) => {
+            return archive::restore::run(snapshot, into, partial, root, json, cli.config);
+        }
         Some(Command::Quarantine { command }) => {
             return archive::quarantine::run(command, cli.config);
         }
