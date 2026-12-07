@@ -1,4 +1,4 @@
-//! Public synthetic cases use the same schema and transport as later excerpts.
+//! Public synthetic cases and private excerpts share the schema and replay path.
 use super::*;
 use crate::{
     http::{
@@ -21,10 +21,10 @@ use toml_edit::{DocumentMut, Item};
 
 struct Directory(PathBuf);
 impl Directory {
-    fn new() -> Self {
+    fn new(base: &Path) -> Self {
         let mut random = [0; 16];
         getrandom::fill(&mut random).unwrap();
-        let path = std::env::current_dir().unwrap().join(format!(
+        let path = base.join(format!(
             ".cpf-test-sites-{:032x}",
             u128::from_le_bytes(random)
         ));
@@ -49,7 +49,13 @@ fn strings(item: &Item) -> Vec<&str> {
 }
 fn fingerprint(item: &Item, prefix: &str, bytes: &[u8]) {
     if let Some(value) = item.get(prefix) {
-        assert_eq!(bytes, value.as_str().unwrap().as_bytes());
+        let expected = value.as_str().unwrap().as_bytes();
+        assert_eq!(bytes.len(), expected.len(), "sample length");
+        assert_eq!(
+            Sha256::digest(bytes),
+            Sha256::digest(expected),
+            "sample hash"
+        );
     } else {
         assert_eq!(
             item[format!("{prefix}_len").as_str()].as_integer().unwrap() as usize,
@@ -101,13 +107,13 @@ fn envelope<T>(
         }
     );
 }
-async fn case(path: &Path) {
+async fn case(path: &Path, scratch: &Path) {
     let document: DocumentMut = fs::read_to_string(path.join("case.toml"))
         .unwrap()
         .parse()
         .unwrap();
     let expected = &document["expect"];
-    let directory = Directory::new();
+    let directory = Directory::new(scratch);
     let mut exchanges = Vec::new();
     let mut final_response = None;
     for exchange in document
@@ -125,7 +131,17 @@ async fn case(path: &Path) {
                 HeaderValue::from_str(header.get(1).unwrap().as_str().unwrap()).unwrap(),
             );
         }
-        let body = fs::read(path.join(exchange["body"].as_str().unwrap())).unwrap();
+        let body_name = exchange["body"].as_str().unwrap();
+        assert!(
+            !body_name.is_empty()
+                && body_name != "."
+                && body_name != ".."
+                && body_name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+            "fixture body must be one file name"
+        );
+        let body = fs::read(path.join(body_name)).unwrap();
         final_response = Some((
             exchange["url"].as_str().unwrap().to_owned(),
             exchange["status"].as_integer().unwrap() as u16,
@@ -222,7 +238,17 @@ async fn case(path: &Path) {
                     .unwrap();
                 assert!(cached.provenance.from_cache);
                 assert_eq!(cached.provenance.final_url, got.provenance.final_url);
-                assert_eq!(cached.parsed.samples, got.parsed.samples);
+                assert_eq!(cached.parsed.samples.len(), got.parsed.samples.len());
+                for (cached, fresh) in cached.parsed.samples.iter().zip(&got.parsed.samples) {
+                    for (cached, fresh) in cached.iter().zip(fresh) {
+                        assert_eq!(cached.len(), fresh.len(), "cached sample length");
+                        assert_eq!(
+                            Sha256::digest(cached),
+                            Sha256::digest(fresh),
+                            "cached sample hash"
+                        );
+                    }
+                }
                 assert_eq!(cached.availability, got.availability);
                 assert_eq!(cached.warnings, got.warnings);
             }
@@ -308,6 +334,83 @@ fn check_members(expected: &Item, members: &[Member]) {
         );
     }
 }
+/// Run alone in a child so a content-free panic hook never affects other tests.
+/// The child also keeps cache/permit plaintext under the extracted corpus.
+#[test]
+#[ignore = "requires the separately delivered private corpus"]
+fn sites_private() {
+    let root = std::env::var_os("CPF_PRIVATE_SITE_FIXTURES")
+        .map(PathBuf::from)
+        .expect("CPF_PRIVATE_SITE_FIXTURES missing");
+    let count = std::env::var_os("CPF_PRIVATE_SITE_COUNT")
+        .map(PathBuf::from)
+        .expect("CPF_PRIVATE_SITE_COUNT missing");
+    assert!(
+        root.is_absolute() && root.is_dir(),
+        "private fixture directory missing"
+    );
+    if std::env::var_os("CPF_PRIVATE_SITE_CHILD").is_none() {
+        match fs::remove_file(&count) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => panic!("private count reset failed"),
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sites::fixtures::sites_private",
+                "--include-ignored",
+                "--nocapture",
+            ])
+            .env("CPF_PRIVATE_SITE_CHILD", "1")
+            .env("RUST_BACKTRACE", "0")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("private fixture child failed to start");
+        assert!(status.success(), "private fixture case failed");
+        return;
+    }
+    std::panic::set_hook(Box::new(|_| eprintln!("private fixture case failed")));
+    let mut cases = Vec::new();
+    for adapter in ["atcoder", "cses"] {
+        let directory = root.join(adapter);
+        if !directory.exists() {
+            continue;
+        }
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            assert!(path.join("case.toml").is_file(), "private case missing");
+            cases.push(path);
+        }
+    }
+    cases.sort();
+    assert!(!cases.is_empty(), "private corpus is empty");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut executed = 0;
+    runtime.block_on(async {
+        for path in cases {
+            eprintln!(
+                "private site case {}",
+                path.file_name().unwrap().to_str().unwrap()
+            );
+            tokio::time::timeout(Duration::from_secs(15), case(&path, &root))
+                .await
+                .expect("private site fixture real-time bound");
+            executed += 1;
+        }
+    });
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(count)
+        .unwrap();
+    writeln!(file, "executed = {executed}").unwrap();
+}
+
 #[tokio::test]
 async fn synthetic_replay_cases() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -322,11 +425,80 @@ async fn synthetic_replay_cases() {
     }
     cases.sort();
     assert!(cases.len() >= 40);
+    let scratch = std::env::current_dir().unwrap();
     for path in cases {
         eprintln!("site fixture {}", path.display());
-        tokio::time::timeout(Duration::from_secs(15), case(&path))
+        tokio::time::timeout(Duration::from_secs(15), case(&path, &scratch))
             .await
             .expect("site fixture real-time bound");
+    }
+}
+
+#[test]
+fn private_harness_with_synthetic_cases() {
+    let directory = Directory::new(&std::env::current_dir().unwrap());
+    let root = directory.0.join("corpus");
+    let count = directory.0.join("count.toml");
+    let public = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("sites");
+    for (adapter, name) in [("atcoder", "modern-english"), ("cses", "ordinary")] {
+        let target = root.join(adapter).join(name);
+        fs::create_dir_all(&target).unwrap();
+        for file in fs::read_dir(public.join(adapter).join(name)).unwrap() {
+            let file = file.unwrap();
+            fs::copy(file.path(), target.join(file.file_name())).unwrap();
+        }
+        fs::write(
+            target.join("provenance.toml"),
+            "source_url = 'https://example.invalid/synthetic'\nretrieval_date = '2026-12-07'\nstripped = 'synthetic'\nreview_date = '2026-12-07'\n",
+        )
+        .unwrap();
+    }
+    let run = |with_directory: bool| {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "sites::fixtures::sites_private",
+                "--include-ignored",
+                "--nocapture",
+            ])
+            .env_remove("CPF_PRIVATE_SITE_CHILD")
+            .env_remove("CPF_PRIVATE_SITE_FIXTURES")
+            .env("CPF_PRIVATE_SITE_COUNT", &count)
+            .env("RUST_BACKTRACE", "0");
+        if with_directory {
+            command.env("CPF_PRIVATE_SITE_FIXTURES", &root);
+        }
+        command.output().unwrap()
+    };
+    let missing = run(false);
+    assert!(!missing.status.success(), "absent corpus must fail");
+    assert!(!count.exists());
+    let success = run(true);
+    assert!(success.status.success(), "synthetic private corpus failed");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 2\n");
+
+    // An invalid TOML diagnostic normally contains its source. The private
+    // process must suppress it and leave no stale success count behind.
+    const MARKER: &str = "PRIVATE_PLAINTEXT_SENTINEL_5c8d9a";
+    let case = root
+        .join("atcoder")
+        .join("modern-english")
+        .join("case.toml");
+    fs::write(case, format!("[[{MARKER}\n")).unwrap();
+    let failure = run(true);
+    assert!(!failure.status.success());
+    assert!(!count.exists(), "a failed run must not retain a count");
+    for output in [&failure.stdout, &failure.stderr] {
+        assert!(
+            !output
+                .windows(MARKER.len())
+                .any(|part| part == MARKER.as_bytes()),
+            "private diagnostic exposed fixture content"
+        );
     }
 }
 

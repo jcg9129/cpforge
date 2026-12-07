@@ -778,18 +778,42 @@ answer, published unchanged by fetch and read unchanged by comparators
 - **Manifest** `manifest.toml`: `schema = 1`, `version` (`YYYY-MM-DD.N`),
   `cases` (number of `case.toml` files), `[[file]]` `path` and `sha256`
   for every other member of the archive.
-- **Encryption**: `age` to one X25519 recipient. The age identity
-  (private key) is the **only** stored secret, the Actions secret
-  `CPF_SITE_FIXTURES_KEY`.
+- **Encryption**: `age` to the one hybrid post-quantum `age1pq1…`
+  recipient (ML-KEM-768 + X25519), committed as one line in
+  `tests/fixtures/site-fixtures.recipient`. Encryption and decryption use
+  age ≥ 1.3.0: pin `filippo.io/age` v1.3.0, installed with
+  `go install filippo.io/age/cmd/...@v1.3.0` after the pinned
+  `actions/setup-go` action (pinned like the other actions). The age
+  identity (private key), Actions secret `CPF_SITE_FIXTURES_KEY`, is the
+  only stored decryption secret. The separate read-only checkout token
+  described below is never used by the test workflow.
 - **Hosting**: the ciphertext is an asset `site-fixtures-<version>.tar.age`
   of a **published prerelease** of the public repository, in a release that
   is not immutable, so the asset can be replaced or deleted. It is public
   ciphertext and is downloaded anonymously. No third-party bytes enter git
   history. Deleting an asset does not retract copies already downloaded;
   the protection is the key.
-- **Publishing and deletion** happen only in a separate trusted workflow
-  (manual dispatch, restricted to maintainers, the only workflow with
-  `contents: write`); the test workflow never writes releases.
+- **Publishing and deletion** happen only in the separate trusted
+  `.github/workflows/site-fixtures-publish.yml` workflow (`workflow_dispatch`
+  only; inputs `version` (`YYYY-MM-DD.N`) and `action` (`publish` | `delete`)),
+  guarded to actors with admin/maintain permission (API permission check or
+  `github.actor == github.repository_owner`). Apart from the tag-triggered
+  `draft-release` job of `release.yml`, which creates draft releases of
+  `cpf` only, it is the only workflow with `contents: write`; the test
+  workflow never writes releases. For `publish`,
+  it checks out `jcg9129/cpforge-notes` with the second Actions secret
+  `CPF_NOTES_READ_TOKEN` (fine-grained, Contents read-only, used only in that
+  checkout step, `persist-credentials: false`). From `site-fixtures/` it
+  builds the deterministic ustar and `manifest.toml` above: cases are
+  `<adapter>/<case>/`, with `case.toml`, body files and `provenance.toml`;
+  skip `tools/`, `README.md` and `manifest-notes.md`. It encrypts to the
+  committed recipient and uploads `site-fixtures-<version>.tar.age` to the
+  published, non-immutable prerelease (create it if missing; tag
+  `site-fixtures`). It prints only the lock values `version`,
+  `bundle_sha256`, `plaintext_sha256`, `cases` for a reviewed commit updating
+  `tests/fixtures/site-fixtures.lock`, never plaintext. `delete` removes that
+  version's asset. Plaintext lives only under a fresh mode-0700
+  `$RUNNER_TEMP` directory that is always deleted, also on failure.
 - **Key rotation**: a new identity and recipient, a new asset encrypted to
   it, the lock updated, the old asset deleted.
 - **Version binding**: the tracked lock file

@@ -1,0 +1,125 @@
+name: Publish private site fixtures
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Corpus version (YYYY-MM-DD.N)'
+        required: true
+        type: string
+      action:
+        description: 'Publish or delete this version'
+        required: true
+        type: choice
+        options: [publish, delete]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-fixtures-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # The repository owner is an administrator. Dispatches use trusted default-
+    # branch code only; no pull-request event can enter this workflow.
+    if: github.actor == github.repository_owner && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      FIXTURE_VERSION: ${{ inputs.version }}
+      FIXTURE_ACTION: ${{ inputs.action }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate version and action
+        run: |
+          python -B - <<'PY'
+          import os, sys
+          sys.path.insert(0, 'scripts')
+          from site_fixtures import version_valid
+          if not version_valid(os.environ['FIXTURE_VERSION']) or os.environ['FIXTURE_ACTION'] not in ('publish', 'delete'):
+              raise SystemExit('invalid fixture publish inputs')
+          PY
+      - name: Delete this version's ciphertext asset
+        if: inputs.action == 'delete'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete-asset site-fixtures "site-fixtures-$FIXTURE_VERSION.tar.age" --repo "$GITHUB_REPOSITORY" --yes
+      - name: Prepare private checkout and build directory
+        if: inputs.action == 'publish'
+        run: |
+          set -euo pipefail
+          umask 077
+          private_dir=$(mktemp -d "$RUNNER_TEMP/cpf-site-publish.XXXXXXXX")
+          echo "CPF_SITE_TEMP=$private_dir" >> "$GITHUB_ENV"
+          mkdir "$private_dir/notes"
+          # checkout requires a path lexically under GITHUB_WORKSPACE. This
+          # directory symlink keeps every private byte physically in RUNNER_TEMP.
+          ln -s "$private_dir/notes" .cpf-private-notes
+      - name: Check out reviewed private excerpts
+        if: inputs.action == 'publish'
+        uses: actions/checkout@v4
+        with:
+          repository: jcg9129/cpforge-notes
+          token: ${{ secrets.CPF_NOTES_READ_TOKEN }}
+          path: .cpf-private-notes
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@v5
+        if: inputs.action == 'publish'
+        with:
+          go-version: '1.25.0'
+          cache: false
+      - name: Install pinned hybrid age tools
+        if: inputs.action == 'publish'
+        run: |
+          go install filippo.io/age/cmd/...@v1.3.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Build deterministic bundle and encrypt to the committed recipient
+        if: inputs.action == 'publish'
+        run: |
+          set -euo pipefail
+          umask 077
+          python -B scripts/site_fixtures.py build --source "$CPF_SITE_TEMP/notes/site-fixtures" --version "$FIXTURE_VERSION" --archive "$CPF_SITE_TEMP/bundle.tar"
+          age --encrypt --recipients-file tests/fixtures/site-fixtures.recipient --output "$CPF_SITE_TEMP/site-fixtures-$FIXTURE_VERSION.tar.age" "$CPF_SITE_TEMP/bundle.tar" 2>/dev/null
+      - name: Upload ciphertext to a published mutable prerelease
+        if: inputs.action == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A failed lookup must not be mistaken for an absent release.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$CPF_SITE_TEMP/releases.json"
+          python -B - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          pages = json.loads((Path(os.environ['CPF_SITE_TEMP']) / 'releases.json').read_text())
+          release = next((r for page in pages for r in page if r['tag_name'] == 'site-fixtures'), None)
+          if release is None:
+              subprocess.run(['gh', 'release', 'create', 'site-fixtures', '--repo', os.environ['GITHUB_REPOSITORY'],
+                              '--prerelease', '--title', 'Private site fixtures (encrypted)',
+                              '--notes', 'Encrypted reviewed fixture corpus. Locks are reviewed separately.'], check=True)
+          release = json.loads(subprocess.check_output(
+              ['gh', 'api', 'repos/' + os.environ['GITHUB_REPOSITORY'] + '/releases/tags/site-fixtures']))
+          if release.get('draft') or not release.get('prerelease') or release.get('immutable', False):
+              raise SystemExit('fixture release must be published, prerelease and mutable')
+          PY
+          gh release upload site-fixtures "$CPF_SITE_TEMP/site-fixtures-$FIXTURE_VERSION.tar.age" --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Print lock values for a reviewed public commit
+        if: inputs.action == 'publish'
+        run: python -B scripts/site_fixtures.py lock --source "$CPF_SITE_TEMP/notes/site-fixtures" --version "$FIXTURE_VERSION" --archive "$CPF_SITE_TEMP/bundle.tar" --bundle "$CPF_SITE_TEMP/site-fixtures-$FIXTURE_VERSION.tar.age"
+      - name: Delete all private plaintext
+        if: always()
+        run: |
+          rm -f -- .cpf-private-notes
+          if [[ -n "${CPF_SITE_TEMP:-}" ]]; then
+            rm -rf -- "$CPF_SITE_TEMP"
+          fi
