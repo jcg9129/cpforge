@@ -164,6 +164,23 @@ impl<'a> Element<'a> {
         text
     }
 
+    /// Descendant text, omitting matching elements and their entire subtrees.
+    pub fn text_excluding(self, mut exclude: impl FnMut(Self) -> bool) -> String {
+        let mut text = String::new();
+        let mut pending = vec![self.id];
+        while let Some(id) = pending.pop() {
+            if id != self.id && self.document.element(id).is_some_and(&mut exclude) {
+                continue;
+            }
+            let node = &self.document.nodes[id];
+            if let Kind::Text(part) = &node.kind {
+                text.push_str(&part.borrow());
+            }
+            pending.extend(node.children.borrow().iter().rev().copied());
+        }
+        text
+    }
+
     pub(super) fn visit_text(self, mut visit: impl FnMut(&str), breaks: bool) {
         for id in self.document.walk(self.id) {
             match &self.document.nodes[id].kind {

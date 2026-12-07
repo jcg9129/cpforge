@@ -1,0 +1,11 @@
+adapter = "cses"
+input = "https://cses.fi/problemset/task/1"
+selection = "problem"
+expect = {failure = "challenge"}
+[[exchange]]
+url = "https://cses.fi/problemset/task/1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

@@ -298,6 +298,24 @@ fn dom_lookup_uses_tags_attributes_class_tokens_and_siblings() {
 }
 
 #[test]
+fn dom_text_exclusion_prunes_entire_subtrees_and_preserves_surrounding_text() {
+    let document = Document::parse(
+        br#"<span class="h2">A - <em>Editorial</em> <span>Matrix<a href="/notes"><b>Editorial</b></a> Tail</span><a href="/help">Help</a> End</span>"#,
+        None,
+    )
+    .unwrap();
+    let title = document
+        .elements()
+        .find(|element| element.has_class("h2"))
+        .unwrap();
+    assert_eq!(title.text(), "A - Editorial MatrixEditorial TailHelp End");
+    assert_eq!(
+        title.text_excluding(|element| element.is_tag("a")),
+        "A - Editorial Matrix Tail End"
+    );
+}
+
+#[test]
 fn html5_tree_recovery_templates_and_namespaces() {
     let rows: &[(&str, &[u8])] = &[
         ("<div id=sample><b>1<i>2</b>3</i>4</div>", b"1234\n"),

@@ -414,12 +414,12 @@ pub async fn fetch_section(
 
 pub(crate) fn metadata(
     reference: &ProblemRef,
-    title: Element<'_>,
+    title: &str,
     limits: &[Element<'_>],
     units: &[(&str, u64)],
     warnings: &mut Vec<String>,
 ) -> Box<ParsedProblem> {
-    let title = collapse(&title.text());
+    let title = collapse(title);
     let title = title
         .split_once(" - ")
         .filter(|(label, _)| crate::add::validate_label(label).is_ok())

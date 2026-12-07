@@ -22,7 +22,10 @@ pub mod markers {
     ];
     pub const ENGLISH: Marker = Marker::new("", "", "lang-en", "");
     pub const JAPANESE: Marker = Marker::new("", "", "lang-ja", "");
-    pub const CONTAINER: Marker = Marker::new("section", "", "", "");
+    pub const CONTAINER: &[Marker] = &[
+        Marker::new("section", "", "", ""),
+        Marker::new("div", "", "part", ""),
+    ];
     pub const HEADING: Marker = Marker::new("h3", "", "", "");
     pub const SAMPLE: Marker = Marker::new("pre", "", "", "");
     pub const ORPHAN: Marker = Marker::new("pre", "pre-sample*", "", "");
@@ -33,8 +36,12 @@ pub mod markers {
         Marker::new("form", "", "", "ログイン"),
     ];
     pub const CHALLENGE: &[Marker] = &[
+        Marker::new("title", "", "", "just a moment"),
         Marker::new("", "challenge-form", "", ""),
-        Marker::new("", "", "cf-challenge", ""),
+        Marker::new("", "challenge-running", "", ""),
+        Marker::new("", "cf-chl-content", "", ""),
+        Marker::new("", "cf-chl-container", "", ""),
+        Marker::new("script", "", "", "window._cf_chl_opt"),
     ];
     pub const UNAVAILABLE: &[Marker] = &[
         Marker::new("", "", "alert-warning", "contest has not started"),
@@ -51,7 +58,10 @@ pub mod markers {
     pub const MULTIPLE: &[&str] = &[
         "any valid answer",
         "multiple valid answers",
+        "print any",
+        "any of them will be accepted",
         "どれを出力しても",
+        "いずれを出力しても",
     ];
     pub const TABLE: Marker = Marker::new("table", "", "", "");
     pub const TABLE_PARENT: Marker = Marker::new("", "", "table-responsive", "");
@@ -134,7 +144,7 @@ pub(crate) fn parse(
     let mut warnings = Vec::new();
     let mut parsed = metadata(
         reference,
-        unique(markers::TITLE, doc)?,
+        &unique(markers::TITLE, doc)?.text_excluding(|e| markers::LINK.matches(e)),
         &limits(doc),
         markers::TIME_UNITS,
         &mut warnings,
@@ -177,6 +187,7 @@ pub(crate) fn parse(
         markers::MULTIPLE,
         &mut warnings,
     );
+    // Interactive examples need not follow the batch sample pairing rules.
     if !markers::INTERACTIVE.find(doc).is_empty() || !markers::INTERACTIVE_JA.find(doc).is_empty() {
         parsed.kind = Some("interactive".into());
         warnings.push("interactive_samples_skipped".into());
@@ -203,7 +214,7 @@ pub(crate) fn parse(
             if p.same_node(section) {
                 return Err(fail("parser_failure", "pairing"));
             }
-            if markers::CONTAINER.matches(p) {
+            if markers::CONTAINER.iter().any(|m| m.matches(p)) {
                 break p;
             }
             parent = p.parent();

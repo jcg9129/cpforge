@@ -19,12 +19,19 @@ pub mod markers {
     pub const LIMIT_ITEM: Marker = Marker::new("li", "", "", "");
     pub const LOGIN: &[Marker] = &[Marker::new("form", "", "", "login")];
     pub const CHALLENGE: &[Marker] = &[
+        Marker::new("title", "", "", "just a moment"),
         Marker::new("", "challenge-form", "", ""),
-        Marker::new("", "", "cf-challenge", ""),
+        Marker::new("", "challenge-running", "", ""),
+        Marker::new("", "cf-chl-content", "", ""),
+        Marker::new("", "cf-chl-container", "", ""),
+        Marker::new("script", "", "", "window._cf_chl_opt"),
     ];
     pub const UNAVAILABLE: &[Marker] = &[Marker::new("", "", "error", "task is not public")];
     pub const UNKNOWN: &[Marker] = &[Marker::new("", "", "content", "task not found")];
-    pub const INTERACTIVE: Marker = Marker::new("html", "", "", "this is an interactive task");
+    pub const INTERACTIVE: &[Marker] = &[
+        Marker::new("html", "", "", "this is an interactive task"),
+        Marker::new("html", "", "", "this is an interactive problem"),
+    ];
     pub const OTHER_KIND: &[Marker] = &[Marker::new("html", "", "", "output-only task")];
     pub const EXAMPLE: &[Marker] = &[
         Marker::new("h1", "", "", "example"),
@@ -50,8 +57,14 @@ pub mod markers {
     pub const SECTION: Marker = Marker::new("h2", "", "", "");
     pub const TASKS: Marker = Marker::new("ul", "", "task-list", "");
     pub const LINK: Marker = Marker::new("a", "", "", "");
+    pub const TASK_PATH: &str = "/problemset/task/";
     pub const TOLERANCE: &[&str] = &["absolute error", "relative error"];
-    pub const MULTIPLE: &[&str] = &["any valid answer", "multiple valid answers"];
+    pub const MULTIPLE: &[&str] = &[
+        "any valid answer",
+        "multiple valid answers",
+        "print any",
+        "any of them will be accepted",
+    ];
     pub const TIME_UNITS: &[(&str, u64)] = &[("s", 1000), ("ms", 1)];
 }
 // Statement headings may use the same tag as the page title.
@@ -126,7 +139,7 @@ pub(crate) fn parse(
     let mut warnings = Vec::new();
     let mut parsed = metadata(
         reference,
-        title(doc)?,
+        &title(doc)?.text(),
         &markers::LIMITS
             .find(doc)
             .into_iter()
@@ -145,7 +158,8 @@ pub(crate) fn parse(
         markers::MULTIPLE,
         &mut warnings,
     );
-    if !markers::INTERACTIVE.find(doc).is_empty() {
+    // Interactive examples need not follow the batch sample pairing rules.
+    if markers::INTERACTIVE.iter().any(|m| !m.find(doc).is_empty()) {
         parsed.kind = Some("interactive".into());
         warnings.push("interactive_samples_skipped".into());
         return Ok((parsed, warnings));
@@ -226,16 +240,27 @@ pub(crate) fn section(doc: &Document, reference: &SectionRef) -> Result<ProblemS
             .ok_or_else(|| fail("parser_failure", "section"))?;
         let mut identities = HashSet::new();
         let mut members = Vec::new();
+        // General navigation shares the list markup with task sections.
         for link in list.descendants().filter(|&e| markers::LINK.matches(e)) {
+            let Some(href) = link.attr("href") else {
+                continue;
+            };
+            let Ok(url) = reqwest::Url::parse("https://cses.fi/problemset/")
+                .and_then(|base| base.join(&href))
+            else {
+                continue;
+            };
+            let path = url.path().strip_suffix('/').unwrap_or(url.path());
+            let Some(native) = path.strip_prefix(markers::TASK_PATH) else {
+                continue;
+            };
+            if native.is_empty() || !native.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
             if members.len() == 10_000 {
                 return Err(fail("parser_failure", "too_many"));
             }
-            let problem = member(
-                "https://cses.fi/problemset/",
-                &link
-                    .attr("href")
-                    .ok_or_else(|| fail("parser_failure", "member"))?,
-            )?;
+            let problem = member("https://cses.fi/problemset/", &href)?;
             if problem.identity.site().as_str() != "cses"
                 || !identities.insert(problem.identity.clone())
             {
