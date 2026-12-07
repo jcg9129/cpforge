@@ -81,6 +81,7 @@ struct ReplayState {
     exchanges: VecDeque<Exchange>,
     expected: u32,
     consumed: u32,
+    mismatch: Option<String>,
 }
 impl Replay {
     pub fn new(exchanges: Vec<Exchange>) -> Self {
@@ -88,36 +89,95 @@ impl Replay {
             expected: u32::try_from(exchanges.len()).expect("fixture exchange count"),
             exchanges: exchanges.into(),
             consumed: 0,
+            mismatch: None,
         })))
     }
     /// Explicit completion check, including early failures and unused exchanges.
-    pub fn assert_finished(&self, wire_requests: u32) {
+    /// Return fixture errors to the binary instead of unwinding its dispatcher.
+    pub fn finish(&self, wire_requests: u32) -> Result<(), String> {
         let state = self.0.lock().unwrap();
-        assert!(state.exchanges.is_empty(), "unconsumed replay exchanges");
-        assert_eq!(state.consumed, state.expected, "replay exchange count");
-        assert_eq!(wire_requests, state.expected, "dispatcher wire count");
+        if let Some(error) = &state.mismatch {
+            return Err(error.clone());
+        }
+        if let Some(next) = state.exchanges.front() {
+            return Err(format!(
+                "unconsumed replay exchanges: exchange {} of {}: GET {} (conditional={}, status={}); {} remaining, dispatcher wire_requests={wire_requests}",
+                state.consumed + 1,
+                state.expected,
+                next.url,
+                next.conditional,
+                next.status,
+                state.exchanges.len(),
+            ));
+        }
+        if state.consumed != state.expected {
+            return Err(format!(
+                "replay exchange count: consumed {}, expected {}",
+                state.consumed, state.expected,
+            ));
+        }
+        if wire_requests != state.expected {
+            return Err(format!(
+                "dispatcher wire count: {wire_requests}, expected {}",
+                state.expected,
+            ));
+        }
+        Ok(())
     }
-    fn execute(&self, request: Request) -> ReplayResponse {
+    /// Assertion wrapper for library conformance tests.
+    pub fn assert_finished(&self, wire_requests: u32) {
+        self.finish(wire_requests).unwrap();
+    }
+    fn execute(&self, request: Request) -> Result<ReplayResponse, Failure> {
         let mut state = self.0.lock().unwrap();
-        let exchange = state
-            .exchanges
-            .pop_front()
-            .expect("unexpected replay request");
-        assert_eq!(request.method(), reqwest::Method::GET, "replay method");
-        assert_eq!(request.url().as_str(), exchange.url, "replay URL/order");
+        if state.mismatch.is_some() {
+            return Err(Failure::network("http_replay"));
+        }
         let conditional = request.headers().contains_key(header::IF_NONE_MATCH)
             || request.headers().contains_key(header::IF_MODIFIED_SINCE);
-        assert_eq!(
-            conditional, exchange.conditional,
-            "replay conditional headers"
-        );
+        let mismatch = match state.exchanges.front() {
+            None => Some(format!(
+                "unexpected replay request after {} exchanges: {} {} (conditional={conditional})",
+                state.consumed,
+                request.method(),
+                request.url(),
+            )),
+            Some(exchange) => {
+                let reason = if request.method() != reqwest::Method::GET {
+                    Some("replay method")
+                } else if request.url().as_str() != exchange.url {
+                    Some("replay URL/order")
+                } else if conditional != exchange.conditional {
+                    Some("replay conditional headers")
+                } else {
+                    None
+                };
+                reason.map(|reason| {
+                    format!(
+                        "{reason} at exchange {} of {}: expected GET {} (conditional={}, status={}), got {} {} (conditional={conditional})",
+                        state.consumed + 1,
+                        state.expected,
+                        exchange.url,
+                        exchange.conditional,
+                        exchange.status,
+                        request.method(),
+                        request.url(),
+                    )
+                })
+            }
+        };
+        if let Some(error) = mismatch {
+            state.mismatch = Some(error);
+            return Err(Failure::network("http_replay"));
+        }
+        let exchange = state.exchanges.pop_front().expect("matched exchange");
         state.consumed += 1;
-        ReplayResponse {
+        Ok(ReplayResponse {
             status: exchange.status,
             headers: exchange.headers,
             body: exchange.body,
             offset: 0,
-        }
+        })
     }
 }
 
@@ -181,7 +241,9 @@ impl Transport {
         timing: &Timing,
     ) -> Result<WireResponse, Failure> {
         if let Some(replay) = &self.replay {
-            return Ok(WireResponse::Replay(Box::new(replay.execute(request))));
+            return replay
+                .execute(request)
+                .map(|response| WireResponse::Replay(Box::new(response)));
         }
         assert!(
             matches!(request.url().host_str(), Some("cses.fi" | "atcoder.jp")),
@@ -329,32 +391,52 @@ mod tests {
         Request::new(reqwest::Method::GET, reqwest::Url::parse(url).unwrap())
     }
     #[test]
-    #[should_panic(expected = "unexpected replay request")]
     fn extra_request_fails() {
-        Replay::new(Vec::new()).execute(request("https://cses.fi/task/1"));
+        let replay = Replay::new(Vec::new());
+        assert!(replay.execute(request("https://cses.fi/task/1")).is_err());
+        let error = replay.finish(1).unwrap_err();
+        assert!(error.contains("unexpected replay request after 0 exchanges"));
+        assert!(error.contains("GET https://cses.fi/task/1"));
     }
     #[test]
-    #[should_panic(expected = "replay URL/order")]
     fn wrong_request_fails() {
-        Replay::new(vec![exchange()]).execute(request("https://cses.fi/task/2"));
+        let replay = Replay::new(vec![exchange()]);
+        assert!(replay.execute(request("https://cses.fi/task/2")).is_err());
+        let error = replay.finish(1).unwrap_err();
+        assert!(error.contains("replay URL/order at exchange 1 of 1"));
+        assert!(error.contains("expected GET https://cses.fi/task/1"));
+        assert!(error.contains("got GET https://cses.fi/task/2"));
+        // Retrying cannot replace the evidence for the first mismatch.
+        assert!(replay.execute(request("https://cses.fi/task/1")).is_err());
+        assert_eq!(replay.finish(2).unwrap_err(), error);
     }
     #[test]
-    #[should_panic(expected = "replay conditional headers")]
     fn wrong_conditionals_fail() {
         let mut exchange = exchange();
         exchange.conditional = true;
-        Replay::new(vec![exchange]).execute(request("https://cses.fi/task/1"));
+        let replay = Replay::new(vec![exchange]);
+        assert!(replay.execute(request("https://cses.fi/task/1")).is_err());
+        let error = replay.finish(1).unwrap_err();
+        assert!(error.contains("replay conditional headers at exchange 1 of 1"));
+        assert!(error.contains("conditional=true"));
+        assert!(error.contains("conditional=false"));
     }
     #[test]
-    #[should_panic(expected = "unconsumed replay exchanges")]
     fn missing_request_fails() {
-        Replay::new(vec![exchange()]).assert_finished(0);
+        let replay = Replay::new(vec![exchange(), exchange()]);
+        replay.execute(request("https://cses.fi/task/1")).unwrap();
+        let error = replay.finish(1).unwrap_err();
+        assert!(error.contains("unconsumed replay exchanges: exchange 2 of 2"));
+        assert!(error.contains("GET https://cses.fi/task/1 (conditional=false, status=200)"));
+        assert!(error.contains("1 remaining, dispatcher wire_requests=1"));
     }
     #[test]
-    #[should_panic(expected = "dispatcher wire count")]
     fn wrong_wire_count_fails() {
         let replay = Replay::new(vec![exchange()]);
-        replay.execute(request("https://cses.fi/task/1"));
-        replay.assert_finished(2);
+        replay.execute(request("https://cses.fi/task/1")).unwrap();
+        assert_eq!(
+            replay.finish(2).unwrap_err(),
+            "dispatcher wire count: 2, expected 1"
+        );
     }
 }

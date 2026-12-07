@@ -182,7 +182,9 @@ fn execute(
     #[cfg(feature = "http-test-hooks")]
     if !cancel.token().is_cancelled() {
         if let Some(replay) = replay {
-            replay.assert_finished(http.dispatcher.wire_requests());
+            replay
+                .finish(http.dispatcher.wire_requests())
+                .map_err(|error| Error::Workspace(format!("invalid HTTP replay: {error}")))?;
         }
     }
     let mut outcome = result.map_err(|error| match error {

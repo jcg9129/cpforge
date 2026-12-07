@@ -7,7 +7,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
     time::{Duration, Instant},
 };
 use storage_support::Directory;
@@ -57,7 +57,9 @@ impl Fixture {
         self.run_command(self.command(args), args, code)
     }
     fn run_command(&self, mut command: Command, args: &[&str], code: i32) -> Output {
-        let mut child = command.spawn().unwrap();
+        self.finish_child(command.spawn().unwrap(), args, code)
+    }
+    fn finish_child(&self, mut child: Child, args: &[&str], code: i32) -> Output {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if child.try_wait().unwrap().is_some() {
@@ -264,10 +266,59 @@ fn first_refetch_offline_history_and_download_status() {
     assert!(notes.contains("superseded"), "{status}");
     let human = f.run(&["status", ID], 0);
     assert!(String::from_utf8_lossy(&human.stdout).contains("fetch: committed"));
+    // Each invocation rereads the script; offline must use only the cached page.
+    f.replay(&[]);
     let output = f.run(&["fetch", ID, "--offline"], 0);
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains(ID));
 }
+
+#[test]
+fn replay_script_mismatches_are_workspace_errors_with_exchange_details() {
+    for mismatch in ["unconsumed", "url", "conditional", "extra"] {
+        let f = Fixture::new();
+        f.fetch(&body("atcoder"));
+        let args: &[&str] = if mismatch == "unconsumed" {
+            // The cached page needs no exchange; deliberately leave the online script.
+            &["fetch", ID, "--offline", "--json"]
+        } else {
+            &["fetch", ID, "--json"]
+        };
+        let expected = match mismatch {
+            "unconsumed" => "unconsumed replay exchanges: exchange 1 of 1",
+            "url" => {
+                f.replay(&[exchange(
+                    "https://atcoder.jp/contests/abc400/tasks/abc400_b",
+                    200,
+                    "unused",
+                )]);
+                "replay URL/order at exchange 1 of 1"
+            }
+            "conditional" => {
+                let mut e = exchange(URL, 200, "unused");
+                e["conditional"] = true.into();
+                f.replay(&[e]);
+                "replay conditional headers at exchange 1 of 1"
+            }
+            "extra" => {
+                f.replay(&[]);
+                "unexpected replay request after 0 exchanges"
+            }
+            _ => unreachable!(),
+        };
+        let output = f.run(args, 8);
+        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(doc["document"], "error");
+        assert_eq!(doc["class"], "workspace");
+        let message = doc["error"]["message"].as_str().unwrap();
+        assert!(message.contains("invalid HTTP replay:"), "{message}");
+        assert!(message.contains(expected), "{message}");
+        assert!(message.contains(URL), "{message}");
+        assert!(message.contains("conditional="), "{message}");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("command panicked"));
+    }
+}
+
 #[test]
 fn failures_usage_configuration_workspace_and_partial_precedence() {
     let f = Fixture::new();
@@ -376,8 +427,9 @@ fn cses_section_selects_once_in_listing_order() {
 fn unchanged_fetch_after_restore_keeps_restore_idempotent() {
     let f = Fixture::new();
     f.fetch(&body("atcoder"));
-    let archive = f.path("snapshots");
-    fs::create_dir(&archive).unwrap();
+    // Archive roots must be disjoint from the workspace (archive §4.2).
+    let archive_root = Directory::new();
+    let archive = archive_root.0.clone();
     let output = f
         .command(&["archive", ID, "--apply", "--cleanup", "keep", "--json"])
         .arg("--to")
@@ -584,21 +636,78 @@ fn metadata_conflict_is_partial_and_invalid_catalog_is_workspace_failure() {
     let path = f.path(&format!("{DIR}/problem.toml"));
     let metadata = fs::read_to_string(&path).unwrap();
     assert!(metadata.contains("New Problem"));
-    fs::write(&path, metadata.replace("New Problem", "User title")).unwrap();
+    // An edit made before step 0 is the baseline, not a step-6 conflict.
+    fs::write(&path, metadata.replace("New Problem", "Earlier user title")).unwrap();
     f.replay(&[exchange(
         URL,
         200,
         &original.replace("New Problem", "Upstream title"),
     )]);
-    let doc = f.json(&["fetch", ID, "--json"], 9);
+    let doc = f.json(&["fetch", ID, "--json"], 0);
+    assert_eq!(doc["problems"][0]["outcome"], "committed");
     assert!(
         doc["problems"][0]["findings"]
             .as_array()
             .unwrap()
-            .iter()
-            .any(|n| n["kind"] == "metadata_conflict")
+            .is_empty()
     );
-    assert!(fs::read_to_string(&path).unwrap().contains("User title"));
+    let metadata = fs::read_to_string(&path).unwrap();
+    assert!(metadata.contains("Upstream title"));
+
+    // A real per-field conflict needs a save after step 2 has fixed old/new.
+    #[cfg(feature = "storage-test-hooks")]
+    {
+        use std::io::{BufRead, BufReader, Read, Write};
+        f.replay(&[exchange(
+            URL,
+            200,
+            &original.replace("New Problem", "Next upstream title"),
+        )]);
+        let args = ["fetch", ID, "--json"];
+        let mut child = f
+            .command(&args)
+            .env("CPF_STORAGE_PAUSE_AT", "fetch.before_metadata")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut stdout = BufReader::new(stdout);
+            let mut marker = String::new();
+            stdout.read_line(&mut marker).unwrap();
+            send.send(marker).unwrap();
+            let mut bytes = Vec::new();
+            stdout.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
+        let marker = recv
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|e| {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("fetch metadata barrier: {e}");
+            });
+        if marker.trim_end() != "CPF-PAUSED fetch.before_metadata" {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("unexpected fetch metadata barrier: {marker:?}");
+        }
+        // old = Upstream title, new = Next upstream title, current = User title.
+        fs::write(&path, metadata.replace("Upstream title", "User title")).unwrap();
+        child.stdin.take().unwrap().write_all(b"x").unwrap();
+        f.finish_child(child, &args, 9);
+        let doc: Value = serde_json::from_slice(&reader.join().unwrap()).unwrap();
+        assert_eq!(doc["problems"][0]["outcome"], "committed");
+        assert!(
+            doc["problems"][0]["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["kind"] == "metadata_conflict" && n["detail"] == "title")
+        );
+        assert!(fs::read_to_string(&path).unwrap().contains("User title"));
+    }
     f.write(&format!("{DIR}/tests.toml"), "schema=1\ninvalid [");
     f.replay(&[]);
     let doc = f.json(&["fetch", ID, "--offline", "--json"], 8);
