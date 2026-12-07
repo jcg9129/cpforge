@@ -26,6 +26,7 @@ pub(super) fn transactions(f: &Fixture) -> Vec<PathBuf> {
     entries.sort();
     entries
 }
+#[cfg(feature = "storage-test-hooks")]
 pub(super) fn journal(path: &Path) -> toml_edit::DocumentMut {
     fs::read_to_string(path.join("journal.toml"))
         .unwrap()
@@ -65,6 +66,7 @@ pub(super) fn sides(f: &Fixture) {
     };
     f.write(".cpforge/facts/p/solution.toml", fact.encode());
 }
+#[cfg(feature = "storage-test-hooks")]
 fn recover(f: &Fixture) -> Output {
     // Recovery precedes resolution of this different, active problem.
     f.write(
@@ -75,6 +77,7 @@ fn recover(f: &Fixture) -> Output {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     out
 }
+#[cfg(feature = "storage-test-hooks")]
 fn assert_retired(f: &Fixture, transaction: &Path) {
     assert!(!f.path("problems/p").exists());
     assert_eq!(journal(transaction)["phase"].as_str(), Some("retired"));
