@@ -1,6 +1,6 @@
 # Licenses needed to satisfy the locked normal-dependency graph. Keep this
 # explicit: a dependency requiring another license must fail release packaging.
-accepted = ["MIT", "Apache-2.0", "Unicode-3.0", "Unlicense"]
+accepted = ["MIT", "Apache-2.0", "ISC", "BSD-3-Clause", "Zlib", "0BSD", "Unicode-3.0", "Unlicense", "CDLA-Permissive-2.0", "Apache-2.0 AND ISC"]
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 no-clearly-defined = true

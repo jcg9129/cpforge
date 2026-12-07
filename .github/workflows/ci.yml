@@ -84,6 +84,21 @@ jobs:
             echo 'Tokio process feature violates execution contract §3.1' >&2
             exit 1
           fi
+      - name: Verify HTTP dependency features for every release target
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc; do
+            features="$(cargo tree --workspace --target "$target" -e features --all-features --locked)"
+            printf '%s\n' "$features"
+            grep -F 'reqwest feature "rustls-no-provider"' <<< "$features"
+            grep -F 'rustls feature "ring"' <<< "$features"
+            if grep -E '(aws-lc-(rs|sys)|brotli(-decompressor)?) v|reqwest feature "(gzip|brotli|zstd|deflate|http2|charset|cookies|rustls|default-tls|default)"|rustls feature "(aws_lc_rs|aws-lc-rs|prefer-post-quantum)"' <<< "$features"; then
+              echo 'HTTP dependency graph violates sites contract §2.1' >&2
+              exit 1
+            fi
+          done
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-targets --no-fail-fast --locked
@@ -130,25 +145,41 @@ jobs:
 
   msrv:
     timeout-minutes: 60
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
     env:
-      CPF_REQUIRE_TMPFS: '1'
+      CPF_REQUIRE_TMPFS: ${{ startsWith(matrix.os, 'ubuntu-') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.85
         with:
           components: rustfmt, clippy
-      # Every release target supports linker-free checking from this runner.
-      - run: rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin
-      - run: cargo check --workspace --all-targets --all-features --locked --target x86_64-unknown-linux-gnu
-      - run: cargo check --workspace --all-targets --all-features --locked --target aarch64-unknown-linux-gnu
-      - run: cargo check --workspace --all-targets --all-features --locked --target aarch64-apple-darwin
-      - run: cargo check --workspace --all-targets --all-features --locked --target x86_64-apple-darwin
+          targets: ${{ matrix.target }}
+      # Ring compiles C/assembly. Native runners exercise each target's real
+      # compiler and platform verifier, including the Windows preview target.
+      - run: cargo check --workspace --all-targets --all-features --locked --target ${{ matrix.target }}
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --workspace --all-targets --all-features --no-fail-fast --locked
-      - run: cargo test --workspace --doc --locked
+      - run: cargo clippy --workspace --all-targets --locked --target ${{ matrix.target }} -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features --locked --target ${{ matrix.target }} -- -D warnings
+      - name: Test on MSRV
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test --workspace --all-targets --all-features --no-fail-fast --locked
+      - name: Test documentation on MSRV
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test --workspace --doc --locked
 
   # Long injected stress fixtures, each re-run in its own process so the
   # whole-process samples are exact. ST-L22 runs weekly (plateau.yml).

@@ -17,6 +17,12 @@ name = "cpf"
 path = "src/main.rs"
 
 [dependencies]
+# Reviewed 2026-12-07: releases precede 2026-11-24; declared MSRVs <= 1.85.
+# System proxy strings can contain userinfo; use the sites §2.1 env-only fallback.
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "tls12", "ring"] }
+rustls-platform-verifier = "=0.7.1"
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 jiff = { version = "=0.2.43", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 getrandom = "0.3"
 sha2 = "0.10.9"
@@ -40,6 +46,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 [features]
 # Deterministic failure injection for storage integration tests; never enabled by default.
 storage-test-hooks = []
+# Local TLS roots and address overrides for HTTP fixtures only.
+http-test-hooks = []
 
 [dev-dependencies]
 # Controlled retirement deadlines in portable engine fixtures.

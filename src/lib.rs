@@ -26,6 +26,7 @@ pub mod exec;
 pub mod exit;
 mod fsck;
 mod hooks;
+pub mod http;
 pub mod job_command;
 pub mod jobs;
 mod list;
