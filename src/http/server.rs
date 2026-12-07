@@ -277,15 +277,38 @@ fn serve(
         }
         let mut written = 0;
         let _ = respond(&mut stream, &reply, &stop, &mut written);
-        let mut trace = trace.lock().unwrap();
-        trace.requests[index].body_written = written;
-        trace.requests[index].end = now();
+        {
+            let mut trace = trace.lock().unwrap();
+            trace.requests[index].body_written = written;
+            trace.requests[index].end = now();
+        }
+        // After the trace, so lingering never changes recorded timings.
+        linger(&mut stream);
     } else {
         trace
             .lock()
             .unwrap()
             .errors
             .push("unexpected wire request".to_owned());
+    }
+}
+/// End the connection with a FIN, as dropping the socket did, but read
+/// until the client closes first: closing with unread client bytes makes
+/// some kernels (macOS) send RST, which can discard response bytes the
+/// client has not read yet and turn a cap or framing outcome into a reset.
+fn linger(stream: &mut StreamOwned<ServerConnection, TcpStream>) {
+    use std::io::Read as _;
+    let _ = stream.sock.shutdown(std::net::Shutdown::Write);
+    let _ = stream
+        .sock
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let mut buffer = [0u8; 4096];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        match stream.sock.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
     }
 }
 fn respond(
