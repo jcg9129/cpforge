@@ -1,7 +1,7 @@
 //! One credential-free, HTTP/1.1 client per process; no request dispatcher.
 
 use reqwest::{Client, ClientBuilder, Proxy, header};
-use rustls_platform_verifier::BuilderVerifierExt;
+use rustls_platform_verifier::Verifier;
 use std::{ffi::OsString, fmt, sync::OnceLock, time::Duration};
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -95,16 +95,29 @@ fn build() -> Result<HttpClient, ClientError> {
 }
 
 fn tls_config() -> Result<rustls::ClientConfig, ClientError> {
+    // This is the same constructor used by BuilderVerifierExt; production
+    // always uses platform trust without additional roots.
+    tls_config_with_verifier(Verifier::new)
+}
+
+fn tls_config_with_verifier(
+    verifier: impl FnOnce(
+        std::sync::Arc<rustls::crypto::CryptoProvider>,
+    ) -> Result<Verifier, rustls::Error>,
+) -> Result<rustls::ClientConfig, ClientError> {
     // Select ring on this configuration explicitly, independent of any global
     // provider installed by another library in the process.
-    let mut config = rustls::ClientConfig::builder_with_provider(
+    let builder = rustls::ClientConfig::builder_with_provider(
         rustls::crypto::ring::default_provider().into(),
     )
     .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-    .map_err(|error| ClientError::Tls(error.into()))?
-    .with_platform_verifier()
-    .map_err(|error| ClientError::Tls(error.into()))?
-    .with_no_client_auth();
+    .map_err(|error| ClientError::Tls(error.into()))?;
+    let verifier = verifier(builder.crypto_provider().clone())
+        .map_err(|error| ClientError::Tls(error.into()))?;
+    let mut config = builder
+        .dangerous()
+        .with_custom_certificate_verifier(std::sync::Arc::new(verifier))
+        .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(config)
 }
@@ -190,17 +203,14 @@ pub fn for_test_server(
     {
         return Err(ClientError::InvalidProxy);
     }
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-    let verifier =
-        rustls_platform_verifier::Verifier::new_with_extra_roots(roots, provider.clone())
-            .map_err(|error| ClientError::Tls(error.into()))?;
-    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-        .map_err(|error| ClientError::Tls(error.into()))?
-        .dangerous()
-        .with_custom_certificate_verifier(std::sync::Arc::new(verifier))
-        .with_no_client_auth();
-    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let tls = if roots.is_empty() {
+        tls_config()?
+    } else {
+        // 0.7.1 supports extra anchors on all three desktop platforms:
+        // SecTrust anchors on macOS, a fallback chain engine on Windows,
+        // and extra webpki roots on Linux. OS certificate policy still applies.
+        tls_config_with_verifier(|provider| Verifier::new_with_extra_roots(roots, provider))?
+    };
     let mut builder = builder(tls);
     for (host, address) in addresses {
         builder = builder.resolve(host, *address);

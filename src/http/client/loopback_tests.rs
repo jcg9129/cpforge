@@ -3,7 +3,8 @@
 use super::*;
 use rustls::{
     ServerConfig, ServerConnection, StreamOwned,
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+    client::danger::ServerCertVerifier,
+    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
 };
 use std::{
     io::{Read, Write},
@@ -16,6 +17,35 @@ use std::{
 const ROOT: &[u8] = include_bytes!("fixtures/root.der");
 const CERT: &[u8] = include_bytes!("fixtures/server.der");
 const KEY: &[u8] = include_bytes!("fixtures/server-key.der");
+
+#[test]
+fn fixture_chain_satisfies_platform_tls_policy() {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = rustls_platform_verifier::Verifier::new_with_extra_roots(
+        [CertificateDer::from(ROOT.to_vec())],
+        provider.clone(),
+    )
+    .unwrap();
+    let certificate = CertificateDer::from(CERT);
+    let name = ServerName::try_from("cpf.test").unwrap();
+    let now = UnixTime::now();
+    verifier
+        .verify_server_cert(&certificate, &[], &name, &[], now)
+        .expect("platform rejected the fixture; renew with python3 -B tests/http_tls_fixtures.py");
+    let wrong_name = ServerName::try_from("other.test").unwrap();
+    assert!(
+        verifier
+            .verify_server_cert(&certificate, &[], &wrong_name, &[], now)
+            .is_err()
+    );
+    let system_verifier = rustls_platform_verifier::Verifier::new(provider).unwrap();
+    assert!(
+        system_verifier
+            .verify_server_cert(&certificate, &[], &name, &[], now)
+            .is_err(),
+        "fixture root must never be installed in system trust"
+    );
+}
 
 fn listener(alpn: &[u8]) -> (TcpListener, Arc<ServerConfig>, SocketAddr) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -153,9 +183,14 @@ async fn missing_test_root_and_h2_only_server_fail_once_before_http() {
         let (listener, config, address) = listener(alpn);
         let server = thread::spawn(move || {
             let mut stream = accept(&listener, config);
-            assert!(stream.conn.complete_io(&mut stream.sock).is_err());
+            // In TLS 1.3 the server can finish its side of the handshake before
+            // the client's certificate rejection arrives. Drive a read through
+            // the alert/close and assert the contract's zero HTTP bytes instead.
             let mut byte = [0];
-            assert!(!matches!(stream.read(&mut byte), Ok(1)));
+            assert!(
+                !matches!(stream.read(&mut byte), Ok(1)),
+                "unexpected HTTP data after a rejected TLS connection"
+            );
             listener
         });
         let roots = if trust_root {
