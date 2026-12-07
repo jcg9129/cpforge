@@ -1,0 +1,11 @@
+adapter = "cses"
+input = "https://cses.fi/problemset/task/1"
+selection = "section"
+expect = {section = "First Section", availability = {title = false, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["1", "cses:1"], ["2", "cses:2"], ["3", "cses:3"], ["4", "cses:4"], ["5", "cses:5"], ["6", "cses:6"], ["7", "cses:7"], ["8", "cses:8"], ["9", "cses:9"], ["10", "cses:10"], ["11", "cses:11"], ["12", "cses:12"], ["13", "cses:13"], ["14", "cses:14"], ["15", "cses:15"], ["16", "cses:16"], ["17", "cses:17"], ["18", "cses:18"], ["19", "cses:19"], ["20", "cses:20"], ["21", "cses:21"], ["22", "cses:22"], ["23", "cses:23"], ["24", "cses:24"], ["25", "cses:25"], ["26", "cses:26"], ["27", "cses:27"], ["28", "cses:28"], ["29", "cses:29"], ["30", "cses:30"], ["31", "cses:31"], ["32", "cses:32"], ["33", "cses:33"], ["34", "cses:34"], ["35", "cses:35"], ["36", "cses:36"], ["37", "cses:37"], ["38", "cses:38"], ["39", "cses:39"], ["40", "cses:40"], ["41", "cses:41"], ["42", "cses:42"], ["43", "cses:43"], ["44", "cses:44"], ["45", "cses:45"], ["46", "cses:46"], ["47", "cses:47"], ["48", "cses:48"], ["49", "cses:49"], ["50", "cses:50"], ["51", "cses:51"]]}
+[[exchange]]
+url = "https://cses.fi/problemset/"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

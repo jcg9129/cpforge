@@ -1,0 +1,11 @@
+adapter = "atcoder"
+input = "https://atcoder.jp/contests/abc400/tasks/abc400_a"
+selection = "problem"
+expect = {identity = "atcoder:abc400_a", url = "https://atcoder.jp/contests/abc400/tasks/abc400_a", kind = "batch", limits = {memory_bytes = 1024}, availability = {title = true, kind = true, time_ms = false, memory_bytes = true}, warnings = ["limits_unparsed{time_ms}"], samples = [{input = "1 2\n", answer = "3\n"}], title = "New Problem"}
+[[exchange]]
+url = "https://atcoder.jp/contests/abc400/tasks/abc400_a"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

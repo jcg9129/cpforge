@@ -1,0 +1,11 @@
+adapter = "atcoder"
+input = "https://atcoder.jp/contests/abc400/tasks"
+selection = "contest"
+expect = {identity = "atcoder:abc400", url = "https://atcoder.jp/contests/abc400/tasks", title = "New Contest", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["1", "atcoder:abc400_1"], ["2", "atcoder:abc400_2"], ["3", "atcoder:abc400_3"], ["4", "atcoder:abc400_4"], ["5", "atcoder:abc400_5"], ["6", "atcoder:abc400_6"], ["7", "atcoder:abc400_7"], ["8", "atcoder:abc400_8"], ["9", "atcoder:abc400_9"], ["10", "atcoder:abc400_10"], ["11", "atcoder:abc400_11"], ["12", "atcoder:abc400_12"], ["13", "atcoder:abc400_13"], ["14", "atcoder:abc400_14"], ["15", "atcoder:abc400_15"], ["16", "atcoder:abc400_16"], ["17", "atcoder:abc400_17"], ["18", "atcoder:abc400_18"], ["19", "atcoder:abc400_19"], ["20", "atcoder:abc400_20"], ["21", "atcoder:abc400_21"], ["22", "atcoder:abc400_22"], ["23", "atcoder:abc400_23"], ["24", "atcoder:abc400_24"], ["25", "atcoder:abc400_25"], ["26", "atcoder:abc400_26"], ["27", "atcoder:abc400_27"], ["28", "atcoder:abc400_28"], ["29", "atcoder:abc400_29"], ["30", "atcoder:abc400_30"], ["31", "atcoder:abc400_31"], ["32", "atcoder:abc400_32"], ["33", "atcoder:abc400_33"], ["34", "atcoder:abc400_34"], ["35", "atcoder:abc400_35"], ["36", "atcoder:abc400_36"], ["37", "atcoder:abc400_37"], ["38", "atcoder:abc400_38"], ["39", "atcoder:abc400_39"], ["40", "atcoder:abc400_40"], ["41", "atcoder:abc400_41"], ["42", "atcoder:abc400_42"], ["43", "atcoder:abc400_43"], ["44", "atcoder:abc400_44"], ["45", "atcoder:abc400_45"], ["46", "atcoder:abc400_46"], ["47", "atcoder:abc400_47"], ["48", "atcoder:abc400_48"], ["49", "atcoder:abc400_49"], ["50", "atcoder:abc400_50"], ["51", "atcoder:abc400_51"]]}
+[[exchange]]
+url = "https://atcoder.jp/contests/abc400/tasks"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

@@ -1,0 +1,11 @@
+adapter = "atcoder"
+input = "https://atcoder.jp/contests/abc400/tasks/abc400_a"
+selection = "problem"
+expect = {failure = "not_available"}
+[[exchange]]
+url = "https://atcoder.jp/contests/abc400/tasks/abc400_a"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

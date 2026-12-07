@@ -1,0 +1,11 @@
+adapter = "atcoder"
+input = "https://atcoder.jp/contests/abc400"
+selection = "contest"
+expect = {identity = "atcoder:abc400", url = "https://atcoder.jp/contests/abc400/tasks", title = "New Contest", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["A", "atcoder:abc400_a"], ["B", "atcoder:abc400_b"], ["C", "atcoder:abc400_c"]]}
+[[exchange]]
+url = "https://atcoder.jp/contests/abc400/tasks"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

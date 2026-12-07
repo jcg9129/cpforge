@@ -1,0 +1,541 @@
+//! Adapter results and the single-request seam into the cached dispatcher.
+use super::{Document, ParseFailure, atcoder, cses, dom::Element};
+pub use crate::storage::fetch::engine::ParsedProblem as Problem;
+use crate::{
+    http::{
+        Failure,
+        cache::CachedDispatcher,
+        dispatcher::{Policy, Response},
+        permit::Host,
+    },
+    names::RemoteIdentity,
+    storage::fetch::engine::ParsedProblem,
+    supervisor::CancelToken,
+};
+use reqwest::{Url, header::HeaderMap};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProblemRef {
+    pub identity: RemoteIdentity,
+    pub url: String,
+    pub(crate) contest: Option<String>,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContestRef {
+    pub identity: String,
+    pub url: String,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SectionRef {
+    pub task: Option<ProblemRef>,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Resolved {
+    Problem(ProblemRef),
+    Contest(ContestRef),
+    Section(SectionRef),
+}
+
+/// A list URL alone cannot identify a section; supply its member task via SectionRef.
+pub fn resolve(input: &str) -> Result<Resolved, Failure> {
+    let url = Url::parse(input).map_err(|_| fail("unsupported", "url"))?;
+    // URL parsers erase empty userinfo, so inspect the authority as well.
+    let authority = input
+        .trim()
+        .split_once(':')
+        .map_or(input, |(_, rest)| rest)
+        .trim_start_matches(['/', '\\'])
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .unwrap_or("");
+    if !url.username().is_empty() || url.password().is_some() || authority.contains('@') {
+        return Err(fail("unsupported", "userinfo"));
+    }
+    if !matches!(url.scheme(), "http" | "https") || url.port().is_some() {
+        return Err(fail("unsupported", "url"));
+    }
+    let path = url.path().strip_suffix('/').unwrap_or(url.path());
+    let parts: Vec<_> = path.split('/').collect();
+    let problem = |site: &str, native: &str, canonical: String, contest: Option<String>| {
+        let identity = RemoteIdentity::parse(&format!("{site}:{native}"))
+            .map_err(|_| fail("unsupported", "url"))?;
+        Ok(Resolved::Problem(ProblemRef {
+            identity,
+            url: canonical,
+            contest,
+        }))
+    };
+    match (url.host_str(), parts.as_slice()) {
+        (Some("atcoder.jp"), ["", "contests", c, "tasks", t]) => {
+            RemoteIdentity::parse(&format!("atcoder:{c}"))
+                .map_err(|_| fail("unsupported", "url"))?;
+            problem(
+                "atcoder",
+                t,
+                format!("https://atcoder.jp/contests/{c}/tasks/{t}"),
+                Some((*c).into()),
+            )
+        }
+        (Some("atcoder.jp"), ["", "contests", c] | ["", "contests", c, "tasks"]) => {
+            let identity = RemoteIdentity::parse(&format!("atcoder:{c}"))
+                .map_err(|_| fail("unsupported", "url"))?;
+            Ok(Resolved::Contest(ContestRef {
+                identity: identity.to_string(),
+                url: format!("https://atcoder.jp/contests/{c}/tasks"),
+            }))
+        }
+        (Some("cses.fi"), ["", "problemset", "task" | "view", n]) => problem(
+            "cses",
+            n,
+            format!("https://cses.fi/problemset/task/{n}"),
+            None,
+        ),
+        // The member task is supplied before fetching a section.
+        (Some("cses.fi"), ["", "problemset"] | ["", "problemset", "list"]) => {
+            Ok(Resolved::Section(SectionRef { task: None }))
+        }
+        _ => Err(fail("unsupported", "url")),
+    }
+}
+
+#[derive(Debug)]
+pub struct Provenance {
+    pub url: String,
+    pub final_url: String,
+    pub fetched_at: String,
+    pub status: u16,
+    pub body_sha256: String,
+    pub from_cache: bool,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Availability {
+    pub title: bool,
+    pub kind: bool,
+    pub time_ms: bool,
+    pub memory_bytes: bool,
+}
+#[derive(Debug)]
+pub struct Fetched<T> {
+    pub parsed: T,
+    pub provenance: Provenance,
+    pub warnings: Vec<String>,
+    pub availability: Availability,
+}
+#[derive(Debug)]
+pub struct Member {
+    pub label: String,
+    pub problem: ProblemRef,
+}
+#[derive(Debug)]
+pub struct ParsedContest {
+    pub identity: String,
+    pub url: String,
+    pub title: Option<String>,
+    pub members: Vec<Member>,
+}
+#[derive(Debug)]
+pub struct ProblemSet {
+    pub site: &'static str,
+    pub section: String,
+    pub members: Vec<Member>,
+}
+
+/// Refusals after enumeration and before any member request or transaction.
+#[derive(Debug, Eq, PartialEq)]
+pub enum SelectionFailure {
+    UnknownLabel(String),
+    TooLarge(usize),
+}
+impl std::fmt::Display for SelectionFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownLabel(label) => write!(f, "unknown_label: {label}"),
+            Self::TooLarge(count) => write!(f, "selection_too_large{{{count}}}"),
+        }
+    }
+}
+impl std::error::Error for SelectionFailure {}
+/// Apply the storage selection bound while preserving enumeration order.
+pub fn select_members<'a>(
+    members: &'a [Member],
+    only: &[String],
+) -> Result<Vec<&'a Member>, SelectionFailure> {
+    for label in only {
+        if !members.iter().any(|m| m.label == *label) {
+            return Err(SelectionFailure::UnknownLabel(label.clone()));
+        }
+    }
+    let selected: Vec<_> = members
+        .iter()
+        .filter(|m| only.is_empty() || only.contains(&m.label))
+        .collect();
+    if selected.len() > 50 {
+        return Err(SelectionFailure::TooLarge(selected.len()));
+    }
+    Ok(selected)
+}
+
+pub(crate) fn fail(class: &'static str, reason: &'static str) -> Failure {
+    Failure {
+        class,
+        reason,
+        retry_at_ms: None,
+    }
+}
+impl From<ParseFailure> for Failure {
+    fn from(value: ParseFailure) -> Self {
+        fail(value.class(), value.reason())
+    }
+}
+
+/// Each site's table contains every selector and text marker, including hints.
+#[derive(Clone, Copy, Debug)]
+pub struct Marker {
+    pub tag: &'static str,
+    pub id: &'static str,
+    pub class: &'static str,
+    pub text: &'static str,
+}
+impl Marker {
+    pub const fn new(
+        tag: &'static str,
+        id: &'static str,
+        class: &'static str,
+        text: &'static str,
+    ) -> Self {
+        Self {
+            tag,
+            id,
+            class,
+            text,
+        }
+    }
+    pub(crate) fn matches(self, e: Element<'_>) -> bool {
+        (self.tag.is_empty() || e.is_tag(self.tag))
+            && (self.id.is_empty()
+                || e.attr("id").is_some_and(|id| {
+                    self.id
+                        .strip_suffix('*')
+                        .map_or(id == self.id, |prefix| id.starts_with(prefix))
+                }))
+            && (self.class.is_empty() || e.has_class(self.class))
+            && (self.text.is_empty() || collapse(&e.text()).to_lowercase().contains(self.text))
+    }
+    pub(crate) fn find(self, doc: &Document) -> Vec<Element<'_>> {
+        doc.elements().filter(|&e| self.matches(e)).collect()
+    }
+}
+pub(crate) fn collapse(s: &str) -> String {
+    s.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+}
+pub(crate) fn unique(marker: Marker, doc: &Document) -> Result<Element<'_>, Failure> {
+    let found = marker.find(doc);
+    if found.len() != 1 {
+        return Err(fail("unrecognized", "markers"));
+    }
+    Ok(found[0])
+}
+pub(crate) fn classify(doc: &Document, groups: &[(&str, &[Marker])]) -> Result<(), Failure> {
+    for &(class, markers) in groups {
+        if markers.iter().any(|m| !m.find(doc).is_empty()) {
+            return Err(fail(
+                match class {
+                    "challenge" => "challenge",
+                    "auth_required" => "auth_required",
+                    "not_available" => "not_available",
+                    _ => "not_found",
+                },
+                "",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) enum Page<'a> {
+    Problem(&'a ProblemRef),
+    Contest(&'a ContestRef),
+    Section,
+}
+impl Page<'_> {
+    fn host(&self) -> Host {
+        match self {
+            Self::Problem(p) if p.identity.site().as_str() == "cses" => Host::Cses,
+            Self::Section => Host::Cses,
+            _ => Host::AtCoder,
+        }
+    }
+    fn url(&self) -> &str {
+        match self {
+            Self::Problem(p) => &p.url,
+            Self::Contest(c) => &c.url,
+            Self::Section => "https://cses.fi/problemset/",
+        }
+    }
+    fn recognize(&self, doc: &Document) -> Result<(), Failure> {
+        match self {
+            Self::Problem(_) if self.host() == Host::AtCoder => atcoder::recognize(doc, false),
+            Self::Contest(_) => atcoder::recognize(doc, true),
+            Self::Problem(_) => cses::recognize(doc, false),
+            Self::Section => cses::recognize(doc, true),
+        }
+    }
+}
+impl Policy for Page<'_> {
+    fn redirect(&self, target: &Url) -> Result<(), Failure> {
+        if target.path().starts_with("/login") {
+            return Err(fail("auth_required", ""));
+        }
+        let resolved = resolve(target.as_str());
+        let same = match (self, resolved) {
+            (Self::Problem(want), Ok(Resolved::Problem(got))) => want.identity == got.identity,
+            (Self::Contest(want), Ok(Resolved::Contest(got))) => {
+                if want.identity == got.identity
+                    && !target.path().trim_end_matches('/').ends_with("/tasks")
+                {
+                    return Err(fail("not_available", ""));
+                }
+                want.identity == got.identity
+            }
+            (Self::Section, _) => {
+                target.host_str() == Some("cses.fi")
+                    && matches!(
+                        target.path().trim_end_matches('/'),
+                        "/problemset" | "/problemset/list"
+                    )
+            }
+            _ => false,
+        };
+        if same {
+            Ok(())
+        } else {
+            Err(fail("unrecognized", "redirect"))
+        }
+    }
+    fn body(&self, _: u16, headers: &HeaderMap, bytes: &[u8]) -> Result<(), Failure> {
+        let content_type = headers
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok());
+        self.recognize(&Document::parse(bytes, content_type)?)
+    }
+}
+fn provenance(url: &str, response: &Response) -> Result<Provenance, Failure> {
+    let seconds =
+        i64::try_from(response.fetched_at_ms / 1000).map_err(|_| fail("parser_failure", "time"))?;
+    let fetched_at = jiff::Timestamp::from_second(seconds)
+        .map_err(|_| fail("parser_failure", "time"))?
+        .to_string();
+    Ok(Provenance {
+        url: url.into(),
+        final_url: response.final_url.to_string(),
+        fetched_at,
+        status: response.status,
+        body_sha256: response.body_sha256.clone(),
+        from_cache: response.from_cache,
+    })
+}
+async fn page(
+    http: &mut CachedDispatcher,
+    page: &Page<'_>,
+    cancel: &CancelToken,
+) -> Result<(Document, Provenance), Failure> {
+    let response = http.get(page.host(), page.url(), page, cancel).await?;
+    page.redirect(&response.final_url)?;
+    Ok((
+        Document::parse(&response.body, response.content_type.as_deref())?,
+        provenance(page.url(), &response)?,
+    ))
+}
+pub async fn fetch_problem(
+    http: &mut CachedDispatcher,
+    reference: &ProblemRef,
+    language: atcoder::Language,
+    cancel: &CancelToken,
+) -> Result<Fetched<Box<ParsedProblem>>, Failure> {
+    let (doc, provenance) = page(http, &Page::Problem(reference), cancel).await?;
+    let (mut parsed, warnings) = if reference.identity.site().as_str() == "atcoder" {
+        atcoder::parse(&doc, reference, language)?
+    } else {
+        cses::parse(&doc, reference)?
+    };
+    parsed.fetched_at.clone_from(&provenance.fetched_at);
+    let availability = Availability {
+        title: parsed.title.is_some(),
+        kind: parsed.kind.is_some(),
+        time_ms: parsed.time_ms.is_some(),
+        memory_bytes: parsed.memory_bytes.is_some(),
+    };
+    Ok(Fetched {
+        parsed,
+        provenance,
+        warnings,
+        availability,
+    })
+}
+pub async fn fetch_contest(
+    http: &mut CachedDispatcher,
+    reference: &ContestRef,
+    cancel: &CancelToken,
+) -> Result<Fetched<ParsedContest>, Failure> {
+    let (doc, provenance) = page(http, &Page::Contest(reference), cancel).await?;
+    let (parsed, warnings) = atcoder::contest(&doc, reference)?;
+    let availability = Availability {
+        title: parsed.title.is_some(),
+        ..Availability::default()
+    };
+    Ok(Fetched {
+        parsed,
+        provenance,
+        warnings,
+        availability,
+    })
+}
+pub async fn fetch_section(
+    http: &mut CachedDispatcher,
+    reference: &SectionRef,
+    cancel: &CancelToken,
+) -> Result<Fetched<ProblemSet>, Failure> {
+    if reference
+        .task
+        .as_ref()
+        .is_none_or(|p| p.identity.site().as_str() != "cses")
+    {
+        return Err(fail("unsupported", "url"));
+    }
+    let (doc, provenance) = page(http, &Page::Section, cancel).await?;
+    Ok(Fetched {
+        parsed: cses::section(&doc, reference)?,
+        provenance,
+        warnings: Vec::new(),
+        availability: Availability::default(),
+    })
+}
+
+pub(crate) fn metadata(
+    reference: &ProblemRef,
+    title: Element<'_>,
+    limits: &[Element<'_>],
+    units: &[(&str, u64)],
+    warnings: &mut Vec<String>,
+) -> Box<ParsedProblem> {
+    let title = collapse(&title.text());
+    let title = title
+        .split_once(" - ")
+        .filter(|(label, _)| crate::add::validate_label(label).is_ok())
+        .map_or(title.as_str(), |(_, rest)| rest)
+        .to_owned();
+    let title = if title.is_empty() || title.len() > 1024 {
+        warnings.push("title_unparsed".into());
+        None
+    } else {
+        Some(title)
+    };
+    let text = limits
+        .iter()
+        .map(|e| {
+            let mut text = String::new();
+            e.visit_text(|s| text.push_str(s), true);
+            collapse(&text)
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let time_ms = quantity(&text, units);
+    let memory_bytes = quantity(
+        &text,
+        &[
+            ("KB", 1 << 10),
+            ("KiB", 1 << 10),
+            ("MB", 1 << 20),
+            ("MiB", 1 << 20),
+            ("GB", 1 << 30),
+            ("GiB", 1 << 30),
+        ],
+    );
+    if time_ms.is_none() {
+        warnings.push("limits_unparsed{time_ms}".into());
+    }
+    if memory_bytes.is_none() {
+        warnings.push("limits_unparsed{memory_bytes}".into());
+    }
+    Box::new(ParsedProblem {
+        identity: reference.identity.to_string(),
+        url: reference.url.clone(),
+        title,
+        kind: Some("batch".into()),
+        time_ms,
+        memory_bytes,
+        samples: Vec::new(),
+        fetched_at: String::new(),
+    })
+}
+// Decimal arithmetic avoids rounding a fractional millisecond or crossing 2^53.
+fn quantity(text: &str, units: &[(&str, u64)]) -> Option<i64> {
+    let words: Vec<_> = text.split_ascii_whitespace().collect();
+    for pair in words.windows(2) {
+        let unit = pair[1].trim_end_matches([';', ',', '.', ')']);
+        let Some((_, scale)) = units.iter().find(|(name, _)| *name == unit) else {
+            continue;
+        };
+        let number = pair[0];
+        let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+        let fraction = fraction.trim_end_matches('0');
+        if whole.is_empty()
+            || !whole
+                .bytes()
+                .chain(fraction.bytes())
+                .all(|b| b.is_ascii_digit())
+            || fraction.len() > 30
+        {
+            return None;
+        }
+        let denominator = 10u128.checked_pow(fraction.len() as u32)?;
+        let numerator = whole
+            .parse::<u128>()
+            .ok()?
+            .checked_mul(denominator)?
+            .checked_add(if fraction.is_empty() {
+                0
+            } else {
+                fraction.parse().ok()?
+            })?;
+        let scaled = numerator.checked_mul(u128::from(*scale))?;
+        if scaled % denominator != 0 {
+            return None;
+        }
+        let value = scaled / denominator;
+        return (value > 0 && value <= (1 << 53)).then_some(value as i64);
+    }
+    None
+}
+pub(crate) fn hints(text: &str, tolerance: &[&str], multiple: &[&str], warnings: &mut Vec<String>) {
+    let text = collapse(text).to_lowercase();
+    if tolerance.iter().any(|s| text.contains(s)) {
+        warnings.push("tolerance_hint".into());
+    }
+    if multiple.iter().any(|s| text.contains(s)) {
+        warnings.push("multiple_answers_hint".into());
+    }
+}
+pub(crate) fn member(base: &str, href: &str) -> Result<ProblemRef, Failure> {
+    let authority = href
+        .split_once(':')
+        .map(|(_, rest)| rest)
+        .or_else(|| href.starts_with("//").then_some(href));
+    if authority.is_some_and(|rest| {
+        rest.trim_start_matches(['/', '\\'])
+            .split(['/', '\\', '?', '#'])
+            .next()
+            .unwrap_or("")
+            .contains('@')
+    }) {
+        return Err(fail("parser_failure", "member"));
+    }
+
+    let url = Url::parse(base)
+        .and_then(|u| u.join(href))
+        .map_err(|_| fail("parser_failure", "member"))?;
+    match resolve(url.as_str()) {
+        Ok(Resolved::Problem(p)) => Ok(p),
+        _ => Err(fail("parser_failure", "member")),
+    }
+}

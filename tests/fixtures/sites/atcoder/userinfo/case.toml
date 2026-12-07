@@ -1,0 +1,4 @@
+adapter = "atcoder"
+input = "https://@atcoder.jp/contests/abc400/tasks/abc400_a"
+selection = "problem"
+expect = {failure = "unsupported", reason = "userinfo"}

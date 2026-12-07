@@ -4,9 +4,17 @@
 //! or selecting samples. A missing sample is an adapter pairing decision; an
 //! existing empty sample is a successful zero-byte result.
 
+mod adapter;
+pub mod atcoder;
+pub mod cses;
 pub mod dom;
 mod sample;
 
+pub use adapter::{
+    Availability, ContestRef, Fetched, Member, ParsedContest, Problem, ProblemRef, ProblemSet,
+    Provenance, Resolved, SectionRef, SelectionFailure, fetch_contest, fetch_problem,
+    fetch_section, resolve, select_members,
+};
 pub use dom::Document;
 pub use sample::canonical_sample;
 
@@ -50,3 +58,6 @@ impl std::error::Error for ParseFailure {}
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "http-test-hooks"))]
+mod fixtures;

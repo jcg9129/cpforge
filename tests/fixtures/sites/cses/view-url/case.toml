@@ -1,0 +1,11 @@
+adapter = "cses"
+input = "https://cses.fi/problemset/view/1"
+selection = "problem"
+expect = {identity = "cses:1", url = "https://cses.fi/problemset/task/1", kind = "batch", limits = {time_ms = 2000, memory_bytes = 1073741824}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "1 2\n", answer = "3\n"}], title = "New Problem"}
+[[exchange]]
+url = "https://cses.fi/problemset/task/1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"
