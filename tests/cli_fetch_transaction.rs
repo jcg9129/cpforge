@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use cpforge::storage::fetch_test::{Attempt, ParsedProblem};
 use sha2::{Digest, Sha256};
 use storage_support::Directory;
-use toml_edit::DocumentMut;
+use toml_edit::{DocumentMut, Item, value};
 
 const ID: &str = "atcoder:abc400_a";
 const NAME: &str = "atcoder-abc400_a";
@@ -92,6 +92,68 @@ fn fixture() -> Directory {
     root
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scenario {
+    R,
+    M,
+    A,
+    X,
+}
+impl Scenario {
+    fn setting(self) -> &'static str {
+        match self {
+            Self::R => "R",
+            Self::M => "M",
+            Self::A => "A",
+            Self::X => "X",
+        }
+    }
+    fn fixture(self) -> Directory {
+        let root = fixture();
+        if self == Self::A {
+            fs::remove_file(root.path(problem("tests.toml"))).unwrap();
+            fs::remove_dir_all(root.path(problem("tests"))).unwrap();
+            let mut doc = document(&root, &problem("problem.toml"));
+            doc["problem"]["title"] = value("New");
+            write(&root, &problem("problem.toml"), doc.to_string());
+        }
+        root
+    }
+    fn parsed(self) -> Box<ParsedProblem> {
+        let mut parsed = parsed();
+        if self == Self::M {
+            parsed.samples = (1..=2)
+                .map(|k| {
+                    [
+                        format!("old input {k}\n").into_bytes(),
+                        format!("old answer {k}\n").into_bytes(),
+                    ]
+                })
+                .collect();
+        }
+        parsed
+    }
+    fn planned(self) -> &'static [&'static str] {
+        match self {
+            Self::M => &[],
+            Self::A => &[
+                "sample-1.in",
+                "sample-1.ans",
+                "sample-2.in",
+                "sample-2.ans",
+                "sample-3.in",
+                "sample-3.ans",
+            ],
+            Self::R | Self::X => &PLANNED,
+        }
+    }
+    fn command(self, root: &Directory, txn: &str) -> Command {
+        let mut cmd = command(root, true, txn);
+        cmd.env("CPF_FETCH_SCENARIO", self.setting());
+        cmd
+    }
+}
+
 fn command(root: &Directory, driver: bool, txn: &str) -> Command {
     let mut cmd = if driver {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
@@ -116,20 +178,26 @@ fn command(root: &Directory, driver: bool, txn: &str) -> Command {
         .env_remove("CPF_STORAGE_CRASH_FILE")
         .env_remove("CPF_STORAGE_PAUSE_AT")
         .env_remove("CPF_STORAGE_FSYNC_TRACE")
-        .env_remove("CPF_FETCH_RECOVER_ONLY")
+        .env_remove("CPF_FETCH_SCENARIO")
         .env_remove("CPF_FETCH_EXPECT_FAILED")
         .env("CPF_STORAGE_BARRIER_DIR", &root.0)
         .stdin(Stdio::null());
     cmd
 }
 fn spawn(root: &Directory, cmd: &mut Command) -> Child {
-    let log = fs::File::create(root.path("driver.log")).unwrap();
+    spawn_logged(root, cmd, "driver.log")
+}
+fn spawn_logged(root: &Directory, cmd: &mut Command, log: &str) -> Child {
+    let log = fs::File::create(root.path(log)).unwrap();
     cmd.stdout(log.try_clone().unwrap())
         .stderr(log)
         .spawn()
         .unwrap()
 }
-fn wait(root: &Directory, mut child: Child, success: bool) {
+fn wait(root: &Directory, child: Child, success: bool) {
+    wait_logged(root, child, success, "driver.log");
+}
+fn wait_logged(root: &Directory, mut child: Child, success: bool, log: &str) {
     let until = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -137,7 +205,7 @@ fn wait(root: &Directory, mut child: Child, success: bool) {
                 status.success(),
                 success,
                 "{}",
-                fs::read_to_string(root.path("driver.log")).unwrap()
+                fs::read_to_string(root.path(log)).unwrap()
             );
             return;
         }
@@ -199,12 +267,14 @@ fn prepared_adapter_driver() {
         );
     }
     let lock = cpforge::storage::WorkspaceLock::new(root).unwrap();
-    if std::env::var_os("CPF_FETCH_RECOVER_ONLY").is_some() {
-        drop(lock.acquire("reconcile fixture").unwrap());
-        return;
-    }
+    let scenario = match std::env::var("CPF_FETCH_SCENARIO").as_deref() {
+        Ok("M") => Scenario::M,
+        Ok("A") => Scenario::A,
+        Ok("X") => Scenario::X,
+        _ => Scenario::R,
+    };
     let attempt = Attempt::prepare(&lock, ID, TIME).unwrap();
-    let outcome = attempt.finish(&lock, Ok(parsed()), TIME);
+    let outcome = attempt.finish(&lock, Ok(scenario.parsed()), TIME);
     if std::env::var_os("CPF_FETCH_EXPECT_FAILED").is_some() {
         assert_eq!(outcome.outcome, "failed", "{outcome:?}");
         assert!(outcome.findings.iter().any(|f| f == "name_taken"));
@@ -253,68 +323,126 @@ fn histories(root: &Directory) -> BTreeMap<String, Vec<u8>> {
         .filter(|(p, _)| p.starts_with("txn-"))
         .collect()
 }
-#[allow(clippy::too_many_arguments)] // Matrix expectations keep the independent crash-state dimensions explicit.
+fn bytes(root: &Directory, path: &str) -> Option<Vec<u8>> {
+    match fs::read(root.path(path)) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("read {path}: {error}"),
+    }
+}
+fn assert_clean(root: &Directory) {
+    assert!(!root.path(fetch("journal.toml")).exists());
+    for parent in [".cpforge/downloads", ".cpforge/staging"] {
+        match fs::read_dir(root.path(parent)) {
+            Ok(entries) => assert_eq!(entries.count(), 0, "leftovers in {parent}"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("inspect {parent}: {error}"),
+        }
+    }
+    // Exclude the lock: Windows forbids reading it while the fetch barrier holds it.
+    for parent in ["problems", ".cpforge/fetch"] {
+        assert!(
+            tree(&root.path(parent))
+                .keys()
+                .all(|p| !p.split('/').any(|n| n.starts_with(".cpf-tmp-")))
+        );
+    }
+}
 fn recovered(
     root: &Directory,
     reference: &Directory,
     initial: &Directory,
-    count: usize,
-    committed: bool,
-    interrupted: bool,
-    journal: bool,
+    scenario: Scenario,
+    cell: &Cell,
 ) {
-    assert!(!root.path(fetch("journal.toml")).exists());
-    assert!(tree(&root.path(".cpforge/downloads")).is_empty());
-    let expected = if committed { reference } else { initial };
+    assert_clean(root);
+    let expected = if cell.committed { reference } else { initial };
     assert_eq!(
-        fs::read(root.path(problem("tests.toml"))).unwrap(),
-        fs::read(expected.path(problem("tests.toml"))).unwrap()
+        bytes(root, &problem("tests.toml")),
+        bytes(expected, &problem("tests.toml"))
     );
     assert_eq!(
-        fs::read(root.path(problem("problem.toml"))).unwrap(),
-        fs::read(if interrupted { initial } else { expected }.path(problem("problem.toml")))
-            .unwrap()
+        bytes(root, &problem("problem.toml")),
+        bytes(
+            if cell.interrupted { initial } else { expected },
+            &problem("problem.toml")
+        )
     );
+    for path in ["cpforge.toml", "user.toml"] {
+        assert_eq!(bytes(root, path), bytes(initial, path));
+    }
     let mut files = tree(&initial.path(problem("tests")));
     let upstream = tree(&reference.path(problem("tests")));
-    for name in PLANNED.iter().take(count) {
+    for name in scenario.planned().iter().take(cell.files) {
         files.insert((*name).into(), upstream[*name].clone());
+    }
+    if cell.aborted {
+        files.insert("sample-2.r2.ans".into(), b"user file".to_vec());
     }
     assert_eq!(tree(&root.path(problem("tests"))), files);
     let records = histories(root);
-    if committed {
+    if cell.committed || cell.aborted {
         assert_eq!(records, histories(reference));
-    } else if count == 0 {
+    } else if cell.files == 0 {
         assert!(records.is_empty());
     } else {
         assert_eq!(records.len(), 1);
         let h = document(root, &fetch(&format!("txn-{TXN}.toml")));
+        let reference = document(reference, &fetch(&format!("txn-{TXN}.toml")));
         assert_eq!(h["outcome"].as_str(), Some("rolled_back"));
+        for key in ["schema", "txn", "identity", "fetched_at", "url", "pair"] {
+            assert_eq!(
+                h.get(key).map(ToString::to_string),
+                reference.get(key).map(ToString::to_string)
+            );
+        }
         let files = h["file"].as_array_of_tables().unwrap();
-        assert_eq!(files.len(), count);
-        for (file, name) in files.iter().zip(PLANNED) {
+        assert_eq!(files.len(), cell.files);
+        for (file, name) in files.iter().zip(scenario.planned()) {
             assert_eq!(
                 file["path"].as_str(),
                 Some(format!("tests/{name}").as_str())
             );
             assert_eq!(
                 file["sha256"].as_str(),
-                Some(hash(&upstream[name]).as_str())
+                Some(hash(&upstream[*name]).as_str())
             );
             assert_eq!(file["role"].as_str(), Some("unreferenced"));
+            let original = reference["file"]
+                .as_array_of_tables()
+                .unwrap()
+                .iter()
+                .find(|f| f["path"].as_str() == file["path"].as_str())
+                .unwrap();
+            for key in ["side", "ordinal"] {
+                assert_eq!(file[key].to_string(), original[key].to_string());
+            }
         }
     }
-    if journal {
+    if cell.journal {
         let status = document(root, &fetch("status.toml"));
+        assert_eq!(status["txn"].as_str(), Some(TXN));
         assert_eq!(
             status["outcome"].as_str(),
-            Some(if committed {
+            Some(if cell.committed {
                 "committed"
             } else {
                 "rolled_back"
             })
         );
         assert_eq!(status["recovered"].as_bool(), Some(true));
+        if cell.interrupted_finding {
+            assert!(
+                status
+                    .get("finding")
+                    .and_then(Item::as_array_of_tables)
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["kind"].as_str() == Some("metadata_not_applied:interrupted"))
+            );
+        }
+    } else if !cell.committed {
+        assert!(!root.path(fetch("status.toml")).exists());
     }
 }
 
@@ -324,7 +452,9 @@ struct Cell {
     files: usize,
     committed: bool,
     interrupted: bool,
+    interrupted_finding: bool,
     journal: bool,
+    aborted: bool,
     recovery: Vec<&'static str>,
 }
 fn cells() -> Vec<Cell> {
@@ -343,7 +473,9 @@ fn cells() -> Vec<Cell> {
             files,
             committed,
             interrupted,
+            interrupted_finding: interrupted,
             journal,
+            aborted: false,
             recovery,
         })
     };
@@ -452,80 +584,402 @@ fn cells() -> Vec<Cell> {
     }
     cells
 }
-fn killed(root: &Directory, cell: &Cell) {
-    let child = spawn(
-        root,
-        command(root, true, TXN).env("CPF_STORAGE_CRASH_AT", &cell.point),
-    );
-    wait(root, child, false);
+fn cells_for(scenario: Scenario) -> Vec<Cell> {
+    let mut cells = cells();
+    match scenario {
+        Scenario::R => {}
+        Scenario::M => {
+            cells.retain(|c| !c.point.contains('#') && c.point != "fetch.files_published");
+            for cell in &mut cells {
+                cell.files = 0;
+                if cell.point == "fetch.journal_published" {
+                    cell.committed = true;
+                    cell.recovery = vec![
+                        "catalog_validated",
+                        "catalog_committed",
+                        "metadata_prepared",
+                        "metadata_validated",
+                        "metadata_committed",
+                        "history_published",
+                    ];
+                }
+            }
+        }
+        Scenario::A => {
+            cells.retain(|c| {
+                !c.point.starts_with("file_noclobber.") && !c.point.starts_with("fetch.metadata_")
+            });
+            for cell in &mut cells {
+                cell.recovery.retain(|p| !p.starts_with("metadata_"));
+                if cell.point == "fetch.file_published#6" || cell.point == "fetch.files_published" {
+                    cell.recovery.insert(0, "catalog_created");
+                }
+            }
+            let mut created = cells
+                .iter()
+                .find(|c| c.point == "fetch.catalog_validated")
+                .unwrap()
+                .clone();
+            created.point = "fetch.catalog_created".into();
+            cells.push(created);
+        }
+        Scenario::X => {
+            cells.retain(|c| {
+                [
+                    "fetch.area_created",
+                    "fetch.prepared",
+                    "fetch.downloaded",
+                    "fetch.revalidated",
+                    "fetch.journal_published",
+                ]
+                .contains(&c.point.as_str())
+                    || (1..=3).any(|i| {
+                        c.point == format!("fetch.before_publish#{i}")
+                            || c.point == format!("fetch.file_published#{i}")
+                    })
+            });
+            cells.push(Cell {
+                point: "fetch.abort_recorded".into(),
+                files: 3,
+                committed: false,
+                interrupted: false,
+                interrupted_finding: false,
+                journal: true,
+                aborted: true,
+                recovery: vec![],
+            });
+        }
+    }
+    cells
+}
+fn collision(root: &Directory, crash: Option<&str>) {
+    let mut cmd = Scenario::X.command(root, TXN);
+    cmd.env("CPF_FETCH_EXPECT_FAILED", "1")
+        .env("CPF_STORAGE_PAUSE_AT", "fetch.before_publish#4");
+    if let Some(point) = crash {
+        cmd.env("CPF_STORAGE_CRASH_AT", point);
+    }
+    let mut child = spawn(root, &mut cmd);
+    paused(root, &mut child, "CPF-PAUSED fetch.before_publish#4");
+    write(root, &problem("tests/sample-2.r2.ans"), b"user file");
+    fs::write(root.path("fetch.before_publish#4.release"), b"release").unwrap();
+    wait(root, child, crash.is_none());
+}
+fn killed_for(root: &Directory, scenario: Scenario, cell: &Cell) {
+    if cell.aborted {
+        collision(root, Some(&cell.point));
+    } else {
+        let child = spawn(
+            root,
+            scenario
+                .command(root, TXN)
+                .env("CPF_STORAGE_CRASH_AT", &cell.point),
+        );
+        wait(root, child, false);
+    }
     assert!(
         fs::read_to_string(root.path("driver.log"))
             .unwrap()
             .contains(&format!("CPF-CRASH-AT {}", cell.point))
     );
 }
+fn killed(root: &Directory, cell: &Cell) {
+    killed_for(root, Scenario::R, cell);
+}
 
-#[test]
-fn refetch_crash_matrix_r_and_reconciliation_kills() {
-    let reference = fixture();
-    run(&reference);
-    let initial = fixture();
-    for cell in cells() {
-        for via_fetch in [true, false] {
-            let root = fixture();
-            killed(&root, &cell);
-            if via_fetch {
-                let release = root.path("fetch.after_reconcile.release");
-                let mut child = spawn(
-                    &root,
-                    command(&root, true, NEXT).env("CPF_STORAGE_PAUSE_AT", "fetch.after_reconcile"),
-                );
-                paused(&root, &mut child, "CPF-PAUSED fetch.after_reconcile");
-                recovered(
-                    &root,
-                    &reference,
-                    &initial,
-                    cell.files,
-                    cell.committed,
-                    cell.interrupted,
-                    cell.journal,
-                );
-                fs::write(release, b"release").unwrap();
-                wait(&root, child, true);
-                assert!(!root.path(fetch("journal.toml")).exists());
-                let catalog = document(&root, &problem("tests.toml"));
-                assert_eq!(catalog["fetch"]["upstream_samples"].as_integer(), Some(3));
-                assert_eq!(catalog["fetch"]["max_ordinal"].as_integer(), Some(3));
-                assert_eq!(
-                    document(&root, &problem("problem.toml"))["problem"]["title"].as_str(),
-                    Some("New")
-                );
-                for entry in catalog["test"].as_array_of_tables().unwrap() {
-                    for side in ["input", "answer"] {
-                        assert!(root.path(problem(entry[side].as_str().unwrap())).is_file());
-                    }
+fn recover_via_fsck(root: &Directory) {
+    // Clean reclaims scratch only; even a fully published transaction stays pending.
+    let before = tree(&root.path(format!(".cpforge/fetch/{NAME}")));
+    let catalog = bytes(root, &problem("tests.toml"));
+    let metadata = bytes(root, &problem("problem.toml"));
+    maintenance(root, &["clean", "--apply"]);
+    assert_eq!(tree(&root.path(format!(".cpforge/fetch/{NAME}"))), before);
+    assert_eq!(bytes(root, &problem("tests.toml")), catalog);
+    assert_eq!(bytes(root, &problem("problem.toml")), metadata);
+    assert!(tree(&root.path(".cpforge/downloads")).is_empty());
+    maintenance(root, &["fsck", "--apply"]);
+}
+fn assert_idempotent_fsck(root: &Directory) {
+    let before = tree(&root.path("problems"));
+    let fetch_before = tree(&root.path(".cpforge/fetch"));
+    maintenance(root, &["fsck", "--apply"]);
+    assert_eq!(tree(&root.path("problems")), before);
+    assert_eq!(tree(&root.path(".cpforge/fetch")), fetch_before);
+    assert_clean(root);
+}
+// Copy only user state and fetch provenance. The paused source's lock must
+// never be opened by the observer, especially on Windows.
+fn next_fixture(root: &Directory) -> Directory {
+    let next = Directory::new();
+    for path in ["cpforge.toml", "user.toml"] {
+        write(&next, path, bytes(root, path).unwrap());
+    }
+    for parent in ["problems", ".cpforge/fetch"] {
+        for (path, bytes) in tree(&root.path(parent)) {
+            write(&next, &format!("{parent}/{path}"), bytes);
+        }
+    }
+    next
+}
+fn file_signatures(doc: &DocumentMut) -> Vec<(i64, String, String, String)> {
+    doc.get("file")
+        .and_then(Item::as_array_of_tables)
+        .into_iter()
+        .flatten()
+        .map(|f| {
+            (
+                f["ordinal"].as_integer().unwrap(),
+                f["side"].as_str().unwrap().into(),
+                f["sha256"].as_str().unwrap().into(),
+                f["role"].as_str().unwrap().into(),
+            )
+        })
+        .collect()
+}
+#[allow(clippy::too_many_arguments)] // Independent before/after expectations share the paused child.
+fn assert_followup(
+    root: &Directory,
+    scenario: Scenario,
+    cell: &Cell,
+    reference: &Directory,
+    before: &BTreeMap<String, Vec<u8>>,
+    history_before: &BTreeMap<String, Vec<u8>>,
+    child: Child,
+) {
+    let next = next_fixture(root);
+    let expected_child = spawn(&next, &mut scenario.command(&next, NEXT));
+    wait(&next, expected_child, true);
+    let old_tests = tree(&root.path(problem("tests")));
+    fs::write(root.path("fetch.after_reconcile.release"), b"release").unwrap();
+    wait(root, child, true);
+    assert_clean(root);
+    assert_eq!(tree(&root.path("problems")), tree(&next.path("problems")));
+    assert_eq!(
+        tree(&root.path(".cpforge/fetch")),
+        tree(&next.path(".cpforge/fetch"))
+    );
+    for (name, bytes) in &old_tests {
+        assert_eq!(
+            fs::read(root.path(problem(&format!("tests/{name}")))).unwrap(),
+            *bytes
+        );
+    }
+    for (name, bytes) in history_before {
+        assert_eq!(histories(root)[name], *bytes);
+    }
+    let status = document(root, &fetch("status.toml"));
+    if cell.committed && !cell.interrupted {
+        assert_eq!(status["outcome"].as_str(), Some("unchanged"));
+        assert_eq!(tree(&root.path("problems")), *before);
+        assert_eq!(histories(root), *history_before);
+        return;
+    }
+    assert_eq!(status["outcome"].as_str(), Some("committed"));
+    let history = document(root, &fetch(&format!("txn-{NEXT}.toml")));
+    assert_eq!(history["outcome"].as_str(), Some("committed"));
+    assert_eq!(history["identity"].as_str(), Some(ID));
+    assert_eq!(history["fetched_at"].as_str(), Some(TIME));
+    assert_eq!(history["url"].as_str(), Some(URL));
+    assert_eq!(
+        document(root, &problem("problem.toml"))["problem"]["title"].as_str(),
+        Some("New")
+    );
+    if cell.interrupted || scenario == Scenario::M {
+        // The next fetch repairs metadata without publishing any test side.
+        assert_eq!(tree(&root.path(problem("tests"))), old_tests);
+        assert!(file_signatures(&history).is_empty());
+        let mut catalog = document(reference, &problem("tests.toml"));
+        catalog["fetch"]["txn"] = value(NEXT);
+        assert_eq!(
+            document(root, &problem("tests.toml")).to_string(),
+            catalog.to_string()
+        );
+        return;
+    }
+    let reference_history = document(reference, &fetch(&format!("txn-{TXN}.toml")));
+    // Row 23's reference is failed; its successful pair/file reference is R.
+    let successful = cell.aborted.then(|| {
+        let successful = Scenario::R.fixture();
+        run(&successful);
+        successful
+    });
+    let reference_history = if let Some(successful) = &successful {
+        document(successful, &fetch(&format!("txn-{TXN}.toml")))
+    } else {
+        reference_history
+    };
+    assert_eq!(
+        history.get("pair").map(ToString::to_string),
+        reference_history.get("pair").map(ToString::to_string)
+    );
+    assert_eq!(
+        file_signatures(&history),
+        file_signatures(&reference_history)
+    );
+    // Choose names independently from the recovered directory: every leftover
+    // side reserves the entire stem, including the injected user answer.
+    let mut expected_files = old_tests.clone();
+    let mut occupied = old_tests;
+    let mut chosen = Vec::new();
+    for pair in scenario.planned().chunks_exact(2) {
+        let ordinal = pair[0]
+            .strip_prefix("sample-")
+            .unwrap()
+            .split('.')
+            .next()
+            .unwrap();
+        let added = scenario == Scenario::A || ordinal == "3";
+        let stem = (if added { 1 } else { 2 }..)
+            .map(|r| {
+                if r == 1 {
+                    format!("sample-{ordinal}")
+                } else {
+                    format!("sample-{ordinal}.r{r}")
                 }
-            } else {
-                maintenance(&root, &["clean", "--apply"]);
-                maintenance(&root, &["fsck", "--apply"]);
-                recovered(
-                    &root,
-                    &reference,
-                    &initial,
-                    cell.files,
-                    cell.committed,
-                    cell.interrupted,
-                    cell.journal,
-                );
+            })
+            .find(|s| {
+                !occupied.contains_key(&format!("{s}.in"))
+                    && !occupied.contains_key(&format!("{s}.ans"))
+            })
+            .unwrap();
+        for ext in ["in", "ans"] {
+            let name = format!("{stem}.{ext}");
+            occupied.insert(name.clone(), Vec::new());
+            chosen.push(format!("tests/{name}"));
+        }
+    }
+    let published: Vec<_> = history["file"]
+        .as_array_of_tables()
+        .unwrap()
+        .iter()
+        .filter(|f| f["role"].as_str() != Some("superseded"))
+        .map(|f| f["path"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(published, chosen);
+    let parsed = scenario.parsed();
+    for file in history["file"]
+        .as_array_of_tables()
+        .unwrap()
+        .iter()
+        .filter(|f| f["role"].as_str() != Some("superseded"))
+    {
+        let ordinal = file["ordinal"].as_integer().unwrap() as usize;
+        let side = usize::from(file["side"].as_str() == Some("answer"));
+        let path = file["path"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("tests/")
+            .unwrap();
+        expected_files.insert(path.into(), parsed.samples[ordinal - 1][side].clone());
+    }
+    assert_eq!(tree(&root.path(problem("tests"))), expected_files);
+    let catalog = document(root, &problem("tests.toml"));
+    let mut expected = if cell.aborted {
+        document(successful.as_ref().unwrap(), &problem("tests.toml"))
+    } else {
+        document(reference, &problem("tests.toml"))
+    };
+    expected["fetch"]["txn"] = value(NEXT);
+    for entry in expected["test"]
+        .as_array_of_tables_mut()
+        .unwrap()
+        .iter_mut()
+    {
+        for side in ["input", "answer"] {
+            let path = entry[side].as_str().unwrap();
+            if let Some(index) = scenario
+                .planned()
+                .iter()
+                .position(|name| path == format!("tests/{name}"))
+            {
+                if side == "input" && (scenario == Scenario::A || index == 4) {
+                    entry["id"] = value(
+                        chosen[index]
+                            .strip_prefix("tests/")
+                            .unwrap()
+                            .strip_suffix(".in")
+                            .unwrap(),
+                    );
+                }
+                entry[side] = value(&chosen[index]);
             }
         }
+        if entry["download"]["txn"].as_str() == Some(TXN) {
+            entry["download"]["txn"] = value(NEXT);
+        }
+    }
+    assert_eq!(catalog.to_string(), expected.to_string());
+}
+fn matrix(scenario: Scenario) {
+    let reference = scenario.fixture();
+    if scenario == Scenario::X {
+        collision(&reference, None);
+    } else {
+        let child = spawn(&reference, &mut scenario.command(&reference, TXN));
+        wait(&reference, child, true);
+    }
+    let successful = Scenario::R.fixture();
+    run(&successful);
+    let initial = scenario.fixture();
+    let cells = cells_for(scenario);
+    let expected_counts = match scenario {
+        Scenario::R if cfg!(target_os = "linux") => (34, 46),
+        Scenario::R => (28, 35),
+        Scenario::M => (15, 19),
+        Scenario::A => (26, 25),
+        Scenario::X => (12, 5),
+    };
+    assert_eq!(
+        (
+            cells.len(),
+            cells.iter().map(|c| c.recovery.len()).sum::<usize>()
+        ),
+        expected_counts
+    );
+    for cell in cells {
+        // X's early cells have R's successful bytes; only row 23 has U and a failed record.
+        let reference = if scenario == Scenario::X && !cell.aborted {
+            &successful
+        } else {
+            &reference
+        };
+        for via_fetch in [true, false] {
+            let root = scenario.fixture();
+            killed_for(&root, scenario, &cell);
+            if via_fetch {
+                let mut child = spawn(
+                    &root,
+                    scenario
+                        .command(&root, NEXT)
+                        .env("CPF_STORAGE_PAUSE_AT", "fetch.after_reconcile"),
+                );
+                paused(&root, &mut child, "CPF-PAUSED fetch.after_reconcile");
+                recovered(&root, reference, &initial, scenario, &cell);
+                let before = tree(&root.path("problems"));
+                let history_before = histories(&root);
+                assert_followup(
+                    &root,
+                    scenario,
+                    &cell,
+                    reference,
+                    &before,
+                    &history_before,
+                    child,
+                );
+            } else {
+                recover_via_fsck(&root);
+                recovered(&root, reference, &initial, scenario, &cell);
+            }
+            assert_idempotent_fsck(&root);
+        }
         for point in &cell.recovery {
-            let root = fixture();
-            killed(&root, &cell);
+            let root = scenario.fixture();
+            killed_for(&root, scenario, &cell);
+            maintenance(&root, &["clean", "--apply"]);
             let child = spawn(
                 &root,
-                command(&root, true, NEXT)
-                    .env("CPF_FETCH_RECOVER_ONLY", "1")
+                command(&root, false, NEXT)
+                    .args(["--config", "user.toml", "fsck", "--apply"])
                     .env("CPF_STORAGE_CRASH_AT", format!("fetch_reconcile.{point}")),
             );
             wait(&root, child, false);
@@ -535,17 +989,31 @@ fn refetch_crash_matrix_r_and_reconciliation_kills() {
                     .contains(&format!("CPF-CRASH-AT fetch_reconcile.{point}"))
             );
             maintenance(&root, &["fsck", "--apply"]);
-            recovered(
-                &root,
-                &reference,
-                &initial,
-                cell.files,
-                cell.committed,
-                cell.interrupted || ["metadata_prepared", "metadata_validated"].contains(point),
-                true,
-            );
+            let mut expected = cell.clone();
+            expected.interrupted |= ["metadata_prepared", "metadata_validated"].contains(point);
+            expected.interrupted_finding = expected.interrupted && *point != "history_published";
+            expected.journal = true;
+            recovered(&root, reference, &initial, scenario, &expected);
+            assert_idempotent_fsck(&root);
         }
     }
+}
+
+#[test]
+fn refetch_crash_matrix_r_and_reconciliation_kills() {
+    matrix(Scenario::R);
+}
+#[test]
+fn metadata_crash_matrix_m_and_reconciliation_kills() {
+    matrix(Scenario::M);
+}
+#[test]
+fn missing_catalog_crash_matrix_a_and_reconciliation_kills() {
+    matrix(Scenario::A);
+}
+#[test]
+fn collision_crash_matrix_x_and_reconciliation_kills() {
+    matrix(Scenario::X);
 }
 
 #[test]
@@ -627,3 +1095,6 @@ fn live_name_collision_aborts_without_registering_user_content() {
     assert!(!root.path(fetch("journal.toml")).exists());
     assert!(tree(&root.path(".cpforge/downloads")).is_empty());
 }
+
+#[path = "cli_fetch_transaction/maintenance.rs"]
+mod maintenance_tests;

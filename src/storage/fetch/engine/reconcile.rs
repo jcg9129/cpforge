@@ -1,5 +1,6 @@
 use super::*;
 
+/// Applying fsck visits every journal. Ordinary lock recovery must not call this.
 pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::RecoveryIncomplete) {
     let parent = guard.root().join(".cpforge").join("fetch");
     for path in storage::recovery::entries(guard, &parent, warning) {

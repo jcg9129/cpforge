@@ -453,6 +453,18 @@ fn recovery_reclaims_dead_missing_lease_and_renamed_downloads_only() {
             .exists()
     );
     assert!(
+        fixture
+            .path(&[".cpforge", "fetch", problem().as_str(), "journal.toml"])
+            .exists()
+    );
+    assert!(matches!(
+        read_status(&super::directory(guard.root(), &problem()).join("status.toml")),
+        Record::Missing
+    ));
+    // Generic lock recovery only removes scratch; the selected fetch explicitly
+    // reconciles its journal under the same guard.
+    super::engine::reconcile(&guard, &problem()).unwrap();
+    assert!(
         !fixture
             .path(&[".cpforge", "fetch", problem().as_str(), "journal.toml"])
             .exists()

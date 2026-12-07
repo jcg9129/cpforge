@@ -552,6 +552,13 @@ impl Inspection<'_, '_> {
     }
 
     fn apply(&mut self) -> Result<(), Error> {
+        // Fetch journals are reconciled only here and by fetch of that problem;
+        // ordinary lock recovery reclaims scratch but must not decide intent.
+        let mut warning = storage::RecoveryIncomplete::default();
+        storage::fetch::engine::recover(self.guard, &mut warning);
+        for (path, error) in warning.paths.iter().zip(&warning.errors) {
+            self.note(path, error);
+        }
         let fetch = self.guard.root().join(".cpforge").join("fetch");
         for directory in self.entries(&fetch) {
             let path = directory.join("journal.toml");
