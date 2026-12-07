@@ -408,3 +408,26 @@ fn submit_stage_keeps_phase_one_results_on_the_written_nodes() {
     };
     assert_eq!(text.tokens, [Token::Placeholder(Placeholder::SubmitFile)]);
 }
+
+#[test]
+fn http_permit_base_rejects_empty_and_relative_user_configuration() {
+    for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        for path in ["", "relative", "./relative"] {
+            let text = format!("[http]\ncache_dir = '{path}'\n");
+            let layer = parse(
+                text.as_bytes(),
+                &source(LayerKind::OverrideUser, platform),
+                &Environment::default(),
+                platform,
+            );
+            assert!(!layer.diagnostics.is_empty(), "{platform:?}: {path}");
+        }
+    }
+    let layer = parse(
+        b"[http]\ncache_dir = '/root-relative'\n",
+        &source(LayerKind::OverrideUser, Platform::Windows),
+        &Environment::default(),
+        Platform::Windows,
+    );
+    assert!(!layer.diagnostics.is_empty());
+}

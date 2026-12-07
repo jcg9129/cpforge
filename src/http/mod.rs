@@ -3,6 +3,7 @@
 //! No command uses this module until fetching is available.
 
 pub mod body;
+pub mod cache;
 pub mod client;
 #[cfg(all(test, feature = "http-test-hooks"))]
 mod conformance;

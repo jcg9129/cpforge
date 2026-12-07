@@ -437,3 +437,320 @@ async fn si_2_24_every_redirect_and_retry_consumes_request_budget() {
     assert_eq!(fixture.dispatcher.wire_requests(), 200);
     server.finish(200).await;
 }
+
+#[tokio::test]
+async fn si_2_23_blackholed_connects_obey_connect_timeout() {
+    let server = Server::start(vec![]).await;
+    let mut fixture = Fixture::new(server.address);
+    let transport = Transport::connection_failure(server.address, &timing(), true).unwrap();
+    let attempts = transport.connection_attempts();
+    fixture.dispatcher = fixture.dispatcher.with_test_transport(transport);
+    let start = Instant::now();
+    class(&fixture.get().await, ("network", "timeout"));
+    assert!(start.elapsed() >= Duration::from_millis(3600));
+    let bound = if cfg!(target_os = "linux") {
+        3800
+    } else {
+        4000
+    };
+    assert!(start.elapsed() < Duration::from_millis(bound));
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.dispatcher.wire_requests(), 0);
+    fixture.expiry(Some(("http.t_end", 800)));
+    server.finish(0).await;
+}
+
+#[tokio::test]
+async fn si_4_17_refused_connects_retry_without_wire_requests() {
+    let server = Server::start(vec![]).await;
+    // Reserve an unused local port, then close it to get a real connect refusal.
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let mut fixture = Fixture::new(server.address);
+    let transport = Transport::server(address, &timing()).unwrap();
+    let attempts = transport.connection_attempts();
+    fixture.dispatcher = fixture.dispatcher.with_test_transport(transport);
+    class(&fixture.get().await, ("network", "transport"));
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.dispatcher.wire_requests(), 0);
+    fixture.expiry(Some(("http.t_end", 800)));
+    server.finish(0).await;
+}
+
+#[tokio::test]
+async fn si_3_07_body_challenge_outcome_is_written_under_lock() {
+    let server = Server::start(vec![Reply::new(200).body(b"challenge".to_vec())]).await;
+    let mut fixture = Fixture::new(server.address);
+    let base = fixture.directory.0.clone();
+    let snapshot: Arc<Mutex<Option<Vec<u8>>>> = Arc::default();
+    let capture = snapshot.clone();
+    fixture.dispatcher.permits.timing.test.barrier = Some(Arc::new(move |point| {
+        if point == "http.after_outcome_write" {
+            *capture.lock().unwrap() =
+                Some(fs::read(base.join("http").join("cses.fi.next")).unwrap());
+        }
+    }));
+    class(&fixture.get().await, ("challenge", ""));
+    fixture.expiry(Some(("http.t_end", 6000)));
+    assert_eq!(
+        snapshot.lock().unwrap().as_ref().unwrap(),
+        &fs::read(fixture.directory.0.join("http").join("cses.fi.next")).unwrap()
+    );
+    server.finish(1).await;
+}
+
+#[tokio::test]
+async fn si_3_09_later_shorter_cooldown_extends_the_previous_state() {
+    let server = Server::start(vec![
+        Reply::new(429).header("Retry-After", "120"),
+        Reply::new(503).header("Retry-After", "5"),
+        Reply::new(200),
+    ])
+    .await;
+    let mut fixture = Fixture::new(server.address);
+    class(&fixture.get().await, ("rate_limited", ""));
+    let first = fixture.expiry(Some(("http.t_headers", 12_000)));
+    tokio::time::sleep(Duration::from_millis(first.saturating_sub(server::now()))).await;
+    let base = fixture.directory.0.clone();
+    let writes: Arc<Mutex<Vec<toml_edit::DocumentMut>>> = Arc::default();
+    let capture = writes.clone();
+    fixture.dispatcher.permits.timing.test.barrier = Some(Arc::new(move |point| {
+        if point == "http.after_outcome_write" {
+            capture.lock().unwrap().push(
+                fs::read_to_string(base.join("http").join("cses.fi.next"))
+                    .unwrap()
+                    .parse()
+                    .unwrap(),
+            );
+        }
+    }));
+    fixture.get().await.unwrap();
+    {
+        let samples = fixture.samples.lock().unwrap();
+        let writes = writes.lock().unwrap();
+        assert_eq!(
+            number(&writes[0], "next_allowed_at_ms"),
+            first
+                .max(samples[1]["http.t_headers"] + 500)
+                .max(samples[1]["http.t_wo"] + 100)
+        );
+        assert!(
+            number(&writes[1], "next_allowed_at_ms") >= number(&writes[0], "next_allowed_at_ms")
+        );
+    }
+    server.finish(3).await;
+}
+
+#[tokio::test]
+async fn si_3_10_failed_header_write_warns_blocks_and_recovers() {
+    use std::sync::atomic::AtomicUsize;
+    let server = Server::start(vec![Reply::new(429).header("Retry-After", "3600"); 2]).await;
+    let mut fixture = Fixture::new(server.address);
+    let failed = Arc::new(AtomicBool::new(false));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let snapshot: Arc<Mutex<Option<Vec<u8>>>> = Arc::default();
+    let (flag, count, capture, base) = (
+        failed.clone(),
+        attempts.clone(),
+        snapshot.clone(),
+        fixture.directory.0.clone(),
+    );
+    fixture.dispatcher.permits.timing.test.fail_writes = Some(failed);
+    fixture.dispatcher.permits.timing.test.barrier = Some(Arc::new(move |point| {
+        if point == "http.after_reserve" {
+            *capture.lock().unwrap() =
+                Some(fs::read(base.join("http").join("cses.fi.next")).unwrap());
+        }
+        if point == "http.after_headers" {
+            flag.store(true, Ordering::SeqCst);
+        }
+        if point == "http.write_try" && flag.load(Ordering::SeqCst) {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    class(&fixture.get().await, ("rate_limited", ""));
+    let samples = fixture.samples.lock().unwrap().clone();
+    let headers = samples[0]["http.t_headers"];
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        fixture.dispatcher.permits.take_warnings(),
+        vec![crate::http::Warning::CooldownNotPersisted {
+            host: "cses.fi",
+            retry_at_ms: headers + 360_000
+        }]
+    );
+    class(&fixture.get().await, ("network", "permit"));
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    let path = fixture.directory.0.join("http").join("cses.fi.next");
+    assert_eq!(
+        &fs::read(path).unwrap(),
+        snapshot.lock().unwrap().as_ref().unwrap()
+    );
+    let since = samples[0]["http.t_start"];
+    let mut b = processes::Worker::start(
+        &fixture.directory,
+        server.address,
+        "b",
+        Host::Cses,
+        1,
+        "normal",
+        10,
+    );
+    let result = b.wait().await;
+    assert_eq!(
+        result["results"][0]["retry_at"].as_u64(),
+        Some(since + 9000)
+    );
+    assert_eq!(result["wire"], 0);
+    tokio::time::sleep(Duration::from_millis(
+        (since + 9000).saturating_sub(server::now()),
+    ))
+    .await;
+    let mut c = processes::Worker::start(
+        &fixture.directory,
+        server.address,
+        "c",
+        Host::Cses,
+        1,
+        "normal",
+        10,
+    );
+    let result = c.wait().await;
+    assert_eq!(result["results"][0]["class"], "rate_limited");
+    assert_eq!(result["wire"], 1);
+    let next = result["times"]["http.t_headers"].as_u64().unwrap() + 360_000;
+    assert_eq!(
+        number(&fixture.directory.state(Host::Cses), "next_allowed_at_ms"),
+        next
+    );
+    let mut d = processes::Worker::start(
+        &fixture.directory,
+        server.address,
+        "d",
+        Host::Cses,
+        1,
+        "normal",
+        10,
+    );
+    let result = d.wait().await;
+    assert_eq!(result["wire"], 0);
+    assert_eq!(result["results"][0]["retry_at"].as_u64(), Some(next));
+    server.finish(2).await;
+}
+
+#[tokio::test]
+async fn si_3_15_each_filesystem_refusal_and_native_filesystem() {
+    use crate::http::permit::TestFilesystem;
+    let mut kinds: Vec<_> = [
+        0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x5346414f, 0x00c36400, 0x01021997,
+    ]
+    .into_iter()
+    .map(TestFilesystem::Linux)
+    .collect();
+    kinds.extend(["nfs", "smbfs", "afpfs", "webdav"].map(TestFilesystem::MacOs));
+    kinds.extend([
+        TestFilesystem::Windows {
+            remote: true,
+            unc: false,
+        },
+        TestFilesystem::Windows {
+            remote: false,
+            unc: true,
+        },
+    ]);
+    for kind in kinds {
+        let server = Server::start(vec![]).await;
+        let mut fixture = Fixture::new(server.address);
+        fixture.dispatcher.permits.timing.test.filesystem = Some(kind);
+        class(&fixture.get().await, ("network", "permit_fs"));
+        assert_eq!(fixture.dispatcher.wire_requests(), 0);
+        assert_eq!(server.trace.lock().unwrap().connections, 0);
+        server.finish(0).await;
+    }
+    let server = Server::start(vec![Reply::new(200)]).await;
+    let mut fixture = Fixture::new(server.address);
+    fixture.get().await.unwrap();
+    server.finish(1).await;
+}
+
+#[tokio::test]
+async fn si_3_20_permit_directory_selection_and_invalid_environment() {
+    use crate::http::permit::cache_base_with;
+    for mode in [
+        "override",
+        "configured",
+        "both",
+        "default",
+        "xdg",
+        "xdg-empty",
+        "xdg-relative",
+    ] {
+        let server = Server::start(vec![Reply::new(200)]).await;
+        let mut fixture = Fixture::new(server.address);
+        let root = &fixture.directory.0;
+        let configured = root.join("user");
+        let override_path = root.join("override");
+        let xdg = root.join("xdg");
+        let home = root.join("home");
+        let local = root.join("local");
+        let base = cache_base_with(
+            matches!(mode, "configured" | "both").then_some(configured.as_path()),
+            |key| match key {
+                "CPF_CACHE_DIR" if matches!(mode, "override" | "both") => {
+                    Some(override_path.as_os_str().to_owned())
+                }
+                "XDG_CACHE_HOME" if mode == "xdg" => Some(xdg.as_os_str().to_owned()),
+                "XDG_CACHE_HOME" if mode == "xdg-empty" => Some("".into()),
+                "XDG_CACHE_HOME" if mode == "xdg-relative" => Some("relative".into()),
+                "HOME" => Some(home.as_os_str().to_owned()),
+                "LOCALAPPDATA" => Some(local.as_os_str().to_owned()),
+                _ => None,
+            },
+        )
+        .unwrap();
+        let expected = match mode {
+            "override" | "both" => override_path,
+            "configured" => configured,
+            _ => {
+                #[cfg(target_os = "linux")]
+                {
+                    if mode == "xdg" {
+                        xdg.join("cpforge")
+                    } else {
+                        home.join(".cache").join("cpforge")
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    home.join("Library").join("Caches").join("cpforge")
+                }
+                #[cfg(windows)]
+                {
+                    local.join("cpforge")
+                }
+            }
+        };
+        assert_eq!(base, expected);
+        fixture.dispatcher.permits = PermitStore::new(base, timing());
+        fixture.get().await.unwrap();
+        assert!(expected.join("http").join("cses.fi.lock").is_file());
+        assert!(expected.join("http").join("cses.fi.next").is_file());
+        server.finish(1).await;
+    }
+    for bad in [None, Some(""), Some("relative")] {
+        let server = Server::start(vec![]).await;
+        let directory = Directory::new();
+        let result = cache_base_with(None, |key| {
+            if key == "CPF_CACHE_DIR" {
+                bad.map(Into::into)
+            } else {
+                None
+            }
+        });
+        assert_eq!(result.unwrap_err(), Failure::network("permit"));
+        assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 0);
+        assert_eq!(server.trace.lock().unwrap().connections, 0);
+        server.finish(0).await;
+    }
+}

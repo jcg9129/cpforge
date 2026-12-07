@@ -68,14 +68,15 @@ fn invalid_state_and_future_schema_are_distinct() {
 fn expiry_merge_is_monotonic() {
     for old in (0..100_000).step_by(997) {
         for term in (0..100_000).step_by(991) {
-            let state = State {
+            let mut state = State {
                 next: old,
                 written: 0,
                 pending: None,
             };
-            let merged = state.next.max(term).max(1000);
-            assert!(merged >= old);
-            assert_eq!(merged, old.max(term).max(1000));
+            state.extend(term);
+            state.extend(1000);
+            assert!(state.next >= old);
+            assert_eq!(state.next, old.max(term).max(1000));
         }
     }
 }

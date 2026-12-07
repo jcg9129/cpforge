@@ -16,7 +16,8 @@ use std::{error::Error as _, future::Future};
 use tokio::time::Instant;
 
 /// Adapters implement identity/login checks and their ordered body marker table.
-/// These callbacks run under the permit and must do no I/O or blocking work.
+/// Callbacks must do no I/O or blocking work. Online body classification runs
+/// before the outcome write; parsing follows a successful response.
 pub trait Policy {
     fn redirect(&self, target: &Url) -> Result<(), Failure>;
     fn body(&self, status: u16, headers: &HeaderMap, body: &[u8]) -> Result<(), Failure>;
@@ -39,6 +40,8 @@ pub struct Response {
     pub content_type: Option<String>,
     pub from_cache: bool,
     pub fetched_at_ms: u64,
+    /// Original cached body timestamp, set by the cache layer.
+    pub stored_at_ms: Option<u64>,
     pub body_sha256: String,
     pub wire_requests: u32,
     pub hops: u32,
@@ -127,6 +130,13 @@ impl Dispatcher {
             let cached = conditional.filter(|cached| cached.final_url == url.as_str());
             let mut is_conditional = false;
             if let Some(cached) = cached {
+                if cached
+                    .content_type
+                    .as_ref()
+                    .is_some_and(|value| header::HeaderValue::from_str(value).is_err())
+                {
+                    return Err(Failure::network("protocol"));
+                }
                 if let Some(value) = &cached.etag {
                     request = request.header(header::IF_NONE_MATCH, value);
                     is_conditional = true;
@@ -259,19 +269,41 @@ impl Dispatcher {
                                 permit.finish(fetched_at_ms, None, None, false);
                                 return Err(Failure::network("too_large_decoded"));
                             }
-                            Ok(Response {
-                                final_url: url.clone(),
-                                status,
-                                body: cached.body.clone(),
-                                content_type: content_type.or_else(|| cached.content_type.clone()),
-                                from_cache: true,
-                                fetched_at_ms,
-                                body_sha256: String::new(),
-                                wire_requests: 0,
-                                hops,
-                                retries,
-                                headers,
-                            })
+                            let merged_type = content_type.or_else(|| cached.content_type.clone());
+                            let mut merged_headers = headers.clone();
+                            if !merged_headers.contains_key(header::CONTENT_TYPE) {
+                                if let Some(value) = &merged_type {
+                                    merged_headers.insert(
+                                        header::CONTENT_TYPE,
+                                        value.parse().expect("validated cached Content-Type"),
+                                    );
+                                }
+                            }
+                            match policy.body(200, &merged_headers, &cached.body) {
+                                Err(error) => {
+                                    if matches!(error.class, "challenge" | "auth_required") {
+                                        body_expiry = Some(
+                                            fetched_at_ms
+                                                .saturating_add(self.permits.timing.ms(60_000)),
+                                        );
+                                    }
+                                    Err(error)
+                                }
+                                Ok(()) => Ok(Response {
+                                    final_url: url.clone(),
+                                    status,
+                                    body: cached.body.clone(),
+                                    content_type: merged_type,
+                                    from_cache: true,
+                                    fetched_at_ms,
+                                    stored_at_ms: None,
+                                    body_sha256: String::new(),
+                                    wire_requests: 0,
+                                    hops,
+                                    retries,
+                                    headers,
+                                }),
+                            }
                         } else {
                             Err(Failure::network("protocol"))
                         }
@@ -299,6 +331,7 @@ impl Dispatcher {
                                     content_type,
                                     from_cache: false,
                                     fetched_at_ms,
+                                    stored_at_ms: None,
                                     body_sha256: String::new(),
                                     wire_requests: 0,
                                     hops,
@@ -357,7 +390,7 @@ impl Dispatcher {
     }
 }
 
-fn initial_url(host: Host, input: &str) -> Result<Url, Failure> {
+pub(crate) fn initial_url(host: Host, input: &str) -> Result<Url, Failure> {
     if userinfo(input) {
         return Err(Failure {
             class: "unsupported",

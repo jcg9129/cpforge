@@ -68,10 +68,7 @@ pub(crate) fn refused_filesystem(path: &Path) -> io::Result<bool> {
         // SAFETY: successful statfs initializes the terminated filesystem name.
         let stat = unsafe { stat.assume_init() };
         let name = unsafe { std::ffi::CStr::from_ptr(stat.f_fstypename.as_ptr()) };
-        Ok(matches!(
-            name.to_bytes(),
-            b"nfs" | b"smbfs" | b"afpfs" | b"webdav"
-        ))
+        Ok(refused_macos(name.to_bytes()))
     }
     #[cfg(windows)]
     {
@@ -80,7 +77,7 @@ pub(crate) fn refused_filesystem(path: &Path) -> io::Result<bool> {
             matches!(part, std::path::Component::Prefix(prefix)
             if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
         }) {
-            return Ok(true);
+            return Ok(refused_windows(false, true));
         }
         let root = path
             .ancestors()
@@ -92,16 +89,28 @@ pub(crate) fn refused_filesystem(path: &Path) -> io::Result<bool> {
         }
         wide.push(0);
         // SAFETY: wide is a live, terminated drive root.
-        Ok(unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide.as_ptr()) } == 4)
+        Ok(refused_windows(
+            unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide.as_ptr()) } == 4,
+            false,
+        ))
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", feature = "http-test-hooks", test))]
 pub(crate) fn refused_linux(kind: u64) -> bool {
     matches!(
         kind,
         0x6969 | 0x517b | 0xff534d42 | 0xfe534d42 | 0x5346414f | 0x00c36400 | 0x01021997
     )
+}
+
+#[cfg(any(target_os = "macos", feature = "http-test-hooks"))]
+pub(crate) fn refused_macos(name: &[u8]) -> bool {
+    matches!(name, b"nfs" | b"smbfs" | b"afpfs" | b"webdav")
+}
+#[cfg(any(windows, feature = "http-test-hooks"))]
+pub(crate) fn refused_windows(remote: bool, unc: bool) -> bool {
+    remote || unc
 }
 
 pub(crate) fn open_lock(path: &Path) -> io::Result<File> {

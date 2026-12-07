@@ -54,8 +54,26 @@ pub struct TestTiming {
     /// Exact wall-clock samples used in expiry calculations, not later reads.
     pub record: Option<Arc<dyn Fn(&str, u64) + Send + Sync>>,
     pub refuse_filesystem: bool,
+    pub filesystem: Option<TestFilesystem>,
     pub fail_writes: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub fail_sync: bool,
+}
+#[cfg(feature = "http-test-hooks")]
+#[derive(Clone, Copy, Debug)]
+pub enum TestFilesystem {
+    Linux(u64),
+    MacOs(&'static str),
+    Windows { remote: bool, unc: bool },
+}
+#[cfg(feature = "http-test-hooks")]
+impl TestFilesystem {
+    fn refused(self) -> bool {
+        match self {
+            Self::Linux(kind) => disk::refused_linux(kind),
+            Self::MacOs(name) => disk::refused_macos(name.as_bytes()),
+            Self::Windows { remote, unc } => disk::refused_windows(remote, unc),
+        }
+    }
 }
 #[cfg(feature = "http-test-hooks")]
 impl std::fmt::Debug for TestTiming {
@@ -109,7 +127,7 @@ impl Timing {
 pub fn cache_base(configured: Option<&Path>) -> Result<PathBuf, Failure> {
     cache_base_with(configured, |name| std::env::var_os(name))
 }
-fn cache_base_with(
+pub(crate) fn cache_base_with(
     configured: Option<&Path>,
     mut env: impl FnMut(&str) -> Option<OsString>,
 ) -> Result<PathBuf, Failure> {
@@ -238,6 +256,9 @@ impl State {
         }
         changed
     }
+    fn extend(&mut self, expiry: u64) {
+        self.next = self.next.max(expiry);
+    }
     fn render(&self) -> Vec<u8> {
         let mut text = format!(
             "schema = 1\nnext_allowed_at_ms = {}\nwritten_at_ms = {}\n",
@@ -296,7 +317,13 @@ impl PermitStore {
         }
         let root = disk::directory(&self.base).map_err(|_| Failure::network("permit"))?;
         #[cfg(feature = "http-test-hooks")]
-        if self.timing.test.refuse_filesystem {
+        if self.timing.test.refuse_filesystem
+            || self
+                .timing
+                .test
+                .filesystem
+                .is_some_and(TestFilesystem::refused)
+        {
             return Err(Failure::network("permit_fs"));
         }
         if disk::refused_filesystem(&root).map_err(|_| Failure::network("permit"))? {
@@ -431,6 +458,7 @@ impl Permit<'_> {
         let path = self.state_path();
         let tries = if self.since == 0 { 1 } else { 3 };
         for _ in 0..tries {
+            self.store.timing.point("http.write_try");
             #[cfg(feature = "http-test-hooks")]
             if self
                 .store
@@ -450,10 +478,8 @@ impl Permit<'_> {
                     self.store.timing.record("http.t_start", now);
                 }
                 self.state.written = now;
-                self.state.next = self
-                    .state
-                    .next
-                    .max(now.saturating_add(self.store.timing.ms(self.host.spacing_ms())));
+                self.state
+                    .extend(now.saturating_add(self.store.timing.ms(self.host.spacing_ms())));
                 self.state.pending = match pending {
                     Some(Pending::Request(0)) => Some(Pending::Request(self.since)),
                     other => other,
@@ -507,7 +533,7 @@ impl Permit<'_> {
         self.store.timing.point("http.after_headers");
         self.header_expiry = expiry;
         if let Some(expiry) = expiry {
-            self.state.next = self.state.next.max(expiry);
+            self.state.extend(expiry);
         }
         self.store.timing.point("http.before_header_write");
         let result = self.write(Some(Pending::Body(self.since)));
@@ -541,10 +567,10 @@ impl Permit<'_> {
             return;
         }
         if let Some(expiry) = body_expiry {
-            self.state.next = self.state.next.max(expiry);
+            self.state.extend(expiry);
         }
         if let Some(backoff) = backoff {
-            self.state.next = self.state.next.max(end.saturating_add(backoff));
+            self.state.extend(end.saturating_add(backoff));
         }
         if cancelled && matches!(self.state.pending, Some(Pending::Request(_))) {
             self.state.next = self

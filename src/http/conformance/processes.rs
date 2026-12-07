@@ -119,11 +119,11 @@ fn worker() {
     timing.test.record = Some(Arc::new(move |name, at| {
         recorded.lock().unwrap().insert(name.to_owned(), at);
     }));
-    if mode.starts_with("http.") {
+    if mode.starts_with("http.") || mode.starts_with("delay-") {
         let samples = samples.clone();
         let (base, name, mode) = (base.clone(), name.clone(), mode.clone());
         timing.test.barrier = Some(Arc::new(move |point| {
-            if point == mode {
+            if point == mode || (point == "http.before_send" && mode.starts_with("delay-")) {
                 let state =
                     fs::read(base.join("http").join(format!("{}.next", host.name()))).unwrap();
                 fs::write(base.join(format!("{name}.snapshot")), state).unwrap();
@@ -133,8 +133,12 @@ fn worker() {
                 )
                 .unwrap();
                 fs::write(base.join(format!("{name}.ready")), b"ready").unwrap();
-                loop {
-                    std::thread::sleep(Duration::from_millis(10));
+                if let Some(delay) = mode.strip_prefix("delay-") {
+                    std::thread::sleep(Duration::from_millis(delay.parse().unwrap()));
+                } else {
+                    loop {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
                 }
             }
         }));
@@ -400,4 +404,86 @@ async fn si_3_19_busy_cross_process_lock() {
     assert_eq!(dispatcher.wire_requests(), 0);
     holder.kill();
     server.finish(0).await;
+}
+
+#[tokio::test]
+async fn si_3_02_delayed_send_spacing_deadline_and_kill() {
+    for delay in [500, 3100] {
+        let directory = Directory::new();
+        let server = Server::start(vec![Reply::new(200); if delay == 500 { 2 } else { 0 }]).await;
+        let mut a = Worker::start(
+            &directory,
+            server.address,
+            "a",
+            Host::Cses,
+            1,
+            &format!("delay-{delay}"),
+            10,
+        );
+        a.ready().await;
+        if delay == 500 {
+            let mut b = Worker::start(&directory, server.address, "b", Host::Cses, 1, "normal", 10);
+            let ar = a.wait().await;
+            let br = b.wait().await;
+            assert_eq!(ar["results"][0]["class"], "success");
+            assert_eq!(br["results"][0]["class"], "success");
+            let requests = server.finish(2).await;
+            assert!(requests[0].text.contains("/process/a/0"));
+            assert!(requests[1].arrival >= ar["times"]["http.t_end"].as_u64().unwrap() + 100);
+        } else {
+            let ar = a.wait().await;
+            assert_eq!(ar["results"][0]["reason"], "timeout");
+            assert_eq!(ar["wire"], 0);
+            server.finish(0).await;
+        }
+    }
+    let directory = Directory::new();
+    let server = Server::start(vec![]).await;
+    let mut a = Worker::start(
+        &directory,
+        server.address,
+        "a",
+        Host::Cses,
+        1,
+        "http.before_send",
+        10,
+    );
+    a.ready().await;
+    let since = a.state()["pending"]["since_ms"].as_integer().unwrap() as u64;
+    tokio::time::sleep(Duration::from_millis(
+        (since + 2900).saturating_sub(server::now()),
+    ))
+    .await;
+    let killed = server::now();
+    a.kill();
+    let mut b = Worker::start(&directory, server.address, "b", Host::Cses, 1, "normal", 10);
+    let br = b.wait().await;
+    assert_eq!(br["results"][0]["retry_at"].as_u64(), Some(since + 9000));
+    assert!(since + 9000 >= killed + 6000);
+    assert_eq!(br["wire"], 0);
+    server.finish(0).await;
+}
+
+#[tokio::test]
+async fn si_3_07_kill_after_body_classification_recovers_pending() {
+    let directory = Directory::new();
+    let server = Server::start(vec![Reply::new(200).body(b"challenge".to_vec())]).await;
+    let mut a = Worker::start(
+        &directory,
+        server.address,
+        "a",
+        Host::Cses,
+        1,
+        "http.after_classify",
+        10,
+    );
+    a.ready().await;
+    let since = a.state()["pending"]["since_ms"].as_integer().unwrap() as u64;
+    a.kill();
+    let mut b = Worker::start(&directory, server.address, "b", Host::Cses, 1, "normal", 10);
+    let br = b.wait().await;
+    assert_eq!(br["results"][0]["class"], "rate_limited");
+    assert_eq!(br["results"][0]["retry_at"].as_u64(), Some(since + 9000));
+    assert_eq!(br["wire"], 0);
+    server.finish(1).await;
 }

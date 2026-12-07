@@ -301,17 +301,23 @@ fn respond(
     for (name, value) in &reply.headers {
         write!(stream, "{name}: {value}\r\n")?;
     }
-    if reply.chunked {
-        write!(stream, "Transfer-Encoding: chunked\r\n")?;
-    } else {
-        write!(
-            stream,
-            "Content-Length: {}\r\n",
-            reply.declared_length.unwrap_or(reply.body.len())
-        )?;
+    // A validating response has no message body or body framing.
+    if reply.status != 304 {
+        if reply.chunked {
+            write!(stream, "Transfer-Encoding: chunked\r\n")?;
+        } else {
+            write!(
+                stream,
+                "Content-Length: {}\r\n",
+                reply.declared_length.unwrap_or(reply.body.len())
+            )?;
+        }
     }
     write!(stream, "Connection: close\r\n\r\n")?;
     stream.flush()?;
+    if reply.status == 304 {
+        return Ok(());
+    }
     for chunk in reply.body.chunks(reply.chunk_size) {
         if !delay(reply.chunk_delay, stop) {
             break;

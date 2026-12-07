@@ -78,6 +78,8 @@ impl Replay {
 pub struct Transport {
     client: HttpClient,
     replay: Option<Replay>,
+    connect_fault: Option<(Duration, &'static str)>,
+    attempts: Arc<std::sync::atomic::AtomicU32>,
 }
 impl Transport {
     /// No environment proxy or process singleton is consulted by fixtures.
@@ -85,6 +87,8 @@ impl Transport {
         Ok(Self {
             client: HttpClient::from_test_client(client::for_test_server(Vec::new(), &[])?),
             replay: Some(replay),
+            connect_fault: None,
+            attempts: Arc::default(),
         })
     }
     pub fn server(address: SocketAddr, timing: &Timing) -> Result<Self, ClientError> {
@@ -98,7 +102,27 @@ impl Transport {
                 timing.duration(10_000),
             )?),
             replay: None,
+            connect_fault: None,
+            attempts: Arc::default(),
         })
+    }
+    /// A refused connection or a blackholed TCP handshake, bounded by the same
+    /// scaled connect timeout as the real client. Never writes an HTTP request.
+    pub fn connection_failure(
+        address: SocketAddr,
+        timing: &Timing,
+        blackhole: bool,
+    ) -> Result<Self, ClientError> {
+        let mut transport = Self::server(address, timing)?;
+        transport.connect_fault = Some(if blackhole {
+            (timing.duration(10_000), "timeout")
+        } else {
+            (Duration::ZERO, "transport")
+        });
+        Ok(transport)
+    }
+    pub fn connection_attempts(&self) -> Arc<std::sync::atomic::AtomicU32> {
+        self.attempts.clone()
     }
     pub(crate) fn client(&self) -> &HttpClient {
         &self.client
@@ -121,6 +145,13 @@ impl Transport {
             Some(443),
             "fixture port"
         );
+        self.attempts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some((delay, reason)) = self.connect_fault {
+            *connect_failed = true;
+            tokio::time::sleep(delay).await;
+            return Err(Failure::network(reason));
+        }
         let result = self.client.execute(request).await;
         *connect_failed = result.as_ref().is_err_and(reqwest::Error::is_connect);
         result
