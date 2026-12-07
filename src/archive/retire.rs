@@ -543,11 +543,11 @@ fn recover_purges(guard: &WorkspaceGuard<'_>, warning: &mut storage::RecoveryInc
     let result = (|| {
         guard.check_path(&parent)?;
         for path in list(&parent)? {
-            if !path
+            if path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .and_then(|n| n.strip_prefix(".purge-"))
-                .is_some_and(|id| job::JobId::parse(id).is_ok())
+                .is_none_or(|id| job::JobId::parse(id).is_err())
             {
                 continue;
             }
