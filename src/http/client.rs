@@ -49,6 +49,10 @@ pub struct HttpClient {
 }
 
 impl HttpClient {
+    #[cfg(feature = "http-test-hooks")]
+    pub(crate) fn from_test_client(client: Client) -> Self {
+        Self { client }
+    }
     pub(crate) async fn execute(
         &self,
         request: reqwest::Request,
@@ -204,6 +208,15 @@ pub fn for_test_server(
     roots: Vec<rustls::pki_types::CertificateDer<'static>>,
     addresses: &[(&str, std::net::SocketAddr)],
 ) -> Result<Client, ClientError> {
+    for_test_server_scaled(roots, addresses, CONNECT_TIMEOUT)
+}
+
+#[cfg(feature = "http-test-hooks")]
+pub(crate) fn for_test_server_scaled(
+    roots: Vec<rustls::pki_types::CertificateDer<'static>>,
+    addresses: &[(&str, std::net::SocketAddr)],
+    connect_timeout: Duration,
+) -> Result<Client, ClientError> {
     if addresses
         .iter()
         .any(|(_, address)| !address.ip().is_loopback())
@@ -218,7 +231,7 @@ pub fn for_test_server(
         // and extra webpki roots on Linux. OS certificate policy still applies.
         tls_config_with_verifier(|provider| Verifier::new_with_extra_roots(roots, provider))?
     };
-    let mut builder = builder(tls);
+    let mut builder = builder(tls).connect_timeout(connect_timeout);
     for (host, address) in addresses {
         builder = builder.resolve(host, *address);
     }

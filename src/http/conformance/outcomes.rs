@@ -1,0 +1,216 @@
+use super::*;
+
+#[tokio::test]
+async fn si_4_01_gateway_retry_success() {
+    outcome(
+        vec![Reply::new(502), Reply::new(502), Reply::new(200)],
+        ("success", ""),
+        None,
+    )
+    .await;
+}
+#[tokio::test]
+async fn si_4_02_exhausted_gateway_retries() {
+    for status in [502, 504, 503] {
+        outcome(
+            vec![Reply::new(status).header("Retry-After", "bad"); 3],
+            ("network", "status"),
+            Some(("http.t_end", 800)),
+        )
+        .await;
+    }
+}
+#[tokio::test]
+async fn si_4_03_service_backoff() {
+    let server = Server::start(vec![Reply::new(503), Reply::new(200)]).await;
+    let mut fixture = Fixture::new(server.address);
+    fixture.get().await.unwrap();
+    fixture.expiry(None);
+    let samples = fixture.samples.lock().unwrap().clone();
+    let requests = server.finish(2).await;
+    assert!(requests[1].arrival >= samples[0]["http.t_end"] + 200);
+}
+#[tokio::test]
+async fn si_4_04_service_retry_after() {
+    let server = Server::start(vec![
+        Reply::new(503).header("Retry-After", "5"),
+        Reply::new(200),
+    ])
+    .await;
+    let mut fixture = Fixture::new(server.address);
+    fixture.get().await.unwrap();
+    fixture.expiry(None);
+    let samples = fixture.samples.lock().unwrap().clone();
+    let requests = server.finish(2).await;
+    assert!(requests[1].arrival >= samples[0]["http.t_headers"] + 500);
+}
+#[tokio::test]
+async fn si_4_05_rate_retries() {
+    outcome(
+        vec![Reply::new(429).header("Retry-After", "5"); 3],
+        ("rate_limited", ""),
+        Some(("http.t_headers", 500)),
+    )
+    .await;
+}
+#[tokio::test]
+async fn si_4_06_rate_default() {
+    outcome(
+        vec![Reply::new(429)],
+        ("rate_limited", ""),
+        Some(("http.t_headers", 6000)),
+    )
+    .await;
+}
+#[tokio::test]
+async fn si_4_07_long_retry_after() {
+    for status in [429, 503] {
+        outcome(
+            vec![Reply::new(status).header("Retry-After", "120")],
+            ("rate_limited", ""),
+            Some(("http.t_headers", 12_000)),
+        )
+        .await;
+    }
+}
+#[tokio::test]
+async fn si_4_08_retry_after_clamp() {
+    outcome(
+        vec![Reply::new(429).header("Retry-After", "99999")],
+        ("rate_limited", ""),
+        Some(("http.t_headers", 360_000)),
+    )
+    .await;
+}
+#[tokio::test]
+async fn si_4_09_http_dates() {
+    for date in [
+        "Sun, 06 Nov 1994 08:49:37 GMT",
+        "Sunday, 06-Nov-94 08:49:37 GMT",
+        "Sun Nov  6 08:49:37 1994",
+    ] {
+        let server = Server::start(vec![
+            Reply::new(429).header("Retry-After", date),
+            Reply::new(200),
+        ])
+        .await;
+        let mut timing = timing();
+        timing.test.wall_offset_ms = Some(Arc::new(std::sync::atomic::AtomicI64::new(
+            784_111_747_000 - server::now() as i64,
+        )));
+        let mut fixture = Fixture::with_timing(server.address, timing);
+        fixture.get().await.unwrap();
+        fixture.expiry(None);
+        let samples = fixture.samples.lock().unwrap().clone();
+        assert_eq!(samples.len(), 2);
+        // Both clocks advance together; only their epoch differs.
+        let seconds = (784_111_777_000_u64 - samples[0]["http.t_headers"]).div_ceil(1000);
+        assert!((1..=30).contains(&seconds));
+        assert!(samples[1]["http.t_send"] >= samples[0]["http.t_headers"] + seconds * 100);
+        server.finish(2).await;
+    }
+}
+fn unusable() -> Vec<Reply> {
+    vec![
+        Reply::new(429).header("Retry-After", "bad"),
+        Reply::new(429).header("Retry-After", "Sun, 06 Nov 1994 08:49:37 GMT"),
+        Reply::new(429).header("Retry-After", "00000000001"),
+        Reply::new(429)
+            .header("Retry-After", "5")
+            .header("Retry-After", "5"),
+    ]
+}
+#[tokio::test]
+async fn si_4_10_unusable_rate_values() {
+    for reply in unusable() {
+        outcome(
+            vec![reply],
+            ("rate_limited", ""),
+            Some(("http.t_headers", 6000)),
+        )
+        .await;
+    }
+}
+#[tokio::test]
+async fn si_4_11_unusable_service_values() {
+    for mut reply in unusable() {
+        reply.status = 503;
+        outcome(vec![reply, Reply::new(200)], ("success", ""), None).await;
+    }
+}
+#[tokio::test]
+async fn si_4_12_header_challenges() {
+    for reply in [
+        Reply::new(403),
+        Reply::new(503).header("cf-mitigated", "challenge"),
+    ] {
+        outcome(
+            vec![reply],
+            ("challenge", ""),
+            Some(("http.t_headers", 6000)),
+        )
+        .await;
+    }
+}
+#[tokio::test]
+async fn si_4_13_body_markers_policy() {
+    for (body, expected) in [
+        (b"challenge".as_slice(), "challenge"),
+        (b"login".as_slice(), "auth_required"),
+    ] {
+        outcome(
+            vec![Reply::new(200).body(body.to_vec())],
+            (expected, ""),
+            Some(("http.t_end", 6000)),
+        )
+        .await;
+    }
+}
+#[tokio::test]
+async fn si_4_14_challenge_keeps_longer_header_cooldown() {
+    outcome(
+        vec![
+            Reply::new(503)
+                .header("Retry-After", "120")
+                .header("cf-mitigated", "challenge"),
+        ],
+        ("challenge", ""),
+        Some(("http.t_headers", 12_000)),
+    )
+    .await;
+}
+#[tokio::test]
+async fn si_4_15_rate_precedes_corrupt_body() {
+    outcome(
+        vec![
+            Reply::new(429)
+                .header("Retry-After", "30")
+                .header("Content-Encoding", "gzip")
+                .body(b"corrupt".to_vec());
+            3
+        ],
+        ("rate_limited", ""),
+        Some(("http.t_headers", 3000)),
+    )
+    .await;
+}
+#[tokio::test]
+async fn si_4_16_nonretry_statuses() {
+    for (status, class, reason) in [
+        (401, "auth_required", ""),
+        (404, "not_found", ""),
+        (410, "not_found", ""),
+        (407, "network", "proxy"),
+        (500, "network", "status"),
+        (501, "network", "status"),
+        (204, "network", "status"),
+    ] {
+        outcome(vec![Reply::new(status)], (class, reason), None).await;
+    }
+}
+#[tokio::test]
+async fn si_4_18_reset_body_retry() {
+    let mut reset = Reply::new(200);
+    reset.declared_length = Some(1024);
+    outcome(vec![reset, Reply::new(200)], ("success", ""), None).await;
+}

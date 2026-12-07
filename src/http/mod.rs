@@ -4,9 +4,15 @@
 
 pub mod body;
 pub mod client;
+#[cfg(all(test, feature = "http-test-hooks"))]
+mod conformance;
 pub mod dispatcher;
 mod outcome;
 pub mod permit;
+#[cfg(all(test, feature = "http-test-hooks"))]
+mod server;
+#[cfg(feature = "http-test-hooks")]
+pub mod test_hooks;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Failure {

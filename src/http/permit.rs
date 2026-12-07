@@ -51,6 +51,8 @@ pub struct TestTiming {
     pub divisor: u32,
     pub wall_offset_ms: Option<Arc<std::sync::atomic::AtomicI64>>,
     pub barrier: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    /// Exact wall-clock samples used in expiry calculations, not later reads.
+    pub record: Option<Arc<dyn Fn(&str, u64) + Send + Sync>>,
     pub refuse_filesystem: bool,
     pub fail_writes: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub fail_sync: bool,
@@ -88,6 +90,12 @@ impl Timing {
             return now.saturating_add_signed(offset.load(std::sync::atomic::Ordering::SeqCst));
         }
         now
+    }
+    pub(crate) fn record(&self, _name: &str, _at: u64) {
+        #[cfg(feature = "http-test-hooks")]
+        if let Some(record) = &self.test.record {
+            record(_name, _at);
+        }
     }
     pub(crate) fn point(&self, _name: &str) {
         #[cfg(feature = "http-test-hooks")]
@@ -439,6 +447,7 @@ impl Permit<'_> {
                 if matches!(pending, Some(Pending::Request(0))) && self.since == 0 {
                     self.since = now;
                     self.start = Instant::now();
+                    self.store.timing.record("http.t_start", now);
                 }
                 self.state.written = now;
                 self.state.next = self
@@ -449,6 +458,11 @@ impl Permit<'_> {
                     Some(Pending::Request(0)) => Some(Pending::Request(self.since)),
                     other => other,
                 };
+                match pending {
+                    Some(Pending::Body(_)) => self.store.timing.record("http.t_wh", now),
+                    None => self.store.timing.record("http.t_wo", now),
+                    Some(Pending::Request(_)) => {}
+                }
                 self.state.render()
             });
             if let Ok(uncertain) = result {

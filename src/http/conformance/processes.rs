@@ -1,0 +1,403 @@
+use super::*;
+use std::process::{Child, Command, Stdio};
+
+pub(super) struct Worker {
+    child: Child,
+    result: PathBuf,
+    ready: PathBuf,
+    snapshot: PathBuf,
+    times: PathBuf,
+}
+impl Worker {
+    pub(super) fn start(
+        directory: &Directory,
+        address: std::net::SocketAddr,
+        name: &str,
+        host: Host,
+        count: usize,
+        mode: &str,
+        divisor: u32,
+    ) -> Self {
+        let result = directory.0.join(format!("{name}.result"));
+        let ready = directory.0.join(format!("{name}.ready"));
+        let snapshot = directory.0.join(format!("{name}.snapshot"));
+        let times = directory.0.join(format!("{name}.times"));
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "http::conformance::processes::worker",
+                "--nocapture",
+            ])
+            .env("CPF_HTTP_PROCESS_BASE", &directory.0)
+            .env("CPF_HTTP_PROCESS_ADDRESS", address.to_string())
+            .env("CPF_HTTP_PROCESS_NAME", name)
+            .env("CPF_HTTP_PROCESS_HOST", host.name())
+            .env("CPF_HTTP_PROCESS_COUNT", count.to_string())
+            .env("CPF_HTTP_PROCESS_MODE", mode)
+            .env("CPF_HTTP_PROCESS_DIVISOR", divisor.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        Self {
+            child,
+            result,
+            ready,
+            snapshot,
+            times,
+        }
+    }
+    async fn ready(&mut self) {
+        tokio::time::timeout(Duration::from_secs(6), async {
+            while !self.ready.exists() {
+                assert!(
+                    self.child.try_wait().unwrap().is_none(),
+                    "worker exited before barrier"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("worker barrier watchdog");
+    }
+    pub(super) async fn wait(&mut self) -> serde_json::Value {
+        let status = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Some(status) = self.child.try_wait().unwrap() {
+                    break status;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("worker watchdog");
+        assert!(status.success(), "worker failed: {status}");
+        serde_json::from_slice(&fs::read(&self.result).unwrap()).unwrap()
+    }
+    fn kill(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+    fn state(&self) -> toml_edit::DocumentMut {
+        fs::read_to_string(&self.snapshot).unwrap().parse().unwrap()
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+#[ignore = "subprocess entry; requires an isolated permit directory and server"]
+fn worker() {
+    let base = PathBuf::from(std::env::var_os("CPF_HTTP_PROCESS_BASE").expect("worker base"));
+    let address = std::env::var("CPF_HTTP_PROCESS_ADDRESS")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let name = std::env::var("CPF_HTTP_PROCESS_NAME").unwrap();
+    let host = match std::env::var("CPF_HTTP_PROCESS_HOST").unwrap().as_str() {
+        "cses.fi" => Host::Cses,
+        "atcoder.jp" => Host::AtCoder,
+        _ => panic!("worker host"),
+    };
+    let count: usize = std::env::var("CPF_HTTP_PROCESS_COUNT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mode = std::env::var("CPF_HTTP_PROCESS_MODE").unwrap();
+    let mut timing = timing();
+    timing.test.divisor = std::env::var("CPF_HTTP_PROCESS_DIVISOR")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let samples: Arc<Mutex<BTreeMap<String, u64>>> = Arc::default();
+    let recorded = samples.clone();
+    timing.test.record = Some(Arc::new(move |name, at| {
+        recorded.lock().unwrap().insert(name.to_owned(), at);
+    }));
+    if mode.starts_with("http.") {
+        let samples = samples.clone();
+        let (base, name, mode) = (base.clone(), name.clone(), mode.clone());
+        timing.test.barrier = Some(Arc::new(move |point| {
+            if point == mode {
+                let state =
+                    fs::read(base.join("http").join(format!("{}.next", host.name()))).unwrap();
+                fs::write(base.join(format!("{name}.snapshot")), state).unwrap();
+                fs::write(
+                    base.join(format!("{name}.times")),
+                    serde_json::to_vec(&*samples.lock().unwrap()).unwrap(),
+                )
+                .unwrap();
+                fs::write(base.join(format!("{name}.ready")), b"ready").unwrap();
+                loop {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }));
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let transport = Transport::server(address, &timing).unwrap();
+        let mut dispatcher = Dispatcher::new(PermitStore::new(base.clone(), timing)).with_test_transport(transport);
+        let cancel = CancelToken::new(); let mut results = Vec::new();
+        for index in 0..count {
+            let result = dispatcher.get(host, &format!("https://{}/process/{name}/{index}", host.name()), &Identity, None, &cancel).await;
+            results.push(match result {
+                Ok(_) => serde_json::json!({"class": "success"}),
+                Err(error) => serde_json::json!({"class": error.class, "reason": error.reason, "retry_at": error.retry_at_ms}),
+            });
+        }
+        fs::write(base.join(format!("{name}.result")), serde_json::to_vec(&serde_json::json!({"results": results, "wire": dispatcher.wire_requests(), "times": &*samples.lock().unwrap()})).unwrap()).unwrap();
+    });
+}
+
+#[tokio::test]
+async fn si_3_01_two_processes_spacing_redirects_and_retries() {
+    for (host, count, divisor) in [
+        (Host::Cses, 10, 10),
+        (Host::AtCoder, 10, 10),
+        (Host::Cses, 2, 1),
+        (Host::AtCoder, 2, 1),
+    ] {
+        let directory = Directory::new();
+        let mut script = Vec::new();
+        for name in ["a", "b"] {
+            for index in 0..count {
+                let path = format!("/process/{name}/{index}");
+                if count == 10 && index % 4 == 0 {
+                    let target = format!("{path}/redirect");
+                    script.push(Reply::new(302).header("Location", &target).path(&path));
+                    script.push(Reply::new(200).path(&target));
+                } else {
+                    if count == 10 && index % 4 == 1 {
+                        script.push(Reply::new(502).path(&path));
+                    }
+                    script.push(Reply::new(200).path(&path));
+                }
+            }
+        }
+        let expected = script.len();
+        let server = Server::unordered(script).await;
+        let mut a = Worker::start(
+            &directory,
+            server.address,
+            "a",
+            host,
+            count,
+            "normal",
+            divisor,
+        );
+        let mut b = Worker::start(
+            &directory,
+            server.address,
+            "b",
+            host,
+            count,
+            "normal",
+            divisor,
+        );
+        let ar = a.wait().await;
+        let br = b.wait().await;
+        for result in [&ar, &br] {
+            assert!(
+                result["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|result| result["class"] == "success")
+            );
+        }
+        assert_eq!(
+            ar["wire"].as_u64().unwrap() + br["wire"].as_u64().unwrap(),
+            expected as u64
+        );
+        let requests = server.finish(expected).await;
+        let spacing = host.spacing_ms() / u64::from(divisor);
+        for pair in requests.windows(2) {
+            assert!(pair[0].end <= pair[1].arrival, "overlapping requests");
+            assert!(
+                pair[1].arrival + 20 >= pair[0].end + spacing,
+                "cross-process spacing"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn si_3_03_kill_reservation_and_unpersisted_headers() {
+    for point in ["http.after_reserve", "http.after_headers"] {
+        let directory = Directory::new();
+        let mut script = Vec::new();
+        if point == "http.after_headers" {
+            script.push(Reply::new(200));
+        }
+        script.push(Reply::new(429).header("Retry-After", "600"));
+        let expected = script.len();
+        let server = Server::start(script).await;
+        let mut a = Worker::start(&directory, server.address, "a", Host::Cses, 1, point, 10);
+        a.ready().await;
+        let state = a.state();
+        let since = state["pending"]["since_ms"].as_integer().unwrap() as u64;
+        a.kill();
+        let mut b = Worker::start(&directory, server.address, "b", Host::Cses, 1, "normal", 10);
+        let result = b.wait().await;
+        assert_eq!(result["results"][0]["class"], "rate_limited");
+        assert_eq!(
+            result["results"][0]["retry_at"].as_u64(),
+            Some(since + 9000)
+        );
+        assert_eq!(result["wire"], 0);
+        assert!(directory.state(Host::Cses).get("pending").is_none());
+        tokio::time::sleep(Duration::from_millis(
+            (since + 9000).saturating_sub(server::now()),
+        ))
+        .await;
+        let mut c = Worker::start(&directory, server.address, "c", Host::Cses, 1, "normal", 10);
+        let result = c.wait().await;
+        assert_eq!(result["results"][0]["class"], "rate_limited");
+        assert_eq!(result["wire"], 1);
+        let cooldown = number(&directory.state(Host::Cses), "next_allowed_at_ms");
+        assert_eq!(
+            cooldown,
+            (result["times"]["http.t_headers"].as_u64().unwrap() + 60_000)
+                .max(result["times"]["http.t_wo"].as_u64().unwrap() + 100)
+        );
+        let mut d = Worker::start(&directory, server.address, "d", Host::Cses, 1, "normal", 10);
+        let result = d.wait().await;
+        assert_eq!(result["results"][0]["retry_at"].as_u64(), Some(cooldown));
+        assert_eq!(result["wire"], 0);
+        server.finish(expected).await;
+    }
+}
+#[tokio::test]
+async fn si_3_04_kill_after_durable_cooldown() {
+    for seconds in [120, 3600] {
+        let directory = Directory::new();
+        let server = Server::start(vec![
+            Reply::new(429).header("Retry-After", &seconds.to_string()),
+        ])
+        .await;
+        let mut a = Worker::start(
+            &directory,
+            server.address,
+            "a",
+            Host::Cses,
+            1,
+            "http.after_header_write",
+            10,
+        );
+        a.ready().await;
+        let snapshot = a.state();
+        let since = snapshot["pending"]["since_ms"].as_integer().unwrap() as u64;
+        let times: BTreeMap<String, u64> =
+            serde_json::from_slice(&fs::read(&a.times).unwrap()).unwrap();
+        assert_eq!(
+            number(&snapshot, "next_allowed_at_ms"),
+            (times["http.t_headers"] + seconds * 100).max(times["http.t_wh"] + 100)
+        );
+        let expected = (times["http.t_headers"] + seconds * 100).max(since + 9000);
+        a.kill();
+        let mut b = Worker::start(&directory, server.address, "b", Host::Cses, 1, "normal", 10);
+        let result = b.wait().await;
+        assert_eq!(result["results"][0]["class"], "rate_limited");
+        assert_eq!(result["results"][0]["retry_at"].as_u64(), Some(expected));
+        assert_eq!(result["wire"], 0);
+        let recovered = directory.state(Host::Cses);
+        assert!(recovered.get("pending").is_none());
+        assert_eq!(number(&recovered, "next_allowed_at_ms"), expected);
+        server.finish(1).await;
+    }
+}
+#[tokio::test]
+async fn si_3_14_lock_directory_no_request_from_process() {
+    let directory = Directory::new();
+    fs::create_dir(directory.0.join("http")).unwrap();
+    fs::create_dir(directory.0.join("http").join("cses.fi.lock")).unwrap();
+    let server = Server::start(vec![]).await;
+    let mut a = Worker::start(&directory, server.address, "a", Host::Cses, 1, "normal", 10);
+    let result = a.wait().await;
+    assert_eq!(result["results"][0]["reason"], "permit");
+    assert_eq!(result["wire"], 0);
+    assert_eq!(server.trace.lock().unwrap().connections, 0);
+    server.finish(0).await;
+}
+#[tokio::test]
+async fn si_2_26_budget_bounds_cross_process_lock_wait() {
+    let directory = Directory::new();
+    let server = Server::start(vec![]).await;
+    let mut holder = Worker::start(
+        &directory,
+        server.address,
+        "holder",
+        Host::Cses,
+        1,
+        "http.after_reserve",
+        10,
+    );
+    holder.ready().await;
+    let mut dispatcher = Dispatcher::new(PermitStore::new(directory.0.clone(), timing()))
+        .with_test_transport(Transport::server(server.address, &timing()).unwrap());
+    let start = Instant::now();
+    dispatcher.set_test_deadline(start + Duration::from_secs(3));
+    let cancel = CancelToken::new();
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        dispatcher.get(
+            Host::Cses,
+            "https://cses.fi/task/1",
+            &Identity,
+            None,
+            &cancel,
+        ),
+    )
+    .await
+    .unwrap();
+    class(&result, ("network", "budget"));
+    assert!(start.elapsed() < Duration::from_millis(3400));
+    assert_eq!(dispatcher.wire_requests(), 0);
+    holder.kill();
+    server.finish(0).await;
+}
+#[tokio::test]
+async fn si_3_19_busy_cross_process_lock() {
+    let directory = Directory::new();
+    let server = Server::start(vec![]).await;
+    let mut holder = Worker::start(
+        &directory,
+        server.address,
+        "holder",
+        Host::Cses,
+        1,
+        "http.after_reserve",
+        10,
+    );
+    holder.ready().await;
+    let mut dispatcher = Dispatcher::new(PermitStore::new(directory.0.clone(), timing()))
+        .with_test_transport(Transport::server(server.address, &timing()).unwrap());
+    let cancel = CancelToken::new();
+    let start = Instant::now();
+    let result = tokio::time::timeout(
+        Duration::from_secs(14),
+        dispatcher.get(
+            Host::Cses,
+            "https://cses.fi/task/1",
+            &Identity,
+            None,
+            &cancel,
+        ),
+    )
+    .await
+    .unwrap();
+    class(&result, ("network", "permit_busy"));
+    assert!(start.elapsed() >= Duration::from_secs(12));
+    assert_eq!(dispatcher.wire_requests(), 0);
+    holder.kill();
+    server.finish(0).await;
+}

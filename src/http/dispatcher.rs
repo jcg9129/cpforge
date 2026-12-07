@@ -53,6 +53,8 @@ pub struct Dispatcher {
     deadline: Option<Instant>,
     sent: u32,
     exhausted: bool,
+    #[cfg(feature = "http-test-hooks")]
+    transport: Option<super::test_hooks::Transport>,
 }
 impl Dispatcher {
     pub fn new(permits: PermitStore) -> Self {
@@ -61,7 +63,19 @@ impl Dispatcher {
             deadline: None,
             sent: 0,
             exhausted: false,
+            #[cfg(feature = "http-test-hooks")]
+            transport: None,
         }
+    }
+    /// Replace only the client call; all scheduling and decoding stay active.
+    #[cfg(feature = "http-test-hooks")]
+    pub fn with_test_transport(mut self, transport: super::test_hooks::Transport) -> Self {
+        self.transport = Some(transport);
+        self
+    }
+    #[cfg(feature = "http-test-hooks")]
+    pub fn set_test_deadline(&mut self, deadline: Instant) {
+        self.deadline = Some(deadline);
     }
     pub fn wire_requests(&self) -> u32 {
         self.sent
@@ -92,6 +106,12 @@ impl Dispatcher {
         cancel: &CancelToken,
     ) -> Result<Response, Failure> {
         let mut url = initial_url(host, url)?;
+        #[cfg(feature = "http-test-hooks")]
+        let client = match &self.transport {
+            Some(transport) => transport.client(),
+            None => client::shared().map_err(client_failure)?,
+        };
+        #[cfg(not(feature = "http-test-hooks"))]
         let client = client::shared().map_err(client_failure)?;
         let initial_count = self.sent;
         let (mut hops, mut retries) = (0, 0);
@@ -129,13 +149,21 @@ impl Dispatcher {
                 );
                 return Err(error);
             }
-            self.permits.timing.point("http.t_send");
+            self.permits
+                .timing
+                .record("http.t_send", self.permits.timing.now());
             self.sent += 1;
             let mut connect_failed = false;
             let transfer = async {
+                #[cfg(feature = "http-test-hooks")]
+                if let Some(transport) = &self.transport {
+                    return transport.execute(request, &mut connect_failed).await;
+                }
                 let result = client.execute(request).await;
                 connect_failed = result.as_ref().is_err_and(reqwest::Error::is_connect);
                 result
+                    .map(|response| WireResponse::Network(Box::new(response)))
+                    .map_err(transport_failure)
             };
             let wire = bounded(transfer, deadline, attempt_deadline, cancel).await;
             if connect_failed {
@@ -155,8 +183,8 @@ impl Dispatcher {
                 }
                 Ok(mut wire) => {
                     let headers_at = self.permits.timing.now();
-                    self.permits.timing.point("http.t_headers");
-                    let status = wire.status().as_u16();
+                    self.permits.timing.record("http.t_headers", headers_at);
+                    let status = wire.status();
                     let headers = wire.headers().clone();
                     let info = Headers::new(status, &headers, headers_at, &self.permits.timing);
                     header_expiry = info.expiry;
@@ -170,7 +198,17 @@ impl Dispatcher {
                     {
                         Ok(Vec::new())
                     } else {
-                        read_body(&mut wire, status, deadline, attempt_deadline, cancel).await
+                        match &mut wire {
+                            WireResponse::Network(wire) => {
+                                read_body(wire.as_mut(), status, deadline, attempt_deadline, cancel)
+                                    .await
+                            }
+                            #[cfg(feature = "http-test-hooks")]
+                            WireResponse::Replay(wire) => {
+                                read_body(wire.as_mut(), status, deadline, attempt_deadline, cancel)
+                                    .await
+                            }
+                        }
                     };
                     let fetched_at_ms = self.permits.timing.now();
                     ended_at = Some(fetched_at_ms);
@@ -278,7 +316,7 @@ impl Dispatcher {
                 result
             };
             let end = ended_at.unwrap_or_else(|| self.permits.timing.now());
-            self.permits.timing.point("http.t_end");
+            self.permits.timing.record("http.t_end", end);
             let cancelled = result
                 .as_ref()
                 .is_err_and(|error| error.class == "cancelled");
@@ -400,7 +438,7 @@ fn client_failure(error: ClientError) -> Failure {
         _ => Failure::network("protocol"),
     }
 }
-fn transport_failure(error: reqwest::Error) -> Failure {
+pub(crate) fn transport_failure(error: reqwest::Error) -> Failure {
     if error.is_timeout() {
         return Failure::network("timeout");
     }
@@ -432,7 +470,7 @@ fn retryable(error: &Failure) -> bool {
     error.class == "network" && matches!(error.reason, "transport" | "timeout")
 }
 async fn bounded<T>(
-    future: impl Future<Output = Result<T, reqwest::Error>>,
+    future: impl Future<Output = Result<T, Failure>>,
     budget: Instant,
     attempt: Instant,
     cancel: &CancelToken,
@@ -442,11 +480,50 @@ async fn bounded<T>(
         _ = cancel.cancelled() => Err(Failure::cancelled()),
         _ = tokio::time::sleep_until(budget) => Err(Failure::network("budget")),
         _ = tokio::time::sleep_until(attempt) => Err(Failure::network("timeout")),
-        result = future => result.map_err(transport_failure),
+        result = future => result,
+    }
+}
+/// Keep the real transport's reference-counted chunks without copying them.
+pub(crate) trait BodySource {
+    fn headers(&self) -> &HeaderMap;
+    fn content_length(&self) -> Option<u64>;
+    async fn next_chunk(&mut self) -> Result<Option<impl AsRef<[u8]>>, Failure>;
+}
+impl BodySource for reqwest::Response {
+    fn headers(&self) -> &HeaderMap {
+        self.headers()
+    }
+    fn content_length(&self) -> Option<u64> {
+        self.content_length()
+    }
+    async fn next_chunk(&mut self) -> Result<Option<impl AsRef<[u8]>>, Failure> {
+        self.chunk().await.map_err(transport_failure)
+    }
+}
+#[derive(Debug)]
+pub(crate) enum WireResponse {
+    Network(Box<reqwest::Response>),
+    #[cfg(feature = "http-test-hooks")]
+    Replay(Box<super::test_hooks::ReplayResponse>),
+}
+impl WireResponse {
+    fn status(&self) -> u16 {
+        match self {
+            Self::Network(wire) => wire.status().as_u16(),
+            #[cfg(feature = "http-test-hooks")]
+            Self::Replay(wire) => wire.status,
+        }
+    }
+    fn headers(&self) -> &HeaderMap {
+        match self {
+            Self::Network(wire) => wire.headers(),
+            #[cfg(feature = "http-test-hooks")]
+            Self::Replay(wire) => &wire.headers,
+        }
     }
 }
 async fn read_body(
-    wire: &mut reqwest::Response,
+    wire: &mut impl BodySource,
     status: u16,
     budget: Instant,
     attempt: Instant,
@@ -466,7 +543,8 @@ async fn read_body(
         BodyDecoder::classification_prefix(encoding, length)
     }
     .map_err(body_failure)?;
-    while let Some(chunk) = bounded(wire.chunk(), budget, attempt, cancel).await? {
+    while let Some(chunk) = bounded(wire.next_chunk(), budget, attempt, cancel).await? {
+        let chunk = chunk.as_ref();
         let mut offset = 0;
         while offset < chunk.len() {
             permit::check(budget, cancel)?;

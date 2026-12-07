@@ -1,0 +1,207 @@
+//! Fixture transport: only the client call is replaced, never the dispatcher.
+use super::{
+    Failure,
+    client::{self, ClientError, HttpClient},
+    dispatcher::{BodySource, WireResponse, transport_failure},
+    permit::Timing,
+};
+use reqwest::{
+    Request,
+    header::{self, HeaderMap},
+};
+use std::{
+    collections::VecDeque,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+/// An ordered exchange. `body` contains the actual encoded wire body, so even
+/// intentionally corrupt gzip passes through the production content decoder.
+#[derive(Debug)]
+pub struct Exchange {
+    pub url: String,
+    pub conditional: bool,
+    pub status: u16,
+    pub headers: HeaderMap,
+    pub body: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Replay(Arc<Mutex<ReplayState>>);
+#[derive(Debug)]
+struct ReplayState {
+    exchanges: VecDeque<Exchange>,
+    expected: u32,
+    consumed: u32,
+}
+impl Replay {
+    pub fn new(exchanges: Vec<Exchange>) -> Self {
+        Self(Arc::new(Mutex::new(ReplayState {
+            expected: u32::try_from(exchanges.len()).expect("fixture exchange count"),
+            exchanges: exchanges.into(),
+            consumed: 0,
+        })))
+    }
+    /// Explicit completion check, including early failures and unused exchanges.
+    pub fn assert_finished(&self, wire_requests: u32) {
+        let state = self.0.lock().unwrap();
+        assert!(state.exchanges.is_empty(), "unconsumed replay exchanges");
+        assert_eq!(state.consumed, state.expected, "replay exchange count");
+        assert_eq!(wire_requests, state.expected, "dispatcher wire count");
+    }
+    fn execute(&self, request: Request) -> ReplayResponse {
+        let mut state = self.0.lock().unwrap();
+        let exchange = state
+            .exchanges
+            .pop_front()
+            .expect("unexpected replay request");
+        assert_eq!(request.method(), reqwest::Method::GET, "replay method");
+        assert_eq!(request.url().as_str(), exchange.url, "replay URL/order");
+        let conditional = request.headers().contains_key(header::IF_NONE_MATCH)
+            || request.headers().contains_key(header::IF_MODIFIED_SINCE);
+        assert_eq!(
+            conditional, exchange.conditional,
+            "replay conditional headers"
+        );
+        state.consumed += 1;
+        ReplayResponse {
+            status: exchange.status,
+            headers: exchange.headers,
+            body: exchange.body,
+            offset: 0,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Transport {
+    client: HttpClient,
+    replay: Option<Replay>,
+}
+impl Transport {
+    /// No environment proxy or process singleton is consulted by fixtures.
+    pub fn replay(replay: Replay) -> Result<Self, ClientError> {
+        Ok(Self {
+            client: HttpClient::from_test_client(client::for_test_server(Vec::new(), &[])?),
+            replay: Some(replay),
+        })
+    }
+    pub fn server(address: SocketAddr, timing: &Timing) -> Result<Self, ClientError> {
+        let roots = vec![rustls::pki_types::CertificateDer::from(
+            include_bytes!("client/fixtures/root.der").to_vec(),
+        )];
+        Ok(Self {
+            client: HttpClient::from_test_client(client::for_test_server_scaled(
+                roots,
+                &[("cses.fi", address), ("atcoder.jp", address)],
+                timing.duration(10_000),
+            )?),
+            replay: None,
+        })
+    }
+    pub(crate) fn client(&self) -> &HttpClient {
+        &self.client
+    }
+    pub(crate) async fn execute(
+        &self,
+        request: Request,
+        connect_failed: &mut bool,
+    ) -> Result<WireResponse, Failure> {
+        if let Some(replay) = &self.replay {
+            return Ok(WireResponse::Replay(Box::new(replay.execute(request))));
+        }
+        assert!(
+            matches!(request.url().host_str(), Some("cses.fi" | "atcoder.jp")),
+            "unexpected fixture host"
+        );
+        assert_eq!(request.url().scheme(), "https", "fixture scheme");
+        assert_eq!(
+            request.url().port_or_known_default(),
+            Some(443),
+            "fixture port"
+        );
+        let result = self.client.execute(request).await;
+        *connect_failed = result.as_ref().is_err_and(reqwest::Error::is_connect);
+        result
+            .map(|response| WireResponse::Network(Box::new(response)))
+            .map_err(transport_failure)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct ReplayResponse {
+    pub status: u16,
+    pub headers: HeaderMap,
+    body: Vec<u8>,
+    offset: usize,
+}
+impl BodySource for ReplayResponse {
+    fn headers(&self) -> &HeaderMap {
+        &self.headers
+    }
+    fn content_length(&self) -> Option<u64> {
+        self.headers
+            .get(header::CONTENT_LENGTH)?
+            .to_str()
+            .ok()?
+            .parse()
+            .ok()
+    }
+    async fn next_chunk(&mut self) -> Result<Option<impl AsRef<[u8]>>, Failure> {
+        // Give the same deadline/cancellation checks a scheduling opportunity.
+        tokio::time::sleep(Duration::ZERO).await;
+        if self.offset == self.body.len() {
+            return Ok(None);
+        }
+        let start = self.offset;
+        self.offset = (start + super::body::WIRE_STEP).min(self.body.len());
+        Ok(Some(&self.body[start..self.offset]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn exchange() -> Exchange {
+        Exchange {
+            url: "https://cses.fi/task/1".into(),
+            conditional: false,
+            status: 200,
+            headers: HeaderMap::new(),
+            body: Vec::new(),
+        }
+    }
+    fn request(url: &str) -> Request {
+        Request::new(reqwest::Method::GET, reqwest::Url::parse(url).unwrap())
+    }
+    #[test]
+    #[should_panic(expected = "unexpected replay request")]
+    fn extra_request_fails() {
+        Replay::new(Vec::new()).execute(request("https://cses.fi/task/1"));
+    }
+    #[test]
+    #[should_panic(expected = "replay URL/order")]
+    fn wrong_request_fails() {
+        Replay::new(vec![exchange()]).execute(request("https://cses.fi/task/2"));
+    }
+    #[test]
+    #[should_panic(expected = "replay conditional headers")]
+    fn wrong_conditionals_fail() {
+        let mut exchange = exchange();
+        exchange.conditional = true;
+        Replay::new(vec![exchange]).execute(request("https://cses.fi/task/1"));
+    }
+    #[test]
+    #[should_panic(expected = "unconsumed replay exchanges")]
+    fn missing_request_fails() {
+        Replay::new(vec![exchange()]).assert_finished(0);
+    }
+    #[test]
+    #[should_panic(expected = "dispatcher wire count")]
+    fn wrong_wire_count_fails() {
+        let replay = Replay::new(vec![exchange()]);
+        replay.execute(request("https://cses.fi/task/1"));
+        replay.assert_finished(2);
+    }
+}

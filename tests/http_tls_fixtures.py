@@ -27,7 +27,7 @@ authorityKeyIdentifier = keyid:always
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature,keyEncipherment
 extendedKeyUsage = serverAuth
-subjectAltName = DNS:cpf.test
+subjectAltName = DNS:cpf.test,DNS:cses.fi,DNS:atcoder.jp
 subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid:always
 """
@@ -95,6 +95,8 @@ def verify(work, fixtures):
     args = ("verify", "-CAfile", "root.pem", "-no-CApath", "-x509_strict",
             "-purpose", "sslserver")
     openssl(work, *args, "-verify_hostname", "cpf.test", "server.pem")
+    for host in ("cses.fi", "atcoder.jp"):
+        openssl(work, *args, "-verify_hostname", host, "server.pem")
     assert openssl(work, *args, "-verify_hostname", "other.test", "server.pem",
                    check=False).returncode, "wrong hostname accepted"
     assert openssl(work, *args, "-attime", str(int(end.timestamp()) + 1), "server.pem",
