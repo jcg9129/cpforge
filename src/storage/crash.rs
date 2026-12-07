@@ -204,7 +204,12 @@ pub(crate) fn point(name: &'static str) {
         *count += 1;
         if *count == occurrence {
             let mut stderr = std::io::stderr().lock();
-            let _ = writeln!(stderr, "CPF-CRASH-AT {setting}");
+            // The bare point name stays the stable marker; a selector with an
+            // occurrence suffix is printed as well for tests that match it.
+            let _ = writeln!(stderr, "CPF-CRASH-AT {name}");
+            if setting != name {
+                let _ = writeln!(stderr, "CPF-CRASH-AT {setting}");
+            }
             let _ = stderr.flush();
             std::process::abort();
         }
