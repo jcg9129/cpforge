@@ -1630,3 +1630,7 @@ mod publication;
 
 #[path = "cli_archive/retirement.rs"]
 mod retirement;
+
+#[cfg(feature = "storage-test-hooks")]
+#[path = "cli_archive/cleanup.rs"]
+mod cleanup;

@@ -389,9 +389,18 @@ pub(super) fn apply(mut plan: SnapshotPlan) -> Result<(Value, ExitCode), Error> 
     if let Some(newest) = existing.first() {
         if plan.on_existing == "reuse-identical" && equivalent(&plan, newest) {
             let sid = newest.sid.clone();
+            // Revalidate under the root lock and establish durability anew; the
+            // original publisher may have reported an uncertain directory sync.
+            let uncertain = if plan.decision == "retire" {
+                !equivalent(&plan, newest)
+                    || guard.sync_reused(&newest.path).is_err()
+                    || !equivalent(&plan, newest)
+            } else {
+                false
+            };
             drop(guard);
             plan.readers.clear();
-            return outcome(&plan, &sid, true, false);
+            return outcome(&plan, &sid, true, uncertain);
         }
         if plan.on_existing != "new" {
             return Err(Error::Workspace(format!(
@@ -525,7 +534,12 @@ fn outcome(
     .map_err(|e| Error::Internal(e.to_string()))?;
     Ok((
         value,
-        if retirement == "exported" {
+        if retirement == "exported"
+            || result
+                .cleanup_report
+                .as_ref()
+                .is_some_and(|report| report.complete)
+        {
             ExitCode::Success
         } else {
             ExitCode::Partial
@@ -536,6 +550,13 @@ fn outcome(
 fn equivalent(plan: &SnapshotPlan, existing: &snapshots::Existing) -> bool {
     fn check(plan: &SnapshotPlan, existing: &snapshots::Existing) -> Option<()> {
         let manifest = &existing.manifest;
+        if snapshots::read(&plan.root, &existing.path.join("manifest.json"))
+            .ok()
+            .as_ref()
+            != Some(manifest)
+        {
+            return None;
+        }
         let planned = &plan.documents.manifest;
         for key in ["identity", "dir", "kind", "omissions", "config_sha256"] {
             if manifest[key] != planned[key] {

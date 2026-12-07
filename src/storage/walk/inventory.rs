@@ -165,7 +165,7 @@ pub(crate) fn inventory_record(
     Ok(Some((format!("{:x}", hash.finalize()), record)))
 }
 
-fn object(identity: sys::Identity) -> String {
+pub(super) fn object(identity: sys::Identity) -> String {
     format!(
         "{}:{}:{}",
         if cfg!(windows) { "windows" } else { "unix" },
@@ -364,11 +364,11 @@ fn inventory_impl(
 }
 
 #[cfg(unix)]
-fn open_read(parent: &File, name: &OsStr, path: &Path) -> io::Result<File> {
+pub(super) fn open_read(parent: &File, name: &OsStr, path: &Path) -> io::Result<File> {
     native::open_file(parent, name, path)
 }
 #[cfg(windows)]
-fn open_read(_parent: &File, _name: &OsStr, path: &Path) -> io::Result<File> {
+pub(super) fn open_read(_parent: &File, _name: &OsStr, path: &Path) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
     fs::OpenOptions::new()
         .read(true)

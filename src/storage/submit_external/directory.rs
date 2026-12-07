@@ -13,7 +13,7 @@ use crate::storage::walk::native;
 
 #[derive(Debug)]
 pub(crate) struct Directory {
-    pub(super) file: File,
+    pub(in crate::storage) file: File,
     pub(super) path: PathBuf,
     #[cfg(windows)]
     ancestors: Vec<File>,
@@ -157,7 +157,7 @@ impl Directory {
         }
     }
 
-    pub(super) fn open_file(&self, name: &OsStr) -> io::Result<File> {
+    pub(crate) fn open_file(&self, name: &OsStr) -> io::Result<File> {
         self.check()?;
         #[cfg(unix)]
         let file = native::open_file(&self.file, name, &self.path.join(name))?;

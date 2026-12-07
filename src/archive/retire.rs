@@ -10,23 +10,17 @@ pub(super) struct Outcome {
     pub txn: Option<String>,
     pub reason: Option<&'static str>,
     pub selection_cleared: bool,
+    pub cleanup_report: Option<Box<cleanup::Report>>,
 }
 impl Outcome {
     pub fn cleanup(&self) -> Value {
         if self.txn.is_none() {
             return Null;
         }
-        // Cleanup is deliberately deferred. No retired user content is removed.
-        obj([
-            ("state", s("incomplete")),
-            ("trashed", n(0)),
-            ("quarantined", n(0)),
-            ("deleted", n(0)),
-            ("snapshot_only", n(0)),
-            ("quarantine", Null),
-            ("unsettled", Value::Array(Vec::new())),
-            ("unsettled_dropped", n(0)),
-        ])
+        self.cleanup_report.as_ref().map_or_else(
+            || cleanup::Report::default().value(),
+            |report| report.value(),
+        )
     }
 }
 
@@ -39,6 +33,19 @@ pub(crate) struct Journal {
     pub dir: String,
     source: String,
     sides: Vec<(String, String)>,
+}
+
+impl Journal {
+    pub(super) fn snapshot(&self) -> &str {
+        self.document["snapshot"]
+            .as_str()
+            .expect("validated snapshot")
+    }
+    pub(super) fn manifest_hash(&self) -> &str {
+        self.document["manifest_sha256"]
+            .as_str()
+            .expect("validated hash")
+    }
 }
 
 fn text<'a>(doc: &'a DocumentMut, key: &str) -> Result<&'a str, &'static str> {
@@ -427,8 +434,13 @@ pub(super) fn apply(plan: &publish::SnapshotPlan, sid: &str) -> Result<Outcome, 
         result.reason = Some("retirement_incomplete");
     }
     drop(guard);
-    // Step 7 is durable. Cleanup will take over the free lease in a later phase.
-    drop(lease);
+    // Step 7 releases the workspace lock, retaining the same lease throughout
+    // cleanup and every short record-publication lock acquisition.
+    if result.reason.is_none() {
+        result.cleanup_report = Some(Box::new(cleanup::apply(plan, &path, txn.as_str(), lease)));
+    } else {
+        drop(lease);
+    }
     Ok(result)
 }
 

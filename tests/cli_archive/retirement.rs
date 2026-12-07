@@ -4,12 +4,12 @@ use super::*;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
-fn command(f: &Fixture, cleanup: &str) -> Command {
+pub(super) fn command(f: &Fixture, cleanup: &str) -> Command {
     let mut command = f.command(&["archive", "p", "--apply", "--cleanup", cleanup, "--json"]);
     command.arg("--to").arg(&f.archive.0);
     command
 }
-fn transactions(f: &Fixture) -> Vec<PathBuf> {
+pub(super) fn transactions(f: &Fixture) -> Vec<PathBuf> {
     let parent = f.path(".cpforge/archive");
     let mut entries: Vec<_> = fs::read_dir(parent)
         .into_iter()
@@ -19,7 +19,7 @@ fn transactions(f: &Fixture) -> Vec<PathBuf> {
     entries.sort();
     entries
 }
-fn journal(path: &Path) -> toml_edit::DocumentMut {
+pub(super) fn journal(path: &Path) -> toml_edit::DocumentMut {
     fs::read_to_string(path.join("journal.toml"))
         .unwrap()
         .parse()
@@ -31,7 +31,7 @@ fn selected(f: &Fixture) {
         "schema=1\ncurrent_problem='local:p'\n",
     );
 }
-fn sides(f: &Fixture) {
+pub(super) fn sides(f: &Fixture) {
     fs::create_dir_all(f.path(".cpforge/fetch/p")).unwrap();
     const VERSION: &str = "v-20261123T101500000Z-01234567";
     f.write(
@@ -99,53 +99,30 @@ fn assert_retired(f: &Fixture, transaction: &Path) {
 }
 
 #[test]
-fn non_keep_modes_retire_and_leave_cleanup_incomplete() {
-    for cleanup in ["trash", "quarantine", "delete"] {
+fn quarantine_and_delete_finish_but_pending_trash_preserves_its_transaction() {
+    for cleanup in ["quarantine", "delete", "trash"] {
         let f = Fixture::new();
         sides(&f);
         selected(&f);
-        let source = object_identity(&f.path("problems/p"));
-        let (_, report) = output(command(&f, cleanup), 9);
+        let complete = cleanup != "trash";
+        let (_, report) = output(command(&f, cleanup), if complete { 0 } else { 9 });
         let outcome = &report["problems"][0];
         assert_eq!(outcome["retirement"], "retired");
         assert_eq!(outcome["selection_cleared"], true);
-        assert_eq!(outcome["cleanup"]["state"], "incomplete");
-        assert_eq!(published(&f).len(), 1);
-        let transaction = &transactions(&f)[0];
         assert_eq!(
-            outcome["txn"],
-            transaction.file_name().unwrap().to_str().unwrap()
+            outcome["cleanup"]["state"],
+            if complete { "complete" } else { "incomplete" }
         );
-        assert_eq!(object_identity(&transaction.join("retired")), source);
-        assert_retired(&f, transaction);
-        let record = journal(transaction);
-        assert_eq!(record["cleanup"].as_str(), Some(cleanup));
-        let inventory: Value =
-            serde_json::from_slice(&fs::read(transaction.join("plan.json")).unwrap()).unwrap();
-        assert_eq!(inventory["document"], "archive_plan_inventory");
-        assert!(
-            inventory["entries"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|e| e["object"].is_string())
-        );
-        let before = snapshot(transaction);
-        recover(&f);
-        assert_eq!(snapshot(transaction), before);
-        for args in [
-            vec!["fsck"],
-            vec!["fsck", "--apply"],
-            vec!["clean"],
-            vec!["clean", "--apply"],
-        ] {
-            let out = f.command(&args).output().unwrap();
-            assert_eq!(out.status.code(), Some(0), "{out:?}");
-            if args[0] == "fsck" {
-                let text = String::from_utf8_lossy(&out.stdout);
-                assert!(text.contains("phase=retired lease=free"), "{text}");
-            }
-            assert_eq!(snapshot(transaction), before);
+        assert!(!f.path("problems/p").exists());
+        assert_eq!(published(&f).len(), 1);
+        assert_eq!(transactions(&f).is_empty(), complete);
+        if !complete {
+            let transaction = transactions(&f).remove(0);
+            assert_eq!(journal(&transaction)["phase"].as_str(), Some("retired"));
+            assert!(transaction.join("cleanup.json").is_file());
+            let before = snapshot(&transaction);
+            recover(&f);
+            assert_eq!(snapshot(&transaction), before);
         }
     }
 }
@@ -159,7 +136,7 @@ fn reused_snapshot_can_retire_after_the_root_lock_is_released() {
     let sid = published(&f)[0].file_name().unwrap().to_owned();
     let mut command = command(&f, "quarantine");
     command.args(["--on-existing", "reuse-identical"]);
-    let (_, report) = output(command, 9);
+    let (_, report) = output(command, 0);
     assert_eq!(report["problems"][0]["reused"], true);
     assert_eq!(report["problems"][0]["retirement"], "retired");
     assert_eq!(published(&f).len(), 1);
@@ -167,7 +144,8 @@ fn reused_snapshot_can_retire_after_the_root_lock_is_released() {
         report["problems"][0]["snapshot"]["id"],
         sid.to_str().unwrap()
     );
-    assert_retired(&f, &transactions(&f)[0]);
+    assert!(transactions(&f).is_empty());
+    assert!(!f.path("problems/p").exists());
 }
 
 #[test]
@@ -180,7 +158,7 @@ fn selection_is_cleared_only_for_the_retired_identity_and_invalid_state_is_repor
     ] {
         let f = Fixture::new();
         f.write(".cpforge/state.toml", state);
-        let (out, report) = output(command(&f, "quarantine"), 9);
+        let (out, report) = output(command(&f, "quarantine"), 0);
         let clears = state.contains("local:p");
         assert_eq!(report["problems"][0]["selection_cleared"], clears);
         if !clears {
@@ -214,7 +192,7 @@ impl Drop for Running {
         let _ = self.0.wait();
     }
 }
-fn wait(child: &mut Child) -> std::process::ExitStatus {
+pub(super) fn wait(child: &mut Child) -> std::process::ExitStatus {
     let deadline = Instant::now() + Duration::from_secs(25);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -677,7 +655,7 @@ mod hooks {
             let f = Fixture::new();
             let mut command = command(&f, "quarantine");
             command.env("CPF_STORAGE_ARCHIVE_FILESYSTEM", kind);
-            let (out, report) = output(command, 9);
+            let (out, report) = output(command, 0);
             assert_eq!(report["problems"][0]["retirement"], "retired");
             assert_eq!(
                 String::from_utf8_lossy(&out.stderr)
@@ -727,7 +705,7 @@ mod hooks {
         let trace = controls.path("sync-trace");
         let mut command = command(&f, "quarantine");
         command.env("CPF_STORAGE_FSYNC_TRACE", &trace);
-        output(command, 9);
+        output(command, 0);
         let rows = fs::read_to_string(trace).unwrap();
         let journal = rows
             .lines()

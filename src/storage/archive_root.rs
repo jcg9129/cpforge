@@ -221,6 +221,34 @@ impl ArchiveRootGuard<'_> {
         super::walk::sync_tree(&self.inner, &path)
     }
 
+    /// A reused publication may have survived an uncertain directory sync. Flush
+    /// its contents and every publication ancestor before allowing retirement.
+    pub(crate) fn sync_reused(&self, path: &Path) -> Result<(), StorageError> {
+        let path = self.inner.check_path(path)?;
+        super::walk::sync_tree(&self.inner, &path)?;
+        let mut parent = path.parent();
+        while let Some(directory) = parent {
+            publish::sync_retirement(directory)
+                .map_err(|error| StorageError::io(directory, error))?;
+            if directory == self.root() {
+                break;
+            }
+            parent = directory.parent();
+        }
+        publish::sync_retirement(&self.staging())
+            .map_err(|error| StorageError::io(self.staging(), error))?;
+        publish::sync_retirement(&self.root().join(MARKER))
+            .map_err(|error| StorageError::io(self.root().join(MARKER), error))?;
+        #[cfg(feature = "storage-test-hooks")]
+        if self.inner.test_hooks.post_commit_sync_failure {
+            return Err(StorageError::io(
+                path,
+                io::Error::other("injected reused publication sync failure"),
+            ));
+        }
+        Ok(())
+    }
+
     /// Sync a staged snapshot and publish it exclusively at a checked layout.
     /// A failed publication retains staging for the next root recovery.
     pub fn publish_directory(&self, sid: &str, layout: &str) -> Result<Published, StorageError> {

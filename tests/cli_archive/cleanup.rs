@@ -1,0 +1,672 @@
+//! Live cleanup fixtures. Crash replay and OS-trash reconciliation are separate.
+use super::publication::{output, published};
+use super::retirement::{command, journal, sides, transactions, wait};
+use super::*;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+struct Running(Child);
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn at(f: &Fixture, mode: &str, point: &str, change: impl FnOnce()) -> (Output, Value) {
+    let controls = Directory::new();
+    let mut command = command(f, mode);
+    command
+        .env("CPF_STORAGE_PAUSE_AT", point)
+        .env("CPF_STORAGE_BARRIER_DIR", &controls.0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = Running(command.spawn().unwrap());
+    let stdout = child.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    // Drain through exit: dropping a child's stdout can affect concurrent tests.
+    let reader = std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut marker = String::new();
+        reader.read_line(&mut marker).unwrap();
+        tx.send(marker).unwrap();
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).unwrap();
+        bytes
+    });
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(15)).unwrap().trim(),
+        format!("CPF-PAUSED {point}")
+    );
+    change();
+    fs::write(controls.0.join(format!("{point}.release")), b"").unwrap();
+    let status = wait(&mut child.0);
+    let stdout = reader.join().unwrap();
+    let mut stderr = Vec::new();
+    child
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_end(&mut stderr)
+        .unwrap();
+    let value = serde_json::from_slice(&stdout).unwrap();
+    (
+        Output {
+            status,
+            stdout,
+            stderr,
+        },
+        value,
+    )
+}
+fn quarantine(f: &Fixture, report: &Value) -> PathBuf {
+    f.path(".cpforge/quarantine").join(
+        report["problems"][0]["cleanup"]["quarantine"]
+            .as_str()
+            .unwrap(),
+    )
+}
+fn record(f: &Fixture, report: &Value) -> Value {
+    serde_json::from_slice(&fs::read(quarantine(f, report).join("record.json")).unwrap()).unwrap()
+}
+fn reason<'a>(record: &'a Value, path: &str) -> &'a str {
+    record["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["path"] == path)
+        .unwrap()["reason"]
+        .as_str()
+        .unwrap()
+}
+fn entry_path(base: &Path, relative: &str) -> PathBuf {
+    relative.split('/').fold(base.into(), |p, c| p.join(c))
+}
+
+#[test]
+fn reused_uncertain_publication_must_be_synced_before_retirement() {
+    let f = Fixture::new();
+    let mut first = command(&f, "keep");
+    first.env("CPF_STORAGE_ARCHIVE_FAULT", "uncertain");
+    output(first, 9);
+    let before = snapshot(&f.workspace.0);
+    let mut reuse = command(&f, "quarantine");
+    reuse
+        .args(["--on-existing", "reuse-identical"])
+        .env("CPF_STORAGE_ARCHIVE_FAULT", "uncertain");
+    let (_, report) = output(reuse, 9);
+    assert_eq!(report["problems"][0]["reused"], true);
+    assert_eq!(
+        report["problems"][0]["reason"],
+        "snapshot_durability_uncertain"
+    );
+    assert_eq!(snapshot(&f.workspace.0), before);
+    assert!(transactions(&f).is_empty());
+    let mut reuse = command(&f, "quarantine");
+    reuse.args(["--on-existing", "reuse-identical"]);
+    let (_, report) = output(reuse, 0);
+    assert_eq!(report["problems"][0]["cleanup"]["state"], "complete");
+    assert_eq!(published(&f).len(), 1);
+}
+
+#[test]
+fn revalidation_quarantines_edits_and_new_files_in_each_mode() {
+    // AR-5.01, with trash decisions held pending until the backend protocol lands.
+    for mode in ["quarantine", "delete", "trash"] {
+        let f = Fixture::new();
+        let (out, report) = at(&f, mode, "archive.phase_retired", || {
+            let retired = transactions(&f).remove(0).join("retired");
+            fs::write(retired.join("main.cpp"), b"edited after retirement").unwrap();
+            fs::write(retired.join("helper2.hpp"), b"new helper").unwrap();
+        });
+        assert_eq!(
+            out.status.code(),
+            Some(if mode == "trash" { 9 } else { 0 }),
+            "{out:?}"
+        );
+        let files = quarantine(&f, &report)
+            .join("files")
+            .join("1")
+            .join("problem");
+        assert_eq!(
+            fs::read(files.join("main.cpp")).unwrap(),
+            b"edited after retirement"
+        );
+        assert_eq!(fs::read(files.join("helper2.hpp")).unwrap(), b"new helper");
+        if mode != "trash" {
+            let saved = record(&f, &report);
+            assert_eq!(reason(&saved, "main.cpp"), "divergent");
+            assert_eq!(reason(&saved, "helper2.hpp"), "new");
+            assert!(transactions(&f).is_empty());
+        } else {
+            let items: Value = serde_json::from_slice(
+                &fs::read(transactions(&f).remove(0).join("cleanup.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(reason(&items, "main.cpp"), "divergent");
+        }
+    }
+}
+
+#[test]
+fn discarded_samples_are_quarantined_under_delete() {
+    // AR-5.03: each catalog entry has its own answer file.
+    let f = Fixture::new();
+    f.write(
+        "cpforge.toml",
+        "schema=1\n[archive]\ndiscard=['tests:sample']\n",
+    );
+    f.write("problems/p/tests/sample.in", b"input");
+    f.write("problems/p/tests/sample.ans", b"answer");
+    f.catalog(&[("sample", "sample", Some((b"input", b"answer")))]);
+    let (_, report) = output(command(&f, "delete"), 0);
+    let saved = record(&f, &report);
+    for name in ["sample.in", "sample.ans"] {
+        let path = format!("tests/{name}");
+        assert_eq!(reason(&saved, &path), "delete_discarded");
+        assert!(
+            quarantine(&f, &report)
+                .join("files")
+                .join("1")
+                .join("problem")
+                .join("tests")
+                .join(name)
+                .is_file()
+        );
+    }
+    assert!(transactions(&f).is_empty());
+}
+
+#[test]
+fn item_journal_precedes_moves_and_preserves_object_identity() {
+    let f = Fixture::new();
+    let original = object_identity(&f.path("problems/p/main.cpp"));
+    let (out, report) = at(&f, "quarantine", "archive.cleanup_planned", || {
+        let transaction = transactions(&f).remove(0);
+        assert_eq!(journal(&transaction)["phase"].as_str(), Some("retired"));
+        assert!(transaction.join("retired").join("main.cpp").is_file());
+        let items: Value =
+            serde_json::from_slice(&fs::read(transaction.join("cleanup.json")).unwrap()).unwrap();
+        assert_eq!(items["document"], "archive_cleanup");
+        let main = items["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["path"] == "main.cpp")
+            .unwrap();
+        assert_eq!(main["object"], original);
+        assert_eq!(main["sha256"], sha(b"int main() {}\n"));
+        assert_eq!(main["decision"], "quarantine");
+        assert!(
+            fs::metadata(transaction.join("cleanup.json"))
+                .unwrap()
+                .len()
+                < 1_048_576
+        );
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let moved = quarantine(&f, &report)
+        .join("files")
+        .join("1")
+        .join("problem")
+        .join("main.cpp");
+    assert_eq!(object_identity(&moved), original);
+}
+
+#[test]
+fn later_generation_has_its_own_pass_and_destination_is_never_replaced() {
+    // AR-5.06 without recovery: main.cpp sorts first in this fixture.
+    let f = Fixture::new();
+    let (out, report) = at(&f, "quarantine", "archive.item_moved#1", || {
+        fs::write(
+            transactions(&f).remove(0).join("retired").join("main.cpp"),
+            b"second generation",
+        )
+        .unwrap();
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let files = quarantine(&f, &report).join("files");
+    assert_eq!(
+        fs::read(files.join("1").join("problem").join("main.cpp")).unwrap(),
+        b"int main() {}\n"
+    );
+    assert_eq!(
+        fs::read(files.join("2").join("problem").join("main.cpp")).unwrap(),
+        b"second generation"
+    );
+    let saved = record(&f, &report);
+    assert_eq!(
+        saved["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["path"] == "main.cpp")
+            .count(),
+        2
+    );
+
+    let f = Fixture::new();
+    let (out, report) = at(&f, "quarantine", "archive.cleanup_planned", || {
+        let transaction = transactions(&f).remove(0);
+        let id = transaction.file_name().unwrap().to_str().unwrap();
+        let target = f
+            .path(".cpforge/quarantine")
+            .join(id)
+            .join("files")
+            .join("1")
+            .join("problem");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("main.cpp"), b"destination owner").unwrap();
+    });
+    assert_eq!(out.status.code(), Some(9), "{out:?}");
+    assert!(
+        report["problems"][0]["cleanup"]["unsettled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["reason"] == "destination_taken")
+    );
+    let transaction = transactions(&f).remove(0);
+    assert_eq!(
+        fs::read(transaction.join("retired").join("main.cpp")).unwrap(),
+        b"int main() {}\n"
+    );
+    let id = transaction.file_name().unwrap();
+    assert_eq!(
+        fs::read(
+            f.path(".cpforge/quarantine")
+                .join(id)
+                .join("files")
+                .join("1")
+                .join("problem")
+                .join("main.cpp")
+        )
+        .unwrap(),
+        b"destination owner"
+    );
+}
+
+#[test]
+fn delete_rechecks_staged_bytes_and_prunes_nested_redirect_paths() {
+    // AR-5.09: same inode changed in delete staging must be preserved.
+    let f = Fixture::new();
+    fs::rename(f.path("problems/p/main.cpp"), f.path("problems/p/main.old")).unwrap();
+    f.write("problems/p/src/main.cpp", b"nested source");
+    fs::remove_file(f.path("problems/p/main.old")).unwrap();
+    // problem.toml precedes src/main.cpp, so the nested file is delete item 2.
+    let (out, report) = at(&f, "delete", "archive.delete_moved#2", || {
+        let path = transactions(&f)
+            .remove(0)
+            .join("delete")
+            .join("1")
+            .join("problem")
+            .join("src")
+            .join("main.cpp");
+        fs::write(path, b"late staged edit").unwrap();
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let path = quarantine(&f, &report)
+        .join("files")
+        .join("redirect")
+        .join("2")
+        .join("problem")
+        .join("src")
+        .join("main.cpp");
+    assert_eq!(fs::read(path).unwrap(), b"late staged edit");
+    assert_eq!(record(&f, &report)["items"][0]["pass"], "redirect");
+    assert_eq!(record(&f, &report)["items"][0]["reason"], "divergent");
+    assert!(transactions(&f).is_empty());
+}
+
+#[test]
+fn replacement_captured_before_delete_is_redirected_and_original_unsettled() {
+    let f = Fixture::new();
+    let (out, report) = at(&f, "delete", "archive.before_delete_move#1", || {
+        let retired = transactions(&f).remove(0).join("retired");
+        fs::rename(retired.join("main.cpp"), f.path("saved-original.cpp")).unwrap();
+        fs::write(retired.join("main.cpp"), b"replacement generation").unwrap();
+    });
+    assert_eq!(out.status.code(), Some(9), "{out:?}");
+    let path = quarantine(&f, &report)
+        .join("files")
+        .join("redirect")
+        .join("1")
+        .join("problem")
+        .join("main.cpp");
+    assert_eq!(fs::read(path).unwrap(), b"replacement generation");
+    assert!(
+        report["problems"][0]["cleanup"]["unsettled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["reason"] == "replaced")
+    );
+    let transaction = transactions(&f).remove(0);
+    let redirect: toml_edit::DocumentMut =
+        fs::read_to_string(transaction.join("redirect").join("1.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    assert_eq!(redirect["reason"].as_str(), Some("new"));
+    assert!(!transaction.join("delete").exists());
+}
+
+#[test]
+fn fetch_and_submit_matches_are_deleted_and_edits_are_quarantined() {
+    // AR-5.13; a valid submit fixture supplies both its payload and manifest.
+    let f = Fixture::new();
+    sides(&f);
+    const SECOND: &str = "20261123101500123-1123456789abcdef";
+    for txn in [TXN, SECOND] {
+        f.history(
+            txn,
+            &[
+                ("tests/old.in", b"input", "input", "superseded"),
+                ("tests/old.ans", b"answer", "answer", "superseded"),
+            ],
+            "committed",
+        );
+    }
+    let (out, report) = at(&f, "quarantine", "archive.phase_retired", || {
+        let history = transactions(&f)
+            .remove(0)
+            .join("fetch")
+            .join(format!("txn-{TXN}.toml"));
+        fs::OpenOptions::new()
+            .append(true)
+            .open(history)
+            .unwrap()
+            .write_all(b"# edited after retirement\n")
+            .unwrap();
+        fs::write(
+            transactions(&f).remove(0).join("submit").join("current"),
+            b"edited pointer",
+        )
+        .unwrap();
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let saved = record(&f, &report);
+    assert_eq!(reason(&saved, "current"), "divergent");
+    assert_eq!(reason(&saved, &format!("txn-{TXN}.toml")), "divergent");
+    assert!(
+        report["problems"][0]["cleanup"]["deleted"]
+            .as_u64()
+            .unwrap()
+            >= 3
+    );
+    assert!(transactions(&f).is_empty());
+}
+
+#[test]
+fn unavailable_or_altered_snapshot_moves_nothing() {
+    // AR-5.14 live-process half; resume after a crash is outside this fixture.
+    for missing in [true, false] {
+        let f = Fixture::new();
+        let mut before = BTreeMap::new();
+        let (out, report) = at(&f, "quarantine", "archive.phase_retired", || {
+            let transaction = transactions(&f).remove(0);
+            before = snapshot(&transaction.join("retired"));
+            let path = published(&f).remove(0).join("manifest.json");
+            if missing {
+                fs::remove_file(path).unwrap();
+            } else {
+                let mut bytes = fs::read(&path).unwrap();
+                bytes[0] = b'!';
+                fs::write(path, bytes).unwrap();
+            }
+        });
+        assert_eq!(out.status.code(), Some(9), "{out:?}");
+        assert_eq!(
+            snapshot(&transactions(&f).remove(0).join("retired")),
+            before
+        );
+        assert_eq!(
+            report["problems"][0]["cleanup"]["unsettled"][0]["reason"],
+            "snapshot_unavailable"
+        );
+    }
+}
+
+#[test]
+fn old_workspace_path_is_outside_cleanup_and_human_output_reports_completion() {
+    // AR-5.15 live cleanup; no cleanup step consults the old problem directory.
+    let f = Fixture::new();
+    let (out, report) = at(&f, "delete", "archive.phase_retired", || {
+        f.write("problems/p/main.cpp", b"new workspace generation");
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(report["problems"][0]["cleanup"]["state"], "complete");
+    assert_eq!(
+        fs::read(f.path("problems/p/main.cpp")).unwrap(),
+        b"new workspace generation"
+    );
+    let f = Fixture::new();
+    let out = f
+        .command(&["archive", "p", "--apply", "--cleanup", "quarantine"])
+        .arg("--to")
+        .arg(&f.archive.0)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("complete") && text.contains("quarantined"),
+        "{text}"
+    );
+}
+
+#[test]
+fn late_write_through_an_open_handle_follows_quarantine_and_delete_warning_is_visible() {
+    // AR-5.02 without a job command: Windows job admission is unsupported.
+    let f = Fixture::new();
+    let mut handle = fs::OpenOptions::new()
+        .write(true)
+        .open(f.path("problems/p/main.cpp"))
+        .unwrap();
+    let (out, report) = at(&f, "quarantine", "archive.before_item_move#1", || {
+        handle.write_all(&[b'x'; 1024]).unwrap();
+        handle.flush().unwrap();
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let bytes = fs::read(
+        quarantine(&f, &report)
+            .join("files")
+            .join("1")
+            .join("problem")
+            .join("main.cpp"),
+    )
+    .unwrap();
+    assert_eq!(bytes, [b'x'; 1024]);
+    drop(handle);
+    let f = Fixture::new();
+    let plan = f.plan(&["--cleanup", "delete"]);
+    assert!(
+        plan["problems"][0]["delete_warning"]
+            .as_str()
+            .unwrap()
+            .contains("delete removes files permanently")
+    );
+    let mut handle = fs::OpenOptions::new()
+        .write(true)
+        .open(f.path("problems/p/main.cpp"))
+        .unwrap();
+    let (out, report) = at(&f, "delete", "archive.before_unlink#1", || {
+        handle.write_all(&[b'x'; 1024]).unwrap();
+        handle.flush().unwrap();
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(report["problems"][0]["cleanup"]["deleted"], 2);
+    assert!(report["problems"][0]["cleanup"]["quarantine"].is_null());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn raw_name_is_quarantined_as_its_nearest_recordable_subtree() {
+    // AR-5.07: APFS refuses these native names, so exercise them only on Linux.
+    use std::os::unix::ffi::OsStringExt;
+    let f = Fixture::new();
+    let (out, report) = at(&f, "delete", "archive.phase_retired", || {
+        let root = transactions(&f).remove(0).join("retired");
+        let dir = root.join("nested");
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join(std::ffi::OsString::from_vec(vec![0xff])),
+            b"raw name bytes",
+        )
+        .unwrap();
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let saved = record(&f, &report);
+    assert_eq!(reason(&saved, "nested"), "unrecordable_name");
+    assert_eq!(saved["items"][0]["files"], "1");
+    let path = quarantine(&f, &report)
+        .join("files")
+        .join("1")
+        .join("problem")
+        .join("nested")
+        .join(std::ffi::OsString::from_vec(vec![0xff]));
+    assert_eq!(fs::read(path).unwrap(), b"raw name bytes");
+}
+
+#[test]
+fn edit_after_copy_is_quarantined_as_divergent() {
+    // AR-3.09: same size keeps the snapshot's post-copy shape check satisfied.
+    let f = Fixture::new();
+    let (out, report) = at(&f, "delete", "archive.copied#1", || {
+        fs::write(f.path("problems/p/main.cpp"), b"int main(){ }\n").unwrap();
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(reason(&record(&f, &report), "main.cpp"), "divergent");
+    let path = entry_path(&published(&f).remove(0).join("problem"), "main.cpp");
+    assert_eq!(fs::read(path).unwrap(), b"int main() {}\n");
+}
+
+#[test]
+fn cleanup_record_publication_keeps_the_workspace_lock_until_rename() {
+    // AR-5.08: the competing command cannot recover a live temporary file.
+    let f = Fixture::new();
+    f.write(
+        "problems/q/problem.toml",
+        "schema=1\n[problem]\nid='local:q'\n",
+    );
+    let mut tag = None;
+    let (out, report) = at(
+        &f,
+        "quarantine",
+        "archive.cleanup_record_temp_synced",
+        || {
+            let transaction = transactions(&f).remove(0);
+            assert!(!transaction.join("cleanup.json").exists());
+            assert!(fs::read_dir(&transaction).unwrap().any(|e| {
+                e.unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".cpf-tmp-")
+            }));
+            let mut child = Running(
+                f.command(&["tag", "q", "concurrent"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            );
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(child.0.try_wait().unwrap().is_none());
+            tag = Some(child);
+        },
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(report["problems"][0]["cleanup"]["state"], "complete");
+    assert!(wait(&mut tag.unwrap().0).success());
+    assert!(transactions(&f).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn changed_file_kind_and_executable_bit_are_preserved() {
+    use std::os::unix::fs::PermissionsExt;
+    for directory in [true, false] {
+        let f = Fixture::new();
+        let (out, report) = at(&f, "delete", "archive.phase_retired", || {
+            let path = transactions(&f).remove(0).join("retired").join("main.cpp");
+            if directory {
+                fs::remove_file(&path).unwrap();
+                fs::create_dir(&path).unwrap();
+                fs::write(path.join("child.txt"), b"kind changed").unwrap();
+            } else {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        });
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(
+            reason(&record(&f, &report), "main.cpp"),
+            if directory {
+                "type_changed"
+            } else {
+                "divergent"
+            }
+        );
+    }
+}
+
+#[test]
+fn unexpected_delete_staging_content_is_left_untouched_and_named() {
+    let f = Fixture::new();
+    let (out, report) = at(&f, "delete", "archive.delete_moved#1", || {
+        fs::write(
+            transactions(&f)
+                .remove(0)
+                .join("delete")
+                .join("1")
+                .join("problem")
+                .join("extra.txt"),
+            b"unexpected staging content",
+        )
+        .unwrap();
+    });
+    assert_eq!(out.status.code(), Some(9), "{out:?}");
+    let unsettled = report["problems"][0]["cleanup"]["unsettled"]
+        .as_array()
+        .unwrap();
+    assert!(
+        unsettled
+            .iter()
+            .any(|item| item["path"] == "delete/1/problem/extra.txt"
+                && item["reason"] == "unexpected_in_staging")
+    );
+    assert_eq!(
+        fs::read(
+            transactions(&f)
+                .remove(0)
+                .join("delete")
+                .join("1")
+                .join("problem")
+                .join("extra.txt")
+        )
+        .unwrap(),
+        b"unexpected staging content"
+    );
+}
+
+#[test]
+fn a_new_old_name_during_unlink_is_quarantined_by_the_next_sweep() {
+    let f = Fixture::new();
+    let (out, report) = at(&f, "delete", "archive.before_unlink#1", || {
+        fs::write(
+            transactions(&f).remove(0).join("retired").join("main.cpp"),
+            b"new name after capture",
+        )
+        .unwrap();
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let moved = quarantine(&f, &report)
+        .join("files")
+        .join("2")
+        .join("problem")
+        .join("main.cpp");
+    assert_eq!(fs::read(moved).unwrap(), b"new name after capture");
+    assert_eq!(reason(&record(&f, &report), "main.cpp"), "new");
+    assert!(transactions(&f).is_empty());
+}

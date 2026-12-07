@@ -74,6 +74,16 @@
 //! `archive.phase_retired` is also a pause barrier. Retirement fault injection:
 //! `CPF_STORAGE_RETIRE_FAULT=rename|side|selection|journal` fails before the
 //! selected mutation, leaving the same recovery state as a native I/O failure.
+//! Cleanup points: `archive.cleanup_planned`, `archive.item_moved#i`,
+//! `archive.delete_moved#i`, `archive.before_unlink#i`,
+//! `archive.redirect_recorded#i`, `archive.redirected#i`,
+//! `archive.delete_pruned#i`, `archive.sweep_planned#n`, `archive.swept`,
+//! `archive.record_published`, `archive.finishing`, `archive.teardown#k`.
+//! Cleanup barriers include `archive.cleanup_record_temp_synced` (under the
+//! record's workspace lock), `archive.cleanup_planned`,
+//! `archive.before_item_move#i`, `archive.item_moved#i`,
+//! `archive.before_delete_move#i` (identity checked, before capture),
+//! `archive.delete_moved#i`, `archive.before_unlink#i`, `archive.sweep_planned#n`.
 //! Archive plan barriers: `archive.plan_unlocked` (locked records and source
 //! identities captured, before inventory), `archive.plan_before_payload`
 //! (inventory and classification complete, before reopening problem.toml).
@@ -199,6 +209,28 @@ pub(crate) fn point(name: &'static str) {
     }
     #[cfg(not(feature = "storage-test-hooks"))]
     let _ = name;
+}
+
+/// A named logical index (sweep passes are 2 and 3), rather than an occurrence
+/// count. This keeps selectors stable when an earlier pass had no items.
+#[inline]
+pub(crate) fn indexed_point(name: &'static str, index: usize) {
+    #[cfg(feature = "storage-test-hooks")]
+    {
+        use std::io::Write;
+        let setting = match std::env::var_os("CPF_STORAGE_CRASH_FILE") {
+            Some(path) => std::fs::read_to_string(path),
+            None => std::env::var("CPF_STORAGE_CRASH_AT").map_err(std::io::Error::other),
+        };
+        if setting.is_ok_and(|selected| selected.trim() == format!("{name}#{index}")) {
+            let mut stderr = std::io::stderr().lock();
+            let _ = writeln!(stderr, "CPF-CRASH-AT {name}#{index}");
+            let _ = stderr.flush();
+            std::process::abort();
+        }
+    }
+    #[cfg(not(feature = "storage-test-hooks"))]
+    let _ = (name, index);
 }
 
 /// Feature-gated subprocess barrier after the first source has been copied.

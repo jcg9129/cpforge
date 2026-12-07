@@ -106,6 +106,13 @@ pub(super) fn publish_reader_in(
     if let Some(hook) = guard.test_hooks.before_file_publish {
         hook(&target);
     }
+    #[cfg(feature = "storage-test-hooks")]
+    if target
+        .file_name()
+        .is_some_and(|name| name == "cleanup.json")
+    {
+        super::crash::barrier("archive.cleanup_record_temp_synced");
+    }
     super::crash::point("file_noclobber.before_publish");
     #[cfg(feature = "storage-test-hooks")]
     let result = if guard.test_hooks.fail_publish_permission_denied {
@@ -406,7 +413,7 @@ pub(crate) fn copy_stream(reader: &mut impl Read, writer: &mut impl Write) -> io
 // All Windows publication calls share the same monotonic two-second policy.
 // Replacement supplies validation as part of each attempt; exclusive creation
 // has no edit baseline to revalidate.
-fn publication_attempts(mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+pub(super) fn publication_attempts(mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     #[cfg(windows)]
     {
         let start = std::time::Instant::now();
