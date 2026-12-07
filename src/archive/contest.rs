@@ -1060,7 +1060,7 @@ fn snapshot_outcome(
     retired: bool,
     plan: &str,
 ) -> Result<Value, Error> {
-    let sid = field(&complete, "snapshot")?;
+    let sid = field(complete, "snapshot")?;
     document(
         "archive",
         transport::platform(),
