@@ -74,6 +74,8 @@ jobs:
             echo 'testlib fixtures must not ship' >&2
             exit 1
           fi
+      - name: Test private fixture delivery offline
+        run: python -B -m unittest discover -s scripts -p 'test_site_fixtures.py'
       - name: Test live smoke logic offline
         run: python -B -m unittest discover -s scripts -p 'test_live_smoke.py'
       - run: cargo fmt --all --check
@@ -214,3 +216,74 @@ jobs:
       - name: Record real stress results with blocked stderr
         timeout-minutes: 15
         run: cargo test --workspace --lib --all-features --locked st_r17_real_stress -- --ignored --test-threads=1 --nocapture
+
+  site-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - name: Decide whether private fixtures are required
+        id: corpus
+        env:
+          FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          if [[ "$FORK_PR" == true ]]; then
+            echo 'private fixtures skipped: fork PR'
+          else
+            echo 'required=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.corpus.outputs.required == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: steps.corpus.outputs.required == 'true'
+        with:
+          python-version: '3.12'
+      - name: Require the private fixture key
+        if: steps.corpus.outputs.required == 'true'
+        env:
+          CPF_SITE_FIXTURES_KEY: ${{ secrets.CPF_SITE_FIXTURES_KEY }}
+        # Presence check only; the identity is consumed only by decryption.
+        run: python -B scripts/site_fixtures.py key
+      - name: Prepare private fixture directory
+        if: steps.corpus.outputs.required == 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+          private_dir=$(mktemp -d "$RUNNER_TEMP/cpf-site-fixtures.XXXXXXXX")
+          echo "CPF_SITE_TEMP=$private_dir" >> "$GITHUB_ENV"
+          mkdir "$private_dir/corpus"
+      - name: Download and bind ciphertext to the reviewed lock
+        if: steps.corpus.outputs.required == 'true'
+        run: python -B scripts/site_fixtures.py download --bundle "$CPF_SITE_TEMP/bundle.tar.age"
+      - uses: actions/setup-go@v5
+        if: steps.corpus.outputs.required == 'true'
+        with:
+          go-version: '1.25.0'
+          cache: false
+      - name: Install pinned hybrid age tools
+        if: steps.corpus.outputs.required == 'true'
+        run: |
+          go install filippo.io/age/cmd/...@v1.3.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Decrypt private fixtures
+        if: steps.corpus.outputs.required == 'true'
+        env:
+          CPF_SITE_FIXTURES_KEY: ${{ secrets.CPF_SITE_FIXTURES_KEY }}
+        run: python -B scripts/site_fixtures.py decrypt --bundle "$CPF_SITE_TEMP/bundle.tar.age" --archive "$CPF_SITE_TEMP/bundle.tar"
+      - name: Validate every member then extract exclusively
+        if: steps.corpus.outputs.required == 'true'
+        run: python -B scripts/site_fixtures.py validate --bundle "$CPF_SITE_TEMP/bundle.tar.age" --archive "$CPF_SITE_TEMP/bundle.tar" --root "$CPF_SITE_TEMP/corpus"
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.corpus.outputs.required == 'true'
+      - name: Run every private case and verify execution count
+        if: steps.corpus.outputs.required == 'true'
+        run: python -B scripts/site_fixtures.py run --root "$CPF_SITE_TEMP/corpus" --count "$CPF_SITE_TEMP/count.toml"
+      - name: Delete private fixture plaintext
+        if: always() && steps.corpus.outputs.required == 'true'
+        run: |
+          if [[ -n "${CPF_SITE_TEMP:-}" ]]; then
+            rm -rf -- "$CPF_SITE_TEMP"
+          fi

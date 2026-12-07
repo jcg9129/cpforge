@@ -1,0 +1,5 @@
+schema = 1
+version = "2026-12-08.1"
+bundle_sha256 = "c46d9639256e4fbe56becc300118d46f63d70042fc8a3a38c69bb9a1e26cae8a"
+plaintext_sha256 = "b7bb74ea5ffe0cb388d7450ddab673ace43088d64fa88a37b69ef050516edce4"
+cases = 17
