@@ -1,9 +1,11 @@
 //! Live cleanup under the retirement lease. Records are published under short
-//! workspace locks; file moves never hold that lock. Replay belongs to recovery.
+//! workspace locks; file moves never hold that lock. Replay uses the same checks.
 use super::*;
 use std::sync::Arc;
 use storage::{CleanupEntry, WorkspaceGuard, job::JobLease};
+mod replay;
 mod trash;
+pub(super) use replay::{inspect_report, recover, teardown};
 
 const FIRST_LIMIT: usize = 20_000;
 const SWEEP_LIMIT: usize = 4_096;
@@ -48,9 +50,11 @@ pub(super) struct Report {
     quarantine: Option<String>,
     unsettled: Vec<(String, &'static str)>,
     dropped: usize,
+    reported_paths: BTreeSet<String>,
 }
 impl Report {
     fn pending(&mut self, path: String, reason: &'static str) {
+        self.reported_paths.insert(path.clone());
         if self.unsettled.len() < 64 {
             self.unsettled.push((path, reason));
         } else {
@@ -145,7 +149,8 @@ fn same(entry: &CleanupEntry, size: u64, exec: bool, digest: Option<&str>) -> bo
 fn decision(
     entry: &CleanupEntry,
     tree: &str,
-    plan: &publish::SnapshotPlan,
+    entries: &[Entry],
+    mode: &str,
     manifest: &serde_json::Value,
 ) -> (&'static str, Option<&'static str>) {
     if let Some(reason) = entry.reason {
@@ -157,8 +162,7 @@ fn decision(
     if entry.kind != "file" {
         return ("quarantine", Some("type_changed"));
     }
-    let wanted = plan
-        .entries
+    let wanted = entries
         .iter()
         .find(|e| e.tree == tree && e.data.path == entry.path);
     let Some(wanted) = wanted else {
@@ -210,7 +214,7 @@ fn decision(
     if tree != "problem" {
         return ("delete", None);
     }
-    match plan.cleanup.as_str() {
+    match mode {
         "quarantine" => ("quarantine", Some("cleanup_mode")),
         "delete" if kept.is_none() => ("quarantine", Some("delete_discarded")),
         "delete" => ("delete", None),
@@ -221,7 +225,8 @@ fn decision(
 fn inventory(
     path: &Path,
     pass: usize,
-    plan: &publish::SnapshotPlan,
+    planned_entries: &[Entry],
+    mode: &str,
     manifest: &serde_json::Value,
 ) -> Result<Vec<Item>, Error> {
     let limit = if pass == 1 { FIRST_LIMIT } else { SWEEP_LIMIT };
@@ -239,7 +244,7 @@ fn inventory(
                 continue;
             }
             if entry.kind == "dir"
-                && plan.entries.iter().any(|wanted| {
+                && planned_entries.iter().any(|wanted| {
                     wanted.tree == tree && wanted.data.path == entry.path && !wanted.data.directory
                 })
             {
@@ -255,7 +260,7 @@ fn inventory(
             } else if pass > 1 {
                 ("quarantine", Some(entry.reason.unwrap_or("new")))
             } else {
-                decision(&entry, tree, plan, manifest)
+                decision(&entry, tree, planned_entries, mode, manifest)
             };
             items.push(Item {
                 pass: pass.to_string(),
@@ -347,17 +352,22 @@ fn pass_record(workspace: &Path, path: &Path, time: &str, items: &[Item]) -> Res
 }
 
 struct Cleanup<'a> {
-    plan: &'a publish::SnapshotPlan,
+    workspace: &'a Path,
+    entries: &'a [Entry],
+    mode: &'a str,
     path: &'a Path,
     txn: &'a str,
     time: String,
     quarantine: PathBuf,
     report: Report,
+    dry: bool,
     saved: Vec<(Value, PathBuf, String)>,
     index: usize,
     pending_objects: BTreeSet<(String, String, String)>,
     bundle: PathBuf,
     trash_items: Vec<Item>,
+    staging_paths: BTreeMap<PathBuf, String>,
+    redirects: BTreeSet<PathBuf>,
 }
 impl Cleanup<'_> {
     fn quarantine(&mut self, item: &Item, from: &Path, pass: &str) -> Result<(), Error> {
@@ -378,6 +388,13 @@ impl Cleanup<'_> {
                 );
                 return Err(io(&target, e));
             }
+        }
+        self.remember(item, target, pass)
+    }
+
+    fn remember(&mut self, item: &Item, target: PathBuf, pass: &str) -> Result<(), Error> {
+        if self.saved.iter().any(|(_, path, _)| *path == target) {
+            return Ok(());
         }
         self.report.quarantined += 1;
         self.report.quarantine = Some(self.txn.into());
@@ -415,9 +432,13 @@ impl Cleanup<'_> {
         );
         storage::cleanup_capture(from, &staging, &item.entry.object, self.index)
             .map_err(|e| io(from, e))?;
-        storage::crash::point("archive.delete_moved");
+        self.delete_staged(item, &staging)
+    }
+
+    fn delete_staged(&mut self, item: &Item, staging: &Path) -> Result<(), Error> {
+        storage::crash::indexed_point("archive.delete_moved", self.index);
         storage::crash::barrier(&format!("archive.delete_moved#{}", self.index));
-        let actual = storage::cleanup_inspect(&staging).map_err(|e| io(&staging, e))?;
+        let actual = storage::cleanup_inspect(staging).map_err(|e| io(staging, e))?;
         if actual.object == item.entry.object
             && actual.kind == "file"
             && same(
@@ -427,8 +448,8 @@ impl Cleanup<'_> {
                 item.entry.sha256.as_deref(),
             )
         {
-            storage::cleanup_unlink(&staging, &item.entry, self.index)
-                .map_err(|e| io(&staging, e))?;
+            storage::cleanup_unlink(staging, &item.entry, self.index)
+                .map_err(|e| io(staging, e))?;
             self.report.deleted += 1;
         } else {
             let replaced = actual.object != item.entry.object;
@@ -474,16 +495,16 @@ impl Cleanup<'_> {
             );
             doc["created_at"] = toml_edit::value(self.time.as_str());
             record(
-                &self.plan.workspace,
+                self.workspace,
                 &self
                     .path
                     .join("redirect")
                     .join(format!("{}.toml", self.index)),
                 doc.to_string().as_bytes(),
             )?;
-            storage::crash::point("archive.redirect_recorded");
-            self.quarantine(&redirected, &staging, &pass)?;
-            storage::crash::point("archive.redirected");
+            storage::crash::indexed_point("archive.redirect_recorded", self.index);
+            self.quarantine(&redirected, staging, &pass)?;
+            storage::crash::indexed_point("archive.redirected", self.index);
             if replaced {
                 self.report.pending(item.label(), "replaced");
             }
@@ -498,62 +519,8 @@ impl Cleanup<'_> {
             }
             parent = directory.parent();
         }
-        storage::crash::point("archive.delete_pruned");
+        storage::crash::indexed_point("archive.delete_pruned", self.index);
         Ok(())
-    }
-
-    fn moves(&mut self, items: &[Item]) {
-        for item in items.iter().filter(|i| i.entry.kind != "dir") {
-            self.index += 1;
-            let from = source(self.path, item);
-            // Only the planned generation can be moved. A replacement remains
-            // for a later sweep; an absent quarantine item is unsettled.
-            let actual = storage::cleanup_inspect(&from);
-            match actual {
-                Ok(actual) if actual.object == item.entry.object => {}
-                Ok(_) => {
-                    self.report.pending(item.label(), "replaced");
-                    continue;
-                }
-                Err(e) => {
-                    self.report.pending(
-                        item.label(),
-                        if e.kind() == std::io::ErrorKind::NotFound {
-                            "vanished"
-                        } else {
-                            "pending"
-                        },
-                    );
-                    continue;
-                }
-            }
-            storage::crash::barrier(&format!("archive.before_item_move#{}", self.index));
-            let result = match item.decision {
-                "quarantine" => self.quarantine(item, &from, &item.pass),
-                "delete" => self.delete(item, &from),
-                "trash" => {
-                    let target = child(&self.bundle.join(item.tree), &item.entry.path);
-                    storage::cleanup_move(&from, &target, &item.entry.object)
-                        .map_err(|e| io(&target, e))
-                        .map(|()| self.trash_items.push(item.clone()))
-                }
-                _ => unreachable!("cleanup decision"),
-            };
-            if let Err(e) = result {
-                eprintln!("cpf: cleanup item {}: {e}", item.label());
-                self.pending_objects.insert((
-                    item.tree.into(),
-                    item.entry.path.clone(),
-                    item.entry.object.clone(),
-                ));
-                let label = item.label();
-                if !self.report.unsettled.iter().any(|(path, _)| *path == label) {
-                    self.report.pending(label, "pending");
-                }
-            }
-            storage::crash::point("archive.item_moved");
-            storage::crash::barrier(&format!("archive.item_moved#{}", self.index));
-        }
     }
 }
 
@@ -582,17 +549,22 @@ pub(super) fn apply(
     lease: Arc<JobLease>,
 ) -> Report {
     let mut cleanup = Cleanup {
-        plan,
+        workspace: &plan.workspace,
+        entries: &plan.entries,
+        mode: &plan.cleanup,
         path,
         txn,
         time: String::new(),
         quarantine: plan.workspace.join(".cpforge").join("quarantine").join(txn),
         report: Report::default(),
+        dry: false,
         saved: Vec::new(),
         index: 0,
         pending_objects: BTreeSet::new(),
         bundle: PathBuf::new(),
         trash_items: Vec::new(),
+        staging_paths: BTreeMap::new(),
+        redirects: BTreeSet::new(),
     };
     let mut lease = Some(lease);
     if let Err(e) = cleanup.run(&mut lease) {
@@ -611,15 +583,15 @@ impl Cleanup<'_> {
             Record::Valid(journal) if journal.phase == "retired" => journal,
             _ => return Err(Error::Workspace("cleanup journal unavailable".into())),
         };
-        {
-            let lock = storage::WorkspaceLock::new(&self.plan.workspace)?;
+        if !self.dry {
+            let lock = storage::WorkspaceLock::new(self.workspace)?;
             let guard = lock.acquire("archive cleanup facts")?;
             let report = storage::remove_tree(&guard, self.path.join("facts"))?;
             if !report.errors.is_empty() || !report.skipped.is_empty() {
                 return Err(Error::Workspace("facts removal incomplete".into()));
             }
         }
-        let snapshot = child(&self.plan.root, &self.plan.layout).join(journal.snapshot());
+        let snapshot = journal.snapshot_path()?;
         let manifest = (|| {
             use std::io::Read;
             let parent = storage::StorageDirectory::open(&snapshot).ok()?;
@@ -646,90 +618,65 @@ impl Cleanup<'_> {
             self.path
                 .join("trash")
                 .join(format!("{}.{}", journal.dir, journal.snapshot()));
-        let mut items = inventory(self.path, 1, self.plan, &manifest)?;
-        if items.iter().any(|i| i.decision == "trash") {
-            if let Err(cause) = storage::trash::available(&self.bundle) {
-                for item in items.iter_mut().filter(|i| i.decision == "trash") {
-                    item.decision = "quarantine";
-                    item.reason = Some("trash_unavailable");
-                    item.cause = Some(cause);
-                }
-                eprintln!("cpf: trash_unavailable{{{cause}}}; using quarantine");
-            }
-        }
-        pass_record(
-            &self.plan.workspace,
-            &self.path.join("cleanup.json"),
-            &self.time,
-            &items,
-        )?;
-        storage::crash::point("archive.cleanup_planned");
-        storage::crash::barrier("archive.cleanup_planned");
-        self.moves(&items);
-        self.settle_trash(&manifest)?;
-        // Pending items belong to their original pass. Do not relabel them as
-        // new generations or finish a transaction until they can be settled.
-        for pass in 2..=3 {
-            let mut items = inventory(self.path, pass, self.plan, &manifest)?;
-            items.retain(|item| {
-                !self.pending_objects.contains(&(
-                    item.tree.into(),
-                    item.entry.path.clone(),
-                    item.entry.object.clone(),
-                ))
-            });
-            let record_path = self.path.join(format!("sweep-{pass}.json"));
-            pass_record(&self.plan.workspace, &record_path, &self.time, &items)?;
-            storage::crash::indexed_point("archive.sweep_planned", pass);
-            storage::crash::barrier(&format!("archive.sweep_planned#{pass}"));
-            self.moves(&items);
-            let mut empty = true;
-            for tree in ["retired", "fetch", "submit"] {
-                empty &= prune(&self.path.join(tree))?;
-            }
-            if empty {
-                break;
-            }
-            if pass == 3 && self.report.unsettled.is_empty() {
-                self.report.pending(String::new(), "pending");
-            }
+        self.replay_passes(&manifest)?;
+        self.staging_findings()?;
+        if self.dry {
+            return Ok(());
         }
         storage::crash::point("archive.swept");
         if !self.report.unsettled.is_empty() {
             return Ok(());
         }
-        for name in ["delete", "trash"] {
-            if !prune(&self.path.join(name))? {
-                let root = self.path.join(name);
-                for entry in storage::cleanup_inventory(&root, FIRST_LIMIT)
-                    .map_err(|e| io(&root, e))?
-                    .into_iter()
-                    .filter(|entry| entry.kind != "dir")
-                {
-                    self.report
-                        .pending(format!("{name}/{}", entry.path), "unexpected_in_staging");
-                }
-                return Ok(());
-            }
-        }
         self.finish(lease)
     }
 
     fn finish(&mut self, lease: &mut Option<Arc<JobLease>>) -> Result<(), Error> {
-        let lock = storage::WorkspaceLock::new(&self.plan.workspace)?;
+        let lock = storage::WorkspaceLock::new(self.workspace)?;
         let guard = lock.acquire("archive cleanup finish")?;
         if self.report.quarantine.is_some() {
             let journal = match retire::read(&self.path.join("journal.toml")) {
                 Record::Valid(journal) => journal,
                 _ => return Err(Error::Workspace("cleanup journal unavailable".into())),
             };
-            let snapshot = child(&self.plan.root, &self.plan.layout).join(journal.snapshot());
+            let snapshot = journal.snapshot_path()?;
+            self.saved.sort_by_key(|(_, path, _)| path.clone());
             let mut saved = Vec::new();
             for (value, path, object) in &self.saved {
-                let actual = storage::cleanup_inspect(path).map_err(|e| io(path, e))?;
-                if actual.object != *object {
-                    return Err(Error::Workspace("quarantine destination replaced".into()));
-                }
+                let Value::Object(item_fields) = value else {
+                    unreachable!("quarantine item")
+                };
+                let field = |key| {
+                    item_fields
+                        .iter()
+                        .find_map(|(name, value)| match value {
+                            Value::String(text) if *name == key => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .expect("quarantine field")
+                };
+                let label = if field("path").is_empty() {
+                    field("tree").into()
+                } else {
+                    format!("{}/{}", field("tree"), field("path"))
+                };
+                let actual = match storage::cleanup_inspect(path) {
+                    Ok(actual) if actual.object == *object => actual,
+                    Ok(_) => {
+                        self.report.pending(label, "replaced");
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        self.report.pending(
+                            label,
+                            if e.kind() == std::io::ErrorKind::NotFound {
+                                "vanished"
+                            } else {
+                                "pending"
+                            },
+                        );
+                        return Ok(());
+                    }
+                };
                 let Value::Object(mut fields) = value.clone() else {
                     unreachable!("quarantine item")
                 };
@@ -761,66 +708,18 @@ impl Cleanup<'_> {
                 ]),
                 saved,
             )?;
-            publish(&guard, &self.quarantine.join("record.json"), &bytes)?;
+            let record = self.quarantine.join("record.json");
+            if !replay::publish_equal(&guard, &record, &bytes)? {
+                self.report.pending(String::new(), "record_mismatch");
+                return Ok(());
+            }
             storage::crash::point("archive.record_published");
         }
-        let records = [
-            "lease",
-            "plan.json",
-            "cleanup.json",
-            "sweep-2.json",
-            "sweep-3.json",
-            "trash-started",
-            "trash-result.json",
-            "closing",
-            "journal.toml",
-            "finishing",
-        ];
-        let redirect = self.path.join("redirect");
-        guard.check_path(&redirect)?;
-        let redirects = list(&redirect)?;
-        for entry in &redirects {
-            if entry.extension().is_none_or(|e| e != "toml")
-                || !fs::symlink_metadata(entry)
-                    .map_err(|e| io(entry, e))?
-                    .is_file()
-            {
-                return Err(Error::Workspace("unexpected redirect entry".into()));
-            }
-        }
-        for entry in list(self.path)? {
-            if entry.file_name().is_some_and(|n| n == "redirect")
-                || records
-                    .iter()
-                    .any(|name| entry.file_name().is_some_and(|n| n == *name))
-            {
-                continue;
-            }
-            return Err(Error::Workspace(format!(
-                "unexpected transaction entry: {}",
-                entry.display()
-            )));
-        }
+        replay::check_teardown(&guard, self.path)?;
         publish(&guard, &self.path.join("finishing"), b"schema = 1\n")?;
         storage::crash::point("archive.finishing");
         drop(lease.take());
-        for entry in redirects {
-            fs::remove_file(&entry).map_err(|e| io(&entry, e))?;
-        }
-        if redirect.exists() {
-            fs::remove_dir(&redirect).map_err(|e| io(&redirect, e))?;
-        }
-        for name in records {
-            let path = self.path.join(name);
-            match fs::remove_file(&path) {
-                Ok(()) => storage::crash::point("archive.teardown"),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(io(&path, e)),
-            }
-        }
-        fs::remove_dir(self.path).map_err(|e| io(self.path, e))?;
-        storage::sync_retirement(self.path.parent().expect("transaction parent"))
-            .map_err(|e| io(self.path, e))?;
+        replay::teardown(&guard, self.path)?;
         self.report.complete = true;
         Ok(())
     }

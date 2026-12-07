@@ -293,10 +293,17 @@ impl Drop for JobLease {
 
 /// An acquired probe keeps its independent handle locked until dropped. Pruning
 /// must drop it before the directory rename, closing the handle for Windows.
-/// It cannot become a job owner; a free lease is never re-taken by an owner.
+/// Only archive transactions take over a free lease; jobs never do.
 #[derive(Debug)]
 pub struct ProbeLock {
     _lease: JobLease,
+}
+
+impl ProbeLock {
+    /// Retain this exact locked handle when taking over an archive transaction.
+    pub(crate) fn into_archive_owner(self) -> JobOwner {
+        Arc::new(self._lease)
+    }
 }
 
 #[derive(Debug)]

@@ -68,6 +68,9 @@ pub(super) fn at_points(
     let stdout = reader.join().unwrap();
     let stderr = errors.join().unwrap();
     let value = serde_json::from_slice(&stdout).unwrap_or_else(|error| {
+        if String::from_utf8_lossy(&stderr).contains("CPF-CRASH-AT archive.") {
+            return Value::Null;
+        }
         panic!(
             "cleanup output ({status}): {error}; stderr: {}",
             String::from_utf8_lossy(&stderr)

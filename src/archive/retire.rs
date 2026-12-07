@@ -36,10 +36,28 @@ pub(crate) struct Journal {
 }
 
 impl Journal {
+    pub(super) fn cleanup(&self) -> &str {
+        self.document["cleanup"]
+            .as_str()
+            .expect("validated cleanup")
+    }
     pub(super) fn snapshot(&self) -> &str {
         self.document["snapshot"]
             .as_str()
             .expect("validated snapshot")
+    }
+    pub(super) fn snapshot_path(&self) -> Result<PathBuf, Error> {
+        let item = &self.document["snapshot_path"];
+        if let Some(path) = item.as_str() {
+            return Ok(PathBuf::from(path));
+        }
+        let table = item.as_inline_table().expect("validated native path");
+        let (key, value) = table.iter().next().expect("native member");
+        let key = if key == "utf8" { "utf8" } else { "bytes_b64" };
+        let bytes = encode(&obj([(key, s(value.as_str().expect("native string")))]));
+        wire::decode_native(&bytes)
+            .map(PathBuf::from)
+            .map_err(|e| Error::Workspace(e.to_string()))
     }
     pub(super) fn manifest_hash(&self) -> &str {
         self.document["manifest_sha256"]
@@ -53,7 +71,7 @@ fn text<'a>(doc: &'a DocumentMut, key: &str) -> Result<&'a str, &'static str> {
         .and_then(Item::as_str)
         .ok_or("missing journal string")
 }
-fn object(value: &str) -> bool {
+pub(super) fn object(value: &str) -> bool {
     let parts: Vec<_> = value.split(':').collect();
     parts.len() == 3
         && matches!(parts[0], "unix" | "windows")
@@ -542,13 +560,16 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::Recover
                 }
                 storage::recovery::scan_temps(guard, &path, warning);
                 if path
+                    .join("finishing")
+                    .try_exists()
+                    .map_err(|e| io(&path, e))?
+                {
+                    return cleanup::teardown(guard, &path);
+                }
+                if path
                     .join("closing")
                     .try_exists()
                     .map_err(|e| io(&path, e))?
-                    || path
-                        .join("finishing")
-                        .try_exists()
-                        .map_err(|e| io(&path, e))?
                 {
                     return Ok(());
                 }

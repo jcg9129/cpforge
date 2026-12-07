@@ -444,8 +444,8 @@ pub struct ArchiveArgs {
     pub apply: bool,
     #[arg(long, requires = "apply", conflicts_with_all = ["resume", "close"])]
     pub plan: Option<String>,
-    #[arg(long, conflicts_with = "close")]
-    pub resume: bool,
+    #[arg(long, num_args = 0..=1, value_parser = archive_transaction, conflicts_with = "close")]
+    pub resume: Option<Option<String>>,
     #[arg(long, conflicts_with = "json")]
     pub close: Option<String>,
     #[arg(long)]
@@ -461,6 +461,12 @@ pub enum QuarantineCommand {
         #[arg(long)]
         apply: bool,
     },
+}
+
+fn archive_transaction(value: &str) -> Result<String, String> {
+    crate::storage::job::JobId::parse(value)
+        .map(|_| value.to_owned())
+        .map_err(|_| "invalid archive transaction id".to_owned())
 }
 
 fn duration(value: &str) -> Result<String, String> {

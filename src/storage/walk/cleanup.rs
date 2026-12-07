@@ -373,8 +373,13 @@ pub(crate) fn cleanup_unlink(path: &Path, expected: &CleanupEntry, index: usize)
     {
         return Err(io::Error::other("delete file changed"));
     }
-    super::super::crash::point("archive.before_unlink");
+    super::super::crash::indexed_point("archive.before_unlink", index);
     super::super::crash::barrier(&format!("archive.before_unlink#{index}"));
+    // A name replaced after hashing must never unlink the new generation.
+    // In-place writes after the final hash retain the documented delete caveat.
+    if object(native::info(&parent.file, name, path)?.identity) != expected.object {
+        return Err(io::Error::other("delete file replaced after hash"));
+    }
     native::remove(&parent.file, name, path, Kind::File, false)?;
     sync_directory(&parent)
 }

@@ -4,6 +4,7 @@ mod cleanup;
 pub mod manifest;
 mod payload;
 mod publish;
+mod recover;
 pub(crate) mod retire;
 mod settings;
 pub(crate) mod snapshots;
@@ -692,26 +693,53 @@ pub(crate) fn run(
         delivery.preflight()?;
     }
     let result = (|| {
-        let planned = plan(&args, config)?;
-        for finding in &planned.snapshot_findings {
-            eprintln!("cpf: {finding}");
-        }
-        if args.apply
-            && args
-                .plan
-                .as_ref()
-                .is_some_and(|hash| hash != &planned.snapshot.plan)
-        {
-            eprint!("{}", String::from_utf8_lossy(&human(&planned.document)));
-            return Err(Error::Workspace("plan_changed".into()));
-        }
-        let (value, exit) = if args.apply {
-            for warning in publish::warnings(&planned.document) {
-                eprintln!("cpf: {warning}");
-            }
-            publish::apply(planned.snapshot)?
+        let (resumed, recovery_exit) = if args.resume.is_some() || args.apply {
+            recover::run(
+                args.resume.as_ref().and_then(|txn| txn.as_deref()),
+                args.apply,
+            )?
         } else {
-            (planned.document, ExitCode::Success)
+            (Vec::new(), ExitCode::Success)
+        };
+        let resumed_only = args.resume.is_some();
+        let (value, exit) = if resumed_only {
+            (recover::document(resumed)?, recovery_exit)
+        } else {
+            let planned = plan(&args, config)?;
+            for finding in &planned.snapshot_findings {
+                eprintln!("cpf: {finding}");
+            }
+            if args.apply
+                && args
+                    .plan
+                    .as_ref()
+                    .is_some_and(|hash| hash != &planned.snapshot.plan)
+            {
+                eprint!("{}", String::from_utf8_lossy(&human(&planned.document)));
+                return Err(Error::Workspace("plan_changed".into()));
+            }
+            let (value, exit) = if args.apply {
+                for warning in publish::warnings(&planned.document) {
+                    eprintln!("cpf: {warning}");
+                }
+                publish::apply(planned.snapshot)?
+            } else {
+                (planned.document, ExitCode::Success)
+            };
+            let mut value = value;
+            if let Value::Object(fields) = &mut value {
+                if let Some((_, value)) = fields.iter_mut().find(|(key, _)| *key == "resumed") {
+                    *value = Value::Array(resumed);
+                }
+            }
+            (
+                value,
+                if recovery_exit == ExitCode::Success {
+                    exit
+                } else {
+                    recovery_exit
+                },
+            )
         };
         let bytes = if args.json {
             encode(&value)

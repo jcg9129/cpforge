@@ -590,9 +590,9 @@ fn binding_changes_and_future_forms_refuse_before_io() {
     apply.arg("--to").arg(&f.archive.0);
     let out = f.unchanged(apply, 8);
     assert!(String::from_utf8_lossy(&out.stderr).contains("plan_changed"));
+    f.unchanged(f.command(&["archive", "--resume"]), 0);
     for args in [
-        &["archive", "--resume"][..],
-        &["archive", "--close", "txn"],
+        &["archive", "--close", "txn"][..],
         &["archive", "contest:c"],
         &["quarantine", "ls"],
         &["restore", "snapshot"],
@@ -1641,3 +1641,7 @@ mod cleanup;
 #[cfg(feature = "storage-test-hooks")]
 #[path = "cli_archive/trash.rs"]
 mod trash;
+
+#[cfg(feature = "storage-test-hooks")]
+#[path = "cli_archive/recovery.rs"]
+mod recovery;

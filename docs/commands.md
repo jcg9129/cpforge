@@ -706,9 +706,10 @@ with another cleanup mode it reports `snapshot_only`, reason
 reports `snapshot_only`, reason `snapshot_durability_uncertain` (9), with a
 `durability_uncertain` warning.
 
-Retirement and live cleanup support `trash`, `quarantine` and `delete`.
+Retirement and cleanup recovery support `trash`, `quarantine` and `delete`.
 Trash files are bundled, sent to the OS trash and reconciled before any
-fallback to quarantine. Interrupted cleanup, `--resume`, `--close`, contest
+fallback to quarantine. `--resume [<txn>]` inspects interrupted transactions;
+`--resume [<txn>] --apply` continues their cleanup. `--close`, contest
 archives, `cpf quarantine` and `cpf restore` remain unavailable. Listing and
 searching snapshots in archive roots are also planned.
 Network filesystems warn `network_root` and do not block publication;
@@ -726,7 +727,7 @@ its payload and reporting `reused: true` without creating a snapshot.
 ```
 cpf archive <target> [--to <dir>] [--keep-profile <name>] [--cleanup <mode>]
                      [--on-existing <mode>] [--apply [--plan <hash>]] [--json]
-cpf archive --resume [--apply] [--json]
+cpf archive --resume [<txn>] [--apply] [--json]
 cpf archive --close <txn> [--apply]
 cpf quarantine ls
 cpf quarantine purge [<id>...] [--apply]
@@ -804,13 +805,21 @@ with its own snapshot, then a contest snapshot that is complete only when
 every member is (§5.6). An interrupted contest archive is resumed by
 running it again or by `--resume --apply`.
 
-**Finishing interrupted work (planned).** `cpf archive --resume` shows the archive
-transactions whose cleanup is not finished; `--apply` continues them
-(every `cpf archive --apply` also does this first). `cpf archive --close
-<txn> --apply` ends a transaction whose cleanup cannot finish (for
-example a file the trash refuses) by moving what is left to the
-quarantine; nothing is deleted (§5.5). `cpf status` and `cpf fsck` report
-open transactions.
+**Finishing interrupted work.** `cpf archive --resume [<txn>]` shows unfinished
+transactions and their unsettled items; `--apply` continues cleanup. Every
+`cpf archive --apply` also recovers earlier transactions before planning its
+target. A held transaction lease is skipped. Recovery settles recorded moves
+by object identity, rechecks captured delete files, and reuses durable trash
+results. Files that cannot be proved safe to delete are preserved or reported
+as unsettled. Repeated recovery advances the transaction or reports the same
+unsettled items. Completion returns 0; unfinished cleanup returns 9; an
+unreadable workspace or no readable transaction on failure returns 8.
+
+Other locked commands finish interrupted retirement and transaction teardown;
+they do not run cleanup. Recovery never touches a file recreated at the old
+`problems/<p>/` path. `cpf fsck` reports open transactions. Detailed maintenance
+reporting and `--close <txn> --apply` remain planned; close will move remaining
+subtrees to quarantine when cleanup cannot settle them (§5.5).
 
 **Quarantine (planned).** `cpf quarantine ls` lists the quarantine entries with
 their state, age, origin and size; it only reads. `cpf quarantine purge`

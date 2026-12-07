@@ -83,8 +83,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             Command::Fetch(_) => Some("fetch"),
             Command::InteractorTest { .. } => Some("interactor-test"),
             Command::Archive(args)
-                if args.resume
-                    || args.close.is_some()
+                if args.close.is_some()
                     || args
                         .target
                         .as_deref()
