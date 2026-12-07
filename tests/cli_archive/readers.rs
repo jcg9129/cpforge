@@ -224,6 +224,64 @@ fn configuration_errors_are_findings_and_explicit_roots_still_run() {
 }
 
 #[test]
+fn invalid_explicit_roots_are_findings_and_other_sources_still_run() {
+    let f = Fixture::new();
+    roots(&f, &[]);
+    f.write("problems/p/notes.md", "needle\n");
+    export(&f, &f.archive.0, "local/{problem_id}");
+    for bad_config in [false, true] {
+        if bad_config {
+            f.write("user.toml", "schema=[\n");
+        }
+        for path in ["rel", "rel/dir", "~other/x", "~"] {
+            for (mut command, findings, rows, count) in [
+                (listing(&f), "invalid", "problems", 1),
+                (searching(&f, &["needle"]), "findings", "hits", 2),
+            ] {
+                command.args(["--root", path]);
+                let value = json_unchanged(&f, command);
+                let expected = if bad_config {
+                    vec!["roots_unavailable", "root_unavailable"]
+                } else {
+                    vec!["root_unavailable"]
+                };
+                assert_eq!(kinds(&value, findings), expected, "{value}");
+                assert_eq!(value[rows].as_array().unwrap().len(), count, "{value}");
+                let finding = value[findings].as_array().unwrap().last().unwrap();
+                assert!(Path::new(finding["path"]["utf8"].as_str().unwrap()).is_absolute());
+                assert!(
+                    finding["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("absolute or start with ~/"),
+                    "{value}"
+                );
+                if rows == "hits" {
+                    assert_eq!(
+                        value["incomplete_reasons"],
+                        serde_json::json!(["unreadable_source"])
+                    );
+                }
+            }
+        }
+    }
+    let value = json_unchanged(
+        &f,
+        f.command(&[
+            "search",
+            "needle",
+            "--no-archives",
+            "--root",
+            "rel",
+            "--json",
+        ]),
+    );
+    assert_eq!(value["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(value["incomplete"], false);
+    assert!(value["findings"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn archived_dates_match_summary_and_restored_problem_and_empty_roots_are_explained() {
     let f = Fixture::new();
     roots(&f, &[]);
@@ -781,11 +839,8 @@ fn archived_reader_errors_keep_command_and_usage_classification() {
         assert_eq!(value["document"], "error");
         assert!(matches!(value["command"].as_str(), Some("ls" | "search")));
     }
-    for args in [
-        vec!["ls", "--archived", "--root", "relative"],
-        vec!["search", "term", "--root", "relative"],
-    ] {
-        let out = f.command(&args).output().unwrap();
-        assert_eq!(out.status.code(), Some(2), "{out:?}");
+    for args in [vec!["ls", "--root", "relative"], vec!["search", "--json"]] {
+        let out = f.unchanged(f.command(&args), 2);
+        assert!(out.stdout.is_empty(), "{out:?}");
     }
 }

@@ -124,13 +124,20 @@ pub(crate) fn read_record_bytes(path: &Path) -> RecordBytes {
     #[cfg(feature = "storage-test-hooks")]
     let file = {
         let mut file = file;
-        let half = file.metadata().map_or(1, |metadata| {
-            (metadata.len().min(RECORD_SIZE_LIMIT as u64 + 1) / 2).max(1)
-        });
-        if let Err(error) = file.by_ref().take(half).read_to_end(&mut bytes) {
-            return RecordBytes::Unreadable(error);
+        // SG-73 pauses organisation metadata, not configuration or tool
+        // records subsequently loaded by archive-root discovery.
+        if matches!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("problem.toml" | "contest.toml")
+        ) {
+            let half = file.metadata().map_or(1, |metadata| {
+                (metadata.len().min(RECORD_SIZE_LIMIT as u64 + 1) / 2).max(1)
+            });
+            if let Err(error) = file.by_ref().take(half).read_to_end(&mut bytes) {
+                return RecordBytes::Unreadable(error);
+            }
+            crate::storage::crash::barrier("org.read_partial");
         }
-        crate::storage::crash::barrier("org.read_partial");
         file
     };
     let remaining = RECORD_SIZE_LIMIT as u64 + 1 - bytes.len() as u64;

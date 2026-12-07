@@ -602,9 +602,8 @@ fn roots_configuration_and_layout_refusals() {
         &["archive", "p", "--to", "rel/dir"][..],
         &["archive", "p", "--to", "~other/x"],
         &["archive", "p"],
-        &["ls", "--archived", "--root", "rel"],
-        &["search", "x", "--root", "rel"],
         &["restore", "snapshot", "--root", "rel"],
+        &["restore", "snapshot", "--root", "~other/x"],
     ] {
         let out = f.unchanged(f.command(args), 7);
         let message = String::from_utf8_lossy(&out.stderr);

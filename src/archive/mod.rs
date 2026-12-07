@@ -51,15 +51,11 @@ fn native(path: &Path) -> Value {
     Value::Verbatim(wire::encode_native(path.as_os_str()))
 }
 
-/// Validate the same lexical root grammar on all archive command surfaces.
+/// Validate restore's CLI roots as configuration paths (archive §3.1).
 pub(crate) fn validate_root(path: &Path) -> Result<(), Error> {
     let home =
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-    settings::root_path(path, home.as_deref())
-        .map(|_| ())
-        .map_err(|error| {
-            clap::Error::raw(clap::error::ErrorKind::InvalidValue, error.to_string()).into()
-        })
+    settings::root_path(path, home.as_deref()).map(|_| ())
 }
 
 #[derive(Debug)]

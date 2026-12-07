@@ -157,7 +157,11 @@ pub(crate) fn roots(
     for path in explicit {
         match super::settings::root_path(path, home.as_deref()) {
             Ok(path) => roots.push(path),
-            Err(error) => budget.finding(search::source(path, "root_unavailable", error)),
+            Err(error) => {
+                // Even a rejected relative root has an absolute finding path
+                // (report §6.1); it is never traversed.
+                budget.finding(search::source(&cwd.join(path), "root_unavailable", error));
+            }
         }
     }
     if roots.is_empty() && !loaded.has_errors() {

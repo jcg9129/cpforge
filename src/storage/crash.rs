@@ -48,7 +48,7 @@
 //! stalled until process exit to exercise cancellation independently of I/O.
 //! Organisation barriers: `org.after_resolve`, `org.before_validation`,
 //! `notes.before_publish`, `org.read_partial` (after the first half of a
-//! record/notes read), `search.before_action#k` (before counted action k),
+//! organisation metadata/notes read), `search.before_action#k` (before counted action k),
 //! `search.read#k` (stall read k), `search.stdout` (stall delivery); crash points:
 //! `org.edit_validated`,
 //! `org.edit_committed` (rename complete, directory not yet synced),

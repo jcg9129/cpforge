@@ -68,15 +68,12 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         )
         .into());
     }
-    // Root syntax is shared by archive writers and readers.
-    let roots = match cli.command.as_ref() {
-        Some(Command::Ls(args)) => args.root.as_slice(),
-        Some(Command::Search(args)) => args.root.as_slice(),
-        Some(Command::Restore { root, .. }) => root.as_slice(),
-        _ => &[],
-    };
-    for root in roots {
-        archive::validate_root(root)?;
+    // Restore refuses invalid roots as configuration errors (§3.1). The
+    // archive readers report root findings and continue instead (§8).
+    if let Some(Command::Restore { root, .. }) = cli.command.as_ref() {
+        for path in root {
+            archive::validate_root(path)?;
+        }
     }
     if let Some(command) = cli.command.as_ref() {
         let unavailable = match command {

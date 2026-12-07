@@ -2627,21 +2627,28 @@ fn readers_use_torn_bytes_once_for_metadata_and_notes() {
         "metadata_malformed"
     );
     w.write("problems/p/problem.toml", BASE);
-    // Avoid the metadata partial-read hook; select its second occurrence by
-    // releasing the record read, then rewrite the notes at the next pause.
-    w.write("problems/p/notes.md", "oldoldoldold");
-    let mut child = paused(
-        &w,
-        &["search", "oldold", "newnew", "--json"],
-        "org.read_partial",
-    );
-    release(&mut child);
-    barrier(&mut child, "org.read_partial");
-    w.write("problems/p/notes.md", "newnewnewnew");
-    release(&mut child);
-    let value = document(&finished(child, 0));
-    assert_eq!(hit_ids(&value), ["local:p"]);
-    assert_eq!(value["incomplete"], false);
+    for archives in [false, true] {
+        // Pause once per workspace file: metadata, then notes. Archive-root
+        // configuration loading must not add organisation read barriers.
+        w.write("problems/p/notes.md", "oldoldoldold");
+        let mut args = vec!["search", "oldold", "newnew", "--json"];
+        if !archives {
+            args.push("--no-archives");
+        }
+        let mut child = paused(&w, &args, "org.read_partial");
+        release(&mut child);
+        barrier(&mut child, "org.read_partial");
+        w.write("problems/p/notes.md", "newnewnewnew");
+        release(&mut child);
+        let value = document(&finished(child, 0));
+        assert_eq!(hit_ids(&value), ["local:p"]);
+        assert_eq!(value["incomplete"], false);
+        assert_eq!(value["archives"], archives);
+        assert_eq!(value["entries"], 3);
+        assert_eq!(value["bytes_read"], (BASE.len() + 12).to_string());
+        assert_eq!(value["hits"][0]["fields"], serde_json::json!(["notes"]));
+        assert_eq!(value["hits"][0]["notes_lines"], serde_json::json!([1]));
+    }
 }
 
 fn signal_command(w: &Workspace, args: &[&str]) -> Command {
