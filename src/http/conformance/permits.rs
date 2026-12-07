@@ -401,6 +401,7 @@ async fn h2_refusal_records_connection_without_wire_request() {
     class(&fixture.get().await, ("network", "tls"));
     assert_eq!(fixture.dispatcher.wire_requests(), 0);
     assert_eq!(server.trace.lock().unwrap().connections, 1);
+    fixture.expiry(None);
     server.finish(0).await;
 }
 
@@ -462,12 +463,23 @@ async fn si_2_23_blackholed_connects_obey_connect_timeout() {
 
 #[tokio::test]
 async fn si_4_17_refused_connects_retry_without_wire_requests() {
-    let server = Server::start(vec![]).await;
-    // Reserve an unused local port, then close it to get a real connect refusal.
-    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    // A closed port can take longer than the scaled connect timeout on Windows.
+    // Reject at accept instead, exercising a real socket close during TLS
+    // without depending on the OS's TCP refusal retry schedule.
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
     let address = listener.local_addr().unwrap();
-    drop(listener);
-    let mut fixture = Fixture::new(server.address);
+    let reject = tokio::spawn(async move {
+        for _ in 0..3 {
+            let (socket, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+                .await
+                .expect("rejected connection watchdog")
+                .unwrap();
+            drop(socket);
+        }
+    });
+    let mut fixture = Fixture::new(address);
     let transport = Transport::server(address, &timing()).unwrap();
     let attempts = transport.connection_attempts();
     fixture.dispatcher = fixture.dispatcher.with_test_transport(transport);
@@ -475,7 +487,10 @@ async fn si_4_17_refused_connects_retry_without_wire_requests() {
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
     assert_eq!(fixture.dispatcher.wire_requests(), 0);
     fixture.expiry(Some(("http.t_end", 800)));
-    server.finish(0).await;
+    tokio::time::timeout(Duration::from_secs(3), reject)
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test]

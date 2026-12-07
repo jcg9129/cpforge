@@ -210,7 +210,17 @@ async fn si_4_16_nonretry_statuses() {
 }
 #[tokio::test]
 async fn si_4_18_reset_body_retry() {
-    let mut reset = Reply::new(200);
+    let mut reset = Reply::new(200).body(b"partial".to_vec());
     reset.declared_length = Some(1024);
-    outcome(vec![reset, Reply::new(200)], ("success", ""), None).await;
+    let server = Server::start(vec![reset, Reply::new(200)]).await;
+    let mut fixture = Fixture::new(server.address);
+    let response = fixture.get().await.unwrap();
+    assert_eq!(response.body, b"page");
+    assert_eq!(response.retries, 1);
+    assert_eq!(fixture.dispatcher.wire_requests(), 2);
+    fixture.expiry(None);
+    let requests = server.finish(2).await;
+    assert_eq!(requests[0].body_written, b"partial".len());
+    assert_ne!(requests[0].connection, requests[1].connection);
+    assert!(requests[1].arrival >= fixture.samples.lock().unwrap()[0]["http.t_end"] + 200);
 }

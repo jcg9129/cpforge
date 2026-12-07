@@ -1,4 +1,58 @@
 use super::*;
+
+#[test]
+fn tls_errors_survive_nested_io_payloads() {
+    for error in [
+        rustls::Error::NoApplicationProtocol,
+        rustls::Error::AlertReceived(rustls::AlertDescription::NoApplicationProtocol),
+        rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer),
+    ] {
+        assert_eq!(transport_source_reason(&error), "tls");
+        let io = std::io::Error::new(std::io::ErrorKind::InvalidData, error);
+        assert_eq!(transport_source_reason(&io), "tls");
+        // The pinned hyper-rustls connector adds this outer I/O wrapper.
+        let outer = std::io::Error::other(io);
+        assert_eq!(transport_source_reason(&outer), "tls");
+        assert!(!retryable(&Failure::network(transport_source_reason(
+            &outer
+        ))));
+    }
+}
+
+#[test]
+fn socket_errors_are_classified_by_type_instead_of_tls_diagnostics() {
+    use std::io::{Error, ErrorKind};
+    for kind in [
+        ErrorKind::ConnectionRefused,
+        ErrorKind::ConnectionReset,
+        ErrorKind::ConnectionAborted,
+        ErrorKind::NotConnected,
+        ErrorKind::BrokenPipe,
+        ErrorKind::UnexpectedEof,
+    ] {
+        let error = Error::new(
+            kind,
+            "peer closed connection without sending TLS close_notify",
+        );
+        assert_eq!(transport_source_reason(&error), "transport");
+        let outer = Error::other(error);
+        assert_eq!(transport_source_reason(&outer), "transport");
+        assert!(retryable(&Failure::network(transport_source_reason(
+            &outer
+        ))));
+    }
+    for text in ["TLS handshake EOF", "certificate", "ALPN", "DNS lookup"] {
+        assert_eq!(transport_source_reason(&Error::other(text)), "transport");
+    }
+    let timeout = Error::new(ErrorKind::TimedOut, "TLS handshake timed out");
+    assert_eq!(transport_source_reason(&timeout), "timeout");
+    let outer = Error::other(timeout);
+    assert_eq!(transport_source_reason(&outer), "timeout");
+    assert!(retryable(&Failure::network(transport_source_reason(
+        &outer
+    ))));
+}
+
 struct Identity;
 impl Policy for Identity {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {

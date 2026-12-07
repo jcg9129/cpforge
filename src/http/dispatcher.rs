@@ -12,7 +12,7 @@ use reqwest::{
     header::{self, HeaderMap},
 };
 use sha2::{Digest, Sha256};
-use std::{error::Error as _, future::Future};
+use std::future::Future;
 use tokio::time::Instant;
 
 /// Adapters implement identity/login checks and their ordered body marker table.
@@ -475,28 +475,38 @@ pub(crate) fn transport_failure(error: reqwest::Error) -> Failure {
     if error.is_timeout() {
         return Failure::network("timeout");
     }
-    let mut source = error.source();
-    while let Some(error) = source {
-        if error.downcast_ref::<rustls::Error>().is_some() {
-            return Failure::network("tls");
-        }
-        let text = error.to_string().to_ascii_lowercase();
-        if text.contains("certificate") || text.contains("tls") || text.contains("alpn") {
-            return Failure::network("tls");
-        }
-        if text.contains("dns")
-            || text.contains("lookup")
-            || text.contains("getaddrinfo")
-            || text.contains("no such host")
-        {
-            return Failure::network("dns");
-        }
-        source = error.source();
+    if error.is_dns() {
+        return Failure::network("dns");
     }
     if error.is_builder() {
-        Failure::network("protocol")
-    } else {
-        Failure::network("transport")
+        return Failure::network("protocol");
+    }
+    Failure::network(transport_source_reason(&error))
+}
+fn transport_source_reason(mut error: &(dyn std::error::Error + 'static)) -> &'static str {
+    loop {
+        if error.downcast_ref::<rustls::Error>().is_some() {
+            return "tls";
+        }
+        let source = if let Some(io) = error.downcast_ref::<std::io::Error>() {
+            if io.kind() == std::io::ErrorKind::TimedOut {
+                return "timeout";
+            }
+            // io::Error::source() skips the payload itself. In particular,
+            // hyper-rustls wraps the TLS handshake's io::Error in another one,
+            // and rustls stores its alerts/certificate errors in InvalidData.
+            io.get_ref()
+                .map(|inner| inner as &(dyn std::error::Error + 'static))
+                .or_else(|| error.source())
+        } else {
+            error.source()
+        };
+        let Some(source) = source else {
+            // An EOF/reset is transport even when its message mentions TLS
+            // (e.g. rustls's missing close_notify diagnostic).
+            return "transport";
+        };
+        error = source;
     }
 }
 fn retryable(error: &Failure) -> bool {

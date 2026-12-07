@@ -416,8 +416,13 @@ async fn si_2_18_many_empty_members() {
             .body(body),
     ])
     .await;
-    let mut fixture = Fixture::new(server.address);
-    assert_eq!(fixture.get().await.unwrap().body, b"page");
+    // The member count and decoding work are unscaled. Use the production
+    // deadline rather than turning this success row into a 3-second CPU race.
+    let mut fixture = Fixture::with_timing(server.address, Timing::default());
+    let response = fixture.get().await.unwrap();
+    assert_eq!(response.body, b"page");
+    assert_eq!(response.retries, 0);
+    assert_eq!(fixture.dispatcher.wire_requests(), 1);
     server.finish(1).await;
 }
 #[tokio::test]
