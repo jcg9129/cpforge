@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use toml_edit::{DocumentMut, Item, TableLike};
 
 pub(crate) mod download;
-#[allow(dead_code)] // Prepared adapter seam; no fetch command exists yet.
 pub(crate) mod engine;
 mod inspect;
 mod journal;

@@ -94,6 +94,7 @@ fn fixture() -> Directory {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scenario {
+    C,
     R,
     M,
     A,
@@ -102,6 +103,7 @@ enum Scenario {
 impl Scenario {
     fn setting(self) -> &'static str {
         match self {
+            Self::C => "C",
             Self::R => "R",
             Self::M => "M",
             Self::A => "A",
@@ -110,6 +112,9 @@ impl Scenario {
     }
     fn fixture(self) -> Directory {
         let root = fixture();
+        if self == Self::C {
+            fs::remove_dir_all(root.path(format!("problems/{NAME}"))).unwrap();
+        }
         if self == Self::A {
             fs::remove_file(root.path(problem("tests.toml"))).unwrap();
             fs::remove_dir_all(root.path(problem("tests"))).unwrap();
@@ -136,7 +141,7 @@ impl Scenario {
     fn planned(self) -> &'static [&'static str] {
         match self {
             Self::M => &[],
-            Self::A => &[
+            Self::C | Self::A => &[
                 "sample-1.in",
                 "sample-1.ans",
                 "sample-2.in",
@@ -170,6 +175,7 @@ fn command(root: &Directory, driver: bool, txn: &str) -> Command {
     cmd.current_dir(&root.0)
         .env("CPF_FETCH_DRIVER", &root.0)
         .env("CPF_STORAGE_FIXED_JOB_ID", txn)
+        .env("CPF_STORAGE_ORG_NOW", "2026-11-23T10:15:00.000Z")
         .env("HOME", &root.0)
         .env("USERPROFILE", &root.0)
         .env("XDG_CONFIG_HOME", &root.0)
@@ -180,6 +186,8 @@ fn command(root: &Directory, driver: bool, txn: &str) -> Command {
         .env_remove("CPF_STORAGE_FSYNC_TRACE")
         .env_remove("CPF_FETCH_SCENARIO")
         .env_remove("CPF_FETCH_EXPECT_FAILED")
+        .env_remove("CPF_FETCH_EXPECT_REASON")
+        .env_remove("CPF_FETCH_EXPECT_REFUSED")
         .env("CPF_STORAGE_BARRIER_DIR", &root.0)
         .stdin(Stdio::null());
     cmd
@@ -268,6 +276,7 @@ fn prepared_adapter_driver() {
     }
     let lock = cpforge::storage::WorkspaceLock::new(root).unwrap();
     let scenario = match std::env::var("CPF_FETCH_SCENARIO").as_deref() {
+        Ok("C") => Scenario::C,
         Ok("M") => Scenario::M,
         Ok("A") => Scenario::A,
         Ok("X") => Scenario::X,
@@ -275,9 +284,14 @@ fn prepared_adapter_driver() {
     };
     let attempt = Attempt::prepare(&lock, ID, TIME).unwrap();
     let outcome = attempt.finish(&lock, Ok(scenario.parsed()), TIME);
-    if std::env::var_os("CPF_FETCH_EXPECT_FAILED").is_some() {
+    if std::env::var_os("CPF_FETCH_EXPECT_REFUSED").is_some() {
+        assert_eq!(outcome.outcome, "refused", "{outcome:?}");
+        assert!(outcome.txn.is_none());
+    } else if std::env::var_os("CPF_FETCH_EXPECT_FAILED").is_some() {
         assert_eq!(outcome.outcome, "failed", "{outcome:?}");
-        assert!(outcome.findings.iter().any(|f| f == "name_taken"));
+        let reason =
+            std::env::var("CPF_FETCH_EXPECT_REASON").unwrap_or_else(|_| "name_taken".into());
+        assert!(outcome.findings.iter().any(|f| f == &reason), "{outcome:?}");
     } else {
         assert!(
             ["committed", "unchanged"].contains(&outcome.outcome.as_str()),
@@ -587,6 +601,44 @@ fn cells() -> Vec<Cell> {
 fn cells_for(scenario: Scenario) -> Vec<Cell> {
     let mut cells = cells();
     match scenario {
+        Scenario::C => {
+            cells.retain(|cell| {
+                [
+                    "fetch.area_created",
+                    "fetch.prepared",
+                    "fetch.downloaded",
+                    "fetch.revalidated",
+                    "fetch.journal_published",
+                    "fetch.history_published",
+                    "fetch.status_replaced",
+                    "fetch.journal_unlinked",
+                    "fetch.journal_removed",
+                    "fetch.area_renamed",
+                ]
+                .contains(&cell.point.as_str())
+            });
+            for (point, committed) in [
+                ("fetch.staged", false),
+                ("dir_noclobber.staging_synced", false),
+                ("dir_noclobber.renamed", true),
+                ("fetch.problem_published", true),
+            ] {
+                cells.push(Cell {
+                    point: point.into(),
+                    files: if committed { 6 } else { 0 },
+                    committed,
+                    interrupted: false,
+                    interrupted_finding: false,
+                    journal: true,
+                    aborted: false,
+                    recovery: if committed {
+                        vec!["history_published"]
+                    } else {
+                        vec![]
+                    },
+                });
+            }
+        }
         Scenario::R => {}
         Scenario::M => {
             cells.retain(|c| !c.point.contains('#') && c.point != "fetch.files_published");
@@ -828,7 +880,7 @@ fn assert_followup(
             .split('.')
             .next()
             .unwrap();
-        let added = scenario == Scenario::A || ordinal == "3";
+        let added = matches!(scenario, Scenario::C | Scenario::A) || ordinal == "3";
         let stem = (if added { 1 } else { 2 }..)
             .map(|r| {
                 if r == 1 {
@@ -892,7 +944,8 @@ fn assert_followup(
                 .iter()
                 .position(|name| path == format!("tests/{name}"))
             {
-                if side == "input" && (scenario == Scenario::A || index == 4) {
+                if side == "input" && (matches!(scenario, Scenario::C | Scenario::A) || index == 4)
+                {
                     entry["id"] = value(
                         chosen[index]
                             .strip_prefix("tests/")
@@ -923,6 +976,7 @@ fn matrix(scenario: Scenario) {
     let initial = scenario.fixture();
     let cells = cells_for(scenario);
     let expected_counts = match scenario {
+        Scenario::C => (14, 2),
         Scenario::R if cfg!(target_os = "linux") => (34, 46),
         Scenario::R => (28, 35),
         Scenario::M => (15, 19),
@@ -999,6 +1053,10 @@ fn matrix(scenario: Scenario) {
     }
 }
 
+#[test]
+fn creation_crash_matrix_and_reconciliation_kills() {
+    matrix(Scenario::C);
+}
 #[test]
 fn refetch_crash_matrix_r_and_reconciliation_kills() {
     matrix(Scenario::R);
@@ -1098,3 +1156,6 @@ fn live_name_collision_aborts_without_registering_user_content() {
 
 #[path = "cli_fetch_transaction/maintenance.rs"]
 mod maintenance_tests;
+
+#[path = "cli_fetch_transaction/creation.rs"]
+mod creation_tests;

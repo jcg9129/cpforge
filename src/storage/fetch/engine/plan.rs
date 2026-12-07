@@ -2,6 +2,11 @@ use std::collections::BTreeSet;
 
 use super::*;
 
+pub(super) struct Plan {
+    pub(super) journal: Journal,
+    pub(super) creation: Option<Box<CreationMaterial>>,
+}
+
 fn download(pair: &[String; 2], ordinal: usize, fetched_at: &str, txn: &str) -> Item {
     // Inline tool fields carry no table positions from the intent document.
     let mut table = toml_edit::InlineTable::new();
@@ -29,7 +34,7 @@ pub(super) fn build(
     parsed: &ParsedProblem,
     hashes: &[[String; 2]],
     out: &mut Outcome,
-) -> Result<Option<Journal>> {
+) -> Result<Option<Plan>> {
     let directory = guard.root().join("problems").join(attempt.name.as_str());
     let path = directory.join("tests.toml");
     let bytes = record_bytes(&path)?.unwrap_or_else(|| b"schema = 1\n".to_vec());
@@ -93,8 +98,10 @@ pub(super) fn build(
     }
     if zero {
         out.findings.push("zero_samples".into());
+        out.warnings.push("zero_samples".into());
     } else if n == 0 {
         out.findings.push("no_samples".into());
+        out.warnings.push("no_samples".into());
     }
     let mut occupied = BTreeSet::new();
     match fs::read_dir(directory.join("tests")) {
@@ -364,9 +371,12 @@ pub(super) fn build(
     {
         return Err("record_too_large".to_owned().into());
     }
-    if attempt.bases.create {
-        creation_material(guard, &attempt.name, &journal)?;
-    } else if let Some(bytes) = problem_bytes {
+    let creation = if attempt.bases.create {
+        Some(Box::new(creation_material(guard, &attempt.name, &journal)?))
+    } else {
+        None
+    };
+    if let (false, Some(bytes)) = (attempt.bases.create, problem_bytes) {
         let mut document = doc(&bytes)?;
         apply_metadata(&mut document, &journal, &mut Vec::new())?;
         if storage::render_edited_toml(
@@ -379,7 +389,7 @@ pub(super) fn build(
             return Err("record_too_large".to_owned().into());
         }
     }
-    Ok(Some(journal))
+    Ok(Some(Plan { journal, creation }))
 }
 
 fn retained(

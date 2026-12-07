@@ -20,6 +20,7 @@ use std::{
 use tokio::time::Instant;
 
 mod cache;
+mod fetch;
 mod permits;
 mod processes;
 

@@ -24,6 +24,7 @@ mod config_commands;
 pub mod error;
 pub mod exec;
 pub mod exit;
+pub mod fetch;
 mod fsck;
 mod hooks;
 pub mod http;

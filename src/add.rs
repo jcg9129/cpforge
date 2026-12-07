@@ -229,6 +229,18 @@ pub(crate) fn fetch_material(
         .expect("problem record");
     document["problem"]["id"] = value(identity);
     document["problem"]["created_at"] = value(now);
+    if let Some(created) = document
+        .get_mut("files")
+        .and_then(|f| f.get_mut("created"))
+        .and_then(Item::as_array_mut)
+    {
+        for entry in created.iter_mut() {
+            entry
+                .as_inline_table_mut()
+                .expect("created file")
+                .insert("command", "fetch".into());
+        }
+    }
     Ok((document, template))
 }
 

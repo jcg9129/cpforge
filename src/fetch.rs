@@ -1,0 +1,83 @@
+//! One problem's adapter, HTTP and storage transaction, without CLI dispatch.
+use crate::{
+    http::{self, cache::CachedDispatcher},
+    sites::{self, Availability, ProblemRef, Provenance, atcoder::Language},
+    storage::{WorkspaceLock, fetch::engine::Attempt},
+    supervisor::CancelToken,
+};
+
+pub use crate::storage::fetch::engine::Outcome;
+
+/// A completed attempt. Site failures retain their class and retry deadline;
+/// storage decisions, transaction id and warnings live in `storage`.
+#[derive(Debug)]
+pub struct ProblemOutcome {
+    pub identity: String,
+    pub storage: Outcome,
+    pub failure: Option<http::Failure>,
+    pub provenance: Option<Provenance>,
+    pub availability: Availability,
+    pub cache_warnings: Vec<http::cache::Warning>,
+    pub http_warnings: Vec<http::Warning>,
+}
+
+/// Fetch one resolved problem, creating its directory when absent. The lock
+/// and cache must belong to the same workspace. `attempted_at` is the caller's
+/// invocation time, in UTC with second precision (YYYY-MM-DDTHH:MM:SSZ).
+///
+/// Prepare and commit acquire the workspace lock separately; the adapter and
+/// dispatcher run between them, without that lock. An adapter failure records
+/// status only. Once commit begins it completes even if cancellation arrives.
+/// HTTP warnings are drained into the result, so a caller can aggregate them.
+pub async fn problem(
+    lock: &WorkspaceLock,
+    http: &mut CachedDispatcher,
+    reference: &ProblemRef,
+    language: Language,
+    attempted_at: &str,
+    cancel: &CancelToken,
+) -> ProblemOutcome {
+    let mut result = ProblemOutcome {
+        identity: reference.identity.to_string(),
+        storage: Outcome::new("refused"),
+        failure: None,
+        provenance: None,
+        availability: Availability::default(),
+        cache_warnings: Vec::new(),
+        http_warnings: Vec::new(),
+    };
+    if cancel.is_cancelled() {
+        result.storage.outcome = "cancelled".into();
+        return result;
+    }
+    let attempt = match Attempt::prepare(lock, &result.identity, attempted_at) {
+        Ok(attempt) => attempt,
+        Err(reason) => {
+            result.storage.findings.push(reason);
+            return result;
+        }
+    };
+    match sites::fetch_problem(http, reference, language, cancel).await {
+        Ok(fetched) => {
+            result.provenance = Some(fetched.provenance);
+            result.availability = fetched.availability;
+            result.storage = attempt.finish(lock, Ok(fetched.parsed), attempted_at);
+            for warning in fetched.warnings {
+                if !result.storage.warnings.contains(&warning) {
+                    result.storage.warnings.push(warning);
+                }
+            }
+        }
+        Err(failure) => {
+            result.storage = attempt.finish(lock, Err(failure.to_string()), attempted_at);
+            if failure.class == "cancelled" {
+                result.storage.outcome = "cancelled".into();
+            } else {
+                result.failure = Some(failure);
+            }
+        }
+    }
+    result.cache_warnings = http.take_warnings();
+    result.http_warnings = http.dispatcher.permits.take_warnings();
+    result
+}

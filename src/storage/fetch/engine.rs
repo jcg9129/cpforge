@@ -37,13 +37,15 @@ pub struct ParsedProblem {
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub outcome: String,
+    /// Present once this attempt has published its journal.
+    pub txn: Option<String>,
     pub findings: Vec<String>,
     pub warnings: Vec<String>,
     status_attempted: bool,
 }
 
 impl Outcome {
-    fn new(outcome: &str) -> Self {
+    pub(crate) fn new(outcome: &str) -> Self {
         Self {
             outcome: outcome.into(),
             ..Self::default()
@@ -232,6 +234,9 @@ impl Attempt {
         identity: &str,
         attempted_at: &str,
     ) -> std::result::Result<Self, String> {
+        if !super::time(attempted_at) {
+            return Err("invalid attempt time".into());
+        }
         RemoteIdentity::parse(identity).map_err(|e| e.to_string())?;
         let name = ProblemIdentity::parse(identity)
             .map_err(|e| e.to_string())?
@@ -362,7 +367,7 @@ impl Attempt {
         hashes: &[[String; 2]],
     ) -> Outcome {
         let mut out = Outcome::new("failed");
-        let before: Result<Option<Journal>> = (|| {
+        let before: Result<Option<plan::Plan>> = (|| {
             reconcile(guard, &self.name)?;
             if super::incomplete(guard.root(), &self.name).is_some() {
                 return Err("fetch_incomplete".to_owned().into());
@@ -377,8 +382,8 @@ impl Attempt {
             storage::crash::point("fetch.revalidated");
             Ok(journal)
         })();
-        let journal = match before {
-            Ok(Some(journal)) => journal,
+        let plan = match before {
+            Ok(Some(plan)) => plan,
             Ok(None) => {
                 out.outcome = "unchanged".into();
                 return out;
@@ -394,6 +399,7 @@ impl Attempt {
                 return out;
             }
         };
+        let journal = plan.journal;
         match journal.publish(guard, &self.name) {
             Ok(published) => out.publication(published),
             Err(error) => {
@@ -402,10 +408,19 @@ impl Attempt {
             }
         }
         storage::crash::point("fetch.journal_published");
+        storage::crash::barrier("fetch.journal_published");
+        out.txn = Some(journal.txn.clone());
         let mut published = Vec::new();
         let result: Result<()> = (|| {
             if journal.create {
-                return publish_creation(guard, &self.name, &journal, &self.area, &mut out);
+                return publish_creation(
+                    guard,
+                    &self.name,
+                    &journal,
+                    &self.area,
+                    plan.creation.as_deref().expect("creation preflight"),
+                    &mut out,
+                );
             }
             for (index, file) in journal.planned.iter().enumerate() {
                 self.publish_sample(guard, &journal, index, &mut out)?;
@@ -568,16 +583,27 @@ fn creation_material(
     name: &Identifier,
     journal: &Journal,
 ) -> Result<CreationMaterial> {
-    let (mut document, template) = crate::add::fetch_material(
-        guard,
-        name,
-        &journal.identity,
-        journal.document["history"]["fetched_at"]
-            .as_str()
-            .expect("time"),
-    )
-    .map_err(|e| e.to_string())?;
+    let now = crate::organisation::now().map_err(|e| e.to_string())?;
+    let (mut document, template) = crate::add::fetch_material(guard, name, &journal.identity, &now)
+        .map_err(|e| e.to_string())?;
     apply_metadata(&mut document, journal, &mut Vec::new())?;
+    check_problem(&document, &journal.identity)?;
+    if let Some((path, _)) = &template {
+        let key = collision_key(path);
+        if key == "tests.toml"
+            || key.starts_with("tests.toml/")
+            || key.starts_with("problem.toml/")
+            || key == "tests"
+            || journal.planned.iter().any(|file| {
+                let file = collision_key(&file.path);
+                key == file || key.starts_with(&format!("{file}/"))
+            })
+        {
+            return Err("template destination collides with fetch files"
+                .to_owned()
+                .into());
+        }
+    }
     super::encoded(&document)?;
     Ok((document, template))
 }
@@ -587,9 +613,10 @@ fn publish_creation(
     name: &Identifier,
     journal: &Journal,
     area: &DownloadArea,
+    material: &CreationMaterial,
     out: &mut Outcome,
 ) -> Result<()> {
-    let (document, template) = creation_material(guard, name, journal)?;
+    let (document, template) = material;
     let stage = guard.create_dir_all(
         guard
             .root()
@@ -615,7 +642,7 @@ fn publish_creation(
         write(&stage.join("tests.toml"), catalog.to_string().as_bytes())?;
         if let Some((path, bytes)) = template {
             let path = path.split('/').fold(stage.clone(), |p, c| p.join(c));
-            write(&path, &bytes)?;
+            write(&path, bytes)?;
         }
         guard.create_dir_all(stage.join("tests"))?;
         for planned in journal
@@ -646,17 +673,31 @@ fn publish_creation(
             }
         }
         storage::crash::point("fetch.staged");
+        storage::crash::barrier("fetch.before_problem_publish");
         let expected = ProblemIdentity::parse(&journal.identity).map_err(|e| e.to_string())?;
         if !matches!(
             crate::selection::inspect_problem_for(guard.root(), name, Some(&expected))?.0,
             Resolution::Create
         ) {
-            return Err("problem name collision".to_owned().into());
+            return Err("name_taken".to_owned().into());
         }
         let target = guard
             .create_dir_all(guard.root().join("problems"))?
             .join(name.as_str());
-        out.publication(storage::publish_dir_noclobber(guard, &stage, &target)?);
+        match storage::publish_dir_noclobber(guard, &stage, &target) {
+            Ok(published) => out.publication(published),
+            Err(error) => {
+                // A competing creator may have occupied the destination after
+                // the check above. Reclassify before settling the empty abort.
+                let resolution =
+                    crate::selection::inspect_problem_for(guard.root(), name, Some(&expected))?;
+                return Err(if resolution.0 == Resolution::Create {
+                    error.into()
+                } else {
+                    "name_taken".to_owned().into()
+                });
+            }
+        }
         storage::crash::point("fetch.problem_published");
         Ok(())
     })();
