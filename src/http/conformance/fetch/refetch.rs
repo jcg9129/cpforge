@@ -53,7 +53,10 @@ async fn fetch_page(
         Language::English,
         TIME,
         &cancel,
-        fetch::Options { disable_removed },
+        fetch::Options {
+            disable_removed,
+            config_path: None,
+        },
     )
     .await;
     assert!(out.failure.is_none(), "{out:?}");
@@ -408,7 +411,7 @@ fn removed_upstream_keeps_files_and_optionally_disables_the_entry() {
                         .storage
                         .findings
                         .iter()
-                        .any(|f| f == "removed_upstream:sample-2")
+                        .any(|f| f == "removed_upstream:2:sample-2")
                 );
             }
         }

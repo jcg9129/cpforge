@@ -1,4 +1,4 @@
-//! Problem and selection fetching, without CLI dispatch.
+//! Problem and selection fetching.
 use crate::{
     http::{self, cache::CachedDispatcher},
     sites::{self, Availability, ProblemRef, Provenance, atcoder::Language},
@@ -9,9 +9,11 @@ use crate::{
 pub use crate::storage::fetch::engine::Outcome;
 
 /// Pair policy for an existing problem. The default preserves removed entries.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Options {
     pub disable_removed: bool,
+    /// User configuration override used when creating a problem and its template.
+    pub config_path: Option<std::path::PathBuf>,
 }
 
 /// A completed attempt. Site failures retain their class and retry deadline;
@@ -78,13 +80,16 @@ pub async fn problem_with_options(
         result.storage.outcome = "cancelled".into();
         return result;
     }
-    let attempt = match Attempt::prepare(lock, &result.identity, attempted_at) {
-        Ok(attempt) => attempt.with_disable_removed(options.disable_removed),
-        Err(reason) => {
-            result.storage.findings.push(reason);
+    let attempt = match Attempt::prepare_report(lock, &result.identity, attempted_at) {
+        Ok(attempt) => attempt
+            .with_disable_removed(options.disable_removed)
+            .with_config_path(options.config_path),
+        Err(refusal) => {
+            result.storage = refusal;
             return result;
         }
     };
+    crate::storage::crash::stderr_barrier("fetch.before_network");
     match sites::fetch_problem(http, reference, language, cancel).await {
         Ok(fetched) => {
             result.provenance = Some(fetched.provenance);
@@ -96,7 +101,11 @@ pub async fn problem_with_options(
                 }
             }
         }
-        Err(failure) => {
+        Err(mut failure) => {
+            failure.http_status = failure
+                .http_status
+                .or_else(|| http.last_provenance.as_ref().map(|p| p.status));
+            result.provenance = http.last_provenance.clone();
             result.storage = attempt.finish(lock, Err(failure.to_string()), attempted_at);
             if failure.class == "cancelled" {
                 result.storage.outcome = "cancelled".into();

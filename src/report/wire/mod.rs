@@ -12,6 +12,8 @@
 //! encoding has no process-status, publication, delivery, or settlement effects.
 mod artifacts;
 mod events;
+mod fetch;
+pub(crate) use fetch::encode_fetch;
 mod io;
 mod judging;
 mod ls;

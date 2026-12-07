@@ -168,3 +168,52 @@ fn download_reclamation_performs_no_flushes() {
     assert!(!trace.contains("downloads"), "{trace}");
     assert!(!fixture.0.path(format!(".cpforge/downloads/{TXN}")).exists());
 }
+
+#[test]
+fn status_classifies_every_attempt_record_without_writing_or_locking() {
+    let fixture = Workspace::new();
+    let path = fixture.0.path(format!("{FETCH}/status.toml"));
+    for (bytes, expected) in [
+        ("schema=1\nnot toml [", "malformed"),
+        ("schema=2\n", "too_new"),
+    ] {
+        fixture.write(&format!("{FETCH}/status.toml"), bytes);
+        let output = fixture.run(&["status", ID, "--json"]);
+        assert!(output.status.success(), "{output:?}");
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(doc["problems"][0]["fetch"]["record"], expected);
+        assert!(doc["problems"][0]["fetch"]["outcome"].is_null());
+        assert_eq!(fs::read(&path).unwrap(), bytes.as_bytes());
+    }
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    let output = fixture.run(&["status", ID, "--json"]);
+    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["problems"][0]["fetch"]["record"], "unreadable");
+    fs::remove_dir(&path).unwrap();
+    for outcome in [
+        "committed",
+        "unchanged",
+        "conflict",
+        "refused",
+        "failed",
+        "rolled_back",
+    ] {
+        let bytes = format!(
+            "schema=1\nattempted_at='2026-11-23T10:15:00Z'\noutcome='{outcome}'\nrecovered=false\nreason=''\n"
+        );
+        fixture.write(&format!("{FETCH}/status.toml"), &bytes);
+        let output = fixture.run(&["status", ID, "--json"]);
+        assert!(output.status.success(), "{output:?}");
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(doc["problems"][0]["fetch"]["outcome"], outcome);
+        assert!(doc["problems"][0]["fetch"]["txn"].is_null());
+        assert_eq!(fs::read(&path).unwrap(), bytes.as_bytes());
+    }
+    fixture.journal();
+    fixture.write(&format!("{FETCH}/txn-{TXN}.toml"), format!("schema=1\ntxn='{TXN}'\nidentity='{ID}'\noutcome='committed'\nfetched_at='2026-11-23T10:15:00Z'\nurl='https://atcoder.jp/contests/abc400/tasks/abc400_a'\n"));
+    let output = fixture.run(&["status", ID, "--json"]);
+    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["problems"][0]["fetch"]["incomplete"], "finished");
+    assert!(!fixture.0.path(".cpforge/lock").exists());
+}

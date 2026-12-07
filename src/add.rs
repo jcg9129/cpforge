@@ -180,6 +180,7 @@ pub(crate) fn fetch_material(
     name: &Identifier,
     identity: &str,
     now: &str,
+    config_path: Option<PathBuf>,
 ) -> Result<ProblemMaterial, Error> {
     let mut document = problem_record(name, None, None)
         .parse::<DocumentMut>()
@@ -193,6 +194,7 @@ pub(crate) fn fetch_material(
             appdata: std::env::var_os("APPDATA"),
         },
         current_dir: guard.root().into(),
+        config_path,
         workspace_root: Some(guard.root().into()),
         problem_file: Some(
             guard

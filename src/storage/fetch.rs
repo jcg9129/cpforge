@@ -6,10 +6,14 @@ use toml_edit::{DocumentMut, Item, TableLike};
 pub(crate) mod download;
 pub(crate) mod engine;
 mod inspect;
+mod observe;
+pub(crate) use observe::downloads;
 mod journal;
 mod status;
 pub(crate) use inspect::{Incomplete, incomplete};
 pub(crate) use journal::read_journal;
+#[cfg(test)]
+pub(crate) use status::Status;
 pub(crate) use status::read_status;
 pub(crate) use status::{FetchState, inspect_status};
 

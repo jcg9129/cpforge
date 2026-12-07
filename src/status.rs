@@ -256,6 +256,23 @@ fn human(status: &ProblemStatus, output: &mut String) {
     } else {
         let _ = writeln!(output, "  submission: {}", submit.state);
     }
+    if let Some(fetch) = &status.fetch {
+        if let Some(attempt) = &fetch.status {
+            let _ = writeln!(
+                output,
+                "  fetch: {} at {}{}{}",
+                attempt.outcome,
+                attempt.attempted_at,
+                attempt
+                    .txn
+                    .as_ref()
+                    .map_or_else(String::new, |txn| format!("; txn {txn}")),
+                if attempt.recovered { "; recovered" } else { "" }
+            );
+        } else {
+            let _ = writeln!(output, "  fetch: {}", fetch.record);
+        }
+    }
     for message in &status.diagnostics {
         let _ = writeln!(output, "  note: {message}");
     }
@@ -350,12 +367,19 @@ fn problem_status(
     } else if let Err(error) = &catalog {
         result.diagnostics.push(error.clone());
     }
-    let owned = crate::workspace_files::provenance(
+    let mut owned = crate::workspace_files::provenance(
         &problem.dir,
         document,
         &registered,
         &mut result.diagnostics,
     );
+    owned.extend(storage::fetch::downloads(
+        root,
+        &problem.identity,
+        catalog.as_ref().ok(),
+        &registered,
+        &mut result.diagnostics,
+    ));
     for path in &registered {
         // Metadata files are structural records, not missing user-file entries.
         if matches!(

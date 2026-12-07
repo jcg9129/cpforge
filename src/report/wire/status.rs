@@ -191,6 +191,69 @@ mod tests {
         assert_eq!(bytes, include_bytes!("fixtures/status.json"));
     }
     #[test]
+    fn fetch_state_vectors_cover_every_record_outcome_and_incomplete_phase() {
+        let expected: serde_json::Value =
+            serde_json::from_slice(include_bytes!("fixtures/status_fetch_states.json")).unwrap();
+        let rows = [
+            ("missing", None, None),
+            ("unreadable", None, None),
+            ("malformed", None, None),
+            ("too_new", None, None),
+            ("valid", Some("committed"), None),
+            ("valid", Some("unchanged"), None),
+            ("valid", Some("conflict"), None),
+            ("valid", Some("refused"), None),
+            ("valid", Some("failed"), None),
+            ("valid", Some("rolled_back"), None),
+            ("missing", None, Some("pending")),
+            ("missing", None, Some("committed")),
+            ("missing", None, Some("finished")),
+            ("missing", None, Some("undetermined")),
+        ];
+        for (index, (record, outcome, phase)) in rows.into_iter().enumerate() {
+            let status = outcome.map(|outcome| crate::storage::fetch::Status::from_bytes(format!(
+                "schema=1\nattempted_at='2026-11-23T10:15:00Z'\noutcome='{outcome}'\ntxn='20261123101500123-0123456789abcdef'\nrecovered=false\nreason=''\n"
+            ).as_bytes()).unwrap());
+            let problem = ProblemStatus {
+                problem: "cses:1".into(),
+                tags: vec![],
+                user_status: None,
+                missing: vec![],
+                untracked: vec![],
+                diagnostics: vec![],
+                findings: vec![],
+                fact_state: "missing",
+                comparison: "unknown",
+                judge: "unknown",
+                fact: None,
+                submit: crate::submit::inspect::Status::none(),
+                fetch: Some(crate::storage::fetch::FetchState {
+                    record,
+                    status,
+                    incomplete: phase.map(|phase| crate::storage::fetch::Incomplete {
+                        phase,
+                        reason: None,
+                    }),
+                }),
+            };
+            let bytes = encode_status("unix", &[problem]).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                expected[index]
+            );
+            if index == 4 {
+                assert_eq!(bytes, include_bytes!("fixtures/status_fetch.json"));
+            }
+            if index == 10 {
+                assert_eq!(
+                    bytes,
+                    include_bytes!("fixtures/status_fetch_incomplete.json")
+                );
+            }
+        }
+    }
+
+    #[test]
     fn organisation_document_vectors_match_the_encoders() {
         let document: toml_edit::DocumentMut =
             "[problem]\ntags = ['dp', 'DP']\nstatus = 'Working on it'\n"

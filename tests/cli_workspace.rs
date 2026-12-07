@@ -322,6 +322,10 @@ fn clean_plan_takes_the_lock_and_recovers_but_removes_nothing() {
     fs::create_dir(&finished).unwrap();
     fs::write(finished.join("job.toml"), "malformed [").unwrap();
     workspace.write(&[".cpforge", "cache", "entry"], "cache");
+    workspace.write(
+        &[".cpforge", "cache", "http", "page.entry"],
+        "cached response",
+    );
     let leftover = workspace.path(&[".cpforge", ".cpf-tmp-00000000000000000000000000000000"]);
     fs::write(&leftover, "leftover").unwrap();
     let output = workspace.ok(&["clean"]);
@@ -330,7 +334,14 @@ fn clean_plan_takes_the_lock_and_recovers_but_removes_nothing() {
         stdout.contains("would remove .cpforge/runs/20261120230104123-0000000000000001/"),
         "{stdout}"
     );
-    assert!(stdout.contains("would remove .cpforge/cache/"), "{stdout}");
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|line| *line == "would remove .cpforge/cache/")
+            .count(),
+        1,
+        "{stdout}"
+    );
     // The plan performs the universal leftover recovery of the lock...
     assert!(!leftover.exists());
     // ...but selects and renames nothing.
@@ -339,6 +350,11 @@ fn clean_plan_takes_the_lock_and_recovers_but_removes_nothing() {
     assert_eq!(workspace.snapshot(), before);
     assert_eq!(fs::read(finished.join("job.toml")).unwrap(), b"malformed [");
     assert!(workspace.path(&[".cpforge", "cache", "entry"]).is_file());
+    assert!(
+        workspace
+            .path(&[".cpforge", "cache", "http", "page.entry"])
+            .is_file()
+    );
 }
 
 #[test]

@@ -1,0 +1,374 @@
+//! Non-job fetch dispatch. Network waits never hold the workspace lock.
+use crate::{
+    cli::FetchArgs,
+    config::{self, EffectiveNode, TypedValue},
+    error::Error,
+    exit::ExitCode,
+    fetch::{self, SelectionError, SelectionOptions},
+    http::{
+        cache::CachedDispatcher,
+        dispatcher::Dispatcher,
+        permit::{self, PermitStore, Timing},
+    },
+    jobs::engine::CancelState,
+    report::wire,
+    selection,
+    sites::{self, Resolved, atcoder::Language},
+    storage::{self, Record, WorkspaceLock},
+    transport,
+};
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    time::{Instant, SystemTime},
+};
+use toml_edit::Item;
+
+fn usage(message: impl Into<String>) -> Error {
+    clap::Error::raw(clap::error::ErrorKind::InvalidValue, message.into()).into()
+}
+
+pub(crate) fn run(args: FetchArgs, config: Option<PathBuf>) -> Result<ExitCode, Error> {
+    let mut delivery = transport::Delivery::stdout();
+    if args.json {
+        delivery.preflight()?;
+    }
+    let cancel = CancelState::new();
+    let signals = crate::cancel_signals::CancelSignals::install(cancel.clone())
+        .map_err(|e| Error::Internal(format!("fetch signal listener: {e}")))?;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        execute(&args, config, &cancel, &mut delivery)
+    }));
+    let result = match result {
+        Ok(Ok(code)) => Ok(code),
+        Ok(Err(error)) if args.json && error.class() != crate::error::FailureClass::Delivery => {
+            crate::stderrln!("cpf: error: {error}");
+            let code = error.exit_code();
+            let bytes = wire::encode_error(&wire::ErrorDocument {
+                platform: transport::platform(),
+                command: "fetch".into(),
+                class: error.class(),
+                exit: i64::from(code as u8),
+                error: wire::DocumentError {
+                    kind: error.class().token(),
+                    message: error.to_string(),
+                    path: None,
+                },
+                diagnostics: Vec::new(),
+                diagnostics_dropped: 0,
+            })
+            .map_err(|e| Error::Internal(e.to_string()))?;
+            delivery.document(&bytes).map(|()| code)
+        }
+        Ok(Err(error)) => Err(error),
+        Err(payload) => {
+            if args.json {
+                let _ = delivery.escaped_panic("fetch");
+            }
+            std::panic::resume_unwind(payload)
+        }
+    };
+    match result {
+        Ok(code) => Ok(signals.finish(code)),
+        Err(error) if error.class() == crate::error::FailureClass::Cancelled => {
+            Ok(signals.finish(ExitCode::Cancelled))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn execute(
+    args: &FetchArgs,
+    config: Option<PathBuf>,
+    cancel: &CancelState,
+    delivery: &mut transport::Delivery<io::Stdout>,
+) -> Result<ExitCode, Error> {
+    let root = crate::workspace_commands::root()?;
+    let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
+    if args.history {
+        return history(&root, &cwd, args.reference.as_deref());
+    }
+    let reference = resolve(
+        &root,
+        &cwd,
+        args.reference.as_deref().expect("clap requires reference"),
+    )?;
+    let reference = if args.all_in_section {
+        match reference {
+            Resolved::Problem(task) if task.identity.to_string().starts_with("cses:") => {
+                Resolved::Section(sites::SectionRef { task: Some(task) })
+            }
+            _ => return Err(usage("--all-in-section requires a CSES task URL")),
+        }
+    } else {
+        reference
+    };
+    let config = config.map(|path| {
+        if path.is_absolute() {
+            path
+        } else {
+            cwd.join(path)
+        }
+    });
+    let mut request = crate::workspace_files::request(&root, &cwd, &root, config.clone());
+    request.problem_file = None;
+    let loaded = config::load_config(&request);
+    for diagnostic in loaded.diagnostics() {
+        crate::stderrln!("cpf: {diagnostic}");
+    }
+    if loaded.has_errors() {
+        return Err(Error::Config("invalid fetch configuration".into()));
+    }
+    let merged = loaded.merged();
+    let offline = args.offline
+        || merged
+            .at(&["http", "offline"])
+            .and_then(EffectiveNode::boolean)
+            .unwrap_or(false);
+    let configured = merged
+        .at(&["http", "cache_dir"])
+        .and_then(|node| match &node.typed {
+            Some(TypedValue::Path(path)) => Some(path.as_path()),
+            _ => None,
+        });
+    // Offline operation must not inspect the per-user permit directory or its environment.
+    let base = if offline {
+        root.clone()
+    } else {
+        permit::cache_base(configured).map_err(|e| e.into_error())?
+    };
+    let language = match merged
+        .at(&["sites", "atcoder", "language"])
+        .and_then(EffectiveNode::string)
+    {
+        Some("ja") => Language::Japanese,
+        _ => Language::English,
+    };
+    let timing = Timing::default();
+    #[cfg(feature = "http-test-hooks")]
+    let (timing, transport, replay) = crate::http::test_hooks::invocation(timing)?;
+    let dispatcher = Dispatcher::new(PermitStore::new(base, timing));
+    #[cfg(feature = "http-test-hooks")]
+    let dispatcher = match transport {
+        Some(transport) => dispatcher.with_test_transport(transport),
+        None => dispatcher,
+    };
+    let mut http = CachedDispatcher::new(root.clone(), dispatcher, offline);
+    let lock = WorkspaceLock::new(&root)?;
+    let clock = wire::timestamp(SystemTime::now()).map_err(|e| Error::Internal(e.to_string()))?;
+    let attempted_at = format!("{}Z", &clock[..19]);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| Error::Internal(format!("fetch runtime: {e}")))?;
+    let started = Instant::now();
+    crate::storage::crash::stderr_barrier("fetch.before_selection");
+    let result = runtime.block_on(fetch::selection(
+        &lock,
+        &mut http,
+        &reference,
+        language,
+        &attempted_at,
+        &cancel.token(),
+        &SelectionOptions {
+            only: args.only.clone(),
+            problem: fetch::Options {
+                disable_removed: args.disable_removed,
+                config_path: config,
+            },
+        },
+    ));
+    #[cfg(feature = "http-test-hooks")]
+    if !cancel.token().is_cancelled() {
+        if let Some(replay) = replay {
+            replay.assert_finished(http.dispatcher.wire_requests());
+        }
+    }
+    let mut outcome = result.map_err(|error| match error {
+        SelectionError::Site(failure) => failure.into_error(),
+        SelectionError::Cancelled => Error::Cancelled("fetch cancelled".into()),
+        other => usage(other.to_string()),
+    })?;
+    outcome.cancelled |= cancel.cancellation().is_some();
+    human(&outcome);
+    if args.json {
+        let bytes = wire::encode_fetch(
+            transport::platform(),
+            &outcome,
+            &http,
+            started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+        )
+        .map_err(|e| Error::Internal(e.to_string()))?;
+        delivery.document(&bytes)?;
+    }
+    Ok(match outcome.exit_code() {
+        0 => ExitCode::Success,
+        8 => ExitCode::Workspace,
+        9 => ExitCode::Partial,
+        12 => ExitCode::Site,
+        130 => ExitCode::Cancelled,
+        _ => return Err(Error::Internal("unexpected fetch exit code".into())),
+    })
+}
+
+fn resolve(root: &Path, cwd: &Path, operand: &str) -> Result<Resolved, Error> {
+    if operand.contains("://") {
+        return sites::resolve(operand).map_err(|e| e.into_error());
+    }
+    let document = if let Some(contest) = operand.strip_prefix("contest:") {
+        selection::read_contest(root, contest)?
+    } else {
+        let selected = selection::resolve(root, cwd, (operand != ".").then_some(operand))?;
+        if matches!(selected.identity, crate::names::ProblemIdentity::Local(_)) {
+            return Err(Error::Workspace("a local problem cannot be fetched".into()));
+        }
+        selection::record_result(storage::read_user_record(
+            selected.dir.join("problem.toml"),
+            1,
+            |doc| Ok::<_, String>(doc.clone()),
+        ))
+        .map_err(Error::Workspace)?
+    };
+    let table = if operand.starts_with("contest:") {
+        "contest"
+    } else {
+        "problem"
+    };
+    let url = document
+        .get(table)
+        .and_then(|t| t.get("url"))
+        .and_then(Item::as_str)
+        .ok_or_else(|| Error::Workspace("no recorded URL to fetch".into()))?;
+    let resolved = sites::resolve(url).map_err(|e| e.into_error())?;
+    let identity = document
+        .get(table)
+        .and_then(|t| t.get("id"))
+        .and_then(Item::as_str);
+    let bound = match &resolved {
+        Resolved::Problem(p) if table == "problem" => {
+            identity == Some(p.identity.to_string().as_str())
+        }
+        Resolved::Contest(c) if table == "contest" => identity == Some(c.identity.as_str()),
+        _ => false,
+    };
+    if !bound {
+        return Err(Error::Workspace("recorded URL has another identity".into()));
+    }
+    Ok(resolved)
+}
+
+fn human(outcome: &fetch::SelectionOutcome) {
+    for problem in &outcome.problems {
+        crate::stderrln!("{}: {}", problem.identity, problem.storage.outcome);
+        if let Some(failure) = &problem.failure {
+            crate::stderrln!("  {failure}");
+        }
+        for finding in &problem.storage.findings {
+            crate::stderrln!("  {finding}");
+        }
+        for warning in &problem.storage.warnings {
+            crate::stderrln!("cpf: warning: {}: {warning}", problem.identity);
+        }
+        http_warnings(&problem.cache_warnings, &problem.http_warnings);
+    }
+    for finding in &outcome.findings {
+        crate::stderrln!("cpf: {finding}");
+    }
+    for warning in &outcome.warnings {
+        crate::stderrln!("cpf: warning: {warning}");
+    }
+    if let Some(error) = &outcome.membership_error {
+        crate::stderrln!("cpf: contest membership not updated: {error}");
+    }
+    http_warnings(&outcome.cache_warnings, &outcome.http_warnings);
+    if outcome.cancelled {
+        crate::stderrln!("cpf: fetch cancelled");
+    }
+}
+fn http_warnings(cache: &[crate::http::cache::Warning], http: &[crate::http::Warning]) {
+    for warning in cache {
+        crate::stderrln!(
+            "cpf: warning: cache {}: {}",
+            warning.operation,
+            warning.entry.display()
+        );
+    }
+    for warning in http {
+        crate::stderrln!("cpf: warning: {warning:?}");
+    }
+}
+
+fn history(root: &Path, cwd: &Path, operand: Option<&str>) -> Result<ExitCode, Error> {
+    let selected = selection::resolve(root, cwd, operand.filter(|r| *r != "."))?;
+    let mut output = format!("{}\n", selected.identity);
+    let directory = storage::checked_path(
+        root,
+        &storage::fetch::directory(root, selected.identity.name()),
+        false,
+    )?;
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| Error::Workspace(e.to_string()))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(Error::Workspace(e.to_string())),
+    };
+    if !entries
+        .iter()
+        .any(|entry| entry.file_name() == "status.toml")
+    {
+        output.push_str("  status.toml: missing\n");
+    }
+    let mut entries = entries;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let filename = entry.file_name();
+        let filename = filename.to_string_lossy();
+        let record = match storage::checked_path(root, &entry.path(), false) {
+            Ok(path) if filename.starts_with("txn-") && filename.ends_with(".toml") => {
+                match storage::fetch::read_history(&path) {
+                    Record::Valid(history)
+                        if history.identity == selected.identity.to_string()
+                            && filename == format!("txn-{}.toml", history.txn) =>
+                    {
+                        format!("valid {} {}", history.txn, history.outcome)
+                    }
+                    Record::Valid(_) => "identity mismatch".into(),
+                    other => classification(&other).into(),
+                }
+            }
+            Ok(path) if filename == "status.toml" => match storage::fetch::read_status(&path) {
+                Record::Valid(status) => format!(
+                    "valid {} {}{}",
+                    status.attempted_at,
+                    status.outcome,
+                    if status.recovered { " recovered" } else { "" }
+                ),
+                other => classification(&other).into(),
+            },
+            Ok(_) => "unexpected entry".into(),
+            Err(error) => format!("unreadable: {error}"),
+        };
+        use std::fmt::Write as _;
+        let _ = writeln!(output, "  {filename}: {record}");
+    }
+    if let Some(incomplete) = storage::fetch::incomplete(root, selected.identity.name()) {
+        output.push_str(&format!("  {}\n", incomplete.message()));
+    }
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_all(output.as_bytes())
+        .and_then(|()| stdout.flush())
+        .map_err(|e| Error::Workspace(e.to_string()))?;
+    Ok(ExitCode::Success)
+}
+fn classification<T, E>(record: &Record<T, E>) -> &'static str {
+    match record {
+        Record::Valid(_) => "valid",
+        Record::Missing => "missing",
+        Record::Malformed(_) => "malformed",
+        Record::TooNew { .. } => "too_new",
+        Record::Unreadable(_) => "unreadable",
+    }
+}

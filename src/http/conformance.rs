@@ -33,6 +33,7 @@ impl Policy for Identity {
                 class: "unrecognized",
                 reason: "redirect",
                 retry_at_ms: None,
+                http_status: None,
             }),
             _ => Ok(()),
         }

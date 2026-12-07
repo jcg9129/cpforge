@@ -98,7 +98,7 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Provenance {
     pub url: String,
     pub final_url: String,
@@ -180,6 +180,7 @@ pub(crate) fn fail(class: &'static str, reason: &'static str) -> Failure {
         class,
         reason,
         retry_at_ms: None,
+        http_status: None,
     }
 }
 impl From<ParseFailure> for Failure {
@@ -319,7 +320,7 @@ impl Policy for Page<'_> {
         self.recognize(&Document::parse(bytes, content_type)?)
     }
 }
-fn provenance(url: &str, response: &Response) -> Result<Provenance, Failure> {
+pub(crate) fn provenance(url: &str, response: &Response) -> Result<Provenance, Failure> {
     let seconds =
         i64::try_from(response.fetched_at_ms / 1000).map_err(|_| fail("parser_failure", "time"))?;
     let fetched_at = jiff::Timestamp::from_second(seconds)

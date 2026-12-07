@@ -50,12 +50,23 @@ pub struct Response {
     pub headers: HeaderMap,
 }
 
+/// Invocation totals include failed attempts as well as successful responses.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Counts {
+    pub wire_requests: u32,
+    pub connection_attempts: u32,
+    pub redirects: u32,
+    pub retries: u32,
+    pub revalidated: u32,
+}
+
 #[derive(Debug)]
 pub struct Dispatcher {
     pub permits: PermitStore,
     deadline: Option<Instant>,
-    sent: u32,
     exhausted: bool,
+    pub counts: Counts,
+    pub(crate) last_provenance: Option<crate::sites::Provenance>,
     #[cfg(feature = "http-test-hooks")]
     transport: Option<super::test_hooks::Transport>,
 }
@@ -64,8 +75,9 @@ impl Dispatcher {
         Self {
             permits,
             deadline: None,
-            sent: 0,
             exhausted: false,
+            counts: Counts::default(),
+            last_provenance: None,
             #[cfg(feature = "http-test-hooks")]
             transport: None,
         }
@@ -81,7 +93,7 @@ impl Dispatcher {
         self.deadline = Some(deadline);
     }
     pub fn wire_requests(&self) -> u32 {
-        self.sent
+        self.counts.wire_requests
     }
     pub async fn get(
         &mut self,
@@ -91,6 +103,7 @@ impl Dispatcher {
         conditional: Option<&Conditional>,
         cancel: &CancelToken,
     ) -> Result<Response, Failure> {
+        self.last_provenance = None;
         if self.exhausted {
             return Err(Failure::network("budget"));
         }
@@ -108,6 +121,7 @@ impl Dispatcher {
         conditional: Option<&Conditional>,
         cancel: &CancelToken,
     ) -> Result<Response, Failure> {
+        let original_url = url;
         let mut url = initial_url(host, url)?;
         #[cfg(feature = "http-test-hooks")]
         let client = match &self.transport {
@@ -116,14 +130,14 @@ impl Dispatcher {
         };
         #[cfg(not(feature = "http-test-hooks"))]
         let client = client::shared().map_err(client_failure)?;
-        let initial_count = self.sent;
+        let initial_count = self.counts.wire_requests;
         let (mut hops, mut retries) = (0, 0);
         loop {
             let deadline = *self
                 .deadline
                 .get_or_insert_with(|| Instant::now() + self.permits.timing.duration(BUDGET_TIME));
             permit::check(deadline, cancel)?;
-            if self.sent >= REQUESTS {
+            if self.counts.wire_requests >= REQUESTS {
                 return Err(Failure::network("budget"));
             }
             let mut request = client.get(url.as_str()).map_err(client_failure)?;
@@ -162,7 +176,8 @@ impl Dispatcher {
             self.permits
                 .timing
                 .record("http.t_send", self.permits.timing.now());
-            self.sent += 1;
+            self.counts.wire_requests += 1;
+            self.counts.connection_attempts += 1;
             #[cfg(feature = "http-test-hooks")]
             self.permits.timing.test.diagnostics.start();
             let mut connect_failed = false;
@@ -181,8 +196,9 @@ impl Dispatcher {
             };
             let wire = bounded(transfer, deadline, attempt_deadline, cancel).await;
             if connect_failed {
-                self.sent -= 1;
+                self.counts.wire_requests -= 1;
             }
+            let mut http_status = None;
             let mut ended_at = None;
             let mut header_expiry = None;
             let mut body_expiry = None;
@@ -199,6 +215,7 @@ impl Dispatcher {
                     let headers_at = self.permits.timing.now();
                     self.permits.timing.record("http.t_headers", headers_at);
                     let status = wire.status();
+                    http_status = Some(status);
                     let headers = wire.headers().clone();
                     let info = Headers::new(status, &headers, headers_at, &self.permits.timing);
                     header_expiry = info.expiry;
@@ -239,6 +256,20 @@ impl Dispatcher {
                         }
                     };
                     let fetched_at_ms = self.permits.timing.now();
+                    if let Ok(body) = &bytes {
+                        if let Ok(seconds) = i64::try_from(fetched_at_ms / 1000) {
+                            if let Ok(time) = jiff::Timestamp::from_second(seconds) {
+                                self.last_provenance = Some(crate::sites::Provenance {
+                                    url: original_url.into(),
+                                    final_url: url.to_string(),
+                                    fetched_at: time.to_string(),
+                                    status,
+                                    body_sha256: format!("{:x}", Sha256::digest(body)),
+                                    from_cache: false,
+                                });
+                            }
+                        }
+                    }
                     ended_at = Some(fetched_at_ms);
                     let content_type = headers
                         .get(header::CONTENT_TYPE)
@@ -282,6 +313,7 @@ impl Dispatcher {
                         }
                     } else if status == 304 {
                         if is_conditional {
+                            self.counts.revalidated += 1;
                             let cached = cached.expect("conditional cache entry");
                             if cached.body.len() > super::body::DECODED_CAP {
                                 permit.finish(fetched_at_ms, None, None, false);
@@ -390,20 +422,23 @@ impl Dispatcher {
             if let Some(target) = redirect {
                 url = target;
                 hops += 1;
+                self.counts.redirects += 1;
                 continue;
             }
             if retry && retries < 2 {
                 // The next acquisition observes the persisted header/backoff expiry.
                 retries += 1;
+                self.counts.retries += 1;
                 continue;
             }
             return result
                 .map(|mut response| {
                     response.body_sha256 = format!("{:x}", Sha256::digest(&response.body));
-                    response.wire_requests = self.sent - initial_count;
+                    response.wire_requests = self.counts.wire_requests - initial_count;
                     response
                 })
                 .map_err(|mut failure| {
+                    failure.http_status = http_status;
                     if failure.class == "rate_limited" {
                         failure.retry_at_ms = header_expiry;
                     }
@@ -419,6 +454,7 @@ pub(crate) fn initial_url(host: Host, input: &str) -> Result<Url, Failure> {
             class: "unsupported",
             reason: "userinfo",
             retry_at_ms: None,
+            http_status: None,
         });
     }
     let url = Url::parse(input).map_err(|_| Failure::network("url"))?;

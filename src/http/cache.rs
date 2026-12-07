@@ -28,6 +28,7 @@ pub struct CachedDispatcher {
     pub dispatcher: Dispatcher,
     /// Set from http.offline or the invocation's --offline override.
     pub offline: bool,
+    pub(crate) last_provenance: Option<crate::sites::Provenance>,
     workspace: PathBuf,
     warnings: Vec<Warning>,
     #[cfg(feature = "http-test-hooks")]
@@ -40,6 +41,7 @@ impl CachedDispatcher {
         Self {
             dispatcher,
             offline,
+            last_provenance: None,
             workspace,
             warnings: Vec::new(),
             #[cfg(feature = "http-test-hooks")]
@@ -92,6 +94,7 @@ impl CachedDispatcher {
         policy: &impl Policy,
         cancel: &CancelToken,
     ) -> Result<Response, Failure> {
+        self.last_provenance = None;
         if cancel.is_cancelled() {
             return Err(Failure::cancelled());
         }
@@ -107,7 +110,7 @@ impl CachedDispatcher {
                 Url::parse(&meta.final_url).map_err(|_| Failure::classified("offline_miss"))?;
             let headers = meta.headers();
             policy.body(200, &headers, &body)?;
-            return Ok(Response {
+            let response = Response {
                 final_url,
                 status: 200,
                 body,
@@ -120,7 +123,9 @@ impl CachedDispatcher {
                 hops: 0,
                 retries: 0,
                 headers,
-            });
+            };
+            self.last_provenance = crate::sites::provenance(url, &response).ok();
+            return Ok(response);
         }
         let (old, conditional) = match cached {
             Some((meta, body)) => {
@@ -142,6 +147,7 @@ impl CachedDispatcher {
         let mut response = match result {
             Ok(response) => response,
             Err(error) => {
+                self.last_provenance = self.dispatcher.last_provenance.clone();
                 self.invalidate(url, &error);
                 return Err(error);
             }
@@ -186,6 +192,7 @@ impl CachedDispatcher {
         } else {
             self.remove(url);
         }
+        self.last_provenance = crate::sites::provenance(url, &response).ok();
         Ok(response)
     }
     fn read(&self, url: &str) -> Option<(Metadata, Vec<u8>)> {

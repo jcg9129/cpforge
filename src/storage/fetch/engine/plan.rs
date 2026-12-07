@@ -197,9 +197,12 @@ pub(super) fn build(
             pair["ordinal"] = value(k as i64);
             pair["outcome"] = value(outcome);
             pairs.push(pair);
+            if outcome != "unchanged" && outcome != "added" {
+                let test = entry.map_or("", |(e, _)| e.id.as_str());
+                out.findings.push(format!("{outcome}:{k}:{test}"));
+            }
             if outcome == "removed_upstream" {
                 let (entry, d) = entry.expect("removed entry");
-                out.findings.push(format!("removed_upstream:{}", entry.id));
                 if attempt.disable_removed && entry.enabled {
                     let mut op = Table::new();
                     op["kind"] = value("disable");
@@ -240,6 +243,9 @@ pub(super) fn build(
                         })
                 })
                 .expect("unbounded names");
+            if added {
+                out.findings.push(format!("added:{k}:{stem}"));
+            }
             let role = if edited {
                 "unregistered-upstream"
             } else {
@@ -403,7 +409,12 @@ pub(super) fn build(
         return Err("record_too_large".to_owned().into());
     }
     let creation = if attempt.bases.create {
-        Some(Box::new(creation_material(guard, &attempt.name, &journal)?))
+        Some(Box::new(creation_material(
+            guard,
+            &attempt.name,
+            &journal,
+            attempt.config_path.clone(),
+        )?))
     } else {
         None
     };

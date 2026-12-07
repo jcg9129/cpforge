@@ -1,4 +1,4 @@
-//! Process-wide signal listener installed only by job commands. Handlers publish
+//! Process-wide signal listener installed by job commands and fetch. Handlers publish
 //! notifications; the control thread performs cancellation and forced cleanup.
 use std::io;
 use std::sync::Arc;

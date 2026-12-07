@@ -125,7 +125,7 @@ Source-copy `submit-prep`, including `--copy`, is available on every OS.
 - `cpf search` and `cpf ls --archived` also listen for the first signal:
   they stop waiting for a slow filesystem, print what they have, and exit
   by the same signal.
-- **Planned interruption handling (not available yet).** `cpf fetch` also
+- **Fetch interruption handling.** `cpf fetch` also
   listens for the first signal: it stops waiting for the network, prints what
   it has, and exits by the same signal.
   Source-copy `cpf submit-prep` does the same while it
@@ -137,7 +137,7 @@ Source-copy `submit-prep`, including `--copy`, is available on every OS.
 
 # Fetching problems
 
-`cpf fetch`, including refetching and `--history`, is not available yet.
+`cpf fetch` downloads and safely refetches problems and samples.
 
 ```
 cpf fetch <url> [--only <label>]... [--all-in-section] [--disable-removed] [--offline] [--json]
@@ -281,7 +281,7 @@ cpf status [<problem> | <contest> | contest:<contest> | --all] <filters> [--json
   `[files] created` or `[files] user`) and not hidden by `[workspace] ignore`;
 - how the current files compare with the last completed `cpf test` run of the
   `solution` target, with that run's verdict and finish time;
-- **Fetch status (not available yet):** for a fetched problem, its latest
+- **Fetch status:** for a fetched problem, its latest
   fetch attempt, superseded and unregistered upstream sample files, and `fetch_incomplete` while an
   interrupted fetch is pending (see "Fetching problems");
 - **Submission status:** the current submission and
@@ -986,8 +986,8 @@ newer cpf and ones whose records cannot be read (each is reported).
 ## Submission and fetch cleanup
 
 Submission versions and stage-mode jobs are included in cleanup.
-Running `cpf submit-prep` jobs are kept. Fetch cleanup is not available yet.
-Download areas left by an interrupted `cpf fetch` will be removed by the leftover cleanup that every
+Running `cpf submit-prep` jobs are kept. Download areas left by an
+interrupted `cpf fetch` are removed by the leftover cleanup that every
 locking command performs (storage contract §5.8.3), `cpf clean` included.
 
 It also lists and removes the submission versions that are no longer
@@ -1154,17 +1154,17 @@ judging, solution failure, not verified, success.
 |---|---|---|---|
 | 0 | success | the command did what was asked | every command |
 | 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, idle and session limit (not available yet), output limit, runtime error, a score below the full scale); `interactor-test` (not available yet): an expectation contradicted | `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
-| 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection (not available yet), refused after its one listing request) | every command |
+| 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection, refused after its one listing request) | every command |
 | 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 5 | checker_failed | judging could not decide: a checker, validator, interactor (not available yet), generator or brute failed, or invalid test data | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
-| 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived`, `submit-prep` |
+| 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch`, `search`, `ls --archived`, `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
-| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
+| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch`, `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
 | 10 | infrastructure | a program could not be run or observed reliably, or its resources released; on Windows, every command that would start a program | job commands, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
-| 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` (not available yet) |
+| 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` |
 | 70 | internal | a bug in cpf, detected and reported | every command |
 
 Codes 13–63 are reserved for later features. cpf never chooses 126, 127

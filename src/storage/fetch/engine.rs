@@ -53,11 +53,11 @@ impl Outcome {
     }
     fn publication(&mut self, result: Published) {
         if let storage::Durability::Uncertain(error) = result.durability {
-            self.warnings.push(error.to_string());
+            self.warnings.push(format!("durability_uncertain:{error}"));
         }
         if let storage::Cleanup::Pending(path) = result.cleanup {
             self.warnings
-                .push(format!("cleanup pending: {}", path.display()));
+                .push(format!("cleanup_pending:{}", path.display()));
         }
     }
 }
@@ -228,12 +228,40 @@ pub struct Attempt {
     root: PathBuf,
     area: DownloadArea,
     disable_removed: bool,
+    config_path: Option<PathBuf>,
 }
 impl Attempt {
+    #[allow(dead_code)] // Compatibility seam for existing storage consumers and test hooks.
     pub fn prepare(
         lock: &WorkspaceLock,
         identity: &str,
         attempted_at: &str,
+    ) -> std::result::Result<Self, String> {
+        Self::prepare_report(lock, identity, attempted_at).map_err(|out| out.findings.join("; "))
+    }
+
+    pub(crate) fn prepare_report(
+        lock: &WorkspaceLock,
+        identity: &str,
+        attempted_at: &str,
+    ) -> std::result::Result<Self, Outcome> {
+        let mut refusal = Outcome::new("refused");
+        match Self::prepare_inner(lock, identity, attempted_at, &mut refusal) {
+            Ok(attempt) => Ok(attempt),
+            Err(reason) => {
+                if refusal.findings.is_empty() {
+                    refusal.findings.push(reason);
+                }
+                Err(refusal)
+            }
+        }
+    }
+
+    fn prepare_inner(
+        lock: &WorkspaceLock,
+        identity: &str,
+        attempted_at: &str,
+        outcome: &mut Outcome,
     ) -> std::result::Result<Self, String> {
         if !super::time(attempted_at) {
             return Err("invalid attempt time".into());
@@ -259,13 +287,13 @@ impl Attempt {
                 root: guard.root().into(),
                 area,
                 disable_removed: false,
+                config_path: None,
             })
         })();
         result.map_err(|error: Failure| {
-            let mut outcome = Outcome::new("refused");
             outcome.findings.push(error.reason.clone());
             if super::incomplete(guard.root(), &name).is_none() {
-                status(&guard, &name, attempted_at, None, false, &mut outcome);
+                status(&guard, &name, attempted_at, None, false, outcome);
             }
             error.reason
         })
@@ -275,6 +303,12 @@ impl Attempt {
     /// Zero-sample responses never disable entries.
     pub fn with_disable_removed(mut self, disable: bool) -> Self {
         self.disable_removed = disable;
+        self
+    }
+
+    /// Carry the invocation's user configuration into creating transactions.
+    pub(crate) fn with_config_path(mut self, config_path: Option<PathBuf>) -> Self {
+        self.config_path = config_path;
         self
     }
 
@@ -305,7 +339,7 @@ impl Attempt {
             Ok(guard) => guard,
             Err(error) => {
                 let mut out = Outcome::new("failed");
-                out.warnings.push(error.to_string());
+                out.warnings.push(format!("status_not_written:{error}"));
                 return out;
             }
         };
@@ -558,7 +592,7 @@ fn status(
     doc["attempted_at"] = value(at);
     doc["outcome"] = value(&out.outcome);
     doc["recovered"] = value(recovered);
-    doc["reason"] = value("");
+    doc["reason"] = value(out.findings.first().map_or("", String::as_str));
     if let Some(txn) = txn {
         doc["txn"] = value(txn);
     }
@@ -575,7 +609,7 @@ fn status(
         .and_then(|s| s.replace(guard, name).map_err(|e| e.to_string()))
     {
         Ok(published) => out.publication(published),
-        Err(error) => out.warnings.push(error),
+        Err(error) => out.warnings.push(format!("status_not_written:{error}")),
     }
 }
 
@@ -592,10 +626,12 @@ fn creation_material(
     guard: &WorkspaceGuard<'_>,
     name: &Identifier,
     journal: &Journal,
+    config_path: Option<PathBuf>,
 ) -> Result<CreationMaterial> {
     let now = crate::organisation::now().map_err(|e| e.to_string())?;
-    let (mut document, template) = crate::add::fetch_material(guard, name, &journal.identity, &now)
-        .map_err(|e| e.to_string())?;
+    let (mut document, template) =
+        crate::add::fetch_material(guard, name, &journal.identity, &now, config_path)
+            .map_err(|e| e.to_string())?;
     apply_metadata(&mut document, journal, &mut Vec::new())?;
     check_problem(&document, &journal.identity)?;
     if let Some((path, _)) = &template {

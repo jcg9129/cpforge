@@ -616,6 +616,45 @@ def verify():
         assert encode(value) == raw, path
         if "schema" in value:
             assert raw.startswith(b'{"schema":1,"document":'), path
+        vectors = value if isinstance(value, list) else [value]
+        for vector in vectors:
+            if not isinstance(vector, dict) or vector.get("document") != "fetch":
+                continue
+            assert list(vector) == ["schema", "document", "platform", "selection", "problems", "network", "cancelled"], path
+            assert list(vector["selection"]) == ["kind", "identity", "url", "members"], path
+            assert vector["selection"]["kind"] in ["problem", "contest", "problem_set"]
+            assert len(vector["problems"]) <= vector["selection"]["members"] <= 50
+            assert list(vector["network"]) == ["wire_requests", "connection_attempts", "redirects", "retries", "revalidated", "offline", "elapsed_ms", "budget_requests", "budget_seconds"]
+            assert isinstance(vector["network"]["elapsed_ms"], str)
+            assert vector["network"]["budget_requests"] == 200 and vector["network"]["budget_seconds"] == 900
+            assert len({p["identity"] for p in vector["problems"]}) == len(vector["problems"])
+            for problem in vector["problems"]:
+                assert list(problem) == ["identity", "outcome", "failure", "provenance", "warnings", "findings", "txn"]
+                if problem["provenance"] is not None:
+                    provenance = problem["provenance"]
+                    assert list(provenance) == ["url", "final_url", "fetched_at", "status", "body_sha256", "from_cache"]
+                    assert re.fullmatch(r"[0-9a-f]{64}", provenance["body_sha256"])
+                    assert isinstance(provenance["from_cache"], bool)
+                assert problem["outcome"] in ["committed", "unchanged", "conflict", "refused", "failed", "rolled_back", "cancelled"]
+                if problem["failure"] is not None:
+                    assert list(problem["failure"]) == ["class", "reason", "http_status", "retry_at"]
+                    assert problem["failure"]["class"] in ["auth_required", "challenge", "rate_limited", "not_found", "not_available", "unsupported", "unrecognized", "parser_failure", "network", "offline_miss"]
+                for note in problem["warnings"] + problem["findings"]:
+                    assert list(note) == ["kind", "ordinal", "test", "detail"]
+            if vector["cancelled"]:
+                assert any(p["outcome"] == "cancelled" for p in vector["problems"])
+        for vector in vectors:
+            if not isinstance(vector, dict) or vector.get("document") != "status":
+                continue
+            for problem in vector["problems"]:
+                state = problem["fetch"]
+                if state is None:
+                    continue
+                assert list(state) == ["record", "attempted_at", "outcome", "txn", "recovered", "incomplete"]
+                assert state["record"] in ["missing", "unreadable", "malformed", "too_new", "valid"]
+                assert state["incomplete"] in [None, "pending", "committed", "finished", "undetermined"]
+                for key in ["attempted_at", "outcome", "recovered"]:
+                    assert (state[key] is not None) == (state["record"] == "valid")
         if isinstance(value, dict) and value.get("document") == "status":
             for problem in value["problems"]:
                 assert "findings" in problem, path

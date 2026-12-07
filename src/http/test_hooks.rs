@@ -239,6 +239,51 @@ impl BodySource for ReplayResponse {
     }
 }
 
+/// Binary harness: an explicit replay file replaces every client call. A bad
+/// fixture fails before dispatch, so tests cannot fall back to the network.
+pub(crate) fn invocation(
+    mut timing: Timing,
+) -> Result<(Timing, Option<Transport>, Option<Replay>), crate::error::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct WireExchange {
+        url: String,
+        conditional: bool,
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: String,
+    }
+    let Some(path) = std::env::var_os("CPF_HTTP_REPLAY") else {
+        return Ok((timing, None, None));
+    };
+    let invalid = |e: String| crate::error::Error::Workspace(format!("invalid HTTP replay: {e}"));
+    let bytes = std::fs::read(path).map_err(|e| invalid(e.to_string()))?;
+    let wire: Vec<WireExchange> =
+        serde_json::from_slice(&bytes).map_err(|e| invalid(e.to_string()))?;
+    let mut exchanges = Vec::new();
+    for e in wire {
+        let mut headers = HeaderMap::new();
+        for (name, value) in e.headers {
+            headers.append(
+                header::HeaderName::from_bytes(name.as_bytes())
+                    .map_err(|e| invalid(e.to_string()))?,
+                header::HeaderValue::from_str(&value).map_err(|e| invalid(e.to_string()))?,
+            );
+        }
+        exchanges.push(Exchange {
+            url: e.url,
+            conditional: e.conditional,
+            status: e.status,
+            headers,
+            body: e.body.into_bytes(),
+        });
+    }
+    timing.test.divisor = 100;
+    let replay = Replay::new(exchanges);
+    let transport = Transport::replay(replay.clone()).map_err(|e| invalid(e.to_string()))?;
+    Ok((timing, Some(transport), Some(replay)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

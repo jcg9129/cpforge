@@ -281,18 +281,25 @@ pub enum ConfigCommand {
 
 #[derive(Debug, Args)]
 pub struct FetchArgs {
+    /// Site URL or existing problem / contest reference.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
+    /// Read all fetch records and the latest attempt without locking or networking.
     #[arg(long, conflicts_with_all = ["only", "all_in_section", "disable_removed", "offline", "json"])]
     pub history: bool,
+    /// Select a contest label or CSES task number (repeatable; at most 50 members).
     #[arg(long)]
     pub only: Vec<String>,
+    /// Fetch the section containing the supplied CSES task URL.
     #[arg(long)]
     pub all_in_section: bool,
+    /// Disable registered samples that disappeared upstream.
     #[arg(long)]
     pub disable_removed: bool,
+    /// Read cached pages only; send no requests.
     #[arg(long)]
     pub offline: bool,
+    /// Write one schema-1 document to stdout; outcomes and warnings stay on stderr.
     #[arg(long)]
     pub json: bool,
 }

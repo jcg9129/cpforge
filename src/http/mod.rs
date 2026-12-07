@@ -1,6 +1,6 @@
 //! HTTP building blocks. The dispatcher owns requests, deadlines and retries.
 //!
-//! No command uses this module until fetching is available.
+//! Used by problem and selection fetching.
 
 pub mod body;
 pub mod cache;
@@ -20,6 +20,7 @@ pub struct Failure {
     pub class: &'static str,
     pub reason: &'static str,
     pub retry_at_ms: Option<u64>,
+    pub http_status: Option<u16>,
 }
 impl Failure {
     pub(crate) fn network(reason: &'static str) -> Self {
@@ -27,6 +28,7 @@ impl Failure {
             class: "network",
             reason,
             retry_at_ms: None,
+            http_status: None,
         }
     }
     pub(crate) fn classified(class: &'static str) -> Self {
@@ -34,6 +36,7 @@ impl Failure {
             class,
             reason: "",
             retry_at_ms: None,
+            http_status: None,
         }
     }
     pub(crate) fn rate(retry_at_ms: u64) -> Self {
@@ -41,6 +44,7 @@ impl Failure {
             class: "rate_limited",
             reason: "",
             retry_at_ms: Some(retry_at_ms),
+            http_status: None,
         }
     }
     pub(crate) fn cancelled() -> Self {
@@ -62,7 +66,11 @@ impl Failure {
 }
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.class, self.reason)
+        if self.reason.is_empty() {
+            f.write_str(self.class)
+        } else {
+            write!(f, "{}: {}", self.class, self.reason)
+        }
     }
 }
 impl std::error::Error for Failure {}

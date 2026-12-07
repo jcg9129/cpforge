@@ -123,7 +123,7 @@ fn help_lists_all_commands_and_each_command_has_help() {
 
 #[test]
 fn unfinished_forms_refuse_and_invalid_flags_are_clap_usage_errors() {
-    for mut args in forms() {
+    for mut args in forms().into_iter().filter(|args| args[0] != "fetch") {
         let output = cpf(&args);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
         assert!(output.stdout.is_empty());
@@ -264,6 +264,15 @@ fn unsupported_job_flags_are_usage_errors_and_create_nothing() {
 }
 
 #[test]
+fn fetch_forms_parse_without_running_a_request() {
+    use clap::Parser;
+    for args in forms().into_iter().filter(|args| args[0] == "fetch") {
+        let cli = cpforge::cli::Cli::try_parse_from(std::iter::once("cpf").chain(args)).unwrap();
+        assert!(matches!(cli.command, Some(cpforge::cli::Command::Fetch(_))));
+    }
+}
+
+#[test]
 fn unfinished_commands_create_nothing() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target")
@@ -273,7 +282,7 @@ fn unfinished_commands_create_nothing() {
         ));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("cpforge.toml"), b"schema = 1\n").unwrap();
-    for args in forms() {
+    for args in forms().into_iter().filter(|args| args[0] != "fetch") {
         let output = Command::new(env!("CARGO_BIN_EXE_cpf"))
             .current_dir(&root)
             .args(&args)

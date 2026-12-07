@@ -197,7 +197,7 @@ pub async fn selection(
                 language,
                 attempted_at,
                 cancel,
-                options.problem,
+                options.problem.clone(),
             )
             .await,
         );

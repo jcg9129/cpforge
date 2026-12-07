@@ -10,6 +10,7 @@ pub mod cses;
 pub mod dom;
 mod sample;
 
+pub(crate) use adapter::provenance;
 pub use adapter::{
     Availability, ContestRef, Fetched, Member, ParsedContest, Problem, ProblemRef, ProblemSet,
     Provenance, Resolved, SectionRef, SelectionFailure, fetch_contest, fetch_problem,

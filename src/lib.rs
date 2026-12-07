@@ -25,6 +25,7 @@ pub mod error;
 pub mod exec;
 pub mod exit;
 pub mod fetch;
+mod fetch_command;
 mod fsck;
 mod hooks;
 pub mod http;
@@ -80,7 +81,6 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
     }
     if let Some(command) = cli.command.as_ref() {
         let unavailable = match command {
-            Command::Fetch(_) => Some("fetch"),
             Command::InteractorTest { .. } => Some("interactor-test"),
             _ => None,
         };
@@ -89,6 +89,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
     }
     match cli.command {
+        Some(Command::Fetch(args)) => return fetch_command::run(args, cli.config),
         Some(Command::Archive(args)) => return archive::run(args, cli.config),
         Some(Command::Restore {
             snapshot,
