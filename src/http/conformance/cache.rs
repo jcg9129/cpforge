@@ -137,7 +137,12 @@ async fn si_5_03_redirect_validators_and_offline_identity() {
     assert_eq!(offline.body, first.body);
     assert_eq!(offline.final_url, first.final_url);
     fixture.edit(|header, _| header["final_url"] = toml_edit::value("https://cses.fi/other-task"));
-    class(&fixture.get().await, ("offline_miss", ""));
+    class(
+        &fixture.get().await,
+        ("offline_miss", ""),
+        &fixture.client.dispatcher,
+        &server,
+    );
     let requests = server.finish(4).await;
     for request in &requests[..3] {
         unconditional(request);
@@ -164,7 +169,12 @@ async fn si_5_04_evictions_and_network_failure_preserves_entry() {
         let _ = fixture.get().await;
         assert!(!fixture.entry().exists());
         fixture.client.offline = true;
-        class(&fixture.get().await, ("offline_miss", ""));
+        class(
+            &fixture.get().await,
+            ("offline_miss", ""),
+            &fixture.client.dispatcher,
+            &server,
+        );
         assert!(fixture.client.take_warnings().is_empty());
         server.finish(2).await;
     }
@@ -178,7 +188,12 @@ async fn si_5_04_evictions_and_network_failure_preserves_entry() {
     let mut fixture = CacheFixture::new(server.address);
     fixture.get().await.unwrap();
     let original = fs::read(fixture.entry()).unwrap();
-    class(&fixture.get().await, ("network", "status"));
+    class(
+        &fixture.get().await,
+        ("network", "status"),
+        &fixture.client.dispatcher,
+        &server,
+    );
     assert_eq!(fs::read(fixture.entry()).unwrap(), original);
     for class_name in [
         "not_available",
@@ -260,7 +275,12 @@ async fn si_5_05_corrupt_entries_are_unconditional_and_replaced() {
             _ => fs::write(fixture.entry(), b"\xff\xff").unwrap(),
         }
         fixture.client.offline = true;
-        class(&fixture.get().await, ("offline_miss", ""));
+        class(
+            &fixture.get().await,
+            ("offline_miss", ""),
+            &fixture.client.dispatcher,
+            &server,
+        );
         if corruption == "unreadable" {
             // The unreadable object is ignored; remove it so replacement can
             // succeed on Windows as well as Unix.
@@ -376,7 +396,12 @@ async fn si_5_09_offline_never_uses_wire_budget_or_permit() {
     let server = Server::start(vec![Reply::new(200)]).await;
     let mut fixture = CacheFixture::new(server.address);
     fixture.client.offline = true;
-    class(&fixture.get().await, ("offline_miss", ""));
+    class(
+        &fixture.get().await,
+        ("offline_miss", ""),
+        &fixture.client.dispatcher,
+        &server,
+    );
     assert_eq!(fs::read_dir(&fixture.directory.0).unwrap().count(), 0);
     fixture.client.offline = false;
     let online = fixture.get().await.unwrap();
@@ -474,6 +499,8 @@ async fn offline_and_304_run_body_policy_with_merged_content_type() {
             .get(Host::Cses, URL, &Reclassified, &cancel)
             .await,
         ("challenge", ""),
+        &fixture.client.dispatcher,
+        &server,
     );
     assert!(fixture.entry().is_file());
     fixture.client.offline = false;
@@ -484,7 +511,12 @@ async fn offline_and_304_run_body_policy_with_merged_content_type() {
     )
     .await
     .unwrap();
-    class(&result, ("challenge", ""));
+    class(
+        &result,
+        ("challenge", ""),
+        &fixture.client.dispatcher,
+        &server,
+    );
     assert!(!fixture.entry().exists());
     let state = fixture.directory.state(Host::Cses);
     assert!(state.get("pending").is_none());

@@ -2,7 +2,7 @@
 use super::{
     Failure,
     client::{self, ClientError, HttpClient},
-    dispatcher::{BodySource, WireResponse, transport_failure},
+    dispatcher::{BodySource, WireResponse, observed_transport_failure},
     permit::Timing,
 };
 use reqwest::{
@@ -15,6 +15,53 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+/// Per-attempt evidence, retained across retries so a later EOF cannot hide
+/// the original timeout or body-read failure. This is never a production log.
+#[derive(Clone, Debug, Default)]
+pub struct Diagnostics(pub Arc<Mutex<Vec<AttemptTrace>>>);
+
+#[derive(Debug, Default)]
+pub struct AttemptTrace {
+    pub body_received: usize,
+    pub outcome: Option<(&'static str, &'static str)>,
+    pub error_sources: Vec<String>,
+}
+impl Diagnostics {
+    pub(crate) fn start(&self) {
+        self.0.lock().unwrap().push(AttemptTrace::default());
+    }
+    pub(crate) fn received(&self, bytes: usize) {
+        if let Some(attempt) = self.0.lock().unwrap().last_mut() {
+            attempt.body_received += bytes;
+        }
+    }
+    pub(crate) fn error(&self, mut error: &(dyn std::error::Error + 'static)) {
+        let mut attempts = self.0.lock().unwrap();
+        let Some(attempt) = attempts.last_mut() else {
+            return;
+        };
+        loop {
+            attempt.error_sources.push(format!("{error:?}: {error}"));
+            // io::Error::source() skips its payload, which can itself be a
+            // nested io::Error or a rustls error from hyper's connector.
+            let source = error
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::get_ref)
+                .map(|inner| inner as &(dyn std::error::Error + 'static))
+                .or_else(|| error.source());
+            match source {
+                Some(source) => error = source,
+                None => break,
+            }
+        }
+    }
+    pub(crate) fn finish(&self, outcome: (&'static str, &'static str)) {
+        if let Some(attempt) = self.0.lock().unwrap().last_mut() {
+            attempt.outcome = Some(outcome);
+        }
+    }
+}
 
 /// An ordered exchange. `body` contains the actual encoded wire body, so even
 /// intentionally corrupt gzip passes through the production content decoder.
@@ -131,6 +178,7 @@ impl Transport {
         &self,
         request: Request,
         connect_failed: &mut bool,
+        timing: &Timing,
     ) -> Result<WireResponse, Failure> {
         if let Some(replay) = &self.replay {
             return Ok(WireResponse::Replay(Box::new(replay.execute(request))));
@@ -156,7 +204,7 @@ impl Transport {
         *connect_failed = result.as_ref().is_err_and(reqwest::Error::is_connect);
         result
             .map(|response| WireResponse::Network(Box::new(response)))
-            .map_err(transport_failure)
+            .map_err(|error| observed_transport_failure(error, timing))
     }
 }
 
@@ -179,7 +227,7 @@ impl BodySource for ReplayResponse {
             .parse()
             .ok()
     }
-    async fn next_chunk(&mut self) -> Result<Option<impl AsRef<[u8]>>, Failure> {
+    async fn next_chunk(&mut self, _timing: &Timing) -> Result<Option<impl AsRef<[u8]>>, Failure> {
         // Give the same deadline/cancellation checks a scheduling opportunity.
         tokio::time::sleep(Duration::ZERO).await;
         if self.offset == self.body.len() {
@@ -194,6 +242,35 @@ impl BodySource for ReplayResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_keep_nested_sources_and_each_attempts_bytes() {
+        let diagnostics = Diagnostics::default();
+        diagnostics.start();
+        diagnostics.received(16);
+        diagnostics.received(7);
+        let error = std::io::Error::other(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::NoApplicationProtocol,
+        ));
+        diagnostics.error(&error);
+        diagnostics.finish(("network", "transport"));
+        diagnostics.start();
+        diagnostics.received(4);
+        diagnostics.finish(("success", ""));
+        let attempts = diagnostics.0.lock().unwrap();
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[0].body_received, 23);
+        assert_eq!(attempts[0].outcome, Some(("network", "transport")));
+        assert_eq!(attempts[0].error_sources.len(), 3);
+        assert!(attempts[0].error_sources[0].contains("Other"));
+        assert!(attempts[0].error_sources[1].contains("InvalidData"));
+        assert!(attempts[0].error_sources[2].contains("NoApplicationProtocol"));
+        assert_eq!(attempts[1].body_received, 4);
+        assert_eq!(attempts[1].outcome, Some(("success", "")));
+        assert!(attempts[1].error_sources.is_empty());
+    }
+
     fn exchange() -> Exchange {
         Exchange {
             url: "https://cses.fi/task/1".into(),

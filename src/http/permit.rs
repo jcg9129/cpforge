@@ -54,6 +54,7 @@ pub type TestRecorder = Arc<dyn Fn(&str, u64) + Send + Sync>;
 #[cfg(feature = "http-test-hooks")]
 #[derive(Clone, Default)]
 pub struct TestTiming {
+    pub diagnostics: super::test_hooks::Diagnostics,
     /// Integration fixtures use ten; zero means production time.
     pub divisor: u32,
     pub wall_offset_ms: Option<Arc<std::sync::atomic::AtomicI64>>,

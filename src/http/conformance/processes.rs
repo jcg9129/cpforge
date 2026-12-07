@@ -363,7 +363,7 @@ async fn si_2_26_budget_bounds_cross_process_lock_wait() {
     )
     .await
     .unwrap();
-    class(&result, ("network", "budget"));
+    class(&result, ("network", "budget"), &dispatcher, &server);
     assert!(start.elapsed() < Duration::from_millis(3400));
     assert_eq!(dispatcher.wire_requests(), 0);
     holder.kill();
@@ -399,7 +399,7 @@ async fn si_3_19_busy_cross_process_lock() {
     )
     .await
     .unwrap();
-    class(&result, ("network", "permit_busy"));
+    class(&result, ("network", "permit_busy"), &dispatcher, &server);
     assert!(start.elapsed() >= Duration::from_secs(12));
     assert_eq!(dispatcher.wire_requests(), 0);
     holder.kill();

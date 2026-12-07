@@ -152,7 +152,8 @@ impl Fixture {
     fn expiry(&self, term: Option<(&str, u64)>) -> u64 {
         let samples = self.samples.lock().unwrap();
         let last = samples.last().unwrap();
-        let mut expiry = last["http.t_wo"] + 100;
+        let mut expiry =
+            last["http.t_wo"] + self.dispatcher.permits.timing.ms(Host::Cses.spacing_ms());
         if let Some((instant, milliseconds)) = term {
             expiry = expiry.max(last[instant] + milliseconds);
         }
@@ -167,19 +168,42 @@ impl Fixture {
         expiry
     }
 }
-fn class(result: &Result<Response, Failure>, expected: (&str, &str)) {
-    match (result, expected) {
-        (Ok(_), ("success", "")) => {}
-        (Err(error), _) => assert_eq!((error.class, error.reason), expected),
-        (Ok(_), _) => panic!("unexpected success"),
-    }
+fn class(
+    result: &Result<Response, Failure>,
+    expected: (&str, &str),
+    dispatcher: &Dispatcher,
+    server: &Server,
+) {
+    class_traced(result, expected, dispatcher, Some(server));
+}
+/// `class` for rows without a fixture server (no server trace to print).
+fn class_traced(
+    result: &Result<Response, Failure>,
+    expected: (&str, &str),
+    dispatcher: &Dispatcher,
+    server: Option<&Server>,
+) {
+    let actual = match result {
+        Ok(_) => ("success", ""),
+        Err(error) => (error.class, error.reason),
+    };
+    assert_eq!(
+        actual,
+        expected,
+        "client attempts (body_received and full error_sources): {:#?}\nserver trace (body_written and response_error): {}",
+        dispatcher.permits.timing.test.diagnostics,
+        server.map_or_else(
+            || "(no fixture server)".to_owned(),
+            |server| format!("{:#?}", server.trace.lock().unwrap()),
+        ),
+    );
 }
 async fn outcome(replies: Vec<Reply>, expected: (&str, &str), term: Option<(&str, u64)>) {
     let count = replies.len();
     let server = Server::start(replies).await;
     let mut fixture = Fixture::new(server.address);
     let result = fixture.get().await;
-    class(&result, expected);
+    class(&result, expected, &fixture.dispatcher, &server);
     assert_eq!(fixture.dispatcher.wire_requests() as usize, count);
     let expiry = fixture.expiry(term);
     if let Err(error) = result {
@@ -267,6 +291,8 @@ async fn si_2_06_identity_redirect_policy() {
         class(
             &fixture.at(host, "/task/1").await,
             ("unrecognized", "redirect"),
+            &fixture.dispatcher,
+            &server,
         );
         server.finish(1).await;
     }
@@ -310,7 +336,12 @@ async fn si_2_10_oversized_length() {
     reply.body = vec![0; 1024 * 1024];
     let server = Server::start(vec![reply]).await;
     let mut fixture = Fixture::new(server.address);
-    class(&fixture.get().await, ("network", "too_large_wire"));
+    class(
+        &fixture.get().await,
+        ("network", "too_large_wire"),
+        &fixture.dispatcher,
+        &server,
+    );
     assert!(server.finish(1).await[0].body_written <= 64 * 1024);
 }
 #[tokio::test]
@@ -337,7 +368,29 @@ async fn si_2_13_empty_members_wire_overflow() {
         .header("Content-Encoding", "gzip")
         .body(body);
     reply.chunked = true;
-    outcome(vec![reply], ("network", "too_large_wire"), None).await;
+    let server = Server::start(vec![reply]).await;
+    // Like SI-2.18, the decoding work is unscaled. In this row almost all
+    // 8 MiB are optional gzip header bytes, each checked by the decoder.
+    // A scaled timeout retries against an exhausted one-reply script and the
+    // last attempt then reports transport, hiding the initial timeout.
+    let mut fixture = Fixture::with_timing(server.address, Timing::default());
+    let result = fixture.get().await;
+    class(
+        &result,
+        ("network", "too_large_wire"),
+        &fixture.dispatcher,
+        &server,
+    );
+    assert_eq!(fixture.dispatcher.wire_requests(), 1);
+    fixture.expiry(None);
+    {
+        let diagnostics = &fixture.dispatcher.permits.timing.test.diagnostics;
+        let attempts = diagnostics.0.lock().unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].body_received, WIRE_CAP + 1);
+        assert!(attempts[0].error_sources.is_empty());
+    }
+    assert_eq!(server.finish(1).await[0].body_written, WIRE_CAP + 1);
 }
 #[tokio::test]
 async fn si_2_14_gzip_bomb() {

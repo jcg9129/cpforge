@@ -163,17 +163,21 @@ impl Dispatcher {
                 .timing
                 .record("http.t_send", self.permits.timing.now());
             self.sent += 1;
+            #[cfg(feature = "http-test-hooks")]
+            self.permits.timing.test.diagnostics.start();
             let mut connect_failed = false;
             let transfer = async {
                 #[cfg(feature = "http-test-hooks")]
                 if let Some(transport) = &self.transport {
-                    return transport.execute(request, &mut connect_failed).await;
+                    return transport
+                        .execute(request, &mut connect_failed, &self.permits.timing)
+                        .await;
                 }
                 let result = client.execute(request).await;
                 connect_failed = result.as_ref().is_err_and(reqwest::Error::is_connect);
                 result
                     .map(|response| WireResponse::Network(Box::new(response)))
-                    .map_err(transport_failure)
+                    .map_err(|error| observed_transport_failure(error, &self.permits.timing))
             };
             let wire = bounded(transfer, deadline, attempt_deadline, cancel).await;
             if connect_failed {
@@ -210,13 +214,27 @@ impl Dispatcher {
                     } else {
                         match &mut wire {
                             WireResponse::Network(wire) => {
-                                read_body(wire.as_mut(), status, deadline, attempt_deadline, cancel)
-                                    .await
+                                read_body(
+                                    wire.as_mut(),
+                                    status,
+                                    deadline,
+                                    attempt_deadline,
+                                    cancel,
+                                    &self.permits.timing,
+                                )
+                                .await
                             }
                             #[cfg(feature = "http-test-hooks")]
                             WireResponse::Replay(wire) => {
-                                read_body(wire.as_mut(), status, deadline, attempt_deadline, cancel)
-                                    .await
+                                read_body(
+                                    wire.as_mut(),
+                                    status,
+                                    deadline,
+                                    attempt_deadline,
+                                    cancel,
+                                    &self.permits.timing,
+                                )
+                                .await
                             }
                         }
                     };
@@ -349,6 +367,11 @@ impl Dispatcher {
                 result
             };
             let end = ended_at.unwrap_or_else(|| self.permits.timing.now());
+            #[cfg(feature = "http-test-hooks")]
+            self.permits.timing.test.diagnostics.finish(match &result {
+                Ok(_) => ("success", ""),
+                Err(error) => (error.class, error.reason),
+            });
             self.permits.timing.record("http.t_end", end);
             let cancelled = result
                 .as_ref()
@@ -483,6 +506,14 @@ pub(crate) fn transport_failure(error: reqwest::Error) -> Failure {
     }
     Failure::network(transport_source_reason(&error))
 }
+pub(crate) fn observed_transport_failure(
+    error: reqwest::Error,
+    _timing: &permit::Timing,
+) -> Failure {
+    #[cfg(feature = "http-test-hooks")]
+    _timing.test.diagnostics.error(&error);
+    transport_failure(error)
+}
 fn transport_source_reason(mut error: &(dyn std::error::Error + 'static)) -> &'static str {
     loop {
         if error.downcast_ref::<rustls::Error>().is_some() {
@@ -530,7 +561,10 @@ async fn bounded<T>(
 pub(crate) trait BodySource {
     fn headers(&self) -> &HeaderMap;
     fn content_length(&self) -> Option<u64>;
-    async fn next_chunk(&mut self) -> Result<Option<impl AsRef<[u8]>>, Failure>;
+    async fn next_chunk(
+        &mut self,
+        timing: &permit::Timing,
+    ) -> Result<Option<impl AsRef<[u8]>>, Failure>;
 }
 impl BodySource for reqwest::Response {
     fn headers(&self) -> &HeaderMap {
@@ -539,8 +573,13 @@ impl BodySource for reqwest::Response {
     fn content_length(&self) -> Option<u64> {
         self.content_length()
     }
-    async fn next_chunk(&mut self) -> Result<Option<impl AsRef<[u8]>>, Failure> {
-        self.chunk().await.map_err(transport_failure)
+    async fn next_chunk(
+        &mut self,
+        timing: &permit::Timing,
+    ) -> Result<Option<impl AsRef<[u8]>>, Failure> {
+        self.chunk()
+            .await
+            .map_err(|error| observed_transport_failure(error, timing))
     }
 }
 #[derive(Debug)]
@@ -571,6 +610,7 @@ async fn read_body(
     budget: Instant,
     attempt: Instant,
     cancel: &CancelToken,
+    timing: &permit::Timing,
 ) -> Result<Vec<u8>, Failure> {
     let encoding = Encoding::parse(
         wire.headers()
@@ -586,8 +626,10 @@ async fn read_body(
         BodyDecoder::classification_prefix(encoding, length)
     }
     .map_err(body_failure)?;
-    while let Some(chunk) = bounded(wire.next_chunk(), budget, attempt, cancel).await? {
+    while let Some(chunk) = bounded(wire.next_chunk(timing), budget, attempt, cancel).await? {
         let chunk = chunk.as_ref();
+        #[cfg(feature = "http-test-hooks")]
+        timing.test.diagnostics.received(chunk.len());
         let mut offset = 0;
         while offset < chunk.len() {
             permit::check(budget, cancel)?;

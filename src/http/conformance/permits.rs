@@ -32,6 +32,8 @@ async fn si_3_05_header_state_is_valid_at_write() {
             } else {
                 ("success", "")
             },
+            &fixture.dispatcher,
+            &server,
         );
         {
             let samples = fixture.samples.lock().unwrap();
@@ -106,7 +108,12 @@ async fn si_3_08_corrupt_rate_body_still_persists_at_headers() {
             );
         }
     }));
-    class(&fixture.get().await, ("rate_limited", ""));
+    class(
+        &fixture.get().await,
+        ("rate_limited", ""),
+        &fixture.dispatcher,
+        &server,
+    );
     fixture.expiry(Some(("http.t_headers", 3000)));
     {
         let samples = fixture.samples.lock().unwrap();
@@ -121,7 +128,12 @@ async fn si_3_11_failed_reservation_sends_nothing() {
     let server = Server::start(vec![]).await;
     let mut fixture = Fixture::new(server.address);
     fixture.dispatcher.permits.timing.test.fail_writes = Some(Arc::new(AtomicBool::new(true)));
-    class(&fixture.get().await, ("network", "permit"));
+    class(
+        &fixture.get().await,
+        ("network", "permit"),
+        &fixture.dispatcher,
+        &server,
+    );
     assert_eq!(fixture.dispatcher.wire_requests(), 0);
     assert_eq!(server.trace.lock().unwrap().connections, 0);
     server.finish(0).await;
@@ -147,7 +159,12 @@ async fn si_3_12_failed_outcome_blocks_host_and_sync_warns() {
             assert!(!fixture.dispatcher.permits.take_warnings().is_empty());
             assert!(fixture.directory.state(Host::Cses).get("pending").is_none());
         } else {
-            class(&fixture.get().await, ("network", "permit"));
+            class(
+                &fixture.get().await,
+                ("network", "permit"),
+                &fixture.dispatcher,
+                &server,
+            );
             assert_eq!(
                 fixture.directory.state(Host::Cses)["pending"]["kind"].as_str(),
                 Some("body")
@@ -218,7 +235,7 @@ async fn si_3_13_cancellation_before_and_after_headers() {
                 &cancel,
             )
             .await;
-        class(&result, ("cancelled", ""));
+        class(&result, ("cancelled", ""), &fixture.dispatcher, &server);
         task.await.unwrap();
         fixture.expiry(Some(if after_headers {
             ("http.t_headers", 3000)
@@ -261,12 +278,17 @@ async fn si_3_14_malformed_future_and_unreadable_states() {
         let before = server::now();
         let result = fixture.get().await;
         if bytes == "schema = 99\n" {
-            class(&result, ("network", "permit_state"));
+            class(
+                &result,
+                ("network", "permit_state"),
+                &fixture.dispatcher,
+                &server,
+            );
             assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
         } else if bytes == "directory" {
-            class(&result, ("network", "permit"));
+            class(&result, ("network", "permit"), &fixture.dispatcher, &server);
         } else {
-            class(&result, ("rate_limited", ""));
+            class(&result, ("rate_limited", ""), &fixture.dispatcher, &server);
             let state = fixture.directory.state(Host::Cses);
             let written = number(&state, "written_at_ms");
             let next = number(&state, "next_allowed_at_ms");
@@ -293,7 +315,7 @@ async fn si_3_16_wall_clock_rollback_and_forward() {
             Some(Arc::new(AtomicI64::new(offset)));
         let before = server::now().saturating_add_signed(offset);
         let result = fixture.get().await;
-        class(&result, ("rate_limited", ""));
+        class(&result, ("rate_limited", ""), &fixture.dispatcher, &server);
         let expiry = result.unwrap_err().retry_at_ms.unwrap();
         if offset < 0 {
             assert!(
@@ -317,7 +339,7 @@ async fn si_3_17_persisted_cooldown_threshold() {
         seed(&fixture.directory, written, next);
         let result = fixture.get().await;
         if expected == 0 {
-            class(&result, ("rate_limited", ""));
+            class(&result, ("rate_limited", ""), &fixture.dispatcher, &server);
             assert_eq!(result.unwrap_err().retry_at_ms, Some(next));
         } else {
             result.unwrap();
@@ -351,7 +373,7 @@ async fn si_3_18_cancel_spacing_wait() {
             &cancel,
         )
         .await;
-    class(&result, ("cancelled", ""));
+    class(&result, ("cancelled", ""), &fixture.dispatcher, &server);
     assert!(start.elapsed() < Duration::from_millis(500));
     task.await.unwrap();
     assert_eq!(fixture.dispatcher.wire_requests(), 0);
@@ -380,8 +402,13 @@ async fn si_2_25_budget_is_absolute_and_sticky() {
             break result;
         }
     };
-    class(&result, ("network", "budget"));
-    class(&fixture.get().await, ("network", "budget"));
+    class(&result, ("network", "budget"), &fixture.dispatcher, &server);
+    class(
+        &fixture.get().await,
+        ("network", "budget"),
+        &fixture.dispatcher,
+        &server,
+    );
     assert!(start.elapsed() < Duration::from_millis(3400));
     let samples = fixture.samples.lock().unwrap().clone();
     let first = samples[0]["http.t_start"];
@@ -398,7 +425,12 @@ async fn si_2_25_budget_is_absolute_and_sticky() {
 async fn h2_refusal_records_connection_without_wire_request() {
     let server = Server::with_alpn(vec![], b"h2").await;
     let mut fixture = Fixture::new(server.address);
-    class(&fixture.get().await, ("network", "tls"));
+    class(
+        &fixture.get().await,
+        ("network", "tls"),
+        &fixture.dispatcher,
+        &server,
+    );
     assert_eq!(fixture.dispatcher.wire_requests(), 0);
     assert_eq!(server.trace.lock().unwrap().connections, 1);
     fixture.expiry(None);
@@ -427,12 +459,16 @@ async fn si_2_24_every_redirect_and_retry_consumes_request_budget() {
             } else {
                 ("network", "budget")
             },
+            &fixture.dispatcher,
+            &server,
         );
     }
     for index in 50..53 {
         class(
             &fixture.at(Host::Cses, &format!("/member/{index}")).await,
             ("network", "budget"),
+            &fixture.dispatcher,
+            &server,
         );
     }
     assert_eq!(fixture.dispatcher.wire_requests(), 200);
@@ -447,7 +483,12 @@ async fn si_2_23_blackholed_connects_obey_connect_timeout() {
     let attempts = transport.connection_attempts();
     fixture.dispatcher = fixture.dispatcher.with_test_transport(transport);
     let start = Instant::now();
-    class(&fixture.get().await, ("network", "timeout"));
+    class(
+        &fixture.get().await,
+        ("network", "timeout"),
+        &fixture.dispatcher,
+        &server,
+    );
     assert!(start.elapsed() >= Duration::from_millis(3600));
     let bound = if cfg!(target_os = "linux") {
         3800
@@ -483,7 +524,12 @@ async fn si_4_17_refused_connects_retry_without_wire_requests() {
     let transport = Transport::server(address, &timing()).unwrap();
     let attempts = transport.connection_attempts();
     fixture.dispatcher = fixture.dispatcher.with_test_transport(transport);
-    class(&fixture.get().await, ("network", "transport"));
+    class_traced(
+        &fixture.get().await,
+        ("network", "transport"),
+        &fixture.dispatcher,
+        None,
+    );
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
     assert_eq!(fixture.dispatcher.wire_requests(), 0);
     fixture.expiry(Some(("http.t_end", 800)));
@@ -506,7 +552,12 @@ async fn si_3_07_body_challenge_outcome_is_written_under_lock() {
                 Some(fs::read(base.join("http").join("cses.fi.next")).unwrap());
         }
     }));
-    class(&fixture.get().await, ("challenge", ""));
+    class(
+        &fixture.get().await,
+        ("challenge", ""),
+        &fixture.dispatcher,
+        &server,
+    );
     fixture.expiry(Some(("http.t_end", 6000)));
     assert_eq!(
         snapshot.lock().unwrap().as_ref().unwrap(),
@@ -524,7 +575,12 @@ async fn si_3_09_later_shorter_cooldown_extends_the_previous_state() {
     ])
     .await;
     let mut fixture = Fixture::new(server.address);
-    class(&fixture.get().await, ("rate_limited", ""));
+    class(
+        &fixture.get().await,
+        ("rate_limited", ""),
+        &fixture.dispatcher,
+        &server,
+    );
     let first = fixture.expiry(Some(("http.t_headers", 12_000)));
     tokio::time::sleep(Duration::from_millis(first.saturating_sub(server::now()))).await;
     let base = fixture.directory.0.clone();
@@ -584,7 +640,12 @@ async fn si_3_10_failed_header_write_warns_blocks_and_recovers() {
             count.fetch_add(1, Ordering::SeqCst);
         }
     }));
-    class(&fixture.get().await, ("rate_limited", ""));
+    class(
+        &fixture.get().await,
+        ("rate_limited", ""),
+        &fixture.dispatcher,
+        &server,
+    );
     let samples = fixture.samples.lock().unwrap().clone();
     let headers = samples[0]["http.t_headers"];
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
@@ -595,7 +656,12 @@ async fn si_3_10_failed_header_write_warns_blocks_and_recovers() {
             retry_at_ms: headers + 360_000
         }]
     );
-    class(&fixture.get().await, ("network", "permit"));
+    class(
+        &fixture.get().await,
+        ("network", "permit"),
+        &fixture.dispatcher,
+        &server,
+    );
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
     let path = fixture.directory.0.join("http").join("cses.fi.next");
     assert_eq!(
@@ -678,7 +744,12 @@ async fn si_3_15_each_filesystem_refusal_and_native_filesystem() {
         let server = Server::start(vec![]).await;
         let mut fixture = Fixture::new(server.address);
         fixture.dispatcher.permits.timing.test.filesystem = Some(kind);
-        class(&fixture.get().await, ("network", "permit_fs"));
+        class(
+            &fixture.get().await,
+            ("network", "permit_fs"),
+            &fixture.dispatcher,
+            &server,
+        );
         assert_eq!(fixture.dispatcher.wire_requests(), 0);
         assert_eq!(server.trace.lock().unwrap().connections, 0);
         server.finish(0).await;

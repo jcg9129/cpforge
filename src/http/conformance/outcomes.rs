@@ -219,8 +219,50 @@ async fn si_4_18_reset_body_retry() {
     assert_eq!(response.retries, 1);
     assert_eq!(fixture.dispatcher.wire_requests(), 2);
     fixture.expiry(None);
+    {
+        let diagnostics = &fixture.dispatcher.permits.timing.test.diagnostics;
+        let attempts = diagnostics.0.lock().unwrap();
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[0].outcome, Some(("network", "transport")));
+        assert!(!attempts[0].error_sources.is_empty());
+        assert_eq!(attempts[1].outcome, Some(("success", "")));
+        assert_eq!(attempts[1].body_received, b"page".len());
+        assert!(attempts[1].error_sources.is_empty());
+    }
     let requests = server.finish(2).await;
     assert_eq!(requests[0].body_written, b"partial".len());
     assert_ne!(requests[0].connection, requests[1].connection);
     assert!(requests[1].arrival >= fixture.samples.lock().unwrap()[0]["http.t_end"] + 200);
+}
+
+#[tokio::test]
+async fn diagnostics_preserve_timeout_before_transport_retry() {
+    let mut slow = Reply::new(200);
+    slow.headers_delay = Duration::from_secs(4);
+    let mut closed = Reply::new(200);
+    closed.close = true;
+    let server = Server::start(vec![slow, closed.clone(), closed]).await;
+    let mut fixture = Fixture::new(server.address);
+    let result = fixture.get().await;
+    class(
+        &result,
+        ("network", "transport"),
+        &fixture.dispatcher,
+        &server,
+    );
+    assert_eq!(fixture.dispatcher.wire_requests(), 3);
+    {
+        let diagnostics = &fixture.dispatcher.permits.timing.test.diagnostics;
+        let attempts = diagnostics.0.lock().unwrap();
+        assert_eq!(attempts.len(), 3);
+        assert_eq!(attempts[0].outcome, Some(("network", "timeout")));
+        assert!(attempts[0].error_sources.is_empty());
+        for attempt in &attempts[1..] {
+            assert_eq!(attempt.outcome, Some(("network", "transport")));
+            assert!(!attempt.error_sources.is_empty());
+        }
+        assert!(attempts.iter().all(|attempt| attempt.body_received == 0));
+    }
+    let requests = server.finish(3).await;
+    assert!(requests.iter().all(|request| request.body_written == 0));
 }

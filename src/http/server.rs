@@ -71,7 +71,9 @@ pub(super) struct Request {
     pub text: String,
     pub arrival: u64,
     pub end: u64,
+    /// Body plaintext accepted by rustls; a later flush can still fail.
     pub body_written: usize,
+    pub response_error: Option<String>,
 }
 #[derive(Debug, Default)]
 pub(super) struct Trace {
@@ -250,6 +252,7 @@ fn serve(
             arrival: now(),
             end: 0,
             body_written: 0,
+            response_error: None,
         });
         index
     };
@@ -275,11 +278,12 @@ fn serve(
                     .push(format!("unexpected request at exchange {index}"));
             }
         }
-        let mut written = 0;
-        let _ = respond(&mut stream, &reply, &stop, &mut written);
+        let result = respond(&mut stream, &reply, &stop, |count| {
+            trace.lock().unwrap().requests[index].body_written += count;
+        });
         {
             let mut trace = trace.lock().unwrap();
-            trace.requests[index].body_written = written;
+            trace.requests[index].response_error = result.err().map(|error| format!("{error:?}"));
             trace.requests[index].end = now();
         }
         // After the trace, so lingering never changes recorded timings.
@@ -315,10 +319,18 @@ fn respond(
     stream: &mut StreamOwned<ServerConnection, TcpStream>,
     reply: &Reply,
     stop: &AtomicBool,
-    written: &mut usize,
+    mut written: impl FnMut(usize),
 ) -> std::io::Result<()> {
     if reply.close || !delay(reply.headers_delay, stop) {
         return Ok(());
+    }
+    if reply.body.len() >= super::body::WIRE_CAP {
+        // A cap-sized gzip body can make the reader spend much longer decoding
+        // than a small response. Do not truncate it on socket backpressure
+        // before the client's production attempt deadline (30 seconds).
+        stream
+            .sock
+            .set_write_timeout(Some(Duration::from_secs(30)))?;
     }
     write!(stream, "HTTP/1.1 {} Fixture\r\n", reply.status)?;
     for (name, value) in &reply.headers {
@@ -339,25 +351,35 @@ fn respond(
     write!(stream, "Connection: close\r\n\r\n")?;
     stream.flush()?;
     if reply.status == 304 {
-        return Ok(());
+        return close_notify(stream);
     }
     for chunk in reply.body.chunks(reply.chunk_size) {
         if !delay(reply.chunk_delay, stop) {
-            break;
+            return Ok(());
         }
         if reply.chunked {
             write!(stream, "{:x}\r\n", chunk.len())?;
         }
         stream.write_all(chunk)?;
+        written(chunk.len());
         if reply.chunked {
             stream.write_all(b"\r\n")?;
         }
         stream.flush()?;
-        *written += chunk.len();
     }
     if reply.chunked {
         stream.write_all(b"0\r\n\r\n")?;
         stream.flush()?;
     }
+    if reply.chunked || reply.declared_length.unwrap_or(reply.body.len()) == reply.body.len() {
+        close_notify(stream)?;
+    }
     Ok(())
+}
+
+fn close_notify(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> std::io::Result<()> {
+    stream.conn.send_close_notify();
+    // In rustls 0.23.46, flush loops over write_tls until wants_write is false.
+    // Flush the alert as well as the final body records before linger sends FIN.
+    stream.flush()
 }
