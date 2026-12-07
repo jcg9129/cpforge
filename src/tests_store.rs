@@ -91,7 +91,7 @@ pub struct Download {
     pub txn: String,
 }
 
-fn download(item: &Item) -> Result<Download, String> {
+pub(crate) fn download(item: &Item) -> Result<Download, String> {
     let table = item.as_table_like().ok_or("download must be a table")?;
     let string = |key| {
         table

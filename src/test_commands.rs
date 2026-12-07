@@ -56,9 +56,14 @@ pub(crate) fn run(
     }
     let cwd = std::env::current_dir()
         .map_err(|error| Error::Workspace(format!("cannot read current directory: {error}")))?;
-    let selected = selection::resolve(&find_root(&cwd)?, &cwd, problem)?;
+    let root = find_root(&cwd)?;
+    let selected = selection::resolve(&root, &cwd, problem)?;
     let store = TestStore::new(selected.dir.clone());
     if matches!(command, TestCommand::Ls) {
+        if let Some(incomplete) = crate::storage::fetch::incomplete(&root, selected.identity.name())
+        {
+            crate::stderrln!("cpf: {}", incomplete.message());
+        }
         let listing = store.list()?;
         let healthy = matches!(
             &listing.catalog,

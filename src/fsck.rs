@@ -119,7 +119,8 @@ impl Inspection<'_, '_> {
             let name = path.file_name().and_then(|s| s.to_str());
             match name {
                 Some(
-                    "runs" | "cache" | "staging" | "facts" | "submit" | "archive" | "quarantine",
+                    "runs" | "cache" | "staging" | "facts" | "submit" | "archive" | "quarantine"
+                    | "fetch" | "downloads",
                 ) => {
                     self.directory(&path);
                 }
@@ -146,11 +147,72 @@ impl Inspection<'_, '_> {
         self.contests()?;
         self.facts()?;
         self.runs();
+        self.fetch_storage();
         self.output
             .push_str(&crate::archive::maintenance::inspect(root, config_path));
         self.output
             .push_str(&crate::submit::inspect::inspect(self.guard, None).0);
         Ok(())
+    }
+
+    fn fetch_storage(&mut self) {
+        let parent = self.guard.root().join(".cpforge").join("downloads");
+        for path in self.entries(&parent) {
+            if !self.directory(&path) {
+                continue;
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if job::JobId::parse(name).is_err() {
+                self.note(&path, "unexpected download entry; kept");
+                continue;
+            }
+            match job::probe(&path) {
+                ProbeOutcome::Held => self.note(&path, "download lease held; kept"),
+                ProbeOutcome::Failed(e) => {
+                    self.note(&path, format!("download lease unprobeable: {e}; kept"))
+                }
+                _ => self.note(&path, "download reclamation pending"),
+            }
+        }
+        let parent = self.guard.root().join(".cpforge").join("fetch");
+        for directory in self.entries(&parent) {
+            if !self.directory(&directory) {
+                continue;
+            }
+            let Some(problem) = directory
+                .file_name()
+                .and_then(|n| Identifier::from_os_str(n).ok())
+            else {
+                self.note(&directory, "unexpected fetch problem name; kept");
+                continue;
+            };
+            for path in self.entries(&directory) {
+                if let Err(e) = self.guard.check_path(&path) {
+                    self.note(&path, format!("unreadable: {e}; kept"));
+                    continue;
+                }
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                match name {
+                    "journal.toml" => {
+                        self.record(&path, storage::fetch::read_journal(&path));
+                    }
+                    "status.toml" => {
+                        self.record(&path, storage::fetch::read_status(&path));
+                    }
+                    _ if name
+                        .strip_prefix("txn-")
+                        .and_then(|n| n.strip_suffix(".toml"))
+                        .is_some_and(storage::fetch::txn) =>
+                    {
+                        self.record(&path, storage::fetch::read_history(&path));
+                    }
+                    _ => self.note(&path, "unexpected fetch entry; kept"),
+                }
+            }
+            if let Some(incomplete) = storage::fetch::incomplete(self.guard.root(), &problem) {
+                self.note(&directory, incomplete.message());
+            }
+        }
     }
 
     fn problems(&mut self, config_path: Option<PathBuf>) {

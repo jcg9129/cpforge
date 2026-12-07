@@ -19,6 +19,7 @@ pub(crate) struct ProblemStatus {
     pub judge: &'static str,
     pub fact: Option<FactRecord>,
     pub submit: crate::submit::inspect::Status,
+    pub fetch: Option<crate::storage::fetch::FetchState>,
 }
 
 /// A problem-relative path as `ns` of its native components joined by `/`
@@ -89,6 +90,37 @@ pub(crate) fn encode_status(platform: &str, problems: &[ProblemStatus]) -> Resul
                     ("tested", opt(problem.submit.tested, b)),
                 ]),
             ),
+            (
+                "fetch",
+                opt(problem.fetch.as_ref(), |fetch| {
+                    obj([
+                        ("record", s(fetch.record)),
+                        (
+                            "attempted_at",
+                            opt(fetch.status.as_ref(), |status| s(&status.attempted_at)),
+                        ),
+                        (
+                            "outcome",
+                            opt(fetch.status.as_ref(), |status| s(&status.outcome)),
+                        ),
+                        (
+                            "txn",
+                            opt(
+                                fetch.status.as_ref().and_then(|status| status.txn.as_ref()),
+                                s,
+                            ),
+                        ),
+                        (
+                            "recovered",
+                            opt(fetch.status.as_ref(), |status| b(status.recovered)),
+                        ),
+                        (
+                            "incomplete",
+                            opt(fetch.incomplete.as_ref(), |incomplete| s(incomplete.phase)),
+                        ),
+                    ])
+                }),
+            ),
         ]));
     }
     Ok(encode(&document(
@@ -136,6 +168,7 @@ mod tests {
                     judge: "unknown",
                     fact: None,
                     submit: crate::submit::inspect::Status::none(),
+                    fetch: None,
                 },
                 ProblemStatus {
                     problem: "local:B".into(),
@@ -150,6 +183,7 @@ mod tests {
                     judge: "none",
                     fact: Some(fact),
                     submit: crate::submit::inspect::Status::none(),
+                    fetch: None,
                 },
             ],
         )
@@ -175,6 +209,7 @@ mod tests {
             judge: "unknown",
             fact: None,
             submit: crate::submit::inspect::Status::none(),
+            fetch: None,
         };
         assert_eq!(
             encode_status("unix", &[problem]).unwrap(),

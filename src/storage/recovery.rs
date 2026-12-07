@@ -9,11 +9,11 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
     scan_temps(guard, guard.root(), &mut warning);
     scan_temps(guard, &guard.root().join(".cpforge"), &mut warning);
     for (parent, tests) in [
-        ("problems", true),
-        ("contests", false),
-        (".cpforge/facts", false),
+        (guard.root().join("problems"), true),
+        (guard.root().join("contests"), false),
+        (guard.root().join(".cpforge").join("facts"), false),
+        (guard.root().join(".cpforge").join("fetch"), false),
     ] {
-        let parent = guard.root().join(parent);
         for child in entries(guard, &parent, &mut warning) {
             match fs::symlink_metadata(&child) {
                 // Linked user locations are not recovery trees we own.
@@ -62,6 +62,7 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
     }
     let staging = guard.root().join(".cpforge/staging");
     clear_staging(guard, &staging, &mut warning);
+    super::fetch::download::recover(guard, &mut warning);
     crate::archive::retire::recover(guard, &mut warning);
     if warning.paths.is_empty() {
         None
@@ -107,7 +108,7 @@ fn clear_staging(guard: &WorkspaceGuard<'_>, staging: &Path, warning: &mut Recov
     }
 }
 
-fn entries(
+pub(crate) fn entries(
     guard: &WorkspaceGuard<'_>,
     location: &Path,
     warning: &mut RecoveryIncomplete,

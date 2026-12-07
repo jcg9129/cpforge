@@ -303,7 +303,15 @@ fn problem_status(
         judge: "unknown",
         fact: None,
         submit: crate::submit::inspect::Status::none(),
+        fetch: storage::fetch::inspect_status(root, &problem.identity),
     };
+    if let Some(incomplete) = result
+        .fetch
+        .as_ref()
+        .and_then(|fetch| fetch.incomplete.as_ref())
+    {
+        result.diagnostics.push(incomplete.message());
+    }
     let request = crate::workspace_files::request(root, cwd, &problem.dir, config_path);
     let loaded = config::load_config(&request);
     let target = match loaded.target() {
@@ -707,6 +715,7 @@ mod tests {
                     judge,
                     fact: Some(status_fact(None)),
                     submit: crate::submit::inspect::Status::none(),
+                    fetch: None,
                 };
                 let mut text = String::new();
                 human(&status, &mut text);

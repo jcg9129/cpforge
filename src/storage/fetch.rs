@@ -3,6 +3,15 @@ use super::{Record, classify_tool_record};
 use std::collections::BTreeSet;
 use toml_edit::{DocumentMut, Item, TableLike};
 
+pub(crate) mod download;
+mod inspect;
+mod journal;
+mod status;
+pub(crate) use inspect::{Incomplete, incomplete};
+pub(crate) use journal::read_journal;
+pub(crate) use status::read_status;
+pub(crate) use status::{FetchState, inspect_status};
+
 pub(crate) fn hash(value: &str) -> bool {
     value.len() == 64
         && value
@@ -40,7 +49,7 @@ fn number(table: &dyn TableLike, key: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("invalid {key}"))
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct PublishedFile {
     pub path: String,
     pub sha256: String,
@@ -51,6 +60,8 @@ pub(crate) struct History {
     pub txn: String,
     pub identity: String,
     pub files: Vec<PublishedFile>,
+    pub outcome: String,
+    document: DocumentMut,
 }
 
 fn fields(doc: &DocumentMut) -> Result<History, String> {
@@ -74,9 +85,11 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
     }
     let identity = string(table, "identity")?;
     crate::names::ProblemIdentity::parse(identity).map_err(|e| e.to_string())?;
-    if !["committed", "rolled_back", "conflict", "failed"].contains(&string(table, "outcome")?)
+    let outcome = string(table, "outcome")?;
+    if !["committed", "rolled_back", "conflict", "failed"].contains(&outcome)
         || !time(string(table, "fetched_at")?)
         || string(table, "url")?.is_empty()
+        || string(table, "url")?.len() > 2048
     {
         return Err("invalid history header".into());
     }
@@ -127,6 +140,9 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
             }
             let sha256 = string(file, "sha256")?;
             let role = string(file, "role")?;
+            if (outcome == "committed") == (role == "unreferenced") {
+                return Err("file role disagrees with transaction outcome".into());
+            }
             if !hash(sha256)
                 || !["input", "answer"].contains(&string(file, "side")?)
                 || ![
@@ -150,13 +166,73 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
             });
         }
     }
+    if outcome != "committed" && files.is_empty() {
+        return Err("a non-committed history requires published files".into());
+    }
     Ok(History {
         txn: transaction.into(),
         identity: identity.into(),
         files,
+        outcome: outcome.into(),
+        document: doc.clone(),
     })
 }
 
 pub(crate) fn classify_history(bytes: &[u8]) -> Record<History, String> {
     classify_tool_record(bytes, 1, fields)
 }
+
+pub(crate) fn read_history(path: &std::path::Path) -> Record<History, String> {
+    super::read_tool_record(path, 1, fields)
+}
+
+/// The caller supplies a checked problem directory component, never a path.
+pub(crate) fn directory(
+    root: &std::path::Path,
+    problem: &crate::names::Identifier,
+) -> std::path::PathBuf {
+    root.join(".cpforge").join("fetch").join(problem.as_str())
+}
+
+impl History {
+    /// Durable provenance is never replaced, including an invalid existing record.
+    #[allow(dead_code)] // Storage writer seam, consumed by the problem transaction.
+    pub(crate) fn publish(
+        &self,
+        guard: &super::WorkspaceGuard<'_>,
+        problem: &crate::names::Identifier,
+    ) -> Result<super::Published, super::StorageError> {
+        binding(&self.identity, problem)?;
+        let bytes = encoded(&self.document)?;
+        let path = guard.create_dir_all(directory(guard.root(), problem))?;
+        super::publish_file_noclobber(guard, path.join(format!("txn-{}.toml", self.txn)), &bytes)
+    }
+}
+
+fn binding(identity: &str, problem: &crate::names::Identifier) -> Result<(), super::StorageError> {
+    if crate::names::ProblemIdentity::parse(identity).is_ok_and(|id| id.name() == problem) {
+        Ok(())
+    } else {
+        Err(super::StorageError::io(
+            "fetch record",
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "identity does not match fetch directory",
+            ),
+        ))
+    }
+}
+
+fn encoded(doc: &DocumentMut) -> Result<Vec<u8>, super::StorageError> {
+    let bytes = doc.to_string().into_bytes();
+    if bytes.len() > super::RECORD_SIZE_LIMIT {
+        return Err(super::StorageError::io(
+            "fetch record",
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "record_too_large"),
+        ));
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests;
