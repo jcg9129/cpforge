@@ -451,13 +451,26 @@ mod linux_mounts {
     }
     impl Drop for Mount {
         fn drop(&mut self) {
-            assert!(
-                Command::new("umount")
+            // Child processes can keep the mount busy for a moment after they
+            // exit; retry, then detach lazily. Teardown never fails the test.
+            for _ in 0..20 {
+                if Command::new("umount")
                     .arg(&self.0)
                     .status()
-                    .unwrap()
-                    .success()
-            );
+                    .is_ok_and(|s| s.success())
+                {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            if !Command::new("umount")
+                .arg("-l")
+                .arg(&self.0)
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                eprintln!("warning: could not unmount {}", self.0.display());
+            }
         }
     }
 
@@ -569,14 +582,25 @@ fn real_macos_trash_uses_nsfilemanager_with_an_empty_path() {
     struct Image(PathBuf);
     impl Drop for Image {
         fn drop(&mut self) {
-            assert!(
-                Command::new("/usr/bin/hdiutil")
-                    .arg("detach")
-                    .arg(&self.0)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
+            // Spotlight or the trash daemon can keep the image busy briefly;
+            // retry, then force. Teardown never fails the test.
+            let detach = |force: bool| {
+                let mut command = Command::new("/usr/bin/hdiutil");
+                command.arg("detach");
+                if force {
+                    command.arg("-force");
+                }
+                command.arg(&self.0).status().is_ok_and(|s| s.success())
+            };
+            for _ in 0..20 {
+                if detach(false) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            if !detach(true) {
+                eprintln!("warning: could not detach {}", self.0.display());
+            }
         }
     }
     let directory = Directory::new();
