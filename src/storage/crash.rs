@@ -79,6 +79,11 @@
 //! identity. `restore.before_publish` and `restore.before_fetch_publish` pause
 //! immediately before the final containment checks. `CPF_STORAGE_RESTORE_FAULT=history`
 //! fails history publication after problem publication, leaving recovery work.
+//! Contest retirement uses the same transaction and cleanup points for each
+//! member and then the contest tree. `archive.contest_run` follows publication
+//! of the run journal; `archive.member_retired#m` and `archive.contest_retired`
+//! follow the respective commit B. `archive.before_member_retire#m` and
+//! `archive.before_contest_retire` pause before the retirement binding checks.
 //! Retirement crash points: `archive.txn_created`, `archive.plan_published`,
 //! `archive.journal_published`, `archive.retired`, `archive.side_retired#k`,
 //! `archive.selection_cleared`, `archive.facts_removed`, `archive.phase_retired`.

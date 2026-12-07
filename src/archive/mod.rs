@@ -703,6 +703,7 @@ pub(crate) fn run(
             recover::run(
                 args.resume.as_ref().and_then(|txn| txn.as_deref()),
                 args.apply,
+                args.resume.is_some(),
             )?
         } else {
             (Vec::new(), ExitCode::Success)
@@ -718,7 +719,7 @@ pub(crate) fn run(
             {
                 return contest::run(&args, config, &mut delivery, resumed, recovery_exit);
             }
-            let planned = plan(&args, config, None)?;
+            let mut planned = plan(&args, config, None)?;
             for finding in &planned.snapshot_findings {
                 eprintln!("cpf: {finding}");
             }
@@ -735,7 +736,7 @@ pub(crate) fn run(
                 for warning in publish::warnings(&planned.document) {
                     eprintln!("cpf: {warning}");
                 }
-                publish::apply(planned.snapshot)?
+                publish::apply(&mut planned.snapshot)?
             } else {
                 (planned.document, ExitCode::Success)
             };

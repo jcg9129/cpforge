@@ -26,16 +26,24 @@ impl Outcome {
 
 #[derive(Debug)]
 pub(crate) struct Journal {
-    document: DocumentMut,
+    pub(super) document: DocumentMut,
+    pub kind: String,
     pub txn: String,
     pub phase: String,
     pub identity: String,
     pub dir: String,
-    source: String,
+    pub(super) source: String,
     sides: Vec<(String, String)>,
 }
 
 impl Journal {
+    pub(super) fn source_tree(&self) -> &str {
+        if self.kind == "problem" {
+            "problems"
+        } else {
+            "contests"
+        }
+    }
     pub(super) fn cleanup(&self) -> &str {
         self.document["cleanup"]
             .as_str()
@@ -79,7 +87,7 @@ pub(super) fn object(value: &str) -> bool {
             .iter()
             .all(|s| s.parse::<u64>().is_ok_and(|n| n.to_string() == *s))
 }
-fn validate(doc: &DocumentMut) -> Result<Journal, &'static str> {
+pub(super) fn validate(doc: &DocumentMut) -> Result<Journal, &'static str> {
     if doc.iter().any(|(key, _)| {
         !matches!(
             key,
@@ -96,26 +104,38 @@ fn validate(doc: &DocumentMut) -> Result<Journal, &'static str> {
                 | "source_object"
                 | "side"
                 | "clear_selection"
+                | "member"
         )
     }) {
         return Err("unknown journal key");
     }
-    if text(doc, "kind")? != "problem" {
+    let kind = text(doc, "kind")?;
+    if !matches!(kind, "problem" | "contest" | "contest_run") {
         return Err("unsupported journal kind");
     }
     let txn = text(doc, "txn")?;
     job::JobId::parse(txn).map_err(|_| "invalid txn")?;
     let phase = text(doc, "phase")?;
-    if !matches!(phase, "retiring" | "retired") {
+    let valid_phase = if kind == "contest_run" {
+        phase == "running"
+    } else {
+        matches!(phase, "retiring" | "retired")
+    };
+    if !valid_phase {
         return Err("invalid phase");
     }
     let identity = text(doc, "identity")?;
     let parsed = crate::names::ProblemIdentity::parse(identity).map_err(|_| "invalid identity")?;
     let dir = text(doc, "dir")?;
-    if parsed.name().as_str() != dir {
+    if identity.len() > 256
+        || crate::names::Identifier::new(dir).is_err()
+        || (kind == "problem" && parsed.name().as_str() != dir)
+    {
         return Err("identity not bound to dir");
     }
-    if !manifest::snapshot_id(text(doc, "snapshot")?) || !text(doc, "snapshot")?.starts_with("p-") {
+    if !manifest::snapshot_id(text(doc, "snapshot")?)
+        || !text(doc, "snapshot")?.starts_with(if kind == "problem" { "p-" } else { "c-" })
+    {
         return Err("invalid snapshot");
     }
     if !storage::fetch::hash(text(doc, "manifest_sha256")?) {
@@ -184,7 +204,16 @@ fn validate(doc: &DocumentMut) -> Result<Journal, &'static str> {
         "submit" => 1,
         _ => 2,
     });
+    if kind != "problem" && (!sides.is_empty() || doc["clear_selection"].as_bool() != Some(false)) {
+        return Err("contest has sides or selection");
+    }
+    if kind == "contest_run" {
+        super::contest::retirement::validate_members(doc)?;
+    } else if doc.contains_key("member") {
+        return Err("unexpected members");
+    }
     Ok(Journal {
+        kind: kind.into(),
         document: doc.clone(),
         txn: txn.into(),
         phase: phase.into(),
@@ -239,6 +268,7 @@ fn jobs_free(guard: &WorkspaceGuard<'_>) -> Result<bool, Error> {
 fn recheck(
     guard: &WorkspaceGuard<'_>,
     plan: &publish::SnapshotPlan,
+    contest: Option<&str>,
 ) -> Result<Option<&'static str>, Error> {
     if !matches!(jobs_free(guard), Ok(true)) {
         return Ok(Some("lease_held"));
@@ -246,6 +276,12 @@ fn recheck(
     let dir = plan.documents.manifest["dir"]
         .as_str()
         .expect("planned dir");
+    if plan.documents.manifest["kind"] == "contest" {
+        let source = guard.root().join("contests").join(dir);
+        return Ok(
+            (identity_at(guard, &source)? != plan.source_objects[0]).then_some("source_changed")
+        );
+    }
     let fetch = guard.check_path(
         guard
             .root()
@@ -273,21 +309,32 @@ fn recheck(
         }
     }
     let (contests, invalid) = crate::organisation_read::contests(guard.root())?;
-    if !invalid.is_empty()
-        || contests
-            .iter()
-            .any(|c| c.members().contains(&plan.identity.as_str()))
+    if invalid.iter().any(|invalid| {
+        invalid
+            .path
+            .components()
+            .nth(1)
+            .and_then(|c| c.as_os_str().to_str())
+            != contest
+    }) || contests
+        .iter()
+        .any(|c| Some(c.name.as_str()) != contest && c.members().contains(&plan.identity.as_str()))
     {
         return Ok(Some("member_of_active_contest"));
     }
     Ok(None)
 }
 
-pub(super) fn apply(plan: &publish::SnapshotPlan, sid: &str) -> Result<Outcome, Error> {
+pub(super) fn apply(
+    plan: &publish::SnapshotPlan,
+    sid: &str,
+    contest: Option<(&str, usize)>,
+    expected_manifest: Option<&str>,
+) -> Result<Outcome, Error> {
     let lock = storage::WorkspaceLock::new(&plan.workspace)?;
     let guard = lock.acquire("archive retirement")?;
     crate::workspace_commands::recovery_warnings(&guard);
-    let reason = recheck(&guard, plan).unwrap_or_else(|error| {
+    let reason = recheck(&guard, plan, contest.map(|(name, _)| name)).unwrap_or_else(|error| {
         eprintln!("cpf: retirement recheck: {error}");
         Some("retire_failed")
     });
@@ -336,7 +383,10 @@ pub(super) fn apply(plan: &publish::SnapshotPlan, sid: &str) -> Result<Outcome, 
         let mut doc = DocumentMut::new();
         doc["schema"] = toml_edit::value(1);
         for (key, value) in [
-            ("kind", "problem"),
+            (
+                "kind",
+                plan.documents.manifest["kind"].as_str().expect("kind"),
+            ),
             ("txn", txn.as_str()),
             ("phase", "retiring"),
             ("identity", plan.identity.as_str()),
@@ -360,8 +410,17 @@ pub(super) fn apply(plan: &publish::SnapshotPlan, sid: &str) -> Result<Outcome, 
             .split('/')
             .fold(plan.root.clone(), |p, c| p.join(c))
             .join(sid);
-        let manifest = fs::read(snapshot.join("manifest.json")).map_err(|e| io(&snapshot, e))?;
-        doc["manifest_sha256"] = toml_edit::value(hash(&manifest));
+        let manifest_path = snapshot.join("manifest.json");
+        storage::checked_path(&plan.root, &manifest_path, false)?;
+        let manifest = cleanup::replay::bytes(&manifest_path, manifest::BYTE_LIMIT)?
+            .ok_or_else(|| Error::Workspace("snapshot_unavailable: manifest missing".into()))?;
+        let digest = hash(&manifest);
+        if expected_manifest.is_some_and(|expected| expected != digest) {
+            return Err(Error::Workspace(
+                "snapshot_unavailable: manifest changed".into(),
+            ));
+        }
+        doc["manifest_sha256"] = toml_edit::value(digest);
         if let Some(path) = snapshot.to_str() {
             doc["snapshot_path"] = toml_edit::value(path);
         } else {
@@ -372,12 +431,19 @@ pub(super) fn apply(plan: &publish::SnapshotPlan, sid: &str) -> Result<Outcome, 
             );
             doc["snapshot_path"] = toml_edit::value(native);
         }
-        let state = guard.check_path(guard.root().join(".cpforge").join("state.toml"))?;
-        doc["clear_selection"] = toml_edit::value(
-            matches!(selection::read_state(state), Record::Valid(state) if state.current_problem.as_ref().is_some_and(|id| id.to_string() == plan.identity)),
-        );
+        let is_problem = plan.documents.manifest["kind"] == "problem";
+        let selected = if is_problem {
+            let state = guard.check_path(guard.root().join(".cpforge").join("state.toml"))?;
+            matches!(selection::read_state(state), Record::Valid(state) if state.current_problem.as_ref().is_some_and(|id| id.to_string() == plan.identity))
+        } else {
+            false
+        };
+        doc["clear_selection"] = toml_edit::value(selected);
         let mut sides = toml_edit::ArrayOfTables::new();
-        for tree in ["fetch", "submit", "facts"] {
+        for tree in ["fetch", "submit", "facts"]
+            .into_iter()
+            .filter(|_| is_problem)
+        {
             let source = guard
                 .root()
                 .join(".cpforge")
@@ -418,7 +484,7 @@ pub(super) fn apply(plan: &publish::SnapshotPlan, sid: &str) -> Result<Outcome, 
             });
         }
     };
-    let source = guard.root().join("problems").join(&journal.dir);
+    let source = guard.root().join(journal.source_tree()).join(&journal.dir);
     if let Err(error) = fault("rename").and_then(|()| {
         storage::retire_directory(&guard, &source, &path.join("retired")).map_err(Error::from)
     }) {
@@ -444,6 +510,12 @@ pub(super) fn apply(plan: &publish::SnapshotPlan, sid: &str) -> Result<Outcome, 
             storage::sync_retirement(directory).map_err(|e| io(directory, e))?;
         }
         storage::crash::point("archive.retired");
+        if let Some((_, index)) = contest {
+            storage::crash::indexed_point("archive.member_retired", index);
+        }
+        if journal.kind == "contest" {
+            storage::crash::point("archive.contest_retired");
+        }
         forward(&guard, &path, journal, &mut result.selection_cleared)?;
         Ok::<_, Error>(())
     })();
@@ -506,23 +578,27 @@ fn forward(
             None => return Err(Error::Workspace(format!("side source missing: {tree}"))),
         }
     }
-    let state = guard.check_path(guard.root().join(".cpforge").join("state.toml"))?;
-    match selection::read_state(&state) {
-        Record::Valid(value) => {
-            if value
-                .current_problem
-                .is_some_and(|id| id.to_string() == journal.identity)
-            {
-                fault("selection")?;
-                storage::atomic_replace(guard, &state, b"schema = 1\n", || Ok(()))?;
-                *cleared = true;
+    if journal.kind == "problem" {
+        let state = guard.check_path(guard.root().join(".cpforge").join("state.toml"))?;
+        match selection::read_state(&state) {
+            Record::Valid(value) => {
+                if value
+                    .current_problem
+                    .is_some_and(|id| id.to_string() == journal.identity)
+                {
+                    fault("selection")?;
+                    storage::atomic_replace(guard, &state, b"schema = 1\n", || Ok(()))?;
+                    *cleared = true;
+                }
             }
+            _ => eprintln!("cpf: selection_unknown: {}", state.display()),
         }
-        _ => eprintln!("cpf: selection_unknown: {}", state.display()),
     }
     storage::crash::point("archive.selection_cleared");
-    if let Err(error) = remove(guard, &path.join("facts")) {
-        eprintln!("cpf: facts cleanup pending: {error}");
+    if journal.kind == "problem" {
+        if let Err(error) = remove(guard, &path.join("facts")) {
+            eprintln!("cpf: facts cleanup pending: {error}");
+        }
     }
     storage::crash::point("archive.facts_removed");
     fault("journal")?;
@@ -636,15 +712,18 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::Recover
                     Record::Valid(journal) if journal.txn == name => journal,
                     other => return Err(Error::Workspace(format!("archive journal: {other:?}"))),
                 };
-                if journal.phase == "retired" {
+                if journal.phase == "retired" || journal.kind == "contest_run" {
                     return Ok(());
                 }
                 let retired = identity_at(guard, &path.join("retired"))?;
                 if retired.as_deref() == Some(journal.source.as_str()) {
                     forward(guard, &path, journal, &mut false)?;
                 } else if retired.is_none()
-                    && identity_at(guard, &guard.root().join("problems").join(&journal.dir))
-                        .is_ok_and(|object| object.as_deref() == Some(journal.source.as_str()))
+                    && identity_at(
+                        guard,
+                        &guard.root().join(journal.source_tree()).join(&journal.dir),
+                    )
+                    .is_ok_and(|object| object.as_deref() == Some(journal.source.as_str()))
                 {
                     cleanup::close::versions(&path)?;
                     remove(guard, &path)?;

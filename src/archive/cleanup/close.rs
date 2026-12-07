@@ -174,8 +174,16 @@ fn read(path: &Path) -> Result<Intent, Error> {
             let identity = json["identity"].as_str().ok_or("closing identity")?;
             let parsed =
                 crate::names::ProblemIdentity::parse(identity).map_err(|_| "closing identity")?;
-            if json["dir"].as_str() != Some(parsed.name().as_str())
-                || !json["snapshot"].as_str().is_some_and(manifest::snapshot_id)
+            if (if json["snapshot"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("c-"))
+            {
+                json["dir"]
+                    .as_str()
+                    .is_none_or(|s| crate::names::Identifier::new(s).is_err())
+            } else {
+                json["dir"].as_str() != Some(parsed.name().as_str())
+            }) || !json["snapshot"].as_str().is_some_and(manifest::snapshot_id)
             {
                 return Err("closing origin binding");
             }

@@ -714,10 +714,10 @@ Trash files are bundled, sent to the OS trash and reconciled before any
 fallback to quarantine. `--resume [<txn>]` inspects interrupted transactions;
 `--resume [<txn>] --apply` continues their cleanup. `--close <txn>` plans
 preservation of remaining subtrees; `--apply` moves them to quarantine and
-closes the transaction. Problem restore and contest snapshot publication are
-available. Contest retirement, contest restore, problem snapshot listing and
-archive search remain planned. Use `ls --archived --contests` to inspect contest
-snapshot completeness.
+closes the transaction. Problem and contest restore, contest snapshot
+publication and contest retirement are available. Problem snapshot listing
+and archive search remain planned. Use `ls --archived --contests` to inspect
+contest snapshot completeness.
 Network filesystems warn `network_root` and do not block publication;
 network and cloud-synced roots are outside the storage guarantees (cloud sync
 cannot be detected). Root arguments require absolute paths or `~/` (7).
@@ -821,10 +821,14 @@ snapshots and publishes missing members before completing the manifest. A
 member published without its marker remains an orphan; the rerun publishes
 another. Changed membership starts a separate contest snapshot.
 
-Contest retirement and cleanup are not yet available. Other cleanup modes
-publish snapshots, leave all active trees in place, and return 9 with
-`contest_retirement_unavailable`. `--resume --apply` handles retirement
-transactions only; use the original contest target to resume snapshot work.
+Other cleanup modes retire members through separate transactions in record
+order, then retire the contest directory. Members listed by another contest
+stay active and report `member_of_active_contest` (exit 9). No `contest.toml`
+is edited. An open contest run binds recovery to the original objects and
+snapshots: rerunning the contest target or `--resume --apply` resumes it,
+even after members have disappeared. Replaced members are left alone and
+keep the contest directory active. Use the original contest target to resume
+snapshot work before the completion manifest.
 A complete contest snapshot follows `--on-existing`: `error` refuses,
 `new` makes another, and `reuse-identical` requires equivalent contest and
 member payloads.

@@ -104,10 +104,20 @@ fn quarantine_valid(value: &Json, id: &str) -> bool {
         let identity = origin["identity"]
             .as_str()
             .and_then(|s| crate::names::ProblemIdentity::parse(s).ok());
-        if identity.is_none_or(|id| origin["dir"].as_str() != Some(id.name().as_str()))
-            || !origin["snapshot"]
+        if identity.is_none_or(|id| {
+            if origin["snapshot"]
                 .as_str()
-                .is_some_and(manifest::snapshot_id)
+                .is_some_and(|s| s.starts_with("c-"))
+            {
+                origin["dir"]
+                    .as_str()
+                    .is_none_or(|s| crate::names::Identifier::new(s).is_err())
+            } else {
+                origin["dir"].as_str() != Some(id.name().as_str())
+            }
+        }) || !origin["snapshot"]
+            .as_str()
+            .is_some_and(manifest::snapshot_id)
             || !wire::decode_native(origin["snapshot_path"].to_string().as_bytes())
                 .is_ok_and(|p| Path::new(&p).is_absolute())
         {
@@ -131,7 +141,7 @@ fn quarantine_valid(value: &Json, id: &str) -> bool {
         if item.to_string().len() > 1_600
             || !relative
             || !matches!(pass, "1" | "2" | "3" | "redirect" | "close")
-            || !(matches!(tree, "problem" | "fetch" | "submit")
+            || !(matches!(tree, "problem" | "contest" | "fetch" | "submit")
                 || (pass == "close" && matches!(tree, "retired" | "facts" | "trash" | "delete")))
             || !matches!(kind, "file" | "subtree" | "link" | "special")
             || (path.is_empty() && kind != "subtree" && pass != "close")
@@ -225,8 +235,8 @@ pub(crate) fn transactions(root: &Path, locked: bool) -> String {
             }
         }
         let count = count.map_or_else(|| "unknown".into(), |n| n.to_string());
-        let kind = if matches!(record, Record::Valid(_)) {
-            "problem"
+        let kind = if let Record::Valid(journal) = &record {
+            journal.kind.as_str()
         } else {
             "unknown"
         };
@@ -377,7 +387,12 @@ pub(crate) fn inspect(root: &Path, config_path: Option<PathBuf>) -> String {
                     roots.insert(archive.into());
                     let file = snapshot.join("manifest.json");
                     if storage::checked_path(archive, &file, false).is_ok() {
-                        let record = json_record(&file, manifest::BYTE_LIMIT, "archive_manifest");
+                        let kind = if journal.kind == "problem" {
+                            "archive_manifest"
+                        } else {
+                            "archive_contest_manifest"
+                        };
+                        let record = json_record(&file, manifest::BYTE_LIMIT, kind);
                         note(&mut output, root, &file, classification(&record));
                     }
                 }

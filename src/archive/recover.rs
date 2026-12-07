@@ -30,7 +30,11 @@ fn outcome(journal: &retire::Journal, report: &cleanup::Report) -> Value {
     ])
 }
 
-pub(super) fn run(selected: Option<&str>, apply: bool) -> Result<(Vec<Value>, ExitCode), Error> {
+pub(super) fn run(
+    selected: Option<&str>,
+    apply: bool,
+    resume_contests: bool,
+) -> Result<(Vec<Value>, ExitCode), Error> {
     if let Some(txn) = selected {
         job::JobId::parse(txn)
             .map_err(|_| Error::Workspace("invalid archive transaction id".into()))?;
@@ -108,6 +112,9 @@ pub(super) fn run(selected: Option<&str>, apply: bool) -> Result<(Vec<Value>, Ex
                 continue;
             }
         };
+        if journal.kind == "contest_run" && !resume_contests {
+            continue;
+        }
         readable = true;
         let owner = match job::probe(&path) {
             job::ProbeOutcome::Held => {
@@ -122,6 +129,42 @@ pub(super) fn run(selected: Option<&str>, apply: bool) -> Result<(Vec<Value>, Ex
             job::ProbeOutcome::Acquired(probe) => Some(probe.into_archive_owner()),
             job::ProbeOutcome::Absent => None,
         };
+        if journal.kind == "contest_run" {
+            if !apply {
+                eprintln!("cpf: archive {name}: contest_run; pending");
+                incomplete = true;
+                continue;
+            }
+            let owner = match owner {
+                Some(owner) => owner,
+                None => contest::retirement::acquire(&guard, &path)?,
+            };
+            drop(guard);
+            match contest::retirement::continue_run(
+                &path,
+                &journal,
+                owner,
+                BTreeMap::new(),
+                Vec::new(),
+            ) {
+                Ok((Value::Object(fields), exit)) => {
+                    incomplete |= exit != ExitCode::Success;
+                    for (key, value) in fields {
+                        if key == "problems" {
+                            if let Value::Array(items) = value {
+                                outcomes.extend(items);
+                            }
+                        }
+                    }
+                }
+                Ok(_) => return Err(Error::Internal("contest run report".into())),
+                Err(e) => {
+                    eprintln!("cpf: contest run incomplete: {e}");
+                    incomplete = true;
+                }
+            }
+            continue;
+        }
         if !apply || journal.phase != "retired" {
             let report = cleanup::inspect_report(&workspace, &path, &journal);
             outcomes.push(outcome(&journal, &report));

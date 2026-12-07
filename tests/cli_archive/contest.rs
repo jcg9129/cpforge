@@ -2,6 +2,9 @@
 use super::*;
 use publication::output;
 
+#[path = "contest/retirement.rs"]
+mod retirement;
+
 const ORDER: [&str; 4] = ["d", "b", "p", "a"];
 
 fn fixture() -> Fixture {
@@ -238,29 +241,6 @@ fn contest_layout_values_are_frozen_in_every_member_manifest() {
                 .contains(&serde_json::json!({"name":"contest_id","value":"c"}))
         );
     }
-}
-
-#[test]
-fn non_keep_contest_publication_reports_partial_and_preserves_all_active_trees() {
-    let f = fixture();
-    let before = snapshot(&f.workspace.0);
-    let mut c = f.command(&[
-        "archive",
-        "contest:c",
-        "--cleanup",
-        "quarantine",
-        "--apply",
-        "--json",
-    ]);
-    c.arg("--to").arg(&f.archive.0);
-    let result = output(c, 9).1;
-    assert_eq!(result["contest"]["retired"], false);
-    assert_eq!(
-        result["problems"][0]["reason"],
-        "contest_retirement_unavailable"
-    );
-    verified(&f, &contests(&f)[0]);
-    assert_eq!(snapshot(&f.workspace.0), before);
 }
 
 #[test]

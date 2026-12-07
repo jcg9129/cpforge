@@ -5,6 +5,8 @@ use serde_json::Value as Json;
 use std::io::Read;
 use storage::WorkspaceGuard;
 
+pub(in crate::archive) mod retirement;
+
 const SID: &str = "c-20000101T000000000Z-0000000000000000";
 const MEMBER_SID: &str = "p-20000101T000000000Z-0000000000000000";
 const TIME: &str = "2000-01-01T00:00:00.000Z";
@@ -401,14 +403,7 @@ fn plan_contest(args: &crate::cli::ArchiveArgs, config: Option<PathBuf>) -> Resu
                 fields.iter().find(|(key, _)| *key == "problems")
             {
                 for item in items {
-                    let mut item = item.clone();
-                    let retire = matches!(&item, Value::Object(fields) if fields.iter().any(|(key, v)|
-                        *key == "decision" && matches!(v, Value::String(s) if s == "retire")));
-                    if settings.cleanup != "keep" && retire {
-                        publish::set(&mut item, "decision", s("snapshot_only"));
-                        publish::set(&mut item, "reason", s("contest_retirement_unavailable"));
-                    }
-                    problems.push(item);
+                    problems.push(item.clone());
                 }
             }
         }
@@ -429,17 +424,10 @@ fn plan_contest(args: &crate::cli::ArchiveArgs, config: Option<PathBuf>) -> Resu
             s(if settings.cleanup == "keep" {
                 "export"
             } else {
-                "snapshot_only"
+                "retire"
             }),
         ),
-        (
-            "reason",
-            if settings.cleanup == "keep" {
-                Null
-            } else {
-                s("contest_retirement_unavailable")
-            },
-        ),
+        ("reason", Null),
         (
             "destination",
             obj([("root", native_path(&root)), ("path", s(&layout))]),
@@ -682,11 +670,11 @@ fn publish_record(
     guard: &ArchiveRootGuard<'_>,
     path: &Path,
     mut bytes: &[u8],
-) -> Result<(), Error> {
-    guard
+) -> Result<bool, Error> {
+    let published = guard
         .publish_file(path, &mut bytes)
         .map_err(publish::storage_error)?;
-    Ok(())
+    Ok(matches!(published.durability, storage::Durability::Ok))
 }
 
 fn equivalent(plan: &Plan, path: &Path, existing: &Json) -> Result<bool, Error> {
@@ -753,6 +741,8 @@ fn equivalent(plan: &Plan, path: &Path, existing: &Json) -> Result<bool, Error> 
 }
 
 fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
+    let mut durable = true;
+    let active_plan = plan.snapshot.plan.clone();
     let time = crate::organisation::now()?;
     let lock = ArchiveRootLock::new(&plan.snapshot.workspace, &plan.snapshot.root)
         .map_err(publish::storage_error)?;
@@ -862,9 +852,10 @@ fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
             publish::write_file(&directory, "intent.json", &encode(&value(&intent)))?;
             drop(directory);
             guard.sync_stage(&sid).map_err(publish::storage_error)?;
-            guard
+            let published = guard
                 .publish_directory(&sid, &plan.snapshot.layout)
                 .map_err(publish::storage_error)?;
+            durable &= matches!(published.durability, storage::Durability::Ok);
             Ok::<_, Error>(intent)
         })();
         let intent = match result {
@@ -883,6 +874,7 @@ fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
     let mut complete = intent["manifest"].clone();
     let mut references = Vec::new();
     let mut outcomes = Vec::new();
+    let mut retirement_plans = BTreeMap::new();
     for (index, mut member) in plan.members.into_iter().enumerate() {
         let guard = lock
             .acquire("contest member marker read")
@@ -898,8 +890,9 @@ fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
             if resuming {
                 member.planned.snapshot.on_existing = "new".into();
             }
-            let (outcome, _) = publish::apply(member.planned.snapshot)?;
+            let (outcome, _) = publish::apply(&mut member.planned.snapshot)?;
             let outcome_json = json(&outcome)?;
+            durable &= outcome_json["problems"][0]["reason"] != "snapshot_durability_uncertain";
             reused = outcome_json["problems"][0]["reused"]
                 .as_bool()
                 .expect("snapshot outcome");
@@ -924,7 +917,7 @@ fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
             let guard = lock
                 .acquire("contest member marker")
                 .map_err(publish::storage_error)?;
-            publish_record(
+            durable &= publish_record(
                 &guard,
                 &path
                     .join("members")
@@ -964,18 +957,15 @@ fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
                     "snapshot_only"
                 }),
             ),
-            (
-                "reason",
-                if plan.snapshot.cleanup == "keep" {
-                    Null
-                } else {
-                    s("contest_retirement_unavailable")
-                },
-            ),
+            ("reason", Null),
             ("txn", Null),
             ("selection_cleared", b(false)),
             ("cleanup", Null),
         ]));
+        // A marker can bypass publication, which normally closes these source
+        // handles before retirement (required for the Windows rename).
+        member.planned.snapshot.readers.clear();
+        retirement_plans.insert(field(original, "dir")?.to_owned(), member.planned.snapshot);
         storage::crash::indexed_point("archive.member_marked", index + 1);
         storage::crash::barrier(&format!("archive.member_marked#{}", index + 1));
     }
@@ -997,7 +987,7 @@ fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
     if missing(&path.join("manifest.json"))? {
         storage::crash::barrier("archive.before_contest_manifest");
         storage::crash::point("archive.before_contest_manifest");
-        publish_record(&guard, &path.join("manifest.json"), &encoded)?;
+        durable &= publish_record(&guard, &path.join("manifest.json"), &encoded)?;
         storage::crash::point("archive.contest_manifest");
     } else if bytes(
         &plan.snapshot.root,
@@ -1007,13 +997,75 @@ fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
     {
         return Err(Error::Workspace("contest_manifest_mismatch".into()));
     }
+    if durable && plan.snapshot.cleanup != "keep" {
+        durable = guard.sync_reused(&path).is_ok();
+        for member in complete["members"].as_array().expect("members") {
+            durable &= guard
+                .sync_reused(&publish::child(&plan.snapshot.root, field(member, "path")?))
+                .is_ok();
+        }
+    }
     drop(guard);
+    if plan.snapshot.cleanup != "keep" && durable {
+        let root = plan.snapshot.root.clone();
+        retirement_plans.insert(
+            format!("contest:{}", field(&complete, "dir")?),
+            plan.snapshot,
+        );
+        return match retirement::start(&path, &complete, retirement_plans, outcomes.clone()) {
+            Ok((mut result, exit)) => {
+                publish::set(&mut result, "plan", s(&active_plan));
+                Ok((result, exit))
+            }
+            Err(error) => {
+                eprintln!("cpf: contest retirement_incomplete: {error}");
+                for outcome in &mut outcomes {
+                    publish::set(outcome, "retirement", s("snapshot_only"));
+                    publish::set(outcome, "reason", s("retirement_incomplete"));
+                }
+                Ok((
+                    snapshot_outcome(&complete, &root, outcomes, false, &active_plan)?,
+                    ExitCode::Partial,
+                ))
+            }
+        };
+    }
+    if !durable {
+        for outcome in &mut outcomes {
+            publish::set(outcome, "retirement", s("snapshot_only"));
+            publish::set(outcome, "reason", s("snapshot_durability_uncertain"));
+        }
+        eprintln!("cpf: snapshot_durability_uncertain: snapshots complete; retirement pending");
+    }
+    Ok((
+        snapshot_outcome(
+            &complete,
+            &plan.snapshot.root,
+            outcomes,
+            false,
+            &active_plan,
+        )?,
+        if durable {
+            ExitCode::Success
+        } else {
+            ExitCode::Partial
+        },
+    ))
+}
+
+fn snapshot_outcome(
+    complete: &Json,
+    root: &Path,
+    outcomes: Vec<Value>,
+    retired: bool,
+    plan: &str,
+) -> Result<Value, Error> {
     let sid = field(&complete, "snapshot")?;
-    let outcome = document(
+    document(
         "archive",
         transport::platform(),
         vec![
-            ("plan", s(&plan.snapshot.plan)),
+            ("plan", s(plan)),
             ("problems", Value::Array(outcomes)),
             (
                 "contest",
@@ -1024,32 +1076,22 @@ fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
                         obj([
                             ("id", s(sid)),
                             ("kind", s("contest")),
-                            ("root", native_path(&plan.snapshot.root)),
-                            ("path", s(format!("{}/{sid}", plan.snapshot.layout))),
+                            ("root", native_path(root)),
+                            (
+                                "path",
+                                s(format!("{}/{sid}", field(&complete["layout"], "path")?)),
+                            ),
                             ("complete", b(true)),
                         ]),
                     ),
                     ("complete", b(true)),
-                    ("retired", b(false)),
+                    ("retired", b(retired)),
                 ]),
             ),
             ("resumed", Value::Array(Vec::new())),
         ],
     )
-    .map_err(|e| Error::Internal(e.to_string()))?;
-    if plan.snapshot.cleanup != "keep" {
-        eprintln!(
-            "cpf: contest_retirement_unavailable: snapshots complete; contest and members remain active"
-        );
-    }
-    Ok((
-        outcome,
-        if plan.snapshot.cleanup == "keep" {
-            ExitCode::Success
-        } else {
-            ExitCode::Partial
-        },
-    ))
+    .map_err(|e| Error::Internal(e.to_string()))
 }
 
 pub(super) fn run(
@@ -1059,17 +1101,31 @@ pub(super) fn run(
     resumed: Vec<Value>,
     recovery_exit: ExitCode,
 ) -> Result<ExitCode, Error> {
-    let plan = plan_contest(args, config)?;
-    if args.apply && args.plan.as_ref().is_some_and(|p| p != &plan.snapshot.plan) {
-        return Err(Error::Workspace("plan_changed".into()));
-    }
-    let (mut document, exit) = if args.apply {
-        for warning in publish::warnings(&plan.document) {
-            eprintln!("cpf: {warning}");
-        }
-        apply(plan)?
+    let open = if args.apply {
+        retirement::resume_target(
+            args.target
+                .as_deref()
+                .and_then(|t| t.strip_prefix("contest:"))
+                .expect("contest target"),
+        )?
     } else {
-        (plan.document, ExitCode::Success)
+        None
+    };
+    let (mut document, exit) = if let Some(result) = open {
+        result
+    } else {
+        let plan = plan_contest(args, config)?;
+        if args.apply && args.plan.as_ref().is_some_and(|p| p != &plan.snapshot.plan) {
+            return Err(Error::Workspace("plan_changed".into()));
+        }
+        if args.apply {
+            for warning in publish::warnings(&plan.document) {
+                eprintln!("cpf: {warning}");
+            }
+            apply(plan)?
+        } else {
+            (plan.document, ExitCode::Success)
+        }
     };
     if args.apply {
         publish::set(&mut document, "resumed", Value::Array(resumed));

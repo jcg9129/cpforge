@@ -383,7 +383,7 @@ impl SnapshotPlan {
     }
 }
 
-pub(super) fn apply(mut plan: SnapshotPlan) -> Result<(Value, ExitCode), Error> {
+pub(super) fn apply(plan: &mut SnapshotPlan) -> Result<(Value, ExitCode), Error> {
     let time = crate::organisation::now()?;
     let lock = ArchiveRootLock::new(&plan.workspace, &plan.root).map_err(storage_error)?;
     let guard = lock
@@ -398,20 +398,20 @@ pub(super) fn apply(mut plan: SnapshotPlan) -> Result<(Value, ExitCode), Error> 
         eprintln!("cpf: {finding}");
     }
     if let Some(newest) = existing.first() {
-        if plan.on_existing == "reuse-identical" && equivalent(&plan, newest) {
+        if plan.on_existing == "reuse-identical" && equivalent(plan, newest) {
             let sid = newest.sid.clone();
             // Revalidate under the root lock and establish durability anew; the
             // original publisher may have reported an uncertain directory sync.
             let uncertain = if plan.decision == "retire" {
-                !equivalent(&plan, newest)
+                !equivalent(plan, newest)
                     || guard.sync_reused(&newest.path).is_err()
-                    || !equivalent(&plan, newest)
+                    || !equivalent(plan, newest)
             } else {
                 false
             };
             drop(guard);
             plan.readers.clear();
-            return outcome(&plan, &sid, true, uncertain);
+            return outcome(plan, &sid, true, uncertain);
         }
         if plan.on_existing != "new" {
             return Err(Error::Workspace(format!(
@@ -457,7 +457,7 @@ pub(super) fn apply(mut plan: SnapshotPlan) -> Result<(Value, ExitCode), Error> 
                 }
                 drop(guard);
                 plan.readers.clear();
-                return outcome(&plan, &sid, false, uncertain);
+                return outcome(plan, &sid, false, uncertain);
             }
             Ok(None) => discard(&guard, &sid),
             Err(error) => {
@@ -485,7 +485,7 @@ fn outcome(
     uncertain: bool,
 ) -> Result<(Value, ExitCode), Error> {
     let result = if !uncertain && plan.decision == "retire" {
-        retire::apply(plan, sid).unwrap_or_else(|error| {
+        retire::apply(plan, sid, None, None).unwrap_or_else(|error| {
             eprintln!("cpf: retire_failed: {error}");
             retire::Outcome {
                 reason: Some("retire_failed"),

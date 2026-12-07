@@ -163,7 +163,10 @@ pub(super) fn decode_item(
     if text(value, "pass")? != pass.to_string() {
         return Err(invalid("item pass"));
     }
-    let tree = token(text(value, "tree")?, &["problem", "fetch", "submit"])?;
+    let tree = token(
+        text(value, "tree")?,
+        &["problem", "contest", "fetch", "submit"],
+    )?;
     let mut entry = entry(value)?;
     let decision = token(text(value, "decision")?, &["quarantine", "trash", "delete"])?;
     if (pass > 1 && decision == "trash")
@@ -223,7 +226,10 @@ pub(super) fn plan(path: &Path) -> Result<Vec<Entry>, Error> {
     let mut seen = BTreeSet::new();
     for value in values {
         let data = entry(value)?;
-        let tree = token(text(value, "tree")?, &["problem", "fetch", "submit"])?;
+        let tree = token(
+            text(value, "tree")?,
+            &["problem", "contest", "fetch", "submit"],
+        )?;
         if !matches!(data.kind, "file" | "dir") || !seen.insert((tree, data.path.clone())) {
             return Err(invalid("plan entry"));
         }

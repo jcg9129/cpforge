@@ -139,7 +139,7 @@ fn child(base: &Path, path: &str) -> PathBuf {
 }
 fn source(path: &Path, item: &Item) -> PathBuf {
     child(
-        &path.join(if item.tree == "problem" {
+        &path.join(if matches!(item.tree, "problem" | "contest") {
             "retired"
         } else {
             item.tree
@@ -218,7 +218,7 @@ fn decision(
     if !matches {
         return ("quarantine", Some("divergent"));
     }
-    if tree != "problem" {
+    if !matches!(tree, "problem" | "contest") {
         return ("delete", None);
     }
     match mode {
@@ -238,8 +238,17 @@ fn inventory(
 ) -> Result<Vec<Item>, Error> {
     let limit = if pass == 1 { FIRST_LIMIT } else { SWEEP_LIMIT };
     let mut items = Vec::new();
-    for tree in ["problem", "fetch", "submit"] {
-        let root = path.join(if tree == "problem" { "retired" } else { tree });
+    let trees: &[&str] = if manifest["kind"] == "contest" {
+        &["contest"]
+    } else {
+        &["problem", "fetch", "submit"]
+    };
+    for &tree in trees {
+        let root = path.join(if matches!(tree, "problem" | "contest") {
+            "retired"
+        } else {
+            tree
+        });
         let entries = match storage::cleanup_inventory(&root, limit) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -282,8 +291,12 @@ fn inventory(
     if items.len() > limit || items.iter().any(|i| i.reason == Some("too_many_entries")) {
         // Restart as one subtree per present tree, including trees already read.
         items.clear();
-        for tree in ["problem", "fetch", "submit"] {
-            let root = path.join(if tree == "problem" { "retired" } else { tree });
+        for &tree in trees {
+            let root = path.join(if matches!(tree, "problem" | "contest") {
+                "retired"
+            } else {
+                tree
+            });
             match storage::cleanup_inspect(&root) {
                 Ok(mut entry) => {
                     entry.kind = "subtree";
@@ -303,7 +316,7 @@ fn inventory(
         }
     }
     // Collapse the ordinary root entry if its subtree is the item.
-    for tree in ["problem", "fetch", "submit"] {
+    for &tree in trees {
         if items
             .iter()
             .any(|i| i.tree == tree && i.entry.path.is_empty() && i.entry.kind == "subtree")
@@ -639,6 +652,11 @@ impl Cleanup<'_> {
             }
             manifest::decode(bytes.as_slice(), journal.snapshot()).ok()
         })();
+        let manifest = manifest.filter(|manifest| {
+            manifest["kind"] == journal.kind
+                && manifest["identity"] == journal.identity
+                && manifest["dir"] == journal.dir
+        });
         let Some(manifest) = manifest else {
             self.report.pending(String::new(), "snapshot_unavailable");
             return Ok(());
