@@ -7,6 +7,13 @@ use std::time::{Duration, Instant};
 pub(super) fn command(f: &Fixture, cleanup: &str) -> Command {
     let mut command = f.command(&["archive", "p", "--apply", "--cleanup", cleanup, "--json"]);
     command.arg("--to").arg(&f.archive.0);
+    if cleanup == "trash" {
+        let trash = f.path("test-trash");
+        fs::create_dir_all(&trash).unwrap();
+        command
+            .env("CPF_STORAGE_TRASH_BACKEND", "success")
+            .env("CPF_STORAGE_TRASH_DIR", trash);
+    }
     command
 }
 pub(super) fn transactions(f: &Fixture) -> Vec<PathBuf> {
@@ -99,30 +106,25 @@ fn assert_retired(f: &Fixture, transaction: &Path) {
 }
 
 #[test]
-fn quarantine_and_delete_finish_but_pending_trash_preserves_its_transaction() {
-    for cleanup in ["quarantine", "delete", "trash"] {
+fn all_cleanup_modes_finish_and_release_their_transaction() {
+    #[cfg(feature = "storage-test-hooks")]
+    let modes = ["quarantine", "delete", "trash"];
+    #[cfg(not(feature = "storage-test-hooks"))]
+    let modes = ["quarantine", "delete"];
+    for cleanup in modes {
         let f = Fixture::new();
         sides(&f);
         selected(&f);
-        let complete = cleanup != "trash";
-        let (_, report) = output(command(&f, cleanup), if complete { 0 } else { 9 });
+        let (_, report) = output(command(&f, cleanup), 0);
         let outcome = &report["problems"][0];
         assert_eq!(outcome["retirement"], "retired");
         assert_eq!(outcome["selection_cleared"], true);
-        assert_eq!(
-            outcome["cleanup"]["state"],
-            if complete { "complete" } else { "incomplete" }
-        );
+        assert_eq!(outcome["cleanup"]["state"], "complete");
         assert!(!f.path("problems/p").exists());
         assert_eq!(published(&f).len(), 1);
-        assert_eq!(transactions(&f).is_empty(), complete);
-        if !complete {
-            let transaction = transactions(&f).remove(0);
-            assert_eq!(journal(&transaction)["phase"].as_str(), Some("retired"));
-            assert!(transaction.join("cleanup.json").is_file());
-            let before = snapshot(&transaction);
-            recover(&f);
-            assert_eq!(snapshot(&transaction), before);
+        assert!(transactions(&f).is_empty());
+        if cleanup == "trash" {
+            assert_eq!(outcome["cleanup"]["trashed"], 2);
         }
     }
 }

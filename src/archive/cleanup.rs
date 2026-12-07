@@ -1,16 +1,50 @@
 //! Live cleanup under the retirement lease. Records are published under short
 //! workspace locks; file moves never hold that lock. Replay belongs to recovery.
 use super::*;
+use std::sync::Arc;
 use storage::{CleanupEntry, WorkspaceGuard, job::JobLease};
+mod trash;
 
 const FIRST_LIMIT: usize = 20_000;
 const SWEEP_LIMIT: usize = 4_096;
+const RECORD_ITEMS: usize = 56_390;
+
+fn quarantine_record(
+    txn: &str,
+    time: &str,
+    origin: Value,
+    items: Vec<Value>,
+) -> Result<Vec<u8>, Error> {
+    if items.len() > RECORD_ITEMS || items.iter().any(|item| encode(item).len() > 1_600) {
+        return Err(Error::Workspace(
+            "quarantine record item bound exceeded".into(),
+        ));
+    }
+    let value = document(
+        "quarantine_record",
+        transport::platform(),
+        vec![
+            ("id", s(txn)),
+            ("created_at", s(time)),
+            ("origin", origin),
+            ("items", Value::Array(items)),
+        ],
+    )
+    .map_err(|e| Error::Internal(e.to_string()))?;
+    let bytes = encode(&value);
+    if bytes.len() > 1_048_576 + RECORD_ITEMS * 1_600 {
+        return Err(Error::Workspace("quarantine record exceeds bound".into()));
+    }
+    Ok(bytes)
+}
 
 #[derive(Debug, Default)]
 pub(super) struct Report {
     pub complete: bool,
     pub quarantined: usize,
     pub deleted: usize,
+    trashed: usize,
+    snapshot_only: usize,
     quarantine: Option<String>,
     unsettled: Vec<(String, &'static str)>,
     dropped: usize,
@@ -33,10 +67,10 @@ impl Report {
                     "incomplete"
                 }),
             ),
-            ("trashed", n(0)),
+            ("trashed", n(self.trashed as u32)),
             ("quarantined", n(self.quarantined as u32)),
             ("deleted", n(self.deleted as u32)),
-            ("snapshot_only", n(0)),
+            ("snapshot_only", n(self.snapshot_only as u32)),
             ("quarantine", opt(self.quarantine.as_deref(), s)),
             (
                 "unsettled",
@@ -52,13 +86,14 @@ impl Report {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Item {
     pass: String,
     tree: &'static str,
     entry: CleanupEntry,
     decision: &'static str,
     reason: Option<&'static str>,
+    cause: Option<&'static str>,
 }
 impl Item {
     fn value(&self) -> Value {
@@ -72,6 +107,7 @@ impl Item {
             ("sha256", opt(self.entry.sha256.as_deref(), s)),
             ("decision", s(self.decision)),
             ("reason", opt(self.reason, s)),
+            ("cause", opt(self.cause, s)),
         ])
     }
     fn label(&self) -> String {
@@ -219,6 +255,7 @@ fn inventory(
                 entry,
                 decision,
                 reason,
+                cause: None,
             });
         }
     }
@@ -237,6 +274,7 @@ fn inventory(
                         entry,
                         decision: "quarantine",
                         reason: Some("too_many_entries"),
+                        cause: None,
                     });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -310,6 +348,8 @@ struct Cleanup<'a> {
     saved: Vec<(Value, PathBuf, String)>,
     index: usize,
     pending_objects: BTreeSet<(String, String, String)>,
+    bundle: PathBuf,
+    trash_items: Vec<Item>,
 }
 impl Cleanup<'_> {
     fn quarantine(&mut self, item: &Item, from: &Path, pass: &str) -> Result<(), Error> {
@@ -407,6 +447,7 @@ impl Cleanup<'_> {
                 },
                 decision: "quarantine",
                 reason: Some(reason),
+                cause: None,
             };
             let target = child(
                 &self
@@ -490,17 +531,13 @@ impl Cleanup<'_> {
             let result = match item.decision {
                 "quarantine" => self.quarantine(item, &from, &item.pass),
                 "delete" => self.delete(item, &from),
-                // The OS-trash protocol is deliberately not started until its
-                // availability and result reconciliation are implemented.
-                _ => {
-                    self.report.pending(item.label(), "pending");
-                    self.pending_objects.insert((
-                        item.tree.into(),
-                        item.entry.path.clone(),
-                        item.entry.object.clone(),
-                    ));
-                    continue;
+                "trash" => {
+                    let target = child(&self.bundle.join(item.tree), &item.entry.path);
+                    storage::cleanup_move(&from, &target, &item.entry.object)
+                        .map_err(|e| io(&target, e))
+                        .map(|()| self.trash_items.push(item.clone()))
                 }
+                _ => unreachable!("cleanup decision"),
             };
             if let Err(e) = result {
                 eprintln!("cpf: cleanup item {}: {e}", item.label());
@@ -542,7 +579,7 @@ pub(super) fn apply(
     plan: &publish::SnapshotPlan,
     path: &Path,
     txn: &str,
-    lease: JobLease,
+    lease: Arc<JobLease>,
 ) -> Report {
     let mut cleanup = Cleanup {
         plan,
@@ -554,6 +591,8 @@ pub(super) fn apply(
         saved: Vec::new(),
         index: 0,
         pending_objects: BTreeSet::new(),
+        bundle: PathBuf::new(),
+        trash_items: Vec::new(),
     };
     let mut lease = Some(lease);
     if let Err(e) = cleanup.run(&mut lease) {
@@ -566,7 +605,7 @@ pub(super) fn apply(
 }
 
 impl Cleanup<'_> {
-    fn run(&mut self, lease: &mut Option<JobLease>) -> Result<(), Error> {
+    fn run(&mut self, lease: &mut Option<Arc<JobLease>>) -> Result<(), Error> {
         self.time = crate::organisation::now()?;
         let journal = match retire::read(&self.path.join("journal.toml")) {
             Record::Valid(journal) if journal.phase == "retired" => journal,
@@ -603,7 +642,21 @@ impl Cleanup<'_> {
             self.report.pending(String::new(), "snapshot_unavailable");
             return Ok(());
         };
-        let items = inventory(self.path, 1, self.plan, &manifest)?;
+        self.bundle =
+            self.path
+                .join("trash")
+                .join(format!("{}.{}", journal.dir, journal.snapshot()));
+        let mut items = inventory(self.path, 1, self.plan, &manifest)?;
+        if items.iter().any(|i| i.decision == "trash") {
+            if let Err(cause) = storage::trash::available(&self.bundle) {
+                for item in items.iter_mut().filter(|i| i.decision == "trash") {
+                    item.decision = "quarantine";
+                    item.reason = Some("trash_unavailable");
+                    item.cause = Some(cause);
+                }
+                eprintln!("cpf: trash_unavailable{{{cause}}}; using quarantine");
+            }
+        }
         pass_record(
             &self.plan.workspace,
             &self.path.join("cleanup.json"),
@@ -613,6 +666,7 @@ impl Cleanup<'_> {
         storage::crash::point("archive.cleanup_planned");
         storage::crash::barrier("archive.cleanup_planned");
         self.moves(&items);
+        self.settle_trash(&manifest)?;
         // Pending items belong to their original pass. Do not relabel them as
         // new generations or finish a transaction until they can be settled.
         for pass in 2..=3 {
@@ -661,7 +715,7 @@ impl Cleanup<'_> {
         self.finish(lease)
     }
 
-    fn finish(&mut self, lease: &mut Option<JobLease>) -> Result<(), Error> {
+    fn finish(&mut self, lease: &mut Option<Arc<JobLease>>) -> Result<(), Error> {
         let lock = storage::WorkspaceLock::new(&self.plan.workspace)?;
         let guard = lock.acquire("archive cleanup finish")?;
         if self.report.quarantine.is_some() {
@@ -700,30 +754,18 @@ impl Cleanup<'_> {
                 }
                 saved.push(Value::Object(fields));
             }
-            let value = document(
-                "quarantine_record",
-                transport::platform(),
-                vec![
-                    ("id", s(self.txn)),
-                    ("created_at", s(&self.time)),
-                    (
-                        "origin",
-                        obj([
-                            ("kind", s("archive")),
-                            ("identity", s(&journal.identity)),
-                            ("dir", s(&journal.dir)),
-                            ("snapshot", s(journal.snapshot())),
-                            ("snapshot_path", native(&snapshot)),
-                        ]),
-                    ),
-                    ("items", Value::Array(saved)),
-                ],
-            )
-            .map_err(|e| Error::Internal(e.to_string()))?;
-            let bytes = encode(&value);
-            if bytes.len() > 1_048_576 + 56_390 * 1_600 {
-                return Err(Error::Workspace("quarantine record exceeds bound".into()));
-            }
+            let bytes = quarantine_record(
+                self.txn,
+                &self.time,
+                obj([
+                    ("kind", s("archive")),
+                    ("identity", s(&journal.identity)),
+                    ("dir", s(&journal.dir)),
+                    ("snapshot", s(journal.snapshot())),
+                    ("snapshot_path", native(&snapshot)),
+                ]),
+                saved,
+            )?;
             publish(&guard, &self.quarantine.join("record.json"), &bytes)?;
             storage::crash::point("archive.record_published");
         }
@@ -786,5 +828,86 @@ impl Cleanup<'_> {
             .map_err(|e| io(self.path, e))?;
         self.report.complete = true;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quarantine_record_bounds_cover_passes_redirects_and_vanished_items() {
+        // AR-5.11's live record inputs. Close/replay additions are recovery cells.
+        let prefix = [
+            "a".repeat(250),
+            "b".repeat(250),
+            "c".repeat(250),
+            "d".repeat(250),
+        ]
+        .join("/");
+        let path = |index: usize| format!("{prefix}/{index:020}");
+        let item = |pass: &str, path: String, reason: &str, outcome: &str| {
+            assert_eq!(path.len(), 1024);
+            obj([
+                ("pass", s(pass)),
+                // Omitted submit versions can supply this many delete items
+                // without exceeding the snapshot's 10,000-entry payload bound.
+                ("tree", s("submit")),
+                ("path", s(path)),
+                ("kind", s("file")),
+                ("size", u(268_435_456)),
+                ("sha256", s("a".repeat(64))),
+                ("reason", s(reason)),
+                ("outcome", s(outcome)),
+            ])
+        };
+        let mut items = Vec::new();
+        for index in 0..19_994 {
+            items.push(item("1", path(index), "replaced", "unsettled"));
+            items.push(item("redirect", path(index), "new", "quarantined"));
+        }
+        for pass in ["2", "3"] {
+            for index in 0..4_096 {
+                items.push(item(
+                    pass,
+                    path(index),
+                    if index % 2 == 0 { "vanished" } else { "new" },
+                    if index % 2 == 0 {
+                        "unsettled"
+                    } else {
+                        "quarantined"
+                    },
+                ));
+            }
+        }
+        let count = items.len();
+        let sid = "p-20261123T101500000Z-0123456789abcdef";
+        let snapshot = std::env::current_dir().unwrap().join("snapshots").join(sid);
+        let bytes = quarantine_record(
+            "20261123101500123-0123456789abcdef",
+            "2026-11-23T10:15:00.000Z",
+            obj([
+                ("kind", s("archive")),
+                ("identity", s("local:p")),
+                ("dir", s("p")),
+                ("snapshot", s(sid)),
+                ("snapshot_path", native(&snapshot)),
+            ]),
+            items,
+        )
+        .unwrap();
+        assert!(bytes.len() <= 1_048_576 + RECORD_ITEMS * 1_600);
+        let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let items = record["items"].as_array().unwrap();
+        assert_eq!(items.len(), count);
+        assert_eq!(count, 48_180);
+        let mut unique = BTreeSet::new();
+        for item in items {
+            assert!(serde_json::to_vec(item).unwrap().len() <= 1_600);
+            assert!(unique.insert((
+                item["pass"].as_str().unwrap(),
+                item["path"].as_str().unwrap()
+            )));
+        }
     }
 }

@@ -257,7 +257,7 @@ fn move_item(
 fn rename(
     from: &StorageDirectory,
     name: &OsStr,
-    to: &StorageDirectory,
+    #[cfg_attr(windows, allow(unused_variables))] to: &StorageDirectory,
     target: &Path,
 ) -> io::Result<()> {
     #[cfg(unix)]

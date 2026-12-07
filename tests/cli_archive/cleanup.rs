@@ -1,4 +1,4 @@
-//! Live cleanup fixtures. Crash replay and OS-trash reconciliation are separate.
+//! Live cleanup fixtures. Crash replay belongs to recovery.
 use super::publication::{output, published};
 use super::retirement::{command, journal, sides, transactions, wait};
 use super::*;
@@ -15,10 +15,20 @@ impl Drop for Running {
     }
 }
 fn at(f: &Fixture, mode: &str, point: &str, change: impl FnOnce()) -> (Output, Value) {
+    at_command(command(f, mode), point, change)
+}
+pub(super) fn at_command(command: Command, point: &str, change: impl FnOnce()) -> (Output, Value) {
+    let mut change = Some(change);
+    at_points(command, &[point], |_| change.take().unwrap()())
+}
+pub(super) fn at_points(
+    mut command: Command,
+    points: &[&str],
+    mut change: impl FnMut(&str),
+) -> (Output, Value) {
     let controls = Directory::new();
-    let mut command = command(f, mode);
     command
-        .env("CPF_STORAGE_PAUSE_AT", point)
+        .env("CPF_STORAGE_PAUSE_AT", points.join(","))
         .env("CPF_STORAGE_BARRIER_DIR", &controls.0)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -28,19 +38,26 @@ fn at(f: &Fixture, mode: &str, point: &str, change: impl FnOnce()) -> (Output, V
     // Drain through exit: dropping a child's stdout can affect concurrent tests.
     let reader = std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
-        let mut marker = String::new();
-        reader.read_line(&mut marker).unwrap();
-        tx.send(marker).unwrap();
         let mut bytes = Vec::new();
-        reader.read_to_end(&mut bytes).unwrap();
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line).unwrap() != 0 {
+            if line.starts_with(b"CPF-PAUSED ") {
+                tx.send(String::from_utf8(line.clone()).unwrap()).unwrap();
+            } else {
+                bytes.extend_from_slice(&line);
+            }
+            line.clear();
+        }
         bytes
     });
-    assert_eq!(
-        rx.recv_timeout(Duration::from_secs(15)).unwrap().trim(),
-        format!("CPF-PAUSED {point}")
-    );
-    change();
-    fs::write(controls.0.join(format!("{point}.release")), b"").unwrap();
+    for point in points {
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(15)).unwrap().trim(),
+            format!("CPF-PAUSED {point}")
+        );
+        change(point);
+        fs::write(controls.0.join(format!("{point}.release")), b"").unwrap();
+    }
     let status = wait(&mut child.0);
     let stdout = reader.join().unwrap();
     let mut stderr = Vec::new();
@@ -113,7 +130,7 @@ fn reused_uncertain_publication_must_be_synced_before_retirement() {
 
 #[test]
 fn revalidation_quarantines_edits_and_new_files_in_each_mode() {
-    // AR-5.01, with trash decisions held pending until the backend protocol lands.
+    // AR-5.01: the trash double retains the same inode as the real rename backend.
     for mode in ["quarantine", "delete", "trash"] {
         let f = Fixture::new();
         let (out, report) = at(&f, mode, "archive.phase_retired", || {
@@ -121,11 +138,7 @@ fn revalidation_quarantines_edits_and_new_files_in_each_mode() {
             fs::write(retired.join("main.cpp"), b"edited after retirement").unwrap();
             fs::write(retired.join("helper2.hpp"), b"new helper").unwrap();
         });
-        assert_eq!(
-            out.status.code(),
-            Some(if mode == "trash" { 9 } else { 0 }),
-            "{out:?}"
-        );
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
         let files = quarantine(&f, &report)
             .join("files")
             .join("1")
@@ -135,18 +148,10 @@ fn revalidation_quarantines_edits_and_new_files_in_each_mode() {
             b"edited after retirement"
         );
         assert_eq!(fs::read(files.join("helper2.hpp")).unwrap(), b"new helper");
-        if mode != "trash" {
-            let saved = record(&f, &report);
-            assert_eq!(reason(&saved, "main.cpp"), "divergent");
-            assert_eq!(reason(&saved, "helper2.hpp"), "new");
-            assert!(transactions(&f).is_empty());
-        } else {
-            let items: Value = serde_json::from_slice(
-                &fs::read(transactions(&f).remove(0).join("cleanup.json")).unwrap(),
-            )
-            .unwrap();
-            assert_eq!(reason(&items, "main.cpp"), "divergent");
-        }
+        let saved = record(&f, &report);
+        assert_eq!(reason(&saved, "main.cpp"), "divergent");
+        assert_eq!(reason(&saved, "helper2.hpp"), "new");
+        assert!(transactions(&f).is_empty());
     }
 }
 
@@ -431,10 +436,43 @@ fn unavailable_or_altered_snapshot_moves_nothing() {
 
 #[test]
 fn old_workspace_path_is_outside_cleanup_and_human_output_reports_completion() {
-    // AR-5.15 live cleanup; no cleanup step consults the old problem directory.
+    // AR-5.15: resume is a recovery cell; the other commands work on the new
+    // workspace generation while the retired transaction still owns its lease.
     let f = Fixture::new();
-    let (out, report) = at(&f, "delete", "archive.phase_retired", || {
+    f.write(
+        "problems/q/problem.toml",
+        "schema=1\n[problem]\nid='local:q'\n",
+    );
+    let (out, report) = at(&f, "delete", "archive.cleanup_planned", || {
         f.write("problems/p/main.cpp", b"new workspace generation");
+        let original = object_identity(&f.path("problems/p/main.cpp"));
+        for (args, code) in [
+            (&["status", "--all"][..], 8),
+            (&["fsck"][..], 0),
+            (&["fsck", "--apply"][..], 0),
+            (&["clean", "--apply"][..], 0),
+            (&["tag", "q", "new-generation"][..], 0),
+        ] {
+            let output = f.command(args).output().unwrap();
+            assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+            if args[0] == "status" || args[0] == "fsck" {
+                let text = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(text.contains("problem.toml"), "{text}");
+                assert!(
+                    text.contains("missing") || text.contains("without"),
+                    "{text}"
+                );
+            }
+            assert_eq!(
+                fs::read(f.path("problems/p/main.cpp")).unwrap(),
+                b"new workspace generation"
+            );
+            assert_eq!(object_identity(&f.path("problems/p/main.cpp")), original);
+        }
     });
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(report["problems"][0]["cleanup"]["state"], "complete");
@@ -455,6 +493,91 @@ fn old_workspace_path_is_outside_cleanup_and_human_output_reports_completion() {
         text.contains("complete") && text.contains("quarantined"),
         "{text}"
     );
+}
+
+#[test]
+fn a_long_native_path_collapses_at_its_nearest_recordable_ancestor() {
+    // AR-5.07: 2,000 bytes, portable components, no raw names on APFS.
+    let f = Fixture::new();
+    let mut relative = String::new();
+    let (out, report) = at(&f, "delete", "archive.phase_retired", || {
+        let mut path = transactions(&f).remove(0).join("retired");
+        for index in 0..20 {
+            let component = format!(
+                "{index:02}{}",
+                "x".repeat(if index == 19 { 96 } else { 97 })
+            );
+            path.push(&component);
+            if !relative.is_empty() {
+                relative.push('/');
+            }
+            relative.push_str(&component);
+            fs::create_dir(&path).unwrap();
+        }
+        path.push("z");
+        relative.push_str("/z");
+        assert_eq!(relative.len(), 2000);
+        fs::write(path, b"long path content").unwrap();
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let saved = record(&f, &report);
+    let items = saved["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item["kind"], "subtree");
+    assert_eq!(item["reason"], "unrecordable_name");
+    let ancestor = item["path"].as_str().unwrap();
+    assert!(ancestor.len() <= 1024);
+    assert_eq!(ancestor.split('/').count(), 10);
+    let path = entry_path(
+        &quarantine(&f, &report)
+            .join("files")
+            .join("1")
+            .join("problem"),
+        &relative,
+    );
+    assert_eq!(fs::read(path).unwrap(), b"long path content");
+    assert!(serde_json::to_vec(item).unwrap().len() <= 1600);
+    assert_eq!(item["files"], "1");
+    assert!(transactions(&f).is_empty());
+}
+
+#[test]
+fn excess_entries_collapse_the_whole_tree_without_losing_content() {
+    // AR-5.07: overflow is decided before anything moves.
+    let f = Fixture::new();
+    let (out, report) = at(&f, "delete", "archive.phase_retired", || {
+        let retired = transactions(&f).remove(0).join("retired");
+        for index in 0..19_999 {
+            fs::write(retired.join(format!("extra-{index:05}")), b"x").unwrap();
+        }
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let saved = record(&f, &report);
+    let items = saved["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["path"], "");
+    assert_eq!(items[0]["kind"], "subtree");
+    assert_eq!(items[0]["reason"], "too_many_entries");
+    assert_eq!(items[0]["files"], "20001");
+    let tree = quarantine(&f, &report)
+        .join("files")
+        .join("1")
+        .join("problem");
+    assert_eq!(fs::read_dir(&tree).unwrap().count(), 20_001);
+    for index in 0..19_999 {
+        assert_eq!(
+            fs::read(tree.join(format!("extra-{index:05}"))).unwrap(),
+            b"x"
+        );
+    }
+    assert_eq!(fs::read(tree.join("main.cpp")).unwrap(), b"int main() {}\n");
+    assert_eq!(
+        fs::read(tree.join("problem.toml")).unwrap(),
+        BASE.as_bytes()
+    );
+    assert!(serde_json::to_vec(&saved).unwrap().len() <= 1_048_576 + 56_390 * 1600);
+    assert!(transactions(&f).is_empty());
 }
 
 #[test]

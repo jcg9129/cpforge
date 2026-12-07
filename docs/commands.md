@@ -706,11 +706,12 @@ with another cleanup mode it reports `snapshot_only`, reason
 reports `snapshot_only`, reason `snapshot_durability_uncertain` (9), with a
 `durability_uncertain` warning.
 
-Plans that require retirement refuse with “archive retirement: not available yet”
-(2) before any archive-root write. Retirement, cleanup, pending-transaction
-recovery, `--resume`, `--close`, contest archives, `cpf quarantine` and `cpf restore`
-remain unavailable. Listing and searching snapshots in archive roots are also
-planned. Network filesystems warn `network_root` and do not block publication;
+Retirement and live cleanup support `trash`, `quarantine` and `delete`.
+Trash files are bundled, sent to the OS trash and reconciled before any
+fallback to quarantine. Interrupted cleanup, `--resume`, `--close`, contest
+archives, `cpf quarantine` and `cpf restore` remain unavailable. Listing and
+searching snapshots in archive roots are also planned.
+Network filesystems warn `network_root` and do not block publication;
 network and cloud-synced roots are outside the storage guarantees (cloud sync
 cannot be detected). Root arguments require absolute paths or `~/` (7).
 
@@ -767,7 +768,7 @@ profiles selected with `--keep-profile`. `--to <dir>` replaces the root for one 
 it is not in `roots`. No root from any source is a configuration error
 (7).
 
-**Retirement and cleanup (planned).** The snapshot is complete and verified
+**Retirement and cleanup.** The snapshot is complete and verified
 before anything in the workspace changes. Then the problem directory is
 renamed into `.cpforge/archive/<txn>/` and cleaned up by `--cleanup`
 (archive contract §6):
@@ -779,6 +780,14 @@ renamed into `.cpforge/archive/<txn>/` and cleaned up by `--cleanup`
 - `delete`: removed after a last check; the plan warns that bytes written
   later through a file already open are lost;
 - `keep` (available now): snapshot only (an export); the workspace is not changed.
+
+On Linux, trash requires a writable home trash on the same mount as the
+workspace, including the trash's `files/` directory. Otherwise cleanup uses
+quarantine. On macOS, cleanup uses the in-process `NSFileManager` API.
+On Windows, a disabled Recycle Bin or a bin too small for the bundle can
+cause the shell to destroy it; cpf cannot query these settings in advance.
+A backend that copies instead of renaming can also lose writes made through
+an already-open handle during its call. Quarantine preserves those writes.
 
 A file that changed since the snapshot, or appeared after the plan, goes
 to the quarantine in every mode, and under `delete` so do the files the plan

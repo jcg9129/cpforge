@@ -32,6 +32,7 @@ pub(crate) mod recovery;
 pub(crate) mod stress_failures;
 pub(crate) mod submit_external;
 mod sys;
+pub(crate) mod trash;
 mod walk;
 
 use std::fmt;

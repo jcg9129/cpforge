@@ -216,6 +216,9 @@ impl Fixture {
             .env_remove("CPF_STORAGE_ARCHIVE_TOTAL_BYTES")
             .env_remove("CPF_STORAGE_ARCHIVE_FAULT")
             .env_remove("CPF_STORAGE_RETIRE_FAULT")
+            .env_remove("CPF_STORAGE_TRASH_BACKEND")
+            .env_remove("CPF_STORAGE_TRASH_DIR")
+            .env_remove("CPF_STORAGE_TRASH_COUNT")
             .env_remove("CPF_STORAGE_ARCHIVE_FILESYSTEM")
             .env_remove("CPF_STORAGE_FSYNC_TRACE");
         c
@@ -1634,3 +1637,7 @@ mod retirement;
 #[cfg(feature = "storage-test-hooks")]
 #[path = "cli_archive/cleanup.rs"]
 mod cleanup;
+
+#[cfg(feature = "storage-test-hooks")]
+#[path = "cli_archive/trash.rs"]
+mod trash;

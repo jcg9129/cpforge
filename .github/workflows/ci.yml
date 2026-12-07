@@ -104,6 +104,19 @@ jobs:
             | jq -r 'select(.reason == "compiler-artifact" and .target.name == "storage" and .profile.test == true) | .executable')
           test -x "$test_binary"
           sudo "$test_binary" --exact linux_bind_mount_boundary --ignored --nocapture
+      - name: Verify archive trash on disposable volumes
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_binary=$(cargo test --all-features --locked --test cli_archive --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "cli_archive" and .profile.test == true) | .executable')
+          test -x "$test_binary"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo "$test_binary" --exact trash::linux_mounts::home_and_files_mount_boundaries_never_call_the_backend --ignored --nocapture
+          else
+            "$test_binary" --exact trash::real_macos_trash_uses_nsfilemanager_with_an_empty_path --ignored --nocapture
+          fi
 
   archive-limits:
     timeout-minutes: 20
