@@ -323,7 +323,7 @@ impl SnapshotPlan {
                 finish_file(&file, &path)?;
             }
             copied += 1;
-            storage::crash::point("archive.copied");
+            storage::crash::indexed_point("archive.copied", copied);
             storage::crash::barrier(&format!("archive.copied#{copied}"));
         }
         problem.ok_or_else(|| changed("problem.toml"))

@@ -426,7 +426,9 @@ mod hooks {
             .unwrap();
         assert!(!out.status.success(), "{out:?}");
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("CPF-CRASH-AT archive."),
+            String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .any(|line| line == format!("CPF-CRASH-AT {point}")),
             "{out:?}"
         );
         assert_eq!(published(f).len(), 1);

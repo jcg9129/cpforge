@@ -634,7 +634,11 @@ mod hooks {
             c.env("CPF_STORAGE_CRASH_AT", point);
             let out = c.output().unwrap();
             assert!(!out.status.success(), "{out:?}");
-            assert!(String::from_utf8_lossy(&out.stderr).contains("CPF-CRASH-AT archive."));
+            assert!(
+                String::from_utf8_lossy(&out.stderr)
+                    .lines()
+                    .any(|line| line == format!("CPF-CRASH-AT {point}"))
+            );
             assert_eq!(snapshot(&f.workspace.0), before);
             assert_eq!(
                 published(&f).len(),

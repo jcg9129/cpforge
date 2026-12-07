@@ -688,6 +688,9 @@ pub(crate) fn run(
     args: crate::cli::ArchiveArgs,
     config: Option<PathBuf>,
 ) -> Result<ExitCode, Error> {
+    if let Some(txn) = &args.close {
+        return cleanup::close::run(txn, args.apply);
+    }
     let mut delivery = transport::Delivery::stdout();
     if args.json {
         delivery.preflight()?;

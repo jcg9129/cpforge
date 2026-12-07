@@ -28,7 +28,7 @@ fn token(value: &str, choices: &[&'static str]) -> Result<&'static str, Error> {
         .find(|choice| *choice == value)
         .ok_or_else(|| invalid("invalid token"))
 }
-fn reason(value: &Json, key: &str) -> Result<Option<&'static str>, Error> {
+pub(super) fn reason(value: &Json, key: &str) -> Result<Option<&'static str>, Error> {
     match value.get(key) {
         Some(Json::Null) => Ok(None),
         Some(Json::String(value)) => token(
@@ -79,7 +79,7 @@ fn digest(value: &Json) -> Result<Option<String>, Error> {
         _ => Err(invalid("sha256")),
     }
 }
-fn bytes(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Error> {
+pub(super) fn bytes(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Error> {
     let read = (|| {
         let directory = storage::StorageDirectory::open(
             path.parent()
@@ -100,7 +100,7 @@ fn bytes(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Error> {
         Err(e) => Err(io(path, e)),
     }
 }
-fn json(path: &Path, kind: &str, limit: usize) -> Result<Option<Json>, Error> {
+pub(super) fn json(path: &Path, kind: &str, limit: usize) -> Result<Option<Json>, Error> {
     let Some(bytes) = bytes(path, limit)? else {
         return Ok(None);
     };
@@ -114,14 +114,14 @@ fn json(path: &Path, kind: &str, limit: usize) -> Result<Option<Json>, Error> {
     }
     Ok(Some(value))
 }
-fn items(value: &Json, limit: usize) -> Result<&[Json], Error> {
+pub(super) fn items(value: &Json, limit: usize) -> Result<&[Json], Error> {
     let items = value["items"].as_array().ok_or_else(|| invalid("items"))?;
     if items.len() > limit || items.iter().any(|i| i.to_string().len() > 1600) {
         return Err(invalid("item bound"));
     }
     Ok(items)
 }
-fn time(value: &Json) -> Result<&str, Error> {
+pub(super) fn time(value: &Json) -> Result<&str, Error> {
     let time = text(value, "created_at")?;
     if !matches!(time.len(), 20 | 24) || !crate::organisation::timestamp_valid(time) {
         return Err(invalid("created_at"));
@@ -148,7 +148,7 @@ fn entry(value: &Json) -> Result<CleanupEntry, Error> {
         reason: None,
     })
 }
-fn decode_item(value: &Json, pass: usize, planned: &[Entry]) -> Result<Item, Error> {
+pub(super) fn decode_item(value: &Json, pass: usize, planned: &[Entry]) -> Result<Item, Error> {
     if text(value, "pass")? != pass.to_string() {
         return Err(invalid("item pass"));
     }
@@ -166,9 +166,11 @@ fn decode_item(value: &Json, pass: usize, planned: &[Entry]) -> Result<Item, Err
     if let Some(wanted) = wanted {
         entry.exec = wanted.data.exec;
     }
-    if decision == "delete" && entry.kind == "file" && (wanted.is_none() || entry.sha256.is_none())
+    if matches!(decision, "delete" | "trash")
+        && entry.kind == "file"
+        && (wanted.is_none() || entry.sha256.is_none())
     {
-        return Err(invalid("delete without revalidated plan entry"));
+        return Err(invalid("destructive item without revalidated plan entry"));
     }
     let item_reason = reason(value, "reason")?;
     if decision == "quarantine" && item_reason.is_none() {
@@ -178,12 +180,12 @@ fn decode_item(value: &Json, pass: usize, planned: &[Entry]) -> Result<Item, Err
     if decision == "trash" && entry.kind != "file" {
         return Err(invalid("non-file trash item"));
     }
-    if decision == "delete" && entry.kind == "file" {
+    if matches!(decision, "delete" | "trash") && entry.kind == "file" {
         let wanted = &wanted
-            .ok_or_else(|| invalid("missing delete plan entry"))?
+            .ok_or_else(|| invalid("missing destructive plan entry"))?
             .data;
         if wanted.directory || wanted.size != entry.size || wanted.sha256 != entry.sha256 {
-            return Err(invalid("delete item differs from plan"));
+            return Err(invalid("destructive item differs from plan"));
         }
     }
     Ok(Item {
@@ -195,7 +197,7 @@ fn decode_item(value: &Json, pass: usize, planned: &[Entry]) -> Result<Item, Err
         cause,
     })
 }
-fn plan(path: &Path) -> Result<Vec<Entry>, Error> {
+pub(super) fn plan(path: &Path) -> Result<Vec<Entry>, Error> {
     let value = json(
         &path.join("plan.json"),
         "archive_plan_inventory",
@@ -280,7 +282,7 @@ impl Cleanup<'_> {
             Ok(())
         }
     }
-    fn redirects(&mut self, item: &Item, staging: &Path) -> Result<bool, Error> {
+    pub(super) fn redirects(&mut self, item: &Item, staging: &Path) -> Result<bool, Error> {
         let path = self
             .path
             .join("redirect")
@@ -410,7 +412,7 @@ impl Cleanup<'_> {
             }
             "trash" => {
                 let target = child(&self.bundle.join(item.tree), &item.entry.path);
-                if owns(&target, &item.entry.object)? {
+                if inspect(&target)?.is_some() {
                     if self.dry {
                         self.report.pending(item.label(), "pending");
                     }
@@ -419,7 +421,7 @@ impl Cleanup<'_> {
                     if self.dry {
                         self.report.pending(item.label(), "pending");
                     } else {
-                        storage::cleanup_move(&from, &target, &item.entry.object)
+                        storage::cleanup_capture(&from, &target, &item.entry.object, self.index)
                             .map_err(|e| io(&target, e))?;
                         self.trash_items.push(item.clone());
                     }
@@ -501,6 +503,12 @@ impl Cleanup<'_> {
                 }
                 items
             };
+            for (offset, item) in items.iter().filter(|i| i.entry.kind != "dir").enumerate() {
+                self.item_indices.insert(
+                    (item.pass.clone(), item.tree, item.entry.path.clone()),
+                    self.index + offset + 1,
+                );
+            }
             // A marked call must be reconciled before any other moves. A result
             // is durable authority and must never trigger another trash call.
             let trash_settled = pass == 1 && self.replay_trash(&items, manifest)?;
@@ -520,6 +528,11 @@ impl Cleanup<'_> {
                             .join(format!("{}.toml", self.index)),
                     );
                 } else if item.decision == "trash" {
+                    self.redirects.insert(
+                        self.path
+                            .join("redirect")
+                            .join(format!("{}.toml", self.index)),
+                    );
                     self.staging_paths.insert(
                         child(&self.bundle.join(item.tree), &item.entry.path),
                         item.entry.object.clone(),
@@ -547,7 +560,7 @@ impl Cleanup<'_> {
                     ));
                 }
                 if !self.dry {
-                    storage::crash::point("archive.item_moved");
+                    storage::crash::indexed_point("archive.item_moved", self.index);
                     storage::crash::barrier(&format!("archive.item_moved#{}", self.index));
                 }
             }
@@ -646,8 +659,11 @@ pub(in crate::archive) fn teardown(guard: &WorkspaceGuard<'_>, path: &Path) -> R
     }
     check_teardown(guard, path)?;
     let redirects = path.join("redirect");
+    let mut removed = 0;
     for entry in list(&redirects)? {
         fs::remove_file(&entry).map_err(|e| io(&entry, e))?;
+        removed += 1;
+        storage::crash::indexed_point("archive.teardown", removed);
     }
     if redirects.try_exists().map_err(|e| io(&redirects, e))? {
         fs::remove_dir(&redirects).map_err(|e| io(&redirects, e))?;
@@ -655,7 +671,10 @@ pub(in crate::archive) fn teardown(guard: &WorkspaceGuard<'_>, path: &Path) -> R
     for name in RECORDS.iter().filter(|n| **n != "redirect") {
         let entry = path.join(name);
         match fs::remove_file(&entry) {
-            Ok(()) => storage::crash::point("archive.teardown"),
+            Ok(()) => {
+                removed += 1;
+                storage::crash::indexed_point("archive.teardown", removed);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(io(&entry, e)),
         }
@@ -694,6 +713,7 @@ pub(in crate::archive) fn recover(
         dry: false,
         saved: Vec::new(),
         index: 0,
+        item_indices: BTreeMap::new(),
         pending_objects: BTreeSet::new(),
         bundle: PathBuf::new(),
         trash_items: Vec::new(),
@@ -714,7 +734,14 @@ impl Cleanup<'_> {
         items: Vec<Item>,
         outcomes: Vec<(&str, Option<&'static str>)>,
     ) -> Result<(), Error> {
+        let previous_index = self.index;
         for (mut item, (outcome, reason)) in items.into_iter().zip(outcomes) {
+            self.index =
+                self.item_indices[&(item.pass.clone(), item.tree, item.entry.path.clone())];
+            let from = child(&self.bundle.join(item.tree), &item.entry.path);
+            if self.redirects(&item, &from)? {
+                continue;
+            }
             match outcome {
                 "trash" => self.report.trashed += 1,
                 "snapshot_only" => self.report.snapshot_only += 1,
@@ -728,7 +755,7 @@ impl Cleanup<'_> {
                         }
                     }
                     if !self.dry {
-                        storage::crash::point("archive.trash_fallback");
+                        storage::crash::indexed_point("archive.trash_fallback", self.index);
                         storage::crash::barrier("archive.trash_fallback");
                     }
                 }
@@ -737,6 +764,7 @@ impl Cleanup<'_> {
                     .pending(item.label(), reason.unwrap_or("pending")),
             }
         }
+        self.index = previous_index;
         Ok(())
     }
     fn replay_trash(&mut self, pass: &[Item], manifest: &Json) -> Result<bool, Error> {
@@ -883,6 +911,7 @@ pub(in crate::archive) fn inspect_report(
         dry: true,
         saved: Vec::new(),
         index: 0,
+        item_indices: BTreeMap::new(),
         pending_objects: BTreeSet::new(),
         bundle: PathBuf::new(),
         trash_items: Vec::new(),

@@ -78,11 +78,13 @@
 //! `archive.delete_moved#i`, `archive.before_unlink#i`,
 //! `archive.redirect_recorded#i`, `archive.redirected#i`,
 //! `archive.delete_pruned#i`, `archive.sweep_planned#n`, `archive.swept`,
-//! `archive.record_published`, `archive.finishing`, `archive.teardown#k`.
+//! `archive.record_published`, `archive.finishing`, `archive.teardown#k`,
+//! `archive.closing`, `archive.close_moved#k`. Item selectors use the item's
+//! logical journal index, even when earlier items were skipped during replay.
 //! Cleanup barriers include `archive.cleanup_record_temp_synced` (under the
 //! record's workspace lock), `archive.cleanup_planned`,
 //! `archive.before_item_move#i`, `archive.item_moved#i`,
-//! `archive.before_delete_move#i` (identity checked, before capture),
+//! `archive.before_delete_move#i` (identity checked, before delete or trash capture),
 //! `archive.delete_moved#i`, `archive.before_unlink#i`, `archive.sweep_planned#n`.
 //! Archive plan barriers: `archive.plan_unlocked` (locked records and source
 //! identities captured, before inventory), `archive.plan_before_payload`
@@ -202,7 +204,7 @@ pub(crate) fn point(name: &'static str) {
         *count += 1;
         if *count == occurrence {
             let mut stderr = std::io::stderr().lock();
-            let _ = writeln!(stderr, "CPF-CRASH-AT {name}");
+            let _ = writeln!(stderr, "CPF-CRASH-AT {setting}");
             let _ = stderr.flush();
             std::process::abort();
         }

@@ -76,8 +76,28 @@ pub(super) fn run(selected: Option<&str>, apply: bool) -> Result<(Vec<Value>, Ex
             .try_exists()
             .map_err(|e| io(&path, e))?
         {
-            eprintln!("cpf: archive {name}: closing requires close recovery");
-            incomplete = true;
+            let owner = match job::probe(&path) {
+                job::ProbeOutcome::Held => {
+                    eprintln!("cpf: archive {name}: lease_held; skipped");
+                    continue;
+                }
+                job::ProbeOutcome::Failed(e) => return Err(io(&path, e)),
+                job::ProbeOutcome::Acquired(probe) => Some(probe.into_archive_owner()),
+                job::ProbeOutcome::Absent => None,
+            };
+            readable = true;
+            if apply {
+                match cleanup::close::continue_close(&guard, &path, owner) {
+                    Ok(complete) => incomplete |= !complete,
+                    Err(e) => {
+                        eprintln!("cpf: {e}");
+                        incomplete = true;
+                    }
+                }
+            } else {
+                eprintln!("cpf: archive {name}: closing; pending");
+                incomplete = true;
+            }
             continue;
         }
         let journal = match retire::read(&path.join("journal.toml")) {

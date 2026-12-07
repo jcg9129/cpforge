@@ -83,11 +83,10 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             Command::Fetch(_) => Some("fetch"),
             Command::InteractorTest { .. } => Some("interactor-test"),
             Command::Archive(args)
-                if args.close.is_some()
-                    || args
-                        .target
-                        .as_deref()
-                        .is_some_and(|t| t.starts_with("contest:")) =>
+                if args
+                    .target
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("contest:")) =>
             {
                 Some("archive")
             }

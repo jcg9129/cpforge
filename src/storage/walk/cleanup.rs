@@ -18,6 +18,17 @@ pub(crate) struct CleanupEntry {
 }
 
 fn inspect(parent: &File, name: &OsStr, path: &Path) -> io::Result<CleanupEntry> {
+    inspect_open(parent, name, path, false).map(|(entry, _)| entry)
+}
+
+// Retain the exact hashed handle until deletion completes. In particular this
+// prevents inode reuse between validation and the final name/identity check.
+fn inspect_open(
+    parent: &File,
+    name: &OsStr,
+    path: &Path,
+    deleting: bool,
+) -> io::Result<(CleanupEntry, Option<File>)> {
     let info = native::info(parent, name, path)?;
     let mut entry = CleanupEntry {
         path: String::new(),
@@ -38,10 +49,11 @@ fn inspect(parent: &File, name: &OsStr, path: &Path) -> io::Result<CleanupEntry>
         reason: None,
     };
     if info.kind != Kind::File {
-        return Ok(entry);
+        return Ok((entry, None));
     }
+    let mut held = None;
     let hashed = (|| {
-        let mut file = open_read(parent, name, path)?;
+        let mut file = open_checked(parent, name, path, deleting)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() || sys::is_link(&metadata) || sys::identity(&file)? != info.identity
         {
@@ -71,12 +83,32 @@ fn inspect(parent: &File, name: &OsStr, path: &Path) -> io::Result<CleanupEntry>
         }
         entry.size = size;
         entry.sha256 = Some(format!("{:x}", digest.finalize()));
+        held = Some(file);
         Ok(())
     })();
     if hashed.is_err() {
         entry.reason = Some("unreadable");
     }
-    Ok(entry)
+    Ok((entry, held))
+}
+
+#[cfg(unix)]
+fn open_checked(parent: &File, name: &OsStr, path: &Path, _deleting: bool) -> io::Result<File> {
+    open_read(parent, name, path)
+}
+
+#[cfg(windows)]
+fn open_checked(parent: &File, name: &OsStr, path: &Path, deleting: bool) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_OPEN_REPARSE_POINT};
+    if !deleting {
+        return open_read(parent, name, path);
+    }
+    fs::OpenOptions::new()
+        // GENERIC_READ plus DELETE, required by FileDispositionInfo.
+        .access_mode(0x8000_0000 | DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
 }
 
 pub(crate) fn cleanup_inspect(path: &Path) -> io::Result<CleanupEntry> {
@@ -363,7 +395,7 @@ pub(crate) fn cleanup_unlink(path: &Path, expected: &CleanupEntry, index: usize)
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::other("missing name"))?;
-    let actual = inspect(&parent.file, name, path)?;
+    let (actual, held) = inspect_open(&parent.file, name, path, true)?;
     if actual.object != expected.object
         || actual.kind != "file"
         || actual.sha256.is_none()
@@ -373,14 +405,39 @@ pub(crate) fn cleanup_unlink(path: &Path, expected: &CleanupEntry, index: usize)
     {
         return Err(io::Error::other("delete file changed"));
     }
+    let held = held.ok_or_else(|| io::Error::other("delete file not verified"))?;
+    let verified = sys::identity(&held)?;
     super::super::crash::indexed_point("archive.before_unlink", index);
     super::super::crash::barrier(&format!("archive.before_unlink#{index}"));
     // A name replaced after hashing must never unlink the new generation.
     // In-place writes after the final hash retain the documented delete caveat.
-    if object(native::info(&parent.file, name, path)?.identity) != expected.object {
+    if native::info(&parent.file, name, path)?.identity != verified {
         return Err(io::Error::other("delete file replaced after hash"));
     }
+    #[cfg(unix)]
     native::remove(&parent.file, name, path, Kind::File, false)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+        };
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: the live handle is the regular file just hashed, opened with
+        // DELETE access; the input buffer has the native disposition layout.
+        if unsafe {
+            SetFileInformationByHandle(
+                held.as_raw_handle(),
+                FileDispositionInfo,
+                (&disposition as *const FILE_DISPOSITION_INFO).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    drop(held);
     sync_directory(&parent)
 }
 

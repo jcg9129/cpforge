@@ -24,6 +24,95 @@ fn result_item(item: &Item, outcome: &str, reason: Option<&str>) -> Value {
 }
 
 impl Cleanup<'_> {
+    // Validate captured contents, not just the source observed before rename.
+    // Rejections use the same durable redirect protocol as delete captures.
+    fn validate_bundle(&mut self, items: &[Item]) -> Result<bool, Error> {
+        let previous_index = self.index;
+        let result = self.validate_bundle_items(items);
+        self.index = previous_index;
+        result
+    }
+
+    fn validate_bundle_items(&mut self, items: &[Item]) -> Result<bool, Error> {
+        let mut intact = true;
+        for item in items {
+            self.index =
+                self.item_indices[&(item.pass.clone(), item.tree, item.entry.path.clone())];
+            let path = child(&self.bundle.join(item.tree), &item.entry.path);
+            if self.redirects(item, &path)? {
+                intact = false;
+                continue;
+            }
+            let actual = match storage::cleanup_inspect(&path) {
+                Ok(actual) => actual,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    intact = false;
+                    continue;
+                }
+                Err(e) => return Err(io(&path, e)),
+            };
+            let planned = self
+                .entries
+                .iter()
+                .find(|e| e.tree == item.tree && e.data.path == item.entry.path);
+            let verified = planned.is_some_and(|p| {
+                !p.data.directory
+                    && actual.object == item.entry.object
+                    && actual.kind == "file"
+                    && actual.reason.is_none()
+                    && same(&actual, p.data.size, p.data.exec, p.data.sha256.as_deref())
+                    && same(
+                        &actual,
+                        item.entry.size,
+                        item.entry.exec,
+                        item.entry.sha256.as_deref(),
+                    )
+            });
+            if !verified {
+                self.redirect(item, &path, actual)?;
+                intact = false;
+            }
+        }
+        // Unexpected content in a bundle also blocks the entire backend call.
+        // The bounded inventory rehashes all recorded files as the last check.
+        let entries = storage::cleanup_inventory(&self.bundle, FIRST_LIMIT)
+            .map_err(|e| io(&self.bundle, e))?;
+        let mut seen = BTreeSet::new();
+        for entry in entries {
+            if entry.path.is_empty() && entry.kind == "dir" {
+                continue;
+            }
+            let Some(item) = items.iter().find(|item| entry.path == item.label()) else {
+                // Only directories needed to hold recorded files are structural
+                // bundle entries. An unexpected empty directory also blocks trash.
+                let prefix = format!("{}/", entry.path);
+                intact &= entry.kind == "dir"
+                    && items.iter().any(|item| item.label().starts_with(&prefix));
+                continue;
+            };
+            seen.insert(item.label());
+            let verified = entry.object == item.entry.object
+                && entry.kind == "file"
+                && entry.reason.is_none()
+                && same(
+                    &entry,
+                    item.entry.size,
+                    item.entry.exec,
+                    item.entry.sha256.as_deref(),
+                );
+            if !verified {
+                // The final bundle walk may itself find a replacement that
+                // appeared after the per-item hash. Preserve that capture too.
+                self.index =
+                    self.item_indices[&(item.pass.clone(), item.tree, item.entry.path.clone())];
+                let path = child(&self.bundle.join(item.tree), &item.entry.path);
+                self.redirect(item, &path, entry)?;
+                intact = false;
+            }
+        }
+        Ok(intact && seen.len() == items.len())
+    }
+
     pub(super) fn settle_trash(&mut self, manifest: &serde_json::Value) -> Result<(), Error> {
         self.reconcile_trash(manifest, None)
     }
@@ -76,21 +165,7 @@ impl Cleanup<'_> {
             .collect();
         let mut called = false;
         let mut backend_error = None;
-        let mut intact = present(&self.bundle, &bundle_object)?;
-        for (item, path) in items.iter().zip(&paths) {
-            intact &= present(path, &item.entry.object)?;
-        }
-        if intact {
-            // The backend receives a directory, so every non-directory inside
-            // it must be one of the recorded objects before it can be sent.
-            let entries = storage::cleanup_inventory(&self.bundle, FIRST_LIMIT)
-                .map_err(|e| io(&self.bundle, e))?;
-            for entry in entries.iter().filter(|e| e.kind != "dir") {
-                intact &= items
-                    .iter()
-                    .any(|item| entry.path == item.label() && entry.object == item.entry.object);
-            }
-        }
+        let intact = present(&self.bundle, &bundle_object)? && self.validate_bundle(&items)?;
         if unavailable.is_none() && intact {
             called = true;
             storage::crash::fsync_trace("trash-call", &self.bundle);
@@ -103,18 +178,15 @@ impl Cleanup<'_> {
                 && result.as_ref().is_err_and(|e| e.sharing)
                 && present(&self.bundle, &bundle_object)?
             {
-                let mut intact = true;
-                for (item, path) in items.iter().zip(&paths) {
-                    intact &= present(path, &item.entry.object)?;
-                }
-                if intact {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                    // Availability can change during the backoff too.
-                    if storage::trash::available(&self.bundle).is_ok() {
-                        storage::crash::fsync_trace("trash-call", &self.bundle);
-                        result = storage::trash::delete(&self.bundle, &paths);
-                        storage::crash::point("archive.trash_called");
-                    }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                // Rehash after the backoff, immediately before a second call.
+                if storage::trash::available(&self.bundle).is_ok()
+                    && present(&self.bundle, &bundle_object)?
+                    && self.validate_bundle(&items)?
+                {
+                    storage::crash::fsync_trace("trash-call", &self.bundle);
+                    result = storage::trash::delete(&self.bundle, &paths);
+                    storage::crash::point("archive.trash_called");
                 }
             }
             if let Err(error) = result {
@@ -150,7 +222,16 @@ impl Cleanup<'_> {
             .collect();
         let mut outcomes = Vec::with_capacity(items.len());
         for (item, path) in items.iter().zip(&paths) {
-            let fate = if moved {
+            let index = self.item_indices[&(item.pass.clone(), item.tree, item.entry.path.clone())];
+            let redirected = self
+                .path
+                .join("redirect")
+                .join(format!("{index}.toml"))
+                .try_exists()
+                .map_err(|e| io(self.path, e))?;
+            let fate = if redirected {
+                ("fallback", Some("trash_fallback"))
+            } else if moved {
                 (
                     "trash",
                     backend_error.as_ref().map(|_| "trash_error_after_move"),

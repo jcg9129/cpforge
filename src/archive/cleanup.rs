@@ -3,6 +3,7 @@
 use super::*;
 use std::sync::Arc;
 use storage::{CleanupEntry, WorkspaceGuard, job::JobLease};
+pub(super) mod close;
 mod replay;
 mod trash;
 pub(super) use replay::{inspect_report, recover, teardown};
@@ -363,6 +364,7 @@ struct Cleanup<'a> {
     dry: bool,
     saved: Vec<(Value, PathBuf, String)>,
     index: usize,
+    item_indices: BTreeMap<(String, &'static str, String), usize>,
     pending_objects: BTreeSet<(String, String, String)>,
     bundle: PathBuf,
     trash_items: Vec<Item>,
@@ -452,62 +454,7 @@ impl Cleanup<'_> {
                 .map_err(|e| io(staging, e))?;
             self.report.deleted += 1;
         } else {
-            let replaced = actual.object != item.entry.object;
-            let reason = if replaced { "new" } else { "divergent" };
-            let pass = format!("redirect/{}", self.index);
-            let mut actual = actual;
-            if actual.kind == "dir" {
-                actual.kind = "subtree";
-            }
-            let redirected = Item {
-                pass: "redirect".into(),
-                tree: item.tree,
-                entry: CleanupEntry {
-                    path: item.entry.path.clone(),
-                    ..actual
-                },
-                decision: "quarantine",
-                reason: Some(reason),
-                cause: None,
-            };
-            let target = child(
-                &self
-                    .quarantine
-                    .join("files")
-                    .join("redirect")
-                    .join(self.index.to_string())
-                    .join(item.tree),
-                &item.entry.path,
-            );
-            let mut doc = toml_edit::DocumentMut::new();
-            doc["schema"] = toml_edit::value(1);
-            doc["item"] =
-                toml_edit::value(String::from_utf8(encode(&item.value())).expect("JSON UTF-8"));
-            doc["object"] = toml_edit::value(redirected.entry.object.as_str());
-            doc["size"] = toml_edit::value(redirected.entry.size.to_string());
-            if let Some(digest) = &redirected.entry.sha256 {
-                doc["sha256"] = toml_edit::value(digest.as_str());
-            }
-            doc["reason"] = toml_edit::value(reason);
-            // Preserve a native path even in a workspace with non-UTF-8 parents.
-            doc["destination"] = toml_edit::value(
-                String::from_utf8(wire::encode_native(target.as_os_str())).expect("JSON UTF-8"),
-            );
-            doc["created_at"] = toml_edit::value(self.time.as_str());
-            record(
-                self.workspace,
-                &self
-                    .path
-                    .join("redirect")
-                    .join(format!("{}.toml", self.index)),
-                doc.to_string().as_bytes(),
-            )?;
-            storage::crash::indexed_point("archive.redirect_recorded", self.index);
-            self.quarantine(&redirected, staging, &pass)?;
-            storage::crash::indexed_point("archive.redirected", self.index);
-            if replaced {
-                self.report.pending(item.label(), "replaced");
-            }
+            self.redirect(item, staging, actual)?;
         }
         let mut parent = staging.parent();
         while let Some(directory) = parent {
@@ -520,6 +467,67 @@ impl Cleanup<'_> {
             parent = directory.parent();
         }
         storage::crash::indexed_point("archive.delete_pruned", self.index);
+        Ok(())
+    }
+
+    fn redirect(&mut self, item: &Item, staging: &Path, actual: CleanupEntry) -> Result<(), Error> {
+        let replaced = actual.object != item.entry.object;
+        let reason = if replaced { "new" } else { "divergent" };
+        let pass = format!("redirect/{}", self.index);
+        let mut actual = actual;
+        if actual.kind == "dir" {
+            actual.kind = "subtree";
+        }
+        let redirected = Item {
+            pass: "redirect".into(),
+            tree: item.tree,
+            entry: CleanupEntry {
+                path: item.entry.path.clone(),
+                ..actual
+            },
+            decision: "quarantine",
+            reason: Some(reason),
+            cause: None,
+        };
+        let target = child(
+            &self
+                .quarantine
+                .join("files")
+                .join("redirect")
+                .join(self.index.to_string())
+                .join(item.tree),
+            &item.entry.path,
+        );
+        let mut doc = toml_edit::DocumentMut::new();
+        doc["schema"] = toml_edit::value(1);
+        doc["item"] =
+            toml_edit::value(String::from_utf8(encode(&item.value())).expect("JSON UTF-8"));
+        doc["object"] = toml_edit::value(redirected.entry.object.as_str());
+        doc["size"] = toml_edit::value(redirected.entry.size.to_string());
+        if let Some(digest) = &redirected.entry.sha256 {
+            doc["sha256"] = toml_edit::value(digest.as_str());
+        }
+        doc["reason"] = toml_edit::value(reason);
+        // Preserve a native path even in a workspace with non-UTF-8 parents.
+        doc["destination"] = toml_edit::value(
+            String::from_utf8(wire::encode_native(target.as_os_str())).expect("JSON UTF-8"),
+        );
+        doc["created_at"] = toml_edit::value(self.time.as_str());
+        record(
+            self.workspace,
+            &self
+                .path
+                .join("redirect")
+                .join(format!("{}.toml", self.index)),
+            doc.to_string().as_bytes(),
+        )?;
+        storage::crash::indexed_point("archive.redirect_recorded", self.index);
+        self.quarantine(&redirected, staging, &pass)?;
+        storage::crash::indexed_point("archive.redirected", self.index);
+        if replaced {
+            self.report.pending(item.label(), "replaced");
+        }
+
         Ok(())
     }
 }
@@ -560,6 +568,7 @@ pub(super) fn apply(
         dry: false,
         saved: Vec::new(),
         index: 0,
+        item_indices: BTreeMap::new(),
         pending_objects: BTreeSet::new(),
         bundle: PathBuf::new(),
         trash_items: Vec::new(),
@@ -731,7 +740,7 @@ mod tests {
 
     #[test]
     fn quarantine_record_bounds_cover_passes_redirects_and_vanished_items() {
-        // AR-5.11's live record inputs. Close/replay additions are recovery cells.
+        // Worst-length prior items plus all six close subtrees (AR-5.11 bound).
         let prefix = [
             "a".repeat(250),
             "b".repeat(250),
@@ -774,6 +783,20 @@ mod tests {
                 ));
             }
         }
+        for tree in ["retired", "fetch", "submit", "facts", "trash", "delete"] {
+            items.push(obj([
+                ("pass", s("close")),
+                ("tree", s(tree)),
+                ("path", s("")),
+                ("kind", s("subtree")),
+                ("size", u(0)),
+                ("sha256", Null),
+                ("reason", s("close")),
+                ("outcome", s("quarantined")),
+                ("files", u(u64::MAX)),
+                ("bytes", u(u64::MAX)),
+            ]));
+        }
         let count = items.len();
         let sid = "p-20261123T101500000Z-0123456789abcdef";
         let snapshot = std::env::current_dir().unwrap().join("snapshots").join(sid);
@@ -794,12 +817,13 @@ mod tests {
         let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let items = record["items"].as_array().unwrap();
         assert_eq!(items.len(), count);
-        assert_eq!(count, 48_180);
+        assert_eq!(count, 48_186);
         let mut unique = BTreeSet::new();
         for item in items {
             assert!(serde_json::to_vec(item).unwrap().len() <= 1_600);
             assert!(unique.insert((
                 item["pass"].as_str().unwrap(),
+                item["tree"].as_str().unwrap(),
                 item["path"].as_str().unwrap()
             )));
         }

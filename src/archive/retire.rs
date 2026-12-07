@@ -480,7 +480,7 @@ fn forward(
     mut journal: Journal,
     cleared: &mut bool,
 ) -> Result<(), Error> {
-    for (tree, expected) in &journal.sides {
+    for (index, (tree, expected)) in journal.sides.iter().enumerate() {
         let source = guard.root().join(".cpforge").join(tree).join(&journal.dir);
         let target = path.join(tree);
         if let Some(actual) = identity_at(guard, &target)? {
@@ -499,7 +499,7 @@ fn forward(
                 if identity_at(guard, &target)?.as_deref() != Some(expected.as_str()) {
                     return Err(Error::Workspace("side object mismatch".into()));
                 }
-                storage::crash::point("archive.side_retired");
+                storage::crash::indexed_point("archive.side_retired", index + 1);
             }
             Some(_) => eprintln!("cpf: side source replaced; kept: {}", source.display()),
             None if tree == "facts" => {} // Already deleted by step 6.

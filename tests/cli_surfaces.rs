@@ -91,7 +91,6 @@ fn forms() -> Vec<Vec<&'static str>> {
             "--deadline",
             "1s",
         ],
-        vec!["archive", "--close", "txn", "--apply"],
         vec!["quarantine", "ls"],
         vec!["quarantine", "purge", "a", "b", "--apply"],
         vec![

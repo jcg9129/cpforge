@@ -709,9 +709,11 @@ reports `snapshot_only`, reason `snapshot_durability_uncertain` (9), with a
 Retirement and cleanup recovery support `trash`, `quarantine` and `delete`.
 Trash files are bundled, sent to the OS trash and reconciled before any
 fallback to quarantine. `--resume [<txn>]` inspects interrupted transactions;
-`--resume [<txn>] --apply` continues their cleanup. `--close`, contest
-archives, `cpf quarantine` and `cpf restore` remain unavailable. Listing and
-searching snapshots in archive roots are also planned.
+`--resume [<txn>] --apply` continues their cleanup. `--close <txn>` plans
+preservation of remaining subtrees; `--apply` moves them to quarantine and
+closes the transaction. Contest archives, `cpf quarantine` and `cpf restore`
+remain unavailable. Listing and searching snapshots in archive roots are also
+planned.
 Network filesystems warn `network_root` and do not block publication;
 network and cloud-synced roots are outside the storage guarantees (cloud sync
 cannot be detected). Root arguments require absolute paths or `~/` (7).
@@ -817,9 +819,15 @@ unreadable workspace or no readable transaction on failure returns 8.
 
 Other locked commands finish interrupted retirement and transaction teardown;
 they do not run cleanup. Recovery never touches a file recreated at the old
-`problems/<p>/` path. `cpf fsck` reports open transactions. Detailed maintenance
-reporting and `--close <txn> --apply` remain planned; close will move remaining
-subtrees to quarantine when cleanup cannot settle them (§5.5).
+`problems/<p>/` path. `cpf fsck` reports open transactions.
+
+`cpf archive --close <txn>` prints the remaining subtrees without moving them.
+With `--apply`, it records closing intent, moves each remaining subtree to
+`.cpforge/quarantine/<txn>/files/close/`, and publishes a quarantine record
+including earlier unsettled items. It requires a free lease and works with a
+malformed journal or incomplete retirement. Interrupted closes continue on
+`--resume --apply` or another `--close <txn> --apply`. A missing or replaced
+object keeps the close incomplete; existing destinations are never replaced.
 
 **Quarantine (planned).** `cpf quarantine ls` lists the quarantine entries with
 their state, age, origin and size; it only reads. `cpf quarantine purge`

@@ -446,7 +446,7 @@ pub struct ArchiveArgs {
     pub plan: Option<String>,
     #[arg(long, num_args = 0..=1, value_parser = archive_transaction, conflicts_with = "close")]
     pub resume: Option<Option<String>>,
-    #[arg(long, conflicts_with = "json")]
+    #[arg(long, value_parser = archive_transaction, conflicts_with = "json")]
     pub close: Option<String>,
     #[arg(long)]
     pub json: bool,

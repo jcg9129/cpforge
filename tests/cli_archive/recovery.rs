@@ -12,7 +12,7 @@ impl Drop for Running {
         let _ = self.0.wait();
     }
 }
-fn execute(mut command: Command) -> Output {
+pub(super) fn execute(mut command: Command) -> Output {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = Running(command.spawn().unwrap());
     let mut stdout = child.0.stdout.take().unwrap();
@@ -34,12 +34,14 @@ fn execute(mut command: Command) -> Output {
         stderr: err.join().unwrap(),
     }
 }
-fn abort(mut command: Command, point: &str) {
+pub(super) fn abort(mut command: Command, point: &str) {
     command.env("CPF_STORAGE_CRASH_AT", point);
     let out = execute(command);
     assert!(!out.status.success(), "{point}: {out:?}");
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("CPF-CRASH-AT archive."),
+        String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .any(|line| line == format!("CPF-CRASH-AT {point}")),
         "{point}: {out:?}"
     );
 }
@@ -50,12 +52,12 @@ fn resume_command(f: &Fixture) -> Command {
         .env("CPF_STORAGE_TRASH_DIR", f.path("test-trash"));
     command
 }
-fn resume(f: &Fixture, expected: i32) -> Value {
+pub(super) fn resume(f: &Fixture, expected: i32) -> Value {
     let out = execute(resume_command(f));
     assert_eq!(out.status.code(), Some(expected), "{out:?}");
     serde_json::from_slice(&out.stdout).unwrap()
 }
-fn rule_r(f: &Fixture) {
+pub(super) fn rule_r(f: &Fixture) {
     f.write(
         "problems/q/problem.toml",
         "schema=1\n[problem]\nid='local:q'\n",
@@ -208,6 +210,12 @@ fn sweeps_reconstruct_every_generation_after_kills_in_both_passes() {
             fs::write(&selector, point).unwrap();
         });
         assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .any(|line| line == format!("CPF-CRASH-AT {point}")),
+            "{out:?}"
+        );
         let txn = transactions(&f).remove(0);
         resume(&f, 0);
         let files = quarantine(&f, &txn).join("files");
@@ -289,9 +297,13 @@ fn marked_trash_is_reconciled_and_a_durable_result_never_calls_again() {
             "archive.trash_marked",
             "archive.trash_called",
             "archive.trash_result",
-            "archive.trash_fallback#1",
+            if matches!(backend, "partial" | "partial-success") {
+                "archive.trash_fallback#2"
+            } else {
+                "archive.trash_fallback#1"
+            },
         ] {
-            if point.ends_with("fallback#1") && matches!(backend, "success" | "all-error") {
+            if point.contains("trash_fallback#") && matches!(backend, "success" | "all-error") {
                 continue;
             }
             let f = Fixture::new();
@@ -423,6 +435,12 @@ fn captured_delete_files_are_checked_and_redirects_replay_at_every_boundary() {
                 fs::write(&selector, point).unwrap();
             });
             assert!(!out.status.success(), "{point}: {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr)
+                    .lines()
+                    .any(|line| line == format!("CPF-CRASH-AT {point}")),
+                "{out:?}"
+            );
             let txn = transactions(&f).remove(0);
             let report = resume(&f, if replaced { 9 } else { 0 });
             let saved = quarantine(&f, &txn)
@@ -691,5 +709,127 @@ fn unavailable_trash_during_recovery_falls_back_without_calling_backend() {
             b"int main() {}\n"
         );
         assert_complete(&f);
+    }
+}
+
+#[test]
+fn delete_selectors_use_the_logical_item_index_after_a_quarantine() {
+    for point in [
+        "archive.delete_moved#2",
+        "archive.before_unlink#2",
+        "archive.delete_pruned#2",
+    ] {
+        let f = Fixture::new();
+        let mut cmd = command(&f, "delete");
+        cmd.env("CPF_STORAGE_CRASH_AT", point);
+        let (out, _) = at_command(cmd, "archive.phase_retired", || {
+            let txn = transactions(&f).remove(0);
+            fs::write(
+                txn.join("retired").join("main.cpp"),
+                b"divergent first item",
+            )
+            .unwrap();
+        });
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .any(|line| line == format!("CPF-CRASH-AT {point}")),
+            "{out:?}"
+        );
+        let txn = transactions(&f).remove(0);
+        resume(&f, 0);
+        assert_eq!(
+            fs::read(
+                quarantine(&f, &txn)
+                    .join("files")
+                    .join("1")
+                    .join("problem")
+                    .join("main.cpp")
+            )
+            .unwrap(),
+            b"divergent first item"
+        );
+        assert_complete(&f);
+    }
+}
+
+#[test]
+fn rejected_trash_captures_are_quarantined_durably_without_backend_calls() {
+    // Both the validation/rename race and post-capture mutations are covered.
+    for before_capture in [true, false] {
+        for replaced in [false, true] {
+            for point in [
+                "archive.redirect_recorded#1",
+                "archive.redirected#1",
+                "archive.trash_result",
+            ] {
+                let f = Fixture::new();
+                let controls = Directory::new();
+                let selector = controls.0.join("selector");
+                let mut cmd = command(&f, "trash");
+                cmd.env("CPF_STORAGE_CRASH_FILE", &selector);
+                let barrier = if before_capture {
+                    "archive.before_delete_move#1"
+                } else {
+                    "archive.trash_marked"
+                };
+                let (out, _) = at_command(cmd, barrier, || {
+                    let txn = transactions(&f).remove(0);
+                    let file = if before_capture {
+                        txn.join("retired").join("main.cpp")
+                    } else {
+                        let bundle = fs::read_dir(txn.join("trash"))
+                            .unwrap()
+                            .next()
+                            .unwrap()
+                            .unwrap()
+                            .path();
+                        bundle.join("problem").join("main.cpp")
+                    };
+                    if replaced {
+                        fs::rename(&file, f.path("saved-original")).unwrap();
+                    }
+                    fs::write(file, b"unchecked captured content").unwrap();
+                    fs::write(&selector, point).unwrap();
+                });
+                assert!(!out.status.success(), "{out:?}");
+                assert!(
+                    String::from_utf8_lossy(&out.stderr)
+                        .lines()
+                        .any(|line| line == format!("CPF-CRASH-AT {point}")),
+                    "{out:?}"
+                );
+                let txn = transactions(&f).remove(0);
+                let report = resume(&f, if replaced { 9 } else { 0 });
+                assert_eq!(
+                    fs::read(
+                        quarantine(&f, &txn)
+                            .join("files")
+                            .join("redirect")
+                            .join("1")
+                            .join("problem")
+                            .join("main.cpp")
+                    )
+                    .unwrap(),
+                    b"unchecked captured content"
+                );
+                assert_eq!(fs::read_dir(f.path("test-trash")).unwrap().count(), 0);
+                if replaced {
+                    assert!(
+                        cleanup(&report)["unsettled"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|i| i["path"] == "problem/main.cpp" && i["reason"] == "replaced")
+                    );
+                    let first = snapshot(&quarantine(&f, &txn));
+                    resume(&f, 9);
+                    assert_eq!(snapshot(&quarantine(&f, &txn)), first);
+                } else {
+                    assert_complete(&f);
+                }
+            }
+        }
     }
 }
