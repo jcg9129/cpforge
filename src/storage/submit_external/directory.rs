@@ -163,12 +163,29 @@ impl Directory {
         }
     }
 
-    pub(crate) fn open_file(&self, name: &OsStr) -> io::Result<File> {
+    /// Open without following the leaf. Callers must check the handle's type
+    /// before reading; Unix special files are opened non-blocking.
+    pub(crate) fn open_read_handle(&self, name: &OsStr) -> io::Result<File> {
         self.check()?;
         #[cfg(unix)]
-        let file = native::open_file(&self.file, name, &self.path.join(name))?;
+        {
+            native::open_file(&self.file, name, &self.path.join(name))
+        }
         #[cfg(windows)]
-        let file = crate::storage::stress_failures::open_regular(&self.path.join(name))?;
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            };
+            fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+                .open(self.path.join(name))
+        }
+    }
+
+    pub(crate) fn open_file(&self, name: &OsStr) -> io::Result<File> {
+        let file = self.open_read_handle(name)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() || sys::is_link(&metadata) {
             return Err(io::Error::other("external marker is not a regular file"));

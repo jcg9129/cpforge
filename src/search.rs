@@ -1,8 +1,7 @@
-//! Bounded, lock-free search. Root traversal is isolated from matching so archive
-//! sources can later feed the same candidate publication and delivery path.
+//! Bounded, lock-free search and shared cancellable archive-reader delivery.
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -13,7 +12,7 @@ use crate::jobs::engine::CancelState;
 use crate::organisation_read::Source;
 use crate::{report::wire, transport};
 
-mod reader;
+pub(crate) mod reader;
 
 pub(super) const REASONS: [&str; 5] = [
     "entry_limit",
@@ -31,6 +30,7 @@ pub(crate) struct Hit {
     pub notes_lines: Vec<u32>,
     pub notes_lines_dropped: u32,
     pub notes_truncated: bool,
+    pub snapshot: Option<crate::archive::reader::Snapshot>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -40,6 +40,8 @@ pub(crate) struct Results {
     pub reasons: [bool; 5],
     pub entries: u32,
     pub bytes_read: u64,
+    pub snapshots: Vec<crate::archive::reader::Summary>,
+    pub no_roots: bool,
 }
 impl Results {
     pub fn reasons(&self) -> Vec<&'static str> {
@@ -51,25 +53,51 @@ impl Results {
     }
 }
 
-pub(crate) fn run(args: SearchArgs) -> Result<ExitCode, Error> {
+pub(crate) fn run(args: SearchArgs, config: Option<PathBuf>) -> Result<ExitCode, Error> {
+    run_reader(args, config, None)
+}
+
+pub(crate) fn archived_list(
+    args: crate::cli::ListArgs,
+    config: Option<PathBuf>,
+) -> Result<ExitCode, Error> {
+    let search = SearchArgs {
+        terms: Vec::new(),
+        filters: args.filters.clone(),
+        no_notes: true,
+        no_archives: false,
+        root: args.root.clone(),
+        json: args.json,
+    };
+    run_reader(search, config, Some(args))
+}
+
+fn run_reader(
+    args: SearchArgs,
+    config: Option<PathBuf>,
+    listing: Option<crate::cli::ListArgs>,
+) -> Result<ExitCode, Error> {
     let json = args.json;
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deliver(args))) {
+    let command = if listing.is_some() { "ls" } else { "search" };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        deliver(args, config, listing)
+    })) {
         Ok(result) => result,
         Err(payload) => {
             if json {
-                let _ = transport::Delivery::stdout().escaped_panic("search");
+                let _ = transport::Delivery::stdout().escaped_panic(command);
             }
             std::panic::resume_unwind(payload)
         }
     }
 }
 
-fn deliver(args: SearchArgs) -> Result<ExitCode, Error> {
-    // Explicit archive roots stay at the unavailable surface until root
-    // containment and snapshot traversal are implemented together.
-    if !args.root.is_empty() {
-        return Err(crate::unavailable_command("search --root"));
-    }
+fn deliver(
+    args: SearchArgs,
+    config: Option<PathBuf>,
+    listing: Option<crate::cli::ListArgs>,
+) -> Result<ExitCode, Error> {
+    let command = if listing.is_some() { "ls" } else { "search" };
     let mut delivery = transport::Delivery::stdout();
     if args.json {
         delivery.preflight()?;
@@ -80,6 +108,8 @@ fn deliver(args: SearchArgs) -> Result<ExitCode, Error> {
     let terms = args.terms.clone();
     let notes = !args.no_notes;
     let json = args.json;
+    let archives = !args.no_archives;
+    let contest_mode = listing.as_ref().map(|args| args.contests);
     let shared = Arc::new(Mutex::new(Results::default()));
     let published = shared.clone();
     let stopping = cancel.clone();
@@ -89,7 +119,7 @@ fn deliver(args: SearchArgs) -> Result<ExitCode, Error> {
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let root = crate::workspace_commands::root()?;
-                reader::workspace(&root, &args, &stopping, &published)
+                reader::inspect(&root, &args, config, contest_mode, &stopping, &published)
             }));
             let _ = tx.send(result);
         })
@@ -116,12 +146,23 @@ fn deliver(args: SearchArgs) -> Result<ExitCode, Error> {
     }
     let outcome = match result {
         Ok(()) => {
-            let bytes = wire::encode_search(transport::platform(), &terms, notes, &results);
+            if json && contest_mode.is_some() && results.no_roots {
+                crate::stderrln!("no roots are configured");
+            }
+            let bytes = if let Some(contests) = contest_mode {
+                wire::encode_archived_ls(transport::platform(), contests, &results)
+            } else {
+                wire::encode_search(transport::platform(), &terms, notes, archives, &results)
+            };
             crate::storage::crash::barrier("search.stdout");
             let delivered = if json {
                 delivery.document(&bytes)
             } else {
-                let output = human(&results);
+                let output = if contest_mode.is_some() {
+                    crate::archive::reader::human(&results)
+                } else {
+                    human(&results)
+                };
                 io::stdout()
                     .lock()
                     .write_all(output.as_bytes())
@@ -129,7 +170,7 @@ fn deliver(args: SearchArgs) -> Result<ExitCode, Error> {
                     .map_err(|error| Error::Workspace(format!("cannot write search: {error}")))
             };
             if results.reasons.iter().any(|set| *set) {
-                crate::stderrln!("search incomplete: {}", results.reasons().join(", "));
+                crate::stderrln!("{command} incomplete: {}", results.reasons().join(", "));
             }
             delivered.map(|()| {
                 if results.reasons[4] {
@@ -144,7 +185,7 @@ fn deliver(args: SearchArgs) -> Result<ExitCode, Error> {
             let class = error.class();
             let bytes = wire::encode_error(&wire::ErrorDocument {
                 platform: transport::platform(),
-                command: "search".into(),
+                command: command.into(),
                 class,
                 exit: i64::from(exit as u8),
                 error: wire::DocumentError {
@@ -178,7 +219,16 @@ fn human(results: &Results) -> String {
             output,
             "{}\t{}\t{}\tnotes lines: {:?}\tnotes_truncated: {}",
             hit.problem,
-            hit.origin,
+            hit.snapshot.as_ref().map_or_else(
+                || hit.origin.to_owned(),
+                |snapshot| format!(
+                    "snapshot {} {} {} complete={}",
+                    snapshot.root.display(),
+                    snapshot.path,
+                    snapshot.id,
+                    snapshot.complete
+                )
+            ),
             hit.fields.join(", "),
             hit.notes_lines,
             hit.notes_truncated
@@ -207,7 +257,7 @@ fn contains(text: &str, terms: &[String]) -> Vec<bool> {
     terms.iter().map(|term| key.contains(term)).collect()
 }
 
-fn match_problem(
+pub(crate) fn match_problem(
     problem: &crate::organisation_read::Problem,
     notes: Option<&str>,
     truncated: bool,
@@ -273,6 +323,7 @@ fn match_problem(
         notes_lines: lines,
         notes_lines_dropped: dropped,
         notes_truncated: truncated,
+        snapshot: None,
     })
 }
 

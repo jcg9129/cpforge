@@ -125,63 +125,74 @@ fn discover(
     remaining_bytes: &mut usize,
     findings: &mut Vec<String>,
 ) -> Result<Vec<PathBuf>, Error> {
-    let mut stack = vec![(root.to_owned(), 0)];
-    let mut found = Vec::new();
-    while let Some((path, depth)) = stack.pop() {
-        directory(root, &path)?;
-        let listing = fs::read_dir(&path).map_err(|e| io(&path, e))?;
-        for entry in listing {
-            charge(remaining)?;
-            let entry = entry.map_err(|e| io(&path, e))?;
-            let path = entry.path();
-            if entry.file_name() == ".cpforge-archive" {
-                continue;
-            }
-            charge(remaining)?;
-            let metadata = fs::symlink_metadata(&path).map_err(|e| io(&path, e))?;
-            if storage::is_link(&metadata) {
-                findings.push(format!("link: {}", path.display()));
-                continue;
-            }
-            if !metadata.is_dir() {
-                continue;
-            }
-            let name = entry.file_name();
-            if name.to_str().is_some_and(manifest::snapshot_id) {
-                charge(remaining)?;
-                let summary = path.join("summary.json");
-                let cap = payload::SUMMARY_BYTES.min(*remaining_bytes);
-                let mut summary_bytes = Vec::new();
-                let read = open(root, &summary).and_then(|f| {
-                    f.take(cap as u64 + 1)
-                        .read_to_end(&mut summary_bytes)
-                        .map_err(|e| io(&summary, e))
-                });
-                if summary_bytes.len() > *remaining_bytes {
+    struct Discovery<'a> {
+        root: &'a Path,
+        sid: &'a str,
+        remaining: &'a mut usize,
+        remaining_bytes: &'a mut usize,
+        findings: &'a mut Vec<String>,
+        found: Vec<PathBuf>,
+    }
+    impl crate::archive::reader::Visitor for Discovery<'_> {
+        type Error = Error;
+        fn check(&mut self) -> Result<(), Error> {
+            Ok(())
+        }
+        fn action(&mut self, _call: &str, _path: &Path) -> Result<(), Error> {
+            charge(self.remaining)
+        }
+        fn finding(&mut self, path: &Path, kind: &'static str, message: String) {
+            self.findings
+                .push(format!("{kind}: {}: {message}", path.display()));
+        }
+        fn snapshot(&mut self, path: &Path) -> Result<(), Error> {
+            charge(self.remaining)?;
+            let summary = path.join("summary.json");
+            let mut summary_bytes = Vec::new();
+            let read = open(self.root, &summary).and_then(|file| {
+                let length = file.metadata().map_err(|e| io(&summary, e))?.len();
+                let cap = payload::SUMMARY_BYTES + 1;
+                if length.min(cap as u64) > *self.remaining_bytes as u64 {
                     return Err(Error::Workspace("byte_limit".into()));
                 }
-                *remaining_bytes -= summary_bytes.len();
-                if let Err(error) = read {
-                    findings.push(format!(
-                        "summary_unreadable: {}: {error}",
-                        summary.display()
-                    ));
-                } else if summary_bytes.len() > payload::SUMMARY_BYTES {
-                    findings.push(format!("summary_too_large: {}", summary.display()));
+                file.take(cap.min(*self.remaining_bytes) as u64)
+                    .read_to_end(&mut summary_bytes)
+                    .map_err(|e| io(&summary, e))
+            });
+            *self.remaining_bytes -= summary_bytes.len();
+            if let Err(error) = read {
+                if error.to_string().contains("byte_limit") {
+                    return Err(error);
                 }
-                charge(remaining)?;
-                if let Err(e) = fs::symlink_metadata(path.join("manifest.json")) {
-                    findings.push(format!("manifest_missing: {}: {e}", path.display()));
-                }
-                if name == sid {
-                    found.push(path);
-                }
-            } else if depth < 8 {
-                stack.push((path, depth + 1));
+                self.finding(&summary, "summary_unreadable", error.to_string());
+            } else if summary_bytes.len() > payload::SUMMARY_BYTES {
+                self.finding(
+                    &summary,
+                    "summary_too_large",
+                    "summary exceeds 64 KiB".into(),
+                );
             }
+            charge(self.remaining)?;
+            let manifest = path.join("manifest.json");
+            if let Err(error) = fs::symlink_metadata(&manifest) {
+                self.finding(&manifest, "manifest_missing", error.to_string());
+            }
+            if path.file_name().is_some_and(|name| name == self.sid) {
+                self.found.push(path.to_owned());
+            }
+            Ok(())
         }
     }
-    Ok(found)
+    let mut discovery = Discovery {
+        root,
+        sid,
+        remaining,
+        remaining_bytes,
+        findings,
+        found: Vec::new(),
+    };
+    crate::archive::reader::walk(root, &mut discovery)?;
+    Ok(discovery.found)
 }
 
 impl Source {

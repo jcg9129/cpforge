@@ -1,7 +1,7 @@
 //! Active organisation listings: no lock, recovery, configuration or process.
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::cli::ListArgs;
 use crate::error::Error;
@@ -10,7 +10,10 @@ use crate::organisation::{self, Finding};
 use crate::organisation_read::{self as read, Source};
 use crate::{report::wire, transport};
 
-pub(crate) fn run(args: ListArgs) -> Result<ExitCode, Error> {
+pub(crate) fn run(args: ListArgs, config: Option<PathBuf>) -> Result<ExitCode, Error> {
+    if args.archived {
+        return crate::search::archived_list(args, config);
+    }
     if !args.json {
         return deliver(args);
     }
@@ -24,9 +27,6 @@ pub(crate) fn run(args: ListArgs) -> Result<ExitCode, Error> {
 }
 
 fn deliver(args: ListArgs) -> Result<ExitCode, Error> {
-    if args.archived {
-        return Err(crate::unavailable_command("ls --archived"));
-    }
     let mut delivery = transport::Delivery::stdout();
     if args.json {
         delivery.preflight()?;
@@ -128,31 +128,9 @@ fn inspect(args: &ListArgs) -> Result<(Vec<u8>, String), Error> {
     .map_err(|error| Error::Internal(error.to_string()))?;
     let mut output = String::new();
     for problem in &selected {
-        let fields = problem.fields();
-        let tags =
-            organisation::tags(fields.and_then(|fields| fields.get("tags"))).unwrap_or_default();
-        let identity = problem.selected.identity.to_string();
-        let memberships = contests
-            .iter()
-            .filter(|contest| contest.members().contains(&identity.as_str()))
-            .map(|contest| contest.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let _ = writeln!(
-            output,
-            "{identity}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{memberships}",
-            problem.status().unwrap_or("invalid"),
-            tags.join(", "),
-            fields
-                .and_then(|fields| fields.get("title"))
-                .and_then(toml_edit::Item::as_str)
-                .unwrap_or(""),
-            read::timestamp(fields, "created_at").unwrap_or_default(),
-            read::timestamp(fields, "updated_at").unwrap_or_default(),
-            read::timestamp(fields, "solved_at").unwrap_or_default(),
-            read::timestamp(fields, "archived_at").unwrap_or_default()
-        );
+        output.push_str(&problem_row(problem, &contests));
     }
+
     if args.contests {
         for contest in &contests {
             let (counts, unresolved, invalid) = read::counts(contest, &problems);
@@ -194,4 +172,33 @@ fn inspect(args: &ListArgs) -> Result<(Vec<u8>, String), Error> {
         );
     }
     Ok((bytes, output))
+}
+
+/// Human problem columns shared by workspace and frozen-summary listings.
+pub(crate) fn problem_row(problem: &read::Problem, contests: &[read::Contest]) -> String {
+    let mut output = String::new();
+    let fields = problem.fields();
+    let tags = organisation::tags(fields.and_then(|fields| fields.get("tags"))).unwrap_or_default();
+    let identity = problem.selected.identity.to_string();
+    let memberships = contests
+        .iter()
+        .filter(|contest| contest.members().contains(&identity.as_str()))
+        .map(|contest| contest.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(
+        output,
+        "{identity}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{memberships}",
+        problem.status().unwrap_or("invalid"),
+        tags.join(", "),
+        fields
+            .and_then(|fields| fields.get("title"))
+            .and_then(toml_edit::Item::as_str)
+            .unwrap_or(""),
+        read::timestamp(fields, "created_at").unwrap_or_default(),
+        read::timestamp(fields, "updated_at").unwrap_or_default(),
+        read::timestamp(fields, "solved_at").unwrap_or_default(),
+        read::timestamp(fields, "archived_at").unwrap_or_default()
+    );
+    output
 }

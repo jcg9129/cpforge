@@ -18,9 +18,9 @@ use crate::storage;
 
 const NOTES_LIMIT: usize = 65_536;
 
-struct Budget<'a> {
+pub(crate) struct Budget<'a> {
     cancel: &'a CancelState,
-    shared: &'a Mutex<Results>,
+    pub(crate) shared: &'a Mutex<Results>,
     entries: u32,
     bytes: u64,
     max_entries: u32,
@@ -31,7 +31,7 @@ struct Budget<'a> {
     barrier_action: std::cell::Cell<u32>,
 }
 #[derive(Debug)]
-struct Stop;
+pub(crate) struct Stop;
 
 impl<'a> Budget<'a> {
     fn new(cancel: &'a CancelState, shared: &'a Mutex<Results>) -> Self {
@@ -62,7 +62,7 @@ impl<'a> Budget<'a> {
             barrier_action: std::cell::Cell::new(0),
         }
     }
-    fn stopped(&self) -> Result<(), Stop> {
+    pub(crate) fn stopped(&self) -> Result<(), Stop> {
         if self.cancel.cancellation().is_some() {
             Err(Stop)
         } else {
@@ -73,7 +73,7 @@ impl<'a> Budget<'a> {
         self.shared.lock().unwrap().reasons[reason] = true;
         Stop
     }
-    fn before(&self) -> Result<(), Stop> {
+    pub(crate) fn before(&self) -> Result<(), Stop> {
         self.stopped()?;
         if self.entries >= self.max_entries {
             return Err(self.reason(0));
@@ -167,6 +167,43 @@ impl<'a> Budget<'a> {
         Ok(Ok(inventory))
     }
     fn file(&mut self, root: &Path, path: &Path, notes: bool) -> Result<FileBytes, Stop> {
+        self.read_file(
+            root,
+            path,
+            notes,
+            if notes {
+                NOTES_LIMIT
+            } else {
+                storage::RECORD_SIZE_LIMIT
+            },
+            false,
+        )
+    }
+    pub(crate) fn action(&mut self, call: &str, path: &Path) -> Result<(), Stop> {
+        self.before()?;
+        self.charge();
+        self.trace(call, path, 0);
+        Ok(())
+    }
+    pub(crate) fn finding(&self, finding: Source) {
+        publish(self, None, vec![finding], false, None);
+    }
+    pub(crate) fn archive_file(
+        &mut self,
+        path: &Path,
+        limit: usize,
+        notes: bool,
+    ) -> Result<FileBytes, Stop> {
+        self.read_file(Path::new(""), path, notes, limit, true)
+    }
+    fn read_file(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        notes: bool,
+        limit: usize,
+        archive: bool,
+    ) -> Result<FileBytes, Stop> {
         self.before()?;
         self.charge();
         self.trace("open", path, 0);
@@ -187,18 +224,50 @@ impl<'a> Budget<'a> {
             };
             options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
         }
-        let mut file = match options.open(root.join(path)) {
+        let opened = if archive {
+            match storage::StorageDirectory::open(path.parent().expect("archive file parent")) {
+                Ok(parent) => parent.open_read_handle(path.file_name().expect("archive file name")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Ok(FileBytes::Missing);
+                }
+                Err(error) => {
+                    return Ok(invalid(
+                        if !notes {
+                            "metadata_unreadable"
+                        } else if error.kind() == io::ErrorKind::PermissionDenied {
+                            "notes_unreadable"
+                        } else {
+                            "notes_not_regular"
+                        },
+                        &error,
+                    ));
+                }
+            }
+        } else {
+            options.open(root.join(path))
+        };
+        let mut file = match opened {
             Ok(file) => file,
             Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) =>
+                if error.kind() == io::ErrorKind::NotFound
+                    || (!archive && error.kind() == io::ErrorKind::NotADirectory) =>
             {
                 return Ok(FileBytes::Missing);
             }
             #[cfg(unix)]
-            Err(error) if notes && error.raw_os_error() == Some(libc::ELOOP) => {
+            Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+                return Ok(invalid(
+                    if notes {
+                        "notes_not_regular"
+                    } else if archive {
+                        "link"
+                    } else {
+                        "metadata_unreadable"
+                    },
+                    &error,
+                ));
+            }
+            Err(error) if notes && archive && error.kind() == io::ErrorKind::Other => {
                 return Ok(invalid("notes_not_regular", &error));
             }
             Err(error) => {
@@ -230,6 +299,8 @@ impl<'a> Budget<'a> {
             return Ok(invalid(
                 if notes {
                     "notes_not_regular"
+                } else if archive && storage::is_link(&metadata) {
+                    "link"
                 } else {
                     "metadata_unreadable"
                 },
@@ -238,16 +309,16 @@ impl<'a> Budget<'a> {
         }
         // An oversized record is classified from its handle length, unread,
         // exactly as the shared record reader does.
-        if !notes && metadata.len() > storage::RECORD_SIZE_LIMIT as u64 {
+        if !notes && !archive && metadata.len() > limit as u64 {
             return Ok(FileBytes::TooLarge);
         }
-        let cap = if notes {
-            NOTES_LIMIT + 1
-        } else {
-            storage::RECORD_SIZE_LIMIT + 1
-        };
+        let cap = limit + 1;
         let expected = metadata.len().min(cap as u64);
-        let required = if notes { expected } else { metadata.len() };
+        let required = if notes || archive {
+            expected
+        } else {
+            metadata.len()
+        };
         if required > self.max_bytes - self.bytes {
             return Err(self.reason(1));
         }
@@ -300,7 +371,7 @@ impl<'a> Budget<'a> {
                 storage::crash::barrier("org.read_partial");
             }
         }
-        if !notes && bytes.len() > storage::RECORD_SIZE_LIMIT {
+        if !notes && bytes.len() > limit {
             return Ok(FileBytes::TooLarge);
         }
         Ok(FileBytes::Present(bytes))
@@ -334,7 +405,7 @@ impl Inventory {
         Ok(id)
     }
 }
-enum FileBytes {
+pub(crate) enum FileBytes {
     Missing,
     Invalid(Source),
     TooLarge,
@@ -366,25 +437,47 @@ impl FileBytes {
     }
 }
 
-pub(super) fn workspace(
+pub(super) fn inspect(
     root: &Path,
     args: &SearchArgs,
+    config: Option<std::path::PathBuf>,
+    contests: Option<bool>,
     cancel: &CancelState,
     shared: &Mutex<Results>,
 ) -> Result<(), Error> {
     let mut budget = Budget::new(cancel, shared);
-    match traverse(root, args, &mut budget) {
+    let zone = crate::organisation_dates::zone(&args.filters);
+    match sources(root, args, config, contests, &mut budget, &zone) {
         Ok(result) => result,
         Err(Stop) => Ok(()),
     }
+}
+
+fn sources(
+    root: &Path,
+    args: &SearchArgs,
+    config: Option<std::path::PathBuf>,
+    contests: Option<bool>,
+    budget: &mut Budget<'_>,
+    zone: &jiff::tz::TimeZone,
+) -> Result<Result<(), Error>, Stop> {
+    if contests.is_none() {
+        if let Err(error) = traverse(root, args, budget, zone)? {
+            return Ok(Err(error));
+        }
+    }
+    if !args.no_archives {
+        crate::archive::reader::inspect(root, &args.root, config, args, contests, budget, zone)?;
+    }
+    Ok(Ok(()))
 }
 
 fn traverse(
     root: &Path,
     args: &SearchArgs,
     budget: &mut Budget<'_>,
+    zone: &jiff::tz::TimeZone,
 ) -> Result<Result<(), Error>, Stop> {
-    let zone = crate::organisation_dates::zone(&args.filters);
     let inventory = match budget.inventory(root, "problems")? {
         Ok(value) => value,
         Err(error) => return Ok(Err(error)),
@@ -459,7 +552,7 @@ fn traverse(
         let id = match inventory.validate(entry, "problems") {
             Ok(id) => id,
             Err(source) => {
-                publish(budget, None, vec![source], false);
+                publish(budget, None, vec![source], false, None);
                 continue;
             }
         };
@@ -468,7 +561,7 @@ fn traverse(
         let document = match budget.file(root, &path, false)?.document(&path, false) {
             Ok(document) => document,
             Err(source) => {
-                publish(budget, None, vec![source], false);
+                publish(budget, None, vec![source], false, None);
                 continue;
             }
         };
@@ -486,6 +579,7 @@ fn traverse(
                     format!("{reason:?}: {identity}"),
                 )],
                 false,
+                None,
             );
             continue;
         }
@@ -497,53 +591,29 @@ fn traverse(
             document,
         };
         let mut findings = read::field_sources(path, organisation::findings(problem.fields()));
-        if !read::matches(&args.filters, &problem, &contests, &zone) {
-            publish(budget, None, findings, false);
+        if !read::matches(&args.filters, &problem, &contests, zone) {
+            publish(budget, None, findings, false, None);
             continue;
         }
         let path = directory.join("notes.md");
-        let mut truncated = false;
-        let notes = if args.no_notes {
-            None
+        let (notes, truncated) = if args.no_notes {
+            (None, false)
         } else {
-            match budget.file(root, &path, true)? {
-                FileBytes::Missing | FileBytes::TooLarge => None,
-                FileBytes::Invalid(source) => {
-                    findings.push(source);
-                    None
-                }
-                FileBytes::Present(mut bytes) => {
-                    truncated = bytes.len() > NOTES_LIMIT;
-                    if truncated {
-                        bytes.truncate(NOTES_LIMIT);
-                    }
-                    // Drop only an incomplete trailing sequence at the cap.
-                    if truncated {
-                        let mut offset = 0;
-                        while let Err(error) = std::str::from_utf8(&bytes[offset..]) {
-                            offset += error.valid_up_to();
-                            if let Some(length) = error.error_len() {
-                                offset += length;
-                            } else {
-                                bytes.truncate(offset);
-                                break;
-                            }
-                        }
-                    }
-                    if std::str::from_utf8(&bytes).is_err() {
-                        findings.push(source(&path, "notes_not_utf8", "invalid UTF-8 replaced"));
-                    }
-                    Some(String::from_utf8_lossy(&bytes).into_owned())
-                }
-            }
+            notes(budget.file(root, &path, true)?, &path, &mut findings)
         };
         let hit = match_problem(&problem, notes.as_deref(), truncated, &terms);
-        publish(budget, hit, findings, truncated);
+        publish(budget, hit, findings, truncated, None);
     }
     Ok(Ok(()))
 }
 
-fn publish(budget: &Budget<'_>, hit: Option<super::Hit>, findings: Vec<Source>, truncated: bool) {
+pub(crate) fn publish(
+    budget: &Budget<'_>,
+    hit: Option<super::Hit>,
+    findings: Vec<Source>,
+    truncated: bool,
+    listing: Option<crate::archive::reader::Summary>,
+) {
     // No I/O under this lock: cancellation can snapshot immediately even if
     // the worker's next system call never returns.
     let mut result = budget.shared.lock().unwrap();
@@ -558,4 +628,44 @@ fn publish(budget: &Budget<'_>, hit: Option<super::Hit>, findings: Vec<Source>, 
     if let Some(hit) = hit {
         result.hits.push(hit);
     }
+    if let Some(listing) = listing {
+        result.snapshots.push(listing);
+    }
+}
+
+/// Decode exactly the byte sequence already read, including a cut UTF-8 tail.
+pub(crate) fn notes(
+    bytes: FileBytes,
+    path: &Path,
+    findings: &mut Vec<Source>,
+) -> (Option<String>, bool) {
+    let mut bytes = match bytes {
+        FileBytes::Missing | FileBytes::TooLarge => return (None, false),
+        FileBytes::Invalid(finding) => {
+            findings.push(finding);
+            return (None, false);
+        }
+        FileBytes::Present(bytes) => bytes,
+    };
+    let truncated = bytes.len() > NOTES_LIMIT;
+    if truncated {
+        bytes.truncate(NOTES_LIMIT);
+        let mut offset = 0;
+        while let Err(error) = std::str::from_utf8(&bytes[offset..]) {
+            offset += error.valid_up_to();
+            if let Some(length) = error.error_len() {
+                offset += length;
+            } else {
+                bytes.truncate(offset);
+                break;
+            }
+        }
+    }
+    if std::str::from_utf8(&bytes).is_err() {
+        findings.push(source(path, "notes_not_utf8", "invalid UTF-8 replaced"));
+    }
+    (
+        Some(String::from_utf8_lossy(&bytes).into_owned()),
+        truncated,
+    )
 }

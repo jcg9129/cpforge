@@ -68,7 +68,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         )
         .into());
     }
-    // Root syntax is shared even by archive readers whose traversal is not available yet.
+    // Root syntax is shared by archive writers and readers.
     let roots = match cli.command.as_ref() {
         Some(Command::Ls(args)) => args.root.as_slice(),
         Some(Command::Search(args)) => args.root.as_slice(),
@@ -113,8 +113,8 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         Some(Command::SubmitPrep(args)) => {
             return submit::run(args, cli.problem.as_deref(), cli.config);
         }
-        Some(Command::Ls(args)) => return list::run(args),
-        Some(Command::Search(args)) => return search::run(args),
+        Some(Command::Ls(args)) => return list::run(args, cli.config),
+        Some(Command::Search(args)) => return search::run(args, cli.config),
         Some(Command::Tag(args)) => {
             return organisation::run(&args.target, organisation::Operation::Tag(&args.tags), None)
                 .map(|()| exit::ExitCode::Success);

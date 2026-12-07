@@ -122,11 +122,12 @@ Source-copy `submit-prep`, including `--copy`, is available on every OS.
   `config`, and similar), keep the default signal behaviour: they stop
   immediately. A selection that `cpf switch` already committed stays committed
   when its hooks are interrupted.
-- `cpf search` also listens for the first signal: it stops waiting for a
-  slow filesystem, prints what it has, and exits by the same signal.
-- **Planned interruption handling (not available yet).** `cpf fetch` and
-  `cpf ls --archived` also listen for the first signal: they stop waiting
-  (for the network, or for a slow filesystem), print what they have, and exit by the same signal.
+- `cpf search` and `cpf ls --archived` also listen for the first signal:
+  they stop waiting for a slow filesystem, print what they have, and exit
+  by the same signal.
+- **Planned interruption handling (not available yet).** `cpf fetch` also
+  listens for the first signal: it stops waiting for the network, prints what
+  it has, and exits by the same signal.
   Source-copy `cpf submit-prep` does the same while it
   copies to the clipboard. A second signal forces exit.
 - On Windows, Ctrl-C, Ctrl-Break and closing the console cancel the
@@ -390,7 +391,7 @@ not be written.
 ```
 cpf ls [<filters>] [--json]
 cpf ls --contests [--tag <t>]... [--site <s>]... [--json]
-cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--json]
+cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--root <dir>]... [--json]
 ```
 
 `cpf ls` lists every problem with its workflow status, tags, title, dates
@@ -409,9 +410,6 @@ broken problems are always reported, never hidden behind "no matches".
 
 ## Archived listing and search
 
-`ls --archived` (with or without `--contests`), archive search and
-`search --root` are not available yet.
-
 ```
 cpf ls --archived [<filters>] [--root <dir>]... [--json]
 cpf ls --archived --contests [--root <dir>]... [--json]
@@ -428,7 +426,13 @@ Results say whether they are `active` or a `snapshot`. A root that is
 missing or not an archive root is reported, never skipped silently; a
 configuration error only makes `archive.roots` unavailable (reported):
 these commands never exit 7. There is no timeout for a slow network root:
-Ctrl-C prints what was found so far (see "Interrupting jobs").
+Ctrl-C prints what was found so far (see "Interrupting jobs"). Archive
+reads take no lock and write nothing. Listings use the frozen summary,
+ordered by root and then layout path and snapshot id. Incomplete contest
+snapshots are listed too. With no configured or explicit roots, archived
+listing says no roots are configured. Links and special files are never
+read. The workspace and all archive roots share the search entry and byte
+bounds; a malformed summary or missing manifest is reported with its path.
 
 ## Filters and exit status
 
@@ -460,8 +464,8 @@ so they work the same on Linux, macOS and Windows, as do `tag`, `untag`,
 | 8 | outside a workspace, `problems/` or `contests/` unreadable, an unknown `--contest` |
 | 11 | `--json` output could not be written |
 
-`cpf search` exits by the signal when interrupted on Unix (status 6
-otherwise); the same handling for `cpf ls --archived` is not available yet.
+`cpf search` and `cpf ls --archived` exit by the signal when interrupted
+on Unix (status 6 otherwise).
 
 # Stress testing
 
@@ -1126,7 +1130,7 @@ judging, solution failure, not verified, success.
 | 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 5 | checker_failed | judging could not decide: a checker, validator, interactor (not available yet), generator or brute failed, or invalid test data | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
-| 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived` (not available yet), `submit-prep` |
+| 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived`, `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
 | 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |

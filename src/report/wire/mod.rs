@@ -29,7 +29,7 @@ mod submit;
 pub(crate) use stress_failures::encode_stress_failures;
 pub(crate) use submit::encode_submit;
 pub(crate) mod value;
-pub(crate) use ls::encode_ls;
+pub(crate) use ls::{encode_archived_ls, encode_ls};
 pub(crate) use search::encode_search;
 pub(crate) use status::{ProblemStatus, encode_status};
 

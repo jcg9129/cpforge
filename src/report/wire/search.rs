@@ -6,6 +6,7 @@ pub(crate) fn encode_search(
     platform: &str,
     terms: &[String],
     notes: bool,
+    archives: bool,
     result: &Results,
 ) -> Vec<u8> {
     encode(&obj([
@@ -14,6 +15,7 @@ pub(crate) fn encode_search(
         ("platform", s(platform)),
         ("terms", array(terms, s)),
         ("notes", b(notes)),
+        ("archives", b(archives)),
         (
             "hits",
             array(&result.hits, |hit| {
@@ -24,6 +26,7 @@ pub(crate) fn encode_search(
                     ("notes_lines", array(&hit.notes_lines, |line| n(*line))),
                     ("notes_lines_dropped", n(hit.notes_lines_dropped)),
                     ("notes_truncated", b(hit.notes_truncated)),
+                    ("snapshot", opt(hit.snapshot.as_ref(), super::ls::snapshot)),
                 ])
             }),
         ),
@@ -50,16 +53,33 @@ mod tests {
                 notes_lines: vec![1, 3],
                 notes_lines_dropped: 0,
                 notes_truncated: false,
+                snapshot: None,
             }],
             findings: Vec::new(),
             reasons: [false; 5],
             entries: 3,
             bytes_read: 96,
+            ..Results::default()
         };
         let terms = vec!["DP".into()];
         assert_eq!(
-            encode_search("unix", &terms, true, &result),
+            encode_search("unix", &terms, true, true, &result),
             include_bytes!("fixtures/search.json")
+        );
+        let mut archived = result.clone();
+        archived.hits[0].origin = "snapshot";
+        archived.hits[0].snapshot = Some(crate::archive::reader::Snapshot {
+            id: "p-20261123T101500123Z-0123456789abcdef".into(),
+            kind: "problem",
+            root: "/archive".into(),
+            path: "local/p/p-20261123T101500123Z-0123456789abcdef".into(),
+            complete: true,
+        });
+        archived.entries = 20;
+        archived.bytes_read = 1024;
+        assert_eq!(
+            encode_search("unix", &terms, true, true, &archived),
+            include_bytes!("fixtures/search_archived.json")
         );
         result.hits[0].notes_truncated = true;
         result.findings.push(crate::search::source(
@@ -73,7 +93,7 @@ mod tests {
         result.entries = 100_000;
         result.bytes_read = 67_108_864;
         assert_eq!(
-            encode_search("unix", &terms, true, &result),
+            encode_search("unix", &terms, true, true, &result),
             include_bytes!("fixtures/search_incomplete.json")
         );
     }

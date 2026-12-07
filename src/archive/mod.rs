@@ -6,6 +6,7 @@ pub mod manifest;
 mod payload;
 mod publish;
 pub(crate) mod quarantine;
+pub(crate) mod reader;
 mod recover;
 pub(crate) mod restore;
 pub(crate) mod retire;
@@ -54,7 +55,11 @@ fn native(path: &Path) -> Value {
 pub(crate) fn validate_root(path: &Path) -> Result<(), Error> {
     let home =
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-    settings::root_path(path, home.as_deref()).map(|_| ())
+    settings::root_path(path, home.as_deref())
+        .map(|_| ())
+        .map_err(|error| {
+            clap::Error::raw(clap::error::ErrorKind::InvalidValue, error.to_string()).into()
+        })
 }
 
 #[derive(Debug)]

@@ -266,7 +266,13 @@ pub(super) fn check(
             ),
             (
                 "status",
-                opt(crate::organisation_read::effective_status(fields), s),
+                opt(
+                    fields
+                        .and_then(|fields| fields.get("status"))
+                        .and_then(toml_edit::Item::as_str)
+                        .filter(|status| crate::cli::status_name(status).is_ok()),
+                    s,
+                ),
             ),
             (
                 "created_at",

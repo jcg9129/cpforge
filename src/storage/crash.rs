@@ -71,6 +71,8 @@
 //! Root setup: `archive.root_locked` crashes after marker/lock creation, before
 //! root.toml publication. `archive.before_stage_create` and
 //! `archive.before_layout_create` pause after opening the creation parent.
+//! Archive reader barrier: `archive.reader_readdir` stalls the lock-free
+//! discovery worker before an enumeration; cancellation abandons that worker.
 //! Restore crash points: `restore.journal`, `restore.staged`, `restore.published`,
 //! `restore.fetch_published`, `restore.finished`. The next workspace lock rolls
 //! unpublished restores back or publishes the verified history copy by object

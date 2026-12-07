@@ -394,3 +394,47 @@ fn worst_summary_uses_the_plans_bounded_encoder() {
             .is_err()
     );
 }
+
+#[test]
+fn summary_reader_classifies_schema_bounds_and_fields() {
+    let bytes = include_bytes!("../fixtures/summary.json");
+    let valid = decode_summary(bytes, SID).unwrap();
+    for (bytes, expected) in [
+        (b"{\"schema\":2}".to_vec(), "summary_too_new"),
+        (b"{\"schema\":1,\"schema\":1}".to_vec(), "summary_malformed"),
+        (b"{\"schema\":1.0}".to_vec(), "summary_malformed"),
+        (vec![b' '; 65_537], "summary_too_large"),
+        (vec![0xff], "summary_malformed"),
+    ] {
+        assert_eq!(decode_summary(&bytes, SID), Err(expected));
+    }
+    for field in [
+        "schema",
+        "document",
+        "snapshot",
+        "kind",
+        "identity",
+        "dir",
+        "tags",
+        "status",
+        "archived_at",
+        "layout_path",
+    ] {
+        let mut value = valid.clone();
+        value[field] = json!({});
+        assert_eq!(
+            decode_summary(&serde_json::to_vec(&value).unwrap(), SID),
+            Err("summary_malformed"),
+            "{field}"
+        );
+    }
+    let mut value = valid;
+    value["extension"] = json!("ignored");
+    assert!(decode_summary(&serde_json::to_vec(&value).unwrap(), SID).is_ok());
+    value["extension"] = json!("");
+    let base = serde_json::to_vec(&value).unwrap().len();
+    value["extension"] = json!("x".repeat(65_536 - base));
+    let boundary = serde_json::to_vec(&value).unwrap();
+    assert_eq!(boundary.len(), 65_536);
+    assert!(decode_summary(&boundary, SID).is_ok());
+}

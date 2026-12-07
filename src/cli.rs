@@ -305,7 +305,7 @@ pub struct TagArgs {
 }
 
 /// Shared problem filters. Empty filters preserve the existing status path.
-#[derive(Debug, Default, Args)]
+#[derive(Clone, Debug, Default, Args)]
 pub struct Filters {
     #[arg(long, value_parser = status_name)]
     pub status: Vec<String>,

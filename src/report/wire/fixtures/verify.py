@@ -596,6 +596,18 @@ def job_report_members(report, path):
     assert list(report["result"]["counts"]["by_verdict"]) == BY_VERDICT, path
 
 
+def verify_snapshot(value, archived):
+    if not archived:
+        assert value is None
+        return
+    assert list(value) == ["id", "kind", "root", "path", "complete"]
+    assert value["kind"] in ["problem", "contest"]
+    assert list(value["root"]) in [["utf8"], ["bytes_b64"]]
+    assert re.fullmatch(r"[pc]-[0-9]{8}T[0-9]{9}Z-[0-9a-f]{16}", value["id"])
+    assert value["path"].endswith("/" + value["id"]) and "\\" not in value["path"]
+    assert isinstance(value["complete"], bool)
+
+
 def verify():
     files = sorted(ROOT.glob("*.json"))
     for path in files:
@@ -614,28 +626,33 @@ def verify():
                     assert target["judge"] in ["none", "unchanged", "changed", "unknown"]
         if isinstance(value, dict) and value.get("document") == "ls":
             assert list(value) == ["schema", "document", "platform", "kind", "problems", "contests", "invalid"], path
-            assert value["kind"] in ["problems", "contests"], path
-            assert not value["contests" if value["kind"] == "problems" else "problems"], path
+            assert value["kind"] in ["problems", "contests", "archived", "archived_contests"], path
+            assert not value["contests" if value["kind"] in ["problems", "archived"] else "problems"], path
             for source in value["invalid"]:
                 assert list(source) == ["path", "kind", "field", "message"], path
                 assert list(source["path"]) in [["utf8"], ["bytes_b64"]], path
                 assert (source["field"] is not None) == (source["kind"] == "invalid_field"), path
             for problem in value["problems"]:
-                assert list(problem) == ["problem", "origin", "title", "tags", "user_status", "effective_status", "created_at", "updated_at", "solved_at", "archived_at", "contests", "findings"], path
-                assert problem["origin"] == "active", path
+                assert list(problem) == ["problem", "origin", "title", "tags", "user_status", "effective_status", "created_at", "updated_at", "solved_at", "archived_at", "contests", "findings", "snapshot"], path
+                assert problem["origin"] in ["active", "snapshot"], path
+                verify_snapshot(problem["snapshot"], problem["origin"] == "snapshot")
                 invalid_status = any(finding["field"] == "status" for finding in problem["findings"])
                 assert problem["effective_status"] == (None if invalid_status else problem["user_status"] or "new"), path
                 assert problem["contests"] == sorted(problem["contests"]), path
             for contest in value["contests"]:
-                assert list(contest) == ["contest", "identity", "tags", "members", "counts", "unresolved", "invalid", "findings"], path
+                assert list(contest) == ["contest", "identity", "tags", "members", "counts", "unresolved", "invalid", "findings", "snapshot"], path
                 counts = contest["counts"]
                 builtins = ["new", "in-progress", "solved", "skipped"]
                 expected = sorted(counts, key=lambda row: (0, builtins.index(row["status"])) if row["status"] in builtins else (1, row["status"]))
                 assert counts == expected, path
                 assert all(row["count"] > 0 for row in counts), path
-                assert sum(row["count"] for row in counts) + contest["unresolved"] + contest["invalid"] == contest["members"], path
+                verify_snapshot(contest["snapshot"], value["kind"] == "archived_contests")
+                if contest["snapshot"] is None:
+                    assert sum(row["count"] for row in counts) + contest["unresolved"] + contest["invalid"] == contest["members"], path
+                else:
+                    assert counts == [], path
         if isinstance(value, dict) and value.get("document") == "search":
-            assert list(value) == ["schema", "document", "platform", "terms", "notes", "hits", "findings", "incomplete", "incomplete_reasons", "entries", "bytes_read"], path
+            assert list(value) == ["schema", "document", "platform", "terms", "notes", "archives", "hits", "findings", "incomplete", "incomplete_reasons", "entries", "bytes_read"], path
             assert 1 <= len(value["terms"]) <= 16, path
             assert all(0 < len(term.encode()) <= 256 for term in value["terms"]), path
             reasons = ["entry_limit", "byte_limit", "notes_truncated", "unreadable_source", "cancelled"]
@@ -644,8 +661,9 @@ def verify():
             assert 0 <= value["entries"] <= 100000, path
             assert isinstance(value["bytes_read"], str) and 0 <= int(value["bytes_read"]) <= 67108864, path
             for hit in value["hits"]:
-                assert list(hit) == ["problem", "origin", "fields", "notes_lines", "notes_lines_dropped", "notes_truncated"], path
-                assert hit["origin"] == "active", path
+                assert list(hit) == ["problem", "origin", "fields", "notes_lines", "notes_lines_dropped", "notes_truncated", "snapshot"], path
+                assert hit["origin"] in ["active", "snapshot"], path
+                verify_snapshot(hit["snapshot"], hit["origin"] == "snapshot")
                 fields = ["identity", "title", "url", "tags", "status", "notes"]
                 assert hit["fields"] == [f for f in fields if f in hit["fields"]], path
                 assert len(hit["notes_lines"]) <= 16 and all(n > 0 for n in hit["notes_lines"]), path

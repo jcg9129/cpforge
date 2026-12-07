@@ -1675,3 +1675,6 @@ mod quarantine;
 
 #[path = "cli_archive/restore.rs"]
 mod restore;
+
+#[path = "cli_archive/readers.rs"]
+mod readers;

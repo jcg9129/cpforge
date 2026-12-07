@@ -47,6 +47,143 @@ pub fn decode_restore_manifest(
     Ok(value)
 }
 
+/// Summary reader profile: the same strict JSON decoder as manifests, with
+/// schema-first classification and the independent 64 KiB bound (§4.5).
+pub(crate) fn decode_summary(bytes: &[u8], snapshot: &str) -> Result<Value, &'static str> {
+    if bytes.len() > payload::SUMMARY_BYTES {
+        return Err("summary_too_large");
+    }
+    let value = wire::read::read_json_detailed(bytes).map_err(|_| "summary_malformed")?;
+    let schema = value["schema"].as_u64().ok_or("summary_malformed")?;
+    if schema > 1 {
+        return Err("summary_too_new");
+    }
+    if schema != 1 || validate_summary(&value, snapshot).is_err() {
+        return Err("summary_malformed");
+    }
+    Ok(value)
+}
+
+fn validate_summary(value: &Value, snapshot: &str) -> Result<(), &'static str> {
+    members(
+        value,
+        &[
+            "schema",
+            "document",
+            "platform",
+            "snapshot",
+            "kind",
+            "identity",
+            "dir",
+            "title",
+            "url",
+            "tags",
+            "status",
+            "created_at",
+            "updated_at",
+            "solved_at",
+            "archived_at",
+            "contests",
+            "layout_path",
+        ],
+    )?;
+    let contest = snapshot.starts_with("c-");
+    if !snapshot_id(snapshot)
+        || text(value, "document")? != "archive_summary"
+        || text(value, "snapshot")? != snapshot
+        || text(value, "kind")? != if contest { "contest" } else { "problem" }
+        || !matches!(text(value, "platform")?, "unix" | "windows")
+    {
+        return Err("invalid_summary_header");
+    }
+    let dir = Identifier::new(text(value, "dir")?).map_err(|_| "invalid_directory")?;
+    if !contest {
+        let identity = text(value, "identity")?;
+        if identity.len() > 256 {
+            return Err("identity_too_long");
+        }
+        let identity =
+            crate::names::ProblemIdentity::parse(identity).map_err(|_| "invalid_identity")?;
+        identity
+            .check_binding(&dir)
+            .map_err(|_| "identity_mismatch")?;
+    } else if !value["identity"].is_null() && text(value, "identity")?.len() > 256 {
+        return Err("invalid_identity");
+    }
+    for (name, limit) in [("title", 1024), ("url", 2048)] {
+        if !value[name].is_null() && text(value, name)?.len() > limit {
+            return Err("invalid_text");
+        }
+    }
+    for name in ["title_truncated", "url_truncated"] {
+        if value.get(name).is_some_and(|v| v.as_bool().is_none()) {
+            return Err("invalid_truncation");
+        }
+    }
+    let mut tags = toml_edit::Array::new();
+    for tag in array(value, "tags")? {
+        tags.push(tag.as_str().ok_or("invalid_tag")?);
+    }
+    crate::organisation::tags(Some(&toml_edit::value(tags))).map_err(|_| "invalid_tags")?;
+    if !value["status"].is_null() {
+        crate::cli::status_name(text(value, "status")?).map_err(|_| "invalid_status")?;
+    }
+    for name in ["created_at", "updated_at", "solved_at", "archived_at"] {
+        if !value[name].is_null() && !timestamp(text(value, name)?) {
+            return Err("invalid_timestamp");
+        }
+    }
+    let layout = text(value, "layout_path")?;
+    if layout.len() > payload::PATH_BYTES
+        || layout.split('/').count() > payload::LAYOUT_COMPONENTS
+        || layout
+            .split('/')
+            .any(|c| c.starts_with('.') || PortableComponent::new(c).is_err())
+    {
+        return Err("invalid_layout");
+    }
+    let contests = array(value, "contests")?;
+    if contests.len() > 64 {
+        return Err("too_many_contests");
+    }
+    let mut previous = None;
+    for contest in contests {
+        members(contest, &["dir", "identity", "label"])?;
+        let dir = text(contest, "dir")?;
+        Identifier::new(dir).map_err(|_| "invalid_contest")?;
+        if previous.is_some_and(|p| p >= dir) {
+            return Err("invalid_contest_order");
+        }
+        previous = Some(dir);
+        if !contest["identity"].is_null() && text(contest, "identity")?.len() > 256 {
+            return Err("invalid_contest_identity");
+        }
+        if !contest["label"].is_null() {
+            let label = text(contest, "label")?;
+            if label.is_empty()
+                || label.len() > 16
+                || !label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            {
+                return Err("invalid_label");
+            }
+        }
+    }
+    if contest {
+        if wire::read::read_u32(value.get("members").ok_or("missing_members")?)
+            .map_err(|_| "invalid_members")?
+            > 256
+        {
+            return Err("invalid_members");
+        }
+        if value.get("complete").and_then(Value::as_bool) != Some(false) {
+            return Err("invalid_complete");
+        }
+    }
+    Ok(())
+}
+
 /// Encode the canonical writer profile, in contract member order, with no newline.
 /// Unknown reader extensions are omitted from the writer's schema-1 output.
 pub fn encode(value: &Value) -> Result<Vec<u8>, &'static str> {

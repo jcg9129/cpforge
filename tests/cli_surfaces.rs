@@ -63,24 +63,6 @@ fn forms() -> Vec<Vec<&'static str>> {
         vec!["fetch", "--history"],
         vec!["fetch", "--history", "atcoder:abc300_a"],
         vec![
-            "ls",
-            "--archived",
-            "--contests",
-            "--root",
-            "~/snapshots",
-            "--json",
-        ],
-        vec![
-            "search",
-            "graph",
-            "path",
-            "--no-notes",
-            "--no-archives",
-            "--root",
-            "~/snapshots",
-            "--json",
-        ],
-        vec![
             "interactor-test",
             "--case",
             "a",
@@ -146,14 +128,7 @@ fn unfinished_forms_refuse_and_invalid_flags_are_clap_usage_errors() {
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let name = if args.starts_with(&["ls", "--archived"]) {
-            "ls --archived"
-        } else if args[0] == "search" {
-            // Workspace search has landed; only the archive-root form has not.
-            "search --root"
-        } else {
-            args[0]
-        };
+        let name = args[0];
         assert!(
             stderr.contains(&format!("cpf {name}: not available yet")),
             "{args:?}: {stderr}"
