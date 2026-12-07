@@ -1,0 +1,788 @@
+{
+  "base": "manifest.json",
+  "vectors": [
+    {
+      "name": "path '/x'",
+      "set": {
+        "/entries/0/path": "/x"
+      },
+      "reason": "path_absolute",
+      "entry": "problem//x"
+    },
+    {
+      "name": "path 'C:\\\\x'",
+      "set": {
+        "/entries/0/path": "C:\\x"
+      },
+      "reason": "path_drive",
+      "entry": "problem/C:\\x"
+    },
+    {
+      "name": "path 'C:x'",
+      "set": {
+        "/entries/0/path": "C:x"
+      },
+      "reason": "path_drive",
+      "entry": "problem/C:x"
+    },
+    {
+      "name": "path 'C:/x'",
+      "set": {
+        "/entries/0/path": "C:/x"
+      },
+      "reason": "path_drive",
+      "entry": "problem/C:/x"
+    },
+    {
+      "name": "path '\\\\\\\\?\\\\x'",
+      "set": {
+        "/entries/0/path": "\\\\?\\x"
+      },
+      "reason": "path_verbatim",
+      "entry": "problem/\\\\?\\x"
+    },
+    {
+      "name": "path '\\\\\\\\.\\\\x'",
+      "set": {
+        "/entries/0/path": "\\\\.\\x"
+      },
+      "reason": "path_verbatim",
+      "entry": "problem/\\\\.\\x"
+    },
+    {
+      "name": "path '\\\\\\\\server\\\\share'",
+      "set": {
+        "/entries/0/path": "\\\\server\\share"
+      },
+      "reason": "path_unc",
+      "entry": "problem/\\\\server\\share"
+    },
+    {
+      "name": "path '//server/share'",
+      "set": {
+        "/entries/0/path": "//server/share"
+      },
+      "reason": "path_unc",
+      "entry": "problem///server/share"
+    },
+    {
+      "name": "path '\\\\x'",
+      "set": {
+        "/entries/0/path": "\\x"
+      },
+      "reason": "path_absolute",
+      "entry": "problem/\\x"
+    },
+    {
+      "name": "path 'a\\\\b'",
+      "set": {
+        "/entries/0/path": "a\\b"
+      },
+      "reason": "path_separator",
+      "entry": "problem/a\\b"
+    },
+    {
+      "name": "path '..'",
+      "set": {
+        "/entries/0/path": ".."
+      },
+      "reason": "parent_component",
+      "entry": "problem/.."
+    },
+    {
+      "name": "path 'a/../b'",
+      "set": {
+        "/entries/0/path": "a/../b"
+      },
+      "reason": "parent_component",
+      "entry": "problem/a/../b"
+    },
+    {
+      "name": "path 'a/./b'",
+      "set": {
+        "/entries/0/path": "a/./b"
+      },
+      "reason": "dot_component",
+      "entry": "problem/a/./b"
+    },
+    {
+      "name": "path '.'",
+      "set": {
+        "/entries/0/path": "."
+      },
+      "reason": "dot_component",
+      "entry": "problem/."
+    },
+    {
+      "name": "path ''",
+      "set": {
+        "/entries/0/path": ""
+      },
+      "reason": "empty_component",
+      "entry": "problem/"
+    },
+    {
+      "name": "path 'a//b'",
+      "set": {
+        "/entries/0/path": "a//b"
+      },
+      "reason": "empty_component",
+      "entry": "problem/a//b"
+    },
+    {
+      "name": "path 'a/'",
+      "set": {
+        "/entries/0/path": "a/"
+      },
+      "reason": "empty_component",
+      "entry": "problem/a/"
+    },
+    {
+      "name": "path 'a:b'",
+      "set": {
+        "/entries/0/path": "a:b"
+      },
+      "reason": "path_drive",
+      "entry": "problem/a:b"
+    },
+    {
+      "name": "path 'name:stream'",
+      "set": {
+        "/entries/0/path": "name:stream"
+      },
+      "reason": "non_portable_component",
+      "entry": "problem/name:stream"
+    },
+    {
+      "name": "path 'a.'",
+      "set": {
+        "/entries/0/path": "a."
+      },
+      "reason": "non_portable_component",
+      "entry": "problem/a."
+    },
+    {
+      "name": "path 'a '",
+      "set": {
+        "/entries/0/path": "a "
+      },
+      "reason": "non_portable_component",
+      "entry": "problem/a "
+    },
+    {
+      "name": "path 'CON'",
+      "set": {
+        "/entries/0/path": "CON"
+      },
+      "reason": "non_portable_component",
+      "entry": "problem/CON"
+    },
+    {
+      "name": "path 'COM¹.txt'",
+      "set": {
+        "/entries/0/path": "COM¹.txt"
+      },
+      "reason": "non_portable_component",
+      "entry": "problem/COM¹.txt"
+    },
+    {
+      "name": "path '.CPF-tmp'",
+      "set": {
+        "/entries/0/path": ".CPF-tmp"
+      },
+      "reason": "non_portable_component",
+      "entry": "problem/.CPF-tmp"
+    },
+    {
+      "name": "path 'a\\x00b'",
+      "set": {
+        "/entries/0/path": "a\u0000b"
+      },
+      "reason": "non_portable_component",
+      "entry": "problem/a\u0000b"
+    },
+    {
+      "name": "path 'a\\x7fb'",
+      "set": {
+        "/entries/0/path": "ab"
+      },
+      "reason": "non_portable_component",
+      "entry": "problem/ab"
+    },
+    {
+      "name": "path 'a?b'",
+      "set": {
+        "/entries/0/path": "a?b"
+      },
+      "reason": "non_portable_component",
+      "entry": "problem/a?b"
+    },
+    {
+      "name": "path 'missing/file'",
+      "set": {
+        "/entries/0/path": "missing/file"
+      },
+      "reason": "missing_parent_directory",
+      "entry": "problem/missing/file"
+    },
+    {
+      "name": "entry kind 'symlink'",
+      "set": {
+        "/entries/0/kind": "symlink"
+      },
+      "reason": "invalid_entry_kind",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry kind 'link'",
+      "set": {
+        "/entries/0/kind": "link"
+      },
+      "reason": "invalid_entry_kind",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry kind 'junction'",
+      "set": {
+        "/entries/0/kind": "junction"
+      },
+      "reason": "invalid_entry_kind",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry kind 'fifo'",
+      "set": {
+        "/entries/0/kind": "fifo"
+      },
+      "reason": "invalid_entry_kind",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry kind 'unknown'",
+      "set": {
+        "/entries/0/kind": "unknown"
+      },
+      "reason": "invalid_entry_kind",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry tree 'unknown'",
+      "set": {
+        "/entries/0/tree": "unknown"
+      },
+      "reason": "invalid_tree",
+      "entry": "unknown/problem.toml"
+    },
+    {
+      "name": "entry class 'unknown'",
+      "set": {
+        "/entries/0/class": "unknown"
+      },
+      "reason": "invalid_class",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry class None",
+      "set": {
+        "/entries/0/class": null
+      },
+      "reason": "invalid_class",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry sha256 None",
+      "set": {
+        "/entries/0/sha256": null
+      },
+      "reason": "invalid_sha256",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry sha256 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'",
+      "set": {
+        "/entries/0/sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "reason": "invalid_sha256",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry sha256 'gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg'",
+      "set": {
+        "/entries/0/sha256": "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+      },
+      "reason": "invalid_sha256",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry sha256 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+      "set": {
+        "/entries/0/sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "reason": "invalid_sha256",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry sha256 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+      "set": {
+        "/entries/0/sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "reason": "invalid_sha256",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry source_sha256 None",
+      "set": {
+        "/entries/0/source_sha256": null
+      },
+      "reason": "invalid_source_sha256",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry source_sha256 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'",
+      "set": {
+        "/entries/0/source_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "reason": "invalid_source_sha256",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "entry exec 'false'",
+      "set": {
+        "/entries/0/exec": "false"
+      },
+      "reason": "invalid_exec",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size '01'",
+      "set": {
+        "/entries/0/size": "01"
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size '+1'",
+      "set": {
+        "/entries/0/size": "+1"
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size '-0'",
+      "set": {
+        "/entries/0/size": "-0"
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size '-1'",
+      "set": {
+        "/entries/0/size": "-1"
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size ''",
+      "set": {
+        "/entries/0/size": ""
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size ' 1'",
+      "set": {
+        "/entries/0/size": " 1"
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size '1 '",
+      "set": {
+        "/entries/0/size": "1 "
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size '1.0'",
+      "set": {
+        "/entries/0/size": "1.0"
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size '1e0'",
+      "set": {
+        "/entries/0/size": "1e0"
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size '18446744073709551616'",
+      "set": {
+        "/entries/0/size": "18446744073709551616"
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size 0",
+      "set": {
+        "/entries/0/size": 0
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size False",
+      "set": {
+        "/entries/0/size": false
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "size None",
+      "set": {
+        "/entries/0/size": null
+      },
+      "reason": "invalid_size",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "file size over",
+      "set": {
+        "/entries/0/size": "268435457"
+      },
+      "reason": "file_size_limit",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "envelope schema 2",
+      "set": {
+        "/schema": 2
+      },
+      "reason": "manifest_too_new",
+      "entry": "schema"
+    },
+    {
+      "name": "envelope schema 0",
+      "set": {
+        "/schema": 0
+      },
+      "reason": "invalid_schema",
+      "entry": "schema"
+    },
+    {
+      "name": "envelope schema '1'",
+      "set": {
+        "/schema": "1"
+      },
+      "reason": "invalid_schema",
+      "entry": "schema"
+    },
+    {
+      "name": "envelope document 'report'",
+      "set": {
+        "/document": "report"
+      },
+      "reason": "invalid_document",
+      "entry": "document"
+    },
+    {
+      "name": "envelope kind 'contest'",
+      "set": {
+        "/kind": "contest"
+      },
+      "reason": "invalid_manifest_kind",
+      "entry": "kind"
+    },
+    {
+      "name": "envelope platform 'other'",
+      "set": {
+        "/platform": "other"
+      },
+      "reason": "invalid_platform",
+      "entry": "platform"
+    },
+    {
+      "name": "envelope identity 'local:q'",
+      "set": {
+        "/identity": "local:q"
+      },
+      "reason": "identity_directory_mismatch",
+      "entry": "dir"
+    },
+    {
+      "name": "envelope identity 'Local:p'",
+      "set": {
+        "/identity": "Local:p"
+      },
+      "reason": "invalid_identity",
+      "entry": "identity"
+    },
+    {
+      "name": "envelope identity 'local:'",
+      "set": {
+        "/identity": "local:"
+      },
+      "reason": "invalid_identity",
+      "entry": "identity"
+    },
+    {
+      "name": "envelope identity 'local:a:b'",
+      "set": {
+        "/identity": "local:a:b"
+      },
+      "reason": "invalid_identity",
+      "entry": "identity"
+    },
+    {
+      "name": "envelope identity 'unknown:a'",
+      "set": {
+        "/identity": "unknown:a"
+      },
+      "reason": "invalid_identity",
+      "entry": "identity"
+    },
+    {
+      "name": "envelope identity 'cses:01'",
+      "set": {
+        "/identity": "cses:01"
+      },
+      "reason": "invalid_identity",
+      "entry": "identity"
+    },
+    {
+      "name": "envelope identity 'atcoder:ABC'",
+      "set": {
+        "/identity": "atcoder:ABC"
+      },
+      "reason": "invalid_identity",
+      "entry": "identity"
+    },
+    {
+      "name": "envelope dir 'P'",
+      "set": {
+        "/dir": "P"
+      },
+      "reason": "identity_directory_mismatch",
+      "entry": "dir"
+    },
+    {
+      "name": "envelope snapshot 'p-20261123T101500123Z-ffffffffffffffff'",
+      "set": {
+        "/snapshot": "p-20261123T101500123Z-ffffffffffffffff"
+      },
+      "reason": "snapshot_mismatch",
+      "entry": "snapshot"
+    },
+    {
+      "name": "envelope created_at '2026-02-30T00:00:00.000Z'",
+      "set": {
+        "/created_at": "2026-02-30T00:00:00.000Z"
+      },
+      "reason": "invalid_timestamp",
+      "entry": "created_at"
+    },
+    {
+      "name": "missing sha256",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "problem/problem.toml/sha256",
+      "remove": "/entries/0/sha256"
+    },
+    {
+      "name": "missing size",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "problem/problem.toml/size",
+      "remove": "/entries/0/size"
+    },
+    {
+      "name": "missing source_sha256",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "problem/problem.toml/source_sha256",
+      "remove": "/entries/0/source_sha256"
+    },
+    {
+      "name": "missing class",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "problem/problem.toml/class",
+      "remove": "/entries/0/class"
+    },
+    {
+      "name": "missing exec",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "problem/problem.toml/exec",
+      "remove": "/entries/0/exec"
+    },
+    {
+      "name": "missing tree",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "entries[0]/tree",
+      "remove": "/entries/0/tree"
+    },
+    {
+      "name": "missing path",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "entries[0]/path",
+      "remove": "/entries/0/path"
+    },
+    {
+      "name": "missing kind",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "problem/problem.toml/kind",
+      "remove": "/entries/0/kind"
+    },
+    {
+      "name": "missing metadata",
+      "set": {
+        "/entries": []
+      },
+      "reason": "missing_problem_metadata",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "metadata directory",
+      "set": {
+        "/entries/0/kind": "dir",
+        "/entries/0/class": null,
+        "/entries/0/sha256": null,
+        "/entries/0/source_sha256": null
+      },
+      "reason": "missing_problem_metadata",
+      "entry": "problem/problem.toml"
+    },
+    {
+      "name": "missing envelope schema",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "schema",
+      "remove": "/schema"
+    },
+    {
+      "name": "missing envelope document",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "document",
+      "remove": "/document"
+    },
+    {
+      "name": "missing envelope snapshot",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "snapshot",
+      "remove": "/snapshot"
+    },
+    {
+      "name": "missing envelope identity",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "identity",
+      "remove": "/identity"
+    },
+    {
+      "name": "missing envelope dir",
+      "set": {},
+      "reason": "missing_member",
+      "entry": "dir",
+      "remove": "/dir"
+    },
+    {
+      "name": "duplicate root",
+      "replace": [
+        "\"schema\":1",
+        "\"schema\":1,\"schema\":1"
+      ],
+      "reason": "duplicate_member",
+      "entry": "manifest.json"
+    },
+    {
+      "name": "duplicate entry",
+      "replace": [
+        "\"size\":\"0\"",
+        "\"size\":\"0\",\"size\":\"0\""
+      ],
+      "reason": "duplicate_member",
+      "entry": "manifest.json"
+    },
+    {
+      "name": "escaped duplicate",
+      "replace": [
+        "\"schema\":1",
+        "\"schema\":1,\"\\u0073chema\":1"
+      ],
+      "reason": "duplicate_member",
+      "entry": "manifest.json"
+    },
+    {
+      "name": "duplicate unknown",
+      "replace": [
+        "\"schema\":1",
+        "\"schema\":1,\"extension\":{\"x\":0,\"x\":1}"
+      ],
+      "reason": "duplicate_member",
+      "entry": "manifest.json"
+    },
+    {
+      "name": "fraction",
+      "replace": [
+        "\"schema\":1",
+        "\"schema\":1.0"
+      ],
+      "reason": "non_integer_number",
+      "entry": "manifest.json"
+    },
+    {
+      "name": "exponent",
+      "replace": [
+        "\"schema\":1",
+        "\"schema\":1e0"
+      ],
+      "reason": "non_integer_number",
+      "entry": "manifest.json"
+    },
+    {
+      "name": "fraction extension",
+      "replace": [
+        "\"schema\":1",
+        "\"schema\":1,\"extension\":1.5"
+      ],
+      "reason": "non_integer_number",
+      "entry": "manifest.json"
+    },
+    {
+      "name": "number overflow",
+      "replace": [
+        "\"schema\":1",
+        "\"schema\":18446744073709551616"
+      ],
+      "reason": "non_integer_number",
+      "entry": "manifest.json"
+    },
+    {
+      "name": "trailing junk",
+      "replace": [
+        "\"schema\":1",
+        "\"schema\":1 garbage"
+      ],
+      "reason": "invalid_json",
+      "entry": "manifest.json"
+    }
+  ]
+}

@@ -186,7 +186,10 @@ pub(super) fn render(template: &str, site: &str, native: &str) -> Result<String,
         segments.push(expanded);
     }
     let path = segments.join("/");
-    if segments.len() > 8 || path.len() > 1024 || template.len() > 1024 {
+    if segments.len() > super::payload::LAYOUT_COMPONENTS
+        || path.len() > super::payload::PATH_BYTES
+        || template.len() > super::payload::PATH_BYTES
+    {
         return Err(Error::Config(
             "invalid archive layout: path too long".into(),
         ));

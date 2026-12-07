@@ -68,9 +68,14 @@ impl<'de> Deserialize<'de> for Unique {
     }
 }
 pub fn read_json(bytes: &[u8]) -> Result<serde_json::Value> {
-    serde_json::from_slice::<Unique>(bytes)
-        .map(|v| v.0)
+    read_json_detailed(bytes)
         .map_err(|_| Error("invalid JSON, duplicate member or non-integer number"))
+}
+/// Preserve the parser's diagnostic for document readers with reason tokens.
+pub(crate) fn read_json_detailed(
+    bytes: &[u8],
+) -> std::result::Result<serde_json::Value, serde_json::Error> {
+    serde_json::from_slice::<Unique>(bytes).map(|v| v.0)
 }
 /// Validate the schema-1 envelope and supported job file-I/O extensions.
 /// Other document-specific members still require their own readers.

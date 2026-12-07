@@ -1,3 +1,5 @@
+mod restore;
+
 use super::*;
 use serde_json::json;
 use std::io::{self, Read};

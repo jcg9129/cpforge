@@ -1,25 +1,49 @@
 //! Snapshot manifest codec (archive §4.4). Unknown members are ignored, as
 //! required by its reader profile; all known members are required and validated.
 use super::{CLASSES, payload, storage, wire};
-use crate::names::{Identifier, PortableComponent, ProblemIdentity, collision_key};
+use crate::names::{Identifier, PortableComponent};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
 pub const BYTE_LIMIT: usize = payload::MANIFEST_BYTES;
 
+mod restore;
+pub use restore::{ManifestInvalid, ValidatedManifest, validate_restore_manifest};
+
 /// Read at most C + 1 bytes; oversized input is refused before JSON parsing.
 pub fn decode(reader: impl Read, snapshot: &str) -> Result<Value, &'static str> {
+    decode_restore_manifest(reader, snapshot).map_err(|error| error.reason)
+}
+
+/// Decode with the bounded §4.4 reader before applying the pure restore checks.
+/// Duplicate members and UTF-8 cannot be recovered from an already decoded value;
+/// restore callers must use this reader rather than `serde_json::from_slice`.
+pub fn decode_restore_manifest(
+    reader: impl Read,
+    snapshot: &str,
+) -> Result<Value, ManifestInvalid> {
+    let invalid = |reason| ManifestInvalid::new(reason, "manifest.json");
     let mut bytes = Vec::new();
     reader
         .take(BYTE_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| "manifest_unreadable")?;
+        .map_err(|_| invalid("manifest_unreadable"))?;
     if bytes.len() > BYTE_LIMIT {
-        return Err("manifest_too_large");
+        return Err(invalid("manifest_too_large"));
     }
-    let value = wire::read::read_json(&bytes).map_err(|_| "invalid manifest JSON")?;
-    validate(&value, snapshot)?;
+    std::str::from_utf8(&bytes).map_err(|_| invalid("invalid_utf8"))?;
+    let value = wire::read::read_json_detailed(&bytes).map_err(|error| {
+        let message = error.to_string();
+        invalid(if message.contains("duplicate member") {
+            "duplicate_member"
+        } else if message.contains("fraction/exponent number") {
+            "non_integer_number"
+        } else {
+            "invalid_json"
+        })
+    })?;
+    validate_restore_manifest(&value, snapshot)?;
     Ok(value)
 }
 
@@ -27,7 +51,7 @@ pub fn decode(reader: impl Read, snapshot: &str) -> Result<Value, &'static str> 
 /// Unknown reader extensions are omitted from the writer's schema-1 output.
 pub fn encode(value: &Value) -> Result<Vec<u8>, &'static str> {
     let sid = text(value, "snapshot")?;
-    validate(value, sid)?;
+    validate_restore_manifest(value, sid).map_err(|error| error.reason)?;
     let encoded = wire::value::encode(&ordered(value, "manifest")?);
     if encoded.len() > BYTE_LIMIT {
         return Err("manifest_too_large");
@@ -40,7 +64,7 @@ fn ordered(value: &Value, context: &str) -> Result<wire::value::Value, &'static 
     Ok(match value {
         Value::Null => W::Null,
         Value::Bool(v) => W::Bool(*v),
-        Value::Number(v) => W::Number(v.as_i64().ok_or("integer overflow")?),
+        Value::Number(v) => W::Number(v.as_i64().ok_or("integer_overflow")?),
         Value::String(v) => W::String(v.clone()),
         Value::Array(items) => W::Array(
             items
@@ -92,12 +116,12 @@ fn ordered(value: &Value, context: &str) -> Result<wire::value::Value, &'static 
                 "value" => &["head", "len", "truncated", "sha256"],
                 "head" if value.get("utf8").is_some() => &["utf8"],
                 "head" => &["bytes_b64"],
-                _ => return Err("invalid manifest object"),
+                _ => return Err("invalid_manifest_object"),
             };
             W::Object(
                 keys.iter()
                     .map(|key| {
-                        let member = value.get(*key).ok_or("missing member")?;
+                        let member = value.get(*key).ok_or("missing_member")?;
                         Ok((*key, ordered(member, key)?))
                     })
                     .collect::<Result<_, &'static str>>()?,
@@ -110,19 +134,19 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, &'static 
     value
         .get(key)
         .and_then(Value::as_str)
-        .ok_or("invalid string")
+        .ok_or("invalid_string")
 }
 fn array<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], &'static str> {
     value
         .get(key)
         .and_then(Value::as_array)
         .map(Vec::as_slice)
-        .ok_or("invalid array")
+        .ok_or("invalid_array")
 }
 fn members(value: &Value, names: &[&str]) -> Result<(), &'static str> {
-    let object = value.as_object().ok_or("expected object")?;
+    let object = value.as_object().ok_or("expected_object")?;
     if names.iter().any(|name| !object.contains_key(*name)) {
-        return Err("missing member");
+        return Err("missing_member");
     }
     Ok(())
 }
@@ -169,14 +193,7 @@ pub(crate) fn snapshot_id(value: &str) -> bool {
     ))
 }
 
-fn validate(value: &Value, sid: &str) -> Result<(), &'static str> {
-    if value
-        .get("schema")
-        .and_then(Value::as_u64)
-        .is_some_and(|s| s > 1)
-    {
-        return Err("manifest_too_new");
-    }
+fn validate_fields(value: &Value) -> Result<(), &'static str> {
     members(
         value,
         &[
@@ -204,22 +221,6 @@ fn validate(value: &Value, sid: &str) -> Result<(), &'static str> {
             "config_sha256",
         ],
     )?;
-    if value.get("schema").and_then(Value::as_u64) != Some(1)
-        || text(value, "document")? != "archive_manifest"
-        || text(value, "kind")? != "problem"
-        || !matches!(text(value, "platform")?, "unix" | "windows")
-        || text(value, "snapshot")? != sid
-        || !sid.starts_with("p-")
-        || !snapshot_id(sid)
-        || !timestamp(text(value, "created_at")?)
-    {
-        return Err("invalid manifest envelope");
-    }
-    let identity = text(value, "identity")?;
-    let identity = ProblemIdentity::parse(identity).map_err(|_| "invalid identity")?;
-    if text(value, "identity")?.len() > 256 || identity.name().as_str() != text(value, "dir")? {
-        return Err("identity not bound to directory");
-    }
     if !digest(&value["plan"])
         || !digest(&value["summary_sha256"])
         || !(value["config_sha256"].is_null() || digest(&value["config_sha256"]))
@@ -233,22 +234,22 @@ fn validate(value: &Value, sid: &str) -> Result<(), &'static str> {
         || !text(value, "cpf_version")?.is_ascii()
         || !object_identity(text(value, "source_object")?)
     {
-        return Err("invalid manifest fields");
+        return Err("invalid_manifest_fields");
     }
     let layout = &value["layout"];
     members(layout, &["template", "values", "path"])?;
-    if text(layout, "template")?.len() > 1024 {
-        return Err("invalid layout");
+    if text(layout, "template")?.len() > payload::PATH_BYTES {
+        return Err("invalid_layout");
     }
     let path = text(layout, "path")?;
-    if path.len() > 1024
-        || path.split('/').count() > 8
+    if path.len() > payload::PATH_BYTES
+        || path.split('/').count() > payload::LAYOUT_COMPONENTS
         || path
             .split('/')
             .any(|c| c.starts_with('.') || PortableComponent::new(c).is_err())
         || array(layout, "values")?.len() > 5
     {
-        return Err("invalid layout");
+        return Err("invalid_layout");
     }
     let mut names = BTreeSet::new();
     let mut values = BTreeMap::new();
@@ -267,7 +268,7 @@ fn validate(value: &Value, sid: &str) -> Result<(), &'static str> {
             || text(item, "value")?.len() > 255
             || PortableComponent::new(text(item, "value")?).is_err()
         {
-            return Err("invalid layout value");
+            return Err("invalid_layout_value");
         }
         values.insert(name, text(item, "value")?);
     }
@@ -276,127 +277,37 @@ fn validate(value: &Value, sid: &str) -> Result<(), &'static str> {
     let mut rest = template;
     while let Some((literal, tail)) = rest.split_once('{') {
         if literal.contains('}') {
-            return Err("invalid layout template");
+            return Err("invalid_layout_template");
         }
         expanded.push_str(literal);
-        let (name, tail) = tail.split_once('}').ok_or("invalid layout template")?;
-        expanded.push_str(values.get(name).ok_or("missing layout value")?);
+        let (name, tail) = tail.split_once('}').ok_or("invalid_layout_template")?;
+        expanded.push_str(values.get(name).ok_or("missing_layout_value")?);
         rest = tail;
     }
     if rest.contains('}') {
-        return Err("invalid layout template");
+        return Err("invalid_layout_template");
     }
     expanded.push_str(rest);
-    if expanded != path || template.split('/').count() > 8 {
-        return Err("invalid layout expansion");
-    }
-    let entries = array(value, "entries")?;
-    if entries.len() > payload::ENTRY_LIMIT {
-        return Err("entry limit");
-    }
-    let mut paths = BTreeMap::new();
-    let mut keys = BTreeSet::new();
-    let mut total = 0_u64;
-    let mut metadata = false;
-    let mut previous = None;
-    for entry in entries {
-        members(
-            entry,
-            &[
-                "tree",
-                "path",
-                "kind",
-                "class",
-                "size",
-                "sha256",
-                "source_sha256",
-                "exec",
-            ],
-        )?;
-        let tree = text(entry, "tree")?;
-        let path = text(entry, "path")?;
-        let directory = match text(entry, "kind")? {
-            "dir" => true,
-            "file" => false,
-            _ => return Err("invalid entry kind"),
-        };
-        if !["problem", "fetch", "submit"].contains(&tree)
-            || path.len() > 1024
-            || path.split('/').count() > 32
-            || path.split('/').any(|c| PortableComponent::new(c).is_err())
-            || entry.get("exec").and_then(Value::as_bool).is_none()
-        {
-            return Err("invalid entry");
-        }
-        let order = match tree {
-            "problem" => 0,
-            "fetch" => 1,
-            _ => 2,
-        };
-        if previous.is_some_and(|last| last >= (order, path)) {
-            return Err("invalid entry order");
-        }
-        previous = Some((order, path));
-        if value["platform"] == "windows" && entry["exec"] == true {
-            return Err("invalid Windows executable bit");
-        }
-        if path
-            .rsplit_once('/')
-            .is_some_and(|(parent, _)| paths.get(&(tree, parent)) != Some(&true))
-        {
-            return Err("missing parent directory");
-        }
-        if !keys.insert((tree, collision_key(path))) {
-            return Err("entry collision");
-        }
-        paths.insert((tree, path), directory);
-        let size = wire::read::read_u64(&entry["size"]).map_err(|_| "invalid size")?;
-        if directory {
-            if size != 0
-                || !entry["class"].is_null()
-                || !entry["sha256"].is_null()
-                || !entry["source_sha256"].is_null()
-            {
-                return Err("invalid directory entry");
-            }
-        } else {
-            if !CLASSES.contains(&text(entry, "class")?)
-                || !digest(&entry["sha256"])
-                || size > payload::FILE_BYTES
-            {
-                return Err("invalid file entry");
-            }
-            if tree == "problem" && path == "problem.toml" {
-                metadata = true;
-                if !digest(&entry["source_sha256"]) {
-                    return Err("missing source hash");
-                }
-            } else if !entry["source_sha256"].is_null() {
-                return Err("unexpected source hash");
-            }
-            total = total.checked_add(size).ok_or("size overflow")?;
-        }
-    }
-    if !metadata || total > payload::TOTAL_BYTES {
-        return Err("invalid payload limits");
+    if expanded != path || template.split('/').count() > payload::LAYOUT_COMPONENTS {
+        return Err("invalid_layout_expansion");
     }
     if array(value, "contests")?.len() > 64
         || array(value, "omissions")?.len() > 16
         || array(value, "externals")?.len() > 256
     {
-        return Err("invalid list bounds");
+        return Err("invalid_list_bounds");
     }
     let mut previous_contest = None;
     for item in array(value, "contests")? {
         members(item, &["dir", "identity", "label"])?;
         let dir = text(item, "dir")?;
-        Identifier::new(dir).map_err(|_| "invalid contest dir")?;
+        Identifier::new(dir).map_err(|_| "invalid_contest_dir")?;
         if previous_contest.is_some_and(|previous| previous >= dir) {
-            return Err("invalid contest order");
+            return Err("invalid_contest_order");
         }
         previous_contest = Some(dir);
         if !item["identity"].is_null() && text(item, "identity")?.len() > 256 {
-            return Err("invalid contest identity");
+            return Err("invalid_contest_identity");
         }
         if !item["label"].is_null()
             && (text(item, "label")?.is_empty()
@@ -405,26 +316,26 @@ fn validate(value: &Value, sid: &str) -> Result<(), &'static str> {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
         {
-            return Err("invalid contest label");
+            return Err("invalid_contest_label");
         }
     }
-    wire::read::read_u32(&value["contests_dropped"]).map_err(|_| "invalid dropped count")?;
-    wire::read::read_u32(&value["externals_dropped"]).map_err(|_| "invalid dropped count")?;
+    wire::read::read_u32(&value["contests_dropped"]).map_err(|_| "invalid_dropped_count")?;
+    wire::read::read_u32(&value["externals_dropped"]).map_err(|_| "invalid_dropped_count")?;
     for item in array(value, "omissions")? {
         members(item, &["what", "count", "bytes"])?;
         let what = text(item, "what")?;
         if !CLASSES.contains(&what) && !["facts", "runs", "config_too_large"].contains(&what) {
-            return Err("invalid omission");
+            return Err("invalid_omission");
         }
-        wire::read::read_u32(&item["count"]).map_err(|_| "invalid omission count")?;
-        wire::read::read_u64(&item["bytes"]).map_err(|_| "invalid omission bytes")?;
+        wire::read::read_u32(&item["count"]).map_err(|_| "invalid_omission_count")?;
+        wire::read::read_u64(&item["bytes"]).map_err(|_| "invalid_omission_bytes")?;
     }
     for item in array(value, "externals")? {
         members(item, &["kind", "value", "key"])?;
         if !["path", "program", "template"].contains(&text(item, "kind")?)
             || text(item, "key")?.len() > 256
         {
-            return Err("invalid external");
+            return Err("invalid_external");
         }
         let summary = &item["value"];
         members(summary, &["head", "len", "truncated", "sha256"])?;
@@ -436,20 +347,20 @@ fn validate(value: &Value, sid: &str) -> Result<(), &'static str> {
                 text.as_bytes().to_vec()
             }
             (None, Some(Value::String(encoded))) => {
-                let bytes = wire::decode_base64(encoded).map_err(|_| "invalid external bytes")?;
+                let bytes = wire::decode_base64(encoded).map_err(|_| "invalid_external_bytes")?;
                 if std::str::from_utf8(&bytes)
                     .is_ok_and(|s| !s.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}'))
                 {
-                    return Err("non-canonical external bytes");
+                    return Err("non_canonical_external_bytes");
                 }
                 bytes
             }
-            _ => return Err("invalid external head"),
+            _ => return Err("invalid_external_head"),
         };
-        let len = wire::read::read_u64(&summary["len"]).map_err(|_| "invalid external length")?;
+        let len = wire::read::read_u64(&summary["len"]).map_err(|_| "invalid_external_length")?;
         let truncated = summary["truncated"]
             .as_bool()
-            .ok_or("invalid external truncation")?;
+            .ok_or("invalid_external_truncation")?;
         if bytes.len() > 512
             || len < bytes.len() as u64
             || truncated != (len > bytes.len() as u64)
@@ -457,7 +368,7 @@ fn validate(value: &Value, sid: &str) -> Result<(), &'static str> {
             || (!truncated && summary["sha256"].as_str() != Some(super::hash(&bytes).as_str()))
             || wire::value::encode(&ordered(summary, "value")?).len() > 1173
         {
-            return Err("invalid external summary");
+            return Err("invalid_external_summary");
         }
     }
     Ok(())

@@ -4,6 +4,7 @@ Run: python3 -B src/archive/fixtures/verify.py
 import copy
 import hashlib
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).parent
@@ -56,6 +57,59 @@ def summary(manifest):
                 title_truncated=True, url_truncated=True)
 
 
+def verify_hostile(base, raw):
+    """Check vector construction, including raw rejections lost by JSON decoding.
+
+    Semantic refusal reasons are asserted by the Rust table-driven unit tests.
+    """
+    vectors = json.loads((ROOT / "restore_hostile.json").read_bytes(), object_pairs_hook=unique)
+    assert vectors["base"] == "manifest.json"
+    names = set()
+
+    def no_float(_):
+        raise ValueError("non-integer number")
+
+    def integer(text):
+        number = int(text)
+        if not -(2**63) <= number <= 2**64 - 1:
+            raise ValueError("integer overflow")
+        return number
+
+    for vector in vectors["vectors"]:
+        assert vector["name"] not in names
+        names.add(vector["name"])
+        assert re.fullmatch(r"[a-z][a-z0-9_]*", vector["reason"])
+        assert isinstance(vector["entry"], str) and vector["entry"]
+        if "replace" in vector:
+            needle, replacement = vector["replace"]
+            assert raw.count(needle) == 1
+            try:
+                json.loads(raw.replace(needle, replacement, 1), object_pairs_hook=unique,
+                           parse_float=no_float, parse_int=integer)
+            except (AssertionError, ValueError):
+                pass
+            else:
+                raise AssertionError(vector["name"])
+        else:
+            value = copy.deepcopy(base)
+            for pointer, replacement in vector["set"].items():
+                parts = pointer.split("/")[1:]
+                parent = value
+                for part in parts[:-1]:
+                    parent = parent[int(part)] if isinstance(parent, list) else parent[part]
+                member = int(parts[-1]) if isinstance(parent, list) else parts[-1]
+                parent[member] = replacement
+            if "remove" in vector:
+                parts = vector["remove"].split("/")[1:]
+                parent = value
+                for part in parts[:-1]:
+                    parent = parent[int(part)] if isinstance(parent, list) else parent[part]
+                del parent[parts[-1]]
+            assert value != base, vector["name"]
+            assert json.loads(encode(value), object_pairs_hook=unique) == value
+    print(f"archive hostile manifests: {len(names)} vectors checked")
+
+
 def verify():
     data = (ROOT / "manifest.json").read_bytes().rstrip(b"\n")
     base = json.loads(data, object_pairs_hook=unique)
@@ -74,6 +128,7 @@ def verify():
     padded = data[:-1] + b',"extension":"' + b'x' * (CAP - len(data) - 15) + b'"}'
     assert len(padded) == CAP
     assert json.loads(padded, object_pairs_hook=unique)["snapshot"] == base["snapshot"]
+    verify_hostile(base, data.decode())
     print(f"archive manifest: {len(encoded)} bytes; largest entry {entry_length}; C and C+1 vectors")
 
 
