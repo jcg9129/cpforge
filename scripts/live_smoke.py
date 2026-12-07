@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Advisory live fetches. Only the `run` command contacts the problem sites."""
+
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import tomllib
+
+
+@dataclass(frozen=True)
+class Problem:
+    identity: str
+    url: str
+    host: str
+
+
+# Keep the fixed, long-lived problems in this one place: Product (2018) and
+# Weird Algorithm (the first CSES introductory task).
+PROBLEMS = (
+    Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
+    Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
+)
+REQUEST_BUDGET = 20
+CLASSES = {
+    "site_unreachable": "site unavailable, blocked, or network failure",
+    "unrecognized_page": "page identity or markup no longer recognized",
+    "parser_failure": "recognized problem has missing or inconsistent samples",
+    "request_budget": "more than 20 wire requests",
+    "workflow_failure": "workflow or diagnostic validation failed",
+}
+
+
+class SmokeFailure(Exception):
+    def __init__(self, classification, detail):
+        super().__init__(detail)
+        self.classification = classification
+
+
+def read_log(path):
+    """Count records, never logical requests or a sum of hop/retry counters."""
+    counts = Counter()
+    if not path.exists():
+        raise SmokeFailure("workflow_failure", "transport log is missing")
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            record = json.loads(line)
+            assert record["host"] in {problem.host for problem in PROBLEMS}
+            assert isinstance(record["path"], str) and record["path"].startswith("/")
+            assert record["status"] is None or (
+                type(record["status"]) is int and 100 <= record["status"] <= 599
+            )
+            for key in ("time", "wire_bytes", "connection_attempts", "hop", "retry"):
+                assert type(record[key]) is int and record[key] >= 0
+            assert record["connection_attempts"] >= 1
+        except (ValueError, KeyError, TypeError, AssertionError) as error:
+            raise SmokeFailure("workflow_failure", "invalid transport log record") from error
+        counts[record["host"]] += 1
+    return counts
+
+
+def check_budget(counts):
+    if counts.total() > REQUEST_BUDGET:
+        raise SmokeFailure("request_budget", f"transport log has {counts.total()} wire requests")
+
+
+def classify(failure):
+    site_class = failure.get("class")
+    if site_class == "network" and failure.get("reason") == "http_log":
+        return "workflow_failure"
+    if site_class == "parser_failure":
+        return "parser_failure"
+    if site_class in {"unrecognized", "unsupported"}:
+        return "unrecognized_page"
+    if site_class in {"network", "auth_required", "challenge", "rate_limited",
+                      "not_found", "not_available"}:
+        return "site_unreachable"
+    return "workflow_failure"
+
+
+def verify_fetch(problem, completed, workspace, wire_count):
+    try:
+        doc = json.loads(completed.stdout)
+    except ValueError as error:
+        raise SmokeFailure("workflow_failure", "cpf did not emit JSON") from error
+    if doc.get("document") == "error":
+        raise SmokeFailure("workflow_failure", "cpf refused the smoke invocation")
+    if doc.get("schema") != 1 or doc.get("document") != "fetch":
+        raise SmokeFailure("workflow_failure", "unexpected fetch document")
+    problems = doc.get("problems", [])
+    for item in problems:
+        if item.get("failure"):
+            failure = item["failure"]
+            raise SmokeFailure(classify(failure), f"fetch failure: {failure.get('class')}")
+    if completed.returncode or doc.get("cancelled"):
+        raise SmokeFailure("workflow_failure", "cpf failed without a site classification")
+    network = doc.get("network", {})
+    if network.get("wire_requests") != wire_count or wire_count < 1 or network.get("offline") is not False:
+        raise SmokeFailure("workflow_failure", "live wire count disagrees with fetch JSON")
+    selection = doc.get("selection", {})
+    if (selection.get("kind"), selection.get("identity"), selection.get("members")) != (
+        "problem", problem.identity, 1
+    ) or len(problems) != 1:
+        raise SmokeFailure("unrecognized_page", "fetch selected a different problem")
+    item = problems[0]
+    provenance = item.get("provenance") or {}
+    if (item.get("identity") != problem.identity or item.get("outcome") != "committed"
+            or provenance.get("status") != 200 or provenance.get("from_cache") is not False
+            or provenance.get("url") != problem.url):
+        raise SmokeFailure("unrecognized_page", "no recognized, freshly fetched problem")
+    if any(note.get("kind") in {"no_samples", "zero_samples"} for note in item.get("warnings", [])):
+        raise SmokeFailure("parser_failure", "recognized page has no samples")
+    # A committed fetch implies adapter recognition. Inspect the published pairs
+    # as well, since schema-1 fetch JSON does not contain a sample count.
+    directory = workspace / "problems" / problem.identity.replace(":", "-")
+    try:
+        with (directory / "tests.toml").open("rb") as catalog_file:
+            catalog = tomllib.load(catalog_file)
+        samples = [entry for entry in catalog.get("test", []) if entry.get("origin") == "sample"]
+        assert catalog["schema"] == 1 and samples
+        assert catalog["fetch"]["upstream_samples"] == len(samples)
+        assert catalog["fetch"]["txn"] == item["txn"]
+        paths = set()
+        for sample in samples:
+            assert sample.get("enabled") is True
+            for side in ("input", "answer"):
+                relative = Path(sample[side])
+                assert not relative.is_absolute() and ".." not in relative.parts
+                path = directory.joinpath(*relative.parts)
+                assert path not in paths and path.is_file()
+                paths.add(path)
+                # Empty sample sides are legal; their download hash must match.
+                assert hashlib.sha256(path.read_bytes()).hexdigest() == sample["download"][f"{side}_sha256"]
+    except (OSError, ValueError, KeyError, TypeError, AssertionError) as error:
+        raise SmokeFailure("parser_failure", "parsed sample pairs are missing or invalid") from error
+    return len(samples)
+
+
+def run_smoke(binary, runner=subprocess.run):
+    failures = {}
+    results = []
+    wire_requests = 0
+    with tempfile.TemporaryDirectory(prefix="cpf-live-smoke-") as temporary:
+        root = Path(temporary)
+        workspace = root / "workspace"
+        workspace.mkdir()
+        user_config = root / "user.toml"
+        user_config.write_text("schema=1\n", encoding="utf-8")
+        # A minimal workspace and explicit user config avoid templates, hooks,
+        # offline configuration and caches inherited from the runner account.
+        (workspace / "cpforge.toml").write_text("schema=1\n", encoding="utf-8")
+        log = root / "transport.jsonl"
+        log.touch()
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("CPF_HTTP_", "CPF_STORAGE_"))}
+        env.update(CPF_CACHE_DIR=str(root / "permits"), CPF_HTTP_LOG=str(log))
+        for problem in PROBLEMS:
+            try:
+                before = read_log(log)
+                check_budget(before)
+                completed = runner(
+                    [str(binary), "--config", str(user_config), "fetch", problem.url, "--json"],
+                    cwd=workspace, env=env, capture_output=True, text=True, timeout=920,
+                )
+                after = read_log(log)
+                wire_requests = after.total()
+                check_budget(after)
+                count = after[problem.host] - before[problem.host]
+                samples = verify_fetch(problem, completed, workspace, count)
+                results.append({"identity": problem.identity, "wire_requests": count, "samples": samples})
+            except SmokeFailure as error:
+                failures.setdefault(error.classification, []).append(f"{problem.identity}: {error}")
+                if error.classification == "request_budget":
+                    break
+            except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+                failures.setdefault("workflow_failure", []).append(f"{problem.identity}: smoke invocation failed")
+        # Always account for the log, including on a failed invocation or timeout.
+        try:
+            counts = read_log(log)
+            wire_requests = counts.total()
+            check_budget(counts)
+        except SmokeFailure as error:
+            failures.setdefault(error.classification, []).append(str(error))
+    return {"classes": sorted(failures), "failures": failures,
+            "problems": results, "wire_requests": wire_requests}
+
+
+def report_issues(classes, run_url, runner=subprocess.run):
+    """Run only in the separate issues:write job; bodies never include site text."""
+    if not classes or any(classification not in CLASSES for classification in classes):
+        raise ValueError("invalid failure classes")
+
+    def gh(*args, body=None):
+        return runner(["gh", *args], input=body, text=True, capture_output=True, check=True).stdout
+
+    labels = json.loads(gh("label", "list", "--search", "live-smoke", "--json", "name", "--limit", "100"))
+    if not any(label["name"] == "live-smoke" for label in labels):
+        gh("label", "create", "live-smoke", "--color", "D93F0B", "--description", "Advisory live-site smoke failures")
+    for classification in sorted(set(classes)):
+        prefix = f"[live-smoke] {classification}:"
+        title = f"{prefix} {CLASSES[classification]}"
+        body = (f"Advisory live smoke failed: {CLASSES[classification]}.\n\n"
+                f"Run and diagnostics: {run_url}\n\n"
+                "This workflow is advisory and must never be a required check.\n")
+        issues = json.loads(gh("issue", "list", "--state", "open", "--search",
+                               f'"{prefix}" in:title', "--json", "number,title", "--limit", "100"))
+        matches = [issue["number"] for issue in issues if issue["title"].startswith(prefix)]
+        if matches:
+            number = str(min(matches))
+            gh("issue", "edit", number, "--add-label", "live-smoke")
+            gh("issue", "comment", number, "--body-file", "-", body=body)
+        else:
+            gh("issue", "create", "--title", title, "--label", "live-smoke", "--body-file", "-", body=body)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run")
+    run.add_argument("--cpf", type=Path, required=True)
+    report = commands.add_parser("report")
+    report.add_argument("--classes", required=True, help="JSON array of failure classes")
+    report.add_argument("--run-url", required=True)
+    args = parser.parse_args()
+    if args.command == "report":
+        report_issues(json.loads(args.classes), args.run_url)
+        return 0
+    result = run_smoke(args.cpf.resolve())
+    print(json.dumps(result, indent=2))
+    if "GITHUB_OUTPUT" in os.environ:
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            output.write(f"classes={json.dumps(result['classes'])}\n")
+    return int(bool(result["classes"]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

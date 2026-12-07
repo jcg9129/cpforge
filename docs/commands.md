@@ -216,6 +216,25 @@ refused (§4.4). Pages are cached in `.cpforge/cache/http/` and revalidated
 on every online fetch. `--offline` (or `http.offline = true`) sends no
 request and reads only the cache; it may create problems (§6).
 
+For transport diagnostics, set `CPF_HTTP_LOG` to a writable file path. Normal
+builds append one JSON line per wire request, including redirects, retries
+and conditional requests. Each record contains `time` (Unix milliseconds at
+send), `host`, `path` (without query), `status` (null if no response headers
+arrived), `wire_bytes` (encoded response-body bytes received before decoding,
+excluding HTTP headers and framing), `connection_attempts`, `hop` and `retry`
+(zero-based redirect and retry counts in the logical request). Connection
+failures before a request is sent do not add lines; their attempts are carried
+into the next wire record of the logical request, if any. The fetch JSON's
+network totals also cover invocations with no wire requests. Discarded
+redirect bodies have zero received body bytes. No bodies, samples, query
+strings, headers or proxy URLs are logged. An open or append failure is
+`network: http_log`; an open failure sends nothing. Appending happens after
+the permit outcome has been persisted and the lock released, so logging never
+interrupts the header/cooldown write sequence. Offline fetches add no records.
+Use a separate log for each diagnostic run; the file is append-only and is
+not rotated or truncated by cpf. The advisory live smoke uses a fresh log and
+checks its line count against the fetch JSON totals.
+
 **Output.** On stderr, one line per problem with its outcome
 (`committed`, `unchanged`, `conflict`, `refused`, `failed`) and findings,
 then warnings (such as `no_samples`, `language_fallback`,

@@ -74,6 +74,8 @@ jobs:
             echo 'testlib fixtures must not ship' >&2
             exit 1
           fi
+      - name: Test live smoke logic offline
+        run: python -B -m unittest discover -s scripts -p 'test_live_smoke.py'
       - run: cargo fmt --all --check
       - name: Forbid Tokio process ownership
         shell: bash

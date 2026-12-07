@@ -54,7 +54,10 @@ impl Fixture {
         c
     }
     fn run(&self, args: &[&str], code: i32) -> Output {
-        let mut child = self.command(args).spawn().unwrap();
+        self.run_command(self.command(args), args, code)
+    }
+    fn run_command(&self, mut command: Command, args: &[&str], code: i32) -> Output {
+        let mut child = command.spawn().unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if child.try_wait().unwrap().is_some() {
@@ -96,6 +99,83 @@ impl Fixture {
 fn exchange(url: &str, status: u16, body: &str) -> Value {
     json!({"url":url,"conditional":false,"status":status,"headers":[["content-type","text/html; charset=utf-8"]],"body":body})
 }
+#[test]
+fn diagnostic_log_counts_redirects_retries_and_failed_pages_without_bodies() {
+    let f = Fixture::new();
+    let redirected = format!("{URL}?lang=en");
+    let page = body("atcoder");
+    f.replay(&[
+        json!({"url":URL,"conditional":false,"status":302,
+            "headers":[["location",redirected]],"body":""}),
+        exchange(&redirected, 503, "temporarily unavailable"),
+        exchange(&redirected, 200, &page),
+    ]);
+    // Give each child its own environment; no process-global mutation.
+    let args = ["fetch", URL, "--json"];
+    let mut command = f.command(&args);
+    command.env("CPF_HTTP_LOG", f.path("transport.jsonl"));
+    let output = f.run_command(command, &args, 0);
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["network"]["wire_requests"], 3);
+    let bytes = fs::read_to_string(f.path("transport.jsonl")).unwrap();
+    let records: Vec<Value> = bytes
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(records.len(), 3);
+    for (index, status) in [302, 503, 200].into_iter().enumerate() {
+        let record = &records[index];
+        assert_eq!(record["status"], status);
+        assert_eq!(record["host"], "atcoder.jp");
+        assert_eq!(record["path"], "/contests/abc400/tasks/abc400_a");
+        assert_eq!(record["connection_attempts"], 1);
+        assert!(record["time"].as_u64().is_some());
+        assert!(record.get("body").is_none());
+    }
+    assert_eq!(records[0]["hop"], 0);
+    assert_eq!(records[1]["hop"], 1);
+    assert_eq!(records[2]["hop"], 1);
+    assert_eq!(records[2]["retry"], 1);
+    assert_eq!(records[0]["wire_bytes"], 0);
+    assert_eq!(records[2]["wire_bytes"], page.len());
+    assert!(!bytes.contains("temporarily unavailable"));
+    f.replay(&[]);
+    let args = ["fetch", ID, "--offline", "--json"];
+    let mut command = f.command(&args);
+    command.env("CPF_HTTP_LOG", f.path("transport.jsonl"));
+    f.run_command(command, &args, 0);
+    assert_eq!(
+        fs::read_to_string(f.path("transport.jsonl")).unwrap(),
+        bytes
+    );
+    f.replay(&[exchange(URL, 200, "unrecognized page")]);
+    let args = ["fetch", URL, "--json"];
+    let mut command = f.command(&args);
+    command.env("CPF_HTTP_LOG", f.path("transport.jsonl"));
+    f.run_command(command, &args, 12);
+    assert_eq!(
+        fs::read_to_string(f.path("transport.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn diagnostic_log_open_failure_sends_nothing() {
+    let f = Fixture::new();
+    f.replay(&[]);
+    // A directory is unwritable as an append-only log on every platform.
+    let args = ["fetch", URL, "--json"];
+    let mut command = f.command(&args);
+    command.env("CPF_HTTP_LOG", &f.0.0);
+    let output = f.run_command(command, &args, 12);
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["network"]["wire_requests"], 0);
+    assert_eq!(doc["problems"][0]["failure"]["reason"], "http_log");
+}
+
 fn body(site: &str) -> String {
     let name = if site == "atcoder" {
         "modern-english"

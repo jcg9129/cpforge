@@ -121,8 +121,10 @@ impl Dispatcher {
         conditional: Option<&Conditional>,
         cancel: &CancelToken,
     ) -> Result<Response, Failure> {
+        let mut connection_attempts = 0_u32;
         let original_url = url;
         let mut url = initial_url(host, url)?;
+        let mut transport_log = super::log::open()?;
         #[cfg(feature = "http-test-hooks")]
         let client = match &self.transport {
             Some(transport) => transport.client(),
@@ -173,11 +175,11 @@ impl Dispatcher {
                 );
                 return Err(error);
             }
-            self.permits
-                .timing
-                .record("http.t_send", self.permits.timing.now());
+            let sent_at = self.permits.timing.now();
+            self.permits.timing.record("http.t_send", sent_at);
             self.counts.wire_requests += 1;
             self.counts.connection_attempts += 1;
+            connection_attempts += 1;
             #[cfg(feature = "http-test-hooks")]
             self.permits.timing.test.diagnostics.start();
             let mut connect_failed = false;
@@ -198,6 +200,7 @@ impl Dispatcher {
             if connect_failed {
                 self.counts.wire_requests -= 1;
             }
+            let mut wire_bytes = 0_u64;
             let mut http_status = None;
             let mut ended_at = None;
             let mut header_expiry = None;
@@ -238,6 +241,7 @@ impl Dispatcher {
                                     attempt_deadline,
                                     cancel,
                                     &self.permits.timing,
+                                    &mut wire_bytes,
                                 )
                                 .await
                             }
@@ -250,6 +254,7 @@ impl Dispatcher {
                                     attempt_deadline,
                                     cancel,
                                     &self.permits.timing,
+                                    &mut wire_bytes,
                                 )
                                 .await
                             }
@@ -316,43 +321,44 @@ impl Dispatcher {
                             self.counts.revalidated += 1;
                             let cached = cached.expect("conditional cache entry");
                             if cached.body.len() > super::body::DECODED_CAP {
-                                permit.finish(fetched_at_ms, None, None, false);
-                                return Err(Failure::network("too_large_decoded"));
-                            }
-                            let merged_type = content_type.or_else(|| cached.content_type.clone());
-                            let mut merged_headers = headers.clone();
-                            if !merged_headers.contains_key(header::CONTENT_TYPE) {
-                                if let Some(value) = &merged_type {
-                                    merged_headers.insert(
-                                        header::CONTENT_TYPE,
-                                        value.parse().expect("validated cached Content-Type"),
-                                    );
-                                }
-                            }
-                            match policy.body(200, &merged_headers, &cached.body) {
-                                Err(error) => {
-                                    if matches!(error.class, "challenge" | "auth_required") {
-                                        body_expiry = Some(
-                                            fetched_at_ms
-                                                .saturating_add(self.permits.timing.ms(60_000)),
+                                Err(Failure::network("too_large_decoded"))
+                            } else {
+                                let merged_type =
+                                    content_type.or_else(|| cached.content_type.clone());
+                                let mut merged_headers = headers.clone();
+                                if !merged_headers.contains_key(header::CONTENT_TYPE) {
+                                    if let Some(value) = &merged_type {
+                                        merged_headers.insert(
+                                            header::CONTENT_TYPE,
+                                            value.parse().expect("validated cached Content-Type"),
                                         );
                                     }
-                                    Err(error)
                                 }
-                                Ok(()) => Ok(Response {
-                                    final_url: url.clone(),
-                                    status,
-                                    body: cached.body.clone(),
-                                    content_type: merged_type,
-                                    from_cache: true,
-                                    fetched_at_ms,
-                                    stored_at_ms: None,
-                                    body_sha256: String::new(),
-                                    wire_requests: 0,
-                                    hops,
-                                    retries,
-                                    headers,
-                                }),
+                                match policy.body(200, &merged_headers, &cached.body) {
+                                    Err(error) => {
+                                        if matches!(error.class, "challenge" | "auth_required") {
+                                            body_expiry = Some(
+                                                fetched_at_ms
+                                                    .saturating_add(self.permits.timing.ms(60_000)),
+                                            );
+                                        }
+                                        Err(error)
+                                    }
+                                    Ok(()) => Ok(Response {
+                                        final_url: url.clone(),
+                                        status,
+                                        body: cached.body.clone(),
+                                        content_type: merged_type,
+                                        from_cache: true,
+                                        fetched_at_ms,
+                                        stored_at_ms: None,
+                                        body_sha256: String::new(),
+                                        wire_requests: 0,
+                                        hops,
+                                        retries,
+                                        headers,
+                                    }),
+                                }
                             }
                         } else {
                             Err(Failure::network("protocol"))
@@ -416,9 +422,29 @@ impl Dispatcher {
             permit.finish(end, delay, body_expiry, cancelled);
             retry &= !permit.failed();
             drop(permit);
+            let logged = if !connect_failed {
+                let logged = super::log::append(
+                    &mut transport_log,
+                    serde_json::json!({
+                        "time": sent_at,
+                        "host": host.name(),
+                        "path": url.path(),
+                        "status": http_status,
+                        "wire_bytes": wire_bytes,
+                        "connection_attempts": connection_attempts,
+                        "hop": hops,
+                        "retry": retries,
+                    }),
+                );
+                connection_attempts = 0;
+                logged
+            } else {
+                Ok(())
+            };
             if cancelled {
                 return result;
             }
+            logged?;
             if let Some(target) = redirect {
                 url = target;
                 hops += 1;
@@ -647,6 +673,7 @@ async fn read_body(
     attempt: Instant,
     cancel: &CancelToken,
     timing: &permit::Timing,
+    wire_bytes: &mut u64,
 ) -> Result<Vec<u8>, Failure> {
     let encoding = Encoding::parse(
         wire.headers()
@@ -664,6 +691,7 @@ async fn read_body(
     .map_err(body_failure)?;
     while let Some(chunk) = bounded(wire.next_chunk(timing), budget, attempt, cancel).await? {
         let chunk = chunk.as_ref();
+        *wire_bytes += chunk.len() as u64;
         #[cfg(feature = "http-test-hooks")]
         timing.test.diagnostics.received(chunk.len());
         let mut offset = 0;

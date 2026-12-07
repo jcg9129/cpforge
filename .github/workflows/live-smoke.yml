@@ -1,0 +1,60 @@
+name: Live smoke (advisory)
+
+# This workflow must never be configured as a required check.
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run across every branch and trigger, including its issue-reporting job.
+concurrency:
+  group: live-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      classes: ${{ steps.fetch.outputs.classes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test smoke logic offline
+        run: python -B -m unittest discover -s scripts -p 'test_live_smoke.py'
+      - name: Build production release binary
+        run: cargo build --release --bin cpf --locked
+      - name: Fetch fixed live problems
+        id: fetch
+        run: python -B scripts/live_smoke.py run --cpf target/release/cpf
+
+  report:
+    needs: smoke
+    if: ${{ always() && needs.smoke.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Open or update one issue per failure class
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FAILURE_CLASSES: ${{ needs.smoke.outputs.classes || '["workflow_failure"]' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python -B scripts/live_smoke.py report --classes "$FAILURE_CLASSES" --run-url "$RUN_URL"

@@ -8,6 +8,7 @@ pub mod client;
 #[cfg(all(test, feature = "http-test-hooks"))]
 mod conformance;
 pub mod dispatcher;
+mod log;
 mod outcome;
 pub mod permit;
 #[cfg(all(test, feature = "http-test-hooks"))]

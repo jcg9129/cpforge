@@ -62,6 +62,35 @@ also builds the test fixture binary; see its [harness documentation](crates/cpf-
 for individual test invocations. CI provisions C++, Python 3.12 and JDK 21
 for workflow validation.
 
+The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
+weekly and by manual dispatch. It builds the release `cpf` without test hooks
+and fetches one fixed, old problem from each of AtCoder and CSES into a
+temporary workspace with fresh permits. It requires recognized pages, parsed
+sample pairs, at least one live request per host and at most 20 wire requests
+in the transport log, including redirects and retries. Its single `live-smoke`
+concurrency group serializes runs across branches without cancelling a run.
+This workflow is advisory and must never be a required check in branch
+protection or a ruleset. Failures open or comment on one `live-smoke` issue
+per failure class; only the issue-reporting job can write issues.
+
+Ordinary CI runs the smoke script's counting, classification, sample checks
+and issue-deduplication tests offline:
+
+```sh
+python3 -B -m unittest discover -s scripts -p 'test_live_smoke.py'
+```
+
+The [script](scripts/live_smoke.py) names both fixed problems in `PROBLEMS`.
+Its `run --cpf <release-binary>` command contacts the real sites; ordinary
+tests use synthetic fixtures and replay transport instead (sites contract
+§9.1). Smoke failure classes are `site_unreachable` (including login,
+challenge, rate-limit and unavailable-task responses), `unrecognized_page`,
+`parser_failure` (including missing samples), and `request_budget`.
+`workflow_failure` covers build, invocation or diagnostic failures. Issue
+titles start with `[live-smoke] <class>:`; a subsequent failure comments on
+the open issue with that prefix. Run logs contain counts and classifications,
+never page bodies or sample contents.
+
 The `storage-test-hooks` feature exposes deterministic failure injection for
 storage integration tests. It is disabled by default; `--all-features` includes
 these hooks even in non-test builds. The crate is unpublished, and production
