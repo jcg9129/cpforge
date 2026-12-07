@@ -90,10 +90,6 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             {
                 Some("archive")
             }
-            Command::Quarantine { command } => Some(match command {
-                cli::QuarantineCommand::Ls => "quarantine ls",
-                cli::QuarantineCommand::Purge { .. } => "quarantine purge",
-            }),
             Command::Restore { .. } => Some("restore"),
             _ => None,
         };
@@ -103,6 +99,9 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
     }
     match cli.command {
         Some(Command::Archive(args)) => return archive::run(args, cli.config),
+        Some(Command::Quarantine { command }) => {
+            return archive::quarantine::run(command, cli.config);
+        }
         Some(Command::SubmitPrep(args)) => {
             return submit::run(args, cli.problem.as_deref(), cli.config);
         }

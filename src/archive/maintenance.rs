@@ -153,6 +153,16 @@ fn quarantine_valid(value: &Json, id: &str) -> bool {
     true
 }
 
+/// The command and maintenance surfaces share schema-first classification.
+pub(super) fn quarantine_record(path: &Path, id: &str) -> Record<Json, String> {
+    match json_record(path, 1_048_576 + 56_390 * 1_600, "quarantine_record") {
+        Record::Valid(value) if !quarantine_valid(&value, id) => Record::Malformed(
+            storage::MalformedRecord::Fields("quarantine id or items".into()),
+        ),
+        record => record,
+    }
+}
+
 pub(crate) fn transactions(root: &Path, locked: bool) -> String {
     let mut output = String::new();
     for path in entries(root, &root.join(".cpforge").join("archive"), &mut output) {
@@ -312,14 +322,13 @@ pub(crate) fn inspect(root: &Path, config_path: Option<PathBuf>) -> String {
             continue;
         }
         let file = path.join("record.json");
-        let record = json_record(&file, 1_048_576 + 56_390 * 1_600, "quarantine_record");
+        let record = quarantine_record(&file, name);
         let state = match &record {
             Record::Missing if root.join(".cpforge").join("archive").join(name).exists() => {
                 "pending".into()
             }
             Record::Missing => "record_missing".into(),
-            Record::Valid(value) if quarantine_valid(value, name) => "ready".into(),
-            Record::Valid(_) => "malformed: quarantine id or items; kept".into(),
+            Record::Valid(_) => "ready".into(),
             _ => classification(&record),
         };
         note(&mut output, root, &path, state);

@@ -543,18 +543,23 @@ fn recover_purges(guard: &WorkspaceGuard<'_>, warning: &mut storage::RecoveryInc
     let result = (|| {
         guard.check_path(&parent)?;
         for path in list(&parent)? {
-            if path
+            let Some(id) = path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .and_then(|n| n.strip_prefix(".purge-"))
-                .is_none_or(|id| job::JobId::parse(id).is_err())
-            {
+            else {
+                continue;
+            };
+            if job::JobId::parse(id).is_err() {
                 continue;
             }
             let result = (|| {
                 guard.check_path(&path)?;
                 let record = path.join("record.json");
-                if let Some(bytes) = cleanup::replay::bytes(&record, 1_048_576 + 56_390 * 1_600)? {
+                // The rename authorizes disposal even of a malformed, missing
+                // or unreadable record. Only a newer schema protects a leftover.
+                if let Ok(Some(bytes)) = cleanup::replay::bytes(&record, 1_048_576 + 56_390 * 1_600)
+                {
                     if wire::read::read_json(&bytes)
                         .is_ok_and(|v| v["schema"].as_u64().is_some_and(|n| n > 1))
                     {

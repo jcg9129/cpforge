@@ -5,6 +5,7 @@ pub(crate) mod maintenance;
 pub mod manifest;
 mod payload;
 mod publish;
+pub(crate) mod quarantine;
 mod recover;
 pub(crate) mod retire;
 mod settings;

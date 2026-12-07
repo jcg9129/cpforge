@@ -62,8 +62,8 @@ pub(crate) use walk::sync_tree as sync_submission_tree;
 pub(crate) use walk::{
     CleanupEntry, InventoryEntry, InventoryReader, cleanup_capture, cleanup_inspect,
     cleanup_inventory, cleanup_measure, cleanup_move, cleanup_prune, cleanup_unlink, inventory,
-    inventory_record, inventory_shape, measure_owned_tree, remove_owned_tree, source_object,
-    sync_owned_tree,
+    inventory_record, inventory_shape, measure_owned_tree, remove_owned_tree, remove_purge_tree,
+    source_object, sync_owned_tree,
 };
 pub use walk::{SkipReason, Skipped, WalkReport, measure_tree, remove_tree};
 #[cfg(all(

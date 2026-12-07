@@ -129,7 +129,14 @@ pub(crate) fn sync_tree(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<(), S
 enum Action {
     Measure,
     Remove,
+    Purge,
     Sync,
+}
+
+impl Action {
+    fn removes(self) -> bool {
+        matches!(self, Self::Remove | Self::Purge)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,6 +159,8 @@ struct Walker<'a> {
     #[cfg(feature = "storage-test-hooks")]
     test_hooks: Option<&'a super::TestHooks>,
     action: Action,
+    #[cfg(feature = "storage-test-hooks")]
+    purged_files: usize,
     device: u64,
     mounts: HashSet<PathBuf>,
     report: WalkReport,
@@ -245,6 +254,19 @@ pub(crate) fn remove_owned_tree(root: &Path, path: &Path) -> Result<WalkReport, 
     )
 }
 
+/// An explicitly authorized quarantine purge, after releasing the workspace lock.
+pub(crate) fn remove_purge_tree(root: &Path, path: &Path) -> Result<WalkReport, StorageError> {
+    run_owned(
+        root,
+        path,
+        Action::Purge,
+        #[cfg(feature = "storage-test-hooks")]
+        None,
+        None,
+        None,
+    )
+}
+
 /// Remove the very directory whose ownership was proven by the caller.
 /// Never reopen its root through its mutable pathname.
 pub(super) fn remove_opened_tree(
@@ -271,6 +293,8 @@ pub(super) fn remove_opened_tree(
         #[cfg(feature = "storage-test-hooks")]
         test_hooks: None,
         action: Action::Remove,
+        #[cfg(feature = "storage-test-hooks")]
+        purged_files: 0,
         device: info.device,
         mounts: mount_points()?,
         report: WalkReport::default(),
@@ -334,6 +358,8 @@ fn run_owned(
             #[cfg(feature = "storage-test-hooks")]
             test_hooks,
             action,
+            #[cfg(feature = "storage-test-hooks")]
+            purged_files: 0,
             device: info.device,
             mounts,
             report: WalkReport::default(),
@@ -349,7 +375,7 @@ fn run_owned(
         Err(StorageError {
             kind: ErrorKind::Io { source, .. },
             ..
-        }) if action == Action::Remove && source.kind() == io::ErrorKind::NotFound => {
+        }) if action.removes() && source.kind() == io::ErrorKind::NotFound => {
             Ok(WalkReport::default())
         }
         result => result,
@@ -512,7 +538,7 @@ impl Walker<'_> {
             #[cfg(windows)]
             drop(frame.pin);
             drop(directory);
-            if frame.complete && self.action == Action::Remove {
+            if frame.complete && self.action.removes() {
                 if let Err(error) = native::remove(
                     &parent,
                     &frame.name,
@@ -534,7 +560,7 @@ impl Walker<'_> {
     }
 
     fn vanished(&self, error: &io::Error) -> bool {
-        self.action == Action::Remove && error.kind() == io::ErrorKind::NotFound
+        self.action.removes() && error.kind() == io::ErrorKind::NotFound
     }
 
     // None means a completed leaf; Some descends into a directory. Every
@@ -623,8 +649,13 @@ impl Walker<'_> {
                     "staging contains a link or special file",
                 ));
             }
-            if self.action == Action::Remove {
+            if self.action.removes() {
                 native::remove(parent, name, path, info.kind, repair_parent)?;
+                #[cfg(feature = "storage-test-hooks")]
+                if self.action == Action::Purge {
+                    self.purged_files += 1;
+                    super::crash::indexed_point("purge.deleting", self.purged_files);
+                }
             }
             Ok(None)
         })();

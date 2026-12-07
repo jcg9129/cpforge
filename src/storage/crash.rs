@@ -37,7 +37,10 @@
 //! `test_add.locked` (after recovery), `test_add.input_published`,
 //! `test_add.answer_published`, `test_add.registered` (catalog insertion).
 //! Organisation clock: `CPF_STORAGE_ORG_NOW=YYYY-MM-DDTHH:MM:SS.mmmZ`
-//! overrides the single invocation clock sample for tag/untag/mark/add.
+//! overrides the single invocation clock sample for tag/untag/mark/add and
+//! quarantine listing and purge selection. Quarantine purge crash points:
+//! `purge.renamed` (entry renamed under the lock), `purge.deleting#i`
+//! (after each non-directory removal by the no-follow walker, outside the lock).
 //! Search bounds: `CPF_STORAGE_SEARCH_ENTRIES` and `CPF_STORAGE_SEARCH_BYTES`
 //! lower E and B. `CPF_STORAGE_SEARCH_IO=<path>` records action number, call,
 //! source path and bytes read as tab-separated rows. Only test builds inspect

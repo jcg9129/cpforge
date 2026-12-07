@@ -711,8 +711,7 @@ Trash files are bundled, sent to the OS trash and reconciled before any
 fallback to quarantine. `--resume [<txn>]` inspects interrupted transactions;
 `--resume [<txn>] --apply` continues their cleanup. `--close <txn>` plans
 preservation of remaining subtrees; `--apply` moves them to quarantine and
-closes the transaction. Contest archives, `cpf quarantine` and `cpf restore`
-remain unavailable. Listing and searching snapshots in archive roots are also
+closes the transaction. Contest archives and `cpf restore` remain unavailable. Listing and searching snapshots in archive roots are also
 planned.
 Network filesystems warn `network_root` and do not block publication;
 network and cloud-synced roots are outside the storage guarantees (cloud sync
@@ -829,12 +828,35 @@ malformed journal or incomplete retirement. Interrupted closes continue on
 `--resume --apply` or another `--close <txn> --apply`. A missing or replaced
 object keeps the close incomplete; existing destinations are never replaced.
 
-**Quarantine (planned).** `cpf quarantine ls` lists the quarantine entries with
-their state, age, origin and size; it only reads. `cpf quarantine purge`
-plans the removal of the named entries, or without ids every ready entry
-at least `archive.quarantine.retention_days` old (default 30);
-`--apply` deletes them. Nothing is ever purged automatically; an entry
-of an unfinished transaction is never purged (8 when named).
+**Quarantine.** `cpf quarantine ls` reads without taking the workspace lock or
+running recovery. It lists entries in id order, with state (`ready`, `pending`,
+`record_missing`, `malformed`, `unreadable` or `too_new`), creation time, age in
+whole days, origin identity and snapshot, item and byte counts, and unsettled
+count. Unavailable record fields are shown as `?`. A missing record is `pending`
+while its archive transaction exists, otherwise `record_missing`.
+
+`cpf quarantine purge` plans removal of the named ids, or without ids every
+ready entry at least `archive.quarantine.retention_days` old (integer 0–36 500,
+default 30). The boundary is exact in milliseconds: age must be at least
+`retention_days × 86 400 000`. Zero selects every ready entry whose creation
+time is not in the future. Named ids bypass retention; malformed, unreadable
+and missing records require an explicit id. Newer-schema records are preserved
+and refused even by id. An entry belonging to an unfinished transaction is
+never selected (8 when named), including when its record was already published.
+Plans only read; nothing is ever purged automatically.
+
+`--apply` takes the workspace lock, runs ordinary recovery, re-evaluates the
+selection, and renames each selected directory to `.purge-<id>`. It then releases
+the lock and deletes through the no-follow walker. Links and junctions do not
+expose their targets to deletion. The next locked operation finishes interrupted
+purges; listing does not. An entry already gone is success; a selected entry
+that could not be renamed or fully deleted gives exit 9.
+
+Both commands print human-readable lines, one per entry. Listing includes the
+id and the fields above; a purge plan prefixes each selected entry with
+`would remove`, and `--apply` reports `removed` or `failed` with an explanation.
+Text is escaped to keep each entry on one line. Neither command accepts
+`--json` (exit 2).
 
 **Restore (planned).** `cpf restore <snapshot>` takes a snapshot id (looked up in
 `archive.roots` and each `--root`; the same id in two roots is refused
@@ -857,9 +879,9 @@ The global `--problem` flag is rejected by these commands (2).
 | Status | Meaning |
 |---|---|
 | 0 | done: the plan shown; the problem retired with cleanup complete, exported, or reused; every transaction touched by `--resume` or `--close` complete; restored or already restored; purged or nothing to purge |
-| 2 | invalid arguments: `--plan` without `--apply`; `--resume` or `--close` with a target or with `--to`, `--keep-profile`, `--cleanup`, `--on-existing`; `--json` with `--close` or `quarantine`; `--into` with a contest snapshot |
+| 2 | invalid arguments: `--plan` without `--apply`; `--resume` or `--close` with a target or with `--to`, `--keep-profile`, `--cleanup`, `--on-existing`; `--json` with `--close` or either quarantine subcommand; `--into` with a contest snapshot |
 | 7 | configuration error: no archive root, an invalid `[archive]` table, an unknown `--keep-profile`; for `restore` by id, configuration that cannot be read |
-| 8 | refused with nothing written: a running job, a pending fetch, an unfinished transaction of the problem, invalid records, an existing snapshot, a changed plan, an unknown, ambiguous or invalid snapshot, an incomplete contest snapshot without `--partial`, a destination that exists, a pending quarantine entry named; lock or enumeration failure |
+| 8 | refused with nothing written: a running job, a pending fetch, an unfinished transaction of the problem, invalid records, an existing snapshot, a changed plan, an unknown, ambiguous or invalid snapshot, an incomplete contest snapshot without `--partial`, a destination that exists, a pending quarantine entry named, invalid quarantine retention configuration; lock or enumeration failure |
 | 9 | the snapshot is committed but the problem was not retired (`snapshot_only`) or its cleanup is incomplete; a transaction left incomplete by `--resume` or `--close`; a problem restored without its fetch history; a purge that left a selected entry |
 | 11 | `--json` output could not be written |
 
@@ -867,7 +889,8 @@ Per form (report contract §5.5): `cpf archive <target>` without `--apply`
 exits 0, 7, 8 or 11, with `--apply` also 9; `cpf archive --resume` (with or
 without `--apply`) 0, 8, 9 or 11; `cpf archive --close` 0, 8 or 9 (archive
 contract §5.4); `cpf restore` 0, 7, 8, 9 or 11; `cpf quarantine ls` 0 or 8;
-`cpf quarantine purge` 0 or 8, and 9 with `--apply`.
+`cpf quarantine purge` 0 or 8, and 9 with `--apply` when a selected entry
+could not be renamed or deleted.
 
 ```sh
 cpf archive . --cleanup keep                        # review the export plan
@@ -1070,7 +1093,7 @@ judging, solution failure, not verified, success.
 | 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived` (not available yet), `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
-| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive`, `restore` (not available yet), `quarantine purge --apply` (not available yet), `submit-prep` |
+| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive`, `restore` (not available yet), `quarantine purge --apply`, `submit-prep` |
 | 10 | infrastructure | a program could not be run or observed reliably, or its resources released; on Windows, every command that would start a program | job commands, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
 | 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` (not available yet) |

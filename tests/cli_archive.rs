@@ -208,6 +208,7 @@ impl Fixture {
             .env("USERPROFILE", &self.workspace.0)
             .env("APPDATA", &self.workspace.0)
             .env("XDG_CONFIG_HOME", &self.workspace.0)
+            .env_remove("CPF_STORAGE_ORG_NOW")
             .env_remove("CPF_STORAGE_CRASH_AT")
             .env_remove("CPF_STORAGE_CRASH_FILE")
             .env_remove("CPF_STORAGE_PAUSE_AT")
@@ -591,11 +592,7 @@ fn binding_changes_and_future_forms_refuse_before_io() {
     let out = f.unchanged(apply, 8);
     assert!(String::from_utf8_lossy(&out.stderr).contains("plan_changed"));
     f.unchanged(f.command(&["archive", "--resume"]), 0);
-    for args in [
-        &["archive", "contest:c"][..],
-        &["quarantine", "ls"],
-        &["restore", "snapshot"],
-    ] {
+    for args in [&["archive", "contest:c"][..], &["restore", "snapshot"]] {
         let out = f.unchanged(f.command(args), 2);
         assert!(String::from_utf8_lossy(&out.stderr).contains("not available yet"));
     }
@@ -1651,3 +1648,7 @@ mod recovery;
 #[cfg(feature = "storage-test-hooks")]
 #[path = "cli_archive/maintenance.rs"]
 mod maintenance;
+
+#[cfg(feature = "storage-test-hooks")]
+#[path = "cli_archive/quarantine.rs"]
+mod quarantine;

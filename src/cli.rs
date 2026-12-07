@@ -457,6 +457,7 @@ pub enum QuarantineCommand {
     Ls,
     /// Plan or apply removal of ready quarantine entries.
     Purge {
+        #[arg(value_parser = archive_transaction)]
         ids: Vec<String>,
         #[arg(long)]
         apply: bool,

@@ -91,8 +91,6 @@ fn forms() -> Vec<Vec<&'static str>> {
             "--deadline",
             "1s",
         ],
-        vec!["quarantine", "ls"],
-        vec!["quarantine", "purge", "a", "b", "--apply"],
         vec![
             "restore",
             "snapshot",
@@ -165,12 +163,6 @@ fn unfinished_forms_refuse_and_invalid_flags_are_clap_usage_errors() {
         } else if args[0] == "search" {
             // Workspace search has landed; only the archive-root form has not.
             "search --root"
-        } else if args[0] == "quarantine" {
-            if args[1] == "ls" {
-                "quarantine ls"
-            } else {
-                "quarantine purge"
-            }
         } else {
             args[0]
         };
@@ -233,7 +225,11 @@ fn invalid_values_and_combinations_are_usage_errors() {
         vec!["archive", "--close", "txn", "--keep-profile", "p"],
         vec!["archive", "--close", "txn", "--json"],
         vec!["archive", ".", "--cleanup", "bad"],
+        vec!["quarantine", "purge", "../outside", "--apply"],
+        vec!["quarantine", "purge", "--older-than", "30d"],
+        vec!["quarantine", "ls", "--events"],
         vec!["quarantine", "ls", "--json"],
+        vec!["quarantine", "purge", "--json"],
         vec!["restore"],
         vec!["clean", "--json"],
     ] {
