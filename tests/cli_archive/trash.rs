@@ -153,6 +153,69 @@ fn partial_move_of_a_discarded_file_remains_unsettled() {
 }
 
 #[test]
+fn a_missing_marked_bundle_never_proves_trash_delivery_on_recovery() {
+    use super::recovery::{abort, execute, resume};
+    for discarded in [false, true] {
+        let f = Fixture::new();
+        if discarded {
+            f.write("cpforge.toml", "schema=1\n[archive]\ndiscard=['notes']\n");
+            f.write("problems/p/notes.md", b"discarded bytes");
+        }
+        abort(command(&f, "trash"), "archive.trash_marked");
+        let txn = transactions(&f).remove(0);
+        let missing = bundle(&f);
+        let before = snapshot(&missing);
+        let relocated = f.path("relocated-bundle");
+        fs::rename(&missing, &relocated).unwrap();
+
+        // Stop after the result publication so even the snapshot-only case's
+        // durable evidence can be inspected before successful teardown.
+        let trace = f.path("recovery-trace");
+        let mut cmd = f.command(&["archive", "--resume", "--apply", "--json"]);
+        cmd.env("CPF_STORAGE_TRASH_BACKEND", "success")
+            .env("CPF_STORAGE_TRASH_DIR", f.path("test-trash"))
+            .env("CPF_STORAGE_FSYNC_TRACE", &trace);
+        abort(cmd, "archive.trash_result");
+        let saved = result(&f);
+        assert!(saved["items"].as_array().unwrap().iter().all(|item| {
+            item["outcome"] != "trash"
+                && if item["path"] == "notes.md" {
+                    item["outcome"] == "unsettled" && item["reason"] == "absent_after_trash"
+                } else {
+                    item["outcome"] == "snapshot_only" && item["reason"] == "trash_unverified"
+                }
+        }));
+        assert!(!fs::read_to_string(&trace).unwrap().contains("trash-call"));
+        let report = resume(&f, if discarded { 9 } else { 0 });
+        let cleanup = &report["resumed"][0]["cleanup"];
+        assert_eq!(cleanup["trashed"], 0);
+        assert_eq!(cleanup["snapshot_only"], 2);
+        assert_eq!(snapshot(&relocated), before);
+        assert!(fs::read_dir(f.path("test-trash")).unwrap().next().is_none());
+        if discarded {
+            assert_eq!(cleanup["state"], "incomplete");
+            assert_eq!(
+                cleanup["unsettled"],
+                serde_json::json!([{"path":"problem/notes.md","reason":"absent_after_trash"}])
+            );
+            assert_eq!(result(&f), saved);
+            assert_eq!(resume(&f, 9)["resumed"][0]["cleanup"], *cleanup);
+            let mut cmd = f.command(&[
+                "archive",
+                "--close",
+                txn.file_name().unwrap().to_str().unwrap(),
+                "--apply",
+            ]);
+            cmd.env("CPF_STORAGE_TRASH_BACKEND", "success");
+            let out = execute(cmd);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+        }
+        assert!(transactions(&f).is_empty());
+        assert_eq!(snapshot(&relocated), before);
+    }
+}
+
+#[test]
 fn an_occupied_fallback_destination_preserves_both_generations_and_advances_other_items() {
     let f = Fixture::new();
     let mut cmd = command(&f, "trash");

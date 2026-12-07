@@ -301,20 +301,199 @@ fn close_refuses_a_live_owner_and_never_clobbers_a_destination() {
 
 #[test]
 fn newer_records_are_left_byte_identical_by_close() {
-    for name in ["journal.toml", "cleanup.json", "closing"] {
-        let (f, txn) = setup("malformed");
-        fs::write(
-            txn.join(name),
-            if name.ends_with("json") {
-                b"{\"schema\":2}".as_slice()
+    for name in [
+        "journal.toml",
+        "plan.json",
+        "cleanup.json",
+        "sweep-2.json",
+        "sweep-3.json",
+        "trash-started",
+        "trash-result.json",
+        "redirect/1.toml",
+        "closing",
+    ] {
+        for closing in [false, true] {
+            let (f, txn) = setup("malformed");
+            if closing {
+                abort(close_command(&f, &txn, true), "archive.closing");
+            }
+            let path = name.split('/').fold(txn.clone(), |p, c| p.join(c));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(
+                path,
+                if name.ends_with("json") || name == "trash-started" {
+                    b"{\"schema\":2}".as_slice()
+                } else {
+                    b"schema=2\n".as_slice()
+                },
+            )
+            .unwrap();
+            let before = snapshot(&txn);
+            close(&f, &txn, 8);
+            assert_eq!(snapshot(&txn), before);
+        }
+    }
+}
+
+#[test]
+fn malformed_older_cleanup_metadata_reports_uncertainty_and_closes() {
+    // AR-5.10: parsing old records is best effort. Reconstructable unsettled
+    // items from other records still belong in the final quarantine record.
+    for name in [
+        "plan.json",
+        "cleanup.json",
+        "sweep-2.json",
+        "sweep-3.json",
+        "trash-result.json",
+        "redirect/1.toml",
+    ] {
+        for syntax in [false, true] {
+            let (f, txn) = setup("malformed");
+            let path = name.split('/').fold(txn.clone(), |p, c| p.join(c));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let bytes = if syntax {
+                b"malformed record".as_slice()
+            } else if name.ends_with(".toml") {
+                b"schema=1\n".as_slice()
             } else {
-                b"schema=2\n".as_slice()
-            },
-        )
-        .unwrap();
-        let before = snapshot(&txn);
-        close(&f, &txn, 8);
-        assert_eq!(snapshot(&txn), before);
+                b"{\"schema\":1,\"document\":\"archive_cleanup\",\"platform\":\"unix\"}".as_slice()
+            };
+            // A valid later pass must still contribute its missing generation
+            // even when an earlier pass or the plan cannot be parsed.
+            let mut sweep: Value =
+                serde_json::from_slice(&fs::read(txn.join("cleanup.json")).unwrap()).unwrap();
+            let mut item = sweep["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["path"] == "main.cpp")
+                .unwrap()
+                .clone();
+            item["pass"] = "3".into();
+            item["path"] = "missing-sweep.txt".into();
+            item["reason"] = "new".into();
+            sweep["items"] = serde_json::json!([item]);
+            fs::write(
+                txn.join("sweep-3.json"),
+                serde_json::to_vec(&sweep).unwrap(),
+            )
+            .unwrap();
+            fs::write(&path, bytes).unwrap();
+            abort(close_command(&f, &txn, true), "archive.closing");
+            let cmd = if syntax {
+                abort(close_command(&f, &txn, true), "archive.record_published");
+                f.command(&["archive", "--resume", "--apply", "--json"])
+            } else {
+                close_command(&f, &txn, true)
+            };
+            let out = execute(cmd);
+            assert_eq!(out.status.code(), Some(0), "{name}: {out:?}");
+            let diagnostic = String::from_utf8_lossy(&out.stderr);
+            assert!(diagnostic.contains("unsettled prior outcomes"), "{out:?}");
+            assert!(
+                diagnostic.contains(name.split('/').next_back().unwrap()),
+                "{out:?}"
+            );
+            contents(&f, &txn, "malformed");
+            let record = record(&f, &txn);
+            let items = record["items"].as_array().unwrap();
+            if name == "redirect/1.toml" {
+                assert!(items.iter().any(|i| i["pass"] == "1"
+                    && i["path"] == "main.cpp"
+                    && i["reason"] == "unreadable"
+                    && i["outcome"] == "unsettled"));
+            }
+            if name != "sweep-3.json" {
+                assert!(items.iter().any(|i| i["pass"] == "3"
+                    && i["path"] == "missing-sweep.txt"
+                    && i["outcome"] == "unsettled"));
+            }
+            let out = execute(f.command(&["quarantine", "ls"]));
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stdout).contains("ready"),
+                "{out:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn vanished_close_captures_are_recorded_and_remaining_captures_survive() {
+    let names = ["retired", "fetch", "submit", "facts", "trash", "delete"];
+    for (index, name) in names.iter().enumerate() {
+        for already_moved in [false, true] {
+            let (f, txn) = setup("malformed");
+            let captures: Vec<_> = names.iter().map(|name| snapshot(&txn.join(name))).collect();
+            let point = if already_moved {
+                format!("archive.close_moved#{}", index + 1)
+            } else {
+                "archive.closing".into()
+            };
+            abort(close_command(&f, &txn, true), &point);
+            let target = quarantine(&f, &txn).join("files").join("close");
+            let vanished = if already_moved {
+                target.join(name)
+            } else {
+                txn.join(name)
+            };
+            let before = snapshot(&vanished);
+            let relocated = f.path("vanished-capture");
+            fs::rename(&vanished, &relocated).unwrap();
+            // Recomputing after publication must reproduce the vanished item.
+            abort(close_command(&f, &txn, true), "archive.record_published");
+            let published = fs::read(quarantine(&f, &txn).join("record.json")).unwrap();
+            if already_moved {
+                resume(&f, 0);
+            } else {
+                close(&f, &txn, 0);
+            }
+            assert!(!txn.exists());
+            assert_eq!(
+                fs::read(quarantine(&f, &txn).join("record.json")).unwrap(),
+                published
+            );
+            assert_eq!(snapshot(&relocated), before);
+            for (capture, saved) in names.iter().zip(&captures) {
+                if capture != name {
+                    assert_eq!(snapshot(&target.join(capture)), *saved);
+                }
+            }
+            let record = record(&f, &txn);
+            let closed: Vec<_> = record["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|i| i["pass"] == "close")
+                .collect();
+            assert_eq!(closed.len(), 6);
+            for item in closed {
+                if item["tree"] == *name {
+                    assert_eq!(item["outcome"], "unsettled");
+                    assert_eq!(item["reason"], "vanished");
+                    assert_eq!(item["files"], "0");
+                    assert_eq!(item["bytes"], "0");
+                } else {
+                    assert_eq!(item["outcome"], "quarantined");
+                    assert_eq!(item["reason"], "close");
+                    assert_eq!(
+                        fs::read(
+                            target
+                                .join(item["tree"].as_str().unwrap())
+                                .join("preserved.txt")
+                        )
+                        .unwrap(),
+                        format!("malformed/{}", item["tree"].as_str().unwrap()).as_bytes()
+                    );
+                }
+            }
+            let out = execute(f.command(&["quarantine", "ls"]));
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stdout).contains("ready"),
+                "{out:?}"
+            );
+        }
     }
 }
 

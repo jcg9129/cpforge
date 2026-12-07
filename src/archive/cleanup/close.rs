@@ -250,7 +250,7 @@ fn wire_value(value: &serde_json::Value) -> Value {
     Value::Verbatim(value.to_string().into_bytes())
 }
 fn value(item: &Item, entry: &CleanupEntry, reason: &str, outcome: &str) -> Value {
-    obj([
+    let mut fields = vec![
         ("pass", s(&item.pass)),
         ("tree", s(item.tree)),
         ("path", s(&item.entry.path)),
@@ -259,7 +259,11 @@ fn value(item: &Item, entry: &CleanupEntry, reason: &str, outcome: &str) -> Valu
         ("sha256", opt(entry.sha256.as_deref(), s)),
         ("reason", s(reason)),
         ("outcome", s(outcome)),
-    ])
+    ];
+    if entry.kind == "subtree" && outcome == "unsettled" {
+        fields.extend([("files", u(0)), ("bytes", u(0))]);
+    }
+    Value::Object(fields)
 }
 fn saved(item: &Item, path: &Path, reason: &str) -> Result<Option<Value>, Error> {
     let Some(mut actual) = inspect(path)?.filter(|e| e.object == item.entry.object) else {
@@ -289,49 +293,149 @@ fn moved_source(path: &Path, quarantine: &Path, item: &Item) -> PathBuf {
     if original.exists() { original } else { closed }
 }
 
+// Version checks run before any close moves. Bad older metadata cannot supply
+// paths or outcomes, but must not prevent preservation and teardown forever.
+// Report the record whose prior outcomes could not be reconstructed.
+fn metadata<T>(path: &Path, result: Result<T, Error>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            eprintln!(
+                "cpf: archive close: unsettled prior outcomes: {}: {error}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+fn prior_pass(
+    path: &Path,
+    pass: usize,
+    planned: &replay::PlanIndex<'_>,
+    intent: &mut Intent,
+) -> Result<Option<Vec<Item>>, Error> {
+    let limit = if pass == 1 { FIRST_LIMIT } else { SWEEP_LIMIT };
+    let Some(record) = replay::json(path, "archive_cleanup", 1_048_576 + limit * 1600)? else {
+        return Ok(None);
+    };
+    let time = replay::time(&record)?;
+    let mut seen = BTreeSet::new();
+    let mut items = Vec::new();
+    for raw in replay::items(&record, limit)? {
+        let item = replay::decode_item(raw, pass, planned)?;
+        if !seen.insert((item.tree, item.entry.path.clone())) {
+            return Err(invalid("duplicate prior item"));
+        }
+        items.push(item);
+    }
+    if time < intent.time.as_str() {
+        intent.time = time.into();
+    }
+    Ok(Some(items))
+}
+
+fn prior_redirect(
+    path: &Path,
+    item: &Item,
+    planned: &replay::PlanIndex<'_>,
+) -> Result<(Item, &'static str, String), Error> {
+    let doc = match storage::read_tool_record(path, 1, |d| Ok::<_, &'static str>(d.clone())) {
+        Record::Valid(doc) => doc,
+        other => return Err(invalid(&format!("redirect: {other:?}"))),
+    };
+    let get = |key| {
+        doc.get(key)
+            .and_then(toml_edit::Item::as_str)
+            .ok_or_else(|| invalid("redirect field"))
+    };
+    let original =
+        wire::read::read_json(get("item")?.as_bytes()).map_err(|_| invalid("redirect item"))?;
+    let pass = item.pass.parse().map_err(|_| invalid("redirect pass"))?;
+    if encode(&replay::decode_item(&original, pass, planned)?.value()) != encode(&item.value()) {
+        return Err(invalid("redirect item binding"));
+    }
+    let object = get("object")?;
+    if !retire::object(object) {
+        return Err(invalid("redirect object"));
+    }
+    let reason = match get("reason")? {
+        "new" => "new",
+        "divergent" => "divergent",
+        _ => return Err(invalid("redirect reason")),
+    };
+    let mut redirected = item.clone();
+    redirected.pass = "redirect".into();
+    redirected.entry.object = object.into();
+    let size = get("size")?
+        .parse::<u64>()
+        .map_err(|_| invalid("redirect size"))?;
+    if size.to_string() != get("size")? {
+        return Err(invalid("redirect size"));
+    }
+    redirected.entry.size = size;
+    redirected.entry.sha256 = match doc.get("sha256") {
+        Some(value) => Some(
+            value
+                .as_str()
+                .filter(|s| storage::fetch::hash(s))
+                .ok_or_else(|| invalid("redirect hash"))?
+                .into(),
+        ),
+        None => None,
+    };
+    let created = get("created_at")?;
+    if !crate::organisation::timestamp_valid(created) {
+        return Err(invalid("redirect time"));
+    }
+    Ok((redirected, reason, created.into()))
+}
+
 // Reconstruct individual prior outcomes from the durable item journals. Closed
 // subtrees cover still-present pending items; missing generations retain their
 // unsettled records. No capped human-report list is used for this record.
 fn prior(path: &Path, quarantine: &Path, intent: &mut Intent) -> Result<Vec<Value>, Error> {
     let planned = if exists(&path.join("plan.json"))? {
-        replay::plan(path)?
+        metadata(&path.join("plan.json"), replay::plan(path)).unwrap_or_default()
     } else {
         Vec::new()
     };
     let planned_indices = replay::plan_index(&planned);
-    let trash = replay::json(
-        &path.join("trash-result.json"),
-        "archive_trash_result",
-        1_048_576 + FIRST_LIMIT * 1600,
-    )?;
+    let trash_path = path.join("trash-result.json");
+    let trash = metadata(
+        &trash_path,
+        replay::json(
+            &trash_path,
+            "archive_trash_result",
+            1_048_576 + FIRST_LIMIT * 1600,
+        ),
+    )
+    .flatten();
     let mut result = Vec::new();
     let mut index = 0;
+    let mut indices_known = true;
     for pass in 1..=3 {
         let name = if pass == 1 {
             "cleanup.json".into()
         } else {
             format!("sweep-{pass}.json")
         };
-        let limit = if pass == 1 { FIRST_LIMIT } else { SWEEP_LIMIT };
-        let Some(record) = replay::json(
-            &path.join(name),
-            "archive_cleanup",
-            1_048_576 + limit * 1600,
-        )?
-        else {
+        let record_path = path.join(name);
+        let Some(items) = metadata(
+            &record_path,
+            prior_pass(&record_path, pass, &planned_indices, intent),
+        ) else {
+            // Redirect numbers count every earlier non-directory item. Once a
+            // pass is malformed, later numbers cannot safely be bound to items.
+            indices_known = false;
             continue;
         };
-        let time = replay::time(&record)?;
-        if time < intent.time.as_str() {
-            intent.time = time.into();
-        }
-        let mut seen = BTreeSet::new();
-        for raw in replay::items(&record, limit)? {
-            let item = replay::decode_item(raw, pass, &planned_indices)?;
-            if !seen.insert((item.tree, item.entry.path.clone())) {
-                return Err(invalid("duplicate prior item"));
-            }
+        for item in items.unwrap_or_default() {
             if item.entry.kind == "dir" {
+                continue;
+            }
+            if !indices_known {
+                result.push(value(&item, &item.entry, "unreadable", "unsettled"));
                 continue;
             }
             index += 1;
@@ -341,32 +445,14 @@ fn prior(path: &Path, quarantine: &Path, intent: &mut Intent) -> Result<Vec<Valu
             );
             let redirect = path.join("redirect").join(format!("{index}.toml"));
             if exists(&redirect)? {
-                let doc = match storage::read_tool_record(&redirect, 1, |d| {
-                    Ok::<_, &'static str>(d.clone())
-                }) {
-                    Record::Valid(doc) => doc,
-                    other => return Err(invalid(&format!("redirect: {other:?}"))),
+                let Some((mut redirected, reason, created)) = metadata(
+                    &redirect,
+                    prior_redirect(&redirect, &item, &planned_indices),
+                ) else {
+                    result.push(value(&item, &item.entry, "unreadable", "unsettled"));
+                    continue;
                 };
-                let get = |key| {
-                    doc.get(key)
-                        .and_then(toml_edit::Item::as_str)
-                        .ok_or_else(|| invalid("redirect field"))
-                };
-                let original = wire::read::read_json(get("item")?.as_bytes())
-                    .map_err(|_| invalid("redirect item"))?;
-                if encode(&replay::decode_item(&original, pass, &planned_indices)?.value())
-                    != encode(&item.value())
-                {
-                    return Err(invalid("redirect item binding"));
-                }
-                let object = get("object")?;
-                if !retire::object(object) {
-                    return Err(invalid("redirect object"));
-                }
-                let reason = get("reason")?;
-                if !matches!(reason, "new" | "divergent") {
-                    return Err(invalid("redirect reason"));
-                }
+                let object = redirected.entry.object.clone();
                 let target = child(
                     &quarantine
                         .join("files")
@@ -375,32 +461,8 @@ fn prior(path: &Path, quarantine: &Path, intent: &mut Intent) -> Result<Vec<Valu
                         .join(item.tree),
                     &item.entry.path,
                 );
-                let mut redirected = item.clone();
-                redirected.pass = "redirect".into();
-                redirected.entry.object = object.into();
-                let size = get("size")?
-                    .parse::<u64>()
-                    .map_err(|_| invalid("redirect size"))?;
-                if size.to_string() != get("size")? {
-                    return Err(invalid("redirect size"));
-                }
-                redirected.entry.size = size;
-                redirected.entry.sha256 = match doc.get("sha256") {
-                    Some(value) => Some(
-                        value
-                            .as_str()
-                            .filter(|s| storage::fetch::hash(s))
-                            .ok_or_else(|| invalid("redirect hash"))?
-                            .into(),
-                    ),
-                    None => None,
-                };
-                let created = get("created_at")?;
-                if !crate::organisation::timestamp_valid(created) {
-                    return Err(invalid("redirect time"));
-                }
-                if created < intent.time.as_str() {
-                    intent.time = created.into();
+                if created < intent.time {
+                    intent.time = created;
                 }
                 let actual = inspect(&target)?;
                 if let Some(actual) = actual.filter(|e| e.object == object) {
@@ -419,8 +481,8 @@ fn prior(path: &Path, quarantine: &Path, intent: &mut Intent) -> Result<Vec<Valu
                         &closed.join("delete").join(&item.pass).join(item.tree),
                         &item.entry.path,
                     );
-                    let covered = owned(&staged, object)?
-                        || trash_holds(&closed.join("trash"), &item, object)?;
+                    let covered = owned(&staged, &object)?
+                        || trash_holds(&closed.join("trash"), &item, &object)?;
                     if !covered {
                         result.push(value(
                             &redirected,
@@ -459,8 +521,9 @@ fn prior(path: &Path, quarantine: &Path, intent: &mut Intent) -> Result<Vec<Valu
                         });
                 if let Some(outcome) = outcome {
                     if outcome["outcome"] == "unsettled" {
-                        let reason =
-                            replay::reason(outcome, "reason")?.unwrap_or("absent_after_trash");
+                        let reason = metadata(&trash_path, replay::reason(outcome, "reason"))
+                            .unwrap_or(Some("unreadable"))
+                            .unwrap_or("absent_after_trash");
                         result.push(value(&item, &item.entry, reason, "unsettled"));
                     } else if outcome["outcome"] == "fallback" {
                         // A fallback still in a closed bundle is covered by the
@@ -495,14 +558,12 @@ fn finish(
 ) -> Result<bool, Error> {
     let quarantine = destination(guard.root(), txn);
     let mut items = prior(path, &quarantine, intent)?;
-    let mut complete = true;
     for entry in &intent.entries {
         let target = quarantine.join("files").join("close").join(&entry.name);
-        let Some(actual) = inspect(&target)?.filter(|e| e.object == entry.object) else {
+        let actual = inspect(&target)?.filter(|e| e.object == entry.object);
+        if actual.is_none() {
             eprintln!("cpf: archive {txn}: {}: vanished", entry.name);
-            complete = false;
-            continue;
-        };
+        }
         let mut fields = vec![
             ("pass", s("close")),
             ("tree", s(&entry.name)),
@@ -515,19 +576,37 @@ fn finish(
                     entry.kind
                 }),
             ),
-            ("size", u(actual.size)),
-            ("sha256", opt(actual.sha256.as_deref(), s)),
-            ("reason", s("close")),
-            ("outcome", s("quarantined")),
+            ("size", u(actual.as_ref().map_or(0, |e| e.size))),
+            (
+                "sha256",
+                opt(actual.as_ref().and_then(|e| e.sha256.as_deref()), s),
+            ),
+            (
+                "reason",
+                s(if actual.is_some() {
+                    "close"
+                } else {
+                    "vanished"
+                }),
+            ),
+            (
+                "outcome",
+                s(if actual.is_some() {
+                    "quarantined"
+                } else {
+                    "unsettled"
+                }),
+            ),
         ];
         if entry.kind == "dir" {
-            let (files, bytes) = storage::cleanup_measure(&target).map_err(|e| io(&target, e))?;
+            let (files, bytes) = if actual.is_some() {
+                storage::cleanup_measure(&target).map_err(|e| io(&target, e))?
+            } else {
+                (0, 0)
+            };
             fields.extend([("files", u(files)), ("bytes", u(bytes))]);
         }
         items.push(Value::Object(fields));
-    }
-    if !complete {
-        return Ok(false);
     }
     guard.create_dir_all(&quarantine)?;
     let bytes = quarantine_record(txn, &intent.time, intent.origin.clone(), items)?;
@@ -566,9 +645,6 @@ pub(in crate::archive) fn continue_close(
         if owned(&source, &entry.object)? {
             storage::cleanup_move(&source, &target, &entry.object).map_err(|e| io(&source, e))?;
             storage::crash::indexed_point("archive.close_moved", index + 1);
-        } else {
-            eprintln!("cpf: archive {txn}: {}: vanished", entry.name);
-            return Ok(false);
         }
     }
     finish(guard, path, txn, &mut intent, &mut owner)

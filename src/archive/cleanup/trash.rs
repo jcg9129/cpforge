@@ -174,14 +174,15 @@ impl Cleanup<'_> {
             }
         }
 
-        // Only NotFound means absent. A permission error or another bundle
-        // generation cannot establish that the recorded objects reached trash.
+        // Only a call observed by this process can justify the whole-bundle
+        // absence rule. A recovery marker proves intent, not delivery: without
+        // a result, outside removal is indistinguishable from a backend move.
         let bundle = match storage::cleanup_inspect(&self.bundle) {
             Ok(actual) => Some(actual),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(io(&self.bundle, e)),
         };
-        let moved = bundle.is_none() && (called || recovering);
+        let moved = bundle.is_none() && called;
         let own_bundle = bundle
             .as_ref()
             .is_some_and(|b| b.object == bundle_object && b.kind == "dir");

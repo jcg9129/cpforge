@@ -894,7 +894,14 @@ fn late_writes_to_the_captured_inode_remain_in_trash_after_recovery() {
                 "{out:?}"
             );
             let report = resume(&f, 0);
-            assert_eq!(cleanup(&report)["trashed"], 2);
+            // With only the marker after a completed call, recovery cannot
+            // distinguish delivery from outside removal of the whole bundle.
+            let ambiguous = point == "archive.trash_called";
+            assert_eq!(cleanup(&report)["trashed"], if ambiguous { 0 } else { 2 });
+            assert_eq!(
+                cleanup(&report)["snapshot_only"],
+                if ambiguous { 2 } else { 0 }
+            );
             assert_eq!(cleanup(&report)["quarantined"], 0);
             let bundle = fs::read_dir(f.path("test-trash"))
                 .unwrap()
