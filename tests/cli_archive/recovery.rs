@@ -1,6 +1,6 @@
 //! Process aborts use the storage harness and the real cpf on every supported OS.
 use super::cleanup::{at_command, at_points};
-use super::retirement::{command, transactions, wait};
+use super::retirement::{command, transactions};
 use super::*;
 use std::io::Read;
 use std::process::{Child, Stdio};
@@ -12,7 +12,10 @@ impl Drop for Running {
         let _ = self.0.wait();
     }
 }
-pub(super) fn execute(mut command: Command) -> Output {
+pub(super) fn execute(command: Command) -> Output {
+    execute_bounded(command, std::time::Duration::from_secs(25))
+}
+pub(super) fn execute_bounded(mut command: Command, timeout: std::time::Duration) -> Output {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = Running(command.spawn().unwrap());
     let mut stdout = child.0.stdout.take().unwrap();
@@ -27,7 +30,14 @@ pub(super) fn execute(mut command: Command) -> Output {
         stderr.read_to_end(&mut bytes).unwrap();
         bytes
     });
-    let status = wait(&mut child.0);
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(std::time::Instant::now() < deadline, "child did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
     Output {
         status,
         stdout: out.join().unwrap(),
@@ -320,15 +330,22 @@ fn marked_trash_is_reconciled_and_a_durable_result_never_calls_again() {
             assert_eq!(out.status.code(), Some(0), "{backend} {point}: {out:?}");
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
             assert_eq!(cleanup(&report)["state"], "complete");
-            if !matches!(point, "archive.trash_marked") {
+            // Without a durable result, §6.5 permits retrying a complete
+            // bundle: an error backend left both objects in place.
+            let retry = point == "archive.trash_marked"
+                || (point == "archive.trash_called" && backend == "error");
+            if !retry {
                 assert!(
                     !fs::read_to_string(&trace)
                         .unwrap_or_default()
                         .contains("trash-call")
                 );
             }
+            if retry {
+                assert!(fs::read_to_string(&trace).unwrap().contains("trash-call"));
+            }
             let saved = quarantine(&f, &txn).join("files").join("1").join("problem");
-            if backend == "error" && point != "archive.trash_marked" {
+            if backend == "error" && !retry {
                 assert_eq!(
                     fs::read(saved.join("main.cpp")).unwrap(),
                     b"int main() {}\n"
@@ -567,7 +584,7 @@ fn ambiguous_trash_absence_is_durable_and_discarded_items_stay_unsettled() {
     for point in [
         "archive.trash_called",
         "archive.trash_result",
-        "archive.trash_fallback#1",
+        "archive.trash_fallback#3",
     ] {
         let f = Fixture::new();
         f.write("cpforge.toml", "schema=1\n[archive]\ndiscard=['notes']\n");
@@ -639,9 +656,11 @@ fn archive_apply_recovers_other_targets_and_named_resume_settles_the_new_transac
     let f = Fixture::new();
     abort(command(&f, "quarantine"), "archive.cleanup_planned");
     let txn = transactions(&f).remove(0);
+    // Archive inventory resolves a solution target; this fixture has no
+    // default_language in either user.toml or cpforge.toml.
     f.write(
         "problems/q/problem.toml",
-        "schema=1\n[problem]\nid='local:q'\n",
+        BASE.replace("local:p", "local:q"),
     );
     f.write("problems/q/main.cpp", b"second problem");
     let mut cmd = f.command(&[
@@ -755,81 +774,139 @@ fn delete_selectors_use_the_logical_item_index_after_a_quarantine() {
 }
 
 #[test]
-fn rejected_trash_captures_are_quarantined_durably_without_backend_calls() {
-    // Both the validation/rename race and post-capture mutations are covered.
+fn replaced_trash_captures_are_quarantined_durably_without_backend_calls() {
+    // Both the validation/rename race and post-capture replacement are covered.
     for before_capture in [true, false] {
-        for replaced in [false, true] {
-            for point in [
-                "archive.redirect_recorded#1",
-                "archive.redirected#1",
-                "archive.trash_result",
-            ] {
-                let f = Fixture::new();
-                let controls = Directory::new();
-                let selector = controls.0.join("selector");
-                let mut cmd = command(&f, "trash");
-                cmd.env("CPF_STORAGE_CRASH_FILE", &selector);
-                let barrier = if before_capture {
-                    "archive.before_delete_move#1"
-                } else {
-                    "archive.trash_marked"
-                };
-                let (out, _) = at_command(cmd, barrier, || {
-                    let txn = transactions(&f).remove(0);
-                    let file = if before_capture {
-                        txn.join("retired").join("main.cpp")
-                    } else {
-                        let bundle = fs::read_dir(txn.join("trash"))
-                            .unwrap()
-                            .next()
-                            .unwrap()
-                            .unwrap()
-                            .path();
-                        bundle.join("problem").join("main.cpp")
-                    };
-                    if replaced {
-                        fs::rename(&file, f.path("saved-original")).unwrap();
-                    }
-                    fs::write(file, b"unchecked captured content").unwrap();
-                    fs::write(&selector, point).unwrap();
-                });
-                assert!(!out.status.success(), "{out:?}");
-                assert!(
-                    String::from_utf8_lossy(&out.stderr)
-                        .lines()
-                        .any(|line| line == format!("CPF-CRASH-AT {point}")),
-                    "{out:?}"
-                );
+        for point in [
+            "archive.redirect_recorded#1",
+            "archive.redirected#1",
+            "archive.trash_result",
+        ] {
+            let f = Fixture::new();
+            let selector = f.path("selector");
+            let mut cmd = command(&f, "trash");
+            cmd.env("CPF_STORAGE_CRASH_FILE", &selector);
+            let barrier = if before_capture {
+                "archive.before_delete_move#1"
+            } else {
+                "archive.trash_marked"
+            };
+            let (out, _) = at_command(cmd, barrier, || {
                 let txn = transactions(&f).remove(0);
-                let report = resume(&f, if replaced { 9 } else { 0 });
-                assert_eq!(
-                    fs::read(
-                        quarantine(&f, &txn)
-                            .join("files")
-                            .join("redirect")
-                            .join("1")
-                            .join("problem")
-                            .join("main.cpp")
-                    )
-                    .unwrap(),
-                    b"unchecked captured content"
-                );
-                assert_eq!(fs::read_dir(f.path("test-trash")).unwrap().count(), 0);
-                if replaced {
-                    assert!(
-                        cleanup(&report)["unsettled"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|i| i["path"] == "problem/main.cpp" && i["reason"] == "replaced")
-                    );
-                    let first = snapshot(&quarantine(&f, &txn));
-                    resume(&f, 9);
-                    assert_eq!(snapshot(&quarantine(&f, &txn)), first);
+                let file = if before_capture {
+                    txn.join("retired").join("main.cpp")
                 } else {
-                    assert_complete(&f);
-                }
+                    fs::read_dir(txn.join("trash"))
+                        .unwrap()
+                        .next()
+                        .unwrap()
+                        .unwrap()
+                        .path()
+                        .join("problem")
+                        .join("main.cpp")
+                };
+                fs::rename(&file, f.path("saved-original")).unwrap();
+                fs::write(file, b"unchecked captured content").unwrap();
+                fs::write(&selector, point).unwrap();
+            });
+            assert!(
+                String::from_utf8_lossy(&out.stderr)
+                    .lines()
+                    .any(|line| line == format!("CPF-CRASH-AT {point}")),
+                "{out:?}"
+            );
+            let txn = transactions(&f).remove(0);
+            let report = resume(&f, 9);
+            assert_eq!(
+                fs::read(
+                    quarantine(&f, &txn)
+                        .join("files")
+                        .join("redirect")
+                        .join("1")
+                        .join("problem")
+                        .join("main.cpp")
+                )
+                .unwrap(),
+                b"unchecked captured content"
+            );
+            assert_eq!(
+                fs::read(f.path("saved-original")).unwrap(),
+                b"int main() {}\n"
+            );
+            assert_eq!(fs::read_dir(f.path("test-trash")).unwrap().count(), 0);
+            assert!(
+                cleanup(&report)["unsettled"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|i| i["path"] == "problem/main.cpp" && i["reason"] == "replaced")
+            );
+            let first = snapshot(&quarantine(&f, &txn));
+            resume(&f, 9);
+            assert_eq!(snapshot(&quarantine(&f, &txn)), first);
+        }
+    }
+}
+
+#[test]
+fn late_writes_to_the_captured_inode_remain_in_trash_after_recovery() {
+    for before_capture in [true, false] {
+        for point in [
+            "archive.trash_marked",
+            "archive.trash_called",
+            "archive.trash_result",
+        ] {
+            // For the marker cell, mutate before capture: that point aborts
+            // before its own barrier. Other cells mutate after the marker.
+            if !before_capture && point == "archive.trash_marked" {
+                continue;
             }
+            let f = Fixture::new();
+            let selector = f.path("selector");
+            let mut cmd = command(&f, "trash");
+            cmd.env("CPF_STORAGE_CRASH_FILE", &selector);
+            let barrier = if before_capture {
+                "archive.before_delete_move#1"
+            } else {
+                "archive.trash_marked"
+            };
+            let (out, _) = at_command(cmd, barrier, || {
+                let txn = transactions(&f).remove(0);
+                let file = if before_capture {
+                    txn.join("retired").join("main.cpp")
+                } else {
+                    fs::read_dir(txn.join("trash"))
+                        .unwrap()
+                        .next()
+                        .unwrap()
+                        .unwrap()
+                        .path()
+                        .join("problem")
+                        .join("main.cpp")
+                };
+                fs::write(file, b"late write to original inode").unwrap();
+                fs::write(&selector, point).unwrap();
+            });
+            assert!(
+                String::from_utf8_lossy(&out.stderr)
+                    .lines()
+                    .any(|line| line == format!("CPF-CRASH-AT {point}")),
+                "{out:?}"
+            );
+            let report = resume(&f, 0);
+            assert_eq!(cleanup(&report)["trashed"], 2);
+            assert_eq!(cleanup(&report)["quarantined"], 0);
+            let bundle = fs::read_dir(f.path("test-trash"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            assert_eq!(
+                fs::read(bundle.join("problem").join("main.cpp")).unwrap(),
+                b"late write to original inode"
+            );
+            assert_complete(&f);
         }
     }
 }

@@ -4,7 +4,7 @@ use super::*;
 use std::sync::Arc;
 use storage::{CleanupEntry, WorkspaceGuard, job::JobLease};
 pub(super) mod close;
-mod replay;
+pub(super) mod replay;
 mod trash;
 pub(super) use replay::{inspect_report, recover, teardown};
 
@@ -54,6 +54,12 @@ pub(super) struct Report {
     reported_paths: BTreeSet<String>,
 }
 impl Report {
+    pub(super) fn unsettled_count(&self) -> usize {
+        self.unsettled.len() + self.dropped
+    }
+    pub(super) fn unsettled_items(&self) -> &[(String, &'static str)] {
+        &self.unsettled
+    }
     fn pending(&mut self, path: String, reason: &'static str) {
         self.reported_paths.insert(path.clone());
         if self.unsettled.len() < 64 {
@@ -355,6 +361,7 @@ fn pass_record(workspace: &Path, path: &Path, time: &str, items: &[Item]) -> Res
 struct Cleanup<'a> {
     workspace: &'a Path,
     entries: &'a [Entry],
+    planned_indices: replay::PlanIndex<'a>,
     mode: &'a str,
     path: &'a Path,
     txn: &'a str,
@@ -559,6 +566,7 @@ pub(super) fn apply(
     let mut cleanup = Cleanup {
         workspace: &plan.workspace,
         entries: &plan.entries,
+        planned_indices: replay::plan_index(&plan.entries),
         mode: &plan.cleanup,
         path,
         txn,
@@ -588,6 +596,10 @@ pub(super) fn apply(
 impl Cleanup<'_> {
     fn run(&mut self, lease: &mut Option<Arc<JobLease>>) -> Result<(), Error> {
         self.time = crate::organisation::now()?;
+        // Preflight every durable input, including later passes, before any
+        // content moves. Never advance an entry written by a newer version.
+        close::versions(self.path)?;
+        close::versions(&self.quarantine)?;
         let journal = match retire::read(&self.path.join("journal.toml")) {
             Record::Valid(journal) if journal.phase == "retired" => journal,
             _ => return Err(Error::Workspace("cleanup journal unavailable".into())),
@@ -603,6 +615,14 @@ impl Cleanup<'_> {
         let snapshot = journal.snapshot_path()?;
         let manifest = (|| {
             use std::io::Read;
+            let root = snapshot
+                .ancestors()
+                .skip(1)
+                .find(|p| p.join(".cpforge-archive").exists())?;
+            if !storage::validate_archive_marker(root, false).ok()? {
+                return None;
+            }
+            storage::checked_path(root, &snapshot, false).ok()?;
             let parent = storage::StorageDirectory::open(&snapshot).ok()?;
             let file = parent
                 .open_file(std::ffi::OsStr::new("manifest.json"))

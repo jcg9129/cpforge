@@ -57,6 +57,11 @@ fn inspect(
     if json {
         delivery.preflight()?;
     }
+    if let Ok(root) = crate::workspace_commands::root() {
+        for finding in crate::archive::maintenance::transactions(&root, false).lines() {
+            crate::stderrln!("cpf: {finding}");
+        }
+    }
     let statuses = match statuses(reference, all, problem, config_path, filters) {
         Ok(statuses) => statuses,
         Err(error) if json => {

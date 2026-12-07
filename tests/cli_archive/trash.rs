@@ -556,21 +556,124 @@ mod linux_mounts {
             assert!(!fs::read_to_string(trace).unwrap().contains("trash-call"));
         }
 
-        // Availability lost after the marker also bypasses the crate.
-        let f = fixture_at(volume.0.join("changed"));
-        let trace = f.path("trash-trace");
-        let mut cmd = command(&f, "trash");
-        cmd.env_remove("CPF_STORAGE_TRASH_BACKEND")
-            .env("XDG_DATA_HOME", f.path("data"))
-            .env("CPF_STORAGE_FSYNC_TRACE", &trace);
-        let mut files_mount = None;
-        let (out, report) = at_command(cmd, "archive.trash_marked", || {
-            files_mount = Some(Mount::tmpfs(&f.path("data/Trash/files")));
-        });
-        assert_eq!(out.status.code(), Some(0), "{out:?}");
-        assert_eq!(report["problems"][0]["cleanup"]["quarantined"], 2);
-        assert!(!fs::read_to_string(trace).unwrap().contains("trash-call"));
-        drop(files_mount);
+        // AR-6.02: late tmpfs AND same-device bind mounts, with kills
+        // after the result and after each fallback. Keep this inside the
+        // existing privileged entry point so every CI invocation runs it.
+        for bind in [false, true] {
+            for point in [
+                None,
+                Some("archive.trash_result"),
+                Some("archive.trash_fallback#1"),
+                Some("archive.trash_fallback#2"),
+            ] {
+                let name = format!(
+                    "changed-{}-{}",
+                    u8::from(bind),
+                    point.unwrap_or("complete").replace(['.', '#'], "-")
+                );
+                let f = fixture_at(volume.0.join(name));
+                let trace = f.path("trash-trace");
+                let mut cmd = command(&f, "trash");
+                cmd.env_remove("CPF_STORAGE_TRASH_BACKEND")
+                    .env("XDG_DATA_HOME", f.path("data"))
+                    .env("CPF_STORAGE_FSYNC_TRACE", &trace);
+                if let Some(point) = point {
+                    cmd.env("CPF_STORAGE_CRASH_AT", point);
+                }
+                let mut files_mount = None;
+                let barriers: &[&str] = if point.is_none() {
+                    &["archive.trash_marked", "archive.trash_result"]
+                } else {
+                    &["archive.trash_marked"]
+                };
+                let (out, report) = at_points(cmd, barriers, |barrier| {
+                    if barrier == "archive.trash_marked" {
+                        let files = f.path("data/Trash/files");
+                        files_mount = Some(if bind {
+                            let other = f.path("late-files");
+                            fs::create_dir(&other).unwrap();
+                            assert!(
+                                Command::new("mount")
+                                    .arg("--bind")
+                                    .arg(other)
+                                    .arg(&files)
+                                    .status()
+                                    .unwrap()
+                                    .success()
+                            );
+                            Mount(files)
+                        } else {
+                            Mount::tmpfs(&files)
+                        });
+                    } else {
+                        let saved = result(&f);
+                        assert_eq!(saved["cause"], "cross_filesystem");
+                        assert!(
+                            saved["items"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .all(|i| i["outcome"] == "fallback"
+                                    && i["reason"] == "trash_unavailable")
+                        );
+                        assert!(!f.path(".cpforge/quarantine").exists());
+                    }
+                });
+                let report = if let Some(point) = point {
+                    assert!(
+                        String::from_utf8_lossy(&out.stderr)
+                            .lines()
+                            .any(|line| line == format!("CPF-CRASH-AT {point}")),
+                        "{out:?}"
+                    );
+                    let saved = result(&f);
+                    assert_eq!(saved["cause"], "cross_filesystem");
+                    assert!(
+                        saved["items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|i| i["outcome"] == "fallback"
+                                && i["reason"] == "trash_unavailable")
+                    );
+                    if point == "archive.trash_result" {
+                        assert!(!f.path(".cpforge/quarantine").exists());
+                    }
+                    // Restore availability: a durable fallback result must not
+                    // call even a now-safe backend on replay.
+                    drop(files_mount.take());
+                    let mut cmd = f.command(&["archive", "--resume", "--apply", "--json"]);
+                    cmd.env("XDG_DATA_HOME", f.path("data"))
+                        .env("CPF_STORAGE_FSYNC_TRACE", &trace);
+                    let out = super::super::recovery::execute(cmd);
+                    assert_eq!(out.status.code(), Some(0), "{out:?}");
+                    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+                    value["resumed"][0]["cleanup"].clone()
+                } else {
+                    assert_eq!(out.status.code(), Some(0), "{out:?}");
+                    report["problems"][0]["cleanup"].clone()
+                };
+                assert_eq!(report["quarantined"], 2);
+                assert_eq!(report["trashed"], 0);
+                assert!(!fs::read_to_string(trace).unwrap().contains("trash-call"));
+                let files = f
+                    .path(".cpforge/quarantine")
+                    .join(report["quarantine"].as_str().unwrap())
+                    .join("files")
+                    .join("1")
+                    .join("problem");
+                assert_eq!(
+                    fs::read(files.join("main.cpp")).unwrap(),
+                    b"int main() {}\n"
+                );
+                assert_eq!(
+                    fs::read(files.join("problem.toml")).unwrap(),
+                    BASE.as_bytes()
+                );
+                assert!(transactions(&f).is_empty());
+                drop(files_mount);
+            }
+        }
     }
 }
 
@@ -822,5 +925,71 @@ fn real_windows_trash_on_a_disposable_volume() {
                 "Windows Recycle Bin policy {policy}: destroyed (the documented user-setting exception)"
             );
         }
+    }
+}
+
+#[test]
+fn late_unavailability_results_and_each_fallback_replay_without_backend_calls() {
+    // Portable counterpart to the late-files-mount cells of AR-6.02.
+    for point in [
+        "archive.trash_result",
+        "archive.trash_fallback#1",
+        "archive.trash_fallback#2",
+    ] {
+        let f = Fixture::new();
+        let selector = f.path("selector");
+        let trace = f.path("trash-trace");
+        let mut cmd = command(&f, "trash");
+        cmd.env("CPF_STORAGE_CRASH_FILE", &selector)
+            .env("CPF_STORAGE_FSYNC_TRACE", &trace);
+        let (out, _) = at_command(cmd, "archive.trash_marked", || {
+            fs::rename(f.path("test-trash"), f.path("trash-away")).unwrap();
+            fs::write(&selector, point).unwrap();
+        });
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .any(|line| line == format!("CPF-CRASH-AT {point}")),
+            "{out:?}"
+        );
+        let saved = result(&f);
+        assert_eq!(saved["cause"], "home_trash_unusable");
+        assert!(
+            saved["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|i| i["outcome"] == "fallback" && i["reason"] == "trash_unavailable")
+        );
+        let txn = transactions(&f).remove(0);
+        let destination = f.path(".cpforge/quarantine").join(txn.file_name().unwrap());
+        if point == "archive.trash_result" {
+            assert!(!destination.exists());
+        }
+        let mut cmd = f.command(&["archive", "--resume", "--apply", "--json"]);
+        // A usable backend on recovery must still not be called once the
+        // unavailable result exists. That result is the durable authority.
+        fs::create_dir(f.path("test-trash")).unwrap();
+        cmd.env("CPF_STORAGE_TRASH_BACKEND", "success")
+            .env("CPF_STORAGE_TRASH_DIR", f.path("test-trash"))
+            .env("CPF_STORAGE_FSYNC_TRACE", &trace);
+        let out = super::recovery::execute(cmd);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["resumed"][0]["cleanup"]["quarantined"], 2);
+        assert!(!fs::read_to_string(&trace).unwrap().contains("trash-call"));
+        assert!(transactions(&f).is_empty());
+        let files = destination.join("files").join("1").join("problem");
+        assert_eq!(
+            fs::read(files.join("main.cpp")).unwrap(),
+            b"int main() {}\n"
+        );
+        assert_eq!(
+            fs::read(files.join("problem.toml")).unwrap(),
+            BASE.as_bytes()
+        );
+        let before = snapshot(&destination);
+        super::recovery::resume(&f, 0);
+        assert_eq!(snapshot(&destination), before);
     }
 }

@@ -51,30 +51,17 @@ impl Cleanup<'_> {
                 }
                 Err(e) => return Err(io(&path, e)),
             };
-            let planned = self
-                .entries
-                .iter()
-                .find(|e| e.tree == item.tree && e.data.path == item.entry.path);
-            let verified = planned.is_some_and(|p| {
-                !p.data.directory
-                    && actual.object == item.entry.object
-                    && actual.kind == "file"
-                    && actual.reason.is_none()
-                    && same(&actual, p.data.size, p.data.exec, p.data.sha256.as_deref())
-                    && same(
-                        &actual,
-                        item.entry.size,
-                        item.entry.exec,
-                        item.entry.sha256.as_deref(),
-                    )
-            });
+            // The decision was hashed before capture. Trash preserves the
+            // captured inode, including later writes through existing handles
+            // (§6.3); only replacement or a changed kind invalidates it.
+            let verified = actual.object == item.entry.object && actual.kind == "file";
             if !verified {
                 self.redirect(item, &path, actual)?;
                 intact = false;
             }
         }
         // Unexpected content in a bundle also blocks the entire backend call.
-        // The bounded inventory rehashes all recorded files as the last check.
+        // The bounded inventory also checks every recorded object's identity.
         let entries = storage::cleanup_inventory(&self.bundle, FIRST_LIMIT)
             .map_err(|e| io(&self.bundle, e))?;
         let mut seen = BTreeSet::new();
@@ -91,18 +78,10 @@ impl Cleanup<'_> {
                 continue;
             };
             seen.insert(item.label());
-            let verified = entry.object == item.entry.object
-                && entry.kind == "file"
-                && entry.reason.is_none()
-                && same(
-                    &entry,
-                    item.entry.size,
-                    item.entry.exec,
-                    item.entry.sha256.as_deref(),
-                );
+            let verified = entry.object == item.entry.object && entry.kind == "file";
             if !verified {
                 // The final bundle walk may itself find a replacement that
-                // appeared after the per-item hash. Preserve that capture too.
+                // appeared after the per-item check. Preserve that capture too.
                 self.index =
                     self.item_indices[&(item.pass.clone(), item.tree, item.entry.path.clone())];
                 let path = child(&self.bundle.join(item.tree), &item.entry.path);
@@ -179,7 +158,7 @@ impl Cleanup<'_> {
                 && present(&self.bundle, &bundle_object)?
             {
                 std::thread::sleep(std::time::Duration::from_millis(1));
-                // Rehash after the backoff, immediately before a second call.
+                // Recheck identity after the backoff before a second call.
                 if storage::trash::available(&self.bundle).is_ok()
                     && present(&self.bundle, &bundle_object)?
                     && self.validate_bundle(&items)?

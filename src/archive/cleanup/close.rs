@@ -52,12 +52,13 @@ fn destination(workspace: &Path, txn: &str) -> PathBuf {
 }
 
 // Close may remove malformed old metadata, but never newer-schema records.
-fn versions(path: &Path) -> Result<(), Error> {
+pub(in crate::archive) fn versions(path: &Path) -> Result<(), Error> {
     for record in directory_entries(path)? {
         let name = record.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if TREES.contains(&name) || name == "lease" {
             continue;
         }
+        storage::checked_path(path, &record, false)?;
         if name == "redirect" {
             versions(&record)?;
         } else if name.ends_with(".json") || name == "trash-started" {
@@ -285,6 +286,7 @@ fn prior(path: &Path, quarantine: &Path, intent: &mut Intent) -> Result<Vec<Valu
     } else {
         Vec::new()
     };
+    let planned_indices = replay::plan_index(&planned);
     let trash = replay::json(
         &path.join("trash-result.json"),
         "archive_trash_result",
@@ -313,7 +315,7 @@ fn prior(path: &Path, quarantine: &Path, intent: &mut Intent) -> Result<Vec<Valu
         }
         let mut seen = BTreeSet::new();
         for raw in replay::items(&record, limit)? {
-            let item = replay::decode_item(raw, pass, &planned)?;
+            let item = replay::decode_item(raw, pass, &planned_indices)?;
             if !seen.insert((item.tree, item.entry.path.clone())) {
                 return Err(invalid("duplicate prior item"));
             }
@@ -340,7 +342,7 @@ fn prior(path: &Path, quarantine: &Path, intent: &mut Intent) -> Result<Vec<Valu
                 };
                 let original = wire::read::read_json(get("item")?.as_bytes())
                     .map_err(|_| invalid("redirect item"))?;
-                if encode(&replay::decode_item(&original, pass, &planned)?.value())
+                if encode(&replay::decode_item(&original, pass, &planned_indices)?.value())
                     != encode(&item.value())
                 {
                     return Err(invalid("redirect item binding"));

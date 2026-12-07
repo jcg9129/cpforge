@@ -3,6 +3,13 @@
 use super::*;
 use std::io::Read;
 type Json = serde_json::Value;
+pub(super) type PlanIndex<'a> = BTreeMap<(&'a str, &'a str), &'a Entry>;
+pub(super) fn plan_index(entries: &[Entry]) -> PlanIndex<'_> {
+    entries
+        .iter()
+        .map(|e| ((e.tree, e.data.path.as_str()), e))
+        .collect()
+}
 
 fn invalid(message: &str) -> Error {
     Error::Workspace(format!("archive cleanup: {message}"))
@@ -28,7 +35,7 @@ fn token(value: &str, choices: &[&'static str]) -> Result<&'static str, Error> {
         .find(|choice| *choice == value)
         .ok_or_else(|| invalid("invalid token"))
 }
-pub(super) fn reason(value: &Json, key: &str) -> Result<Option<&'static str>, Error> {
+pub(in crate::archive) fn reason(value: &Json, key: &str) -> Result<Option<&'static str>, Error> {
     match value.get(key) {
         Some(Json::Null) => Ok(None),
         Some(Json::String(value)) => token(
@@ -79,7 +86,7 @@ fn digest(value: &Json) -> Result<Option<String>, Error> {
         _ => Err(invalid("sha256")),
     }
 }
-pub(super) fn bytes(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Error> {
+pub(in crate::archive) fn bytes(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Error> {
     let read = (|| {
         let directory = storage::StorageDirectory::open(
             path.parent()
@@ -148,7 +155,11 @@ fn entry(value: &Json) -> Result<CleanupEntry, Error> {
         reason: None,
     })
 }
-pub(super) fn decode_item(value: &Json, pass: usize, planned: &[Entry]) -> Result<Item, Error> {
+pub(super) fn decode_item(
+    value: &Json,
+    pass: usize,
+    planned: &PlanIndex<'_>,
+) -> Result<Item, Error> {
     if text(value, "pass")? != pass.to_string() {
         return Err(invalid("item pass"));
     }
@@ -160,9 +171,7 @@ pub(super) fn decode_item(value: &Json, pass: usize, planned: &[Entry]) -> Resul
     {
         return Err(invalid("item decision"));
     }
-    let wanted = planned
-        .iter()
-        .find(|p| p.tree == tree && p.data.path == entry.path);
+    let wanted = planned.get(&(tree, entry.path.as_str())).copied();
     if let Some(wanted) = wanted {
         entry.exec = wanted.data.exec;
     }
@@ -319,7 +328,7 @@ impl Cleanup<'_> {
         let original = decode_item(
             &original,
             item.pass.parse().map_err(|_| invalid("pass"))?,
-            self.entries,
+            &self.planned_indices,
         )?;
         if encode(&original.value()) != encode(&item.value()) {
             return Err(invalid("redirect item mismatch"));
@@ -451,7 +460,7 @@ impl Cleanup<'_> {
                 let mut seen = BTreeSet::new();
                 let mut result = Vec::new();
                 for value in items(&value, limit)? {
-                    let item = decode_item(value, pass, self.entries)?;
+                    let item = decode_item(value, pass, &self.planned_indices)?;
                     if !seen.insert((item.tree, item.entry.path.clone())) {
                         return Err(invalid("duplicate item"));
                     }
@@ -647,6 +656,8 @@ pub(super) fn check_teardown(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<
     Ok(())
 }
 pub(in crate::archive) fn teardown(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<(), Error> {
+    // Even an old finishing intent cannot authorize removing newer metadata.
+    close::versions(path)?;
     match storage::read_tool_record(path.join("finishing"), 1, |doc| {
         if doc.len() == 1 {
             Ok(())
@@ -701,6 +712,7 @@ pub(in crate::archive) fn recover(
     let mut cleanup = Cleanup {
         workspace,
         entries: &entries,
+        planned_indices: plan_index(&entries),
         mode: journal.cleanup(),
         path,
         txn: &journal.txn,
@@ -899,6 +911,7 @@ pub(in crate::archive) fn inspect_report(
     let mut cleanup = Cleanup {
         workspace,
         entries: &entries,
+        planned_indices: plan_index(&entries),
         mode: journal.cleanup(),
         path,
         txn: &journal.txn,

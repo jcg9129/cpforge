@@ -408,3 +408,235 @@ fn close_preserves_a_linked_staging_root_without_enumerating_its_target() {
                 && i["reason"] == "vanished")
     );
 }
+
+#[test]
+fn full_quarantine_bound_replays_journals_redirects_and_close_without_truncation() {
+    // AR-5.11: omitted submit output permits 19,994 delete files without
+    // exceeding the snapshot payload limits. All long paths are recordable.
+    // Outside removals leave most redirects and both sweeps vanished.
+    use super::recovery::execute_bounded;
+    use std::collections::BTreeSet;
+    use std::time::Duration;
+    let f = Fixture::new();
+    abort(command(&f, "delete"), "archive.phase_retired");
+    let txn = transactions(&f).remove(0);
+    f.write("original-record", b"replacement generation");
+    let original = object_identity(&f.path("original-record"));
+    f.write("replacement", b"replacement generation");
+    let replacement = object_identity(&f.path("replacement"));
+    let digest = sha(b"replacement generation");
+    let prefix = [
+        "a".repeat(250),
+        "b".repeat(250),
+        "c".repeat(250),
+        "d".repeat(250),
+    ]
+    .join("/");
+    let long_path = |index: usize| format!("{prefix}/{index:020}");
+    let first_path = long_path(0);
+    assert_eq!(first_path.len(), 1024);
+    let make_item = |pass: &str, index: usize, decision: &str, reason: Value| {
+        serde_json::json!({
+            "pass":pass, "tree":"submit", "path":long_path(index),
+            "kind":"file", "object":original, "size":"22", "sha256":digest,
+            "decision":decision, "reason":reason, "cause":null
+        })
+    };
+    let plan: Value = serde_json::from_slice(&fs::read(txn.join("plan.json")).unwrap()).unwrap();
+    let mut planned = plan["entries"].as_array().unwrap().clone();
+    // Include structural directory decisions as well as the 19,994 files.
+    // Directory pruning entries do not consume logical move/redirect indexes.
+    let mut first = Vec::new();
+    let mut ancestor = String::new();
+    let mut directory = f.path("record-ancestors");
+    fs::create_dir(&directory).unwrap();
+    for component in prefix.split('/') {
+        if !ancestor.is_empty() {
+            ancestor.push('/');
+        }
+        ancestor.push_str(component);
+        directory.push(component);
+        fs::create_dir(&directory).unwrap();
+        let object = object_identity(&directory);
+        planned.push(serde_json::json!({"tree":"submit", "path":ancestor,
+            "kind":"dir", "size":"0", "sha256":null, "exec":false,
+            "object":object,"class":null,"decision":"keep"}));
+        first.push(
+            serde_json::json!({"pass":"1", "tree":"submit", "path":ancestor,
+            "kind":"dir", "size":"0", "sha256":null, "object":object,
+            "decision":"delete", "reason":null, "cause":null}),
+        );
+    }
+    fs::create_dir(txn.join("redirect")).unwrap();
+    let quarantine = quarantine(&f, &txn);
+    for index in 0..19_994 {
+        let item = make_item("1", index, "delete", Value::Null);
+        let mut entry = item.clone();
+        for key in ["pass", "reason", "cause"] {
+            entry.as_object_mut().unwrap().remove(key);
+        }
+        entry["exec"] = false.into();
+        entry["class"] = "submit".into();
+        entry["decision"] = "omit".into();
+        planned.push(entry);
+        let target = long_path(index).split('/').fold(
+            quarantine
+                .join("files")
+                .join("redirect")
+                .join((index + 1).to_string())
+                .join("submit"),
+            |path, part| path.join(part),
+        );
+        let mut redirect = toml_edit::DocumentMut::new();
+        redirect["schema"] = toml_edit::value(1);
+        redirect["item"] = toml_edit::value(item.to_string());
+        redirect["object"] = toml_edit::value(replacement.as_str());
+        redirect["size"] = toml_edit::value("22");
+        redirect["sha256"] = toml_edit::value(digest.as_str());
+        redirect["reason"] = toml_edit::value("new");
+        redirect["created_at"] = toml_edit::value(TIME);
+        redirect["destination"] = toml_edit::value(
+            String::from_utf8(cpforge::report::wire::encode_native(target.as_os_str())).unwrap(),
+        );
+        fs::write(
+            txn.join("redirect").join(format!("{}.toml", index + 1)),
+            redirect.to_string(),
+        )
+        .unwrap();
+        if index == 0 {
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::rename(f.path("replacement"), target).unwrap();
+        }
+        first.push(item);
+    }
+    // These are durable codec fixtures, rather than filesystem inventories:
+    // absent source generations are deliberately represented by their journals.
+    // The original problem files represent content reinserted by an outside
+    // writer after pass 3; close must preserve these remaining subtrees too.
+    let envelope = |kind: &str, key: &str, values: Vec<Value>| {
+        let mut doc = serde_json::json!({"schema":1,"document":kind,
+            "platform":if cfg!(windows) {"windows"} else {"unix"},"created_at":TIME});
+        doc[key] = values.into();
+        serde_json::to_vec(&doc).unwrap()
+    };
+    fs::write(
+        txn.join("plan.json"),
+        envelope("archive_plan_inventory", "entries", planned),
+    )
+    .unwrap();
+    fs::write(
+        txn.join("cleanup.json"),
+        envelope("archive_cleanup", "items", first),
+    )
+    .unwrap();
+    for pass in [2, 3] {
+        let items = (0..4_096)
+            .map(|i| make_item(&pass.to_string(), i, "quarantine", "new".into()))
+            .collect();
+        fs::write(
+            txn.join(format!("sweep-{pass}.json")),
+            envelope("archive_cleanup", "items", items),
+        )
+        .unwrap();
+    }
+    let retired = snapshot(&txn.join("retired"));
+    let mut previous = None;
+    for _ in 0..2 {
+        let out = execute_bounded(
+            f.command(&["archive", "--resume", "--apply", "--json"]),
+            Duration::from_secs(300),
+        );
+        assert_eq!(out.status.code(), Some(9), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let cleanup = report["resumed"][0]["cleanup"].clone();
+        assert_eq!(cleanup["unsettled"].as_array().unwrap().len(), 64);
+        assert!(cleanup["unsettled_dropped"].as_u64().unwrap() > 28_000);
+        if let Some(previous) = previous {
+            assert_eq!(cleanup, previous);
+        }
+        previous = Some(cleanup);
+        assert_eq!(snapshot(&txn.join("retired")), retired);
+    }
+    for name in ["retired", "fetch", "submit", "facts", "trash", "delete"] {
+        fs::create_dir_all(txn.join(name)).unwrap();
+        fs::write(txn.join(name).join("sentinel"), name).unwrap();
+    }
+    // Closing replay must derive all 48,186 rows from the journals, including
+    // the entries beyond the 64-item human report cap, and be byte-stable.
+    let mut cmd = close_command(&f, &txn, true);
+    cmd.env("CPF_STORAGE_CRASH_AT", "archive.record_published");
+    let out = execute_bounded(cmd, Duration::from_secs(300));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("CPF-CRASH-AT archive.record_published"),
+        "{out:?}"
+    );
+    let bytes = fs::read(quarantine.join("record.json")).unwrap();
+    assert!(bytes.len() <= 1_048_576 + 56_390 * 1_600);
+    let record: Value = serde_json::from_slice(&bytes).unwrap();
+    let items = record["items"].as_array().unwrap();
+    assert_eq!(items.len(), 48_186);
+    let mut unique = BTreeSet::new();
+    for item in items {
+        assert!(serde_json::to_vec(item).unwrap().len() <= 1_600);
+        assert!(unique.insert((
+            item["pass"].as_str().unwrap(),
+            item["tree"].as_str().unwrap(),
+            item["path"].as_str().unwrap()
+        )));
+        if item["pass"] == "1" {
+            assert_eq!(item["outcome"], "unsettled");
+            assert_eq!(item["reason"], "replaced");
+        } else if item["pass"] == "redirect" {
+            assert_eq!(
+                item["outcome"],
+                if item["path"] == first_path {
+                    "quarantined"
+                } else {
+                    "unsettled"
+                }
+            );
+        } else if item["pass"] == "2" || item["pass"] == "3" {
+            assert_eq!(item["reason"], "vanished");
+        } else if item["pass"] == "close" {
+            let tree = item["tree"].as_str().unwrap();
+            assert_eq!(item["files"], if tree == "retired" { "3" } else { "1" });
+            let bytes = tree.len()
+                + if tree == "retired" {
+                    BASE.len() + b"int main() {}\n".len()
+                } else {
+                    0
+                };
+            assert_eq!(item["bytes"], bytes.to_string());
+        }
+    }
+    for pass in ["1", "redirect", "2", "3"] {
+        let count = if matches!(pass, "1" | "redirect") {
+            19_994
+        } else {
+            4_096
+        };
+        for index in 0..count {
+            let path = long_path(index);
+            assert!(unique.contains(&(pass, "submit", path.as_str())));
+        }
+    }
+    let out = execute_bounded(close_command(&f, &txn, true), Duration::from_secs(300));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(!txn.exists());
+    assert_eq!(fs::read(quarantine.join("record.json")).unwrap(), bytes);
+    for name in ["retired", "fetch", "submit", "facts", "trash", "delete"] {
+        assert_eq!(
+            fs::read(
+                quarantine
+                    .join("files")
+                    .join("close")
+                    .join(name)
+                    .join("sentinel")
+            )
+            .unwrap(),
+            name.as_bytes()
+        );
+    }
+    resume(&f, 0);
+    assert_eq!(fs::read(quarantine.join("record.json")).unwrap(), bytes);
+}

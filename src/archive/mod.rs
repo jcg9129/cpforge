@@ -1,6 +1,7 @@
 //! Archive plans and verified snapshot publication.
 pub use crate::storage::{ArchiveRootGuard, ArchiveRootLock, resolve_archive_root};
 mod cleanup;
+pub(crate) mod maintenance;
 pub mod manifest;
 mod payload;
 mod publish;

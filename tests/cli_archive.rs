@@ -1647,3 +1647,7 @@ mod close;
 #[cfg(feature = "storage-test-hooks")]
 #[path = "cli_archive/recovery.rs"]
 mod recovery;
+
+#[cfg(feature = "storage-test-hooks")]
+#[path = "cli_archive/maintenance.rs"]
+mod maintenance;

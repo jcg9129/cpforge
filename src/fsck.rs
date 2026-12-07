@@ -16,12 +16,14 @@ use crate::workspace_files as files;
 
 pub(crate) fn run(apply: bool, config_path: Option<PathBuf>) -> Result<ExitCode, Error> {
     let root = crate::workspace_commands::root()?;
+    // Capture purge leftovers before the lock's recovery can remove them.
+    let purge_leftovers = crate::archive::maintenance::purge_leftovers(&root);
     let lock = WorkspaceLock::new(&root)?;
     let guard = lock.acquire("fsck")?;
     crate::workspace_commands::recovery_warnings(&guard);
     let mut inspection = Inspection {
         guard: &guard,
-        output: String::new(),
+        output: purge_leftovers,
         contests: Vec::new(),
         orphan_facts: Vec::new(),
     };
@@ -140,40 +142,12 @@ impl Inspection<'_, '_> {
             }
             Err(error) => self.note(&sequence, format!("unreadable: {error}")),
         }
-        self.problems(config_path);
+        self.problems(config_path.clone());
         self.contests()?;
         self.facts()?;
         self.runs();
-        let archive = metadata.join("archive");
-        for transaction in self.entries(&archive) {
-            if !self.directory(&transaction) {
-                continue;
-            }
-            if transaction
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_none_or(|n| job::JobId::parse(n).is_err())
-            {
-                self.note(&transaction, "unexpected archive entry; kept");
-                continue;
-            }
-            let journal = transaction.join("journal.toml");
-            if let Some(journal) = self.record(&journal, crate::archive::retire::read(&journal)) {
-                let lease = match job::probe(&transaction) {
-                    ProbeOutcome::Held => "held",
-                    ProbeOutcome::Acquired(_) => "free",
-                    ProbeOutcome::Absent => "absent",
-                    ProbeOutcome::Failed(_) => "failed",
-                };
-                self.note(
-                    &transaction,
-                    format!(
-                        "open transaction: kind=problem phase={} lease={lease} cleanup=incomplete",
-                        journal.phase
-                    ),
-                );
-            }
-        }
+        self.output
+            .push_str(&crate::archive::maintenance::inspect(root, config_path));
         self.output
             .push_str(&crate::submit::inspect::inspect(self.guard, None).0);
         Ok(())
@@ -229,6 +203,17 @@ impl Inspection<'_, '_> {
                         "IdentityMismatch: problem identity does not match directory; kept",
                     );
                 }
+            }
+            if document
+                .get("problem")
+                .and_then(|p| p.get("origin"))
+                .is_some_and(|origin| {
+                    origin
+                        .as_str()
+                        .is_none_or(|s| ProblemIdentity::parse(s).is_err())
+                })
+            {
+                self.note(&path, "invalid origin: expected a problem identity; kept");
             }
             let loaded =
                 crate::config::load_config(&files::request(root, root, &dir, config_path.clone()));

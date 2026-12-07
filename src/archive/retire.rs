@@ -538,7 +538,54 @@ fn forward(
     Ok(())
 }
 
+fn recover_purges(guard: &WorkspaceGuard<'_>, warning: &mut storage::RecoveryIncomplete) {
+    let parent = guard.root().join(".cpforge").join("quarantine");
+    let result = (|| {
+        guard.check_path(&parent)?;
+        for path in list(&parent)? {
+            if !path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix(".purge-"))
+                .is_some_and(|id| job::JobId::parse(id).is_ok())
+            {
+                continue;
+            }
+            let result = (|| {
+                guard.check_path(&path)?;
+                let record = path.join("record.json");
+                if let Some(bytes) = cleanup::replay::bytes(&record, 1_048_576 + 56_390 * 1_600)? {
+                    if wire::read::read_json(&bytes)
+                        .is_ok_and(|v| v["schema"].as_u64().is_some_and(|n| n > 1))
+                    {
+                        return Err(Error::Workspace("quarantine record too_new; kept".into()));
+                    }
+                }
+                let report = storage::remove_tree(guard, &path)?;
+                for (path, error) in report.errors {
+                    warning.push(path, error);
+                }
+                for skipped in report.skipped {
+                    warning.push(
+                        skipped.path,
+                        std::io::Error::other("purge recovery skipped mount boundary"),
+                    );
+                }
+                Ok::<_, Error>(())
+            })();
+            if let Err(error) = result {
+                warning.push(path, std::io::Error::other(error));
+            }
+        }
+        Ok::<_, Error>(())
+    })();
+    if let Err(error) = result {
+        warning.push(parent, std::io::Error::other(error));
+    }
+}
+
 pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::RecoveryIncomplete) {
+    recover_purges(guard, warning);
     let parent = guard.root().join(".cpforge").join("archive");
     let result = (|| {
         guard.check_path(&parent)?;
@@ -574,7 +621,10 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::Recover
                     return Ok(());
                 }
                 let journal = match read(&path.join("journal.toml")) {
-                    Record::Missing => return remove(guard, &path),
+                    Record::Missing => {
+                        cleanup::close::versions(&path)?;
+                        return remove(guard, &path);
+                    }
                     Record::Valid(journal) if journal.txn == name => journal,
                     other => return Err(Error::Workspace(format!("archive journal: {other:?}"))),
                 };
@@ -588,6 +638,7 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::Recover
                     && identity_at(guard, &guard.root().join("problems").join(&journal.dir))
                         .is_ok_and(|object| object.as_deref() == Some(journal.source.as_str()))
                 {
+                    cleanup::close::versions(&path)?;
                     remove(guard, &path)?;
                 } else {
                     return Err(Error::Workspace("incomplete{source_missing}".into()));
