@@ -615,7 +615,7 @@ fn concurrent_subprocess_reclaimers_both_succeed() {
     for n in 1..=4 {
         let path = fixture.reclaim_path(n);
         for branch in 0..20 {
-            let branch = path.join(format!("branch-{branch}/nested"));
+            let branch = path.join(format!("branch-{branch}")).join("nested");
             fs::create_dir_all(&branch).unwrap();
             for leaf in 0..10 {
                 fs::write(branch.join(format!("file-{leaf}")), b"data").unwrap();
@@ -629,6 +629,45 @@ fn concurrent_subprocess_reclaimers_both_succeed() {
     first.finish();
     second.finish();
     assert_eq!(fs::read_dir(fixture.runs()).unwrap().count(), 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn unreadable_external_record_keeps_reclaim_tree_until_handle_closes() {
+    use cpforge::storage::ErrorKind;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+
+    let fixture = Fixture::new();
+    let job = fixture.reclaim_path(1);
+    let submit = job.join("submit");
+    fs::create_dir_all(&submit).unwrap();
+    let record = submit.join("external.toml");
+    // Deliberately malformed: disposable once readable, but an unreadable
+    // record must keep its job because its schema cannot yet be determined.
+    fs::write(&record, b"schema=1\n").unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&record)
+        .unwrap();
+    let report = reclaim(fixture.runs());
+    assert_eq!(report.errors.len(), 1, "{report:?}");
+    assert!(
+        matches!(
+            &report.errors[0].kind,
+            ErrorKind::Io { source, .. }
+                if source.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
+        ),
+        "{report:?}"
+    );
+    assert!(report.reclaimed.is_empty(), "{report:?}");
+    assert!(job.is_dir());
+    drop(held);
+    let report = reclaim(fixture.runs());
+    assert_reclaimed(&report);
+    assert_eq!(report.external, vec![(record, "test_dir_lost")]);
+    assert!(!job.exists());
 }
 
 #[test]

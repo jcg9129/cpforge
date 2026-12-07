@@ -22,7 +22,15 @@ pub(crate) fn read(job: &Path) -> Record<External, String> {
     let path = job.join("submit").join("external.toml");
     let root = job.ancestors().last().expect("absolute job path");
     if let Err(error) = checked_path(root, &path, false) {
-        return Record::Unreadable(io::Error::other(error));
+        // Keep native I/O codes: unlocked reclamation must distinguish a
+        // transient Windows delete-pending ancestor from a permanent refusal.
+        return Record::Unreadable(match error {
+            StorageError {
+                kind: super::ErrorKind::Io { source, .. },
+                ..
+            } => source,
+            error => io::Error::other(error),
+        });
     }
     read_tool_record(path, 1, |doc| {
         if doc

@@ -7,7 +7,7 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     fs,
     path::{Path, PathBuf},
 };
@@ -118,7 +118,7 @@ pub(crate) fn downloads(
         }
     }
     for path in paths {
-        if let std::collections::btree_map::Entry::Vacant(slot) = hashes.entry(path) {
+        if let Entry::Vacant(slot) = hashes.entry(path) {
             let hash = crate::workspace_files::relative(slot.key())
                 .ok()
                 .and_then(|p| storage::checked_path(root, &problem_dir.join(p), false).ok())
@@ -147,11 +147,14 @@ pub(crate) fn downloads(
             continue;
         }
         let candidate = (rank(&file.role), txn, file.role);
-        if selected
-            .get(&file.path)
-            .is_none_or(|previous| candidate > *previous)
-        {
-            selected.insert(file.path, candidate);
+        match selected.entry(file.path) {
+            Entry::Vacant(slot) => {
+                slot.insert(candidate);
+            }
+            Entry::Occupied(mut slot) if candidate > *slot.get() => {
+                slot.insert(candidate);
+            }
+            Entry::Occupied(_) => {}
         }
     }
     let mut counts = BTreeMap::<String, (usize, String)>::new();

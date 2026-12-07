@@ -474,11 +474,16 @@ fn removed_locally_is_never_readded_after_shrink_and_regrowth() {
                 if count == 3 {
                     pair(&h, 3, "removed_locally");
                 }
+                // With two upstream pairs the remaining entries are identical:
+                // §5.8.5 skips the entire outcome table in that case.
+                if count == 2 {
+                    assert!(h.get("pair").is_none());
+                }
                 assert!(
-                    !h["pair"]
-                        .as_array_of_tables()
-                        .unwrap()
-                        .iter()
+                    !h.get("pair")
+                        .and_then(Item::as_array_of_tables)
+                        .into_iter()
+                        .flatten()
                         .any(|p| p["ordinal"].as_integer() == Some(3)
                             && p["outcome"].as_str() != Some("removed_locally"))
                 );
@@ -506,16 +511,21 @@ fn absent_ordinal_without_an_entry_has_no_pair_outcome() {
             let tests = snapshot(&root, &format!("{PROBLEM}/tests"));
             let out = refetch(&root, &ORIGINAL).await;
             let h = history(&root, &out);
-            assert_eq!(h["pair"].as_array_of_tables().unwrap().len(), 2);
-            assert!(
-                h["pair"]
-                    .as_array_of_tables()
-                    .unwrap()
-                    .iter()
-                    .all(|p| p["ordinal"].as_integer() != Some(3))
-            );
+            // Every remaining entry matches upstream, so identical-upstream
+            // processing emits no outcomes at all (§5.8.5).
+            assert!(h.get("pair").is_none());
             assert!(h.get("file").is_none());
             assert_eq!(snapshot(&root, &format!("{PROBLEM}/tests")), tests);
+
+            // Also exercise the no-entry/absent row when the outcome table
+            // does run: only the two still-registered ordinals get outcomes.
+            let out = refetch(&root, &[ORIGINAL[0], CHANGED[1]]).await;
+            let h = history(&root, &out);
+            pair(&h, 1, "unchanged");
+            pair(&h, 2, "updated");
+            assert_eq!(h["pair"].as_array_of_tables().unwrap().len(), 2);
+            assert_eq!(input(&root, "sample-3.in"), b"three\n");
+            assert_eq!(input(&root, "sample-3.ans"), b"THREE\n");
         }
     });
 }

@@ -146,16 +146,18 @@ pub(super) fn build(
                 let Ok(path) = guard.check_path(entry.path()) else {
                     continue;
                 };
-                if let Record::Valid(history) = super::super::read_history(&path) {
-                    if history.identity == attempt.identity
-                        && entry.file_name().to_str()
-                            == Some(format!("txn-{}.toml", history.txn).as_str())
+                match super::super::read_history(&path) {
+                    Record::Valid(history)
+                        if history.identity == attempt.identity
+                            && entry.file_name().to_str()
+                                == Some(format!("txn-{}.toml", history.txn).as_str()) =>
                     {
                         for file in &history.files {
                             occupied.insert(collision_key(&file.path));
                         }
                         histories.push(history);
                     }
+                    _ => {}
                 }
             }
         }
@@ -484,6 +486,9 @@ fn retained(
                 || matches!(&e.answer, Answer::Named(p) if p.as_str() == input || p.as_str() == answer.as_str())
         }) && file_state(&test_path(directory, input)) == hashes[0]
             && file_state(&test_path(directory, &answer)) == hashes[1];
-        retained.then(|| stem.strip_prefix("tests/").expect("history test path").to_owned())
+        if !retained {
+            return None;
+        }
+        Some(stem.strip_prefix("tests/").expect("history test path").to_owned())
     }).min()
 }

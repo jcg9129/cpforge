@@ -664,6 +664,16 @@ fn cancellation_omits_unstarted_members_and_rerun_completes() {
         clean(&root);
         drop(http);
         drop(lock);
+        // Cancellation before headers persists the request fallback (90 s,
+        // scaled here). An immediate rerun correctly refuses that cooldown
+        // before sending even its enumeration request. Let it expire first;
+        // run_test bounds this real-clock wait and the complete rerun.
+        let state = root.state(crate::http::permit::Host::AtCoder);
+        assert!(state.get("pending").is_none());
+        let next = state["next_allowed_at_ms"].as_integer().unwrap() as u64;
+        let remaining = next.saturating_sub(timing().now());
+        assert!(remaining <= timing().ms(crate::http::permit::FALLBACK));
+        tokio::time::sleep(Duration::from_millis(remaining)).await;
         let (reference, page, members) = enumeration("atcoder", 4);
         let mut exchanges = vec![page];
         exchanges.extend(members.iter().map(|(_, url)| member(url, 200)));

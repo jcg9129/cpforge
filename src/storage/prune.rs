@@ -499,15 +499,10 @@ fn reclaim_impl(
     }
     paths.sort();
     for path in paths {
-        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !sys::is_link(&m)) {
-            if let Err(error) = super::submit_external::reclaim(&path, &mut report.external) {
-                report.errors.push(error);
-                continue;
-            }
-        }
         match reclaim_tree(
             runs,
             &path,
+            &mut report.external,
             #[cfg(feature = "storage-test-hooks")]
             hooks,
         ) {
@@ -529,17 +524,31 @@ fn reclaim_impl(
 fn reclaim_tree(
     runs: &Path,
     path: &Path,
+    external: &mut Vec<(PathBuf, &'static str)>,
     #[cfg(feature = "storage-test-hooks")] hooks: Option<&super::TestHooks>,
 ) -> Result<WalkReport, StorageError> {
     let mut attempt = 0;
     loop {
-        #[cfg(feature = "storage-test-hooks")]
-        let result = match hooks {
-            Some(hooks) => walk::remove_owned_tree_with_hooks(runs, path, hooks),
-            None => remove_owned_tree(runs, path),
-        };
-        #[cfg(not(feature = "storage-test-hooks"))]
-        let result = remove_owned_tree(runs, path);
+        let mut findings = Vec::new();
+        let result = (|| {
+            // A second reclaimer can delete this directory between the stat
+            // and the external-record check. Retry that check under the same
+            // policy as the walk; never bypass a protected/unreadable record.
+            match fs::symlink_metadata(path) {
+                Ok(metadata) if metadata.is_dir() && !sys::is_link(&metadata) => {
+                    super::submit_external::reclaim(path, &mut findings)?;
+                }
+                Ok(_) => {}
+                Err(error) => return Err(StorageError::io(path, error)),
+            }
+            #[cfg(feature = "storage-test-hooks")]
+            match hooks {
+                Some(hooks) => walk::remove_owned_tree_with_hooks(runs, path, hooks),
+                None => remove_owned_tree(runs, path),
+            }
+            #[cfg(not(feature = "storage-test-hooks"))]
+            remove_owned_tree(runs, path)
+        })();
         // Concurrent Windows walks can briefly encounter delete-pending
         // entries or a directory still containing an open, deleted child.
         // The walker has closed every handle before this bounded retry.
@@ -558,6 +567,7 @@ fn reclaim_tree(
             attempt += 1;
             continue;
         }
+        external.append(&mut findings);
         return result;
     }
 }
