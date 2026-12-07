@@ -1,4 +1,4 @@
-//! One problem's adapter, HTTP and storage transaction, without CLI dispatch.
+//! Problem and selection fetching, without CLI dispatch.
 use crate::{
     http::{self, cache::CachedDispatcher},
     sites::{self, Availability, ProblemRef, Provenance, atcoder::Language},
@@ -109,3 +109,7 @@ pub async fn problem_with_options(
     result.http_warnings = http.dispatcher.permits.take_warnings();
     result
 }
+
+mod membership;
+mod selection;
+pub use selection::{SelectionError, SelectionOptions, SelectionOutcome, selection};

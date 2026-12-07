@@ -552,7 +552,7 @@ pub(crate) fn contest_members(document: &DocumentMut) -> Result<(), String> {
     Ok(())
 }
 
-fn check_contest(document: &DocumentMut, name: &Identifier) -> Result<(), String> {
+pub(crate) fn check_contest(document: &DocumentMut, name: &Identifier) -> Result<(), String> {
     // The edit primitive has already bounded and parsed this fresh baseline.
     // Check the schema directly so rendering cannot change the byte-size check.
     if let Some(item) = document.get("schema") {

@@ -36,6 +36,9 @@
 //! completed, including an unchanged existing membership).
 //! `test_add.locked` (after recovery), `test_add.input_published`,
 //! `test_add.answer_published`, `test_add.registered` (catalog insertion).
+//! Selection fetch: `fetch.member_finished#i` follows member i's completed
+//! attempt; `fetch.contest_created` follows the bound contest's no-clobber
+//! creation; `fetch.membership_edited` follows the replayable membership edit.
 //! Organisation clock: `CPF_STORAGE_ORG_NOW=YYYY-MM-DDTHH:MM:SS.mmmZ`
 //! overrides the single invocation clock sample for tag/untag/mark/add and
 //! quarantine listing and purge selection. Quarantine purge crash points:
