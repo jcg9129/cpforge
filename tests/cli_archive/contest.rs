@@ -444,23 +444,29 @@ mod hooks {
         );
         abort(command(&f, true), "archive.member_marked#1");
         let contest = contests(&f).remove(0);
+        assert!(!contest.join("manifest.json").exists());
+        let intent_bytes = fs::read(contest.join("intent.json")).unwrap();
+        let intent: Value = serde_json::from_slice(&intent_bytes).unwrap();
         let first_marker = fs::read(contest.join("members").join("d.json")).unwrap();
         f.write(
             "cpforge.toml",
             "schema=1\n[archive]\nlayout='{site}/longer/{problem_id}'\n",
         );
-        output(command(&f, true), 0);
+        let result = output(command(&f, true), 0).1;
+        // §3.7 binds layout into the plan; §5.6 matches the intent by membership.
+        assert_ne!(result["plan"], intent["plan"]);
+        assert_eq!(result["problems"][0]["reused"], true);
+        assert_eq!(result["problems"][1]["reused"], false);
         assert_eq!(contests(&f), vec![contest.clone()]);
+        assert_eq!(fs::read(contest.join("intent.json")).unwrap(), intent_bytes);
         assert_eq!(
             fs::read(contest.join("members").join("d.json")).unwrap(),
             first_marker
         );
         let sid = contest.file_name().unwrap().to_str().unwrap();
-        let manifest = cpforge::archive::manifest::decode(
-            fs::File::open(contest.join("manifest.json")).unwrap(),
-            sid,
-        )
-        .unwrap();
+        let raw = fs::read(contest.join("manifest.json")).unwrap();
+        assert!(raw.len() <= cpforge::archive::manifest::BYTE_LIMIT);
+        let manifest = cpforge::archive::manifest::decode(raw.as_slice(), sid).unwrap();
         assert_eq!(manifest["members"].as_array().unwrap().len(), 2);
         for (index, prefix) in ["local/d/", "local/longer/b/"].into_iter().enumerate() {
             let member = &manifest["members"][index];
@@ -477,7 +483,10 @@ mod hooks {
         let completed = snapshot(&f.archive.0);
         let mut rerun = command(&f, true);
         rerun.args(["--on-existing", "reuse-identical"]);
-        output(rerun, 0);
+        // Once complete, §5.7 requires equal config_sha256 for every member.
+        // The first member's frozen config.json still contains the old layout.
+        let (_, error) = output(rerun, 8);
+        assert_eq!(error["error"]["message"], format!("snapshot_exists: {sid}"));
         assert_eq!(snapshot(&f.archive.0), completed);
     }
 
