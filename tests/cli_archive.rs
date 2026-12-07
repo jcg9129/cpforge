@@ -592,8 +592,11 @@ fn binding_changes_and_future_forms_refuse_before_io() {
     let out = f.unchanged(apply, 8);
     assert!(String::from_utf8_lossy(&out.stderr).contains("plan_changed"));
     f.unchanged(f.command(&["archive", "--resume"]), 0);
-    let out = f.unchanged(f.command(&["archive", "contest:c"]), 2);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("not available yet"));
+    let mut contest = f.command(&["archive", "contest:c", "--json"]);
+    contest.arg("--to").arg(&f.archive.0);
+    let out = f.unchanged(contest, 0);
+    let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(plan["target"]["kind"], "contest");
 }
 #[test]
 fn roots_configuration_and_layout_refusals() {
@@ -1642,6 +1645,9 @@ fn network_filesystem_overrides_warn_once_without_creating_root_metadata() {
             .any(|s| s == "network_root")
     );
 }
+
+#[path = "cli_archive/contest.rs"]
+mod contest;
 
 #[path = "cli_archive/publication.rs"]
 mod publication;

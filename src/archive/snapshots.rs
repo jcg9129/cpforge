@@ -88,7 +88,7 @@ pub(super) struct Existing {
     pub sid: String,
     pub path: std::path::PathBuf,
     pub manifest: Value,
-    created_at: String,
+    pub(super) created_at: String,
 }
 
 pub(super) fn report(

@@ -10,6 +10,8 @@ pub(super) struct Settings {
     pub roots: Vec<PathBuf>,
     pub root: PathBuf,
     pub layout: String,
+    pub contest_layout: String,
+    pub values: Vec<(&'static str, String)>,
     pub keep: Vec<String>,
     pub discard: Vec<String>,
     pub profile: Option<String>,
@@ -106,6 +108,11 @@ impl Settings {
         Ok(Self {
             roots,
             root,
+            values: Vec::new(),
+            contest_layout: get("contest_layout")
+                .and_then(EffectiveNode::string)
+                .unwrap_or("{site}/contests/{contest_id}")
+                .into(),
             keep,
             discard,
             profile: args.keep_profile.clone(),
@@ -148,12 +155,22 @@ pub(super) fn destination(
     // lock. Both modes still refuse an existing malformed or newer record.
     storage::validate_archive_marker(&root, applying)?;
     let (site, native) = identity.split_once(':').expect("validated identity");
-    let layout = render(&settings.layout, site, native)?;
+    let layout = render_values(&settings.layout, site, native, &settings.values)?;
     storage::check_archive_layout(&root, &layout)?;
     Ok((root, layout))
 }
 
+#[cfg(test)]
 pub(super) fn render(template: &str, site: &str, native: &str) -> Result<String, Error> {
+    render_values(template, site, native, &[])
+}
+
+fn render_values(
+    template: &str,
+    site: &str,
+    native: &str,
+    values: &[(&str, String)],
+) -> Result<String, Error> {
     let mut segments = Vec::new();
     for segment in template.split('/') {
         let mut expanded = String::new();
@@ -166,9 +183,11 @@ pub(super) fn render(template: &str, site: &str, native: &str) -> Result<String,
             expanded.push_str(match name {
                 "site" => site,
                 "problem_id" => native,
-                "contest_id" | "label" | "contest_date_year" => {
-                    return Err(Error::Config(format!("layout_value_missing: {name}")));
-                }
+                "contest_id" | "label" | "contest_date_year" => values
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.as_str())
+                    .ok_or_else(|| Error::Config(format!("layout_value_missing: {name}")))?,
                 _ => {
                     return Err(Error::Config(format!(
                         "invalid archive layout placeholder: {name}"

@@ -67,9 +67,25 @@ pub fn validate_restore_manifest<'a>(
     if schema.as_u64() != Some(1) {
         return Err(invalid("invalid_schema", "schema"));
     }
+    let contest = string(value, "kind", "kind")? == "contest";
+    if contest && value["document"] == "archive_manifest" {
+        return Err(invalid("invalid_manifest_kind", "kind"));
+    }
     for (member, expected, reason) in [
-        ("document", "archive_manifest", "invalid_document"),
-        ("kind", "problem", "invalid_manifest_kind"),
+        (
+            "document",
+            if contest {
+                "archive_contest_manifest"
+            } else {
+                "archive_manifest"
+            },
+            "invalid_document",
+        ),
+        (
+            "kind",
+            if contest { "contest" } else { "problem" },
+            "invalid_manifest_kind",
+        ),
     ] {
         if string(value, member, member)? != expected {
             return Err(invalid(reason, member));
@@ -82,7 +98,7 @@ pub fn validate_restore_manifest<'a>(
     if snapshot != snapshot_directory {
         return Err(invalid("snapshot_mismatch", "snapshot"));
     }
-    if !snapshot.starts_with("p-") || !snapshot_id(snapshot) {
+    if !snapshot.starts_with(if contest { "c-" } else { "p-" }) || !snapshot_id(snapshot) {
         return Err(invalid("invalid_snapshot", "snapshot"));
     }
     if !timestamp(string(value, "created_at", "created_at")?) {
@@ -92,13 +108,21 @@ pub fn validate_restore_manifest<'a>(
     if identity.len() > 256 {
         return Err(invalid("identity_too_long", "identity"));
     }
+    if contest && !identity.starts_with("local:") {
+        crate::names::ContestIdentity::parse(identity)
+            .map_err(|_| invalid("invalid_identity", "identity"))?;
+    }
     let identity =
         ProblemIdentity::parse(identity).map_err(|_| invalid("invalid_identity", "identity"))?;
-    if identity.name().as_str() != string(value, "dir", "dir")? {
+    let dir = string(value, "dir", "dir")?;
+    if identity.name().as_str() != dir {
         return Err(invalid("identity_directory_mismatch", "dir"));
     }
     let total_bytes = entries(value)?;
     super::validate_fields(value).map_err(|reason| invalid(reason, "manifest.json"))?;
+    if contest {
+        super::contest::members(value).map_err(|reason| invalid(reason, "members"))?;
+    }
     Ok(ValidatedManifest { value, total_bytes })
 }
 
@@ -187,9 +211,10 @@ fn entries(value: &Value) -> Result<u64, ManifestInvalid> {
         }
         let tree = string(entry, "tree", &location)?;
         let order = match tree {
-            "problem" => 0,
-            "fetch" => 1,
-            "submit" => 2,
+            "contest" if value["kind"] == "contest" => 0,
+            "problem" if value["kind"] == "problem" => 0,
+            "fetch" if value["kind"] == "problem" => 1,
+            "submit" if value["kind"] == "problem" => 2,
             _ => return Err(invalid("invalid_tree")),
         };
         let path = string(entry, "path", &location)?;
@@ -249,6 +274,11 @@ fn entries(value: &Value) -> Result<u64, ManifestInvalid> {
                 if !digest(&entry["source_sha256"]) {
                     return Err(invalid("invalid_source_sha256"));
                 }
+            } else if tree == "contest" && path == "contest.toml" {
+                metadata = true;
+                if !entry["source_sha256"].is_null() {
+                    return Err(invalid("unexpected_source_sha256"));
+                }
             } else if !entry["source_sha256"].is_null() {
                 return Err(invalid("unexpected_source_sha256"));
             }
@@ -260,8 +290,16 @@ fn entries(value: &Value) -> Result<u64, ManifestInvalid> {
     }
     if !metadata {
         return Err(ManifestInvalid::new(
-            "missing_problem_metadata",
-            "problem/problem.toml",
+            if value["kind"] == "contest" {
+                "missing_contest_metadata"
+            } else {
+                "missing_problem_metadata"
+            },
+            if value["kind"] == "contest" {
+                "contest/contest.toml"
+            } else {
+                "problem/problem.toml"
+            },
         ));
     }
     Ok(total)

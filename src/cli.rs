@@ -428,7 +428,7 @@ pub struct SubmitArgs {
     pub events: bool,
 }
 
-#[derive(Debug, Args)]
+#[derive(Clone, Debug, Args)]
 pub struct ArchiveArgs {
     #[arg(required_unless_present_any = ["resume", "close"], conflicts_with_all = ["resume", "close"])]
     pub target: Option<String>,

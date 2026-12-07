@@ -5,7 +5,7 @@ use serde_json::Value as Json;
 use std::io::{Read, Write};
 use storage::{WorkspaceGuard, job};
 use toml_edit::{DocumentMut, Item};
-mod source;
+pub(super) mod source;
 mod transaction;
 use source::{Source, child};
 pub(crate) use transaction::recover;

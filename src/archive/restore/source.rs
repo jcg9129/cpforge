@@ -50,7 +50,7 @@ pub(super) fn bytes(root: &Path, path: &Path, limit: usize) -> Result<Vec<u8>, E
     Ok(bytes)
 }
 
-fn roots(
+pub(in crate::archive) fn roots(
     workspace: &Path,
     cwd: &Path,
     explicit: &[PathBuf],
@@ -280,6 +280,16 @@ impl Source {
                     "--into cannot restore a contest snapshot",
                 )
                 .into());
+            }
+            if !partial
+                && !path
+                    .join("manifest.json")
+                    .try_exists()
+                    .map_err(|e| io(&path, e))?
+            {
+                return Err(Error::Workspace(
+                    "incomplete: contest snapshot requires --partial".into(),
+                ));
             }
             return Err(Error::Workspace(
                 "contest restore is not available yet".into(),

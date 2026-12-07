@@ -1,6 +1,7 @@
 //! Archive plans and verified snapshot publication.
 pub use crate::storage::{ArchiveRootGuard, ArchiveRootLock, resolve_archive_root};
 mod cleanup;
+pub(crate) mod contest;
 pub(crate) mod maintenance;
 pub mod manifest;
 mod payload;
@@ -295,7 +296,11 @@ struct Planned {
     snapshot: publish::SnapshotPlan,
 }
 
-fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<Planned, Error> {
+fn plan(
+    args: &crate::cli::ArchiveArgs,
+    config_path: Option<PathBuf>,
+    context: Option<&contest::Context>,
+) -> Result<Planned, Error> {
     let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
     let root = crate::workspace::find_root(&cwd)?;
     let lock = storage::WorkspaceLock::new(&root)?;
@@ -309,20 +314,8 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         return Err(Error::Workspace("identity_too_long".into()));
     }
     let dir = selected.identity.name().as_str();
-    for job in list(&storage::checked_path(
-        &root,
-        Path::new(".cpforge").join("runs").as_path(),
-        false,
-    )?)? {
-        let job = guard
-            .check_path(job)
-            .map_err(|e| Error::Workspace(format!("lease_held: {e}")))?;
-        if matches!(
-            storage::job::probe(&job),
-            storage::job::ProbeOutcome::Held | storage::job::ProbeOutcome::Failed(_)
-        ) {
-            return Err(Error::Workspace(format!("lease_held: {}", job.display())));
-        }
+    if context.is_none() {
+        contest::check_jobs(&guard)?;
     }
     let fetch = root.join(".cpforge").join("fetch").join(dir);
     guard.check_path(&fetch)?;
@@ -389,7 +382,10 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         operation: config::Operation::Inspect,
         ..ConfigRequest::default()
     }));
-    let settings = Settings::load(&loaded, args, environment.home.as_deref())?;
+    let mut settings = Settings::load(&loaded, args, environment.home.as_deref())?;
+    if let Some(context) = context {
+        settings.values = context.values();
+    }
     let selection = matches!(selection::read_state(root.join(".cpforge").join("state.toml")), Record::Valid(state) if state.current_problem.as_ref() == Some(&selected.identity));
     let (contests, invalid) = crate::organisation_read::contests(&root)?;
     let mut references: Vec<String> = contests
@@ -615,9 +611,12 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
     }
     let snapshot_findings =
         snapshots::report(&destination_root, &layout, &identity, &settings.on_existing)?;
+    let other_contests = references
+        .iter()
+        .any(|name| context.is_none_or(|c| c.name != *name));
     let decision = if settings.cleanup == "keep" {
         "export"
-    } else if references.is_empty() {
+    } else if !other_contests {
         "retire"
     } else {
         "snapshot_only"
@@ -628,7 +627,7 @@ fn plan(args: &crate::cli::ArchiveArgs, config_path: Option<PathBuf>) -> Result<
         ("decision", s(decision)),
         (
             "reason",
-            if settings.cleanup != "keep" && !references.is_empty() {
+            if settings.cleanup != "keep" && other_contests {
                 s("member_of_active_contest")
             } else {
                 Null
@@ -712,7 +711,14 @@ pub(crate) fn run(
         let (value, exit) = if resumed_only {
             (recover::document(resumed)?, recovery_exit)
         } else {
-            let planned = plan(&args, config)?;
+            if args
+                .target
+                .as_deref()
+                .is_some_and(|target| target.starts_with("contest:"))
+            {
+                return contest::run(&args, config, &mut delivery, resumed, recovery_exit);
+            }
+            let planned = plan(&args, config, None)?;
             for finding in &planned.snapshot_findings {
                 eprintln!("cpf: {finding}");
             }

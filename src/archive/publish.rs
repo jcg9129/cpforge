@@ -50,7 +50,7 @@ fn file_error(path: &Path, error: std::io::Error) -> Error {
     Error::Workspace(format!("{class}: {}: {error}", path.display()))
 }
 
-fn storage_error(error: storage::StorageError) -> Error {
+pub(super) fn storage_error(error: storage::StorageError) -> Error {
     match error.kind {
         storage::ErrorKind::Io { path, source } => file_error(&path, source),
         _ => error.into(),
@@ -80,13 +80,13 @@ fn source_error(path: &Path, relative: &str, error: std::io::Error) -> Error {
     }
 }
 
-fn child(base: &Path, relative: &str) -> PathBuf {
+pub(super) fn child(base: &Path, relative: &str) -> PathBuf {
     relative
         .split('/')
         .fold(base.to_path_buf(), |p, c| p.join(c))
 }
 
-fn set(value: &mut Value, key: &str, replacement: Value) {
+pub(super) fn set(value: &mut Value, key: &str, replacement: Value) {
     let Value::Object(fields) = value else {
         unreachable!("planned object")
     };
@@ -97,14 +97,14 @@ fn set(value: &mut Value, key: &str, replacement: Value) {
         .1 = replacement;
 }
 
-fn sid(time: &str) -> Result<String, Error> {
+pub(super) fn sid(time: &str) -> Result<String, Error> {
     let stamp: String = time.chars().filter(char::is_ascii_alphanumeric).collect();
     let mut bits = [0; 8];
     getrandom::fill(&mut bits).map_err(|e| Error::Workspace(format!("snapshot random: {e}")))?;
     Ok(format!("p-{stamp}-{:016x}", u64::from_le_bytes(bits)))
 }
 
-fn options() -> storage::LockOptions {
+pub(super) fn options() -> storage::LockOptions {
     #[cfg(feature = "storage-test-hooks")]
     {
         let fault = std::env::var("CPF_STORAGE_ARCHIVE_FAULT").unwrap_or_default();
@@ -139,7 +139,7 @@ fn finish_file(file: &fs::File, path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn write_file(
+pub(super) fn write_file(
     stage: &storage::StorageDirectory,
     relative: &str,
     bytes: &[u8],
@@ -160,21 +160,28 @@ impl SnapshotPlan {
         let dir = self.documents.manifest["dir"]
             .as_str()
             .expect("planned dir");
-        if tree == "problem" {
+        if tree == "contest" {
+            self.workspace.join("contests").join(dir)
+        } else if tree == "problem" {
             self.workspace.join("problems").join(dir)
         } else {
             self.workspace.join(".cpforge").join(tree).join(dir)
         }
     }
 
-    fn recheck(&self) -> Result<(), Error> {
+    pub(super) fn recheck(&self) -> Result<(), Error> {
         let mut remaining = 20_000;
-        for tree in ["problem", "fetch", "submit"] {
+        let trees: &[&str] = if self.documents.manifest["kind"] == "contest" {
+            &["contest"]
+        } else {
+            &["problem", "fetch", "submit"]
+        };
+        for &tree in trees {
             let path = self.source(tree);
             let expected: Vec<_> = self.entries.iter().filter(|e| e.tree == tree).collect();
             let object = storage::source_object(&self.workspace, &path)
                 .map_err(|e| source_error(&path, tree, e))?;
-            let expected_object = if tree == "problem" {
+            let expected_object = if matches!(tree, "problem" | "contest") {
                 self.documents.manifest["source_object"]
                     .as_str()
                     .map(str::to_owned)
@@ -208,7 +215,7 @@ impl SnapshotPlan {
         Ok(())
     }
 
-    fn copy(&self, stage: &Path, time: &str) -> Result<Vec<u8>, Error> {
+    pub(super) fn copy(&self, stage: &Path, time: &str) -> Result<Vec<u8>, Error> {
         let mut problem = None;
         let directory = storage::StorageDirectory::open(stage).map_err(|e| file_error(stage, e))?;
         for tree in self.readers.keys().filter(|tree| {
@@ -326,7 +333,11 @@ impl SnapshotPlan {
             storage::crash::indexed_point("archive.copied", copied);
             storage::crash::barrier(&format!("archive.copied#{copied}"));
         }
-        problem.ok_or_else(|| changed("problem.toml"))
+        if self.documents.manifest["kind"] == "contest" {
+            Ok(Vec::new())
+        } else {
+            problem.ok_or_else(|| changed("problem.toml"))
+        }
     }
 
     fn documents(
@@ -457,7 +468,7 @@ pub(super) fn apply(mut plan: SnapshotPlan) -> Result<(Value, ExitCode), Error> 
     }
 }
 
-fn discard(guard: &ArchiveRootGuard<'_>, sid: &str) {
+pub(super) fn discard(guard: &ArchiveRootGuard<'_>, sid: &str) {
     match guard.discard_stage(sid) {
         Err(error) => eprintln!("cpf: RecoveryIncomplete: {error}"),
         Ok(report) if !report.errors.is_empty() || !report.skipped.is_empty() => {
@@ -547,7 +558,7 @@ fn outcome(
     ))
 }
 
-fn equivalent(plan: &SnapshotPlan, existing: &snapshots::Existing) -> bool {
+pub(super) fn equivalent(plan: &SnapshotPlan, existing: &snapshots::Existing) -> bool {
     fn check(plan: &SnapshotPlan, existing: &snapshots::Existing) -> Option<()> {
         let manifest = &existing.manifest;
         if snapshots::read(&plan.root, &existing.path.join("manifest.json"))

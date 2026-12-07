@@ -12,15 +12,15 @@ pub(super) const SUMMARY_BYTES: usize = 65_536;
 const SID: &str = "p-20000101T000000000Z-0000000000000000";
 
 #[derive(Debug)]
-struct Bounds {
-    entries: usize,
-    file: u64,
-    total: u64,
-    manifest: usize,
-    summary: usize,
+pub(super) struct Bounds {
+    pub(super) entries: usize,
+    pub(super) file: u64,
+    pub(super) total: u64,
+    pub(super) manifest: usize,
+    pub(super) summary: usize,
 }
 impl Bounds {
-    fn shared() -> Self {
+    pub(super) fn shared() -> Self {
         let bounds = Self {
             entries: ENTRY_LIMIT,
             file: FILE_BYTES,
@@ -49,7 +49,7 @@ impl Bounds {
         bounds
     }
 }
-fn limit(name: &str, value: u64, maximum: u64) -> Result<(), Error> {
+pub(super) fn limit(name: &str, value: u64, maximum: u64) -> Result<(), Error> {
     if value > maximum {
         return Err(Error::Workspace(format!(
             "snapshot_too_large: {name}={value} (limit {maximum})"
@@ -310,7 +310,14 @@ pub(super) fn check(
     for (name, value) in [
         ("site", identity.split_once(':').expect("identity").0),
         ("problem_id", identity.split_once(':').expect("identity").1),
-    ] {
+    ]
+    .into_iter()
+    .chain(
+        settings
+            .values
+            .iter()
+            .map(|(key, value)| (*key, value.as_str())),
+    ) {
         if settings.layout.contains(&format!("{{{name}}}")) {
             values.push(obj([("name", s(name)), ("value", s(value))]));
         }

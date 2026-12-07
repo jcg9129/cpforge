@@ -8,6 +8,7 @@ use std::io::Read;
 
 pub const BYTE_LIMIT: usize = payload::MANIFEST_BYTES;
 
+mod contest;
 mod restore;
 pub use restore::{ManifestInvalid, ValidatedManifest, validate_restore_manifest};
 
@@ -211,6 +212,39 @@ fn ordered(value: &Value, context: &str) -> Result<wire::value::Value, &'static 
         ),
         Value::Object(_) => {
             let keys: &[&'static str] = match context {
+                "manifest" if value["kind"] == "contest" => &[
+                    "schema",
+                    "document",
+                    "platform",
+                    "snapshot",
+                    "kind",
+                    "created_at",
+                    "cpf_version",
+                    "identity",
+                    "dir",
+                    "layout",
+                    "plan",
+                    "profile",
+                    "cleanup",
+                    "contests",
+                    "contests_dropped",
+                    "source_object",
+                    "entries",
+                    "omissions",
+                    "externals",
+                    "externals_dropped",
+                    "summary_sha256",
+                    "config_sha256",
+                    "members",
+                ],
+                "members" => &[
+                    "label",
+                    "identity",
+                    "dir",
+                    "snapshot",
+                    "path",
+                    "manifest_sha256",
+                ],
                 "manifest" => &[
                     "schema",
                     "document",
