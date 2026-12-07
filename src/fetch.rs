@@ -8,6 +8,12 @@ use crate::{
 
 pub use crate::storage::fetch::engine::Outcome;
 
+/// Pair policy for an existing problem. The default preserves removed entries.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    pub disable_removed: bool,
+}
+
 /// A completed attempt. Site failures retain their class and retry deadline;
 /// storage decisions, transaction id and warnings live in `storage`.
 #[derive(Debug)]
@@ -37,6 +43,28 @@ pub async fn problem(
     attempted_at: &str,
     cancel: &CancelToken,
 ) -> ProblemOutcome {
+    problem_with_options(
+        lock,
+        http,
+        reference,
+        language,
+        attempted_at,
+        cancel,
+        Options::default(),
+    )
+    .await
+}
+
+/// Fetch with the pair policy supplied by the caller.
+pub async fn problem_with_options(
+    lock: &WorkspaceLock,
+    http: &mut CachedDispatcher,
+    reference: &ProblemRef,
+    language: Language,
+    attempted_at: &str,
+    cancel: &CancelToken,
+    options: Options,
+) -> ProblemOutcome {
     let mut result = ProblemOutcome {
         identity: reference.identity.to_string(),
         storage: Outcome::new("refused"),
@@ -51,7 +79,7 @@ pub async fn problem(
         return result;
     }
     let attempt = match Attempt::prepare(lock, &result.identity, attempted_at) {
-        Ok(attempt) => attempt,
+        Ok(attempt) => attempt.with_disable_removed(options.disable_removed),
         Err(reason) => {
             result.storage.findings.push(reason);
             return result;

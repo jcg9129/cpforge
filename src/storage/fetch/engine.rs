@@ -227,6 +227,7 @@ pub struct Attempt {
     bases: Bases,
     root: PathBuf,
     area: DownloadArea,
+    disable_removed: bool,
 }
 impl Attempt {
     pub fn prepare(
@@ -257,6 +258,7 @@ impl Attempt {
                 bases,
                 root: guard.root().into(),
                 area,
+                disable_removed: false,
             })
         })();
         result.map_err(|error: Failure| {
@@ -267,6 +269,13 @@ impl Attempt {
             }
             error.reason
         })
+    }
+
+    /// Disable entries removed upstream, while preserving their files and ids.
+    /// Zero-sample responses never disable entries.
+    pub fn with_disable_removed(mut self, disable: bool) -> Self {
+        self.disable_removed = disable;
+        self
     }
 
     /// Network and scratch writes happen before the second acquisition. The
@@ -291,6 +300,7 @@ impl Attempt {
             storage::crash::barrier("fetch.downloaded");
             Ok((parsed, hashes))
         });
+        storage::crash::barrier("fetch.network");
         let guard = match lock.acquire("fetch commit") {
             Ok(guard) => guard,
             Err(error) => {
@@ -794,6 +804,7 @@ fn commit_catalog(
     let base = journal.document["base"]["catalog"]
         .as_str()
         .expect("checked base");
+    storage::crash::barrier("fetch.before_catalog_read");
     let expected = if base == "absent" {
         if !(recovered && record_bytes(&path)?.as_deref() == Some(b"schema = 1\n")) {
             out.publication(
@@ -829,10 +840,22 @@ fn commit_catalog(
             apply_catalog(doc, journal)?;
             check_catalog(doc, &path)
         },
-    )?;
+    )
+    .map_err(|error| {
+        let mut failure = Failure::from(error);
+        if failure.conflict {
+            failure.reason = "base_changed".into();
+        }
+        failure
+    })?;
+    let sample_changed = std::cell::Cell::new(false);
     let published = prepared
         .publish::<String>(guard, || {
-            let fail = || Conflict { path: path.clone() };
+            storage::crash::barrier("fetch.before_validation");
+            let fail = || {
+                sample_changed.set(true);
+                Conflict { path: path.clone() }
+            };
             for op in journal.document["catalog"]
                 .get("op")
                 .and_then(Item::as_array_of_tables)
@@ -868,6 +891,7 @@ fn commit_catalog(
                     return Err(fail());
                 }
             }
+            storage::crash::barrier("fetch.after_rehash");
             storage::crash::barrier(if recovered {
                 "fetch_reconcile.catalog_validated"
             } else {
@@ -883,7 +907,12 @@ fn commit_catalog(
         .map_err(|error| {
             let mut failure = Failure::from(error);
             if failure.conflict {
-                failure.reason = "edited_during_commit".into();
+                failure.reason = if sample_changed.get() {
+                    "edited_during_commit"
+                } else {
+                    "base_changed"
+                }
+                .into();
             }
             failure
         })?;
@@ -963,6 +992,7 @@ fn metadata(
     if journal.create || journal.document.get("metadata").is_none() {
         return true;
     }
+    storage::crash::barrier("fetch.before_metadata");
     let path = guard
         .root()
         .join("problems")

@@ -21,6 +21,8 @@ use toml_edit::{DocumentMut, Item};
 
 const TIME: &str = "2026-11-23T10:15:00Z";
 
+mod refetch;
+
 fn run_test<F: Future<Output = ()>>(future: impl FnOnce() -> F + Send) {
     std::thread::scope(|scope| {
         std::thread::Builder::new()

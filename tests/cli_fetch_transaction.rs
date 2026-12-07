@@ -188,6 +188,7 @@ fn command(root: &Directory, driver: bool, txn: &str) -> Command {
         .env_remove("CPF_FETCH_EXPECT_FAILED")
         .env_remove("CPF_FETCH_EXPECT_REASON")
         .env_remove("CPF_FETCH_EXPECT_REFUSED")
+        .env_remove("CPF_FETCH_EXPECT_CONFLICT")
         .env("CPF_STORAGE_BARRIER_DIR", &root.0)
         .stdin(Stdio::null());
     cmd
@@ -226,17 +227,17 @@ fn wait_logged(root: &Directory, mut child: Child, success: bool, log: &str) {
     }
 }
 fn paused(root: &Directory, child: &mut Child, marker: &str) {
+    paused_logged(root, child, marker, "driver.log");
+}
+fn paused_logged(root: &Directory, child: &mut Child, marker: &str, log: &str) {
     let until = Instant::now() + Duration::from_secs(15);
-    while !fs::read_to_string(root.path("driver.log"))
-        .unwrap()
-        .contains(marker)
-    {
+    while !fs::read_to_string(root.path(log)).unwrap().contains(marker) {
         if child.try_wait().unwrap().is_some() || Instant::now() >= until {
             let _ = child.kill();
             let _ = child.wait();
             panic!(
                 "missing {marker}: {}",
-                fs::read_to_string(root.path("driver.log")).unwrap()
+                fs::read_to_string(root.path(log)).unwrap()
             );
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -287,8 +288,15 @@ fn prepared_adapter_driver() {
     if std::env::var_os("CPF_FETCH_EXPECT_REFUSED").is_some() {
         assert_eq!(outcome.outcome, "refused", "{outcome:?}");
         assert!(outcome.txn.is_none());
-    } else if std::env::var_os("CPF_FETCH_EXPECT_FAILED").is_some() {
-        assert_eq!(outcome.outcome, "failed", "{outcome:?}");
+    } else if std::env::var_os("CPF_FETCH_EXPECT_FAILED").is_some()
+        || std::env::var_os("CPF_FETCH_EXPECT_CONFLICT").is_some()
+    {
+        let expected = if std::env::var_os("CPF_FETCH_EXPECT_CONFLICT").is_some() {
+            "conflict"
+        } else {
+            "failed"
+        };
+        assert_eq!(outcome.outcome, expected, "{outcome:?}");
         let reason =
             std::env::var("CPF_FETCH_EXPECT_REASON").unwrap_or_else(|_| "name_taken".into());
         assert!(outcome.findings.iter().any(|f| f == &reason), "{outcome:?}");
@@ -298,7 +306,13 @@ fn prepared_adapter_driver() {
             "{outcome:?}"
         );
     }
-    assert!(outcome.warnings.is_empty(), "{outcome:?}");
+    assert!(
+        outcome
+            .warnings
+            .iter()
+            .all(|w| w.starts_with("edited_sample_kept:")),
+        "{outcome:?}"
+    );
 }
 
 fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -1159,3 +1173,6 @@ mod maintenance_tests;
 
 #[path = "cli_fetch_transaction/creation.rs"]
 mod creation_tests;
+
+#[path = "cli_fetch_transaction/refetch.rs"]
+mod refetch_tests;

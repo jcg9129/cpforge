@@ -37,7 +37,9 @@ pub(super) fn build(
 ) -> Result<Option<Plan>> {
     let directory = guard.root().join("problems").join(attempt.name.as_str());
     let path = directory.join("tests.toml");
-    let bytes = record_bytes(&path)?.unwrap_or_else(|| b"schema = 1\n".to_vec());
+    let bytes = record_bytes(&path)?;
+    require_base(bytes.as_deref(), &attempt.bases.catalog)?;
+    let bytes = bytes.unwrap_or_else(|| b"schema = 1\n".to_vec());
     let catalog = catalog(&bytes, &path)?;
     let old = doc(&bytes)?;
     let mut max = old
@@ -90,6 +92,8 @@ pub(super) fn build(
             }
         }
         if !out.findings.is_empty() {
+            out.findings.sort();
+            out.findings.dedup();
             return Err(Failure {
                 reason: "ambiguous samples".into(),
                 conflict: true,
@@ -143,7 +147,10 @@ pub(super) fn build(
                     continue;
                 };
                 if let Record::Valid(history) = super::super::read_history(&path) {
-                    if history.identity == attempt.identity {
+                    if history.identity == attempt.identity
+                        && entry.file_name().to_str()
+                            == Some(format!("txn-{}.toml", history.txn).as_str())
+                    {
                         for file in &history.files {
                             occupied.insert(collision_key(&file.path));
                         }
@@ -190,13 +197,32 @@ pub(super) fn build(
             pair["ordinal"] = value(k as i64);
             pair["outcome"] = value(outcome);
             pairs.push(pair);
+            if outcome == "removed_upstream" {
+                let (entry, d) = entry.expect("removed entry");
+                out.findings.push(format!("removed_upstream:{}", entry.id));
+                if attempt.disable_removed && entry.enabled {
+                    let mut op = Table::new();
+                    op["kind"] = value("disable");
+                    op["id"] = value(entry.id.as_str());
+                    op["expect_download"] = download(
+                        &[d.input_sha256.clone(), d.answer_sha256.clone()],
+                        k,
+                        &d.fetched_at,
+                        &d.txn,
+                    );
+                    ops.push(op);
+                }
+            }
             if !(matches!(outcome, "added" | "updated") || (edited && upstream.is_some() && !same))
             {
                 continue;
             }
             let hashes = upstream.expect("publishing upstream");
-            if edited && retained(&histories, &catalog, &directory, k, hashes) {
-                continue;
+            if edited {
+                if let Some(stem) = retained(&histories, &catalog, &directory, k, hashes) {
+                    kept_warning(out, entry.expect("edited entry").0.id.as_str(), &stem);
+                    continue;
+                }
             }
             let added = outcome == "added";
             let stem = (if added { 1_u64 } else { 2 }..)
@@ -231,10 +257,7 @@ pub(super) fn build(
                 files.push(file);
             }
             if edited {
-                out.findings.push(format!(
-                    "edited_sample_kept:{}:{stem}",
-                    entry.expect("edited entry").0.id
-                ));
+                kept_warning(out, entry.expect("edited entry").0.id.as_str(), &stem);
                 continue;
             }
             let mut op = Table::new();
@@ -281,7 +304,14 @@ pub(super) fn build(
         n as i64
     };
     new_catalog["upstream_samples"] = value(count);
-    new_catalog["max_ordinal"] = value(if zero { max } else { max.max(n) } as i64);
+    new_catalog["max_ordinal"] = value(if zero {
+        old.get("fetch")
+            .and_then(|f| f.get("max_ordinal"))
+            .and_then(Item::as_integer)
+            .unwrap_or(0)
+    } else {
+        max.max(n) as i64
+    });
     if !ops.is_empty() {
         new_catalog["op"] = Item::ArrayOfTables(ops);
     }
@@ -291,6 +321,7 @@ pub(super) fn build(
     }
     let mut metadata = ArrayOfTables::new();
     let problem_bytes = record_bytes(&directory.join("problem.toml"))?;
+    require_base(problem_bytes.as_deref(), &attempt.bases.problem)?;
     let problem_doc = problem_bytes
         .as_deref()
         .map(doc)
@@ -392,14 +423,31 @@ pub(super) fn build(
     Ok(Some(Plan { journal, creation }))
 }
 
+fn require_base(bytes: Option<&[u8]>, expected: &str) -> Result<()> {
+    if bytes.map_or_else(|| "absent".into(), digest) == expected {
+        Ok(())
+    } else {
+        Err(Failure {
+            reason: "base_changed".into(),
+            conflict: true,
+        })
+    }
+}
+
+fn kept_warning(out: &mut Outcome, test: &str, stem: &str) {
+    let warning = format!("edited_sample_kept:{test}:{stem}");
+    out.findings.push(warning.clone());
+    out.warnings.push(warning);
+}
+
 fn retained(
     histories: &[super::super::History],
     catalog: &Catalog,
     directory: &Path,
     ordinal: usize,
     hashes: &[String; 2],
-) -> bool {
-    histories.iter().any(|history| {
+) -> Option<String> {
+    histories.iter().filter_map(|history| {
         let files = history
             .document
             .get("file")
@@ -409,16 +457,11 @@ fn retained(
                 && f["ordinal"].as_integer() == Some(ordinal as i64)
                 && f["side"].as_str() == Some("input")
                 && f["sha256"].as_str() == Some(hashes[0].as_str())
-        });
-        let Some(input) = input else {
-            return false;
-        };
+        })?;
         let input = input["path"].as_str().expect("history path");
-        let Some(stem) = input.strip_suffix(".in") else {
-            return false;
-        };
+        let stem = input.strip_suffix(".in")?;
         let answer = format!("{stem}.ans");
-        files.into_iter().flatten().any(|f| {
+        let retained = files.into_iter().flatten().any(|f| {
             f["path"].as_str() == Some(answer.as_str())
                 && f["side"].as_str() == Some("answer")
                 && f["role"].as_str() == Some("unregistered-upstream")
@@ -429,6 +472,7 @@ fn retained(
                 || e.input == answer
                 || matches!(&e.answer, Answer::Named(p) if p.as_str() == input || p.as_str() == answer.as_str())
         }) && file_state(&test_path(directory, input)) == hashes[0]
-            && file_state(&test_path(directory, &answer)) == hashes[1]
-    })
+            && file_state(&test_path(directory, &answer)) == hashes[1];
+        retained.then(|| stem.strip_prefix("tests/").expect("history test path").to_owned())
+    }).min()
 }

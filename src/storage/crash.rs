@@ -108,6 +108,10 @@
 //! Barriers: `inputs.source_copied` (after the first captured source copy),
 //! `fact.cutoff`, `fact.after_cutoff`, `fact.after_replace`;
 //! `atomic_replace.failed` (after a native failed replace, before retry);
+//! Fetch observations: `fetch.network` (before revalidation),
+//! `fetch.before_catalog_read` (before the expected-baseline read or creation),
+//! `fetch.before_validation` (before each sample rehash), `fetch.after_rehash`
+//! (the remaining editor race), `fetch.before_metadata` (before per-field edits).
 //! `command.between_iterations` (after the first command job execution);
 //! `config.load`, `selection.resolve` (planning, before admission);
 //! `supervisor.before_cancel_kill` (live root before orderly cancellation kill);

@@ -109,7 +109,20 @@ fn catalog(parent: &dyn TableLike) -> Result<(), String> {
             .ok_or_else(|| format!("invalid {key}"))
     };
     if count("upstream_samples")? > count("max_ordinal")? {
-        return Err("max_ordinal below upstream_samples".into());
+        // A zero-sample refetch preserves both counters, including a maximum
+        // lowered by hand, while it may still update available metadata.
+        let preserves_set = parent.get("create").and_then(Item::as_bool) == Some(false)
+            && parent.get("planned").is_none()
+            && catalog.get("op").is_none()
+            && parent.get("history").and_then(|h| h.get("pair")).is_none()
+            && parent
+                .get("base")
+                .and_then(|b| b.get("entry"))
+                .and_then(Item::as_array_of_tables)
+                .is_some_and(|entries| !entries.is_empty());
+        if !preserves_set {
+            return Err("max_ordinal below upstream_samples".into());
+        }
     }
     let mut ids = BTreeSet::new();
     let mut paths = BTreeSet::new();

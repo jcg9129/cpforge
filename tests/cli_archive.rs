@@ -465,7 +465,6 @@ fn history_is_schema_first_strict_and_hash_bound() {
 }
 #[test]
 fn refetch_sequence_then_register_uses_history() {
-    // The end-to-end variant using actual refetches belongs to fetch C7.
     let f = Fixture::with_identity("atcoder-abc400_a", "atcoder:abc400_a");
     for (name, input, answer) in [
         ("sample-1", b"a".as_slice(), b"A".as_slice()),
@@ -555,6 +554,7 @@ fn refetch_sequence_then_register_uses_history() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(f.classes(&[])["tests:custom"].0, 6);
 }
+
 #[test]
 fn binding_changes_and_future_forms_refuse_before_io() {
     let f = Fixture::new();
@@ -1683,3 +1683,7 @@ mod restore;
 
 #[path = "cli_archive/readers.rs"]
 mod readers;
+
+#[cfg(feature = "storage-test-hooks")]
+#[path = "cli_archive/refetch.rs"]
+mod refetch;
