@@ -649,7 +649,7 @@ boundaries justify it. The TUI is a separate binary module over
 `jobs`. Dependencies kept modest and pinned: clap, serde/toml, Tokio (chosen
 in the CLI foundation), reqwest with rustls (automatic redirects, retries and
 decompression off, because cpf's dispatcher does them under its permit and
-bounds), scraper, the `trash` crate for the OS trash and `jiff` for local
+bounds), html5ever, the `trash` crate for the OS trash and `jiff` for local
 dates; ratatui later. A `testlib.h` pinned by commit and hash is vendored for
 CI only and is not part of a release.
 

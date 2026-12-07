@@ -1,0 +1,52 @@
+//! Pure HTML and sample extraction shared by site adapters.
+//!
+//! Parse the entire response with [`Document::parse`] before recognizing a page
+//! or selecting samples. A missing sample is an adapter pairing decision; an
+//! existing empty sample is a successful zero-byte result.
+
+pub mod dom;
+mod sample;
+
+pub use dom::Document;
+pub use sample::canonical_sample;
+
+/// Classified failures of page decoding and canonical sample extraction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ParseFailure {
+    /// The document contains malformed UTF-8, including outside samples.
+    Utf8,
+    /// The declared charset is outside the contract's UTF-8 label set.
+    UnsupportedCharset,
+    /// Canonical bytes, including the final LF, exceed the decoded body cap.
+    SampleTooLarge,
+}
+
+impl ParseFailure {
+    /// Failure class from the sites contract §8.3.
+    pub const fn class(self) -> &'static str {
+        match self {
+            Self::UnsupportedCharset => "unsupported",
+            Self::Utf8 | Self::SampleTooLarge => "parser_failure",
+        }
+    }
+
+    /// Machine-readable reason within the failure class.
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::Utf8 => "utf8",
+            Self::UnsupportedCharset => "charset",
+            Self::SampleTooLarge => "too_large_sample",
+        }
+    }
+}
+
+impl std::fmt::Display for ParseFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}{{{}}}", self.class(), self.reason())
+    }
+}
+
+impl std::error::Error for ParseFailure {}
+
+#[cfg(test)]
+mod tests;

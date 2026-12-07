@@ -1,0 +1,206 @@
+//! A small HTML5 DOM with tag, attribute and class lookup, without selectors.
+//!
+//! Child and parent links are arena indices. Walking and dropping a deeply
+//! nested untrusted page therefore do not recurse through the Rust stack.
+
+mod charset;
+mod sink;
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use html5ever::{Attribute, QualName, tendril::StrTendril};
+
+use super::ParseFailure;
+
+#[derive(Debug)]
+enum Kind {
+    Document,
+    Element {
+        name: QualName,
+        attrs: RefCell<Vec<Attribute>>,
+        template: Option<usize>,
+        mathml_integration: bool,
+    },
+    Text(RefCell<StrTendril>),
+    Ignored,
+}
+
+#[derive(Debug)]
+struct Node {
+    id: usize,
+    kind: Kind,
+    parent: Cell<Option<usize>>,
+    children: RefCell<Vec<usize>>,
+}
+
+/// A strictly decoded response parsed by html5ever's HTML5 tree builder.
+#[derive(Debug)]
+pub struct Document {
+    nodes: Vec<Rc<Node>>,
+}
+
+impl Document {
+    /// Decode the complete page according to sites §7, then parse it as HTML5.
+    ///
+    /// `content_type` is the response's Content-Type value, if present. Only
+    /// UTF-8 labels are supported; a leading UTF-8 BOM overrides declarations.
+    /// HTML syntax errors are recovered by HTML5, rather than treated as UTF-8
+    /// or adapter recognition failures. No script or external resource runs.
+    pub fn parse(body: &[u8], content_type: Option<&str>) -> Result<Self, ParseFailure> {
+        let source = std::str::from_utf8(body).map_err(|_| ParseFailure::Utf8)?;
+        if let Some(source) = source.strip_prefix('\u{feff}') {
+            return Ok(sink::parse(source));
+        }
+        charset::validate(source, content_type)?;
+        Ok(sink::parse(source))
+    }
+
+    /// All elements in DOM order. Template contents are separate fragments and
+    /// are not descendants of the page, just as in the HTML DOM.
+    pub fn elements(&self) -> impl Iterator<Item = Element<'_>> {
+        self.walk(0).filter_map(move |id| self.element(id))
+    }
+
+    fn element(&self, id: usize) -> Option<Element<'_>> {
+        matches!(self.nodes[id].kind, Kind::Element { .. })
+            .then_some(Element { document: self, id })
+    }
+
+    fn walk(&self, root: usize) -> Walk<'_> {
+        Walk {
+            document: self,
+            pending: self.nodes[root]
+                .children
+                .borrow()
+                .iter()
+                .rev()
+                .copied()
+                .collect(),
+        }
+    }
+}
+
+/// A borrowed element in a parsed document. Names passed to lookup methods
+/// use the lowercase HTML spelling; attribute values and class tokens are exact.
+#[derive(Clone, Copy, Debug)]
+pub struct Element<'a> {
+    document: &'a Document,
+    id: usize,
+}
+
+impl<'a> Element<'a> {
+    /// Match a tag in the HTML namespace (foreign SVG/MathML tags do not match).
+    pub fn is_tag(self, tag: &str) -> bool {
+        matches!(&self.document.nodes[self.id].kind, Kind::Element { name, .. }
+            if name.ns == html5ever::ns!(html) && name.local.as_ref() == tag)
+    }
+
+    /// Read an unnamespaced attribute after HTML entity decoding.
+    pub fn attr(self, attribute: &str) -> Option<String> {
+        let Kind::Element { attrs, .. } = &self.document.nodes[self.id].kind else {
+            return None;
+        };
+        attrs
+            .borrow()
+            .iter()
+            .find(|attr| attr.name.ns == html5ever::ns!() && attr.name.local.as_ref() == attribute)
+            .map(|attr| attr.value.to_string())
+    }
+
+    /// Match one class token, split on HTML's five ASCII whitespace characters.
+    pub fn has_class(self, class: &str) -> bool {
+        self.attr("class").is_some_and(|value| {
+            value
+                .split(is_html_space)
+                .any(|token| !token.is_empty() && token == class)
+        })
+    }
+
+    /// Element descendants, excluding this element, in DOM order.
+    pub fn descendants(self) -> impl Iterator<Item = Self> + 'a {
+        self.document
+            .walk(self.id)
+            .filter_map(move |id| self.document.element(id))
+    }
+
+    /// Direct element children, ignoring text and comments.
+    pub fn children(self) -> impl Iterator<Item = Self> + 'a {
+        let ids = self.document.nodes[self.id].children.borrow().clone();
+        ids.into_iter()
+            .filter_map(move |id| self.document.element(id))
+    }
+
+    /// The enclosing element, if there is one.
+    pub fn parent(self) -> Option<Self> {
+        self.document.nodes[self.id]
+            .parent
+            .get()
+            .and_then(|id| self.document.element(id))
+    }
+
+    /// The next element sibling, ignoring text and comments (CSES pairing).
+    pub fn next_element_sibling(self) -> Option<Self> {
+        let parent = self.document.nodes[self.id].parent.get()?;
+        let children = self.document.nodes[parent].children.borrow();
+        let position = children.iter().position(|&id| id == self.id)?;
+        children[position + 1..]
+            .iter()
+            .find_map(|&id| self.document.element(id))
+    }
+
+    /// Whether two elements identify the same node in the same document.
+    pub fn same_node(self, other: Self) -> bool {
+        std::ptr::eq(self.document, other.document) && self.id == other.id
+    }
+
+    /// Descendant text in DOM order, without `<br>` insertion or whitespace
+    /// changes. Suitable for headings and marker text, not sample storage.
+    pub fn text(self) -> String {
+        let mut text = String::new();
+        self.visit_text(|part| text.push_str(part), false);
+        text
+    }
+
+    pub(super) fn visit_text(self, mut visit: impl FnMut(&str), breaks: bool) {
+        for id in self.document.walk(self.id) {
+            match &self.document.nodes[id].kind {
+                Kind::Text(text) => visit(&text.borrow()),
+                Kind::Element { .. }
+                    if breaks && self.document.element(id).is_some_and(|e| e.is_tag("br")) =>
+                {
+                    visit("\n")
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn is_html_space(ch: char) -> bool {
+    matches!(ch, '\t' | '\n' | '\u{000c}' | '\r' | ' ')
+}
+
+struct Walk<'a> {
+    document: &'a Document,
+    pending: Vec<usize>,
+}
+
+impl Iterator for Walk<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let id = self.pending.pop()?;
+        self.pending.extend(
+            self.document.nodes[id]
+                .children
+                .borrow()
+                .iter()
+                .rev()
+                .copied(),
+        );
+        Some(id)
+    }
+}

@@ -40,6 +40,7 @@ pub mod progress;
 pub mod report;
 mod search;
 pub mod selection;
+pub mod sites;
 mod status;
 pub mod storage;
 mod stress_list;

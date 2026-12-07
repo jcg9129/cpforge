@@ -47,7 +47,7 @@ configurable) unless this contract names a configuration key.
 | `reqwest` | `=0.13.5` | `default-features = false`, features `rustls-no-provider`, `system-proxy` only |
 | `rustls` (direct) | `0.23`, exact version pinned with the client | `default-features = false`, features `std`, `tls12`, `ring` |
 | `rustls-platform-verifier` | `0.7`, exact version pinned with the client | default features |
-| `scraper` (HTML5 parser beneath) | exact version pinned with the client | — |
+| `html5ever` (HTML5 parser; cpf walks the DOM with its own tree sink, no CSS selector engine) | exact version pinned with the client | — |
 | `flate2` | exact version pinned with the client | `default-features = false`, feature `rust_backend` |
 
 - **Verified** against the published manifests: the `reqwest` 0.13.5
@@ -540,7 +540,7 @@ answer, published unchanged by fetch and read unchanged by comparators
    `unsupported{charset}`. **Any** malformed UTF-8 in the document →
    `parser_failure{utf8}`; nothing is decoded lossily.
 2. **HTML5 parsing** (WHATWG tokenizer and tree construction, through
-   `scraper`): input-stream CRLF and lone CR become LF; character
+   `html5ever`): input-stream CRLF and lone CR become LF; character
    references (named, decimal, hex) are decoded; a NUL character reference
    becomes U+FFFD; the single LF immediately after a `<pre>` start tag is
    dropped (only one).
