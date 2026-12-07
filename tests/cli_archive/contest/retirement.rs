@@ -156,11 +156,13 @@ fn contest_and_member_can_have_the_same_directory_name() {
 }
 
 #[test]
-fn remote_contest_identity_need_not_equal_its_directory_name_in_quarantine() {
+fn remote_contest_quarantine_preserves_identity_and_derived_directory_name() {
     let f = fixture();
-    let original = fs::read_to_string(f.path("contests/c/contest.toml")).unwrap();
+    // S §2.1 binds the remote identity to its derived directory name.
+    fs::rename(f.path("contests/c"), f.path("contests/atcoder-abc100")).unwrap();
+    let original = fs::read_to_string(f.path("contests/atcoder-abc100/contest.toml")).unwrap();
     f.write(
-        "contests/c/contest.toml",
+        "contests/atcoder-abc100/contest.toml",
         format!("{original}\n[contest]\nid='atcoder:abc100'\n"),
     );
     f.write(
@@ -168,8 +170,18 @@ fn remote_contest_identity_need_not_equal_its_directory_name_in_quarantine() {
         "schema=1\ncurrent_problem='local:unrelated'\n",
     );
     let state = fs::read(f.path(".cpforge/state.toml")).unwrap();
-    let result = output(command(&f, "quarantine"), 0).1;
+    let mut archive = f.command(&[
+        "archive",
+        "contest:atcoder-abc100",
+        "--cleanup",
+        "quarantine",
+        "--apply",
+        "--json",
+    ]);
+    archive.arg("--to").arg(&f.archive.0);
+    let result = output(archive, 0).1;
     assert_eq!(result["contest"]["retired"], true);
+    assert!(!f.path("contests/atcoder-abc100").exists());
     assert_eq!(fs::read(f.path(".cpforge/state.toml")).unwrap(), state);
     assert!(transactions(&f).is_empty());
     let listed = f.command(&["quarantine", "ls"]).output().unwrap();
@@ -181,6 +193,17 @@ fn remote_contest_identity_need_not_equal_its_directory_name_in_quarantine() {
         "{text}"
     );
     assert!(text.contains("origin=atcoder:abc100"), "{text}");
+    let record = fs::read_dir(f.path(".cpforge/quarantine"))
+        .unwrap()
+        .map(|entry| {
+            serde_json::from_slice::<Value>(
+                &fs::read(entry.unwrap().path().join("record.json")).unwrap(),
+            )
+            .unwrap()
+        })
+        .find(|record| record["origin"]["identity"] == "atcoder:abc100")
+        .expect("remote contest quarantine record");
+    assert_eq!(record["origin"]["dir"], "atcoder-abc100");
 }
 
 #[cfg(feature = "storage-test-hooks")]

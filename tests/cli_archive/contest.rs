@@ -360,7 +360,8 @@ fn contest_restore_preflights_every_destination_and_reports_all_conflicts() {
                 f.write("problems/a/main.cpp", b"foreign");
                 f.write("problems/b/main.cpp", b"foreign");
             }
-            "history" => f.write(".cpforge/fetch/a/status.toml", b"foreign"),
+            // §7.3 permits status.toml with any bytes; an unexpected entry conflicts.
+            "history" => f.write(".cpforge/fetch/a/foreign.txt", b"foreign"),
             "contest" => f.write("contests/c/contest.toml", b"foreign"),
             "spelling" => f.write("contests/C/contest.toml", b"foreign"),
             "file" => f.write("contests/c", b"foreign"),
@@ -372,6 +373,9 @@ fn contest_restore_preflights_every_destination_and_reports_all_conflicts() {
         if conflict == "member" {
             assert!(message.contains("identity_conflict: a:"), "{message}");
             assert!(message.contains("identity_conflict: b:"), "{message}");
+        } else if conflict == "history" {
+            assert!(message.contains("fetch_records_present:"), "{message}");
+            assert!(message.contains("foreign.txt"), "{message}");
         }
         assert!(!f.path("problems/d").exists());
     }
