@@ -278,8 +278,175 @@ fn contest_member_bound_refuses_before_resolving_or_publishing_members() {
     assert!(snapshot(&f.archive.0).is_empty());
 }
 
+fn restore_command(f: &Fixture, contest: &Path) -> Command {
+    let mut c = f.command(&["restore", "--json"]);
+    c.arg(contest).env_remove("CPF_STORAGE_RESTORE_FAULT");
+    c
+}
+fn empty_destination() -> Fixture {
+    let f = Fixture::new();
+    fs::remove_dir_all(f.path("problems/p")).unwrap();
+    f
+}
+fn exported_contest(f: &Fixture) -> PathBuf {
+    output(command(f, true), 0);
+    contests(f).remove(0)
+}
+fn saved_contest_record(contest: &Path, bytes: &[u8], incomplete: bool) {
+    fs::write(contest.join("contest").join("contest.toml"), bytes).unwrap();
+    let record = contest.join(if incomplete {
+        "intent.json"
+    } else {
+        "manifest.json"
+    });
+    let mut value: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    let manifest = if incomplete {
+        &mut value["manifest"]
+    } else {
+        &mut value
+    };
+    let entry = manifest["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|e| e["path"] == "contest.toml")
+        .unwrap();
+    entry["size"] = bytes.len().to_string().into();
+    entry["sha256"] = sha(bytes).into();
+    fs::write(record, serde_json::to_vec(&value).unwrap()).unwrap();
+}
+fn assert_restored(f: &Fixture, archive: &Fixture, contest: &Path, count: usize) {
+    for (index, dir) in ORDER.iter().enumerate() {
+        let destination = f.path(&format!("problems/{dir}"));
+        if index >= count {
+            assert!(!destination.exists(), "{dir}");
+            continue;
+        }
+        let marker: Value = serde_json::from_slice(
+            &fs::read(contest.join("members").join(format!("{dir}.json"))).unwrap(),
+        )
+        .unwrap();
+        let source = path(&archive.archive.0, marker["path"].as_str().unwrap()).join("problem");
+        assert_eq!(snapshot(&destination), snapshot(&source));
+    }
+    assert_eq!(
+        snapshot(&f.path("contests/c")),
+        snapshot(&contest.join("contest"))
+    );
+    for name in ["archive", "staging"] {
+        assert!(
+            fs::read_dir(f.path(&format!(".cpforge/{name}")))
+                .into_iter()
+                .flatten()
+                .next()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn contest_restore_round_trip_rerun_and_snapshot_id_lookup() {
+    let archive = fixture();
+    let contest = exported_contest(&archive);
+    let destination = empty_destination();
+    let before = snapshot(&archive.archive.0);
+    let result = output(restore_command(&destination, &contest), 0).1;
+    assert_eq!(result["snapshot"]["kind"], "contest");
+    assert_eq!(result["snapshot"]["complete"], true);
+    assert_eq!(result["contest"], "c");
+    assert_eq!(result["restored"].as_array().unwrap().len(), 4);
+    assert_restored(&destination, &archive, &contest, 4);
+    destination.unchanged(restore_command(&destination, &contest), 0);
+    assert_eq!(snapshot(&archive.archive.0), before);
+    let other = empty_destination();
+    let mut c = other.command(&[
+        "restore",
+        contest.file_name().unwrap().to_str().unwrap(),
+        "--json",
+    ]);
+    c.arg("--root").arg(&archive.archive.0);
+    output(c, 0);
+    assert_restored(&other, &archive, &contest, 4);
+}
+
+#[test]
+fn contest_restore_preflights_every_destination_and_reports_all_conflicts() {
+    let archive = fixture();
+    let contest = exported_contest(&archive);
+    for conflict in ["member", "history", "contest", "spelling", "file"] {
+        let f = empty_destination();
+        match conflict {
+            "member" => {
+                f.write("problems/a/main.cpp", b"foreign");
+                f.write("problems/b/main.cpp", b"foreign");
+            }
+            "history" => f.write(".cpforge/fetch/a/status.toml", b"foreign"),
+            "contest" => f.write("contests/c/contest.toml", b"foreign"),
+            "spelling" => f.write("contests/C/contest.toml", b"foreign"),
+            "file" => f.write("contests/c", b"foreign"),
+            _ => unreachable!(),
+        }
+        let result = f.unchanged(restore_command(&f, &contest), 8);
+        let value: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let message = value["error"]["message"].as_str().unwrap();
+        if conflict == "member" {
+            assert!(message.contains("identity_conflict: a:"), "{message}");
+            assert!(message.contains("identity_conflict: b:"), "{message}");
+        }
+        assert!(!f.path("problems/d").exists());
+    }
+}
+
+#[test]
+fn contest_payload_members_labels_identity_and_schema_are_validated_before_any_restore() {
+    // Correct hashes cannot admit a payload whose metadata disagrees with its manifest.
+    for replacement in [
+        "schema=1\n[[problem]]\nid='local:other'\n",
+        "schema=1\n[contest]\nid='atcoder:abc100'\n",
+        "schema=99\n",
+        "malformed",
+    ] {
+        let archive = fixture();
+        let contest = exported_contest(&archive);
+        saved_contest_record(&contest, replacement.as_bytes(), false);
+        let f = empty_destination();
+        let out = f.unchanged(restore_command(&f, &contest), 8);
+        assert!(String::from_utf8_lossy(&out.stdout).contains("payload_invalid"));
+    }
+    let archive = fixture();
+    let contest = exported_contest(&archive);
+    let original = fs::read_to_string(contest.join("contest").join("contest.toml")).unwrap();
+    saved_contest_record(
+        &contest,
+        original.replace("label='L3'", "label='other'").as_bytes(),
+        false,
+    );
+    let f = empty_destination();
+    let out = f.unchanged(restore_command(&f, &contest), 8);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("payload_invalid"));
+}
+
+#[test]
+fn contest_restore_checks_every_member_manifest_hash_before_publishing() {
+    let archive = fixture();
+    let contest = exported_contest(&archive);
+    let manifest = verified(&archive, &contest);
+    let last = path(
+        &archive.archive.0,
+        manifest["members"][3]["path"].as_str().unwrap(),
+    )
+    .join("manifest.json");
+    let mut bytes = fs::read(&last).unwrap();
+    bytes.push(b'\n'); // Still a valid manifest, but no longer the recorded bytes.
+    fs::write(last, bytes).unwrap();
+    let f = empty_destination();
+    let out = f.unchanged(restore_command(&f, &contest), 8);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("member manifest hash"));
+}
+
 #[cfg(feature = "storage-test-hooks")]
 mod hooks {
+    use super::super::recovery::{abort, execute, rule_r};
     use super::*;
 
     #[test]
@@ -297,7 +464,7 @@ mod hooks {
             let before = snapshot(&f.workspace.0);
             let mut c = command(&f, true);
             c.env("CPF_STORAGE_CRASH_AT", point);
-            let out = c.output().unwrap();
+            let out = execute(c);
             assert!(!out.status.success(), "{out:?}");
             assert!(
                 String::from_utf8_lossy(&out.stderr).contains(&format!("CPF-CRASH-AT {point}"))
@@ -316,6 +483,28 @@ mod hooks {
             restore.arg(&contest).arg("--json");
             let out = f.unchanged(restore, 8);
             assert!(String::from_utf8_lossy(&out.stdout).contains("incomplete"));
+            let destination = empty_destination();
+            let mut restore = restore_command(&destination, &contest);
+            restore.arg("--partial");
+            let (out, result) = output(restore, 0);
+            assert_eq!(result["snapshot"]["complete"], false);
+            assert_eq!(result["restored"].as_array().unwrap().len(), marked);
+            assert_restored(&destination, &f, &contest, marked);
+            if marked < ORDER.len() {
+                assert!(
+                    result["findings"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|v| v == "dangling_references")
+                );
+                for dir in &ORDER[marked..] {
+                    assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("local:{dir}")));
+                }
+            }
+            let mut rerun = restore_command(&destination, &contest);
+            rerun.arg("--partial");
+            destination.unchanged(rerun, 0);
             output(command(&f, true), 0);
             assert_eq!(contests(&f), vec![contest.clone()]);
             for (path, entry) in saved_markers {
@@ -333,11 +522,100 @@ mod hooks {
     }
 
     #[test]
+    fn contest_restore_rerun_skips_published_members_and_publishes_contest_last() {
+        for point in [
+            "restore.published#2",
+            "restore.journal#5",
+            "restore.staged#5",
+            "restore.published#5",
+            "restore.finished#5",
+        ] {
+            let archive = fixture();
+            let contest = exported_contest(&archive);
+            let f = empty_destination();
+            abort(restore_command(&f, &contest), point);
+            assert!(f.path("problems/d").is_dir());
+            assert!(f.path("problems/b").is_dir());
+            if point == "restore.published#2" {
+                assert!(!f.path("problems/p").exists());
+                assert!(!f.path("problems/a").exists());
+                assert!(!f.path("contests/c").exists());
+            }
+            let first = snapshot(&f.path("problems/d"));
+            let second = snapshot(&f.path("problems/b"));
+            rule_r(&f);
+            output(restore_command(&f, &contest), 0);
+            assert_eq!(snapshot(&f.path("problems/d")), first);
+            assert_eq!(snapshot(&f.path("problems/b")), second);
+            assert_restored(&f, &archive, &contest, 4);
+            f.unchanged(restore_command(&f, &contest), 0);
+        }
+    }
+
+    #[test]
+    fn contest_restore_finishes_pending_member_history_before_publishing_contest() {
+        let archive = fixture();
+        archive.history(
+            TXN,
+            &[
+                ("tests/a.in", b"input", "input", "registered"),
+                ("tests/a.ans", b"answer", "answer", "registered"),
+            ],
+            "committed",
+        );
+        archive.write("problems/p/tests/a.in", b"input");
+        archive.write("problems/p/tests/a.ans", b"answer");
+        let contest = exported_contest(&archive);
+        let f = empty_destination();
+        let mut c = restore_command(&f, &contest);
+        c.env("CPF_STORAGE_RESTORE_FAULT", "history");
+        let result = output(c, 9).1;
+        assert_eq!(result["restored"][2]["history"], "pending");
+        assert!(result["contest"].is_null());
+        assert!(!f.path("contests/c").exists());
+        assert!(!f.path("problems/a").exists());
+        let published = snapshot(&f.path("problems/p"));
+        output(restore_command(&f, &contest), 0);
+        assert_eq!(snapshot(&f.path("problems/p")), published);
+        assert!(
+            f.path(&format!(".cpforge/fetch/p/txn-{TXN}.toml"))
+                .is_file()
+        );
+        assert_restored(&f, &archive, &contest, 4);
+        f.unchanged(restore_command(&f, &contest), 0);
+    }
+
+    #[test]
+    fn partial_contest_payload_must_match_intent_members_and_labels() {
+        for edit in ["member", "label"] {
+            let archive = fixture();
+            let mut c = command(&archive, true);
+            c.env("CPF_STORAGE_CRASH_AT", "archive.member_marked#2");
+            let out = execute(c);
+            assert!(!out.status.success());
+            let contest = contests(&archive).remove(0);
+            let original =
+                fs::read_to_string(contest.join("contest").join("contest.toml")).unwrap();
+            let changed = if edit == "member" {
+                original.replace("id='local:a'", "id='local:other'")
+            } else {
+                original.replace("label='L3'", "label='other'")
+            };
+            saved_contest_record(&contest, changed.as_bytes(), true);
+            let f = empty_destination();
+            let mut c = restore_command(&f, &contest);
+            c.arg("--partial");
+            let out = f.unchanged(c, 8);
+            assert!(String::from_utf8_lossy(&out.stdout).contains("payload_invalid"));
+        }
+    }
+
+    #[test]
     fn changed_membership_creates_a_new_intent_and_an_invalid_marker_never_gets_replaced() {
         let f = fixture();
         let mut c = command(&f, true);
         c.env("CPF_STORAGE_CRASH_AT", "archive.member_marked#1");
-        assert!(!c.output().unwrap().status.success());
+        assert!(!execute(c).status.success());
         let incomplete = contests(&f).remove(0);
         let member = incomplete.join("members").join("d.json");
         fs::write(&member, b"malformed").unwrap();
@@ -348,7 +626,7 @@ mod hooks {
         let f = fixture();
         let mut c = command(&f, true);
         c.env("CPF_STORAGE_CRASH_AT", "archive.contest_published");
-        assert!(!c.output().unwrap().status.success());
+        assert!(!execute(c).status.success());
         let incomplete = contests(&f).remove(0);
         let record = fs::read_to_string(f.path("contests/c/contest.toml"))
             .unwrap()

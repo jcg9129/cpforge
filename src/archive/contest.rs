@@ -573,7 +573,11 @@ fn member_reference(member: &Member, sid: &str, digest: &str) -> Value {
     ])
 }
 
-fn matching_intent(root: &Path, path: &Path, wanted: &Json) -> Result<Option<Json>, Error> {
+pub(in crate::archive) fn matching_intent(
+    root: &Path,
+    path: &Path,
+    wanted: &Json,
+) -> Result<Option<Json>, Error> {
     if !missing(&path.join("manifest.json"))? {
         return Ok(None);
     }
@@ -625,7 +629,11 @@ fn matching_intent(root: &Path, path: &Path, wanted: &Json) -> Result<Option<Jso
     Ok(Some(intent))
 }
 
-fn marker(root: &Path, path: &Path, member: &Json) -> Result<Option<Json>, Error> {
+pub(in crate::archive) fn marker(
+    root: &Path,
+    path: &Path,
+    member: &Json,
+) -> Result<Option<Json>, Error> {
     let file = path
         .join("members")
         .join(format!("{}.json", field(member, "dir")?));

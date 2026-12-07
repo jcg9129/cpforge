@@ -5,6 +5,7 @@ use serde_json::Value as Json;
 use std::io::{Read, Write};
 use storage::{WorkspaceGuard, job};
 use toml_edit::{DocumentMut, Item};
+mod contest;
 pub(super) mod source;
 mod transaction;
 use source::{Source, child};
@@ -407,9 +408,25 @@ fn report(
 }
 
 fn apply(source: Source, into: Option<String>) -> Result<(Value, ExitCode), Error> {
-    let dir = into
-        .as_deref()
-        .unwrap_or_else(|| source.manifest["dir"].as_str().expect("dir"));
+    if source.tree() == "contest" {
+        return contest::apply(source);
+    }
+    let rewritten = metadata(&source, into.as_deref())?;
+    let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
+    let workspace = crate::workspace::find_root(&cwd)?;
+    let lock = storage::WorkspaceLock::new(&workspace)?;
+    let guard = lock.acquire("restore")?;
+    crate::workspace_commands::recovery_warnings(&guard);
+    apply_problem(&guard, &source, into.as_deref(), &rewritten)
+}
+
+fn apply_problem(
+    guard: &WorkspaceGuard<'_>,
+    source: &Source,
+    into: Option<&str>,
+    rewritten: &[u8],
+) -> Result<(Value, ExitCode), Error> {
+    let dir = into.unwrap_or_else(|| source.manifest["dir"].as_str().expect("dir"));
     let identity = if into.is_some() {
         format!("local:{dir}")
     } else {
@@ -420,17 +437,11 @@ fn apply(source: Source, into: Option<String>) -> Result<(Value, ExitCode), Erro
     };
     let identity_parsed =
         ProblemIdentity::parse(&identity).map_err(|e| Error::Workspace(e.to_string()))?;
-    let rewritten = metadata(&source, into.as_deref())?;
-    let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
-    let workspace = crate::workspace::find_root(&cwd)?;
-    let lock = storage::WorkspaceLock::new(&workspace)?;
-    let guard = lock.acquire("restore")?;
-    crate::workspace_commands::recovery_warnings(&guard);
-    preflight_transactions(&guard, dir)?;
-    let problem_done = already_problem(&guard, &source, dir, &identity_parsed, &rewritten)?;
+    preflight_transactions(guard, dir)?;
+    let problem_done = already_problem(guard, source, dir, &identity_parsed, rewritten)?;
     let restore_history = into.is_none() && source.entries("fetch").next().is_some();
     // History conflicts are checked even when the snapshot has no history.
-    let history_done = into.is_some() || already_history(&guard, &source, dir, &identity)?;
+    let history_done = into.is_some() || already_history(guard, source, dir, &identity)?;
     for finding in &source.findings {
         eprintln!("cpf: {finding}");
     }
@@ -445,10 +456,10 @@ fn apply(source: Source, into: Option<String>) -> Result<(Value, ExitCode), Erro
         findings.push("already_restored".into());
         return Ok((
             report(
-                &source,
+                source,
                 dir,
                 &identity,
-                &rewritten,
+                rewritten,
                 if restore_history {
                     "restored"
                 } else {
@@ -461,11 +472,11 @@ fn apply(source: Source, into: Option<String>) -> Result<(Value, ExitCode), Erro
     }
     let history_needed = restore_history && !history_done;
     let exit = transaction::publish(
-        &guard,
-        &source,
+        guard,
+        source,
         dir,
         &identity,
-        &rewritten,
+        rewritten,
         problem_done,
         history_needed,
     )?;
@@ -477,7 +488,7 @@ fn apply(source: Source, into: Option<String>) -> Result<(Value, ExitCode), Erro
         "not_restored"
     };
     Ok((
-        report(&source, dir, &identity, &rewritten, history, findings)?,
+        report(source, dir, &identity, rewritten, history, findings)?,
         exit,
     ))
 }

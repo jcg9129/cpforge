@@ -11,6 +11,7 @@ pub(super) struct Source {
     pub manifest: Json,
     pub manifest_hash: String,
     pub findings: Vec<String>,
+    pub complete: bool,
 }
 
 pub(super) fn child(base: &Path, relative: &str) -> PathBuf {
@@ -281,19 +282,7 @@ impl Source {
                 )
                 .into());
             }
-            if !partial
-                && !path
-                    .join("manifest.json")
-                    .try_exists()
-                    .map_err(|e| io(&path, e))?
-            {
-                return Err(Error::Workspace(
-                    "incomplete: contest snapshot requires --partial".into(),
-                ));
-            }
-            return Err(Error::Workspace(
-                "contest restore is not available yet".into(),
-            ));
+            return super::contest::resolve(root, path, relative, sid, findings, partial);
         }
         let manifest_path = path.join("manifest.json");
         let mut manifest_bytes = Vec::new();
@@ -324,9 +313,18 @@ impl Source {
             manifest,
             manifest_hash: hash(&manifest_bytes),
             findings,
+            complete: true,
         };
         source.inspect()?;
         Ok(source)
+    }
+
+    pub fn tree(&self) -> &'static str {
+        if self.sid.starts_with("c-") {
+            "contest"
+        } else {
+            "problem"
+        }
     }
 
     pub fn entries(&self, tree: &'static str) -> impl Iterator<Item = &Json> {
@@ -337,12 +335,16 @@ impl Source {
             .filter(move |e| e["tree"] == tree)
     }
 
-    fn inspect(&mut self) -> Result<(), Error> {
+    pub(super) fn inspect(&mut self) -> Result<(), Error> {
         let mut expected: BTreeMap<String, bool> = BTreeMap::new();
         for name in ["manifest.json", "summary.json", "config.json"] {
             expected.insert(name.into(), false);
         }
-        expected.insert("problem".into(), true);
+        expected.insert(self.tree().into(), true);
+        if self.tree() == "contest" {
+            expected.insert("intent.json".into(), false);
+            expected.insert("members".into(), true);
+        }
         for entry in self.manifest["entries"]
             .as_array()
             .expect("validated entries")
@@ -383,7 +385,7 @@ impl Source {
             if expected[&name] != metadata.is_dir() {
                 return Err(Error::Workspace(format!("snapshot_corrupt: {name}: type")));
             }
-            if !metadata.is_dir() {
+            if !metadata.is_dir() || (self.tree() == "contest" && name == "members") {
                 continue;
             }
             // The metadata-only walker supports full-length relative paths on

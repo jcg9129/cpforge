@@ -122,12 +122,11 @@ Source-copy `submit-prep`, including `--copy`, is available on every OS.
   `config`, and similar), keep the default signal behaviour: they stop
   immediately. A selection that `cpf switch` already committed stays committed
   when its hooks are interrupted.
-- `cpf search` and `cpf ls --archived` also listen for the first signal:
-  they stop waiting for a slow filesystem, print what they have, and exit
-  by the same signal.
-- **Planned interruption handling (not available yet).** `cpf fetch` also
-  listens for the first signal: it stops waiting for the network, prints what
-  it has, and exits by the same signal.
+- `cpf search` also listens for the first signal: it stops waiting for a
+  slow filesystem, prints what it has, and exits by the same signal.
+- **Planned interruption handling (not available yet).** `cpf fetch` and
+  `cpf ls --archived` also listen for the first signal: they stop waiting
+  (for the network, or for a slow filesystem), print what they have, and exit by the same signal.
   Source-copy `cpf submit-prep` does the same while it
   copies to the clipboard. A second signal forces exit.
 - On Windows, Ctrl-C, Ctrl-Break and closing the console cancel the
@@ -391,7 +390,7 @@ not be written.
 ```
 cpf ls [<filters>] [--json]
 cpf ls --contests [--tag <t>]... [--site <s>]... [--json]
-cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--root <dir>]... [--json]
+cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--json]
 ```
 
 `cpf ls` lists every problem with its workflow status, tags, title, dates
@@ -410,6 +409,12 @@ broken problems are always reported, never hidden behind "no matches".
 
 ## Archived listing and search
 
+`ls --archived --contests` lists contest snapshots from their summaries.
+A missing completion manifest is shown as `incomplete`, including in JSON
+as `snapshot.complete = false`. Listing takes no writer lock and does not
+repair interrupted snapshots. Problem snapshot listing, archive search and
+`search --root` are not available yet.
+
 ```
 cpf ls --archived [<filters>] [--root <dir>]... [--json]
 cpf ls --archived --contests [--root <dir>]... [--json]
@@ -426,13 +431,7 @@ Results say whether they are `active` or a `snapshot`. A root that is
 missing or not an archive root is reported, never skipped silently; a
 configuration error only makes `archive.roots` unavailable (reported):
 these commands never exit 7. There is no timeout for a slow network root:
-Ctrl-C prints what was found so far (see "Interrupting jobs"). Archive
-reads take no lock and write nothing. Listings use the frozen summary,
-ordered by root and then layout path and snapshot id. Incomplete contest
-snapshots are listed too. With no configured or explicit roots, archived
-listing says no roots are configured. Links and special files are never
-read. The workspace and all archive roots share the search entry and byte
-bounds; a malformed summary or missing manifest is reported with its path.
+Ctrl-C prints what was found so far (see "Interrupting jobs").
 
 ## Filters and exit status
 
@@ -464,8 +463,8 @@ so they work the same on Linux, macOS and Windows, as do `tag`, `untag`,
 | 8 | outside a workspace, `problems/` or `contests/` unreadable, an unknown `--contest` |
 | 11 | `--json` output could not be written |
 
-`cpf search` and `cpf ls --archived` exit by the signal when interrupted
-on Unix (status 6 otherwise).
+`cpf search` exits by the signal when interrupted on Unix (status 6
+otherwise); the same handling for `cpf ls --archived` is not available yet.
 
 # Stress testing
 
@@ -715,9 +714,10 @@ Trash files are bundled, sent to the OS trash and reconciled before any
 fallback to quarantine. `--resume [<txn>]` inspects interrupted transactions;
 `--resume [<txn>] --apply` continues their cleanup. `--close <txn>` plans
 preservation of remaining subtrees; `--apply` moves them to quarantine and
-closes the transaction. Problem restore is available. Contest archives and
-contest restore remain unavailable. Listing and searching snapshots in archive
-roots are also planned.
+closes the transaction. Problem restore and contest snapshot publication are
+available. Contest retirement, contest restore, problem snapshot listing and
+archive search remain planned. Use `ls --archived --contests` to inspect contest
+snapshot completeness.
 Network filesystems warn `network_root` and do not block publication;
 network and cloud-synced roots are outside the storage guarantees (cloud sync
 cannot be detected). Root arguments require absolute paths or `~/` (7).
@@ -806,10 +806,28 @@ existing snapshot at the destination is an error by default;
 `--on-existing new` makes another, `reuse-identical` reuses an equivalent
 one (§5.7).
 
-`cpf archive contest:<name>` archives the contest and every member, each
-with its own snapshot, then a contest snapshot that is complete only when
-every member is (§5.6). An interrupted contest archive is resumed by
-running it again or by `--resume --apply`.
+`cpf archive contest:<name>` plans the members in `contest.toml` record order
+(at most 256) and the contest tree. `{contest_id}` and a stored `{label}`
+are available in member layouts; an absent label used by the layout refuses
+the whole operation. Any member refusal prevents snapshot publication.
+
+`--apply --cleanup keep` exports the contest and every member (0). The contest
+snapshot first holds `intent.json`, `contest/` and an empty `members/`.
+Each member snapshot is followed by its `members/<dir>.json` marker. The
+contest's `manifest.json` is published last and is the completion marker;
+the summary always retains `complete = false`. Rerunning the same contest
+command resumes a matching incomplete intent, preserves valid marked member
+snapshots and publishes missing members before completing the manifest. A
+member published without its marker remains an orphan; the rerun publishes
+another. Changed membership starts a separate contest snapshot.
+
+Contest retirement and cleanup are not yet available. Other cleanup modes
+publish snapshots, leave all active trees in place, and return 9 with
+`contest_retirement_unavailable`. `--resume --apply` handles retirement
+transactions only; use the original contest target to resume snapshot work.
+A complete contest snapshot follows `--on-existing`: `error` refuses,
+`new` makes another, and `reuse-identical` requires equivalent contest and
+member payloads.
 
 **Finishing interrupted work.** `cpf archive --resume [<txn>]` shows unfinished
 transactions and their unsettled items; `--apply` continues cleanup. Every
@@ -909,10 +927,16 @@ that check is refused. As with other workspace writes, a structural ancestor
 swapped between the final check and rename is outside the guarantee; this is
 path-based containment. A read-only destination parent fails with the OS error.
 
-Contest snapshots are currently refused (8); `--into` with one is a usage
+Contest restore verifies every member against the contest manifest and checks
+all destinations before publishing any member. Members restore in record order,
+each with its own transaction; the contest directory is published last. Reruns
+skip matching restored members and complete any pending history. A missing
+contest manifest is `incomplete` (8) unless `--partial`: marked members restore,
+then the contest directory, with missing members reported as dangling references.
+The contest payload must match the complete manifest or, for `--partial`, the
+intent's planned members and labels. `--into` with a contest snapshot is a usage
 error (2), before taking the workspace lock. A problem snapshot recording
-contest membership requires `--partial`. Full contest restoration, including
-incomplete contest validation and member ordering, remains planned.
+contest membership requires `--partial`.
 
 The global `--problem` flag is rejected by these commands (2).
 
@@ -935,7 +959,7 @@ could not be renamed or deleted.
 ```sh
 cpf archive . --cleanup keep                        # review the export plan
 cpf archive . --cleanup keep --apply --plan 3f5c…    # apply exactly that plan
-cpf archive contest:abc300 --cleanup quarantine --apply
+cpf archive contest:abc300 --cleanup keep --apply
 cpf ls --archived --tag dp
 cpf restore p-20261124T100000000Z-0123456789abcdef --into abc300a-again
 cpf quarantine purge --apply
@@ -1130,7 +1154,7 @@ judging, solution failure, not verified, success.
 | 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
 | 5 | checker_failed | judging could not decide: a checker, validator, interactor (not available yet), generator or brute failed, or invalid test data | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
-| 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived`, `submit-prep` |
+| 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch` (not available yet), `search`, `ls --archived` (not available yet), `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
 | 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch` (not available yet), `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |

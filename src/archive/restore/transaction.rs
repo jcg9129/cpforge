@@ -42,7 +42,11 @@ pub(super) fn publish(
     let missing_parents: Vec<_> = [
         guard.root().join(".cpforge").join("archive"),
         guard.root().join(".cpforge").join("staging"),
-        guard.root().join("problems"),
+        guard.root().join(if source.tree() == "contest" {
+            "contests"
+        } else {
+            "problems"
+        }),
     ]
     .into_iter()
     .filter(|p| fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))
@@ -62,7 +66,14 @@ pub(super) fn publish(
         .join(".cpforge")
         .join("staging")
         .join(txn.as_str());
-    let target = guard.root().join("problems").join(dir);
+    let target = guard
+        .root()
+        .join(if source.tree() == "contest" {
+            "contests"
+        } else {
+            "problems"
+        })
+        .join(dir);
     let fetch = guard.root().join(".cpforge").join("fetch").join(dir);
     let mut committed = false;
     let mut lease = None;
@@ -82,6 +93,9 @@ pub(super) fn publish(
             doc[key] = toml_edit::value(value);
         }
         doc["history"] = toml_edit::value(history);
+        if source.tree() == "contest" {
+            doc["tree"] = toml_edit::value("contest");
+        }
         journal_path(&mut doc, &source.path);
         storage::publish_file_noclobber(
             guard,
@@ -91,9 +105,18 @@ pub(super) fn publish(
         storage::sync_retirement(&parent).map_err(|e| io(&parent, e))?;
         storage::crash::point("restore.journal");
         if !problem_done {
-            copy_tree(guard, source, "problem", &stage)?;
-            storage::atomic_replace(guard, stage.join("problem.toml"), rewritten, || Ok(()))?;
-            validate_payload(guard, &stage, identity)?;
+            copy_tree(guard, source, source.tree(), &stage)?;
+            if source.tree() == "contest" {
+                let bytes = source::bytes(
+                    guard.root(),
+                    &stage.join("contest.toml"),
+                    storage::RECORD_SIZE_LIMIT,
+                )?;
+                contest::validate_metadata(source, &bytes)?;
+            } else {
+                storage::atomic_replace(guard, stage.join("problem.toml"), rewritten, || Ok(()))?;
+                validate_payload(guard, &stage, identity)?;
+            }
             storage::sync_submission_tree(guard, &stage)?;
         }
         if history {
@@ -196,6 +219,7 @@ fn validate(doc: &DocumentMut, path: &Path) -> Result<(), Error> {
                 | "history"
                 | "problem_object"
                 | "history_object"
+                | "tree"
         )
     }) {
         return Err(Error::Workspace("restore journal: unknown key".into()));
@@ -205,11 +229,20 @@ fn validate(doc: &DocumentMut, path: &Path) -> Result<(), Error> {
     if path.file_name().and_then(|n| n.to_str()) != Some(txn) {
         return Err(Error::Workspace("restore journal: txn mismatch".into()));
     }
+    let contest = match doc.get("tree").and_then(Item::as_str) {
+        None if doc.get("tree").is_none() => false,
+        Some("contest") => true,
+        _ => return Err(Error::Workspace("restore journal: invalid tree".into())),
+    };
+    if contest && !text(doc, "identity")?.starts_with("local:") {
+        crate::names::ContestIdentity::parse(text(doc, "identity")?)
+            .map_err(|e| Error::Workspace(e.to_string()))?;
+    }
     let identity = ProblemIdentity::parse(text(doc, "identity")?)
         .map_err(|e| Error::Workspace(e.to_string()))?;
     if identity.name().as_str() != text(doc, "dir")?
         || !manifest::snapshot_id(text(doc, "snapshot")?)
-        || !text(doc, "snapshot")?.starts_with("p-")
+        || !text(doc, "snapshot")?.starts_with(if contest { "c-" } else { "p-" })
         || !storage::fetch::hash(text(doc, "manifest_sha256")?)
     {
         return Err(Error::Workspace("restore journal: invalid binding".into()));
@@ -248,6 +281,9 @@ fn validate(doc: &DocumentMut, path: &Path) -> Result<(), Error> {
         .get("history")
         .and_then(Item::as_bool)
         .ok_or_else(|| Error::Workspace("restore journal: missing history".into()))?;
+    if contest && history {
+        return Err(Error::Workspace("restore journal: contest history".into()));
+    }
     match text(doc, "phase")? {
         "staging" if doc.get("problem_object").is_none() && doc.get("history_object").is_none() => {
         }
@@ -286,7 +322,16 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<bool, E
     }
     validate(&doc, path)?;
     if text(&doc, "phase")? == "staged" {
-        let target = guard.root().join("problems").join(text(&doc, "dir")?);
+        let target = guard
+            .root()
+            .join(
+                if doc.get("tree").and_then(Item::as_str) == Some("contest") {
+                    "contests"
+                } else {
+                    "problems"
+                },
+            )
+            .join(text(&doc, "dir")?);
         let published = fs::symlink_metadata(&target)
             .is_ok_and(|m| m.is_dir() && !storage::is_link(&m))
             && object(guard, &target)?.as_deref() == Some(text(&doc, "problem_object")?);
