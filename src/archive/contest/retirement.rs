@@ -163,6 +163,7 @@ pub(in crate::archive) fn start(
     manifest: &Json,
     mut plans: BTreeMap<String, publish::SnapshotPlan>,
     outcomes: Vec<Value>,
+    reused_contest: bool,
 ) -> Result<(Value, ExitCode), Error> {
     let dir = field(manifest, "dir")?;
     let contest = plans
@@ -175,6 +176,10 @@ pub(in crate::archive) fn start(
         guard.check_path(&existing)?;
         let journal = match retire::read(&guard.check_path(existing.join("journal.toml"))?) {
             Record::Valid(journal) => journal,
+            Record::Missing => {
+                retire::recover_initialization(&guard, &existing)?;
+                continue;
+            }
             other => return Err(Error::Workspace(format!("archive_incomplete: {other:?}"))),
         };
         if journal.kind == "contest_run" && journal.dir == dir {
@@ -192,7 +197,9 @@ pub(in crate::archive) fn start(
             Err(e) => return Err(io(&run, e)),
         }
     };
+    storage::crash::point("archive.contest_run_created");
     let owner = JobLease::create_and_lock(&run).map_err(|e| io(&run, e))?;
+    storage::crash::point("archive.contest_run_leased");
     let mut doc = DocumentMut::new();
     doc["schema"] = toml_edit::value(1);
     for (key, text) in [
@@ -256,7 +263,9 @@ pub(in crate::archive) fn start(
     }
     storage::crash::point("archive.contest_run");
     drop(guard);
-    plans.insert(format!("contest:{dir}"), contest);
+    if !reused_contest {
+        plans.insert(format!("contest:{dir}"), contest);
+    }
     continue_run(&run, &journal, owner, plans, outcomes)
 }
 
@@ -362,6 +371,8 @@ pub(in crate::archive) fn continue_run(
                 field(reference, "snapshot")?,
                 field(reference, "manifest_sha256")?,
             )?;
+            // Only fresh publications supply live inventories. Reused member
+            // snapshots always take the manifest-based recovery path.
             let plan = if let Some(mut plan) = plans.remove(dir) {
                 plan.layout = field(&manifest["layout"], "path")?.into();
                 plan.documents.manifest = manifest;
@@ -390,6 +401,8 @@ pub(in crate::archive) fn continue_run(
                 ready = false;
             }
             let cleaned = result.cleanup_report.as_ref().is_some_and(|r| r.complete);
+            // A shared member stays `snapshot_only{member_of_active_contest}`:
+            // the archive is partial (exit 9) by contract (AR-9.02).
             complete &= result.reason.is_none() && cleaned;
             if result.txn.is_some() {
                 "retired"
@@ -437,6 +450,8 @@ pub(in crate::archive) fn continue_run(
         if actual.is_none() {
             retired = true;
         } else if actual.as_deref() == Some(journal.source.as_str()) {
+            // A reused intent owns the contest payload too, independently of
+            // the current inventory used to plan the remaining members.
             let plan = if let Some(mut plan) = plans.remove(&format!("contest:{}", journal.dir)) {
                 plan.layout = field(&manifest["layout"], "path")?.into();
                 plan.documents.manifest = manifest.clone();
@@ -471,7 +486,9 @@ pub(in crate::archive) fn continue_run(
         cleanup::replay::check_teardown(&guard, path)?;
         drop(owner);
         fs::remove_file(path.join("lease")).map_err(|e| io(path, e))?;
+        storage::crash::point("archive.contest_run_lease_removed");
         fs::remove_file(path.join("journal.toml")).map_err(|e| io(path, e))?;
+        storage::crash::point("archive.contest_run_journal_removed");
         fs::remove_dir(path).map_err(|e| io(path, e))?;
         storage::sync_retirement(path.parent().expect("run parent")).map_err(|e| io(path, e))?;
     }
@@ -523,6 +540,10 @@ pub(in crate::archive) fn resume_target(name: &str) -> Result<Option<(Value, Exi
         guard.check_path(&path)?;
         let journal = match retire::read(&guard.check_path(path.join("journal.toml"))?) {
             Record::Valid(journal) => journal,
+            Record::Missing => {
+                retire::recover_initialization(&guard, &path)?;
+                continue;
+            }
             other => {
                 return Err(Error::Workspace(format!(
                     "archive_incomplete: {}: {other:?}",

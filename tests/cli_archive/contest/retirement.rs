@@ -122,6 +122,7 @@ fn member_in_two_contests_stays_active_and_the_archived_contest_retires() {
     let result = output(plan, 9).1;
     assert_eq!(result["problems"][0]["reason"], "member_of_active_contest");
     assert_eq!(result["problems"][0]["retirement"], "snapshot_only");
+    assert!(result["problems"][0]["cleanup"].is_null());
     assert_eq!(result["contest"]["retired"], true);
     assert_eq!(snapshot(&f.path("problems/d")), shared);
     assert_eq!(snapshot(&f.path("contests/other")), other);
@@ -254,11 +255,133 @@ mod hooks {
     }
 
     #[test]
+    fn reused_member_and_contest_snapshots_quarantine_unsnapshotted_bytes() {
+        for mode in ["delete", "trash", "quarantine"] {
+            let f = fixture();
+            abort(command(&f, mode), "archive.member_marked#1");
+            let contest = contests(&f)[0].clone();
+            let markers = snapshot(&contest.join("members"));
+            f.write("problems/d/main.cpp", b"edited after member snapshot");
+            f.write("problems/d/new.txt", b"new member bytes");
+            f.write("contests/c/notes.md", b"edited after contest snapshot");
+            f.write("contests/c/new.txt", b"new contest bytes");
+
+            output(command(&f, mode), 0);
+            retired(&f);
+            assert_eq!(contests(&f), vec![contest.clone()]);
+            for (path, expected) in markers {
+                assert_eq!(snapshot(&contest.join("members"))[&path], expected);
+            }
+            for (dir, tree, edited, expected, added) in [
+                (
+                    "d",
+                    "problem",
+                    "main.cpp",
+                    b"edited after member snapshot".as_slice(),
+                    b"new member bytes".as_slice(),
+                ),
+                (
+                    "c",
+                    "contest",
+                    "notes.md",
+                    b"edited after contest snapshot".as_slice(),
+                    b"new contest bytes".as_slice(),
+                ),
+            ] {
+                let (quarantine, record) = fs::read_dir(f.path(".cpforge/quarantine"))
+                    .unwrap()
+                    .map(|entry| {
+                        let path = entry.unwrap().path();
+                        let record: Value =
+                            serde_json::from_slice(&fs::read(path.join("record.json")).unwrap())
+                                .unwrap();
+                        (path, record)
+                    })
+                    .find(|(_, record)| record["origin"]["dir"] == dir)
+                    .unwrap();
+                let saved = quarantine.join("files").join("1").join(tree);
+                assert_eq!(fs::read(saved.join(edited)).unwrap(), expected);
+                assert_eq!(fs::read(saved.join("new.txt")).unwrap(), added);
+                for (name, reason) in [(edited, "divergent"), ("new.txt", "new")] {
+                    assert!(record["items"].as_array().unwrap().iter().any(|item| {
+                        item["tree"] == tree
+                            && item["path"] == name
+                            && item["reason"] == reason
+                            && item["outcome"] == "quarantined"
+                    }));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recordless_run_creation_and_teardown_are_reclaimed_by_rule_r() {
+        for (point, finished) in [
+            ("archive.contest_run_created", false),
+            ("archive.contest_run_leased", false),
+            ("archive.contest_run_journal_removed", true),
+        ] {
+            let f = fixture();
+            abort(command(&f, "delete"), point);
+            let paths = transactions(&f);
+            assert_eq!(paths.len(), 1);
+            let run = &paths[0];
+            assert!(!run.join("journal.toml").exists());
+            let root = snapshot(&f.archive.0);
+            let active = (!finished).then(|| snapshot(&f.path("problems/d")));
+            rule_r(&f);
+            assert!(!run.exists(), "{point}");
+            if let Some(active) = active {
+                assert_eq!(snapshot(&f.path("problems/d")), active);
+                let mut rerun = command(&f, "delete");
+                rerun.args(["--on-existing", "reuse-identical"]);
+                output(rerun, 0);
+            } else {
+                resume(&f, 0);
+            }
+            retired(&f);
+            assert_eq!(snapshot(&f.archive.0), root);
+        }
+    }
+
+    #[test]
+    fn recordless_run_with_unexpected_content_is_preserved() {
+        for point in [
+            "archive.contest_run_created",
+            "archive.contest_run_journal_removed",
+        ] {
+            let f = fixture();
+            abort(command(&f, "delete"), point);
+            let run = transactions(&f).remove(0);
+            fs::write(run.join("unexpected.txt"), b"must survive recovery").unwrap();
+            fs::create_dir(run.join("retired")).unwrap();
+            fs::write(run.join("retired").join("main.cpp"), b"user payload").unwrap();
+            let before = snapshot(&run);
+            rule_r(&f);
+            resume(&f, 8);
+            output(command(&f, "delete"), 8);
+            assert_eq!(snapshot(&run), before);
+        }
+    }
+
+    #[test]
     fn run_teardown_interrupted_after_lease_removal_can_finish() {
         let f = fixture();
         abort(command(&f, "quarantine"), "archive.contest_retired");
         let run = run(&f);
         fs::remove_file(run.join("lease")).unwrap();
+        rule_r(&f);
+        assert!(run.join("journal.toml").is_file());
+        resume(&f, 0);
+        retired(&f);
+    }
+
+    #[test]
+    fn run_teardown_crash_after_lease_removal_can_finish() {
+        let f = fixture();
+        abort(command(&f, "delete"), "archive.contest_run_lease_removed");
+        let run = run(&f);
+        assert!(!run.join("lease").exists());
         rule_r(&f);
         assert!(run.join("journal.toml").is_file());
         resume(&f, 0);

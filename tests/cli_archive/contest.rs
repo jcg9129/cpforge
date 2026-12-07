@@ -434,6 +434,54 @@ mod hooks {
     use super::*;
 
     #[test]
+    fn resumed_manifest_accepts_mixed_member_layout_lengths() {
+        let f = fixture();
+        // Keep two distinct, labelled members in the contest record.
+        f.write(
+            "contests/c/contest.toml",
+            "schema=1\n[[problem]]\nid='local:d'\nlabel='L0'\n\
+             [[problem]]\nid='local:b'\nlabel='L1'\n",
+        );
+        abort(command(&f, true), "archive.member_marked#1");
+        let contest = contests(&f).remove(0);
+        let first_marker = fs::read(contest.join("members").join("d.json")).unwrap();
+        f.write(
+            "cpforge.toml",
+            "schema=1\n[archive]\nlayout='{site}/longer/{problem_id}'\n",
+        );
+        output(command(&f, true), 0);
+        assert_eq!(contests(&f), vec![contest.clone()]);
+        assert_eq!(
+            fs::read(contest.join("members").join("d.json")).unwrap(),
+            first_marker
+        );
+        let sid = contest.file_name().unwrap().to_str().unwrap();
+        let manifest = cpforge::archive::manifest::decode(
+            fs::File::open(contest.join("manifest.json")).unwrap(),
+            sid,
+        )
+        .unwrap();
+        assert_eq!(manifest["members"].as_array().unwrap().len(), 2);
+        for (index, prefix) in ["local/d/", "local/longer/b/"].into_iter().enumerate() {
+            let member = &manifest["members"][index];
+            let relative = member["path"].as_str().unwrap();
+            assert!(relative.starts_with(prefix), "{relative}");
+            let raw = fs::read(path(&f.archive.0, relative).join("manifest.json")).unwrap();
+            assert_eq!(member["manifest_sha256"], sha(&raw));
+            cpforge::archive::manifest::decode(
+                raw.as_slice(),
+                member["snapshot"].as_str().unwrap(),
+            )
+            .unwrap();
+        }
+        let completed = snapshot(&f.archive.0);
+        let mut rerun = command(&f, true);
+        rerun.args(["--on-existing", "reuse-identical"]);
+        output(rerun, 0);
+        assert_eq!(snapshot(&f.archive.0), completed);
+    }
+
+    #[test]
     fn interrupted_contest_resumes_the_same_snapshot_and_keeps_marked_members() {
         // Snapshot portion of the mid-contest crash row, including an orphan
         // problem publication between its commit and its member marker.

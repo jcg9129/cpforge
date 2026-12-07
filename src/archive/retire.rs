@@ -252,6 +252,42 @@ fn remove(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// Rule R may reclaim a recordless transaction only while it contains the
+/// records written before journal publication (or nothing after teardown).
+/// Never infer ownership of a payload from the absence of its journal.
+pub(super) fn recover_initialization(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<(), Error> {
+    guard.check_path(path)?;
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| job::JobId::parse(name).ok())
+        .ok_or_else(|| Error::Workspace("unexpected archive entry".into()))?;
+    for entry in list(path)? {
+        guard.check_path(&entry)?;
+        if !entry
+            .file_name()
+            .is_some_and(|name| name == "lease" || name == "plan.json")
+            || !fs::symlink_metadata(&entry)
+                .map_err(|e| io(&entry, e))?
+                .is_file()
+        {
+            return Err(Error::Workspace(
+                "archive_incomplete: unexpected initialization entry".into(),
+            ));
+        }
+    }
+    match job::probe(path) {
+        job::ProbeOutcome::Acquired(probe) => drop(probe),
+        job::ProbeOutcome::Absent => {}
+        job::ProbeOutcome::Held => {
+            return Err(Error::Workspace("archive_incomplete: lease_held".into()));
+        }
+        job::ProbeOutcome::Failed(e) => return Err(io(path, e)),
+    }
+    cleanup::close::versions(path)?;
+    remove(guard, path)?;
+    storage::sync_retirement(path.parent().expect("transaction parent")).map_err(|e| io(path, e))
+}
+
 fn jobs_free(guard: &WorkspaceGuard<'_>) -> Result<bool, Error> {
     for path in list(&guard.check_path(guard.root().join(".cpforge").join("runs"))?)? {
         let path = guard.check_path(path)?;
@@ -706,8 +742,7 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::Recover
                 }
                 let journal = match read(&path.join("journal.toml")) {
                     Record::Missing => {
-                        cleanup::close::versions(&path)?;
-                        return remove(guard, &path);
+                        return recover_initialization(guard, &path);
                     }
                     Record::Valid(journal) if journal.txn == name => journal,
                     other => return Err(Error::Workspace(format!("archive journal: {other:?}"))),

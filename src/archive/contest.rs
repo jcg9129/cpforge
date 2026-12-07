@@ -965,21 +965,18 @@ fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
         // A marker can bypass publication, which normally closes these source
         // handles before retirement (required for the Windows rename).
         member.planned.snapshot.readers.clear();
-        retirement_plans.insert(field(original, "dir")?.to_owned(), member.planned.snapshot);
+        // Only a newly published snapshot owns this inventory. Reused markers
+        // and snapshots must reconstruct cleanup expectations from their manifest.
+        if !reused {
+            retirement_plans.insert(field(original, "dir")?.to_owned(), member.planned.snapshot);
+        }
         storage::crash::indexed_point("archive.member_marked", index + 1);
         storage::crash::barrier(&format!("archive.member_marked#{}", index + 1));
     }
     complete["members"] = Json::Array(references);
+    // Resumption can mix frozen member paths with paths from the current layout.
+    // The codec validates the completed document, including its byte limit.
     let encoded = manifest::encode(&complete).map_err(|e| Error::Workspace(e.into()))?;
-    if encoded.len() != plan.snapshot.documents.manifest_len {
-        // A resumed intent owns its original manifest, so current source sizes need not agree.
-        let original_len = manifest::encode(&intent["manifest"])
-            .map_err(|e| Error::Workspace(e.into()))?
-            .len();
-        if encoded.len() != original_len {
-            return Err(Error::Workspace("source_changed: contest manifest".into()));
-        }
-    }
     let guard = lock
         .acquire("contest completion marker")
         .map_err(publish::storage_error)?;
@@ -1012,7 +1009,13 @@ fn apply(mut plan: Plan) -> Result<(Value, ExitCode), Error> {
             format!("contest:{}", field(&complete, "dir")?),
             plan.snapshot,
         );
-        return match retirement::start(&path, &complete, retirement_plans, outcomes.clone()) {
+        return match retirement::start(
+            &path,
+            &complete,
+            retirement_plans,
+            outcomes.clone(),
+            resuming,
+        ) {
             Ok((mut result, exit)) => {
                 publish::set(&mut result, "plan", s(&active_plan));
                 Ok((result, exit))

@@ -77,12 +77,11 @@ mod tests {
         }]);
         v
     }
-    #[test]
-    fn maximum_member_count_preserves_record_order() {
+    fn distinct_members(count: usize) -> Value {
         let mut v = fixture();
         let template = v["members"][0].clone();
         v["members"] = Value::Array(
-            (0..256)
+            (0..count)
                 .map(|index| {
                     let mut member = template.clone();
                     member["identity"] = json!(format!("local:m{index}"));
@@ -95,6 +94,11 @@ mod tests {
                 })
                 .collect(),
         );
+        v
+    }
+    #[test]
+    fn maximum_member_count_preserves_record_order() {
+        let v = distinct_members(256);
         let encoded = encode(&v).unwrap();
         assert_eq!(decode(encoded.as_slice(), SID).unwrap(), v);
     }
@@ -123,8 +127,13 @@ mod tests {
             .unwrap()
             .push(v["members"][0].clone());
         assert!(encode(&duplicate).is_err());
-        let mut too_many = v.clone();
-        too_many["members"] = json!(vec![v["members"][0].clone(); 257]);
-        assert!(encode(&too_many).is_err());
+        let too_many = distinct_members(257);
+        // Each entry is valid on its own, so only the count can refuse this set.
+        for member in too_many["members"].as_array().unwrap() {
+            let mut single = v.clone();
+            single["members"] = json!([member]);
+            encode(&single).unwrap();
+        }
+        assert_eq!(encode(&too_many), Err("member_limit"));
     }
 }
