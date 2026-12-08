@@ -562,7 +562,7 @@ fn provenance_is_independent_of_order_clock_and_open_journal() {
                     "unregistered-upstream" => "kept_edited",
                     _ => "added",
                 });
-                for file in doc["file"].as_array_of_tables_mut().unwrap() {
+                for file in doc["file"].as_array_of_tables_mut().unwrap().iter_mut() {
                     file["role"] = toml_edit::value(role);
                 }
                 if role == "superseded" {

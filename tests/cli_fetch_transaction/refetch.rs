@@ -1084,7 +1084,7 @@ fn job_fixture() -> Directory {
     );
     write(&root, &problem("tests/sample-2.in"), b"old input 2\n");
     let mut doc = document(&root, &problem("tests.toml"));
-    for entry in doc["test"].as_array_of_tables_mut().unwrap() {
+    for entry in doc["test"].as_array_of_tables_mut().unwrap().iter_mut() {
         entry["enabled"] = value(true);
     }
     write(&root, &problem("tests.toml"), doc.to_string());
@@ -1254,7 +1254,7 @@ fn blocked_undetermined_and_inconsistent_journals_redecide_after_repair() {
                         files.remove(index);
                     }
                 }
-                for file in files {
+                for file in files.iter_mut() {
                     file["role"] = value("unreferenced");
                 }
                 write(&root, &history_path, h.to_string());

@@ -932,7 +932,7 @@ fn fetch_preserves_judging_tables_byte_for_byte() {
     let page = original.replace("New Problem", "Changed title").replace("2 sec", "3 sec").replace("<div id=", "<p>This is an interactive problem. Print any valid answer. The absolute or relative error must not exceed 1e-6.</p><div id=");
     let doc = f.fetch(&page);
     assert_eq!(doc["problems"][0]["outcome"], "committed");
-    let after = fs::read_to_string(f.path(path)).unwrap();
+    let after = fs::read_to_string(f.path(&path)).unwrap();
     assert_eq!(
         after.split_once("\n# local judging").unwrap().1,
         tables.strip_prefix("\n# local judging").unwrap()
@@ -1281,7 +1281,7 @@ fn history_lists_every_class_and_status_counts_roles() {
             doc["txn"] = toml_edit::value(&txn);
             doc["outcome"] = toml_edit::value(class);
             if class != "committed" {
-                for file in doc["file"].as_array_of_tables_mut().unwrap() {
+                for file in doc["file"].as_array_of_tables_mut().unwrap().iter_mut() {
                     file["role"] = toml_edit::value("unreferenced");
                 }
             }
