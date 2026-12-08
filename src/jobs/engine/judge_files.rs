@@ -208,11 +208,19 @@ fn open_regular(path: &Path) -> io::Result<File> {
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
     }
     let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "staged file is not regular",
         ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o444 == 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
     }
     Ok(file)
 }
@@ -290,7 +298,7 @@ impl ReportRequest {
         ) && !matches!(input.cleanup, crate::supervisor::Cleanup::Unverified { .. })
     }
 
-    fn extract(&self) -> Box<super::JudgeEvidence> {
+    pub(super) fn extract(&self) -> Box<super::JudgeEvidence> {
         use crate::report::{JudgeRead, JudgeReason as R, JudgeReport};
         let mut evidence = Box::new(super::JudgeEvidence {
             read: JudgeRead::Io { os_error: None },
@@ -302,21 +310,6 @@ impl ReportRequest {
             message: None,
         });
         let path = self.directory.join("cwd").join("report");
-        let reject = |error: &io::Error| match error.kind() {
-            io::ErrorKind::NotFound => Some(R::ReportMissing),
-            io::ErrorKind::PermissionDenied => Some(R::ReportUnreadable),
-            io::ErrorKind::InvalidInput if error.raw_os_error().is_none() => {
-                Some(R::ReportNotRegular)
-            }
-            // A link (O_NOFOLLOW) or a socket, which cannot be opened.
-            #[cfg(unix)]
-            _ if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENXIO)) => {
-                Some(R::ReportNotRegular)
-            }
-            #[cfg(target_os = "macos")]
-            _ if error.raw_os_error() == Some(libc::EOPNOTSUPP) => Some(R::ReportNotRegular),
-            _ => None,
-        };
         let mut bytes = Vec::new();
         let read = open_regular(&path).and_then(|file| {
             #[cfg(feature = "storage-test-hooks")]
@@ -325,7 +318,7 @@ impl ReportRequest {
         });
         evidence.report.bytes = bytes.len() as u64;
         if let Err(error) = read {
-            evidence.read = reject(&error).map_or(
+            evidence.read = rejected(&error, false).map_or(
                 JudgeRead::Io {
                     os_error: error.raw_os_error(),
                 },
@@ -346,7 +339,12 @@ impl ReportRequest {
             bytes: 0,
             retained: self.retained.clone(),
         };
-        let extracted = retain_report(&self.directory.join("judge"), &bytes, &mut retained.bytes);
+        let extracted = retain_file(
+            &self.directory.join("judge"),
+            "report",
+            &bytes,
+            &mut retained.bytes,
+        );
         match extracted {
             Err(error) => {
                 evidence.read = JudgeRead::Io {
@@ -369,15 +367,87 @@ impl ReportRequest {
         evidence
     }
 }
+/// The same bounded opening rules apply to both judge-owned artefacts.
+fn rejected(error: &io::Error, tout: bool) -> Option<crate::report::JudgeReason> {
+    use crate::report::JudgeReason as R;
+    let reason = match error.kind() {
+        io::ErrorKind::NotFound => R::ReportMissing,
+        io::ErrorKind::PermissionDenied => R::ReportUnreadable,
+        io::ErrorKind::InvalidInput if error.raw_os_error().is_none() => R::ReportNotRegular,
+        #[cfg(unix)]
+        _ if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENXIO)) => R::ReportNotRegular,
+        #[cfg(target_os = "macos")]
+        _ if error.raw_os_error() == Some(libc::EOPNOTSUPP) => R::ReportNotRegular,
+        _ => return None,
+    };
+    Some(if tout {
+        match reason {
+            R::ReportMissing => R::ToutMissing,
+            R::ReportUnreadable => R::ToutUnreadable,
+            _ => R::ToutNotRegular,
+        }
+    } else {
+        reason
+    })
+}
+
+/// A rejection belongs to I; an extraction error belongs to cpf.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Debug)]
+pub(super) enum ToutError {
+    Invalid(crate::report::JudgeReason),
+    Extraction,
+}
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl ReportRequest {
+    pub(super) fn extract_tout(&self) -> Result<std::path::PathBuf, ToutError> {
+        const CAP: u64 = 64 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        open_regular(&self.directory.join("cwd").join("tout"))
+            .and_then(|file| file.take(CAP + 1).read_to_end(&mut bytes))
+            .map_err(|error| {
+                rejected(&error, true).map_or(ToutError::Extraction, ToutError::Invalid)
+            })?;
+        if bytes.len() as u64 > CAP {
+            return Err(ToutError::Invalid(crate::report::JudgeReason::ToutTooLarge));
+        }
+        #[cfg(feature = "storage-test-hooks")]
+        crate::storage::crash::judge_fault("tout_reserve").map_err(|_| ToutError::Extraction)?;
+        let reservation = self
+            .budget
+            .reserve(bytes.len() as u64)
+            .map_err(|_| ToutError::Extraction)?;
+        let mut retained = RetainedReport {
+            reservation,
+            bytes: 0,
+            retained: self.retained.clone(),
+        };
+        retain_file(
+            &self.directory.join("judge"),
+            "tout",
+            &bytes,
+            &mut retained.bytes,
+        )
+        .map_err(|_| ToutError::Extraction)?;
+        Ok(self.directory.join("judge").join("tout"))
+    }
+}
+
 /// Publish the extracted copy by exclusive creation, counting every byte
 /// written, and return the bytes read back from it.
-fn retain_report(judge: &Path, bytes: &[u8], written: &mut u64) -> io::Result<Vec<u8>> {
-    fs::create_dir(judge)?;
+fn retain_file(judge: &Path, name: &str, bytes: &[u8], written: &mut u64) -> io::Result<Vec<u8>> {
+    fs::create_dir_all(judge)?;
     let mut output = OpenOptions::new()
         .read(true)
         .write(true)
         .create_new(true)
-        .open(judge.join("report"))?;
+        .open(judge.join(name))?;
+    #[cfg(feature = "storage-test-hooks")]
+    crate::storage::crash::judge_fault(if name == "tout" {
+        "tout_write"
+    } else {
+        "report_write"
+    })?;
     let mut pending = bytes;
     while !pending.is_empty() {
         let n = output.write(pending)?;
@@ -390,7 +460,9 @@ fn retain_report(judge: &Path, bytes: &[u8], written: &mut u64) -> io::Result<Ve
     // All interpretation uses the retained copy, never cwd again.
     output.rewind()?;
     let mut frozen = Vec::new();
-    output.take(65_537).read_to_end(&mut frozen)?;
+    output
+        .take(bytes.len() as u64 + 1)
+        .read_to_end(&mut frozen)?;
     Ok(frozen)
 }
 struct RetainedReport {

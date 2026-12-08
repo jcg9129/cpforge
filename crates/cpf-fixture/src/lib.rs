@@ -3,6 +3,7 @@
 
 mod distill;
 pub mod harness;
+mod judge;
 mod platform;
 mod script;
 
@@ -14,6 +15,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     if args.first().is_some_and(|arg| arg == "distill") {
         return distill::run(&args[1..]);
+    }
+    if args.first().is_some_and(|arg| arg == "judge") {
+        return judge::run(&args[1..]);
     }
     let steps = match script::parse(args, 0) {
         Ok(steps) => steps,

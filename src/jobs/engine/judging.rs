@@ -65,7 +65,7 @@ pub(super) fn input(execution: &ExecutionReport, profile: r::JudgeProfile) -> r:
     }
 }
 
-fn own_result(judge: &r::JudgeInput, scoring: r::Scoring) -> Option<r::JudgeResult> {
+pub(super) fn own_result(judge: &r::JudgeInput, scoring: r::Scoring) -> Option<r::JudgeResult> {
     if judge.execution.coverage != Coverage::Started {
         return None;
     }

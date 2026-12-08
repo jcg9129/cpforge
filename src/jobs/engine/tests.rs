@@ -3629,3 +3629,7 @@ mod stress_retirement;
 
 #[path = "stress/engine_tests.rs"]
 mod stress_engine;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "connected_tests.rs"]
+mod connected_tests;

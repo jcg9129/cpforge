@@ -20,12 +20,16 @@ pub enum SessionMode {
 pub struct SessionSpec {
     /// The owning job supplies its one creation thread before running a session.
     pub creator: Option<std::sync::Arc<super::Creator>>,
+    /// Held by each physical root, including transferred cleanup.
+    pub owner: Option<crate::storage::job::JobOwner>,
     #[cfg(all(
         feature = "storage-test-hooks",
         any(target_os = "linux", target_os = "macos")
     ))]
     #[doc(hidden)]
     pub fail_pipe_at: Option<usize>,
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    pub(crate) cleanup_override: [Option<super::Cleanup>; 2],
     pub solution: ProgramSpec,
     pub interactor: ProgramSpec,
     pub wall_deadline: Duration,
@@ -76,11 +80,14 @@ impl SessionSpec {
         }
         Self {
             creator: None,
+            owner: None,
             #[cfg(all(
                 feature = "storage-test-hooks",
                 any(target_os = "linux", target_os = "macos")
             ))]
             fail_pipe_at: None,
+            #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+            cleanup_override: [None; 2],
             solution,
             interactor,
             wall_deadline,
@@ -277,7 +284,7 @@ pub async fn run_session(spec: SessionSpec) -> SessionOutcome {
     }
 }
 
-fn failed(spec: &SessionSpec, reason: NotStarted) -> SessionOutcome {
+pub(crate) fn failed(spec: &SessionSpec, reason: NotStarted) -> SessionOutcome {
     let mut record = SessionRecord::default();
     let reason = StartFailure::from_reason(&reason);
     let mut facts = Vec::new();
@@ -399,6 +406,11 @@ mod unix {
             Ok(pair) => pair,
             Err(error) => return SessionStart::Failed(Box::new(failed(&spec, error))),
         };
+        if let Some(owner) = &spec.owner {
+            for admission in &mut admissions {
+                admission.hold_resources(owner.clone(), std::sync::Arc::default());
+            }
+        }
         let wiring = (|| {
             if spec.mode == SessionMode::Direct {
                 state.check()?;
@@ -1022,6 +1034,14 @@ mod unix {
         let mut pending = Vec::new();
         for (role, outcome) in [(Role::S, s_outcome), (Role::I, i_outcome)] {
             if let Some(outcome) = outcome {
+                #[cfg(test)]
+                let outcome = {
+                    let mut outcome = outcome;
+                    if let Some(cleanup) = spec.cleanup_override[role.index()] {
+                        outcome.termination.cleanup = cleanup;
+                    }
+                    outcome
+                };
                 if !record.exited(role) {
                     pending.push(Fact::RootExited {
                         role,

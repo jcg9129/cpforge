@@ -106,7 +106,7 @@ pub struct StartFailure {
     pub text: BoundedText,
 }
 impl StartFailure {
-    pub(super) fn from_reason(reason: &NotStarted) -> Self {
+    pub(crate) fn from_reason(reason: &NotStarted) -> Self {
         let (kind, code) = match reason {
             NotStarted::Unsupported => (StartFailureKind::Unsupported, 0),
             NotStarted::CancelledBeforeStart => (StartFailureKind::CancelledBeforeStart, 0),
@@ -366,7 +366,7 @@ impl SessionRecord {
     }
     /// Re-evaluate eligibility after *each* append, rather than sorting a batch.
     /// Pending facts are coordinator-owned; callers cannot mutate the record.
-    pub(super) fn wakeup(&mut self, pending: Vec<Fact>) {
+    pub(crate) fn wakeup(&mut self, pending: Vec<Fact>) {
         self.wakeup_with_diagnostics(pending, None);
     }
     pub(super) fn wakeup_with_diagnostics(

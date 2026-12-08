@@ -40,6 +40,8 @@
 //! separately from the frozen value and the terminal slot is then filled.
 
 mod cancel;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod connected;
 mod cwd;
 mod events;
 mod executor;
@@ -55,6 +57,8 @@ mod types;
 pub(crate) mod warnings;
 
 pub use cancel::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use connected::*;
 pub use events::*;
 pub use executor::*;
 pub use persistence::*;

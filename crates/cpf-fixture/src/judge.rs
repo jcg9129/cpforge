@@ -1,0 +1,112 @@
+//! Connected judge fixtures; profile arguments are checked as received.
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::Path;
+
+pub(crate) fn run(args: &[String]) -> i32 {
+    match judge(args) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("judge fixture: {error}");
+            70
+        }
+    }
+}
+fn judge(args: &[String]) -> io::Result<i32> {
+    let simple = args.first().is_some_and(|s| s == "simple");
+    if args.len() != if simple { 5 } else { 7 } || (!simple && args[6] != "-appes") {
+        return Err(io::Error::other("profile arguments"));
+    }
+    let role = &args[0];
+    let scenario = &args[1];
+    let input = Path::new(&args[2]);
+    let output = Path::new(&args[3]);
+    let answer = Path::new(&args[4]);
+    if fs::read(input)? != b"input\n" || fs::read(answer)? != b"answer\n" {
+        return Err(io::Error::other("private input or answer"));
+    }
+    let interactor = role == "interactor";
+    if interactor {
+        if fs::metadata(output)?.len() != 0
+            || output.file_name() != Some(std::ffi::OsStr::new("tout"))
+        {
+            return Err(io::Error::other("tout must start empty"));
+        }
+        // Exchange bytes with a real solution before producing judge evidence.
+        io::stdout().write_all(b"hello\n")?;
+        io::stdout().flush()?;
+        let mut response = [0; 6];
+        io::stdin().read_exact(&mut response)?;
+        if response != *b"hello\n" {
+            return Err(io::Error::other("dialogue"));
+        }
+        fs::write(output, b"session-output\n")?;
+        match scenario.as_str() {
+            "deleted" => fs::remove_file(output)?,
+            "large" | "overflow" => fs::OpenOptions::new().write(true).open(output)?.set_len(
+                if scenario == "overflow" {
+                    64 * 1024 * 1024 + 1
+                } else {
+                    1024 * 1024
+                },
+            )?,
+            #[cfg(unix)]
+            "symlink" => {
+                fs::remove_file(output)?;
+                std::os::unix::fs::symlink(input, output)?;
+            }
+            #[cfg(unix)]
+            "unreadable" => {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(output, fs::Permissions::from_mode(0o000))?;
+            }
+            "signal" => {
+                #[cfg(unix)]
+                crate::platform::signal("KILL")?;
+                return Ok(70);
+            }
+            "hold" => {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
+            _ => {}
+        }
+    } else {
+        if output.file_name() != Some(std::ffi::OsStr::new("output")) || !output.is_absolute() {
+            return Err(io::Error::other("checker output position"));
+        }
+        let bytes = fs::read(output)?;
+        if bytes != b"session-output\n"
+            && !(bytes.len() == 1024 * 1024 && bytes.starts_with(b"session-output\n"))
+        {
+            return Err(io::Error::other("checker did not receive tout"));
+        }
+        // Changing the checker's private copy must not change extracted tout.
+        fs::write(output, b"checker changed its copy")?;
+        if scenario == "hold" {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+    }
+    let (outcome, code) = match scenario.as_str() {
+        "wa" => ("wrong-answer", 1),
+        "pe" => ("presentation-error", 2),
+        "fail" => ("fail", 3),
+        "points" => ("points", 7),
+        "disagreement" => ("wrong-answer", 0),
+        "unsupported" => ("accepted", 42),
+        _ => ("accepted", 0),
+    };
+    if !simple {
+        if scenario == "missing-report" {
+            return Ok(code);
+        }
+        let report = if scenario == "malformed" {
+            "<result".into()
+        } else if outcome == "points" {
+            "<result outcome='points' points='0.5'/>".into()
+        } else {
+            format!("<result outcome='{outcome}'/>")
+        };
+        fs::write(&args[5], report)?;
+    }
+    Ok(code)
+}

@@ -402,8 +402,9 @@ judge's validated exit 3 / `fail` is `Failed(DeclaredFail)`.
       (item 8), or, when the record already has its one `Infrastructure`
       fact, that fact's `suppressed` count is incremented. The failure is
       cpf's, not the judge's, so it never becomes a checker verdict.
-6. **Checker start decision.** Taken once, after S and I both have
-   `CleanupResult` and I has `ValidationDone`. Eligible iff the record so
+6. **Checker start decision.** Taken once, after S and I are both
+   closed: a role is closed by its `NotStarted`, or by its `CleanupResult`
+   (for I, followed by its `ValidationDone`). Eligible iff the record so
    far has no `Infrastructure`, no decisive fact (§6.2 table), no
    `CancelRequested`, and `ValidationDone{I, Ok(Passed)}`. Eligible → start
    (`Started` or `NotStarted`); otherwise `CheckerSkipped{Cancelled}` if a
