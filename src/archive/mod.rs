@@ -775,6 +775,9 @@ pub(crate) fn run(
     match result {
         Ok(exit) => Ok(exit),
         Err(error) if args.json && !matches!(&error, Error::Delivery(_)) => {
+            // Keep the complete human diagnostic: the wire message is bounded
+            // and may truncate a source or staging path.
+            crate::stderrln!("cpf: error: {error}");
             let exit = error.exit_code();
             let bytes = wire::encode_error(&wire::ErrorDocument {
                 platform: transport::platform(),

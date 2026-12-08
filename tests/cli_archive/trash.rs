@@ -881,7 +881,10 @@ fn real_windows_trash_on_a_disposable_volume() {
         cases += 1;
         let mut parent = root.0.join(case);
         if case == "long" {
-            for index in 0..10 {
+            // CreateProcess rejects an over-MAX_PATH current directory. The
+            // transaction and bundle suffixes still put the backend path over
+            // 260 UTF-16 units with this shorter workspace prefix.
+            for index in 0..5 {
                 parent.push(format!("folder-{index:02}-abcdefghij"));
             }
         }
@@ -891,6 +894,11 @@ fn real_windows_trash_on_a_disposable_volume() {
         f.write("problems/p/notes.md", vec![b'n'; 2 * 1024 * 1024]);
         let trace = f.path("trash-trace");
         let mut cmd = command(&f, "trash");
+        assert!(
+            f.workspace.0.as_os_str().encode_wide().count() < 260,
+            "policy={policy}, case={case}, cwd={:?}",
+            f.workspace.0
+        );
         cmd.env_remove("CPF_STORAGE_TRASH_BACKEND")
             .env("CPF_STORAGE_FSYNC_TRACE", &trace);
         let mut writer = None;
@@ -918,7 +926,10 @@ fn real_windows_trash_on_a_disposable_volume() {
                 } else if point == "archive.trash_marked" {
                     let path = bundle(&f);
                     if case == "long" {
-                        assert!(path.as_os_str().encode_wide().count() > 260);
+                        assert!(
+                            path.as_os_str().encode_wide().count() > 260,
+                            "policy={policy}, case={case}, bundle={path:?}"
+                        );
                     }
                     object = object_identity(&path);
                     name = path.file_name().unwrap().to_owned();

@@ -772,7 +772,7 @@ fn bad_archive_journals_block_restore_until_close() {
         remove_active(&f);
         f.write(
             "problems/q/problem.toml",
-            "schema=1\n[problem]\nid='local:q'\n",
+            BASE.replace("local:p", "local:q"),
         );
         let mut retire = f.command(&["archive", "q", "--apply", "--cleanup", "quarantine"]);
         retire.arg("--to").arg(&f.archive.0);

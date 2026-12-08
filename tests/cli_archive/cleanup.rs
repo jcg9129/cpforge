@@ -32,7 +32,12 @@ pub(super) fn at_points(
         .env("CPF_STORAGE_BARRIER_DIR", &controls.0)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = Running(command.spawn().unwrap());
+    let mut child = Running(command.spawn().unwrap_or_else(|error| {
+        panic!(
+            "cannot spawn {command:?}: {error:?}; cwd metadata: {:?}",
+            command.get_current_dir().map(fs::metadata)
+        )
+    }));
     let stdout = child.0.stdout.take().unwrap();
     let mut stderr = child.0.stderr.take().unwrap();
     let errors = std::thread::spawn(move || {

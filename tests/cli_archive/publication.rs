@@ -46,8 +46,37 @@ pub(super) fn verify_payload(f: &Fixture, path: &Path) -> Value {
     let summary: Value = serde_json::from_slice(&summary).unwrap();
     assert_eq!(summary["snapshot"], value["snapshot"]);
     assert_eq!(summary["archived_at"], value["created_at"]);
-    let config = fs::read(path.join("config.json")).unwrap();
-    assert_eq!(value["config_sha256"], sha(&config));
+    // Use the actual config-show bytes to decide whether the optional document
+    // must be stored, independently of the manifest's claim (AR §4.3).
+    let expected = f
+        .command(&["config", "show", "--problem", "p", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(expected.status.code(), Some(0), "{expected:?}");
+    // CLI delivery appends one LF; the stored document has no framing newline.
+    let expected_config = expected.stdout.strip_suffix(b"\n").unwrap();
+    let omissions: Vec<_> = value["omissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["what"] == "config_too_large")
+        .collect();
+    if expected_config.len() > 1_048_576 {
+        assert!(!path.join("config.json").exists());
+        assert_eq!(value["config_sha256"], Value::Null);
+        assert_eq!(
+            omissions,
+            [&serde_json::json!({
+                "what":"config_too_large", "count":1,
+                "bytes":expected_config.len().to_string()
+            })]
+        );
+    } else {
+        let config = fs::read(path.join("config.json")).unwrap();
+        assert_eq!(config, expected_config);
+        assert_eq!(value["config_sha256"], sha(&config));
+        assert!(omissions.is_empty());
+    }
     for entry in value["entries"].as_array().unwrap() {
         let tree = entry["tree"].as_str().unwrap();
         let relative = entry["path"].as_str().unwrap();
