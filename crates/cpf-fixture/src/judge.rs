@@ -32,6 +32,9 @@ fn judge(args: &[String]) -> io::Result<i32> {
         {
             return Err(io::Error::other("tout must start empty"));
         }
+        if scenario == "hold-before-dialogue" {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
         // Exchange bytes with a real solution before producing judge evidence.
         io::stdout().write_all(b"hello\n")?;
         io::stdout().flush()?;

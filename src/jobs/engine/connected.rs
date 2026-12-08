@@ -48,8 +48,8 @@ pub struct JudgedSession {
 
 /// Execute and close a judged session. Configuration errors are refused before
 /// admission. Judge or storage failures are represented in the returned record.
-/// Pair creation transfers and never-started members leave a partial record:
-/// emission item 6 has no decision point when its prerequisites cannot exist.
+/// Pair creation transfers leave a cancellation snapshot; never-started members
+/// close their roles and participate in the checker decision (emission item 6).
 pub async fn run_judged_session(
     mut spec: SessionSpec,
     mut judging_spec: Box<SessionJudging>,
@@ -71,10 +71,12 @@ pub async fn run_judged_session(
         }
     }
     let Some(creator) = spec.creator.clone() else {
-        return Ok(Box::new(empty(s::session::failed(
-            &spec,
-            s::NotStarted::Worker,
-        ))));
+        let mut result = Box::new(empty(s::session::failed(&spec, s::NotStarted::Worker)));
+        observe_cancel(&mut result.execution.record, &spec.cancel);
+        if judging_spec.checking != Checking::Interactor {
+            skip(&mut result.execution.record);
+        }
+        return Ok(result);
     };
     spec.owner = Some(judging_spec.owner.clone());
     let cancel = spec.cancel.clone();
@@ -174,17 +176,9 @@ pub async fn run_judged_session(
     if judging_spec.checking == Checking::Interactor {
         return Ok(result);
     }
-    // Item 6 does not define a decision point for a pair member that never
-    // started (and therefore has no CleanupResult), or transferred creation.
-    // Preserve that partial record rather than fabricate a checker decision.
-    if ![Role::S, Role::I].into_iter().all(|role| {
-        result
-            .execution
-            .record
-            .events()
-            .iter()
-            .any(|e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == role))
-    }) {
+    // Transferred creation remains a cancellation snapshot until physical
+    // ownership settles; a NotStarted role is already closed.
+    if !pair_closed(&result.execution.record) {
         return Ok(result);
     }
     if !checker_eligible(&result.execution.record, judging_spec.early_reader_close) {
@@ -625,6 +619,21 @@ fn checker_not_started(result: &mut JudgedSession, reason: s::NotStarted) {
     }]);
     result.checker = Some(RunRecord::NotStarted(reason));
 }
+fn pair_closed(record: &SessionRecord) -> bool {
+    let events = record.events();
+    [Role::S, Role::I].into_iter().all(|role| {
+        events
+            .iter()
+            .any(|e| matches!(e.fact, Fact::NotStarted { role: r, .. } if r == role))
+            || (events
+                .iter()
+                .any(|e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == role))
+                && (role == Role::S
+                    || events
+                        .iter()
+                        .any(|e| matches!(e.fact, Fact::ValidationDone { role: Role::I, .. }))))
+    })
+}
 fn checker_eligible(record: &SessionRecord, early_reader_close: bool) -> bool {
     let events = record.events();
     let i_passed = events.iter().any(|e| {
@@ -641,11 +650,7 @@ fn checker_eligible(record: &SessionRecord, early_reader_close: bool) -> bool {
         .find(|e| matches!(e.fact, Fact::RootExited { role: Role::I, .. }))
         .map(|e| e.obs_seq);
     i_passed
-        && [Role::S, Role::I].into_iter().all(|role| {
-            events
-                .iter()
-                .any(|e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == role))
-        })
+        && pair_closed(record)
         && !events.iter().any(|e| match e.fact {
             Fact::Infrastructure { .. } | Fact::CancelRequested => true,
             Fact::StopRequested { cause, .. } => !matches!(cause, StopCause::Teardown(_)),

@@ -5,8 +5,9 @@ use crate::report::{
 use crate::supervisor::{
     self as s,
     session::{
-        AuthorityResult, CheckerSkipReason, Fact, InfrastructureDetail, InfrastructureKind, Role,
-        RunRecord, SessionSpec, ValidationResult,
+        AuthorityResult, CheckerSkipReason, Event, Fact, InfrastructureDetail, InfrastructureKind,
+        Provenance, Role, RunRecord, SessionSpec, StartFailure, StopCause, Teardown,
+        ValidationResult,
     },
 };
 use cpf_fixture::harness::fixture_path;
@@ -75,6 +76,9 @@ struct Case {
     extraction_failure: Option<Role>,
     small_budget: bool,
     solution_failure: bool,
+    pair_spawn_failure: [bool; 2],
+    no_creator: bool,
+    cancel_before_start: bool,
     checker_spawn_failure: bool,
     points: bool,
     short_wall: bool,
@@ -103,7 +107,9 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
     let mut spec = SessionSpec::new(
         program(
             s_cwd,
-            if case.solution_failure {
+            if case.pair_spawn_failure.contains(&true) {
+                &["hold"]
+            } else if case.solution_failure {
                 &["echo", "exit:1"]
             } else {
                 &["echo"]
@@ -120,7 +126,22 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
         spec.interactor.program = interactor.clone();
         spec.interactor.args.clear();
     }
-    spec.creator = Some(Arc::new(s::Creator::start().unwrap()));
+    if !case.no_creator {
+        spec.creator = Some(Arc::new(s::Creator::start().unwrap()));
+    }
+    for (role, failed) in [Role::S, Role::I].into_iter().zip(case.pair_spawn_failure) {
+        if failed {
+            let program = if role == Role::S {
+                &mut spec.solution
+            } else {
+                &mut spec.interactor
+            };
+            program.program = job.dir.join("absent-program");
+        }
+    }
+    if case.cancel_before_start {
+        spec.cancel.cancel();
+    }
     spec.cleanup_override = case.cleanup;
     let cancel = spec.cancel.clone();
     let checker = case.checker.map(|(profile, scenario)| {
@@ -274,25 +295,217 @@ fn closed(outcome: &JudgedSession, mode: Checking) {
                 ..
             } | Fact::CheckerSkipped { .. }
         ) {
-            // A never-started interactor has no cleanup or validation prerequisite.
-            if events
-                .iter()
-                .any(|e| matches!(e.fact, Fact::Started { role: Role::I }))
-            {
-                for role in [Role::S, Role::I] {
+            for role in [Role::S, Role::I] {
+                if !events[..index]
+                    .iter()
+                    .any(|e| matches!(e.fact, Fact::NotStarted { role: r, .. } if r == role))
+                {
                     assert!(events[..index].iter().any(
                         |e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == role)
                     ));
+                    if role == Role::I {
+                        assert!(
+                            events[..index].iter().any(|e| matches!(
+                                e.fact,
+                                Fact::ValidationDone { role: Role::I, .. }
+                            ))
+                        );
+                    }
                 }
-                assert!(
-                    events[..index]
-                        .iter()
-                        .any(|e| matches!(e.fact, Fact::ValidationDone { role: Role::I, .. }))
-                );
             }
         }
     }
 }
+#[test]
+fn never_started_pair_members_close_in_every_mode() {
+    isolated("never_started_pair_members_close_in_every_mode", || {
+        run_test(move || async move {
+            let f = Fixture::new();
+            for mode in [
+                Checking::Interactor,
+                Checking::Checker,
+                Checking::InteractorChecker,
+            ] {
+                for failed in [[true, false], [false, true], [true, true]] {
+                    for cancel in [false, true] {
+                        let outcome = run(
+                            &f,
+                            mode,
+                            "hold-before-dialogue",
+                            Case {
+                                pair_spawn_failure: failed,
+                                cancel_decision: cancel,
+                                checker: (mode != Checking::Interactor)
+                                    .then_some((JudgeProfile::Simple, "accepted")),
+                                cleanup: [Some(s::Cleanup::Confirmed); 2],
+                                ..Case::default()
+                            },
+                        )
+                        .await;
+                        let mut facts = Vec::new();
+                        for (role, failed) in [Role::S, Role::I].into_iter().zip(failed) {
+                            if failed {
+                                facts.push(Fact::NotStarted {
+                                    role,
+                                    reason: StartFailure::from_reason(
+                                        &s::NotStarted::CreateFailed {
+                                            api: "spawn",
+                                            raw_error: libc::ENOENT,
+                                        },
+                                    ),
+                                });
+                            }
+                        }
+                        let infrastructure = Fact::Infrastructure {
+                            detail: InfrastructureDetail::new(
+                                InfrastructureKind::NotStarted,
+                                &format!("{:?}", facts[0]),
+                            ),
+                            suppressed: u32::from(failed == [true, true]),
+                        };
+                        let peer = match failed {
+                            [true, false] => Some(Role::I),
+                            [false, true] => Some(Role::S),
+                            _ => None,
+                        };
+                        if let Some(role) = peer {
+                            facts.push(Fact::Started { role });
+                        }
+                        facts.push(infrastructure);
+                        if let Some(role) = peer {
+                            let stop = facts.len() as u64;
+                            facts.extend([
+                                Fact::StopRequested {
+                                    role,
+                                    cause: StopCause::Teardown(Teardown::Infrastructure),
+                                },
+                                Fact::RootExited {
+                                    role,
+                                    status: s::Termination::Signalled {
+                                        signal: libc::SIGKILL,
+                                        core_dumped: false,
+                                    },
+                                    provenance: Provenance::Stopped(stop),
+                                },
+                                Fact::CleanupResult {
+                                    role,
+                                    cleanup: s::Cleanup::Confirmed,
+                                },
+                            ]);
+                            if role == Role::I {
+                                facts.push(Fact::ValidationDone {
+                                    role,
+                                    outcome: ValidationResult::NotRead,
+                                });
+                            }
+                        }
+                        if cancel {
+                            facts.push(Fact::CancelRequested);
+                        }
+                        expect_closed_facts(&outcome, mode, cancel, facts);
+                    }
+                }
+            }
+        })
+    });
+}
+
+fn expect_closed_facts(
+    outcome: &JudgedSession,
+    mode: Checking,
+    cancel: bool,
+    mut facts: Vec<Fact>,
+) {
+    if mode != Checking::Interactor {
+        facts.push(Fact::CheckerSkipped {
+            reason: if cancel {
+                CheckerSkipReason::Cancelled
+            } else {
+                CheckerSkipReason::NotEligible
+            },
+        });
+    }
+    let events: Vec<_> = facts
+        .iter()
+        .enumerate()
+        .map(|(index, fact)| Event {
+            obs_seq: index as u64,
+            decision_pos: if let Fact::ValidationDone { role, .. } = fact {
+                facts
+                    .iter()
+                    .position(|f| matches!(f, Fact::RootExited { role: r, .. } if r == role))
+                    .unwrap() as u64
+            } else {
+                index as u64
+            },
+            fact: fact.clone(),
+        })
+        .collect();
+    assert_eq!(outcome.execution.record.events(), events);
+    assert!(outcome.checker.is_none());
+    assert!(outcome.checker_evidence.is_none());
+    assert!(authority(outcome).is_none());
+    closed(outcome, mode);
+}
+
+#[test]
+fn refused_pair_creation_closes_in_every_mode() {
+    isolated("refused_pair_creation_closes_in_every_mode", || {
+        run_test(move || async move {
+            let f = Fixture::new();
+            for mode in [
+                Checking::Interactor,
+                Checking::Checker,
+                Checking::InteractorChecker,
+            ] {
+                for (no_creator, cancel) in [(true, false), (true, true), (false, true)] {
+                    let outcome = run(
+                        &f,
+                        mode,
+                        "accepted",
+                        Case {
+                            no_creator,
+                            cancel_before_start: cancel,
+                            checker: (mode != Checking::Interactor)
+                                .then_some((JudgeProfile::Simple, "accepted")),
+                            ..Case::default()
+                        },
+                    )
+                    .await;
+                    let reason = StartFailure::from_reason(&if no_creator {
+                        s::NotStarted::Worker
+                    } else {
+                        s::NotStarted::CancelledBeforeStart
+                    });
+                    let mut facts = Vec::new();
+                    if !no_creator {
+                        facts.push(Fact::CancelRequested);
+                    }
+                    for role in [Role::S, Role::I] {
+                        facts.push(Fact::NotStarted {
+                            role,
+                            reason: reason.clone(),
+                        });
+                    }
+                    if no_creator {
+                        facts.push(Fact::Infrastructure {
+                            detail: InfrastructureDetail::new(
+                                InfrastructureKind::NotStarted,
+                                &format!("{:?}", facts[0]),
+                            ),
+                            suppressed: 1,
+                        });
+                        if cancel {
+                            facts.push(Fact::CancelRequested);
+                        }
+                    }
+                    expect_closed_facts(&outcome, mode, cancel, facts);
+                }
+            }
+        })
+    });
+}
+
 #[test]
 fn authority_modes_and_checker_copies() {
     isolated("authority_modes_and_checker_copies", || {
