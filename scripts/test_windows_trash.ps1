@@ -19,7 +19,7 @@ $letter = @('R', 'S', 'T', 'U', 'V', 'W', 'Y', 'Z') | Where-Object {
 } | Select-Object -First 1
 if (!$letter) { throw 'no unused drive letter for disposable volume' }
 $volumeRoot = "${letter}:\"
-$recycleBin = Join-Path $volumeRoot '$Recycle.Bin'
+$recycleBin = "${letter}:\`$Recycle.Bin"
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $vhd = Join-Path $env:RUNNER_TEMP ('cpf-trash-' + [guid]::NewGuid().ToString() + '.vhd')
 $diskScript = Join-Path $env:RUNNER_TEMP ('cpf-diskpart-' + [guid]::NewGuid().ToString() + '.txt')
@@ -47,7 +47,7 @@ function Show-TrashEvidence([string] $Phase) {
         Get-ChildItem -LiteralPath $recycleBin -Force -Recurse |
             Select-Object FullName, Mode, Length |
             Format-Table -AutoSize | Out-String -Width 4096 | Write-Host
-        $userBin = Join-Path $recycleBin $sid
+        $userBin = "$recycleBin\$sid"
         if (Test-Path -LiteralPath $userBin) {
             Get-Acl -LiteralPath $userBin |
                 Format-List Owner, AccessToString | Out-String | Write-Host
