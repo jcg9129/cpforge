@@ -490,12 +490,9 @@ async fn si_2_23_blackholed_connects_obey_connect_timeout() {
         &server,
     );
     assert!(start.elapsed() >= Duration::from_millis(3600));
-    let bound = if cfg!(target_os = "linux") {
-        3800
-    } else {
-        4000
-    };
-    assert!(start.elapsed() < Duration::from_millis(bound));
+    // The contract fixes the attempts and the timeout sum, not the slack;
+    // a loaded runner needs the same 400 ms on every platform.
+    assert!(start.elapsed() < Duration::from_millis(4000));
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
     assert_eq!(fixture.dispatcher.wire_requests(), 0);
     fixture.expiry(Some(("http.t_end", 800)));

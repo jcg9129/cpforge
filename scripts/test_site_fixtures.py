@@ -447,7 +447,8 @@ class PublishLogicTests(TemporaryTest):
                     with self.assertRaisesRegex(SystemExit, "published, prerelease and mutable"):
                         exec(compile(source, "<fixture-release-step>", "exec"), {})
 
-    @unittest.skipUnless(shutil.which("bash"), "workflow shell is Bash")
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt",
+                         "the site-fixtures job runs its Bash steps on Linux only")
     def test_fork_gate_prints_exact_skip_without_any_following_work(self):
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
         gate = workflow.split("\n  site-fixtures:\n")[1].split("        run: |\n", 1)[1]
