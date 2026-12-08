@@ -374,6 +374,69 @@ fn phase_three_judged_test_cap_follows_the_windows_platform_refusal() {
 }
 
 #[test]
+fn phase_three_repeat_and_ordinary_test_caps_follow_platform_refusal() {
+    for ordinary in [false, true] {
+        let f = Fixture::new();
+        let count = if ordinary { 10_000 } else { 137 };
+        if ordinary {
+            f.write(
+                "problems/A/problem.toml",
+                "schema=1\n[problem]\nid='local:A'\n[config]\nlanguage='cpp'\n",
+            );
+            f.write("problems/A/main.cpp", "int main() {}\n");
+        } else {
+            f.write(
+                "cpforge.toml",
+                "schema=1\n[commands.cap]\nargv=['unused']\nrepeat=73\nfor_each_test=true\n",
+            );
+        }
+        let mut catalog = String::from("schema=1\n");
+        for i in 0..count {
+            writeln!(catalog, "[[test]]\nid='t{i}'\ninput='tests/t{i}.in'\nanswer='tests/t{i}.ans'\norigin='custom'\nenabled=true").unwrap();
+        }
+        f.write("problems/A/tests.toml", &catalog);
+        let before = fs::read(f.path(".cpforge/job-seq")).unwrap();
+        let checked = f.run(&["--problem", "A", "config", "check"]);
+        assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+        let args = if ordinary {
+            vec!["--problem", "A", "test", "--json"]
+        } else {
+            vec!["--problem", "A", "cmd", "cap", "--json"]
+        };
+        let output = f.run(&args);
+        let doc = document(&output);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(if cfg!(windows) { 10 } else { 7 }),
+            "{output:?}"
+        );
+        assert_eq!(
+            doc["refusal"]["class"],
+            if cfg!(windows) {
+                "infrastructure"
+            } else {
+                "config"
+            }
+        );
+        assert_eq!(
+            stderr.contains("unsupported platform"),
+            cfg!(windows),
+            "{stderr}"
+        );
+        assert_eq!(
+            stderr.contains("10 000 execution cap"),
+            !cfg!(windows),
+            "{stderr}"
+        );
+        assert_eq!(doc["outcome"], "refused");
+        assert_eq!(doc["job"], Value::Null);
+        f.no_admission(&before);
+        assert!(!f.path(".cpforge/lock").exists());
+    }
+}
+
+#[test]
 fn subtasks_are_unknown_configuration_before_admission() {
     let fixture = Fixture::new();
     fixture.problem("[check]\nsubtasks = []\n");

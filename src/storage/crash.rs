@@ -437,6 +437,13 @@ pub(crate) fn judge_fault(point: &str) -> std::io::Result<()> {
         return Ok(());
     }
     match point {
+        "report_read" => {
+            #[cfg(unix)]
+            let code = libc::EIO;
+            #[cfg(not(unix))]
+            let code = 1117; // Windows ERROR_IO_DEVICE.
+            Err(std::io::Error::from_raw_os_error(code))
+        }
         "output_write" => {
             #[cfg(unix)]
             let code = libc::ENOSPC;

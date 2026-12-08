@@ -318,7 +318,11 @@ impl ReportRequest {
             _ => None,
         };
         let mut bytes = Vec::new();
-        let read = open_regular(&path).and_then(|file| file.take(65_537).read_to_end(&mut bytes));
+        let read = open_regular(&path).and_then(|file| {
+            #[cfg(feature = "storage-test-hooks")]
+            crate::storage::crash::judge_fault("report_read")?;
+            file.take(65_537).read_to_end(&mut bytes)
+        });
         evidence.report.bytes = bytes.len() as u64;
         if let Err(error) = read {
             evidence.read = reject(&error).map_or(

@@ -1479,6 +1479,9 @@ fn file_io_api_preserves_literal_names_and_problem_provenance() {
         );
         assert_eq!(io.value.input.is_some(), fields.contains("input ="));
         assert_eq!(io.value.output.is_some(), fields.contains("output ="));
+        if fields.contains("résultat.txt") {
+            assert_eq!(io.value.output.as_ref().unwrap().as_str(), "résultat.txt");
+        }
         if fields.contains("{literal}") {
             assert_eq!(io.value.input.unwrap().as_str(), "{literal}.in");
         }

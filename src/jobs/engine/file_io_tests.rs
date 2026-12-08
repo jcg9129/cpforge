@@ -222,6 +222,7 @@ fn portable_file_rows() {
     drop(supervisor::persistence_credit().unwrap());
     run_test(move || async move {
         collection_rows().await;
+        collection_exhausts_exactly_three_attempts().await;
         removal_rows().await;
         for (point, cancel) in [
             ("file_io.listing.entry", true),
@@ -729,4 +730,67 @@ async fn staging_row(after_job: bool) {
             .iter()
             .all(|(_, thread)| *thread == worker)
     );
+}
+
+async fn collection_exhausts_exactly_three_attempts() {
+    let f = Fixture::new();
+    let counts = Arc::new(Mutex::new(
+        std::collections::BTreeMap::<&'static str, usize>::new(),
+    ));
+    let observed = counts.clone();
+    let job = engine(&f, 1, false, 256 << 20).observe(move |point| {
+        if let Point::FileIo { point, .. } = point {
+            *observed.lock().unwrap().entry(point).or_default() += 1;
+        }
+    });
+    let budget = job.ready.budget.clone();
+    // Native listing opens a fresh directory descriptor between file opens;
+    // leave those opens successful so every attempt reaches its listing.
+    let faults = if cfg!(unix) {
+        "file_io.open=ENOENT@1,file_io.open=ENOENT@3,file_io.open=ENOENT@5"
+    } else {
+        "file_io.open=ENOENT"
+    };
+    let result = run_files(
+        job,
+        &mut Files {
+            faults,
+            ..Files::default()
+        },
+    )
+    .await;
+    header(result.data(), 1, false, 10);
+    assert_eq!(
+        result.data().tests[0].output_file,
+        Some(report::OutputFile::NotCollected {
+            reason: report::CollectionFailure::Unstable,
+            os_error: None,
+        })
+    );
+    assert_eq!(
+        result.data().tests[0].check.as_ref().unwrap().kind,
+        report::CheckKind::CheckError { os_error: None }
+    );
+    assert_eq!(
+        result.data().tests[0].verdict,
+        Some(report::TestVerdict::Infrastructure)
+    );
+    assert_eq!(result.data().result.verdict, JobVerdict::Infrastructure);
+    let counts = counts.lock().unwrap().clone();
+    for point in [
+        "file_io.type_check",
+        "file_io.before_listing",
+        "file_io.after_listing",
+    ] {
+        assert_eq!(counts.get(point), Some(&3), "{counts:?}");
+    }
+    assert_eq!(
+        counts.get("file_io.open"),
+        Some(&if cfg!(unix) { 6 } else { 3 }),
+        "{counts:?}"
+    );
+    report::wire::encode_report(&result).unwrap();
+    drop(result);
+    released_budget(&budget).await;
+    idle().await;
 }

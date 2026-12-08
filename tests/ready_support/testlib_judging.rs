@@ -663,3 +663,340 @@ fn cwd_limit_runs_after_report_extraction_and_staged_copy_removal() {
         }
     });
 }
+
+fn checker_failure(report: &cpforge::jobs::engine::FinalizedReport, reason: R, class: C) {
+    let data = report.data();
+    assert_eq!(data.tests.len(), 1);
+    assert_eq!(data.result.counts.tests, 1);
+    assert_eq!(data.result.counts.by_verdict.checker_failed, 1);
+    assert_eq!(data.result.verdict, r::JobVerdict::CheckerFailed);
+    assert_eq!(data.details.pre_delivery_exit.code, 5);
+    assert_eq!(data.tests[0].verdict, Some(TestVerdict::CheckerFailed));
+    assert_eq!(data.tests[0].judges.len(), 1);
+    assert_eq!(data.tests[0].judges[0].result, Some(failed(class, reason)));
+    assert_eq!(
+        data.tests[0].check.as_ref().unwrap().kind,
+        r::CheckKind::Judged {
+            outcome: Box::new(r::JudgedCheck::JudgeFailed {
+                class,
+                reason,
+                role: r::JudgeRole::Checker,
+            })
+        }
+    );
+    assert_eq!(data.result.counts.primary.planned, 3);
+    assert_eq!(data.result.counts.primary.started, 3);
+    assert_eq!(data.result.counts.primary.skipped, 0);
+    assert_eq!(data.executions.len(), 3);
+    for execution in &data.executions {
+        assert_eq!(execution.result.coverage, r::Coverage::Started);
+    }
+    r::wire::encode_report(report).unwrap();
+}
+
+#[test]
+fn large_report_reads_only_cap_plus_one() {
+    run_test(move || async move {
+        let f = Fixture::new();
+        let ready = ready(
+            &f,
+            "FILE *f = fopen(argv[4], \"wb\"); for (int i = 0; i < 1048576; ++i) fputc('x', f); fclose(f); std::_Exit(0);",
+            "",
+            None,
+            false,
+        );
+        let dir = ready.dir.clone();
+        let report = run(*ready).await;
+        checker_failure(&report, R::ReportTooLarge, C::ReportInvalid);
+        let judge = &report.data().tests[0].judges[0];
+        let extracted = judge.report.as_ref().unwrap();
+        assert_eq!(extracted.bytes, 65_537);
+        assert_eq!(extracted.path, None);
+        assert_eq!(extracted.encoding, None);
+        let execution = &report.data().executions[judge.execution as usize];
+        let run = dir.join(execution.run.as_ref().unwrap().as_str());
+        assert!(!run.join("judge").join("report").exists());
+    });
+}
+
+#[test]
+fn stderr_never_substitutes_for_report() {
+    run_test(move || async move {
+        const DIAGNOSTIC: &[u8] = b"<result outcome='accepted'>accepted</result>";
+        for (body, reason) in [
+            (
+                "fputs(\"<result outcome='accepted'>accepted</result>\", stderr); fflush(stderr); std::_Exit(0);",
+                R::ReportMissing,
+            ),
+            (
+                "FILE *f = fopen(argv[4], \"wb\"); fputs(\"<result\", f); fclose(f); fputs(\"<result outcome='accepted'>accepted</result>\", stderr); fflush(stderr); std::_Exit(0);",
+                R::ReportMalformed,
+            ),
+        ] {
+            let f = Fixture::new();
+            let ready = ready(&f, body, "", None, false);
+            let dir = ready.dir.clone();
+            let report = run(*ready).await;
+            checker_failure(&report, reason, C::ReportInvalid);
+            let judge = &report.data().tests[0].judges[0];
+            assert_eq!(judge.message, None);
+            assert_eq!(judge.stderr, Some(r::JudgeText::new(DIAGNOSTIC, 1024)));
+            let execution = &report.data().executions[judge.execution as usize];
+            assert_eq!(
+                fs::read(
+                    dir.join(execution.run.as_ref().unwrap().as_str())
+                        .join("out")
+                        .join("stderr")
+                )
+                .unwrap(),
+                DIAGNOSTIC
+            );
+        }
+    });
+}
+
+#[test]
+fn validator_signal_and_deadline_are_validation_failed() {
+    run_test(move || async move {
+        for (action, class) in [
+            (
+                "raise(SIGKILL);",
+                r::RunClass::Signal {
+                    signal: libc::SIGKILL,
+                    core_dumped: false,
+                },
+            ),
+            ("sleep(60);", r::RunClass::WallDeadline),
+        ] {
+            let f = Fixture::new();
+            drop(ready(&f, "quitf(_ok, \"ok\");", "", Some("1\n"), false));
+            f.write("problem/validator.cpp", &format!("#include <unistd.h>\n#include <csignal>\n#include \"testlib.h\"\nint main(int argc, char **argv) {{ registerValidation(argc, argv); fputs(\"validator diagnostic\", stderr); fflush(stderr); {action} }}\n"));
+            let config = fs::read_to_string(f.path("problem/problem.toml")).unwrap();
+            f.write(
+                "problem/problem.toml",
+                &config.replace(
+                    "profile = 'testlib' }",
+                    "profile = 'testlib', deadline_s = '0.2s' }",
+                ),
+            );
+            let ready = reload(&f, &["a"]);
+            let dir = ready.dir.clone();
+            let report = run(*ready).await;
+            let data = report.data();
+            let test = &data.tests[0];
+            assert_eq!(
+                test.validation.as_ref().unwrap().outcome,
+                r::ValidationOutcome::ValidationFailed
+            );
+            assert_eq!(
+                test.validation.as_ref().unwrap().stderr,
+                Some(r::JudgeText::new(b"validator diagnostic", 1024))
+            );
+            let validation = &data.executions[test.validation.as_ref().unwrap().execution as usize];
+            assert_eq!(validation.result.coverage, r::Coverage::Started);
+            assert_eq!(validation.result.class, Some(class));
+            assert_eq!(
+                fs::read(
+                    dir.join(validation.run.as_ref().unwrap().as_str())
+                        .join("out")
+                        .join("stderr")
+                )
+                .unwrap(),
+                b"validator diagnostic"
+            );
+            assert_eq!(test.verdict, Some(TestVerdict::CheckerFailed));
+            assert_eq!(data.result.verdict, r::JobVerdict::CheckerFailed);
+            assert_eq!(data.details.pre_delivery_exit.code, 5);
+            assert_eq!(data.result.counts.primary.planned, 5);
+            assert_eq!(data.result.counts.primary.started, 3);
+            assert_eq!(data.result.counts.primary.skipped, 2);
+            assert_eq!(data.result.counts.by_verdict.checker_failed, 1);
+            assert_eq!(
+                test.check.as_ref().unwrap().kind,
+                r::CheckKind::Judged {
+                    outcome: Box::new(r::JudgedCheck::JudgeFailed {
+                        class: C::TestDataError,
+                        role: r::JudgeRole::Validator,
+                        reason: R::ValidationFailed
+                    })
+                }
+            );
+            let skipped: Vec<_> = data
+                .executions
+                .iter()
+                .filter(|e| matches!(e.plan.role, Role::Test { .. } | Role::Checker { .. }))
+                .collect();
+            assert_eq!(skipped.len(), 2);
+            for execution in skipped {
+                assert_eq!(
+                    execution.result.coverage,
+                    r::Coverage::Skipped {
+                        reason: r::SkipReason::InputNotValidated
+                    }
+                );
+                assert_eq!(execution.run, None);
+            }
+            r::wire::encode_report(&report).unwrap();
+        }
+    });
+}
+
+#[test]
+fn real_checker_crash_and_hostile_report_matrix() {
+    run_test(move || async move {
+        let cases = [
+            (
+                raw!(
+                    "<?xml version='1.0' encoding='koi8-r'?><result outcome='accepted'/>",
+                    "0"
+                ),
+                R::ReportUndecodable,
+            ),
+            (
+                raw!("<result outcome='accepted'>\\xff</result>", "0"),
+                R::ReportUndecodable,
+            ),
+            (
+                raw!(
+                    "<?xml version='1.0' encoding='windows-1251'?><result outcome='accepted'>\\x98</result>",
+                    "0"
+                ),
+                R::ReportUndecodable,
+            ),
+            (
+                raw!(
+                    "<?xml version='1.0' encoding='utf-8'?><result outcome='accepted'>\\xc0\\xaf</result>",
+                    "0"
+                ),
+                R::ReportUndecodable,
+            ),
+            (raw!("<result outcome='accepted'>", "0"), R::ReportMalformed),
+            (
+                raw!(
+                    "<!DOCTYPE result [<!ENTITY x 'ok'>]><result outcome='accepted'>&x;</result>",
+                    "0"
+                ),
+                R::ReportMalformed,
+            ),
+            (
+                raw!("<?instruction value?><result outcome='accepted'/>", "0"),
+                R::ReportMalformed,
+            ),
+            (
+                raw!("<result outcome='accepted'>&nbsp;</result>", "0"),
+                R::ReportMalformed,
+            ),
+            (raw!("<verdict outcome='accepted'/>", "0"), R::ReportSchema),
+            (raw!("<result outcome='unknown'/>", "0"), R::ReportSchema),
+            (
+                raw!("<result outcome='accepted' points='1'/>", "0"),
+                R::ReportSchema,
+            ),
+            (
+                raw!("<result outcome='points' points='1' pctype='2'/>", "7"),
+                R::ReportSchema,
+            ),
+            (
+                raw!("<result outcome='accepted'><child/></result>", "0"),
+                R::ReportSchema,
+            ),
+        ];
+        assert_eq!(cases.len(), 13);
+        for (body, reason) in cases {
+            let f = Fixture::new();
+            let report = run(*ready(&f, body, POINTS, None, false)).await;
+            checker_failure(&report, reason, C::ReportInvalid);
+            assert_eq!(report.data().tests[0].judges[0].message, None);
+            assert_eq!(report.data().result.counts.primary.started, 3);
+        }
+        for (action, reason) in [
+            ("sleep(60);", R::WallDeadline),
+            (
+                "for (;;) { fputs(\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", stdout); fflush(stdout); }",
+                R::OutputBudget,
+            ),
+        ] {
+            let f = Fixture::new();
+            let body = format!(
+                "FILE *f = fopen(argv[4], \"wb\"); fputs(\"<result outcome='accepted'/>\", f); fclose(f); {action}"
+            );
+            drop(ready(&f, &body, "", None, false));
+            let config = fs::read_to_string(f.path("problem/problem.toml")).unwrap();
+            f.write(
+                "problem/problem.toml",
+                &config.replace(
+                    "profile = 'testlib' }",
+                    "profile = 'testlib', deadline_s = '2s', stdout_cap = 4096 }",
+                ),
+            );
+            let ready = reload(&f, &["a"]);
+            let dir = ready.dir.clone();
+            let report = run(*ready).await;
+            checker_failure(&report, reason, C::Crashed);
+            let judge = &report.data().tests[0].judges[0];
+            assert_eq!(judge.report, None);
+            assert_eq!(judge.message, None);
+            let execution = &report.data().executions[judge.execution as usize];
+            assert!(
+                !dir.join(execution.run.as_ref().unwrap().as_str())
+                    .join("judge")
+                    .join("report")
+                    .exists()
+            );
+        }
+    });
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn report_read_eio_is_cpf_infrastructure() {
+    const CHILD: &str = "CPF_REPORT_READ_EIO_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let name = "testlib_judging::report_read_eio_is_cpf_infrastructure";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--test-threads=1", "--nocapture"])
+            .env(CHILD, "1")
+            .env("CPF_STORAGE_JUDGE_FAULT", "report_read")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
+    run_test(move || async move {
+        let f = Fixture::new();
+        let ready = ready(&f, "quitf(_ok, \"ok\");", "", None, false);
+        let dir = ready.dir.clone();
+        let report = run(*ready).await;
+        let data = report.data();
+        let test = &data.tests[0];
+        assert_eq!(test.verdict, Some(TestVerdict::Infrastructure));
+        assert_eq!(
+            test.check.as_ref().unwrap().kind,
+            r::CheckKind::CheckError {
+                os_error: Some(libc::EIO)
+            }
+        );
+        assert_eq!(
+            test.judges[0].result,
+            Some(JudgeResult::NotRead {
+                reason: r::JudgeNotRead::ExtractionFailed
+            })
+        );
+        assert_eq!(test.judges[0].report.as_ref().unwrap().path, None);
+        assert_eq!(test.judges[0].report.as_ref().unwrap().bytes, 0);
+        assert_eq!(data.result.verdict, r::JobVerdict::Infrastructure);
+        assert_eq!(data.details.pre_delivery_exit.code, 10);
+        let execution = &data.executions[test.judges[0].execution as usize];
+        assert!(
+            !dir.join(execution.run.as_ref().unwrap().as_str())
+                .join("judge")
+                .join("report")
+                .exists()
+        );
+        r::wire::encode_report(&report).unwrap();
+    });
+}

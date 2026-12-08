@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 #[path = "../../../tests/ready_support/mod.rs"]
 #[allow(dead_code)]
 #[allow(clippy::duplicate_mod)] // Other wire and engine tests share this fixture.
-mod ready_support;
+pub(super) mod ready_support;
 
 pub(super) fn identity() -> e::JobIdentity {
     e::JobIdentity {

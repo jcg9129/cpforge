@@ -49,22 +49,31 @@ impl Fixture {
         fs::write(path, bytes).unwrap();
     }
     fn run(&self, args: &[&str], code: i32) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cpf"))
+        self.run_command(self.command(args), args, code)
+    }
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cpf"));
+        command
             .current_dir(&self.0)
             .args(["--config", "user.toml"])
             .args(args)
             .env_remove("CPF_STORAGE_CRASH_AT")
             .env_remove("CPF_STORAGE_PAUSE_AT")
+            .env_remove("CPF_STORAGE_DELIVERY_FAULT")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdout = child.stdout.take().unwrap();
+            .stderr(Stdio::piped());
+        command
+    }
+    fn run_command(&self, mut command: Command, args: &[&str], code: i32) -> Output {
+        let mut child = command.spawn().unwrap();
+        let stdout = child.stdout.take();
         let mut stderr = child.stderr.take().unwrap();
         let out = std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            stdout.read_to_end(&mut bytes).unwrap();
+            if let Some(mut stdout) = stdout {
+                stdout.read_to_end(&mut bytes).unwrap();
+            }
             bytes
         });
         let err = std::thread::spawn(move || {
@@ -977,4 +986,89 @@ fn saved_failure_bytes_and_identities_survive_job_maintenance() {
         snapshot(&failure, &mut after);
         assert_eq!(after, before);
     }
+}
+
+#[test]
+fn listing_json_closed_stdout_exits_eleven() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "isolated_listing_json_closed_stdout",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+}
+
+#[test]
+#[ignore = "runs single-threaded through listing_json_closed_stdout_exits_eleven"]
+fn isolated_listing_json_closed_stdout() {
+    fn broken_stdout() -> Stdio {
+        #[cfg(unix)]
+        {
+            use std::os::fd::FromRawFd;
+            let mut handles = [-1; 2];
+            // SAFETY: writable storage for both descriptors; this isolated test
+            // owns them and drops the reader before creating the child.
+            assert_eq!(unsafe { libc::pipe(handles.as_mut_ptr()) }, 0);
+            unsafe {
+                drop(fs::File::from_raw_fd(handles[0]));
+                Stdio::from(fs::File::from_raw_fd(handles[1]))
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::FromRawHandle;
+            use windows_sys::Win32::System::Pipes::CreatePipe;
+            let mut reader = std::ptr::null_mut();
+            let mut writer = std::ptr::null_mut();
+            // SAFETY: writable outputs and default pipe attributes.
+            assert_ne!(
+                unsafe { CreatePipe(&mut reader, &mut writer, std::ptr::null(), 0) },
+                0
+            );
+            // SAFETY: the two handles are distinct and exclusively owned here.
+            unsafe {
+                drop(fs::File::from_raw_handle(reader));
+                Stdio::from(fs::File::from_raw_handle(writer))
+            }
+        }
+    }
+    let f = Fixture::new();
+    f.failure(0);
+    let mut before = BTreeMap::new();
+    snapshot(&f.0, &mut before);
+    let args = ["stress", "ls", "--problem", "A", "--json"];
+    let mut command = f.command(&args);
+    command.stdout(broken_stdout());
+    let output = f.run_command(command, &args, 11);
+    assert_eq!(output.stdout, b"");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("hashes are not verified"), "{stderr}");
+    assert!(stderr.contains("cannot deliver machine output"), "{stderr}");
+    #[cfg(feature = "storage-test-hooks")]
+    {
+        let mut command = f.command(&args);
+        command.env("CPF_STORAGE_DELIVERY_FAULT", "delivery.write");
+        let output = f.run_command(command, &args, 11);
+        assert_eq!(output.stdout, b"");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("hashes are not verified"), "{stderr}");
+        assert!(
+            stderr.contains("injected delivery.write failure"),
+            "{stderr}"
+        );
+    }
+    let mut after = BTreeMap::new();
+    snapshot(&f.0, &mut after);
+    assert_eq!(after, before);
+    assert!(!f.path(".cpforge/runs").exists());
+    assert!(!f.path(".cpforge/lock").exists());
 }

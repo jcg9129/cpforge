@@ -138,6 +138,64 @@ mod tests {
     use crate::storage::job::{Epoch, JobId};
 
     #[test]
+    fn status_lists_are_uncapped() {
+        let minimal = || ProblemStatus {
+            problem: "local:p".into(),
+            tags: Vec::new(),
+            user_status: None,
+            missing: Vec::new(),
+            untracked: Vec::new(),
+            diagnostics: Vec::new(),
+            findings: Vec::new(),
+            fact_state: "missing",
+            comparison: "unknown",
+            judge: "unknown",
+            fact: None,
+            submit: crate::submit::inspect::Status::none(),
+            fetch: None,
+        };
+        let problems: Vec<_> = (0..10_001)
+            .map(|i| ProblemStatus {
+                problem: format!("local:p{i}"),
+                ..minimal()
+            })
+            .collect();
+        let bytes = encode_status("unix", &problems).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["problems"].as_array().unwrap().len(), 10_001);
+        assert_eq!(value["problems"][10_000]["problem"], "local:p10000");
+        for (i, entry) in value["problems"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(entry["problem"], format!("local:p{i}"));
+            assert_eq!(entry.as_object().unwrap().len(), 10);
+        }
+        assert!(value.get("truncated").is_none());
+        let paths = |prefix| {
+            (0..10_001)
+                .map(|i| PathBuf::from(format!("{prefix}{}-{i}", "p".repeat(200))))
+                .collect()
+        };
+        let problem = ProblemStatus {
+            missing: paths("missing-"),
+            untracked: paths("untracked-"),
+            ..minimal()
+        };
+        let bytes = encode_status("unix", &[problem]).unwrap();
+        assert!(bytes.len() > 80 * 1024);
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        for (key, prefix) in [
+            ("missing_registered", "missing-"),
+            ("untracked", "untracked-"),
+        ] {
+            let entries = value["problems"][0][key].as_array().unwrap();
+            assert_eq!(entries.len(), 10_001);
+            for (i, entry) in entries.iter().enumerate() {
+                assert_eq!(entry["utf8"], format!("{prefix}{}-{i}", "p".repeat(200)));
+            }
+        }
+        assert_eq!(value["problems"][0].as_object().unwrap().len(), 10);
+    }
+
+    #[test]
     fn canonical_status_document_matches_fixture() {
         let fact = FactRecord {
             epoch: Epoch::parse("0123456789abcdef0123456789abcdef").unwrap(),

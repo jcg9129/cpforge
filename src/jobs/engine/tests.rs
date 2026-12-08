@@ -1414,6 +1414,40 @@ fn report_reservation_is_twice_the_plan_bound_plus_run_reservations() {
 }
 
 #[test]
+fn submit_report_reservation_uses_submit_header_before_admission() {
+    runtime(async {
+        let f = Fixture::new();
+        let engine = command_engine(&f, CommandKind::Submit, 1, false);
+        let budget = engine.ready.budget.clone();
+        let reserved = Arc::new(std::sync::Mutex::new(None));
+        let observed = reserved.clone();
+        let observed_budget = budget.clone();
+        let engine = engine.observe(move |point| {
+            if point == Point::AfterAdmission(0) {
+                *observed.lock().unwrap() = Some(observed_budget.usage().reserved);
+            }
+        });
+        let mut fake = Fake::default();
+        let report = run(engine, &mut fake).await;
+        // H_submit = 145 KiB, one execution = 9 KiB; both copies reserved.
+        assert_eq!(*reserved.lock().unwrap(), Some(315_392));
+        assert_eq!(
+            *reserved.lock().unwrap(),
+            Some(2 * crate::report::wire::report_data_bound(report.data()).unwrap() as u64)
+        );
+        assert_eq!(report.data().command, JobKind::Submit);
+        assert_eq!(report.data().executions.len(), 1);
+        assert_eq!(
+            report.data().executions[0].result.coverage,
+            Coverage::Started
+        );
+        assert_eq!(report.data().details.pre_delivery_exit.code, 0);
+        drop(report);
+        released_budget(&budget).await;
+    });
+}
+
+#[test]
 fn unmapped_supervisor_failure_is_internal_with_record_retained() {
     let f = Fixture::new();
     let report = runtime(run(

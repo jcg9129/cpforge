@@ -35,10 +35,14 @@ impl Fixture {
         self.write("replay.json", serde_json::to_vec(exchanges).unwrap());
     }
     fn command(&self, args: &[&str]) -> Command {
+        self.command_with_config(args, true)
+    }
+    fn command_with_config(&self, args: &[&str], explicit: bool) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_cpf"));
+        if explicit {
+            c.arg("--config").arg(self.path("user.toml"));
+        }
         c.current_dir(&self.0.0)
-            .arg("--config")
-            .arg(self.path("user.toml"))
             .args(args)
             .env("CPF_HTTP_REPLAY", self.path("replay.json"))
             .env("CPF_CACHE_DIR", self.path("permit"))
@@ -1842,4 +1846,155 @@ fn fetch_creates_no_helper_process() {
         assert_eq!(doc["network"]["wire_requests"], 1);
         assert_eq!(fs::read(f.path("spawn-count")).unwrap(), b"0");
     }
+}
+
+#[test]
+fn ambiguous_refetch_exits_nine_without_changes() {
+    let f = Fixture::new();
+    let page = body("atcoder");
+    f.fetch(&page);
+    let path = format!("{DIR}/tests.toml");
+    let mut catalog: toml_edit::DocumentMut =
+        fs::read_to_string(f.path(&path)).unwrap().parse().unwrap();
+    let first = catalog["test"]
+        .as_array_of_tables()
+        .unwrap()
+        .get(0)
+        .unwrap()
+        .clone();
+    let mut duplicate = first.clone();
+    duplicate["id"] = toml_edit::value("duplicate");
+    duplicate["input"] = toml_edit::value("tests/duplicate.in");
+    duplicate["answer"] = toml_edit::value("tests/duplicate.ans");
+    for (key, dest) in [
+        ("input", "tests/duplicate.in"),
+        ("answer", "tests/duplicate.ans"),
+    ] {
+        f.write(
+            &format!("{DIR}/{dest}"),
+            fs::read(f.path(&format!("{DIR}/{}", first[key].as_str().unwrap()))).unwrap(),
+        );
+    }
+    catalog["test"]
+        .as_array_of_tables_mut()
+        .unwrap()
+        .push(duplicate);
+    f.write(&path, catalog.to_string());
+    let problem = tree(&f.path(DIR));
+    let histories = f.histories();
+    f.replay(&[exchange(URL, 200, &page.replace("1 2", "9 8"))]);
+    let doc = f.json(&["fetch", URL, "--json"], 9);
+    assert_eq!(doc["problems"][0]["outcome"], "conflict");
+    assert_eq!(doc["problems"][0]["txn"], Value::Null);
+    assert!(
+        doc["problems"][0]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["kind"] == "duplicate_ordinal")
+    );
+    assert_eq!(tree(&f.path(DIR)), problem);
+    assert_eq!(f.histories(), histories);
+    let status = f.json(&["status", ID, "--json"], 0);
+    assert_eq!(status["problems"][0]["fetch"]["outcome"], "conflict");
+}
+
+#[test]
+fn fetch_preserves_local_judging_tables_verbatim() {
+    let f = Fixture::new();
+    f.fetch(&body("atcoder"));
+    let local = "\n[config] # local language and comparator\nlanguage = 'python' # retained\ncompare = { tokens = true } # exact local choice\n[check] # local judging\nkind = 'checker'\nchecker = { program = 'checker', profile = 'testlib' } # no remote role\nscoring = { points = true, scale = 100 }\n";
+    let problem_path = format!("{DIR}/problem.toml");
+    let original = fs::read_to_string(f.path(&problem_path)).unwrap();
+    f.write(&problem_path, format!("{original}{local}"));
+    let contest = "schema=1\n[contest]\nid='atcoder:abc400'\n[user] # private settings\nkeep = 42 # retained verbatim\n[[problem]]\nid='atcoder:abc400_a'\nlabel='A'\n";
+    f.write("contests/atcoder-abc400/contest.toml", contest);
+    let page = body("atcoder").replace("<span class=\"lang-en\">", "<span class=\"lang-en\"><p>This is an interactive problem. Any valid answer is accepted. Absolute error must be small.</p>");
+    assert!(page.contains("This is an interactive problem"));
+    let fetched = f.fetch(&page);
+    for hint in [
+        "interactive_samples_skipped",
+        "tolerance_hint",
+        "multiple_answers_hint",
+    ] {
+        assert!(
+            fetched["problems"][0]["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| warning["kind"] == hint),
+            "{fetched}"
+        );
+    }
+    let after = fs::read_to_string(f.path(&problem_path)).unwrap();
+    assert_eq!(&after[after.find("\n[config]").unwrap()..], local);
+    let doc: toml_edit::DocumentMut = after.parse().unwrap();
+    assert_eq!(doc["check"].as_table().unwrap().len(), 3);
+    assert!(doc["check"].get("validator").is_none());
+    assert!(doc["check"].get("interactor").is_none());
+    assert_eq!(
+        fs::read(f.path("contests/atcoder-abc400/contest.toml")).unwrap(),
+        contest.as_bytes()
+    );
+}
+
+#[test]
+fn fetch_never_runs_enabled_trusted_hooks() {
+    let f = Fixture::new();
+    let root = serde_json::to_string(f.0.0.to_str().unwrap()).unwrap();
+    f.write(
+        "cpforge/config.toml",
+        format!("schema=1\n[hooks]\nenabled=true\ntrusted_workspaces=[{root}]\n"),
+    );
+    f.write("cpforge.toml", "schema=1\n[commands.sentinel]\nargv=['sh', '{workspace}/hook.sh']\n[hooks]\non_switch=['sentinel']\nafter_test=['sentinel']\n");
+    f.write("hook.sh", "printf ran > hook-sentinel\n");
+    f.write(
+        ".cpforge/job-seq",
+        "schema=1\nepoch='0123456789abcdef0123456789abcdef'\nnext='0'\n",
+    );
+    let before = fs::read(f.path(".cpforge/job-seq")).unwrap();
+    let inspect_args = ["config", "show", "--json"];
+    let inspected = f.run_command(
+        f.command_with_config(&inspect_args, false),
+        &inspect_args,
+        0,
+    );
+    let config: Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    assert_eq!(config["config"]["hooks"]["enabled"], true);
+    assert_eq!(config["hooks_disabled_by_config_override"], false);
+    assert_eq!(
+        config["config"]["hooks"]["trusted_workspaces"],
+        json!([
+            serde_json::from_slice::<Value>(&cpforge::report::wire::encode_native(
+                f.0.0.as_os_str()
+            ))
+            .unwrap()
+        ])
+    );
+    f.replay(&[exchange(URL, 200, &body("atcoder"))]);
+    let args = ["fetch", URL, "--json"];
+    let output = f.run_command(f.command_with_config(&args, false), &args, 0);
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["problems"][0]["outcome"], "committed");
+    let catalog: toml_edit::DocumentMut = fs::read_to_string(f.path(&format!("{DIR}/tests.toml")))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(catalog["test"].as_array_of_tables().unwrap().len(), 1);
+    let entry = catalog["test"]
+        .as_array_of_tables()
+        .unwrap()
+        .get(0)
+        .unwrap();
+    assert_eq!(
+        fs::read(f.path(&format!("{DIR}/{}", entry["input"].as_str().unwrap()))).unwrap(),
+        b"1 2\n"
+    );
+    assert_eq!(
+        fs::read(f.path(&format!("{DIR}/{}", entry["answer"].as_str().unwrap()))).unwrap(),
+        b"3\n"
+    );
+    assert!(!f.path("hook-sentinel").exists());
+    assert!(!f.path(".cpforge/runs").exists());
+    assert_eq!(fs::read(f.path(".cpforge/job-seq")).unwrap(), before);
 }

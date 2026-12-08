@@ -369,3 +369,254 @@ fn supplied_judge_fingerprint_validates_wire_form_without_recomputing() {
         assert!(judging::validate_members(&value).is_err());
     }
 }
+
+#[test]
+fn all_six_failure_classes_round_trip() {
+    use r::{JudgeFailClass as C, JudgeReason as R};
+    let rows = [
+        (C::DeclaredFail, R::DeclaredFail, "declared_fail"),
+        (
+            C::ProtocolUnsupported,
+            R::ExitUnsupported,
+            "protocol_unsupported",
+        ),
+        (C::ReportInvalid, R::ReportMalformed, "report_invalid"),
+        (C::ArtefactInvalid, R::ToutMissing, "artefact_invalid"),
+        (C::Crashed, R::Signal, "crashed"),
+        (C::TestDataError, R::ValidationFailed, "test_data_error"),
+    ];
+    assert_eq!(rows.len(), 6);
+    for (class, reason, token) in rows {
+        let evidence = r::JudgeResult::JudgeFailed { class, reason };
+        let bytes = encode(&judging::serialized(&evidence).unwrap());
+        let value = read::read_json(&bytes).unwrap();
+        assert_eq!(value["class"], token);
+        assert_eq!(read::read_judge_result(&value).unwrap(), evidence);
+        // Validator failures live in validation/check, rather than judges[].
+        if class != C::TestDataError {
+            let mut wrapped = judge(Some(evidence));
+            if class == C::ArtefactInvalid {
+                wrapped.role = r::JudgeRole::Interactor;
+            }
+            if class == C::ReportInvalid {
+                wrapped.message = None;
+            }
+            let value = read::read_json(&encode(&judging::judge(&wrapped).unwrap())).unwrap();
+            assert_eq!(value["result"]["class"], token);
+            assert_eq!(read::read_judge(&value).unwrap(), wrapped);
+        }
+        let outcome = r::JudgedCheck::JudgeFailed {
+            class,
+            reason,
+            role: match class {
+                C::TestDataError => r::JudgeRole::Validator,
+                C::ArtefactInvalid => r::JudgeRole::Interactor,
+                _ => r::JudgeRole::Checker,
+            },
+        };
+        let bytes = encode(
+            &schema::check(&r::CheckKind::Judged {
+                outcome: Box::new(outcome.clone()),
+            })
+            .unwrap(),
+        );
+        let value = read::read_json(&bytes).unwrap();
+        assert_eq!(value["class"], token);
+        assert_eq!(read::read_judged_check(&value).unwrap(), outcome);
+    }
+}
+
+#[test]
+fn nanounit_aggregation_and_score_wire_edges() {
+    let scale = r::Score::parse("1").unwrap();
+    let aggregate = r::aggregate_score(
+        r::Scoring::Points {
+            scale,
+            aggregation: r::Aggregation::Sum,
+        },
+        &[
+            r::Score::parse("0.999999999"),
+            r::Score::parse("0.000000001"),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        aggregate,
+        r::AggregateScore::Points {
+            aggregation: r::Aggregation::Sum,
+            value: scale,
+            max: r::Score::parse("2").unwrap(),
+            full: false,
+        }
+    );
+    let value = read::read_json(&encode(&judging::serialized(&aggregate).unwrap())).unwrap();
+    assert_eq!(value["value"], "1");
+    assert_eq!(scale.nanounits(), 1_000_000_000);
+    for (text, units) in [
+        ("0", 0),
+        ("0.000000001", 1),
+        ("12.5", 12_500_000_000),
+        ("10000000000000", 10_000_000_000_000 * r::Score::UNIT),
+        ("99999999999999.999999999", r::Score::MAX),
+    ] {
+        let score = r::Score::new(units).unwrap();
+        assert_eq!(r::Score::parse(text), Some(score));
+        let bytes = encode(&judging::serialized(&score).unwrap());
+        assert_eq!(bytes, format!("\"{text}\"").as_bytes());
+        let decoded: r::Score = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(decoded.nanounits(), units);
+    }
+    for invalid in ["012", "1.50", "1.", ".5", "-1", "1e3"] {
+        let bytes = serde_json::to_vec(invalid).unwrap();
+        assert!(
+            serde_json::from_slice::<r::Score>(&bytes).is_err(),
+            "{invalid}"
+        );
+    }
+    assert!(serde_json::from_slice::<r::Score>(b"12.5").is_err());
+}
+
+#[test]
+fn display_profiles_change_only_target_check_display() {
+    let fixture = tests::ready_support::Fixture::new();
+    fixture.write("problem/main.py", "pass\n");
+    let mut report = tests::passing();
+    report.target = Some(fixture.target("python", ""));
+    report.comparator = None;
+    report.tests[0].verdict = Some(r::TestVerdict::PresentationError);
+    report.tests[0].check = Some(r::CheckOutcome {
+        kind: r::CheckKind::Judged {
+            outcome: Box::new(r::JudgedCheck::Rejected {
+                fail: r::JudgeFail::PresentationError,
+                role: r::JudgeRole::Checker,
+            }),
+        },
+        diagnostic: false,
+    });
+    report.tests[0].judges = vec![judge(Some(r::JudgeResult::Rejected {
+        fail: r::JudgeFail::PresentationError,
+    }))];
+    report.result.verdict = r::JobVerdict::PresentationError;
+    report.result.primary_verdict = r::JobVerdict::PresentationError;
+    report.result.counts.by_verdict.passed = 0;
+    report.result.counts.by_verdict.presentation_error = 1;
+    report.details.pre_delivery_exit = crate::jobs::engine::pre_delivery_exit(
+        r::JobKind::Test,
+        r::JobVerdict::PresentationError,
+        None,
+        None,
+    );
+    report.details.roles = vec![r::RoleReport {
+        role: r::RoleName::Checker,
+        profile: Some(r::JudgeProfile::Testlib),
+        origin: r::RoleOrigin::Prebuilt {
+            program: r::JudgeText::new(b"checker", 128),
+        },
+        build: None,
+        capture: r::RoleCapture {
+            checked: true,
+            sources: vec![r::JudgeText::new(b"checker", 128)],
+            sources_dropped: 0,
+            support_files: Vec::new(),
+            support_files_dropped: 0,
+            counts: [1, 0],
+            bytes: 1,
+            lists_sha256: [0; 32],
+            content_sha256: [0; 32],
+        },
+        provenance: r::RoleProvenance::Declared,
+    }];
+    report.details.shape = Some(ReportShape {
+        judges: 1,
+        ..ReportShape::default()
+    });
+    report.tests[0].execution_count = 2;
+    report.result.counts.primary.planned = 2;
+    report.result.counts.primary.started = 2;
+    report.result.counts.by_class.nonzero_exit = 1;
+    report.details.target = Some(crate::jobs::engine::Target {
+        name: Some("solution".into()),
+        language: Some("python".into()),
+        profile: None,
+        build_free: true,
+        compare: None,
+        check: None,
+        io: None,
+        run_deadline: None,
+        published_limits: None,
+        local_limits: Vec::new(),
+    });
+    let mut checker = report.executions[0].clone();
+    checker.plan = crate::jobs::engine::wire_fixture_plan(
+        1,
+        crate::jobs::engine::Role::Checker { test: "a".into() },
+    );
+    checker.plan.stage = crate::jobs::engine::Stage::Checker;
+    checker.run = Some(crate::jobs::engine::wire_fixture_run(1));
+    checker.spec.as_mut().unwrap().path =
+        Some(std::path::PathBuf::from("r00001").join("spec.json"));
+    checker.record.as_mut().unwrap().path =
+        Some(std::path::PathBuf::from("r00001").join("record.json"));
+    let mut summary = tests::small_summary();
+    let crate::jobs::engine::ExecutionRecord::Started(root) =
+        std::sync::Arc::make_mut(&mut summary.record)
+    else {
+        unreachable!()
+    };
+    root.status = crate::supervisor::Termination::Exited { code: 2 };
+    summary.class = r::RunClass::NonzeroExit { code: 2 };
+    checker.evidence = Some(summary.record.clone());
+    checker.summary = Some(std::sync::Arc::new(summary));
+    checker.result.class = Some(r::RunClass::NonzeroExit { code: 2 });
+    report.executions.push(checker);
+    let mut documents = Vec::new();
+    for (profile, expected) in [
+        (r::DisplayProfile::Cpf, "PE  presentation error"),
+        (r::DisplayProfile::JudgeCf, "WA  presentation error"),
+    ] {
+        report.details.target.as_mut().unwrap().check = Some(r::CheckConfig {
+            display: profile,
+            kind: r::CheckMode::Checker,
+            ..r::CheckConfig::default()
+        });
+        assert_eq!(
+            r::render_label(&r::label_for_profile(
+                r::LabelSubject::Test {
+                    verdict: report.tests[0].verdict.as_ref().unwrap(),
+                    class: None,
+                    check: report.tests[0].check.as_ref()
+                },
+                &r::DisplayContext::default(),
+                profile,
+            )),
+            expected
+        );
+        assert_eq!(report.details.pre_delivery_exit.code, 1);
+        let bytes = encode_report_data(&report).unwrap();
+        let mut value = read::read_json(&bytes).unwrap();
+        assert_eq!(
+            value["target"]["check"]["display"],
+            if profile == r::DisplayProfile::Cpf {
+                "cpf"
+            } else {
+                "judge_cf"
+            }
+        );
+        value["target"]["check"]["display"] = serde_json::json!("cpf");
+        let mut restored = report.clone();
+        restored
+            .details
+            .target
+            .as_mut()
+            .unwrap()
+            .check
+            .as_mut()
+            .unwrap()
+            .display = r::DisplayProfile::Cpf;
+        let restored_bytes = encode_report_data(&restored).unwrap();
+        assert_eq!(read::read_json(&restored_bytes).unwrap(), value);
+        documents.push(restored_bytes);
+    }
+    assert_eq!(documents[0], documents[1]);
+}

@@ -82,7 +82,25 @@ fn cpp_role_builds_succeed_in_separate_fresh_outputs() {
         for name in ["main.cpp", "checker.cpp", "validator.cpp"] {
             f.write(&format!("problem/{name}"), "int main() { return 0; }\n");
         }
+        let compiler = if cfg!(target_os = "macos") {
+            "g++-14"
+        } else {
+            "g++"
+        };
+        f.write("cpforge.toml", &format!("schema=1\n[languages.cpp.build]\nargv=['{compiler}', '-std=c++17', '-O0', '-DCPF_CHECKER_FLAG=173', '{{sources}}', '-o', '{{artifact}}']\n"));
         let ready = ready(&f, "cpp", ROLES, false);
+        let expected = ready.judging.as_ref().unwrap().roles[0]
+            .pending_build
+            .as_ref()
+            .unwrap()
+            .build_stage()
+            .launch_command(Platform::host())
+            .unwrap();
+        assert_eq!(
+            &expected.args[..3],
+            &["-std=c++17", "-O0", "-DCPF_CHECKER_FLAG=173"].map(std::ffi::OsString::from)
+        );
+        let mut persistence = cpforge::jobs::persist::JobPersistence::new(&ready).unwrap();
         let fingerprint = ready.judging.as_ref().unwrap().judge_fingerprint;
         let budget = ready.budget.clone();
         let dir = ready.dir.clone();
@@ -110,7 +128,7 @@ fn cpp_role_builds_succeed_in_separate_fresh_outputs() {
         let report = engine
             .run(
                 &mut SupervisorExecutor::start().unwrap(),
-                &mut MemoryPersistence::default(),
+                &mut persistence,
                 &mut NoHooks,
             )
             .await;
@@ -130,7 +148,45 @@ fn cpp_role_builds_succeed_in_separate_fresh_outputs() {
         assert_ne!(roots[1], roots[2]);
         assert_ne!(roots[0], roots[2]);
         assert!(roots.iter().all(|root| root.is_dir()));
-        wire::encode_report(&report).unwrap();
+        let build = data.details.roles[0].build.as_ref().unwrap();
+        let execution = &data.executions[build.execution as usize];
+        assert_eq!(execution.program.as_ref(), Some(&expected.program));
+        let reference = execution.spec.as_ref().unwrap();
+        assert_eq!(reference.error, None);
+        let spec_path = reference
+            .path
+            .as_ref()
+            .unwrap()
+            .components()
+            .fold(dir.clone(), |p, c| p.join(c.as_os_str()));
+        let spec = wire::read::read_json(&fs::read(spec_path).unwrap()).unwrap();
+        let native =
+            |value: &std::ffi::OsStr| wire::read::read_json(&wire::encode_native(value)).unwrap();
+        assert_eq!(spec["program"], native(expected.program.as_os_str()));
+        assert_eq!(
+            spec["args"],
+            serde_json::Value::Array(expected.args.iter().map(|arg| native(arg)).collect())
+        );
+        let record_path = execution
+            .record
+            .as_ref()
+            .unwrap()
+            .path
+            .as_ref()
+            .unwrap()
+            .components()
+            .fold(dir.clone(), |p, c| p.join(c.as_os_str()));
+        let record = wire::read::read_json(&fs::read(record_path).unwrap()).unwrap();
+        let doc = wire::read::read_json(&wire::encode_report(&report).unwrap()).unwrap();
+        assert_eq!(doc["roles"][0]["build"]["execution"], build.execution);
+        let recorded_ref = &doc["executions"][build.execution as usize]["spec"];
+        assert_eq!(record["spec"]["digest"], recorded_ref["digest"]);
+        assert_eq!(record["spec"]["path"], recorded_ref["path"]);
+        assert_eq!(record["spec"].as_object().unwrap().len(), 2);
+        assert!(reference.digest.is_some());
+        drop(report);
+        drop(persistence);
+        super::ready_support::released(&dir);
         assert_eq!(budget.usage().reserved, 0);
     });
 }

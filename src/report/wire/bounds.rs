@@ -312,14 +312,17 @@ fn max_diag_check() -> Value {
     Value::Object(fields)
 }
 
-#[test]
-fn file_io_structural_maxima_and_ten_thousand_entries_fit_the_shape_formula() {
-    let config = r::FileIo {
+fn maximal_file_io() -> r::FileIo {
+    r::FileIo {
         input: Some(crate::names::PortableComponent::new(format!("{}a", "é".repeat(127))).unwrap()),
         output: Some(
             crate::names::PortableComponent::new(format!("{}b", "é".repeat(127))).unwrap(),
         ),
-    };
+    }
+}
+#[test]
+fn file_io_structural_maxima_and_ten_thousand_entries_fit_the_shape_formula() {
+    let config = maximal_file_io();
     let io = super::io::config(&config).unwrap();
     assert_eq!(encode(&io).len() + 6, 562);
     let collected = super::io::output_file(&r::OutputFile::Collected {
@@ -1106,13 +1109,12 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
     assert!(super::stress::stress(&report, &data).is_err());
 }
 
-#[test]
-fn submission_structural_maximum_fits_seventeen_kib() {
+fn maximal_submission(binary: bool) -> Value {
     // Use maximal token slots even for current shorter discriminants. As in
     // other bound vectors, summaries reserve u64::MAX and the longer false
     // spelling independently. This is a structural reservation, not a manifest.
     let native = |cap| {
-        let mut value = max_native(cap, false);
+        let mut value = max_native(cap, binary);
         if let Value::Object(fields) = &mut value {
             fields
                 .iter_mut()
@@ -1128,7 +1130,7 @@ fn submission_structural_maximum_fits_seventeen_kib() {
         ("bytes", u(u64::MAX)),
     ]);
     assert_eq!(encode(&file).len(), 515);
-    let value = obj([
+    obj([
         ("mode", tok()),
         ("id", s("v-20261124T153012345Z-1a2b3c4d")),
         (
@@ -1164,10 +1166,170 @@ fn submission_structural_maximum_fits_seventeen_kib() {
             "external_dir",
             obj([("path", native(1024)), ("state", tok())]),
         ),
-    ]);
+    ])
+}
+#[test]
+fn submission_structural_maximum_fits_seventeen_kib() {
+    let value = maximal_submission(false);
     assert_eq!(encode(&value).len(), 16_809);
     // The contract's 16,942 is a conservative sum with older nsum slack;
     // it cannot be reached by the current canonical native-summary encoder.
     assert!(encode(&value).len() <= 16_942);
     bounded(&value, 17 * 1024).unwrap();
+}
+
+#[test]
+fn document_kind_maxima_and_submit_reservation() {
+    for binary in [false, true] {
+        let submission = maximal_submission(binary);
+        let mut submit_header = max_header(binary);
+        replace(&mut submit_header, "command", s("submit_prep"));
+        let Value::Object(fields) = &mut submit_header else {
+            unreachable!()
+        };
+        let job = &mut fields.iter_mut().find(|(key, _)| *key == "job").unwrap().1;
+        replace(job, "kind", s("submit"));
+        let target = &mut fields
+            .iter_mut()
+            .find(|(key, _)| *key == "target")
+            .unwrap()
+            .1;
+        replace(target, "io", super::io::config(&maximal_file_io()).unwrap());
+        replace(&mut submit_header, "submission", submission.clone());
+        assert!(encode(&submit_header).len() <= 145 * 1024);
+        let mut stress_header = max_header(binary);
+        replace(&mut stress_header, "command", s("stress"));
+        let Value::Object(fields) = &mut stress_header else {
+            unreachable!()
+        };
+        let job = &mut fields.iter_mut().find(|(key, _)| *key == "job").unwrap().1;
+        replace(job, "kind", s("stress"));
+        let roles: Vec<_> = [
+            r::RoleName::Checker,
+            r::RoleName::Validator,
+            r::RoleName::Interactor,
+            r::RoleName::Generator,
+            r::RoleName::Brute,
+        ]
+        .into_iter()
+        .map(|name| {
+            let mut role = super::roles_tests::maximal_role(if binary { 0xff } else { b'"' });
+            role.role = name;
+            if matches!(name, r::RoleName::Generator | r::RoleName::Brute) {
+                role.profile = None;
+                role.provenance = r::RoleProvenance::Built {
+                    header: r::Header::NotApplicable,
+                };
+            }
+            role
+        })
+        .collect();
+        replace(
+            &mut stress_header,
+            "roles",
+            super::roles::roles(&roles, true).unwrap(),
+        );
+        let warning = e::WireWarning {
+            kind: e::WarningKind::Persist {
+                artefact: "cleanup_log",
+                run: "18446744073709551615.candidate_interactor".into(),
+                error: e::PersistError::Io {
+                    os_error: Some(i32::MIN),
+                },
+            },
+            message: "\"".repeat(129),
+        };
+        let persist = super::schema::warning(&warning).unwrap();
+        replace(&mut stress_header, "warnings", repeated(&persist, 24));
+        assert!(encode(&stress_header).len() <= 160 * 1024);
+        let error = document(
+            "error",
+            "windows",
+            vec![
+                ("command", tok()),
+                ("class", tok()),
+                ("exit", i(i32::MIN)),
+                (
+                    "error",
+                    obj([
+                        ("kind", tok()),
+                        ("message", txt()),
+                        ("path", max_native(256, binary)),
+                    ]),
+                ),
+                ("diagnostics", repeated(&max_diagnostic(binary), 64)),
+                ("diagnostics_dropped", n(u32::MAX)),
+            ],
+        )
+        .unwrap();
+        let bytes = bounded(&error, 80 * 1024).unwrap();
+        let parsed = read::read_json(&bytes).unwrap();
+        assert_eq!(parsed["diagnostics"].as_array().unwrap().len(), 64);
+        let submit = document(
+            "submit",
+            "windows",
+            vec![
+                ("problem", s(format!("local:{}", "x".repeat(64)))),
+                ("submission", submission),
+                ("warnings", repeated(&max_warning(binary), 24)),
+                ("warnings_dropped", n(u32::MAX)),
+            ],
+        )
+        .unwrap();
+        let bytes = bounded(&submit, 35 * 1024).unwrap();
+        assert_eq!(
+            read::read_json(&bytes).unwrap()["warnings"]
+                .as_array()
+                .unwrap()
+                .len(),
+            24
+        );
+        let entry = obj([
+            ("name", max_native(256, binary)),
+            ("state", tok()),
+            ("detail", txt()),
+            (
+                "id",
+                s(format!(
+                    "f-{}-18446744073709551615-18446744073709551615",
+                    "f".repeat(32)
+                )),
+            ),
+            ("class", tok()),
+            ("role", tok()),
+            ("reason", tok()),
+            ("iteration", u(u64::MAX)),
+            ("seed", u(u64::MAX)),
+            ("shape", tok()),
+            ("created_at", s("9999-12-31T23:59:59.999Z")),
+            ("binaries", tok()),
+        ]);
+        let failures = document(
+            "stress_failures",
+            "windows",
+            vec![
+                ("problem", s(format!("local:{}", "x".repeat(64)))),
+                ("entries", repeated(&entry, 10_000)),
+                ("entries_dropped", n(u32::MAX)),
+            ],
+        )
+        .unwrap();
+        let bytes = bounded(&failures, 14 * 1024 * 1024).unwrap();
+        let parsed = read::read_json(&bytes).unwrap();
+        assert_eq!(parsed["entries"].as_array().unwrap().len(), 10_000);
+        assert_eq!(parsed["entries"][9_999]["seed"], u64::MAX.to_string());
+    }
+    let mut data = tests::passing();
+    data.command = r::JobKind::Submit;
+    let ordinary = report_bound(1, 1, 0).unwrap();
+    assert_eq!(
+        super::report_data_bound(&data).unwrap(),
+        ordinary + 17 * 1024
+    );
+    let reservation = report_reservation(1, 1, 0, None).unwrap() + 2 * SUBMISSION_ALLOWANCE as u64;
+    assert_eq!(
+        reservation,
+        2 * super::report_data_bound(&data).unwrap() as u64
+    );
+    assert_eq!(reservation, 321_536);
 }

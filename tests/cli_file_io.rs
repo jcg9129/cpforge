@@ -159,6 +159,7 @@ fn valid_declarations_are_inspectable_with_literal_names_and_origins() {
     for fields in [
         "input = 'input'",
         "output = 'output'",
+        "output = 'résultat.txt'",
         "input = 'in.txt', output = 'out.txt'",
         "input = '{literal}.in'",
     ] {
@@ -206,6 +207,17 @@ fn valid_declarations_are_inspectable_with_literal_names_and_origins() {
                 assert_eq!(origin["origin"]["line"], 6);
                 assert!(origin["origin"]["col"].is_u64());
             }
+        }
+        if fields.contains("résultat.txt") {
+            assert_eq!(io["output"], "résultat.txt");
+            let line = human
+                .lines()
+                .find(|line| line.starts_with("config.io.output = "))
+                .unwrap();
+            assert_eq!(
+                line.split_once(" # ").unwrap().0,
+                "config.io.output = \"résultat.txt\""
+            );
         }
         if fields.contains("{literal}") {
             assert_eq!(io["input"], "{literal}.in");

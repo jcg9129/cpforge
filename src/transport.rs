@@ -139,6 +139,11 @@ impl<W: Write> Delivery<W> {
     }
     fn line(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.preflight()?;
+        #[cfg(feature = "storage-test-hooks")]
+        if std::env::var("CPF_STORAGE_DELIVERY_FAULT").is_ok_and(|point| point == "delivery.write")
+        {
+            return self.fail(io::Error::other("injected delivery.write failure"));
+        }
         for part in [bytes, b"\n".as_slice()] {
             let mut remaining = part;
             while !remaining.is_empty() {

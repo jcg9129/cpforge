@@ -87,7 +87,22 @@ struct Shared {
     deadline: OnceLock<Instant>,
     clock: Arc<dyn Clock>,
 }
+#[cfg(not(test))]
+type ProducerGuard<'a> = std::sync::MutexGuard<'a, State>;
+#[cfg(test)]
+type ProducerGuard<'a> = lock_tests::ObservedGuard<'a>;
 impl Shared {
+    fn notify(&self) {
+        #[cfg(test)]
+        lock_tests::wake();
+        self.wake.notify_one();
+    }
+    fn producer_lock(&self) -> ProducerGuard<'_> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        let guard = lock_tests::track(guard);
+        guard
+    }
     // Force exit reads atomics only, including between partial writes/retries.
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Acquire)
@@ -102,6 +117,8 @@ impl Shared {
 pub struct ProgressQueue(Arc<Shared>);
 
 fn bounded_line(line: &str) -> String {
+    #[cfg(test)]
+    lock_tests::render();
     let mut text = String::new();
     let mut truncated = false;
     for ch in line.chars() {
@@ -141,7 +158,7 @@ impl ProgressQueue {
     /// Fix the payload ceiling when the engine's plan is final.
     pub fn planned_tests(&self, tests: usize) {
         assert!(tests <= MAX_TESTS);
-        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.0.producer_lock();
         debug_assert!(state.results.capacity() >= tests + 256);
         state.result_ceiling = tests * LINE_BYTES + FINAL_BYTES;
     }
@@ -151,7 +168,7 @@ impl ProgressQueue {
         let charge = text.len().max(64);
         #[cfg(feature = "storage-test-hooks")]
         let pause = std::env::var("CPF_STORAGE_PAUSE_AT").is_ok_and(|point| point == "stderr.lock");
-        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.0.producer_lock();
         // This injection deliberately suspends a holder for the lock fixture;
         // production holders never wait or perform I/O here.
         #[cfg(feature = "storage-test-hooks")]
@@ -169,7 +186,7 @@ impl ProgressQueue {
         state.progress_bytes += charge;
         state.progress.push_back(ProgressLine { after, text });
         drop(state);
-        self.0.wake.notify_one();
+        self.0.notify();
         true
     }
     /// Lossless result, numbered in the same critical section as its enqueue.
@@ -177,7 +194,7 @@ impl ProgressQueue {
         let text = bounded_line(line);
         #[cfg(feature = "storage-test-hooks")]
         let pause = std::env::var("CPF_STORAGE_PAUSE_AT").is_ok_and(|point| point == "stderr.lock");
-        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.0.producer_lock();
         #[cfg(feature = "storage-test-hooks")]
         if pause {
             crate::storage::crash::barrier("stderr.lock");
@@ -194,14 +211,14 @@ impl ProgressQueue {
         debug_assert!(state.results.len() < state.results.capacity());
         state.results.push_back(ResultLine { seq, text });
         drop(state);
-        self.0.wake.notify_one();
+        self.0.notify();
         seq
     }
     /// E: swap out all queued progress and freeze its count in one section.
     /// Deallocation of the detached holding happens after unlocking.
     pub fn close(&self) -> u32 {
         let (detached, drops) = {
-            let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self.0.producer_lock();
             if state.closed {
                 return state.drops;
             }
@@ -228,7 +245,7 @@ impl ProgressQueue {
         let lines: VecDeque<_> = lines.iter().map(|line| bounded_line(line)).collect();
         let bytes: usize = lines.iter().map(String::len).sum();
         let count = lines.len() as u64;
-        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.0.producer_lock();
         assert!(!state.finish);
         state.result_bytes += bytes;
         debug_assert!(state.result_bytes <= state.result_ceiling);
@@ -244,7 +261,7 @@ impl ProgressQueue {
             .set(queued_at + timeout)
             .expect("one final batch");
         drop(state);
-        self.0.wake.notify_one();
+        self.0.notify();
         #[cfg(feature = "storage-test-hooks")]
         crate::storage::crash::stderr_final_queued(queued_at);
         queued_at
@@ -1141,3 +1158,7 @@ mod real_clock_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "progress_lock_tests.rs"]
+mod lock_tests;

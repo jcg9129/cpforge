@@ -202,3 +202,44 @@ fn notes_keep_structured_fields_and_arbitrary_diagnostics() {
         );
     }
 }
+
+#[test]
+fn conflict_precedes_site_failure_in_bulk_fetch() {
+    let mut out = outcome("committed");
+    out.kind = "contest";
+    out.members = 4;
+    out.identity = Some("atcoder:abc400".into());
+    out.url = "https://atcoder.jp/contests/abc400/tasks".into();
+    out.problems.clear();
+    for (i, kind) in ["committed", "conflict", "failed", "committed"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut member = outcome(kind).problems.remove(0);
+        let task = format!("abc400_t{}", i + 1);
+        member.identity = format!("atcoder:{task}");
+        let mut response = provenance();
+        response.url = format!("https://atcoder.jp/contests/abc400/tasks/{task}");
+        response.final_url.clone_from(&response.url);
+        if i == 2 {
+            response.status = 404;
+            member.failure = Some(Failure {
+                class: "not_found",
+                reason: "",
+                retry_at_ms: None,
+                http_status: Some(404),
+            });
+        }
+        member.provenance = Some(response);
+        out.problems.push(member);
+    }
+    assert_eq!(out.exit_code(), 9);
+    let bytes = encode_fetch("unix", &out, &http(), 0).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["problems"].as_array().unwrap().len(), 4);
+    assert_eq!(value["problems"][1]["outcome"], "conflict");
+    assert_eq!(value["problems"][2]["failure"]["class"], "not_found");
+    for i in [0, 3] {
+        assert_eq!(value["problems"][i]["outcome"], "committed");
+    }
+}

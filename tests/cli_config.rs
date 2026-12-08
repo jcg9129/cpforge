@@ -548,3 +548,129 @@ fn warning_with_broken_stderr_preserves_status_and_machine_output() {
         assert!(actual.stderr.is_empty(), "{actual:?}");
     }
 }
+
+#[test]
+fn status_and_archive_effective_values_have_exact_origins() {
+    let f = Fixture::new(true);
+    f.write(
+        "user/cpforge/config.toml",
+        "schema=1\n[status]\nvalues=['wa']\n[archive]\ndiscard=['stress']\n",
+    );
+    for (workspace, statuses, discard, file, line) in [
+        (
+            "schema=1\n",
+            serde_json::json!(["wa"]),
+            serde_json::json!(["stress"]),
+            "user/cpforge/config.toml",
+            3,
+        ),
+        (
+            "schema=1\n[status]\nvalues=['x']\n[archive]\ndiscard=['tests:sample']\n",
+            serde_json::json!(["x"]),
+            serde_json::json!(["tests:sample"]),
+            "cpforge.toml",
+            3,
+        ),
+        (
+            "schema=1\n[status]\nvalues=[]\n[archive]\ndiscard=[]\n",
+            serde_json::json!([]),
+            serde_json::json!([]),
+            "cpforge.toml",
+            3,
+        ),
+    ] {
+        f.write("cpforge.toml", workspace);
+        let doc = json(&f.run(&["config", "show", "--json", "--origin"], 0));
+        assert_eq!(doc["config"]["status"]["values"], statuses);
+        assert_eq!(doc["config"]["archive"]["discard"], discard);
+        for (path, expected_line) in [
+            (serde_json::json!(["status", "values"]), line),
+            (serde_json::json!(["archive", "discard"]), 5),
+        ] {
+            let origin = doc["origins"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["path"] == path)
+                .unwrap();
+            assert_eq!(origin["origin"]["kind"], "file");
+            assert_eq!(origin["origin"]["path"], native(&under(&f.0, file)));
+            assert_eq!(origin["origin"]["line"], expected_line);
+        }
+    }
+    f.write("user/cpforge/config.toml", "schema=1\n");
+    f.write("cpforge.toml", "schema=1\n");
+    let doc = json(&f.run(&["config", "show", "--json", "--origin"], 0));
+    assert_eq!(
+        doc["config"]["archive"],
+        serde_json::json!({
+            "roots": [], "layout": "{site}/{problem_id}",
+            "contest_layout": "{site}/contests/{contest_id}", "keep": [], "discard": [],
+            "cleanup": "trash", "on_existing": "error", "quarantine": {"retention_days": "30"},
+        })
+    );
+    for path in [
+        vec!["archive", "roots"],
+        vec!["archive", "layout"],
+        vec!["archive", "contest_layout"],
+        vec!["archive", "keep"],
+        vec!["archive", "discard"],
+        vec!["archive", "cleanup"],
+        vec!["archive", "on_existing"],
+        vec!["archive", "quarantine", "retention_days"],
+    ] {
+        let path = serde_json::json!(path);
+        let origin = doc["origins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["path"] == path)
+            .unwrap();
+        assert_eq!(origin["origin"], serde_json::json!({"kind": "built_in"}));
+    }
+    for explicit in [false, true] {
+        let root = under(&f.0, "archive-first");
+        let other = under(&f.0, "archive-second");
+        let roots = format!(
+            "roots=[{}, {}]\n",
+            serde_json::to_string(root.to_str().unwrap()).unwrap(),
+            serde_json::to_string(other.to_str().unwrap()).unwrap()
+        );
+        let default = if explicit {
+            format!(
+                "default_root={}\n",
+                serde_json::to_string(other.to_str().unwrap()).unwrap()
+            )
+        } else {
+            String::new()
+        };
+        f.write(
+            "cpforge.toml",
+            &format!("schema=1\n[archive]\n{roots}{default}"),
+        );
+        let doc = json(&f.run(&["config", "show", "--json", "--origin"], 0));
+        assert_eq!(
+            doc["config"]["archive"]["default_root"],
+            native(if explicit { &other } else { &root })
+        );
+        let origins = doc["origins"].as_array().unwrap();
+        let origin = &origins
+            .iter()
+            .find(|o| o["path"] == serde_json::json!(["archive", "default_root"]))
+            .unwrap()["origin"];
+        if explicit {
+            assert_eq!(origin["kind"], "file");
+            assert_eq!(origin["path"], native(&under(&f.0, "cpforge.toml")));
+            assert_eq!(origin["line"], 4);
+        } else {
+            let first_origin = &origins
+                .iter()
+                .find(|o| o["path"] == serde_json::json!(["archive", "roots", "0"]))
+                .unwrap()["origin"];
+            assert_eq!(
+                origin,
+                &serde_json::json!({"kind":"derived", "inputs":[first_origin]})
+            );
+        }
+    }
+}

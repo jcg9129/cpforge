@@ -508,8 +508,67 @@ fn default_compare() -> EffectiveNode {
     insert(&mut compare, "tokens", tokens);
     compare
 }
+// Inspection includes workflow defaults even when no archive command is run.
+fn archive_defaults(root: &mut EffectiveNode) {
+    let mut archive = root
+        .get("archive")
+        .cloned()
+        .unwrap_or_else(|| empty("archive"));
+    for (key, value) in [
+        ("roots", EffectiveValue::Array(Vec::new())),
+        (
+            "layout",
+            EffectiveValue::Scalar(RawValue::String("{site}/{problem_id}".into())),
+        ),
+        (
+            "contest_layout",
+            EffectiveValue::Scalar(RawValue::String("{site}/contests/{contest_id}".into())),
+        ),
+        ("keep", EffectiveValue::Array(Vec::new())),
+        ("discard", EffectiveValue::Array(Vec::new())),
+        (
+            "cleanup",
+            EffectiveValue::Scalar(RawValue::String("trash".into())),
+        ),
+        (
+            "on_existing",
+            EffectiveValue::Scalar(RawValue::String("error".into())),
+        ),
+    ] {
+        if archive.get(key).is_none() {
+            let mut node = empty(key);
+            node.value = value;
+            insert(&mut archive, key, node);
+        }
+    }
+    if archive.get("default_root").is_none() {
+        if let Some(first) = archive
+            .get("roots")
+            .and_then(EffectiveNode::array)
+            .and_then(|roots| roots.first())
+        {
+            let mut node = first.clone();
+            node.provenance = Provenance::Derived {
+                inputs: vec![first.provenance.clone()],
+            };
+            insert(&mut archive, "default_root", node);
+        }
+    }
+    let mut quarantine = archive
+        .get("quarantine")
+        .cloned()
+        .unwrap_or_else(|| empty("quarantine"));
+    if quarantine.get("retention_days").is_none() {
+        let mut node = empty("retention_days");
+        node.value = EffectiveValue::Scalar(RawValue::Integer(30));
+        insert(&mut quarantine, "retention_days", node);
+    }
+    insert(&mut archive, "quarantine", quarantine);
+    insert(root, "archive", archive);
+}
 fn effective_tree(loaded: &LoadedConfig) -> EffectiveNode {
     let mut root = loaded.merged().root.clone();
+    archive_defaults(&mut root);
     if root.get("compare").is_none() {
         insert(&mut root, "compare", default_compare());
     }
