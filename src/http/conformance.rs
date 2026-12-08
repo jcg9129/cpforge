@@ -78,6 +78,14 @@ fn timing() -> Timing {
         },
     }
 }
+fn refused_address() -> std::net::SocketAddr {
+    // Close a listening socket before connecting. A socket kept bound without
+    // listening can silently drop SYNs on macOS instead of refusing them.
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    address
+}
 fn number(doc: &toml_edit::DocumentMut, key: &str) -> u64 {
     doc[key].as_integer().unwrap() as u64
 }

@@ -840,18 +840,11 @@ async fn si_3_20_permit_directory_selection_and_invalid_environment() {
 
 #[tokio::test]
 async fn actual_refused_connects_retry_three_times() {
-    // Reserve the port without listening, so another test cannot take it and
-    // every real TCP connect gets ECONNREFUSED/WSAECONNREFUSED.
-    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
-    reserved
-        .bind((std::net::Ipv4Addr::LOCALHOST, 0).into())
-        .unwrap();
-    let address = reserved.local_addr().unwrap();
     // Use the full 10 s connect / 30 s attempt deadlines: Windows can take
     // longer than the usual fixture's scaled 1 s to report a refusal.
     let mut unscaled = timing();
     unscaled.test.divisor = 1;
-    let mut fixture = Fixture::with_timing(address, unscaled);
+    let mut fixture = Fixture::with_timing(refused_address(), unscaled);
     let result = fixture.get().await;
     class_traced(&result, ("network", "transport"), &fixture.dispatcher, None);
     let failure = result.unwrap_err();
@@ -886,5 +879,4 @@ async fn actual_refused_connects_retry_three_times() {
             "{attempt:?}"
         );
     }
-    drop(reserved);
 }

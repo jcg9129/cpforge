@@ -211,6 +211,7 @@ fn environment_proxy(
 }
 
 /// Local fixture support never changes the process singleton or system trust.
+/// Repeated host entries form one ordered list of resolved addresses.
 #[cfg(feature = "http-test-hooks")]
 pub fn for_test_server(
     roots: Vec<rustls::pki_types::CertificateDer<'static>>,
@@ -240,8 +241,12 @@ pub(crate) fn for_test_server_scaled(
         tls_config_with_verifier(|provider| Verifier::new_with_extra_roots(roots, provider))?
     };
     let mut builder = builder(tls).connect_timeout(connect_timeout);
+    let mut hosts = std::collections::BTreeMap::<_, Vec<_>>::new();
     for (host, address) in addresses {
-        builder = builder.resolve(host, *address);
+        hosts.entry(*host).or_default().push(*address);
+    }
+    for (host, addresses) in hosts {
+        builder = builder.resolve_to_addrs(host, &addresses);
     }
     builder
         .build()

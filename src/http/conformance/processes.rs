@@ -33,7 +33,7 @@ impl Worker {
             .env("CPF_HTTP_PROCESS_DIVISOR", divisor.to_string());
         Self::start_command(directory, name, command)
     }
-    fn start_command(directory: &Directory, name: &str, mut command: Command) -> Self {
+    pub(super) fn start_command(directory: &Directory, name: &str, mut command: Command) -> Self {
         let result = directory.0.join(format!("{name}.result"));
         let ready = directory.0.join(format!("{name}.ready"));
         let snapshot = directory.0.join(format!("{name}.snapshot"));
