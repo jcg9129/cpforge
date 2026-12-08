@@ -1337,3 +1337,120 @@ fn document_kind_maxima_and_submit_reservation() {
     );
     assert_eq!(reservation, 321_536);
 }
+
+pub(super) fn maximal_interactive_test(shape: ReportShape, binary: bool) -> Value {
+    assert!(shape.interactive);
+    let mut value = max_test(max_signal(), Value::Null);
+    replace(&mut value, "score", max_score());
+    replace(
+        &mut value,
+        "session",
+        session::session(&session_tests::max_session()).unwrap(),
+    );
+    let fixtures = read::read_json(include_bytes!("fixtures/batch_size_vectors.json")).unwrap();
+    let fixtures = fixtures.as_array().unwrap();
+    let index = if binary { 4 } else { 0 };
+    let judge = judging::judge(&read::read_judge(&fixtures[index]).unwrap()).unwrap();
+    replace(
+        &mut value,
+        "judges",
+        repeated(&judge, usize::from(shape.judges)),
+    );
+    if shape.validator {
+        replace(
+            &mut value,
+            "validation",
+            judging::validation(&read::read_validation(&fixtures[index + 1]).unwrap()).unwrap(),
+        );
+    }
+    value
+}
+#[test]
+fn serialized_session_rows_and_interactive_shapes_fit_bounds() {
+    let session = session::session(&session_tests::max_session()).unwrap();
+    let parsed = read::read_json(&encode(&session)).unwrap();
+    let fields =
+        |key: &str| -> Value { Value::Verbatim(serde_json::to_vec(&parsed[key]).unwrap()) };
+    row("session facts", &fields("facts"), 13056, 16384);
+    row(
+        "Direction",
+        &judging::serialized(&session_tests::max_session().directions[0]).unwrap(),
+        353,
+        353,
+    );
+    row("transcript", &fields("transcript"), 347, 347);
+    row("session", &session, 18842, 19456);
+    for binary in [false, true] {
+        for validator in [false, true] {
+            for judges in [1, 2] {
+                let shape = ReportShape {
+                    validator,
+                    judges,
+                    interactive: true,
+                    output_file: false,
+                };
+                let test = maximal_interactive_test(shape, binary);
+                let entry = max_entry(binary);
+                assert!(encode(&test).len() < shape.test_bound().unwrap());
+                // Write a complete maximal plan to a counting sink. Entries pass
+                // through the canonical writer once, then the identical bytes
+                // are emitted for each planned slot, including every comma.
+                let Value::Object(header) = max_header(binary) else {
+                    unreachable!()
+                };
+                let mut sink = CountBytes(0);
+                use std::io::Write;
+                sink.write_all(b"{").unwrap();
+                let n = ((128 * 1024 * 1024
+                    - REPORT_HEADER_BOUND
+                    - shape.test_bound().unwrap() * 1000)
+                    / EXECUTION_ALLOWANCE)
+                    .min(10_000);
+                for (index, (key, value)) in header.into_iter().enumerate() {
+                    if index != 0 {
+                        sink.write_all(b",").unwrap();
+                    }
+                    sink.write_all(&encode(&s(key))).unwrap();
+                    sink.write_all(b":").unwrap();
+                    let population = match key {
+                        "executions" => Some((&entry, n)),
+                        "tests" => Some((&test, 1000)),
+                        _ => None,
+                    };
+                    if let Some((item, count)) = population {
+                        let bytes = encode(item);
+                        sink.write_all(b"[").unwrap();
+                        for index in 0..count {
+                            if index != 0 {
+                                sink.write_all(b",").unwrap();
+                            }
+                            sink.write_all(&bytes).unwrap();
+                        }
+                        sink.write_all(b"]").unwrap();
+                    } else {
+                        sink.write_all(&encode(&value)).unwrap();
+                    }
+                }
+                sink.write_all(b"}").unwrap();
+                let bound = shaped_report_bound(n, 1000, 0, shape).unwrap();
+                assert!(sink.0 <= bound);
+                assert_eq!(
+                    report_reservation(n, 1000, 0, Some(shape)).unwrap(),
+                    2 * bound as u64
+                );
+            }
+        }
+    }
+}
+/// Avoid retaining a second large report buffer in a size-only fixture.
+#[derive(Debug)]
+struct CountBytes(usize);
+impl std::io::Write for CountBytes {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}

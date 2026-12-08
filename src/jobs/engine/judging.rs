@@ -254,6 +254,7 @@ pub(super) fn finish_test(
         score,
         validation,
         judges,
+        session: None,
     }
 }
 

@@ -54,3 +54,7 @@ batch judging: result/validation/score vectors; full 4 KiB message + 1 KiB diagn
 roles: provenance, builds, capture lists, warnings, interactive configuration and run events fit their bounds
 judge fingerprint: 5 independent full byte/SHA-256 vectors
 judged summaries: checker, interactive, points, incomplete and validated-input suffix
+session facts: 7257 <= table 13056 <= bound 16384
+Direction: 277 <= table 353 <= bound 353
+transcript: 321 <= table 347 <= bound 347
+session: 9360 <= table 18842 <= bound 19456

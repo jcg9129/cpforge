@@ -12,6 +12,7 @@ mod documents;
 mod file_io;
 mod judging;
 mod roles;
+mod session;
 mod types;
 pub mod wire;
 
@@ -21,6 +22,7 @@ pub use documents::*;
 pub use file_io::*;
 pub use judging::*;
 pub use roles::*;
+pub use session::*;
 pub use types::*;
 
 #[cfg(test)]

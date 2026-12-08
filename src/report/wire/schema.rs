@@ -369,6 +369,9 @@ pub(super) fn verdict(v: &r::TestVerdict) -> Value {
     Value::Object(fields)
 }
 pub(super) fn test(v: &e::TestReport) -> Result<Value> {
+    if v.session.is_some() && v.check.is_some() {
+        return Err(Error("interactive test has a check"));
+    }
     use crate::tests_store::{FrozenAnswer, Origin};
     super::io::test(v)?;
     let (answer, digest) = match &v.frozen.answer {
@@ -432,7 +435,14 @@ pub(super) fn test(v: &e::TestReport) -> Result<Value> {
             "judges",
             checked_array(&v.judges, 2, super::judging::judge)?,
         ),
-        ("session", Value::Null),
+        (
+            "session",
+            v.session
+                .as_deref()
+                .map(super::session::session)
+                .transpose()?
+                .unwrap_or(Value::Null),
+        ),
         (
             "output_file",
             v.output_file
@@ -445,7 +455,7 @@ pub(super) fn test(v: &e::TestReport) -> Result<Value> {
     let shape = super::ReportShape {
         validator: v.validation.is_some(),
         judges: v.judges.len() as u8,
-        interactive: false,
+        interactive: v.session.is_some(),
         output_file: v.output_file.is_some(),
     };
     bounded(&value, shape.test_bound()?)?;

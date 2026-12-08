@@ -121,6 +121,7 @@ pub(super) fn passing() -> e::ReportData {
         score: None,
         validation: None,
         judges: Vec::new(),
+        session: None,
     };
     let counts = r::Counts {
         primary: r::Cov {

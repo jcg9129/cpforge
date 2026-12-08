@@ -327,7 +327,7 @@ pub struct InteractiveConfig {
     pub solution_seed: SeedMode,
     pub interactor_seed: SeedMode,
 }
-mod duration {
+pub(super) mod duration {
     use serde::{Deserialize, Deserializer, Serializer};
     pub fn serialize<S: Serializer>(v: &u64, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&v.to_string())
@@ -338,7 +338,7 @@ mod duration {
             .map_err(serde::de::Error::custom)
     }
 }
-mod optional_duration {
+pub(super) mod optional_duration {
     use serde::{Deserialize, Deserializer, Serializer};
     pub fn serialize<S: Serializer>(v: &Option<u64>, s: S) -> Result<S::Ok, S::Error> {
         serde::Serialize::serialize(&v.map(|v| v.to_string()), s)

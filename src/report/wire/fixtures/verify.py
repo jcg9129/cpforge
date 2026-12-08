@@ -592,6 +592,13 @@ def job_report_members(report, path):
         assert list(report["fingerprints"]) == ["source", "tests", "judge"], path
     for value in report["tests"]:
         assert list(value) == TEST_MEMBERS, path
+        interactive = report.get("target", {}).get("check") if report.get("target") else None
+        interactive = interactive.get("interactive") if interactive else None
+        assert (value["session"] is not None) == (interactive is not None), path
+        if value["session"] is not None:
+            session_read(value["session"])
+            assert value["check"] is None and value["diagnostic"] is False
+            assert all(value["session"][k] == interactive[k] for k in ["checking", "mode"])
     assert list(report["result"])[-1] == "score", path
     assert list(report["result"]["counts"]["by_verdict"]) == BY_VERDICT, path
 
@@ -755,6 +762,7 @@ def verify():
     verify_judge_fingerprints()
     verify_judged_summaries()
     verify_stress()
+    verify_sessions()
 
 
 def judge_fingerprint_vectors():
@@ -832,6 +840,470 @@ def verify_judged_summaries():
     assert vectors == judged_summary_vectors()
     assert all("accepted" not in v and "correct" not in v for v in vectors)
     print("judged summaries: checker, interactive, points, incomplete and validated-input suffix")
+
+
+
+
+def session_base(verdict):
+    return dict(policy="interactive_v7", checking="interactor", mode="relay", verdict=verdict,
+                decided_by=dict(kind="invariant", rule="emission"), facts=[],
+                deadlines=dict(solution_us="1000000", interactor_us="2000000", session_us="3000000", peer_allowance_us="1000000", idle_us=None),
+                directions=[], transcript=dict(kind="removed"),
+                seeds=dict(solution=dict(kind="none"), interactor=dict(kind="env", value="42")),
+                early_reader_close=False, sigpipe_normalised=False,
+                timing=dict(elapsed_us="123", solution_cpu_us=None, interactor_cpu_us=None), idle=None, rerun=None)
+
+
+def session_push(events, kind, **payload):
+    seq = len(events)
+    decision = seq
+    if kind == "validation_done":
+        decision = next(e["obs_seq"] for e in events if e["kind"] == "root_exited" and e["role"] == payload["role"])
+    elif kind == "authority_complete":
+        decision = events[-1]["decision_pos"]
+    events.append(dict(kind=kind, obs_seq=seq, decision_pos=decision, **payload))
+    return seq
+
+
+def session_closed(verdict, signal_status=False, peer=False):
+    value = session_base(verdict)
+    events, kind = value["facts"], verdict["kind"]
+    session_push(events, "started", role="solution")
+    session_push(events, "started", role="interactor")
+    cause = dict(wall_deadline=dict(kind="peer_allowance_expired") if peer else dict(kind="own_limit", limit="wall"),
+                 output_budget=dict(kind="own_limit", limit="dialogue_output"), session_limit=dict(kind="session_limit"), idle=dict(kind="idle")).get(kind)
+    decision = None
+    if kind == "cancelled":
+        decision = dict(kind="cancelled", fact=session_push(events, "cancel_requested"))
+    if kind == "infrastructure":
+        decision = dict(kind="infrastructure", fact=session_push(events, "infrastructure", detail=dict(kind="supervisor", text=dict(text="failure", truncated=False)), suppressed=0))
+    stop = session_push(events, "stop_requested", role="solution", cause=cause) if cause else None
+    status = dict(kind="exited", code=0, ntstatus=None)
+    if kind == "runtime_error":
+        status = dict(kind="signalled", signal=9, core_dumped=False) if signal_status else dict(kind="exited", code=1, ntstatus=None)
+    exited = session_push(events, "root_exited", role="solution", status=status, provenance=dict(kind="natural") if stop is None else dict(kind="stopped", by=stop))
+    session_push(events, "cleanup_result", role="solution", cleanup=dict(kind="confirmed"))
+    code = (1 if verdict["fail"] == "wrong_answer" else 2) if kind == "rejected" else 7 if kind == "scored" else 0
+    session_push(events, "root_exited", role="interactor", status=dict(kind="exited", code=code, ntstatus=None), provenance=dict(kind="natural"))
+    session_push(events, "cleanup_result", role="interactor", cleanup=dict(kind="unverified", reason="namespace_unknown") if kind == "unchecked" else dict(kind="confirmed"))
+    result = dict(kind="ok", result=dict(kind="passed"))
+    if kind == "rejected":
+        result = dict(kind="ok", result=dict(kind="rejected", fail=verdict["fail"]))
+    elif kind == "scored":
+        result = dict(kind="ok", result=dict(kind="scored", raw=verdict["raw"], scale=verdict["scale"]))
+    elif kind == "checker_failed":
+        result = dict(kind="failed", **{"class": verdict["class"]}, reason=verdict["reason"])
+    elif kind == "unchecked":
+        result = dict(kind="unverified")
+    validation = session_push(events, "validation_done", role="interactor", outcome=result)
+    authority = None
+    if result["kind"] == "ok" and result["result"]["kind"] in ["passed", "scored"]:
+        authority = session_push(events, "authority_complete", result=result["result"])
+    if decision is None:
+        if kind in ["passed", "scored"]:
+            decision = dict(kind="authority", fact=authority)
+        elif kind in ["rejected", "checker_failed", "unchecked"]:
+            decision = dict(kind="decisive", fact=validation)
+        elif kind == "runtime_error":
+            decision = dict(kind="decisive", fact=exited)
+        elif kind == "internal_policy_error":
+            decision = dict(kind="invariant", rule="emission")
+        else:
+            decision = dict(kind="decisive", fact=stop)
+    value["decided_by"] = decision
+    if kind == "internal_policy_error":
+        events.pop()
+    return value
+
+
+def session_vectors():
+    values = [session_closed(dict(kind="passed")),
+              session_closed(dict(kind="rejected", fail="wrong_answer", role="interactor")),
+              session_closed(dict(kind="rejected", fail="presentation_error", role="interactor")),
+              session_closed(dict(kind="scored", raw="12.5", scale="100", role="interactor")),
+              session_closed(dict(kind="wall_deadline")), session_closed(dict(kind="wall_deadline"), peer=True),
+              session_closed(dict(kind="output_budget")), session_closed(dict(kind="runtime_error"), signal_status=True),
+              session_closed(dict(kind="runtime_error")), session_closed(dict(kind="session_limit")), session_closed(dict(kind="idle")),
+              session_closed(dict(kind="checker_failed", **{"class": "report_invalid"}, role="interactor", reason="report_malformed")),
+              session_closed(dict(kind="unchecked", reason="checking_unverified")), session_closed(dict(kind="cancelled")),
+              session_closed(dict(kind="infrastructure")), session_closed(dict(kind="internal_policy_error"))]
+    skipped = session_closed(dict(kind="rejected", fail="wrong_answer", role="interactor"))
+    skipped["checking"] = "interactor_checker"
+    session_push(skipped["facts"], "checker_skipped", reason="not_eligible")
+    values.append(skipped)
+    unstarted = session_base(dict(kind="infrastructure"))
+    for role in ["solution", "interactor"]:
+        session_push(unstarted["facts"], "not_started", role=role, reason=dict(kind="create_failed", code=-1, text=dict(text="creation failed", truncated=False)))
+    seq = session_push(unstarted["facts"], "infrastructure", detail=dict(kind="not_started", text=dict(text="creation failed", truncated=False)), suppressed=1)
+    unstarted["decided_by"] = dict(kind="infrastructure", fact=seq)
+    values.append(unstarted)
+    pair = session_base(dict(kind="cancelled"))
+    pair["checking"] = "checker"
+    session_push(pair["facts"], "cancel_requested")
+    pair["decided_by"] = dict(kind="transferred", role="solution")
+    values.append(pair)
+    checker = session_closed(dict(kind="passed"))
+    checker["facts"].pop()
+    checker.update(checking="checker", verdict=dict(kind="cancelled"), decided_by=dict(kind="transferred", role="checker"))
+    session_push(checker["facts"], "cancel_requested")
+    values.append(checker)
+    return values
+
+
+def bounded_fact_text():
+    result = ""
+    for char in "\0\n\"\\🦀" * 1000:
+        if len(encode(result + char)) - 2 > 256:
+            break
+        result += char
+    return dict(text=result, truncated=True)
+
+
+def session_fact_vectors():
+    text = bounded_fact_text()
+    facts = [dict(kind="started", role=r) for r in ["solution", "interactor", "checker"]] + [dict(kind="cancel_requested")]
+    facts += [dict(kind="checker_skipped", reason=r) for r in ["not_eligible", "cancelled"]]
+    facts += [dict(kind="not_started", role="interactor", reason=dict(kind=k, code=I32, text=text)) for k in
+              ["unsupported", "cancelled_before_start", "worker", "cleanup_capacity", "unsupported_limit", "invalid_limit", "limit", "create_failed", "setup"]]
+    causes = [dict(kind="own_limit", limit=r) for r in ["wall", "dialogue_output"]]
+    causes += [dict(kind=r) for r in ["peer_allowance_expired", "session_limit", "idle"]]
+    causes += [dict(kind="teardown", reason=r) for r in ["peer_decided", "cancel", "infrastructure"]]
+    facts += [dict(kind="stop_requested", role="interactor", cause=c) for c in causes]
+    statuses = [dict(kind="exited", code=c, ntstatus=n) for c, n in
+                [(I32, None), (U32, None), (0xc0000005, "status_access_violation"), (0xc000001d, "status_illegal_instruction"),
+                 (0xc0000094, "status_integer_divide_by_zero"), (0xc00000fd, "status_stack_overflow")]]
+    statuses += [dict(kind="signalled", signal=I32, core_dumped=False), dict(kind="unknown")]
+    facts += [dict(kind="root_exited", role="interactor", status=s, provenance=p) for s in statuses for p in [dict(kind="natural"), dict(kind="stopped", by=U32)]]
+    cleanups = [dict(kind="released"), dict(kind="confirmed"), dict(kind="incomplete", survivors=U32)]
+    cleanups += [dict(kind="unverified", reason=r) for r in ["namespace_unknown", "proc_filtered", "io", "root_not_observed", "observer_failed", "malformed", "scan_incomplete", "unsupported", "info_failed", "truncated"]]
+    facts += [dict(kind="cleanup_result", role="interactor", cleanup=c) for c in cleanups]
+    results = [dict(kind="passed"), dict(kind="rejected", fail="wrong_answer"), dict(kind="rejected", fail="presentation_error"), dict(kind="scored", raw="999999999.999999999", scale="1000000000")]
+    for result in results:
+        facts += [dict(kind="validation_done", role="interactor", outcome=dict(kind="ok", result=result)), dict(kind="authority_complete", result=result)]
+    for cls, reason in [("declared_fail", "declared_fail"), ("report_invalid", "report_undecodable"), ("protocol_unsupported", "outcome_unsupported"), ("artefact_invalid", "tout_not_regular")]:
+        facts.append(dict(kind="validation_done", role="interactor", outcome=dict(kind="failed", **{"class": cls}, reason=reason)))
+    facts += [dict(kind="validation_done", role="interactor", outcome=dict(kind=k)) for k in ["unverified", "not_read"]]
+    facts += [dict(kind="infrastructure", detail=dict(kind=k, text=text), suppressed=U32) for k in ["not_started", "unknown_termination", "cleanup_incomplete", "transport", "supervisor", "judge_extraction"]]
+    return [dict(kind=f.pop("kind"), obs_seq=U32, decision_pos=U32, **f) for f in facts]
+
+
+SESSION_MEMBERS = ["policy", "checking", "mode", "verdict", "decided_by", "facts", "deadlines", "directions", "transcript", "seeds", "early_reader_close", "sigpipe_normalised", "timing", "idle", "rerun"]
+SESSION_VERDICTS = dict(passed=[], rejected=["fail", "role"], scored=["raw", "scale", "role"], wall_deadline=[], output_budget=[], runtime_error=[], session_limit=[], idle=[], checker_failed=["class", "role", "reason"], unchecked=["reason"], cancelled=[], infrastructure=[], internal_policy_error=[])
+FACT_MEMBERS = dict(started=["role"], not_started=["role", "reason"], checker_skipped=["reason"], stop_requested=["role", "cause"], cancel_requested=[], root_exited=["role", "status", "provenance"], cleanup_result=["role", "cleanup"], validation_done=["role", "outcome"], authority_complete=["result"], infrastructure=["detail", "suppressed"])
+
+
+def session_score_pair(value):
+    scale = score(value["scale"])
+    assert 10**9 <= scale <= 10**18 and scale % 10**9 == 0
+    assert len(value["raw"]) <= 20 and len(value["scale"]) <= 20
+    assert score(value["raw"]) <= score(value["scale"])
+
+
+def session_fact(value):
+    kind = value["kind"]
+    assert kind in FACT_MEMBERS
+    assert all(k in value for k in ["obs_seq", "decision_pos"] + FACT_MEMBERS[kind])
+    for key in ["obs_seq", "decision_pos"]:
+        assert type(value[key]) is int and 0 <= value[key] <= U32
+    if "role" in value:
+        assert value["role"] in ["solution", "interactor", "checker"]
+    if kind == "checker_skipped":
+        assert value["reason"] in ["not_eligible", "cancelled"]
+    if kind == "validation_done":
+        assert value["role"] != "solution"
+        outcome = value["outcome"]
+        assert outcome["kind"] in ["ok", "failed", "unverified", "not_read"]
+        if outcome["kind"] == "ok":
+            session_authority(outcome["result"])
+        elif outcome["kind"] == "failed":
+            assert outcome["class"] in ["declared_fail", "protocol_unsupported", "report_invalid", "artefact_invalid"]
+            assert outcome["reason"] in JUDGE_REASONS
+    if kind == "authority_complete":
+        session_authority(value["result"])
+    if kind == "stop_requested":
+        cause = value["cause"]
+        assert cause["kind"] in ["own_limit", "peer_allowance_expired", "session_limit", "idle", "teardown"]
+        if cause["kind"] == "own_limit":
+            assert cause["limit"] in ["wall", "dialogue_output"]
+        if cause["kind"] == "teardown":
+            assert cause["reason"] in ["peer_decided", "cancel", "infrastructure"]
+    text = None
+    if kind == "not_started":
+        reason = value["reason"]
+        assert reason["kind"] in ["unsupported", "cancelled_before_start", "worker", "cleanup_capacity", "unsupported_limit", "invalid_limit", "limit", "create_failed", "setup"]
+        i32(reason["code"])
+        text = reason["text"]
+    if kind == "infrastructure":
+        assert value["detail"]["kind"] in ["not_started", "unknown_termination", "cleanup_incomplete", "transport", "supervisor", "judge_extraction"]
+        assert type(value["suppressed"]) is int and 0 <= value["suppressed"] <= U32
+        text = value["detail"]["text"]
+    if text is not None:
+        assert isinstance(text["text"], str) and type(text["truncated"]) is bool
+        assert len(encode(text["text"])) - 2 <= 256
+    if kind == "root_exited":
+        status = value["status"]
+        assert status["kind"] in ["exited", "signalled", "unknown"]
+        if status["kind"] == "exited":
+            assert type(status["code"]) is int and I32 <= status["code"] <= U32
+            assert status["ntstatus"] == {0xc0000005: "status_access_violation", 0xc000001d: "status_illegal_instruction", 0xc0000094: "status_integer_divide_by_zero", 0xc00000fd: "status_stack_overflow"}.get(status["code"])
+        if status["kind"] == "signalled":
+            i32(status["signal"])
+            assert type(status["core_dumped"]) is bool
+        provenance = value["provenance"]
+        assert provenance["kind"] in ["natural", "stopped"]
+        if provenance["kind"] == "stopped":
+            assert type(provenance["by"]) is int and 0 <= provenance["by"] <= U32
+    if kind == "cleanup_result":
+        cleanup = value["cleanup"]
+        assert cleanup["kind"] in ["released", "confirmed", "incomplete", "unverified"]
+        if cleanup["kind"] == "incomplete":
+            assert type(cleanup["survivors"]) is int and 0 <= cleanup["survivors"] <= U32
+        if cleanup["kind"] == "unverified":
+            assert cleanup["reason"] in ["namespace_unknown", "proc_filtered", "io", "root_not_observed", "observer_failed", "malformed", "scan_incomplete", "unsupported", "info_failed", "truncated"]
+    assert len(encode(value)) <= 768
+
+
+JUDGE_REASONS = ["declared_fail", "exit_unsupported", "outcome_unsupported", "points_not_enabled", "outside_authority", "report_missing", "report_not_regular", "report_unreadable", "report_too_large", "report_undecodable", "report_malformed", "report_schema", "points_invalid", "disagreement", "tout_missing", "tout_not_regular", "tout_unreadable", "tout_too_large", "signal", "exit_code", "wall_deadline", "output_budget", "dialogue_output", "peer_allowance_expired", "invalid_input", "validation_failed"]
+
+
+def session_authority(value):
+    assert value["kind"] in ["passed", "rejected", "scored"]
+    if value["kind"] == "rejected":
+        assert value["fail"] in ["wrong_answer", "presentation_error"]
+    if value["kind"] == "scored":
+        session_score_pair(value)
+
+
+def session_read(value):
+    assert all(k in value for k in SESSION_MEMBERS)
+    assert value["policy"] == "interactive_v7"
+    assert value["checking"] in ["interactor", "checker", "interactor_checker"] and value["mode"] in ["relay", "direct"]
+    verdict = value["verdict"]
+    assert verdict["kind"] in SESSION_VERDICTS
+    assert all(k in verdict for k in SESSION_VERDICTS[verdict["kind"]])
+    if verdict["kind"] == "scored":
+        session_score_pair(verdict)
+    if "fail" in verdict:
+        assert verdict["fail"] in ["wrong_answer", "presentation_error"]
+    if "role" in verdict:
+        assert verdict["role"] in ["interactor", "checker"]
+    if verdict["kind"] == "checker_failed":
+        assert verdict["class"] in ["declared_fail", "protocol_unsupported", "report_invalid", "artefact_invalid", "crashed"]
+        assert verdict["reason"] in JUDGE_REASONS
+    if verdict["kind"] == "unchecked":
+        assert verdict["reason"] == "checking_unverified"
+    decision = value["decided_by"]
+    assert decision["kind"] in ["infrastructure", "decisive", "cancelled", "authority", "invariant", "transferred"]
+    if decision["kind"] in ["infrastructure", "decisive", "cancelled", "authority"]:
+        assert type(decision["fact"]) is int and 0 <= decision["fact"] <= U32
+    elif decision["kind"] == "invariant":
+        assert re.fullmatch(r"[a-z0-9_]{1,32}", decision["rule"])
+    else:
+        assert decision["role"] in ["solution", "checker"]
+    assert len(value["facts"]) <= 17 and len(encode(value["facts"])) <= 16384
+    for fact in value["facts"]:
+        session_fact(fact)
+    for key in ["solution_us", "interactor_us", "session_us", "peer_allowance_us", "idle_us"]:
+        if key != "idle_us" or value["deadlines"][key] is not None:
+            decimal(value["deadlines"][key])
+    assert len(value["directions"]) <= 2
+    for i, direction in enumerate(value["directions"]):
+        assert direction["direction"] == ["s_to_i", "i_to_s"][i]
+        for key in ["read", "forwarded", "discarded_over_cap", "delivery_incomplete"]:
+            assert (direction[key] is None) == (value["mode"] == "direct")
+            if direction[key] is not None:
+                decimal(direction[key])
+        assert direction["unread"] in ["none", "unknown"] and direction["end"] in ["eof", "sink_gone", "teardown"]
+        decimal(direction["queue_bytes"])
+        assert type(direction["queue_records"]) is int and 0 <= direction["queue_records"] <= U32
+        assert len(encode(direction)) <= 353
+    transcript = value["transcript"]
+    assert (transcript["kind"] == "unavailable") == (value["mode"] == "direct")
+    assert value["mode"] != "direct" or value["idle"] is None
+    assert transcript["kind"] in ["complete", "gapped", "failed", "unavailable", "removed"]
+    if transcript["kind"] in ["complete", "gapped"]:
+        assert re.fullmatch(r"r[0-9]{5}/transcript", transcript["dir"])
+    if transcript["kind"] == "gapped":
+        assert type(transcript["gaps"]) is int and 0 <= transcript["gaps"] <= U32
+        decimal(transcript["dropped_records"])
+        decimal(transcript["dropped_bytes"])
+    if transcript["kind"] == "failed":
+        assert len(encode(transcript["error"])) <= 260
+        decimal(transcript["at_offset"])
+    for role in ["solution", "interactor"]:
+        seed = value["seeds"][role]
+        assert seed["kind"] in ["none", "env", "argv"]
+        if seed["kind"] != "none":
+            decimal(seed["value"])
+    for key in ["early_reader_close", "sigpipe_normalised"]:
+        assert type(value[key]) is bool
+    for key in ["elapsed_us", "solution_cpu_us", "interactor_cpu_us"]:
+        if key == "elapsed_us" or value["timing"][key] is not None:
+            decimal(value["timing"][key])
+    if value["idle"] is not None:
+        idle = value["idle"]
+        decimal(idle["limit_us"])
+        decimal(idle["elapsed_us"])
+        for key in ["read", "forwarded", "queued"]:
+            assert len(idle[key]) <= 2
+            for n in idle[key]:
+                decimal(n)
+        assert len(encode(idle)) <= 243
+    if value["rerun"] is not None:
+        rerun = value["rerun"]
+        assert re.fullmatch(r"[0-9]{17}-[0-9a-f]{16}", rerun["of_job"])
+        assert 1 <= len(rerun["of_test"].encode()) <= 64
+        assert type(rerun["reproduced"]) is bool
+    assert len(encode(value)) <= 19456
+    return value
+
+
+def verify_sessions():
+    values = json.loads((ROOT / "session_vectors.json").read_bytes(), object_pairs_hook=unique)
+    facts = json.loads((ROOT / "session_fact_vectors.json").read_bytes(), object_pairs_hook=unique)
+    assert values == session_vectors() and facts == session_fact_vectors()
+    assert {v["verdict"]["kind"] for v in values} == set(SESSION_VERDICTS)
+    assert {v["decided_by"]["kind"] for v in values} == {"infrastructure", "decisive", "cancelled", "authority", "invariant", "transferred"}
+    assert {v["kind"] for v in facts} == set(FACT_MEMBERS)
+    for value in values:
+        assert encode(session_read(json.loads(encode(value)))) == encode(value)
+    for value in facts:
+        session_fact(value)
+        assert encode(json.loads(encode(value))) == encode(value)
+        text = value.get("reason", {}).get("text") if value["kind"] == "not_started" else value.get("detail", {}).get("text")
+        escaped = len(encode(text["text"])) - 2 if text else 0
+        if text:
+            assert text["truncated"] and escaped <= 256
+            assert len(encode(text["text"] + "\0")) - 2 > 256
+        assert len(encode(value)) - escaped <= 512
+    largest = max(map(lambda f: len(encode(f)), facts))
+    assert 17 * (largest + 1) + 1 <= 13056 <= 16384
+    sizes = json.loads((ROOT / "session_size_vectors.json").read_bytes(), object_pairs_hook=unique)
+    assert sizes == session_size_vectors()
+    for value in sizes:
+        assert encode(session_read(json.loads(encode(value)))) == encode(value)
+        assert len(encode(value)) <= 18842 and len(encode(value["facts"])) <= 13056
+    report = json.loads((ROOT / "interactive_report.json").read_bytes(), object_pairs_hook=unique)
+    assert report == interactive_report_vector()
+    session_read(report["tests"][0]["session"])
+    maximum = sizes[0]
+    for name, value, total, bound in [("session facts", maximum["facts"], 13056, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", maximum["transcript"], 347, 347), ("session", maximum, 18842, 19456)]:
+        actual = len(encode(value))
+        assert actual <= total <= bound
+        print(f"{name}: {actual} <= table {total} <= bound {bound}")
+    judge_sizes = json.loads((ROOT / "batch_size_vectors.json").read_bytes())
+    for binary in [False, True]:
+        for validator in [False, True]:
+            for judges in [1, 2]:
+                value = test(signal(), None)
+                index = 4 if binary else 0
+                value.update(score=SCORE, session=maximum, judges=[judge_sizes[index]] * judges, validation=judge_sizes[index + 1] if validator else None)
+                t = 3072 + validator * 2560 + judges * 11264 + 19456
+                assert len(encode(value)) < t
+                n = min(10000, (128 * 1024 * 1024 - 131072 - t * 1000) // 9216)
+                actual = len(encode(header(binary))) + n * (len(encode(entry(binary))) + 1) - 1 + 1000 * (len(encode(value)) + 1) - 1
+                bound = shaped_bound(n, 1000, 0, validator, judges, True)
+                assert actual <= bound and 2 * bound <= 268435456
+    assert 2 * shaped_bound(9382, 1000, 0, True, 2, True) == 268423168
+    assert 2 * shaped_bound(9383, 1000, 0, True, 2, True) == 268441600 > 268435456
+    print("sessions: all verdicts, decisions, ten fact kinds, canonical scores and escaped text bounds")
+
+
+
+
+def session_size_vectors():
+    value = session_base(dict(kind="checker_failed", **{"class": "protocol_unsupported"}, role="interactor", reason="peer_allowance_expired"))
+    value["checking"] = "interactor_checker"
+    value["decided_by"] = dict(kind="invariant", rule="x" * 32)
+    largest = max(session_fact_vectors(), key=lambda f: len(encode(f)))
+    value["facts"] = [dict(largest, obs_seq=i, decision_pos=i) for i in range(17)]
+    value["deadlines"] = dict(solution_us=U64, interactor_us=U64, session_us=U64, peer_allowance_us=U64, idle_us=U64)
+    value["directions"] = [dict(direction=d, read=U64, forwarded=U64, discarded_over_cap=U64, delivery_incomplete=U64, unread="unknown", queue_bytes=U64, queue_records=U32, end="sink_gone") for d in ["s_to_i", "i_to_s"]]
+    value["transcript"] = dict(kind="failed", error='"' * 129, at_offset=U64)
+    value["seeds"] = dict(solution=dict(kind="argv", value=U64), interactor=dict(kind="env", value=U64))
+    value["timing"] = dict(elapsed_us=U64, solution_cpu_us=U64, interactor_cpu_us=U64)
+    value["idle"] = dict(limit_us=U64, elapsed_us=U64, read=[U64] * 2, forwarded=[U64] * 2, queued=[U64] * 2)
+    value["rerun"] = dict(of_job="9" * 17 + "-" + "f" * 16, of_test="x" * 64, reproduced=False)
+    values = [value]
+    for transcript in [dict(kind="complete", dir="r99999/transcript"), dict(kind="gapped", dir="r99999/transcript", gaps=U32, dropped_records=U64, dropped_bytes=U64), dict(kind="removed")]:
+        values.append(dict(value, transcript=transcript))
+    direct = dict(value, mode="direct", transcript=dict(kind="unavailable"), idle=None)
+    direct["directions"] = [dict(d, read=None, forwarded=None, discarded_over_cap=None, delivery_incomplete=None) for d in value["directions"]]
+    values.append(direct)
+    return values
+
+
+def interactive_report_vector():
+    report = json.loads((ROOT / "passing.json").read_bytes(), object_pairs_hook=unique)
+    report.pop("persistence", None)
+    session = session_vectors()[0]
+    report["tests"][0].update(check=None, judges=[dict(role="interactor", execution=0, profile="testlib", result=dict(kind="passed"), message=None, stderr=None, report=None)], session=session)
+    import copy
+    report["target"] = dict(name="solution", language="python", profile=None, build_free=True, compare=None,
+                            check=dict(kind="interactive", answer="file", scoring=dict(kind="pass_fail"), display="cpf",
+                                       interactive=dict(checking="interactor", mode="relay", idle_us=None, early_reader_close=False,
+                                                        interactor_allowance_us="1000000", peer_allowance_us="1000000", solution_seed="none", interactor_seed="env")),
+                            io=None, run_deadline=None, published_limits=None, local_limits=[])
+    report["problem"]["kind"] = "interactive"
+    report["tests"][0]["executions"]["count"] = 2
+    report["tests"][0]["judges"][0]["execution"] = 1
+    interactor = copy.deepcopy(report["executions"][0])
+    interactor.update(index=1, stage="interactor", role=dict(kind="interactor", test="a"), run="r00001")
+    interactor["spec"]["path"] = "r00001/spec.json"
+    interactor["record"]["path"] = "r00001/record.json"
+    report["executions"].append(interactor)
+    report["result"]["counts"]["primary"].update(planned=2, started=2)
+    report["result"]["counts"]["by_class"]["exited_zero"] = 2
+    return report
+
+
+
+
+def session_mapping(verdict, solution_status, scale=None, pair_skip=None, transferred=None):
+    """§2.12 I1–I4, after validation; receives an already reduced verdict."""
+    internal = None
+    if pair_skip == "cancelled" or transferred is not None:
+        kind = "cancelled"
+    elif pair_skip in ["build_not_succeeded", "admission_closed", "submit_not_succeeded"]:
+        kind = "not_run"
+    else:
+        kind = verdict["kind"]
+        if kind == "rejected":
+            kind = verdict["fail"]
+        elif kind == "runtime_error":
+            kind = "signal" if solution_status["kind"] == "signalled" else "nonzero_exit"
+        elif kind == "internal_policy_error":
+            kind = "internal_error"
+            internal = dict(invariant="internal_policy_error", locus=dict(kind="test", test="a"))
+    mapped = dict(kind=kind)
+    if kind == "not_run":
+        mapped["reason"] = pair_skip
+    elif kind == "internal_error":
+        mapped["invariant"] = "internal_policy_error"
+    points = None
+    if scale is not None:
+        if kind == "passed":
+            points = scale
+        elif kind == "scored":
+            points = verdict["raw"]
+        elif kind in ["wrong_answer", "presentation_error", "wall_deadline", "output_budget", "signal", "nonzero_exit", "session_limit", "idle"]:
+            points = "0"
+    return dict(verdict=mapped, score=points, check=None, diagnostic=False, internal=internal,
+                transferred=dict(kind="transferred", role=transferred) if transferred else None)
+
+
+
+
+def session_checker_coverage(fact):
+    if fact["kind"] == "checker_skipped":
+        assert fact["reason"] in ["not_eligible", "cancelled"]
+        return dict(kind="skipped", reason=fact["reason"])
+    if fact.get("role") == "checker":
+        if fact["kind"] == "started":
+            return dict(kind="started")
+        if fact["kind"] == "not_started":
+            return dict(kind="not_started", reason=fact["reason"]["kind"])
+    return None
 
 
 if __name__ == "__main__":

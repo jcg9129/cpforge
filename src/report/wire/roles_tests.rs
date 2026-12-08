@@ -437,6 +437,12 @@ fn all_report_shapes_use_the_contract_reservation() {
                         + usize::from(judges) * 11264
                         + usize::from(interactive) * 19456
                         + usize::from(output_file) * 192;
+                    if interactive {
+                        for binary in [false, true] {
+                            let value = bounds::maximal_interactive_test(shape, binary);
+                            assert!(encode(&value).len() < t);
+                        }
+                    }
                     for (n, nt, na) in
                         [(0, 0, 0), (1, 1, 0), (1000, 1000, 1000), (10000, 1000, 999)]
                     {
@@ -453,6 +459,21 @@ fn all_report_shapes_use_the_contract_reservation() {
             }
         }
     }
+    let shape = ReportShape {
+        validator: true,
+        judges: 2,
+        interactive: true,
+        output_file: false,
+    };
+    assert_eq!(
+        report_reservation(4004, 1000, 0, Some(shape)).unwrap(),
+        169295872
+    );
+    assert_eq!(
+        report_reservation(9382, 1000, 0, Some(shape)).unwrap(),
+        268423168
+    );
+    assert!(report_reservation(9383, 1000, 0, Some(shape)).is_err());
     for populations in [(0, 0, 0), (1, 1, 0), (10000, 10000, 10000)] {
         let (n, nt, na) = populations;
         assert_eq!(

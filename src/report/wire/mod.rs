@@ -24,6 +24,8 @@ mod roles;
 mod run;
 mod schema;
 mod search;
+mod session;
+pub use session::{encode_session, encode_session_fact};
 mod status;
 mod stress;
 mod stress_failures;
@@ -142,14 +144,31 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
         return Ok(e::stress::STRESS_REPORT_BOUND);
     }
     let io = v.details.target.as_ref().and_then(|v| v.io.as_ref());
+    let interactive = v
+        .details
+        .target
+        .as_ref()
+        .and_then(|v| v.check.as_ref())
+        .and_then(|v| v.interactive.as_ref());
     for test in &v.tests {
+        match (interactive, test.session.as_deref()) {
+            (Some(config), Some(session))
+                if config.checking == session.checking && config.mode == session.mode => {}
+            (None, None) => {}
+            _ => {
+                return Err(Error(
+                    "session does not match target interactive configuration",
+                ));
+            }
+        }
         if let Some(shape) = v.details.shape {
             if test.validation.is_some() != shape.validator
                 || test.judges.len() != usize::from(shape.judges)
+                || test.session.is_some() != shape.interactive
             {
                 return Err(Error("judge evidence does not match planned shape"));
             }
-        } else if test.validation.is_some() || !test.judges.is_empty() {
+        } else if test.validation.is_some() || !test.judges.is_empty() || test.session.is_some() {
             return Err(Error("judged report has no planned shape"));
         }
     }
@@ -607,5 +626,7 @@ mod io_tests;
 mod judging_tests;
 #[cfg(test)]
 mod roles_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod tests;

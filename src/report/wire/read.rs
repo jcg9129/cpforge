@@ -5,6 +5,7 @@ pub use super::judging::{
     read_validation,
 };
 pub use super::roles::{read_judge_warning, read_role, read_roles};
+pub use super::session::{read_session, read_session_fact};
 use super::value::{Error, Result};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::collections::BTreeSet;

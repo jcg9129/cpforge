@@ -397,7 +397,7 @@ tokens! {
         TestCoverage => "test_coverage", TestCheck => "test_check", DiagnosticFlag => "diagnostic_flag",
         IncompleteZeroExit => "incomplete_zero_exit", BuildCoverage => "build_coverage",
         BuildEvidence => "build_evidence", CheckEvidence => "check_evidence",
-        JobEvidence => "job_evidence"
+        JobEvidence => "job_evidence", InternalPolicyError => "internal_policy_error"
     }
 }
 tokens! {

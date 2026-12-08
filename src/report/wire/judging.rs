@@ -292,10 +292,13 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
     let result = member(v, "result")?;
     let score = optional(member(result, "score")?, read_aggregate_score)?;
     let mut scoring = None;
+    let mut interactive = None;
     if let Some(target) = v.get("target").filter(|v| !v.is_null()) {
         let check = member(target, "check")?;
         if !check.is_null() {
-            scoring = Some(read_check_config(check)?.scoring);
+            let config = read_check_config(check)?;
+            scoring = Some(config.scoring);
+            interactive = config.interactive;
         }
         member(target, "io")?;
     }
@@ -321,7 +324,23 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
         for judge in judges {
             read_judge(judge)?;
         }
-        member(test, "session")?;
+        let session = optional(member(test, "session")?, super::session::read_session)?;
+        match (interactive.as_ref(), session.as_ref()) {
+            (Some(config), Some(session))
+                if config.checking == session.checking && config.mode == session.mode => {}
+            (None, None) => {}
+            _ => {
+                return Err(Error(
+                    "session does not match target interactive configuration",
+                ));
+            }
+        }
+        if session.is_some()
+            && (!member(test, "check")?.is_null()
+                || member(test, "diagnostic")?.as_bool() != Some(false))
+        {
+            return Err(Error("interactive test has a check"));
+        }
         member(test, "output_file")?;
         if let Some(check) = test.get("check").filter(|v| {
             matches!(

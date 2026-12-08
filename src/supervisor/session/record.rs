@@ -1,11 +1,15 @@
 //! Lossless, bounded execution facts. No verdict policy lives here.
 use super::super::{Cleanup, NotStarted, Termination};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
+    #[serde(rename = "solution")]
     S,
+    #[serde(rename = "interactor")]
     I,
+    Checker,
 }
 impl Role {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -14,13 +18,15 @@ impl Role {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum OwnLimit {
     Wall,
     DialogueOutput,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Teardown {
+    PeerDecided,
     Cancel,
     Infrastructure,
 }
@@ -52,6 +58,13 @@ pub struct BoundedText {
     pub truncated: bool,
 }
 impl BoundedText {
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+    pub fn from_parts(text: String, truncated: bool) -> Option<Self> {
+        (serde_json::to_string(&text).ok()?.len() - 2 <= 256).then_some(Self { text, truncated })
+    }
+
     pub fn new(text: &str) -> Self {
         let mut retained = String::new();
         let mut escaped_bytes = 0;
@@ -73,7 +86,8 @@ impl BoundedText {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StartFailureKind {
     Unsupported,
     CancelledBeforeStart,
@@ -116,13 +130,15 @@ impl StartFailure {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum InfrastructureKind {
     NotStarted,
     UnknownTermination,
     CleanupIncomplete,
     Transport,
     Supervisor,
+    JudgeExtraction,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct InfrastructureDetail {
@@ -138,6 +154,35 @@ impl InfrastructureDetail {
     }
 }
 
+/// Only successful profile validation results can complete authority.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum AuthorityResult {
+    Passed,
+    Failed {
+        kind: crate::report::JudgeFail,
+    },
+    Scored {
+        raw: crate::report::Score,
+        scale: crate::report::Score,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckerSkipReason {
+    NotEligible,
+    Cancelled,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum ValidationResult {
+    Ok(AuthorityResult),
+    Failed {
+        class: crate::report::JudgeFailClass,
+        reason: crate::report::JudgeReason,
+    },
+    Unverified,
+    NotRead,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Fact {
     Started {
@@ -150,6 +195,16 @@ pub enum Fact {
     StopRequested {
         role: Role,
         cause: StopCause,
+    },
+    CheckerSkipped {
+        reason: CheckerSkipReason,
+    },
+    ValidationDone {
+        role: Role,
+        outcome: ValidationResult,
+    },
+    AuthorityComplete {
+        result: AuthorityResult,
     },
     CancelRequested,
     RootExited {
@@ -172,6 +227,9 @@ impl Fact {
             Self::NotStarted { role, .. } => (0, None, Some(*role)),
             Self::RootExited { role, .. } => (1, None, Some(*role)),
             Self::CleanupResult { role, .. } => (2, None, Some(*role)),
+            Self::ValidationDone { role, .. } => (3, None, Some(*role)),
+            Self::AuthorityComplete { .. } => (4, None, None),
+            Self::CheckerSkipped { .. } => (5, None, None),
             Self::Started { role } => (6, None, Some(*role)),
             Self::StopRequested { role, cause } => (7, Some(*cause), Some(*role)),
             Self::CancelRequested => (8, None, None),
@@ -196,6 +254,7 @@ impl Fact {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Event {
     pub obs_seq: u64,
+    pub decision_pos: u64,
     pub fact: Fact,
 }
 impl Event {
@@ -289,6 +348,14 @@ impl SessionRecord {
                     && (matches!(provenance, Provenance::Natural) || self.stop(*role).is_some())
             }
             Fact::CleanupResult { role, .. } => self.exited(*role),
+            Fact::ValidationDone { role, .. } => self
+                .events
+                .iter()
+                .any(|e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == *role)),
+            Fact::AuthorityComplete { .. } => self
+                .events
+                .last()
+                .is_some_and(|e| matches!(e.fact, Fact::ValidationDone { .. })),
             Fact::NotStarted { reason, .. }
                 if reason.kind == StartFailureKind::CancelledBeforeStart =>
             {
@@ -370,9 +437,27 @@ impl SessionRecord {
                 self.events.len() < 17,
                 "internal_policy_error: session record bound"
             );
+            let decision_pos = match &fact {
+                Fact::ValidationDone { role, .. } => self
+                    .events
+                    .iter()
+                    .find_map(|e| {
+                        matches!(e.fact, Fact::RootExited { role: r, .. } if r == *role)
+                            .then_some(e.obs_seq)
+                    })
+                    .expect("validation after exit"),
+                Fact::AuthorityComplete { .. } => {
+                    self.events
+                        .last()
+                        .expect("authority after validation")
+                        .decision_pos
+                }
+                _ => self.events.len() as u64,
+            };
             self.observed.push(std::time::Instant::now());
             self.events.push(Event {
                 obs_seq: self.events.len() as u64,
+                decision_pos,
                 fact,
             });
         }
@@ -543,7 +628,35 @@ mod tests {
         ));
     }
     #[test]
-    fn largest_b7_variants_and_record_fit_json_bound() {
+    fn validation_and_authority_positions_are_attributed_to_judge_exit() {
+        let mut record = SessionRecord::default();
+        record.wakeup(vec![Fact::Started { role: Role::I }]);
+        record.wakeup(vec![Fact::RootExited {
+            role: Role::I,
+            status: Termination::Exited { code: 0 },
+            provenance: Provenance::Natural,
+        }]);
+        record.wakeup(vec![Fact::CleanupResult {
+            role: Role::I,
+            cleanup: Cleanup::Confirmed,
+        }]);
+        record.wakeup(vec![
+            Fact::AuthorityComplete {
+                result: AuthorityResult::Passed,
+            },
+            Fact::ValidationDone {
+                role: Role::I,
+                outcome: ValidationResult::Ok(AuthorityResult::Passed),
+            },
+        ]);
+        assert_eq!(record.events[3].decision_pos, 1);
+        assert_eq!(record.events[4].decision_pos, 1);
+        for event in &record.events[..3] {
+            assert_eq!(event.decision_pos, event.obs_seq);
+        }
+    }
+    #[test]
+    fn largest_variants_and_record_fit_json_bound() {
         let text = BoundedText::new(&"\u{0}\n\"\\🦀".repeat(1000));
         assert!(text.truncated);
         assert!(serde_json::to_string(&text.text).unwrap().len() - 2 <= 256);
@@ -551,6 +664,21 @@ mod tests {
         let mut facts = vec![
             Fact::Started { role: Role::I },
             Fact::CancelRequested,
+            Fact::CheckerSkipped {
+                reason: CheckerSkipReason::NotEligible,
+            },
+            Fact::ValidationDone {
+                role: Role::Checker,
+                outcome: ValidationResult::Ok(AuthorityResult::Scored {
+                    raw: crate::report::Score::parse("999999999.999999999").unwrap(),
+                    scale: crate::report::Score::parse("1000000000").unwrap(),
+                }),
+            },
+            Fact::AuthorityComplete {
+                result: AuthorityResult::Failed {
+                    kind: crate::report::JudgeFail::PresentationError,
+                },
+            },
             Fact::Infrastructure {
                 detail: InfrastructureDetail {
                     kind: InfrastructureKind::UnknownTermination,
@@ -637,6 +765,7 @@ mod tests {
         for fact in facts {
             let event = Event {
                 obs_seq: u64::MAX,
+                decision_pos: u64::MAX,
                 fact,
             };
             let json = event.to_json();
@@ -659,6 +788,7 @@ mod tests {
             events: (0..17)
                 .map(|seq| Event {
                     obs_seq: seq,
+                    decision_pos: seq,
                     fact: Fact::Infrastructure {
                         detail: InfrastructureDetail {
                             kind: InfrastructureKind::UnknownTermination,
@@ -669,6 +799,7 @@ mod tests {
                 })
                 .collect(),
         };
+        assert!(record.to_json().len() <= 13_056);
         assert!(record.to_json().len() <= 16 * 1024);
         let _: serde_json::Value = serde_json::from_str(&record.to_json()).unwrap();
         assert_eq!(SessionRecord::default().events.capacity(), 32);

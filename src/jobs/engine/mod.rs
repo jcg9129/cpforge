@@ -1074,6 +1074,7 @@ impl<'probe> Engine<'probe> {
                     score: None,
                     validation: None,
                     judges: Vec::new(),
+                    session: None,
                 };
                 if let Some(progress) = &progress {
                     let context = report::DisplayContext {
@@ -1157,6 +1158,7 @@ impl<'probe> Engine<'probe> {
                         score: None,
                         validation: None,
                         judges: Vec::new(),
+                        session: None,
                     });
                 }
             }

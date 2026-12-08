@@ -286,6 +286,7 @@ pub struct TestReport {
     pub score: Option<report::Score>,
     pub validation: Option<report::Validation>,
     pub judges: Vec<report::Judge>,
+    pub session: Option<Box<report::Session>>,
 }
 
 #[derive(Clone, Debug)]
