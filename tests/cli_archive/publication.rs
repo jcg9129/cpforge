@@ -39,7 +39,7 @@ fn manifest(path: &Path) -> Value {
     .unwrap()
 }
 
-fn verify_payload(f: &Fixture, path: &Path) -> Value {
+pub(super) fn verify_payload(f: &Fixture, path: &Path) -> Value {
     let value = manifest(path);
     let summary = fs::read(path.join("summary.json")).unwrap();
     assert_eq!(value["summary_sha256"], sha(&summary));
@@ -92,7 +92,7 @@ fn verify_payload(f: &Fixture, path: &Path) -> Value {
     value
 }
 
-fn directory_link(source: &Path, target: &Path) {
+pub(super) fn directory_link(source: &Path, target: &Path) {
     #[cfg(unix)]
     std::os::unix::fs::symlink(source, target).unwrap();
     #[cfg(windows)]
@@ -186,6 +186,16 @@ fn export_publishes_verified_payload_and_preserves_workspace() {
     let value = verify_payload(&f, &paths[0]);
     assert_eq!(report["problems"][0]["snapshot"]["id"], value["snapshot"]);
     assert!(!paths[0].join("submit").exists());
+    let omissions: Vec<_> = value["omissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["what"] == "submit")
+        .collect();
+    assert_eq!(
+        omissions,
+        [&serde_json::json!({"what":"submit", "count":1, "bytes":"10"})]
+    );
     let archived = fs::read_to_string(paths[0].join("problem").join("problem.toml")).unwrap();
     let expected = fs::read_to_string(f.path("problems/p/problem.toml"))
         .unwrap()
@@ -395,6 +405,15 @@ fn kept_submit_and_fetch_trees_are_copied_alongside_problem() {
     let before = snapshot(&f.workspace.0);
     output(command(&f), 0);
     let value = verify_payload(&f, &published(&f)[0]);
+    assert_eq!(
+        value["omissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|o| o["what"] == "submit")
+            .count(),
+        0
+    );
     for tree in ["problem", "fetch", "submit"] {
         assert!(
             value["entries"]
@@ -440,6 +459,217 @@ fn cross_filesystem_snapshot_and_real_root_disk_full() {
     assert_eq!(published(&f).len(), 1);
     fs::remove_file(f.path("problems/p/large.bin")).unwrap();
     assert_eq!(snapshot(&f.workspace.0), before);
+}
+
+#[test]
+fn unmentioned_helper_and_alternate_source_are_retained() {
+    let f = Fixture::new();
+    let files: [(&str, &[u8], &str); 2] = [
+        ("helpers.hpp", b"// helper\n#define ANSWER 42\n", "other"),
+        (
+            "alt.cpp",
+            b"// alternate\nint main() { return 0; }\n",
+            "sources",
+        ),
+    ];
+    for (name, bytes, _) in files {
+        f.write(&format!("problems/p/{name}"), bytes);
+    }
+    let plan = f.plan(&[]);
+    assert_eq!(
+        plan["problems"][0]["other_files"],
+        serde_json::json!(["helpers.hpp"])
+    );
+    assert_eq!(f.classes(&[])["sources"], (2, true));
+    assert_eq!(f.classes(&[])["other"], (1, true));
+    output(command(&f), 0);
+    let path = published(&f).remove(0);
+    let manifest = verify_payload(&f, &path);
+    for (name, bytes, class) in files {
+        let entries: Vec<_> = manifest["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["tree"] == "problem" && e["path"] == name)
+            .collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["kind"], "file");
+        assert_eq!(entries[0]["class"], class);
+        assert_eq!(entries[0]["size"], bytes.len().to_string());
+        assert_eq!(entries[0]["sha256"], sha(bytes));
+        assert_eq!(fs::read(path.join("problem").join(name)).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn summary_truncates_long_title_and_url_at_utf8_boundaries() {
+    for over in [false, true] {
+        let f = Fixture::new();
+        let title = if over {
+            format!("{}é-tail", "t".repeat(1023))
+        } else {
+            "t".repeat(1024)
+        };
+        let url = if over {
+            format!("{}界-tail", "u".repeat(2047))
+        } else {
+            "u".repeat(2048)
+        };
+        f.write("problems/p/problem.toml", format!("schema=1\n[problem]\nid='local:p'\ntitle='{title}'\nurl='{url}'\n[config]\nlanguage='cpp'\n"));
+        output(command(&f), 0);
+        let path = published(&f).remove(0);
+        let bytes = fs::read(path.join("summary.json")).unwrap();
+        assert!(bytes.len() <= 65_536);
+        let text = std::str::from_utf8(&bytes).unwrap();
+        let summary: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(summary["title"], "t".repeat(if over { 1023 } else { 1024 }));
+        assert_eq!(summary["url"], "u".repeat(if over { 2047 } else { 2048 }));
+        assert_eq!(summary["title_truncated"], over);
+        assert_eq!(summary["url_truncated"], over);
+        verify_payload(&f, &path);
+    }
+}
+
+fn external_config(template: &Path) -> String {
+    format!(
+        "schema=1\n[languages.cpp.template]\npath={}\n[languages.cpp.build]\nargv=['missing-archive-compiler', '{{sources}}', '-o', '{{artifact}}']\n",
+        serde_json::to_string(template.to_str().unwrap()).unwrap()
+    )
+}
+
+fn assert_native_summary(value: &Value, text: &str) {
+    let head = &text[..text.len().min(512)]; // These fixture paths are ASCII.
+    assert_eq!(
+        value,
+        &serde_json::json!({
+            "head":{"utf8":head}, "len":text.len().to_string(),
+            "truncated":text.len() > 512, "sha256":sha(text.as_bytes())
+        })
+    );
+}
+
+#[test]
+fn writer_records_configured_externals_and_submit_omission() {
+    let f = Fixture::new();
+    let template = f.path("missing-template.cpp");
+    f.write("cpforge.toml", external_config(&template));
+    f.write(".cpforge/submit/p/first", b"first submission");
+    f.write(".cpforge/submit/p/second", b"second");
+    output(command(&f), 0);
+    let path = published(&f).remove(0);
+    let manifest = verify_payload(&f, &path);
+    for (key, kind, text) in [
+        (
+            "languages.cpp.template.path",
+            "template",
+            template.to_str().unwrap(),
+        ),
+        (
+            "languages.cpp.build.argv.0",
+            "program",
+            "missing-archive-compiler",
+        ),
+    ] {
+        let found: Vec<_> = manifest["externals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["key"] == key)
+            .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["kind"], kind);
+        assert_native_summary(&found[0]["value"], text);
+    }
+    let omissions: Vec<_> = manifest["omissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["what"] == "submit")
+        .collect();
+    assert_eq!(
+        omissions,
+        [&serde_json::json!({"what":"submit", "count":2, "bytes":"22"})]
+    );
+    assert!(!path.join("submit").exists());
+    assert!(!template.exists());
+}
+
+#[test]
+fn configured_externals_are_bounded_and_never_run() {
+    let f = Fixture::new();
+    let baseline = f.plan(&[])["problems"][0]["externals"]
+        .as_array()
+        .unwrap()
+        .len();
+    let mut template = f.path("missing-template");
+    // Keep each component portable, and the full native value exactly 2,000 bytes.
+    while template.to_str().unwrap().len() + 102 < 2000 {
+        template.push("x".repeat(100));
+    }
+    let remaining = 2000 - template.to_str().unwrap().len() - 1;
+    template.push("y".repeat(remaining));
+    let mut config = external_config(&template);
+    f.write("cpforge.toml", &config);
+    let mut export = command(&f);
+    export.env("CPF_STORAGE_SPAWN_COUNTER", f.path("spawn-count"));
+    output(export, 0);
+    #[cfg(feature = "storage-test-hooks")]
+    assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "0");
+    let path = published(&f).remove(0);
+    let manifest = verify_payload(&f, &path);
+    let external = manifest["externals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["key"] == "languages.cpp.template.path")
+        .unwrap();
+    assert_eq!(external["kind"], "template");
+    assert_native_summary(&external["value"], template.to_str().unwrap());
+    assert_eq!(external["value"]["len"], "2000");
+    fs::remove_dir_all(f.path("problems/p")).unwrap();
+    let mut restore = f.command(&["restore"]);
+    restore
+        .arg(&path)
+        .arg("--json")
+        .env("CPF_STORAGE_SPAWN_COUNTER", f.path("spawn-count"));
+    let (_, report) = output(restore, 0);
+    let program = report["externals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["key"] == "languages.cpp.build.argv.0")
+        .unwrap();
+    assert_eq!(program["exists"], Value::Null);
+    let external = report["externals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["key"] == "languages.cpp.template.path")
+        .unwrap();
+    assert_eq!(external["exists"], Value::Null);
+    assert!(!template.exists());
+    #[cfg(feature = "storage-test-hooks")]
+    assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "0");
+    #[cfg(not(feature = "storage-test-hooks"))]
+    assert!(!f.path("spawn-count").exists());
+    for index in 0..260 {
+        config.push_str(&format!(
+            "[commands.external{index:03}]\nargv=['missing-external-{index:03}']\n"
+        ));
+    }
+    f.write("cpforge.toml", config);
+    let mut next = command(&f);
+    next.args(["--on-existing", "new"])
+        .env("CPF_STORAGE_SPAWN_COUNTER", f.path("spawn-count"));
+    output(next, 0);
+    #[cfg(feature = "storage-test-hooks")]
+    assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "0");
+    let paths = published(&f);
+    assert_eq!(paths.len(), 2);
+    let newest = paths.iter().find(|candidate| **candidate != path).unwrap();
+    let manifest = verify_payload(&f, newest);
+    assert_eq!(manifest["externals"].as_array().unwrap().len(), 256);
+    assert_eq!(manifest["externals_dropped"], (baseline + 261 - 256) as u32);
 }
 
 #[cfg(feature = "storage-test-hooks")]
@@ -699,6 +929,80 @@ mod hooks {
                 output(command(&f), 0);
                 verify_payload(&f, &published(&f)[0]);
             }
+        }
+    }
+
+    #[test]
+    fn snapshot_permission_and_io_abort_without_success() {
+        for class in ["permission", "io"] {
+            let f = Fixture::new();
+            let before = snapshot(&f.workspace.0);
+            let source = f.path("problems/p/problem.toml");
+            let mut expected_path = PathBuf::new();
+            #[cfg(unix)]
+            let permissions = fs::metadata(&source).unwrap().permissions();
+            #[cfg(unix)]
+            // Mode bits cannot deny the superuser. CI runs this case as an
+            // unprivileged account; the I/O case still runs as root.
+            // SAFETY: geteuid queries the process identity and has no preconditions.
+            if class == "permission" && unsafe { libc::geteuid() } == 0 {
+                continue;
+            }
+            let (out, report) = at_copy(&f, || {
+                if class == "io" {
+                    let stages: Vec<_> = fs::read_dir(f.archive.path(".cpforge-archive/staging"))
+                        .unwrap()
+                        .map(|e| e.unwrap().path())
+                        .collect();
+                    assert_eq!(stages.len(), 1);
+                    expected_path = stages[0].join("problem").join("problem.toml");
+                    // create_new sees AlreadyExists on every OS, independently
+                    // of each OS's error for opening a directory as a file.
+                    fs::write(&expected_path, b"occupied staging destination").unwrap();
+                } else {
+                    expected_path = source.clone();
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        fs::set_permissions(&source, fs::Permissions::from_mode(0o000)).unwrap();
+                    }
+                    #[cfg(windows)]
+                    {
+                        let deny = Command::new("icacls")
+                            .arg(&source)
+                            .args(["/deny", "*S-1-1-0:(RD)"])
+                            .output()
+                            .unwrap();
+                        assert_eq!(deny.status.code(), Some(0), "{deny:?}");
+                    }
+                }
+            });
+            if class == "permission" {
+                #[cfg(unix)]
+                fs::set_permissions(&source, permissions).unwrap();
+                #[cfg(windows)]
+                {
+                    let reset = Command::new("icacls")
+                        .arg(&source)
+                        .args(["/remove:d", "*S-1-1-0"])
+                        .output()
+                        .unwrap();
+                    assert_eq!(reset.status.code(), Some(0), "{reset:?}");
+                }
+            }
+            assert_eq!(out.status.code(), Some(8), "{out:?}");
+            let message = report["error"]["message"].as_str().unwrap();
+            assert!(message.starts_with(&format!("{class}: ")), "{message}");
+            // Human stderr retains the full path even when the JSON diagnostic
+            // is shortened by the report text bound.
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(expected_path.to_str().unwrap()),
+                "{out:?}"
+            );
+            assert_eq!(published(&f).len(), 0);
+            staging_empty(&f);
+            assert_eq!(snapshot(&f.workspace.0), before);
+            assert!(!f.path(".cpforge/archive").exists());
         }
     }
 

@@ -1408,3 +1408,59 @@ fn committed_fetch_with_pending_sample_link_cleanup_recovers_without_republicati
     );
     assert_clean(&root);
 }
+
+#[test]
+fn metadata_refetch_preserves_updated_at() {
+    for field in [
+        "",
+        "updated_at   =   '2026-01-01' # date spelling\n",
+        "updated_at = '2026-01-01T00:00:00Z' # seconds spelling\n",
+    ] {
+        let root = fixture();
+        let before = String::from_utf8(bytes(&root, &problem("problem.toml")).unwrap()).unwrap();
+        write(
+            &root,
+            &problem("problem.toml"),
+            before.replace(
+                "title='Old' # retained\n",
+                &format!("title='Old' # retained\n{field}"),
+            ),
+        );
+        run(&root);
+        let status = document(&root, &fetch("status.toml"));
+        assert_eq!(status["outcome"].as_str(), Some("committed"));
+        let metadata_conflicts = status
+            .get("finding")
+            .and_then(Item::as_array_of_tables)
+            .map_or(0, |findings| {
+                findings
+                    .iter()
+                    .filter(|finding| {
+                        finding["kind"]
+                            .as_str()
+                            .is_some_and(|kind| kind.starts_with("metadata_conflict"))
+                    })
+                    .count()
+            });
+        assert_eq!(metadata_conflicts, 0);
+        let after = String::from_utf8(bytes(&root, &problem("problem.toml")).unwrap()).unwrap();
+        assert_eq!(
+            document(&root, &problem("problem.toml"))["problem"]["title"].as_str(),
+            Some("New")
+        );
+        if field.is_empty() {
+            assert!(
+                document(&root, &problem("problem.toml"))["problem"]
+                    .get("updated_at")
+                    .is_none()
+            );
+        } else {
+            assert!(after.contains(field), "{after}");
+        }
+        maintenance(&root, &["tag", ID, "upsolve"]);
+        assert_eq!(
+            document(&root, &problem("problem.toml"))["problem"]["updated_at"].as_str(),
+            Some("2026-11-23T10:15:00.000Z")
+        );
+    }
+}

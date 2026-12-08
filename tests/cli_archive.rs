@@ -193,35 +193,42 @@ impl Fixture {
         fs::write(path, data).unwrap();
     }
     fn command(&self, args: &[&str]) -> Command {
+        self.configured_command(args, false)
+    }
+    fn trusted_command(&self, args: &[&str]) -> Command {
+        self.configured_command(args, true)
+    }
+    fn configured_command(&self, args: &[&str], default_user: bool) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_cpf"));
-        c.current_dir(&self.workspace.0)
-            .arg("--config")
-            .arg(self.path("user.toml"))
-            .args(args.iter().map(|arg| {
-                if *arg == "p" {
-                    self.problem.to_owned()
-                } else {
-                    arg.replace("problems/p/", &format!("problems/{}/", self.problem))
-                }
-            }))
-            .env("HOME", &self.workspace.0)
-            .env("USERPROFILE", &self.workspace.0)
-            .env("APPDATA", &self.workspace.0)
-            .env("XDG_CONFIG_HOME", &self.workspace.0)
-            .env_remove("CPF_STORAGE_ORG_NOW")
-            .env_remove("CPF_STORAGE_CRASH_AT")
-            .env_remove("CPF_STORAGE_CRASH_FILE")
-            .env_remove("CPF_STORAGE_PAUSE_AT")
-            .env_remove("CPF_STORAGE_ARCHIVE_ENTRIES")
-            .env_remove("CPF_STORAGE_ARCHIVE_FILE_BYTES")
-            .env_remove("CPF_STORAGE_ARCHIVE_TOTAL_BYTES")
-            .env_remove("CPF_STORAGE_ARCHIVE_FAULT")
-            .env_remove("CPF_STORAGE_RETIRE_FAULT")
-            .env_remove("CPF_STORAGE_TRASH_BACKEND")
-            .env_remove("CPF_STORAGE_TRASH_DIR")
-            .env_remove("CPF_STORAGE_TRASH_COUNT")
-            .env_remove("CPF_STORAGE_ARCHIVE_FILESYSTEM")
-            .env_remove("CPF_STORAGE_FSYNC_TRACE");
+        c.current_dir(&self.workspace.0);
+        if !default_user {
+            c.arg("--config").arg(self.path("user.toml"));
+        }
+        c.args(args.iter().map(|arg| {
+            if *arg == "p" {
+                self.problem.to_owned()
+            } else {
+                arg.replace("problems/p/", &format!("problems/{}/", self.problem))
+            }
+        }))
+        .env("HOME", &self.workspace.0)
+        .env("USERPROFILE", &self.workspace.0)
+        .env("APPDATA", &self.workspace.0)
+        .env("XDG_CONFIG_HOME", &self.workspace.0)
+        .env_remove("CPF_STORAGE_ORG_NOW")
+        .env_remove("CPF_STORAGE_CRASH_AT")
+        .env_remove("CPF_STORAGE_CRASH_FILE")
+        .env_remove("CPF_STORAGE_PAUSE_AT")
+        .env_remove("CPF_STORAGE_ARCHIVE_ENTRIES")
+        .env_remove("CPF_STORAGE_ARCHIVE_FILE_BYTES")
+        .env_remove("CPF_STORAGE_ARCHIVE_TOTAL_BYTES")
+        .env_remove("CPF_STORAGE_ARCHIVE_FAULT")
+        .env_remove("CPF_STORAGE_RETIRE_FAULT")
+        .env_remove("CPF_STORAGE_TRASH_BACKEND")
+        .env_remove("CPF_STORAGE_TRASH_DIR")
+        .env_remove("CPF_STORAGE_TRASH_COUNT")
+        .env_remove("CPF_STORAGE_ARCHIVE_FILESYSTEM")
+        .env_remove("CPF_STORAGE_FSYNC_TRACE");
         c
     }
     fn unchanged(&self, mut command: Command, code: i32) -> Output {
@@ -402,6 +409,7 @@ fn classification_and_keep_profiles_are_read_only() {
         ("submit", 1),
     ] {
         assert_eq!(classes[class].0, count, "{class}");
+        assert_eq!(classes[class].1, class != "submit", "{class}");
     }
     assert!(!classes["submit"].1);
     let plan = f.plan(&[]);
@@ -410,6 +418,30 @@ fn classification_and_keep_profiles_are_read_only() {
         plan["problems"][0]["other_files"],
         serde_json::json!(["README.txt", "helpers.hpp"])
     );
+    // Export this complete classification fixture using the default lists.
+    let before = snapshot(&f.workspace.0);
+    let mut export = f.command(&["archive", "p", "--apply", "--cleanup", "keep", "--json"]);
+    export.arg("--to").arg(&f.archive.0);
+    publication::output(export, 0);
+    let paths = publication::published(&f);
+    assert_eq!(paths.len(), 1);
+    publication::verify_payload(&f, &paths[0]);
+    for (relative, entry) in snapshot(&f.path("problems/p")) {
+        if relative == Path::new("problem.toml") {
+            continue; // Only archived_at differs; verify_payload checks its source hash.
+        }
+        let payload = paths[0].join("problem").join(&relative);
+        match entry {
+            SavedEntry::File { .. } => assert_eq!(
+                fs::read(&payload).unwrap(),
+                fs::read(f.path("problems/p").join(relative)).unwrap()
+            ),
+            SavedEntry::Directory => assert!(payload.is_dir()),
+            _ => panic!("unexpected fixture entry"),
+        }
+    }
+    assert!(!paths[0].join("submit").exists());
+    assert_eq!(snapshot(&f.workspace.0), before);
     f.write("cpforge.toml", "schema=1\n[archive]\ndiscard=['tests:sample']\n[archive.profiles.minimal]\ndiscard=['tests:custom','stress']\nkeep=['submit']\ncleanup='keep'\n");
     assert!(!f.classes(&[])["tests:sample"].1);
     let minimal = f.classes(&["--keep-profile", "minimal"]);
@@ -1644,6 +1676,307 @@ fn network_filesystem_overrides_warn_once_without_creating_root_metadata() {
             .iter()
             .any(|s| s == "network_root")
     );
+}
+
+#[test]
+fn delete_plan_prints_the_complete_fixed_warning() {
+    let f = Fixture::new();
+    let warning = "delete removes files permanently after their last check; bytes written after that check through a file handle opened before retirement are lost.";
+    let plan = f.plan(&["--cleanup", "delete"]);
+    assert_eq!(plan["problems"][0]["delete_warning"], warning);
+    let mut command = f.command(&["archive", "p", "--cleanup", "delete"]);
+    command.arg("--to").arg(&f.archive.0);
+    let output = f.unchanged(command, 0);
+    assert!(String::from_utf8(output.stdout).unwrap().contains(warning));
+}
+
+fn trusted_hooks(f: &Fixture) {
+    let sentinel = f.path("hook-sentinel");
+    let argv = [
+        env!("CARGO_BIN_EXE_cpf"),
+        "init",
+        sentinel.to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    f.write("cpforge/config.toml", format!(
+        "schema=1\n[hooks]\nenabled=true\ntrusted_workspaces=[{}]\non_switch=['observe']\nafter_test=['observe']\n[commands.observe]\nargv={}\n",
+        serde_json::to_string(f.workspace.0.to_str().unwrap()).unwrap(),
+        serde_json::to_string(&argv).unwrap()
+    ));
+}
+
+fn assert_no_jobs_or_hooks(f: &Fixture, sequence: Option<Vec<u8>>) {
+    assert!(!f.path(".cpforge/runs").exists());
+    assert_eq!(fs::read(f.path(".cpforge/job-seq")).ok(), sequence);
+    assert!(!f.path("hook-sentinel").exists());
+    #[cfg(feature = "storage-test-hooks")]
+    assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "0");
+    #[cfg(not(feature = "storage-test-hooks"))]
+    assert!(!f.path("spawn-count").exists());
+}
+
+#[cfg(feature = "storage-test-hooks")]
+struct HttpCounter {
+    address: std::net::SocketAddr,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<usize>>,
+}
+#[cfg(feature = "storage-test-hooks")]
+impl HttpCounter {
+    fn new() -> Self {
+        use std::io::Write;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&stop);
+        let worker = std::thread::spawn(move || {
+            let mut count = 0;
+            loop {
+                match listener.accept() {
+                    Ok((mut socket, _)) => {
+                        count += 1;
+                        socket
+                            .set_write_timeout(Some(std::time::Duration::from_secs(1)))
+                            .unwrap();
+                        let _ = socket.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if done.load(Ordering::Acquire) {
+                            return count;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("HTTP counter: {error}"),
+                }
+            }
+        });
+        Self {
+            address,
+            stop,
+            worker: Some(worker),
+        }
+    }
+    fn finish(&mut self) -> usize {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        self.worker.take().unwrap().join().unwrap()
+    }
+}
+#[cfg(feature = "storage-test-hooks")]
+impl Drop for HttpCounter {
+    fn drop(&mut self) {
+        if self.worker.is_some() {
+            self.finish();
+        }
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn archive_commands_are_file_only() {
+    for case in [
+        "plan",
+        "apply",
+        "resume-plan",
+        "resume",
+        "close-plan",
+        "close",
+        "restore",
+        "quarantine-ls",
+        "purge-plan",
+        "purge",
+        "listing",
+        "search",
+    ] {
+        let f = Fixture::new();
+        let mut endpoint = HttpCounter::new();
+        let url = format!("http://{}/archive-probe", endpoint.address);
+        f.write("problems/p/notes.md", b"fileonlyneedle\n");
+        let mut snapshot_path = None;
+        let mut transaction = None;
+        let mut quarantine = None;
+        if matches!(case, "restore" | "listing" | "search") {
+            let mut export = f.command(&["archive", "p", "--apply", "--cleanup", "keep", "--json"]);
+            export.arg("--to").arg(&f.archive.0);
+            publication::output(export, 0);
+            snapshot_path = Some(publication::published(&f).remove(0));
+            fs::remove_dir_all(f.path("problems/p")).unwrap();
+        } else if case.starts_with("resume") || case.starts_with("close") {
+            recovery::abort(retirement::command(&f, "trash"), "archive.cleanup_planned");
+            transaction = Some(retirement::transactions(&f).remove(0));
+        } else if matches!(case, "quarantine-ls" | "purge-plan" | "purge") {
+            let (_, report) = publication::output(retirement::command(&f, "quarantine"), 0);
+            quarantine = Some(
+                report["problems"][0]["cleanup"]["quarantine"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        trusted_hooks(&f);
+        let mut config = fs::read_to_string(f.path("cpforge/config.toml")).unwrap();
+        config.push_str(&format!("[commands.network_probe]\nargv=['python', '-c', 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1])', '{url}']\n"));
+        f.write("cpforge/config.toml", config);
+        let sequence = fs::read(f.path(".cpforge/job-seq")).ok();
+        let trace = f.path("side-effect-trace");
+        fs::write(&trace, b"").unwrap();
+        let mut args = match case {
+            "plan" => vec!["archive", "p", "--json"],
+            "apply" => vec!["archive", "p", "--apply", "--json"],
+            "resume-plan" => vec!["archive", "--resume", "--json"],
+            "resume" => vec!["archive", "--resume", "--apply", "--json"],
+            "close-plan" => vec![
+                "archive",
+                "--close",
+                transaction
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+            ],
+            "close" => vec![
+                "archive",
+                "--close",
+                transaction
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+                "--apply",
+            ],
+            "restore" => vec![
+                "restore",
+                snapshot_path.as_ref().unwrap().to_str().unwrap(),
+                "--json",
+            ],
+            "quarantine-ls" => vec!["quarantine", "ls"],
+            "purge-plan" => vec!["quarantine", "purge", quarantine.as_deref().unwrap()],
+            "purge" => vec![
+                "quarantine",
+                "purge",
+                quarantine.as_deref().unwrap(),
+                "--apply",
+            ],
+            "listing" => vec!["ls", "--archived", "--json"],
+            "search" => vec!["search", "fileonlyneedle", "--json"],
+            _ => unreachable!(),
+        };
+        if matches!(case, "plan" | "apply") {
+            args.extend(["--to", f.archive.0.to_str().unwrap()]);
+        } else if matches!(case, "listing" | "search") {
+            args.extend(["--root", f.archive.0.to_str().unwrap()]);
+        }
+        let trash = f.path("test-trash");
+        fs::create_dir_all(&trash).unwrap();
+        let mut command = f.trusted_command(&args);
+        command
+            .env("CPF_STORAGE_SPAWN_COUNTER", f.path("spawn-count"))
+            .env("CPF_STORAGE_FSYNC_TRACE", &trace)
+            .env("CPF_STORAGE_TRASH_BACKEND", "success")
+            .env("CPF_STORAGE_TRASH_DIR", &trash)
+            .env("CPF_HTTP_LOG", f.path("http-log"));
+        let output = recovery::execute(command);
+        assert_eq!(
+            output.status.code(),
+            Some(if case == "resume-plan" { 9 } else { 0 }),
+            "{case}: {output:?}"
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        match case {
+            "plan" => {
+                let report: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(report["document"], "archive_plan");
+                assert_eq!(report["problems"][0]["decision"], "retire");
+            }
+            "apply" => {
+                let report: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(report["problems"][0]["cleanup"]["trashed"], 3);
+                assert!(retirement::transactions(&f).is_empty());
+            }
+            "resume-plan" | "resume" => {
+                let report: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(report["resumed"].as_array().unwrap().len(), 1);
+                assert_eq!(
+                    transaction.as_ref().unwrap().exists(),
+                    case == "resume-plan"
+                );
+            }
+            "close-plan" | "close" => {
+                assert_eq!(transaction.as_ref().unwrap().exists(), case == "close-plan");
+                let txn = transaction
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap();
+                assert_eq!(text, format!("close {txn}: quarantine retired (dir)\n"));
+                if case == "close" {
+                    let root = f
+                        .path(".cpforge/quarantine")
+                        .join(transaction.as_ref().unwrap().file_name().unwrap());
+                    assert!(root.join("record.json").is_file());
+                    assert_eq!(
+                        fs::read(
+                            root.join("files")
+                                .join("close")
+                                .join("retired")
+                                .join("notes.md")
+                        )
+                        .unwrap(),
+                        b"fileonlyneedle\n"
+                    );
+                }
+            }
+            "restore" => assert_eq!(
+                fs::read(f.path("problems/p/notes.md")).unwrap(),
+                b"fileonlyneedle\n"
+            ),
+            "quarantine-ls" | "purge-plan" | "purge" => {
+                assert_eq!(text.lines().count(), 1);
+                assert!(text.contains(quarantine.as_deref().unwrap()), "{text}");
+                assert_eq!(
+                    f.path(".cpforge/quarantine")
+                        .join(quarantine.as_ref().unwrap())
+                        .exists(),
+                    case != "purge"
+                );
+            }
+            "listing" | "search" => {
+                let report: Value = serde_json::from_str(&text).unwrap();
+                let field = if case == "listing" {
+                    "problems"
+                } else {
+                    "hits"
+                };
+                assert_eq!(report[field].as_array().unwrap().len(), 1);
+            }
+            _ => unreachable!(),
+        }
+        assert_no_jobs_or_hooks(&f, sequence);
+        assert_eq!(
+            fs::read_to_string(trace)
+                .unwrap()
+                .lines()
+                .filter(|line| line.starts_with("job_lease_acquired\t"))
+                .count(),
+            0,
+            "{case}"
+        );
+        assert!(!f.path("http-log").exists());
+        // This endpoint counts connections, so zero also proves zero requests.
+        assert_eq!(endpoint.finish(), 0, "{case}");
+    }
 }
 
 #[path = "cli_archive/contest.rs"]

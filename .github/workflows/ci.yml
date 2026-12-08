@@ -139,6 +139,16 @@ jobs:
             "$test_binary" --exact trash::real_macos_trash_uses_nsfilemanager_with_an_empty_path --ignored --nocapture
           fi
 
+  archive-windows-trash:
+    timeout-minutes: 25
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify Windows trash on disposable NTFS with each bin policy
+        shell: pwsh
+        run: ./scripts/test_windows_trash.ps1
+
   archive-limits:
     timeout-minutes: 20
     runs-on: ubuntu-latest

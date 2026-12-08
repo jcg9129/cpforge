@@ -143,6 +143,43 @@ fn all_cleanup_modes_finish_and_release_their_transaction() {
     }
 }
 
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn omitted_cleanup_uses_trash() {
+    let f = Fixture::new();
+    assert_eq!(f.plan(&[])["problems"][0]["cleanup"], "trash");
+    let expected_bytes = fs::read(f.path("problems/p/problem.toml")).unwrap().len()
+        + fs::read(f.path("problems/p/main.cpp")).unwrap().len();
+    let trash = f.path("test-trash");
+    fs::create_dir(&trash).unwrap();
+    let mut command = f.command(&["archive", "p", "--apply", "--json"]);
+    command
+        .arg("--to")
+        .arg(&f.archive.0)
+        .env("CPF_STORAGE_TRASH_BACKEND", "success")
+        .env("CPF_STORAGE_TRASH_DIR", &trash);
+    let (_, report) = output(command, 0);
+    let cleanup = &report["problems"][0]["cleanup"];
+    assert_eq!(cleanup["state"], "complete");
+    assert_eq!(cleanup["trashed"], 2);
+    let bundles: Vec<_> = fs::read_dir(&trash)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(bundles.len(), 1);
+    let payload = bundles[0].join("problem");
+    let metadata = fs::read(payload.join("problem.toml")).unwrap();
+    let source = fs::read(payload.join("main.cpp")).unwrap();
+    assert_eq!(metadata, BASE.as_bytes());
+    assert_eq!(source, b"int main() {}\n");
+    assert_eq!(metadata.len() + source.len(), expected_bytes);
+    assert_eq!(cleanup["quarantined"], 0);
+    assert!(!f.path(".cpforge/quarantine").exists());
+    assert!(!f.path("problems/p").exists());
+    assert!(transactions(&f).is_empty());
+    assert_eq!(published(&f).len(), 1);
+}
+
 #[test]
 fn reused_snapshot_can_retire_after_the_root_lock_is_released() {
     let f = Fixture::new();
@@ -341,29 +378,37 @@ fn a_pre_retirement_writer_refuses_retirement_without_changing_the_source() {
     use std::io::Write;
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-    let f = Fixture::new();
-    selected(&f);
-    let mut writer = fs::OpenOptions::new()
-        .write(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .open(f.path("problems/p/main.cpp"))
-        .unwrap();
-    let before = snapshot(&f.path("problems/p"));
-    let state = fs::read(f.path(".cpforge/state.toml")).unwrap();
-    let (_, report) = output(command(&f, "quarantine"), 9);
-    assert_eq!(report["problems"][0]["retirement"], "snapshot_only");
-    assert_eq!(report["problems"][0]["reason"], "retire_failed");
-    assert_eq!(snapshot(&f.path("problems/p")), before);
-    assert_eq!(fs::read(f.path(".cpforge/state.toml")).unwrap(), state);
-    assert!(transactions(&f).is_empty());
-    assert_eq!(published(&f).len(), 1);
-    writer.write_all(b"still writable").unwrap();
-    writer.flush().unwrap();
-    assert!(
-        fs::read(f.path("problems/p/main.cpp"))
-            .unwrap()
-            .starts_with(b"still writable")
-    );
+    for cleanup in ["trash", "quarantine", "delete"] {
+        let f = Fixture::new();
+        selected(&f);
+        let mut writer = fs::OpenOptions::new()
+            .write(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(f.path("problems/p/main.cpp"))
+            .unwrap();
+        let before = snapshot(&f.path("problems/p"));
+        let state = fs::read(f.path(".cpforge/state.toml")).unwrap();
+        let (_, report) = output(command(&f, cleanup), 9);
+        assert_eq!(report["problems"][0]["retirement"], "snapshot_only");
+        assert_eq!(report["problems"][0]["reason"], "retire_failed");
+        assert_eq!(report["problems"][0]["cleanup"], Value::Null);
+        assert_eq!(report["problems"][0]["selection_cleared"], false);
+        assert_eq!(snapshot(&f.path("problems/p")), before);
+        assert_eq!(fs::read(f.path(".cpforge/state.toml")).unwrap(), state);
+        assert!(transactions(&f).is_empty());
+        assert_eq!(published(&f).len(), 1);
+        writer.write_all(b"still writable").unwrap();
+        writer.flush().unwrap();
+        assert_eq!(
+            fs::read(f.path("problems/p/main.cpp")).unwrap(),
+            b"still writable"
+        );
+        assert!(!f.path(".cpforge/quarantine").exists());
+        assert!(
+            !f.path("test-trash").exists()
+                || fs::read_dir(f.path("test-trash")).unwrap().count() == 0
+        );
+    }
 }
 
 #[cfg(windows)]

@@ -859,15 +859,12 @@ fn real_macos_trash_uses_nsfilemanager_with_an_empty_path() {
 
 #[cfg(windows)]
 #[test]
+#[ignore = "requires the disposable NTFS volume and bin policies provisioned by CI"]
 fn real_windows_trash_on_a_disposable_volume() {
     use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-    let Some(volume) = std::env::var_os("CPF_TRASH_WINDOWS_VOLUME") else {
-        println!(
-            "skipping real Windows trash: CPF_TRASH_WINDOWS_VOLUME must name a disposable NTFS volume with a usable Recycle Bin"
-        );
-        return;
-    };
+    let volume = std::env::var_os("CPF_TRASH_WINDOWS_VOLUME")
+        .expect("CPF_TRASH_WINDOWS_VOLUME must name the disposable NTFS volume");
     let volume = PathBuf::from(volume);
     assert!(volume.is_absolute() && volume.is_dir());
     let policy = std::env::var("CPF_TRASH_WINDOWS_POLICY").unwrap_or_else(|_| "normal".into());
@@ -876,10 +873,12 @@ fn real_windows_trash_on_a_disposable_volume() {
     let root = volume.join(marker.0.file_name().unwrap());
     fs::create_dir(&root).unwrap();
     let root = Directory(root);
+    let mut cases = 0;
     for case in ["ordinary", "long", "sharing"] {
         if policy != "normal" && case != "ordinary" {
             continue;
         }
+        cases += 1;
         let mut parent = root.0.join(case);
         if case == "long" {
             for index in 0..10 {
@@ -962,6 +961,14 @@ fn real_windows_trash_on_a_disposable_volume() {
             },
         );
         assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(
+            fs::read_to_string(&trace)
+                .unwrap()
+                .lines()
+                .filter(|line| line.contains("trash-call"))
+                .count(),
+            if case == "sharing" { 2 } else { 1 }
+        );
         let cleanup = &report["problems"][0]["cleanup"];
         assert_eq!(cleanup["state"], "complete");
         if cleanup["quarantined"] == 3 {
@@ -1011,6 +1018,8 @@ fn real_windows_trash_on_a_disposable_volume() {
             );
         }
     }
+    assert_eq!(cases, if policy == "normal" { 3 } else { 1 });
+    println!("Windows trash fixture completed: policy={policy}, cases={cases}");
 }
 
 #[test]
@@ -1077,4 +1086,51 @@ fn late_unavailability_results_and_each_fallback_replay_without_backend_calls() 
         super::recovery::resume(&f, 0);
         assert_eq!(snapshot(&destination), before);
     }
+}
+
+#[test]
+fn initial_unavailability_is_durable_before_moves() {
+    let f = Fixture::new();
+    let mut cmd = command(&f, "trash");
+    let trace = f.path("trash-trace");
+    let counter = f.path("trash-count");
+    cmd.env("CPF_STORAGE_FSYNC_TRACE", &trace)
+        .env("CPF_STORAGE_TRASH_COUNT", &counter);
+    fs::remove_dir(f.path("test-trash")).unwrap();
+    let (out, report) = at_command(cmd, "archive.cleanup_planned", || {
+        let txn = transactions(&f).remove(0);
+        let planned: Value =
+            serde_json::from_slice(&fs::read(txn.join("cleanup.json")).unwrap()).unwrap();
+        let items = planned["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        for item in items {
+            assert_eq!(item["decision"], "quarantine");
+            assert_eq!(item["reason"], "trash_unavailable");
+            assert_eq!(item["cause"], "home_trash_unusable");
+        }
+        assert_eq!(
+            fs::read(txn.join("retired").join("main.cpp")).unwrap(),
+            b"int main() {}\n"
+        );
+        assert_eq!(
+            fs::read(txn.join("retired").join("problem.toml")).unwrap(),
+            BASE.as_bytes()
+        );
+        assert!(!txn.join("trash-started").exists());
+        assert!(!counter.exists());
+        assert!(!f.path(".cpforge/quarantine").exists());
+    });
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(report["problems"][0]["cleanup"]["quarantined"], 2);
+    assert_eq!(report["problems"][0]["cleanup"]["trashed"], 0);
+    assert!(!counter.exists());
+    assert_eq!(
+        fs::read_to_string(trace)
+            .unwrap()
+            .lines()
+            .filter(|l| l.contains("trash-call"))
+            .count(),
+        0
+    );
+    assert!(transactions(&f).is_empty());
 }

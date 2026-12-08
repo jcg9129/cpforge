@@ -543,7 +543,14 @@ fn stored_tag_and_timestamp_grammar_tables() {
         (format!("[{sixty_four}, 'extra']"), false),
     ] {
         w.write("problems/p/problem.toml", format!("{BASE}tags = {tags}\n"));
-        w.unchanged(&["untag", "p", "absent"], if valid { 0 } else { 8 });
+        let before = w.record();
+        let output = w.unchanged(&["untag", "p", "absent"], if valid { 0 } else { 8 });
+        if tags == "['dp', 'DP']" {
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("element 2: duplicate tag key")
+            );
+            assert_eq!(w.record().as_bytes(), before.as_bytes());
+        }
     }
     for (text, valid) in [
         ("2026-11-24T10:00:00.000Z", true),
@@ -2953,4 +2960,188 @@ fn search_human_cancellation_reports_only_completed_hits() {
         Some("search incomplete: cancelled")
     );
     assert_eq!(snapshot(&w.0.0), before);
+}
+
+#[test]
+fn upsolve_is_an_independent_problem_tag() {
+    let w = Workspace::new();
+    let contest = "schema=1\ntags=['Rated']\n[[problem]]\nid='local:p'\n";
+    w.write("contests/c/contest.toml", contest);
+    w.run(&["tag", "p", "upsolve"], 0);
+    for status in ["new", "in-progress", "solved", "skipped"] {
+        w.run(&["mark", "p", status], 0);
+        let fields = w.fields();
+        assert_eq!(fields["problem"]["status"].as_str(), Some(status));
+        let tags = fields["problem"]["tags"].as_array().unwrap();
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags.get(0).unwrap().as_str(), Some("upsolve"));
+        let output = w.unchanged(&["ls", "--json", "--tag", "upsolve", "--status", status], 0);
+        assert_eq!(problem_ids(&output, true), ["local:p"]);
+        for other in ["new", "in-progress", "solved", "skipped"]
+            .into_iter()
+            .filter(|other| *other != status)
+        {
+            let output = w.unchanged(&["ls", "--json", "--tag", "upsolve", "--status", other], 0);
+            assert_eq!(problem_ids(&output, true), Vec::<String>::new());
+        }
+        let output = w.unchanged(&["ls", "--json", "--tag", "rated", "--status", status], 0);
+        assert_eq!(problem_ids(&output, true), Vec::<String>::new());
+        assert_eq!(
+            fs::read(w.path("contests/c/contest.toml")).unwrap(),
+            contest.as_bytes()
+        );
+    }
+    w.run(&["untag", "p", "upsolve"], 0);
+    w.run(&["tag", "contest:c", "upsolve"], 0);
+    let output = w.unchanged(&["ls", "--json", "--tag", "upsolve"], 0);
+    assert_eq!(problem_ids(&output, true), Vec::<String>::new());
+}
+
+#[test]
+fn organisation_writers_keep_stdout_empty() {
+    let w = Workspace::new();
+    for args in [
+        vec!["tag", "p", "upsolve"],
+        vec!["tag", "p", "upsolve"],
+        vec!["untag", "p", "upsolve"],
+        vec!["untag", "p", "upsolve"],
+        vec!["mark", "p", "solved"],
+        vec!["mark", "p", "solved"],
+    ] {
+        let output = w.run(&args, 0);
+        assert_eq!(output.stdout, b"", "{args:?}");
+    }
+    assert_eq!(w.fields()["problem"]["status"].as_str(), Some("solved"));
+    assert_eq!(w.fields()["problem"]["tags"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn status_values_empty_replacement_and_count_boundary() {
+    let w = Workspace::new();
+    w.write("user.toml", "schema=1\n[status]\nvalues=['wa']\n");
+    assert_eq!(
+        document(&w.run(&["config", "show", "--json"], 0))["config"]["status"]["values"],
+        serde_json::json!(["wa"])
+    );
+    w.write("cpforge.toml", "schema=1\n[status]\nvalues=[]\n");
+    assert_eq!(
+        document(&w.run(&["config", "show", "--json"], 0))["config"]["status"]["values"],
+        serde_json::json!([])
+    );
+    w.unchanged(&["mark", "p", "wa"], 7);
+    for status in ["new", "in-progress", "solved", "skipped"] {
+        w.run(&["mark", "p", status], 0);
+        assert_eq!(w.fields()["problem"]["status"].as_str(), Some(status));
+    }
+    let names: Vec<_> = (0..32).map(|n| format!("custom{n}")).collect();
+    w.write(
+        "cpforge.toml",
+        format!(
+            "schema=1\n[status]\nvalues={}\n",
+            serde_json::to_string(&names).unwrap()
+        ),
+    );
+    assert_eq!(
+        document(&w.run(&["config", "show", "--json"], 0))["config"]["status"]["values"],
+        serde_json::json!(names)
+    );
+    for name in &names {
+        w.run(&["mark", "p", name], 0);
+        assert_eq!(
+            w.fields()["problem"]["status"].as_str(),
+            Some(name.as_str())
+        );
+    }
+    let mut over = names;
+    over.push("extra".into());
+    w.write(
+        "cpforge.toml",
+        format!(
+            "schema=1\n[status]\nvalues={}\n",
+            serde_json::to_string(&over).unwrap()
+        ),
+    );
+    w.unchanged(&["mark", "p", "new"], 7);
+    w.unchanged(&["config", "show", "--json"], 7);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_notes_junction_is_refused() {
+    use std::os::windows::fs::MetadataExt;
+    let w = Workspace::new();
+    let outside = Directory::new();
+    fs::write(outside.path("sentinel"), b"outside notes sentinel").unwrap();
+    let notes = w.path("problems/p/notes.md");
+    let output = Command::new("cmd.exe")
+        .args(["/C", "mklink", "/J"])
+        .arg(&notes)
+        .arg(&outside.0)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let target = fs::read_link(&notes).unwrap();
+    let output = w.run(&["notes", "p"], 8);
+    assert_eq!(output.stdout, b"");
+    assert_eq!(fs::read_link(&notes).unwrap(), target);
+    assert_ne!(
+        fs::symlink_metadata(&notes).unwrap().file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
+        0
+    );
+    assert_eq!(
+        fs::read(outside.path("sentinel")).unwrap(),
+        b"outside notes sentinel"
+    );
+    assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 1);
+    fs::remove_dir(notes).unwrap();
+}
+
+#[test]
+fn notes_json_broken_stdout_exits_eleven() {
+    isolated::run("isolated_notes_json_broken_stdout");
+}
+
+#[test]
+#[ignore = "run in isolation by notes_json_broken_stdout_exits_eleven"]
+fn isolated_notes_json_broken_stdout() {
+    for path in [false, true] {
+        let w = Workspace::new();
+        let before = snapshot(&w.0.0);
+        let mut command = w.command(&["notes", "p", "--json"]);
+        if path {
+            command.arg("--path");
+        }
+        let output = command.stdout(closed_pipe()).output().unwrap();
+        assert_eq!(output.status.code(), Some(11), "{output:?}");
+        if path {
+            assert!(!w.path("problems/p/notes.md").exists());
+            assert_eq!(snapshot(&w.0.0), before);
+        } else {
+            // A pipe with no reader fails on delivery, after creation. It is
+            // distinct from a closed startup descriptor (preflight below).
+            assert_eq!(fs::read(w.path("problems/p/notes.md")).unwrap(), b"");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let w = Workspace::new();
+            let before = snapshot(&w.0.0);
+            let mut command = w.command(&["notes", "p", "--json"]);
+            if path {
+                command.arg("--path");
+            }
+            // SAFETY: only the child's descriptor is closed, just before exec.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::close(1);
+                    Ok(())
+                });
+            }
+            let output = command.output().unwrap();
+            assert_eq!(output.status.code(), Some(11), "{output:?}");
+            assert!(!w.path("problems/p/notes.md").exists());
+            assert_eq!(snapshot(&w.0.0), before);
+        }
+    }
 }

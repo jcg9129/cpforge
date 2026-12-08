@@ -71,6 +71,8 @@
 //! `CPF_STORAGE_ARCHIVE_TOTAL_BYTES` lower the shared payload bounds.
 //! `CPF_STORAGE_FSYNC_TRACE` includes archive file_sync, manifest_write, rename
 //! and (Unix only) dir_sync rows, recorded only after successful flushes/renames.
+//! It also records job_lease_acquired after a budgeted job lease is locked;
+//! transaction and download leases do not produce that row.
 //! Root setup: `archive.root_locked` crashes after marker/lock creation, before
 //! root.toml publication. `archive.before_stage_create` and
 //! `archive.before_layout_create` pause after opening the creation parent.

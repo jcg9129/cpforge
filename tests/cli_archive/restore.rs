@@ -365,10 +365,29 @@ fn extras_externals_and_submission_omission_are_reported_as_data() {
     assert_eq!(value["externals"][2]["exists"], false);
     assert_eq!(snapshot(&f.path(".cpforge/submit")), submit_before);
     assert!(!f.path("problems/p/extra").exists());
+    // Restore again with no active submission destination: retained snapshot
+    // versions remain data and must never be recreated.
+    remove_active(&f);
+    fs::remove_dir_all(f.path(".cpforge/submit/p")).unwrap();
+    let (_, value) = output(command(&f, &path), 0);
+    assert_eq!(
+        snapshot(&f.path("problems/p")),
+        snapshot(&path.join("problem"))
+    );
+    assert!(!f.path(".cpforge/submit/p").exists());
+    assert!(
+        value["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "submit_not_restored")
+    );
     let mut c = f.command(&["restore"]);
     c.arg(&path);
     let out = c.output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("submit_not_restored"));
+    assert!(!f.path(".cpforge/submit/p").exists());
 }
 
 #[test]
@@ -698,31 +717,16 @@ fn restore_never_runs_enabled_switch_hooks() {
     let f = Fixture::new();
     let path = export(&f);
     remove_active(&f);
-    let config = format!(
-        "schema=1\n[hooks]\nenabled=true\ntrusted_workspaces=[{}]\non_switch=['observe']\n[commands.observe]\nargv=['missing-hook-program']\n",
-        serde_json::to_string(f.workspace.0.to_str().unwrap()).unwrap()
-    );
-    f.write("cpforge/config.toml", config);
-    // Omit --config so this is the trusted default user configuration on all OSes.
-    let out = Command::new(env!("CARGO_BIN_EXE_cpf"))
-        .current_dir(&f.workspace.0)
-        .args(["restore"])
+    trusted_hooks(&f);
+    let sequence = fs::read(f.path(".cpforge/job-seq")).ok();
+    let mut command = f.trusted_command(&["restore"]);
+    command
         .arg(&path)
         .arg("--json")
-        .env("HOME", &f.workspace.0)
-        .env("USERPROFILE", &f.workspace.0)
-        .env("APPDATA", &f.workspace.0)
-        .env("XDG_CONFIG_HOME", &f.workspace.0)
-        .env("CPF_STORAGE_SPAWN_COUNTER", f.path("spawn-count"))
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert!(!String::from_utf8_lossy(&out.stderr).contains("missing-hook-program"));
-    assert!(!f.path(".cpforge/runs").exists());
-    #[cfg(feature = "storage-test-hooks")]
-    assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "0");
-    #[cfg(not(feature = "storage-test-hooks"))]
-    assert!(!f.path("spawn-count").exists());
+        .env("CPF_STORAGE_SPAWN_COUNTER", f.path("spawn-count"));
+    let (_, report) = output(command, 0);
+    assert_eq!(report["document"], "restore");
+    assert_no_jobs_or_hooks(&f, sequence);
 }
 
 #[test]
@@ -757,4 +761,67 @@ fn maximum_entry_count_and_manifest_byte_cap_restore() {
     fs::write(&manifest, bytes).unwrap();
     let out = f.unchanged(command(&f, &path), 8);
     assert!(String::from_utf8_lossy(&out.stdout).contains("manifest_too_large"));
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn bad_archive_journals_block_restore_until_close() {
+    for kind in ["malformed", "unknown", "newer"] {
+        let f = Fixture::new();
+        let path = export(&f);
+        remove_active(&f);
+        f.write(
+            "problems/q/problem.toml",
+            "schema=1\n[problem]\nid='local:q'\n",
+        );
+        let mut retire = f.command(&["archive", "q", "--apply", "--cleanup", "quarantine"]);
+        retire.arg("--to").arg(&f.archive.0);
+        super::recovery::abort(retire, "archive.retired");
+        let txn = super::retirement::transactions(&f).remove(0);
+        let mut doc = super::retirement::journal(&txn);
+        match kind {
+            "unknown" => doc["surprise"] = toml_edit::value(true),
+            "newer" => doc["schema"] = toml_edit::value(99),
+            _ => {}
+        }
+        let bytes = if kind == "malformed" {
+            "bad [".to_owned()
+        } else {
+            doc.to_string()
+        };
+        fs::write(txn.join("journal.toml"), &bytes).unwrap();
+        let before = snapshot(&txn);
+        let (_, value) = output(command(&f, &path), 8);
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("archive_incomplete")
+        );
+        assert!(!f.path("problems/p").exists());
+        assert_eq!(snapshot(&txn), before);
+        let name = txn.file_name().unwrap().to_str().unwrap();
+        let out = super::recovery::execute(f.command(&["archive", "--close", name, "--apply"]));
+        assert_eq!(
+            out.status.code(),
+            Some(if kind == "newer" { 8 } else { 0 }),
+            "{out:?}"
+        );
+        if kind == "newer" {
+            assert_eq!(snapshot(&txn), before);
+            assert_eq!(
+                fs::read(txn.join("journal.toml")).unwrap(),
+                bytes.as_bytes()
+            );
+            output(command(&f, &path), 8);
+            assert!(!f.path("problems/p").exists());
+        } else {
+            assert!(!txn.exists());
+            output(command(&f, &path), 0);
+            assert_eq!(
+                fs::read(f.path("problems/p/main.cpp")).unwrap(),
+                b"int main() {}\n"
+            );
+        }
+    }
 }

@@ -84,7 +84,7 @@ pub(super) fn externals(loaded: &config::LoadedConfig, problem: &Path) -> (Vec<V
                         "kind",
                         s(if program {
                             "program"
-                        } else if key.ends_with("template") {
+                        } else if key.ends_with(".template.path") {
                             "template"
                         } else {
                             "path"

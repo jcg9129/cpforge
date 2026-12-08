@@ -253,7 +253,9 @@ impl JobLease {
         job_dir: &Path,
         budget: Arc<JobBudget>,
     ) -> io::Result<JobOwner> {
-        Self::create_and_lock_inner(job_dir, Some(budget))
+        let owner = Self::create_and_lock_inner(job_dir, Some(budget))?;
+        super::crash::fsync_trace("job_lease_acquired", job_dir);
+        Ok(owner)
     }
 
     /// Registered owners and all their clones share the same accounting.

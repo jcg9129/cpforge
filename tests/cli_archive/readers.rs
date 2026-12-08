@@ -540,7 +540,29 @@ fn archive_junctions_and_denied_notes_are_reported() {
     assert!(out.status.success(), "{out:?}");
     let value = json_unchanged(&f, listing(&f));
     assert!(kinds(&value, "invalid").iter().any(|kind| kind == "link"));
+    let value = json_unchanged(&f, searching(&f, &["outside"]));
+    assert_eq!(value["hits"].as_array().unwrap().len(), 0);
+    assert!(kinds(&value, "findings").iter().any(|kind| kind == "link"));
+    assert_eq!(
+        fs::read(outside.path("notes.md")).unwrap(),
+        b"outside needle"
+    );
     fs::remove_dir(junction).unwrap();
+    fs::rename(path.join("problem"), path.join("saved-problem")).unwrap();
+    super::publication::directory_link(&outside.0, &path.join("problem"));
+    let value = json_unchanged(&f, searching(&f, &["outside"]));
+    assert_eq!(value["hits"].as_array().unwrap().len(), 0);
+    assert!(
+        kinds(&value, "findings")
+            .iter()
+            .any(|kind| kind == "notes_not_regular")
+    );
+    assert_eq!(
+        fs::read(outside.path("notes.md")).unwrap(),
+        b"outside needle"
+    );
+    fs::remove_dir(path.join("problem")).unwrap();
+    fs::rename(path.join("saved-problem"), path.join("problem")).unwrap();
     let notes = path.join("problem").join("notes.md");
     fs::write(&notes, b"denied needle").unwrap();
     let deny = Command::new("icacls")
@@ -843,4 +865,27 @@ fn archived_reader_errors_keep_command_and_usage_classification() {
         let out = f.unchanged(f.command(&args), 2);
         assert!(out.stdout.is_empty(), "{out:?}");
     }
+}
+
+#[test]
+fn archive_search_never_runs_enabled_hooks() {
+    let f = Fixture::new();
+    f.write("problems/p/notes.md", b"sentinelneedle\n");
+    let path = export(&f, &f.archive.0, "local/{problem_id}");
+    fs::remove_dir_all(f.path("problems/p")).unwrap();
+    trusted_hooks(&f);
+    let sequence = fs::read(f.path(".cpforge/job-seq")).ok();
+    let mut command = f.trusted_command(&["search", "sentinelneedle", "--json"]);
+    command
+        .arg("--root")
+        .arg(&f.archive.0)
+        .env("CPF_STORAGE_SPAWN_COUNTER", f.path("spawn-count"));
+    let (_, value) = output(command, 0);
+    assert_eq!(value["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(value["hits"][0]["origin"], "snapshot");
+    assert_eq!(
+        value["hits"][0]["snapshot"]["id"],
+        path.file_name().unwrap().to_str().unwrap()
+    );
+    assert_no_jobs_or_hooks(&f, sequence);
 }
