@@ -29,7 +29,6 @@ jiff = { version = "=0.2.43", default-features = false, features = ["std", "tz-s
 getrandom = "0.3"
 sha2 = "0.10.9"
 toml_edit = "=0.22.27"
-trash = { version = "=5.2.9", features = ["coinit_apartmentthreaded", "chrono"] }
 regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -38,6 +37,9 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "net", 
 # Keep normalization and case folding on the same Unicode data release.
 icu_normalizer = { version = "=2.0.0", default-features = false, features = ["compiled_data"] }
 icu_casemap = "=2.0.0"
+
+[target.'cfg(not(windows))'.dependencies]
+trash = { version = "=5.2.9", features = ["coinit_apartmentthreaded", "chrono"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -58,6 +60,8 @@ cpf-fixture = { path = "crates/cpf-fixture" }
 
 # Test helpers only: crash-dialog suppression and ordinal environment conformance.
 [target.'cfg(windows)'.dev-dependencies]
+# Observe the disabled backend's behavior in the Windows integration probe.
+trash = { version = "=5.2.9", features = ["coinit_apartmentthreaded", "chrono"] }
 windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Debug", "Win32_Globalization", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_JobObjects"] }
 
 [workspace.lints.rust]

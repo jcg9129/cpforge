@@ -1129,7 +1129,11 @@ fn maximal_submission(binary: bool) -> Value {
         ("sha256", hex(&[0xff; 32])),
         ("bytes", u(u64::MAX)),
     ]);
-    assert_eq!(encode(&file).len(), 515);
+    // Report §§3.2–3.3: base64's 4*ceil(128/3) + 16 native head
+    // is smaller than escaped UTF-8's 2*128 + 11. The §3.7 file-entry
+    // allowance is 521 bytes, including the older native-summary slack.
+    assert_eq!(encode(&file).len(), if binary { 436 } else { 515 });
+    assert!(encode(&file).len() <= 521);
     obj([
         ("mode", tok()),
         ("id", s("v-20261124T153012345Z-1a2b3c4d")),
