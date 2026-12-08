@@ -1427,6 +1427,34 @@ impl TranscriptDirectory {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
+    fn assert_events(&self, record: &SessionRecord) -> Vec<serde_json::Value> {
+        // Design §5.4 specifies process events and observation order, without a
+        // JSON envelope. The transcript currently embeds the runtime Event;
+        // report §4.6's flat, kind-tagged Fact is a separate wire format.
+        let entries = self.index("events");
+        let expected: Vec<_> = record
+            .events()
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.fact,
+                    Fact::Started { .. } | Fact::StopRequested { .. } | Fact::RootExited { .. }
+                )
+            })
+            .collect();
+        assert_eq!(entries.len(), expected.len());
+        let mut time = 0;
+        for (entry, event) in entries.iter().zip(expected) {
+            let observed = entry["time_ns"].as_u64().unwrap();
+            assert!(observed >= time);
+            time = observed;
+            let expected: serde_json::Value = serde_json::from_str(&event.to_json()).unwrap();
+            assert_eq!(entry["event"], expected);
+            assert_eq!(entry["event"]["obs_seq"], event.obs_seq);
+            assert_eq!(entry["event"]["decision_pos"], event.obs_seq);
+        }
+        entries
+    }
 }
 impl Drop for TranscriptDirectory {
     fn drop(&mut self) {
@@ -1494,19 +1522,23 @@ fn transcript_raw_bytes_offsets_and_root_events_are_complete() {
         assert_eq!(final_record["kind"], "final");
         assert_eq!(final_record["read_offset"], read);
         assert_eq!(final_record["forwarded_offset"], forwarded);
-        let events = directory.index("events");
+        let events = directory.assert_events(&outcome.record);
         assert_eq!(events.len(), 4);
-        assert!(events.iter().all(|e| e["time_ns"].is_u64()));
-        for role in ["S", "I"] {
-            assert!(
+        // Report §4.6: roles are `solution`, `interactor`, `checker`.
+        for role in ["solution", "interactor"] {
+            assert_eq!(
                 events
                     .iter()
-                    .any(|e| e["event"]["fact"]["Started"]["role"] == role)
+                    .filter(|e| e["event"]["fact"]["Started"]["role"] == role)
+                    .count(),
+                1
             );
-            assert!(
+            assert_eq!(
                 events
                     .iter()
-                    .any(|e| e["event"]["fact"]["RootExited"]["role"] == role)
+                    .filter(|e| e["event"]["fact"]["RootExited"]["role"] == role)
+                    .count(),
+                1
             );
         }
     });
@@ -1634,7 +1666,7 @@ fn fixture_11_cancellation_records_the_exact_partial_forward() {
             std::fs::read(directory.0.join("s2i.bin")).unwrap().len() as u64,
             stats.bytes_read
         );
-        let events = directory.index("events");
+        let events = directory.assert_events(&outcome.record);
         assert_eq!(
             events
                 .iter()
@@ -1642,6 +1674,15 @@ fn fixture_11_cancellation_records_the_exact_partial_forward() {
                 .count(),
             2
         );
+        for role in ["solution", "interactor"] {
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| e["event"]["fact"]["StopRequested"]["role"] == role)
+                    .count(),
+                1
+            );
+        }
     });
 }
 
@@ -2178,6 +2219,15 @@ fn transcript_process_events_are_written_while_roots_are_alive() {
                             .iter()
                             .all(|entry| entry["event"]["fact"].get("Started").is_some())
                     );
+                    for role in ["solution", "interactor"] {
+                        assert_eq!(
+                            entries
+                                .iter()
+                                .filter(|entry| entry["event"]["fact"]["Started"]["role"] == role)
+                                .count(),
+                            1
+                        );
+                    }
                     cancel.cancel();
                     break;
                 }
@@ -2188,7 +2238,7 @@ fn transcript_process_events_are_written_while_roots_are_alive() {
             outcome.transcript.status,
             TranscriptStatus::Complete
         ));
-        assert_eq!(directory.index("events").len(), 6);
+        assert_eq!(directory.assert_events(&outcome.record).len(), 6);
     });
 }
 
