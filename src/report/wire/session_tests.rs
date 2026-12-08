@@ -317,6 +317,98 @@ pub(super) fn vectors() -> Vec<r::Session> {
     values.push(checker);
     values
 }
+/// Replace each string leaf in turn with Serde's alternative unit-enum form.
+/// This covers every enum token in the positive vectors, including tagged kinds,
+/// and also ensures that other schema strings never accept objects.
+pub(super) fn object_string_vectors(
+    original: &serde_json::Value,
+) -> Vec<(String, serde_json::Value)> {
+    use serde_json::Value as Json;
+    let mut vectors = Vec::new();
+    match original {
+        Json::String(token) => {
+            let mut object = serde_json::Map::new();
+            object.insert(token.clone(), Json::Null);
+            vectors.push((String::new(), Json::Object(object)));
+        }
+        Json::Object(fields) => {
+            for (key, value) in fields {
+                for (path, replacement) in object_string_vectors(value) {
+                    let mut invalid = original.clone();
+                    invalid[key] = replacement;
+                    vectors.push((format!("/{key}{path}"), invalid));
+                }
+            }
+        }
+        Json::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                for (path, replacement) in object_string_vectors(value) {
+                    let mut invalid = original.clone();
+                    invalid[index] = replacement;
+                    vectors.push((format!("/{index}{path}"), invalid));
+                }
+            }
+        }
+        _ => {}
+    }
+    vectors
+}
+
+pub(super) fn reject_fixture_object_strings<T>(
+    bytes: &[u8],
+    reader: impl Fn(&serde_json::Value) -> Result<T>,
+) {
+    for original in read::read_json(bytes).unwrap().as_array().unwrap() {
+        assert!(
+            reader(original).is_ok(),
+            "invalid positive vector: {original}"
+        );
+        for (path, invalid) in object_string_vectors(original) {
+            assert!(reader(&invalid).is_err(), "{path}: {invalid}");
+        }
+    }
+}
+
+#[test]
+fn session_and_fact_string_tokens_reject_externally_tagged_objects() {
+    // All verdicts, decisions, transcript/seed variants, direction fields and
+    // all ten fact payloads, including both nested authority-result locations.
+    for bytes in [
+        include_bytes!("fixtures/session_vectors.json").as_slice(),
+        include_bytes!("fixtures/session_size_vectors.json").as_slice(),
+    ] {
+        reject_fixture_object_strings(bytes, read::read_session);
+    }
+    let original_session = read::read_json(&encode_session(&vectors()[0]).unwrap()).unwrap();
+    for original in read::read_json(include_bytes!("fixtures/session_fact_vectors.json"))
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
+        assert!(read::read_session_fact(original).is_ok());
+        for (path, invalid) in object_string_vectors(original) {
+            assert!(
+                read::read_session_fact(&invalid).is_err(),
+                "{path}: {invalid}"
+            );
+            let mut session = original_session.clone();
+            session["facts"] = serde_json::json!([invalid]);
+            assert!(read::read_session(&session).is_err(), "{path}: {session}");
+        }
+    }
+}
+
+#[test]
+fn unknown_nested_session_members_remain_forward_compatible() {
+    let mut value = read::read_json(&encode_session(&max_session()).unwrap()).unwrap();
+    for key in ["verdict", "decided_by", "transcript", "idle", "rerun"] {
+        value[key]["future"] = serde_json::json!({"arbitrary": [null, true, "token"]});
+    }
+    value["directions"][0]["future"] = true.into();
+    value["facts"][0]["future"] = true.into();
+    assert!(read::read_session(&value).is_ok());
+}
+
 #[test]
 fn every_session_verdict_decision_and_fact_has_an_encoder_vector() {
     let values = vectors();
@@ -1068,6 +1160,14 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
     report.result.counts.primary.planned = 2;
     report.result.counts.primary.started = 2;
     report.result.counts.by_class.exited_zero = 2;
+    for diagnostic in [false, true] {
+        report.tests[0].check = Some(r::CheckOutcome {
+            kind: r::CheckKind::Passed,
+            diagnostic,
+        });
+        assert!(encode_report_data(&report).is_err());
+    }
+    report.tests[0].check = None;
     let bytes = encode_report_data(&report).unwrap();
     assert_eq!(bytes, include_bytes!("fixtures/interactive_report.json"));
     assert_eq!(
@@ -1079,6 +1179,10 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
         read::read_session(&value["tests"][0]["session"]).unwrap(),
         session
     );
+    assert_eq!(value["tests"][0]["diagnostic"], false);
+    let mut diagnostic = value.clone();
+    diagnostic["tests"][0]["diagnostic"] = true.into();
+    assert!(read::read_document_kind(&serde_json::to_vec(&diagnostic).unwrap()).is_err());
     let mut absent = value.clone();
     absent["tests"][0]["session"] = serde_json::Value::Null;
     assert!(read::read_document_kind(&serde_json::to_vec(&absent).unwrap()).is_err());
@@ -1087,4 +1191,21 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
     assert!(read::read_document_kind(&serde_json::to_vec(&wrong_mode).unwrap()).is_err());
     value["tests"][0]["session"]["facts"][0]["kind"] = "unknown".into();
     assert!(read::read_document_kind(&serde_json::to_vec(&value).unwrap()).is_err());
+}
+
+#[test]
+fn interactive_encoder_guard_rejects_diagnostics_without_a_check() {
+    // TestReport currently derives diagnostic from its optional CheckOutcome.
+    // Exercise the encoder's independent field guard as well, so a null check
+    // can never exempt diagnostic: true from the §2.12 restriction.
+    for has_session in [false, true] {
+        for has_check in [false, true] {
+            for diagnostic in [false, true] {
+                assert_eq!(
+                    schema::interactive_test_fields(has_session, has_check, diagnostic).is_ok(),
+                    !has_session || (!has_check && !diagnostic)
+                );
+            }
+        }
+    }
 }

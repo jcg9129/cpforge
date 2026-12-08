@@ -681,3 +681,28 @@ fn iteration_warning_vectors_and_maximal_identity_fit_the_warning_bound() {
         assert!(schema::warning(&values[1]).is_err());
     }
 }
+
+#[test]
+fn role_and_warning_string_tokens_reject_externally_tagged_objects() {
+    use super::session_tests::reject_fixture_object_strings as reject;
+    reject(
+        include_bytes!("fixtures/role_provenance.json"),
+        read::read_role,
+    );
+    reject(
+        include_bytes!("fixtures/role_size_vectors.json"),
+        read::read_role,
+    );
+    reject(
+        include_bytes!("fixtures/judging_warnings.json"),
+        read::read_judge_warning,
+    );
+    let original = serde_json::json!({"kind":"role_build", "role":"interactor"});
+    assert!(read::read_execution_role(&original).is_ok());
+    for (path, invalid) in session_tests::object_string_vectors(&original) {
+        assert!(
+            read::read_execution_role(&invalid).is_err(),
+            "{path}: {invalid}"
+        );
+    }
+}

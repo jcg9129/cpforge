@@ -368,10 +368,20 @@ pub(super) fn verdict(v: &r::TestVerdict) -> Value {
     }
     Value::Object(fields)
 }
-pub(super) fn test(v: &e::TestReport) -> Result<Value> {
-    if v.session.is_some() && v.check.is_some() {
-        return Err(Error("interactive test has a check"));
+/// Interactive tests cannot carry comparison evidence or diagnostics (§2.12).
+pub(super) fn interactive_test_fields(
+    has_session: bool,
+    has_check: bool,
+    diagnostic: bool,
+) -> Result<()> {
+    if has_session && (has_check || diagnostic) {
+        return Err(Error("interactive test has a check or diagnostic"));
     }
+    Ok(())
+}
+pub(super) fn test(v: &e::TestReport) -> Result<Value> {
+    let diagnostic = v.check.as_ref().is_some_and(|v| v.diagnostic);
+    interactive_test_fields(v.session.is_some(), v.check.is_some(), diagnostic)?;
     use crate::tests_store::{FrozenAnswer, Origin};
     super::io::test(v)?;
     let (answer, digest) = match &v.frozen.answer {
@@ -417,10 +427,7 @@ pub(super) fn test(v: &e::TestReport) -> Result<Value> {
                 .transpose()?
                 .unwrap_or(Value::Null),
         ),
-        (
-            "diagnostic",
-            b(v.check.as_ref().is_some_and(|v| v.diagnostic)),
-        ),
+        ("diagnostic", b(diagnostic)),
         ("verdict", opt(v.verdict.as_ref(), verdict)),
         ("score", super::judging::serialized(&v.score)?),
         (

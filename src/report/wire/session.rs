@@ -366,27 +366,6 @@ pub fn read_session_fact(v: &Json) -> Result<c::Event> {
     required(v, &json(&self::fact(&event)?)?)?;
     Ok(event)
 }
-/// Required/nullable members stay required. Unknown members are ignored (§3.5).
-fn required(input: &Json, expected: &Json) -> Result<()> {
-    match expected {
-        Json::Object(fields) => {
-            for (key, value) in fields {
-                required(member(input, key)?, value)?;
-            }
-        }
-        Json::Array(values) => {
-            let input = input.as_array().ok_or(Error("expected session array"))?;
-            if input.len() != values.len() {
-                return Err(Error("session array length mismatch"));
-            }
-            for (input, expected) in input.iter().zip(values) {
-                required(input, expected)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
 fn json(value: &Value) -> Result<Json> {
     super::read::read_json(&encode(value))
 }

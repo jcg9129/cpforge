@@ -676,3 +676,20 @@ fn file_io_labels_keep_wa_and_diagnostic_class_labels() {
         );
     }
 }
+
+#[test]
+fn file_io_string_tokens_reject_externally_tagged_objects() {
+    use super::session_tests::reject_fixture_object_strings as reject;
+    reject(
+        include_bytes!("fixtures/file_io_variants.json"),
+        read::read_output_file,
+    );
+    reject(
+        include_bytes!("fixtures/file_io_checks.json"),
+        read::read_output_rejected,
+    );
+    reject(
+        include_bytes!("fixtures/file_io_warnings.json"),
+        read::read_io_scratch,
+    );
+}

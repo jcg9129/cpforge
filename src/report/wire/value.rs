@@ -11,6 +11,35 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Match required members and canonical scalar representations recursively.
+/// Unknown object members are ignored (§3.5). In particular, a unit enum must
+/// use its string token, even when Serde also accepts an externally tagged object.
+pub(super) fn required(input: &serde_json::Value, expected: &serde_json::Value) -> Result<()> {
+    match expected {
+        serde_json::Value::Object(fields) => {
+            let input = input.as_object().ok_or(Error("expected object"))?;
+            for (key, value) in fields {
+                required(
+                    input.get(key).ok_or(Error("missing required member"))?,
+                    value,
+                )?;
+            }
+        }
+        serde_json::Value::Array(values) => {
+            let input = input.as_array().ok_or(Error("expected array"))?;
+            if input.len() != values.len() {
+                return Err(Error("array length mismatch"));
+            }
+            for (input, expected) in input.iter().zip(values) {
+                required(input, expected)?;
+            }
+        }
+        _ if input != expected => return Err(Error("non-canonical scalar value")),
+        _ => {}
+    }
+    Ok(())
+}
+
 // Ordered objects are intentional: serde_json::Map's ordering is not the schema.
 #[derive(Clone, Debug)]
 pub(crate) enum Value {

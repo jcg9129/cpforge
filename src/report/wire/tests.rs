@@ -1110,6 +1110,7 @@ fn site_error_wire_and_document_kind_envelope() {
     for invalid in [
         r#"{"schema":2,"document":"fetch","platform":"unix"}"#,
         r#"{"schema":1,"document":"unknown","platform":"unix"}"#,
+        r#"{"schema":1,"document":{"fetch":null},"platform":"unix"}"#,
         r#"{"schema":1,"document":"fetch","platform":"other"}"#,
         r#"{"schema":1,"document":"fetch","document":"notes","platform":"unix"}"#,
     ] {

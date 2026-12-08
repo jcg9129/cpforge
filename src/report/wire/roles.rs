@@ -270,6 +270,7 @@ fn tag(v: &Json) -> Result<&str> {
     string(member(v, "kind")?)
 }
 fn parsed<T: serde::de::DeserializeOwned>(v: &Json) -> Result<T> {
+    string(v)?;
     serde_json::from_value(v.clone()).map_err(|_| Error("invalid role enum"))
 }
 fn optional<T>(v: &Json, f: impl FnOnce(&Json) -> Result<T>) -> Result<Option<T>> {

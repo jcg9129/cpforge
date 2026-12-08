@@ -114,8 +114,13 @@ type Json = serde_json::Value;
 fn member<'a>(v: &'a Json, key: &str) -> Result<&'a Json> {
     v.get(key).ok_or(Error("missing judging member"))
 }
-fn parsed<T: serde::de::DeserializeOwned>(v: &Json) -> Result<T> {
-    serde_json::from_value(v.clone()).map_err(|_| Error("invalid judging value"))
+fn parsed<T: serde::de::DeserializeOwned + serde::Serialize>(v: &Json) -> Result<T> {
+    let result = serde_json::from_value(v.clone()).map_err(|_| Error("invalid judging value"))?;
+    required(
+        v,
+        &serde_json::to_value(&result).map_err(|_| Error("invalid judging value"))?,
+    )?;
+    Ok(result)
 }
 fn optional<T>(v: &Json, f: impl FnOnce(&Json) -> Result<T>) -> Result<Option<T>> {
     if v.is_null() {
@@ -335,11 +340,12 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
                 ));
             }
         }
-        if session.is_some()
-            && (!member(test, "check")?.is_null()
-                || member(test, "diagnostic")?.as_bool() != Some(false))
-        {
-            return Err(Error("interactive test has a check"));
+        if session.is_some() {
+            super::schema::interactive_test_fields(
+                true,
+                !member(test, "check")?.is_null(),
+                member(test, "diagnostic")?.as_bool() != Some(false),
+            )?;
         }
         member(test, "output_file")?;
         if let Some(check) = test.get("check").filter(|v| {

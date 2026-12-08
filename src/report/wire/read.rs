@@ -90,13 +90,7 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
     {
         return Err(Error("expected schema-1 document envelope"));
     }
-    let kind = serde_json::from_value(
-        value
-            .get("document")
-            .cloned()
-            .ok_or(Error("missing document kind"))?,
-    )
-    .map_err(|_| Error("unknown document kind"))?;
+    let kind = enumeration(member(&value, "document")?)?;
     if kind == crate::report::DocumentKind::JobReport {
         validate_file_io_members(&value)?;
         super::judging::validate_members(&value)?;
@@ -111,6 +105,7 @@ fn string(value: &serde_json::Value) -> Result<&str> {
     value.as_str().ok_or(Error("expected string"))
 }
 fn enumeration<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Result<T> {
+    string(value)?;
     serde_json::from_value(value.clone()).map_err(|_| Error("unknown enum value"))
 }
 fn os_error(value: &serde_json::Value) -> Result<i32> {

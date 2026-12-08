@@ -992,6 +992,29 @@ SESSION_VERDICTS = dict(passed=[], rejected=["fail", "role"], scored=["raw", "sc
 FACT_MEMBERS = dict(started=["role"], not_started=["role", "reason"], checker_skipped=["reason"], stop_requested=["role", "cause"], cancel_requested=[], root_exited=["role", "status", "provenance"], cleanup_result=["role", "cleanup"], validation_done=["role", "outcome"], authority_complete=["result"], infrastructure=["detail", "suppressed"])
 
 
+def object_string_vectors(value):
+    """Each schema string replaced by Serde's alternative unit-enum form."""
+    if isinstance(value, str):
+        yield "", {value: None}
+    elif isinstance(value, dict):
+        for key, member in value.items():
+            for path, replacement in object_string_vectors(member):
+                invalid = value.copy()
+                invalid[key] = replacement
+                yield f"/{key}{path}", invalid
+    elif isinstance(value, list):
+        for index, member in enumerate(value):
+            for path, replacement in object_string_vectors(member):
+                invalid = value.copy()
+                invalid[index] = replacement
+                yield f"/{index}{path}", invalid
+
+
+def session_test_fields(value):
+    if value["session"] is not None:
+        assert value["check"] is None and value["diagnostic"] is False
+
+
 def session_score_pair(value):
     scale = score(value["scale"])
     assert 10**9 <= scale <= 10**18 and scale % 10**9 == 0
@@ -1128,6 +1151,7 @@ def session_read(value):
         decimal(transcript["dropped_records"])
         decimal(transcript["dropped_bytes"])
     if transcript["kind"] == "failed":
+        assert isinstance(transcript["error"], str)
         assert len(encode(transcript["error"])) <= 260
         decimal(transcript["at_offset"])
     for role in ["solution", "interactor"]:
@@ -1152,6 +1176,7 @@ def session_read(value):
     if value["rerun"] is not None:
         rerun = value["rerun"]
         assert re.fullmatch(r"[0-9]{17}-[0-9a-f]{16}", rerun["of_job"])
+        assert isinstance(rerun["of_test"], str)
         assert 1 <= len(rerun["of_test"].encode()) <= 64
         assert type(rerun["reproduced"]) is bool
     assert len(encode(value)) <= 19456
@@ -1186,6 +1211,16 @@ def verify_sessions():
     report = json.loads((ROOT / "interactive_report.json").read_bytes(), object_pairs_hook=unique)
     assert report == interactive_report_vector()
     session_read(report["tests"][0]["session"])
+    session_test_fields(report["tests"][0])
+    for reader, originals in [(session_read, values + sizes), (session_fact, facts)]:
+        for original in originals:
+            for path, invalid in object_string_vectors(original):
+                try:
+                    reader(invalid)
+                except (AssertionError, KeyError, TypeError, ValueError):
+                    pass
+                else:
+                    raise AssertionError(f"accepted object in place of string at {path}")
     maximum = sizes[0]
     for name, value, total, bound in [("session facts", maximum["facts"], 13056, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", maximum["transcript"], 347, 347), ("session", maximum, 18842, 19456)]:
         actual = len(encode(value))

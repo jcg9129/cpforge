@@ -28,6 +28,44 @@ class SessionConformance(unittest.TestCase):
                 value.pop(key)
                 self.reject(reader, value)
 
+    def test_string_tokens_reject_externally_tagged_objects(self):
+        cases = [(ORACLE["session_read"], ORACLE["session_vectors"]() + ORACLE["session_size_vectors"]()),
+                 (ORACLE["session_fact"], ORACLE["session_fact_vectors"]())]
+        original_session = ORACLE["session_vectors"]()[0]
+        for reader, originals in cases:
+            for original in originals:
+                reader(original)
+                for path, invalid in ORACLE["object_string_vectors"](original):
+                    with self.subTest(kind=original.get("kind", "session"), path=path):
+                        self.reject(reader, invalid)
+                        if reader is ORACLE["session_fact"]:
+                            session = dict(original_session, facts=[invalid])
+                            self.reject(ORACLE["session_read"], session)
+
+    def test_nested_unknown_members_remain_accepted(self):
+        value = ORACLE["session_size_vectors"]()[0]
+        value["idle"] = dict(limit_us="1", elapsed_us="1", read=[], forwarded=[], queued=[])
+        direction = value["directions"][0]
+        for key in ["read", "forwarded", "discarded_over_cap", "delivery_incomplete", "queue_bytes"]:
+            direction[key] = "1"
+        direction["queue_records"] = 0
+        for key in ["verdict", "decided_by", "transcript", "idle", "rerun"]:
+            value[key]["future"] = dict(arbitrary=[None, True, "token"])
+        value["directions"][0]["future"] = True
+        value["facts"][0]["future"] = True
+        ORACLE["session_read"](value)
+
+    def test_interactive_diagnostics_are_forbidden_even_without_a_check(self):
+        for has_session in [False, True]:
+            for has_check in [False, True]:
+                for diagnostic in [False, True]:
+                    value = dict(session={} if has_session else None,
+                                 check={} if has_check else None, diagnostic=diagnostic)
+                    if has_session and (has_check or diagnostic):
+                        self.reject(ORACLE["session_test_fields"], value)
+                    else:
+                        ORACLE["session_test_fields"](value)
+
     def test_canonical_scores(self):
         for raw in ["00", "01", "1.0", "1.230", "0.000000000", "-0", "+1", "1e1", "1.", ".1", "1.1234567891", "99999999999999.999999999"]:
             value = ORACLE["session_vectors"]()[3]

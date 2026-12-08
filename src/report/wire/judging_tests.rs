@@ -625,3 +625,50 @@ fn display_profiles_change_only_target_check_display() {
     }
     assert_eq!(documents[0], documents[1]);
 }
+
+#[test]
+fn judging_string_tokens_reject_externally_tagged_objects() {
+    use super::session_tests::reject_fixture_object_strings as reject;
+    reject(
+        include_bytes!("fixtures/batch_check_configs.json"),
+        read::read_check_config,
+    );
+    reject(
+        include_bytes!("fixtures/interactive_configs.json"),
+        read::read_check_config,
+    );
+    reject(
+        include_bytes!("fixtures/batch_checks.json"),
+        read::read_judged_check,
+    );
+    reject(
+        include_bytes!("fixtures/batch_judges.json"),
+        read::read_judge,
+    );
+    reject(
+        include_bytes!("fixtures/batch_validation.json"),
+        read::read_validation,
+    );
+    reject(
+        include_bytes!("fixtures/batch_scores.json"),
+        read::read_aggregate_score,
+    );
+    // Include every JudgeResult variant independently of the containing judge.
+    for judge in read::read_json(include_bytes!("fixtures/batch_judges.json"))
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
+        if !judge["result"].is_null() {
+            for (path, invalid) in session_tests::object_string_vectors(&judge["result"]) {
+                assert!(
+                    read::read_judge_result(&invalid).is_err(),
+                    "{path}: {invalid}"
+                );
+            }
+        }
+    }
+    let mut future = read::read_json(include_bytes!("fixtures/interactive_configs.json")).unwrap();
+    future[0]["interactive"]["future"] = serde_json::json!({"anything": true});
+    assert!(read::read_check_config(&future[0]).is_ok());
+}
