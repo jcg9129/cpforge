@@ -15,10 +15,10 @@ Validated in CI on Linux and macOS:
   mechanics only; interactive judging is not implemented yet.
 - The job engine, with reports and the `--json` and `--events` outputs.
 - The workspace commands: `init`, `add`, `current`, `switch`,
-  `test add/ls/enable/disable`, `build`, `test`, `run`, `cmd`, `config`,
+  `test add/register/ls/enable/disable`, `build`, `test`, `run`, `cmd`, `config`,
   `doctor`, `status`, `clean`, `adopt`, `ignore`, `gitignore` and `fsck`.
 
-Also implemented, on Linux and macOS:
+Also implemented:
 
 - Judging with simple and testlib checkers and validators, answer files and
   scored problems.
@@ -27,7 +27,16 @@ Also implemented, on Linux and macOS:
   `cpf stress ls`, replay with current sources or preserved programs, and
   promotion with `cpf test add --from-stress`.
 - Remote problem identities, tags, workflow status, notes, `cpf ls` with
-  filters, and `cpf search` within a workspace.
+  filters, `cpf ls --archived`, and `cpf search` across a workspace and
+  archive roots, including `--root`.
+- Fetching from AtCoder (problems and contests) and the CSES problemset
+  (tasks and sections), with offline HTTP caching, JSON output, history and
+  status. Per-host request spacing and cooldowns are shared across `cpf`
+  processes. Refetching never modifies or deletes a test file: an edited
+  sample is kept and a changed upstream pair is stored beside it.
+- Conservative problem and contest archive snapshots, exports, trash,
+  quarantine and delete cleanup, `--resume`, `--close`, and restore.
+  Fetching, organisation and archiving run on every OS.
 - Source-copy submission on every OS; submit stage jobs on Linux and
   macOS with artifact testing outside the workspace, conservative cleanup
   and recovery, immutable versions, clipboard copying and submission
@@ -37,32 +46,16 @@ Also implemented, on Linux and macOS:
 
 Limits of this version:
 
-- On Windows the CLI builds and the commands that do not start processes
-  work. `build`, `test`, `run`, `cmd` and `stress` refuse with exit status 10
-  until a Windows supervisor exists.
-- Interactive problems are refused before they start. Interactive judging is
-  on hold until the core features below are done.
-- Commands and options that are parsed but not implemented yet refuse with
-  "not available yet": `fetch`, `interactor-test`, `archive`,
-  `quarantine`, `restore`, `ls --archived` and `search --root`.
+- On Windows, `build`, `test`, `run`, `cmd`, `stress` and `submit-prep`
+  stage mode refuse with exit status 10 until a Windows supervisor exists.
+  `stress ls`, saved-failure promotion and source-copy submission work.
+- Interactive judging is on hold. Interactive problems refuse before job
+  admission with exit status 7.
+- `cpf interactor-test` refuses with "not available yet" (exit status 2).
 
 ## Next
 
-In this order:
-
-- Conservative archive snapshots, with trash or quarantine cleanup and
-  restore.
-- Fetching from AtCoder (problems and contests) and the CSES problemset,
-  with polite per-host request spacing shared by every `cpf` process.
-  Refetching never modifies or deletes a test file: an edited sample is
-  kept and the new upstream version is stored beside it.
-
-Then interactive problems with adaptive interactors, and
-`cpf interactor-test`.
-
-On Windows, fetching, organisation, source-copy submission and archiving
-will work in full; judging, stress and the submit stage start processes and
-are refused with exit status 10 until a Windows supervisor exists.
+- Interactive problems with adaptive interactors, and `cpf interactor-test`.
 
 Not planned for the first release, and refused when requested: parallel test
 execution, a build cache, cgroup accounting, subtasks, output-only and
@@ -81,8 +74,8 @@ the items above are done.
 
 ## Later
 
-Windows supervisor, cgroup accounting, parallel test execution, a build cache
-and editor integration. Hardened isolation, automatic submission and broader
+Windows supervisor, cgroup accounting, parallel test execution, a build
+cache and editor integration. Hardened isolation, automatic submission and broader
 test generation would need separate designs.
 
 ## Known caveats
@@ -93,6 +86,9 @@ test generation would need separate designs.
 - The relay target of 35 µs or less per round trip in release mode has not
   been verified on a quiet machine.
 - Minimum platform versions are declared but not verified.
+- Site layouts can change. Real-page parser tests run in CI from a private
+  encrypted fixture bundle ([sites contract §9.3](docs/contracts/sites.md#93-private-bundle)).
+  The weekly [live site check](.github/workflows/live-smoke.yml) is advisory.
 - Registry and main-workspace selection, workspace moves, link-based views
   and retained download originals are sketches with open questions in the
   [managed-workspace design](docs/design-workspace.md).

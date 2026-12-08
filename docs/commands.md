@@ -1,7 +1,8 @@
 # Configured commands
 
-Sections marked "not available yet" retain the specification for planned
-behavior; those commands and forms currently refuse before doing work.
+Interactive judging is on hold. `interactor-test` is parsed but refuses
+before doing work; its section keeps the planned specification. The other
+commands below are implemented.
 
 ```
 cpf [--problem <ref>] cmd <name> [--profile <p>] [--json | --events[=output]] [-- <extra>...]
@@ -99,9 +100,8 @@ Cancellation exits by the signal on Unix (status 6 otherwise).
 # Interrupting jobs
 
 This applies to `cpf build`, `cpf test`, `cpf run`, `cpf cmd`, `cpf stress`,
-`cpf interactor-test`, `cpf submit-prep` in stage mode and the `on_switch`
-hooks of `cpf switch`, on Linux and macOS.
-`interactor-test` is not available yet.
+`cpf submit-prep` in stage mode and the `on_switch` hooks of `cpf switch`,
+on Linux and macOS.
 Source-copy `submit-prep`, including `--copy`, is available on every OS.
 
 - **First Ctrl-C (`SIGINT`) or `SIGTERM`**: the job is cancelled. Running
@@ -141,7 +141,8 @@ Source-copy `submit-prep`, including `--copy`, is available on every OS.
 
 ```
 cpf fetch <url> [--only <label>]... [--all-in-section] [--disable-removed] [--offline] [--json]
-cpf fetch <problem> | contest:<name> [--only <label>]... [--disable-removed] [--offline] [--json]
+cpf fetch <problem> [--disable-removed] [--offline] [--json]
+cpf fetch contest:<name> [--only <label>]... [--disable-removed] [--offline] [--json]
 cpf fetch --history [<problem>]
 ```
 
@@ -166,15 +167,23 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 - a CSES task URL with `--all-in-section`: every task of its problemset
   section, without a contest record.
 
+`http` URLs are normalized to HTTPS; trailing `/`, query and fragment are
+dropped. CSES `/problemset/view/<n>` URLs also select a task. CSES contests
+and a problemset list URL without a section task are unsupported (12).
+
 A problem reference (`atcoder:abc300_a`, `cses-1068`, `.`, a
 `<contest>/<label>` form) or `contest:<name>` fetches again from the URL
 recorded in that problem's or contest's record. A local problem, or one
 without a recorded URL, cannot be fetched (8).
 
-A contest or section costs one listing request, then one request per
-member. `--only <label>` (repeatable) keeps only those members: contest
-labels, or task numbers for a CSES section. At most 50 members may be
-selected; a larger selection or a label that is not in the listing is
+A contest or section costs one logical listing request, then one logical
+request per member. Redirects and retries can add wire requests; offline
+fetching reads these pages from the cache. `--only <label>` (repeatable)
+keeps only those members: exact contest labels, or task numbers for a CSES
+section. Members stay in listing order; repeated labels select once.
+`--only` requires a contest or section; `--all-in-section` requires a CSES
+task URL. At most 50 members may be selected; a larger selection or a
+label that is not in the listing is
 refused after the listing and before any member request, with nothing
 written (2).
 
@@ -184,7 +193,7 @@ changed sample is published as new files (`sample-1.r2.in`, …) and the
 catalog is updated to name them. For each sample (storage contract
 §5.8.5):
 
-- new upstream: added and registered;
+- new upstream ordinal beyond any seen before: added and registered;
 - changed upstream, not edited by you: the entry moves to the new files;
   the old files stay, shown as superseded by `cpf status`;
 - edited by you: kept as it is; if upstream changed too, the upstream
@@ -194,16 +203,23 @@ catalog is updated to name them. For each sample (storage contract
 - removed upstream: reported; `--disable-removed` disables its entry;
 - removed by you from `tests.toml`: not added back.
 
+Matching uses the pair's ordinal and recorded input and answer hashes.
+Either file changed or missing counts as an edited pair. Updated entries
+keep their id and enabled state. Custom tests do not take part in matching.
+
 When the upstream samples cannot be matched to yours without guessing
 (renumbered, duplicated), or a record or test file changed since the fetch
-began, nothing is registered and no record of that problem is changed: the
-conflict is reported (status 9). A change detected only while the catalog
-is being committed can leave the sample files already published as
+began, nothing is registered and `problem.toml` and the catalog stay
+unchanged. The conflict is reported (status 9); fetch status and history
+may still be written. A change detected only while the catalog is being
+committed can leave the sample files already published as
 unregistered downloads, listed in the fetch history (storage contract
 §5.8.4 step 5, §5.8.8); your files and catalog are never changed by it.
 Metadata is applied field by field: a field you edited that also changed
-upstream is kept, and reported (status 9). Zero samples on a page that
-was recognized are a warning, not a failure; your tests stay.
+upstream is kept, and reported (status 9). Zero samples on a recognized
+page are a warning, not a failure; existing tests stay and
+`--disable-removed` is ignored. Interactive pages record the kind and skip
+samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
@@ -236,11 +252,12 @@ not rotated or truncated by cpf. The advisory live smoke uses a fresh log and
 checks its line count against the fetch JSON totals.
 
 **Output.** On stderr, one line per problem with its outcome
-(`committed`, `unchanged`, `conflict`, `refused`, `failed`) and findings,
+(`committed`, `unchanged`, `conflict`, `refused`, `failed`, or `cancelled`) and findings,
 then warnings (such as `no_samples`, `language_fallback`,
 `tolerance_hint`: hints are never applied). `--json` writes the `fetch`
-document (sites contract §11.2, report contract §6.1); a failure before
-the first problem is fetched (an unsupported URL, a failed contest
+document with `selection`, `problems`, `network` and `cancelled` fields
+(sites contract §11.2, report contract §6.1); a failure before
+the first problem attempt begins (an unsupported URL, a failed contest
 listing, a refused selection) writes the `error` document
 (`command: "fetch"`) instead.
 `cpf status` shows each problem's latest fetch attempt, superseded and
@@ -249,7 +266,9 @@ fetch is pending (storage contract §5.8.12).
 
 `cpf fetch --history` lists every fetch record of the problem (storage
 contract §5.8.10) and its latest attempt. It only reads: no lock, no
-network. It has no `--json` in this version.
+network or recovery. Omit the operand to use the selected problem. It
+cannot be combined with `--only`, `--all-in-section`, `--disable-removed`,
+`--offline` or `--json` (2).
 
 **Interrupting.** Ctrl-C ends a wait for the permit or a transfer without
 sending another request, and members not started are not fetched; a
@@ -305,8 +324,9 @@ cpf status [<problem> | <contest> | contest:<contest> | --all] <filters> [--json
   interrupted fetch is pending (see "Fetching problems");
 - **Submission status:** the current submission and
   whether it is `stale` (see "Submission");
-- **Archive status (not available yet):** open archive transactions
-  (`archive_incomplete`, see "Archiving").
+- **Archive status:** open archive transactions, reported on stderr with
+  their id and unsettled count (`archive_incomplete`, see "Archiving").
+  These are workspace findings, not per-problem JSON fields.
 
 The comparison recomputes the source and test fingerprints from the current
 files and configuration and compares them with the stored run fact:
@@ -418,10 +438,12 @@ and contests, by name, then every entry of `problems/` that is not a usable
 problem, with the reason. `cpf ls --contests` lists contests with their
 tags and the number of members per workflow status.
 
-`cpf search` finds problems in which every term occurs, ignoring case and
-accents written as combining marks, in the identity, title, URL, tags,
-workflow status or the first 64 KiB of `notes.md` (`--no-notes` skips the
-notes). It reads files directly, without an index. One search reads at most
+`cpf search` takes 1–16 non-empty terms, each at most 256 bytes. Every term
+must occur as a substring in at least one searched field: identity, title,
+URL, a tag, stored valid workflow status or the first 64 KiB of `notes.md`
+(`--no-notes` skips notes). Matching folds case and normalizes Unicode;
+`e` also matches `é`. Terms can match different fields. It reads files
+directly, without an index. One search reads at most
 100 000 directory entries and files and 64 MiB; if a bound is reached,
 notes are cut at 64 KiB, a file cannot be read or the search is
 interrupted, the result says it is **incomplete** and why. Unreadable or
@@ -431,7 +453,7 @@ broken problems are always reported, never hidden behind "no matches".
 
 ```
 cpf ls --archived [<filters>] [--root <dir>]... [--json]
-cpf ls --archived --contests [--root <dir>]... [--json]
+cpf ls --archived --contests [--tag <t>]... [--site <s>]... [--root <dir>]... [--json]
 cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--root <dir>]... [--json]
 ```
 
@@ -452,6 +474,18 @@ snapshots are listed too. With no configured or explicit roots, archived
 listing says no roots are configured. Links and special files are never
 read. The workspace and all archive roots share the search entry and byte
 bounds; a malformed summary or missing manifest is reported with its path.
+`--root` appends roots for these readers and requires `--archived` on `ls`.
+Roots must be absolute or start with `~/`; invalid reader roots are findings,
+not configuration exits. `--no-archives` skips all roots, including `--root`.
+
+`--json` writes an `ls` or `search` document (report contract §6.1).
+Problem rows and search hits have `origin: "snapshot"` and a `snapshot`
+object with `id`, `kind`, `root`, `path` and `complete`, or
+`origin: "active"` and `snapshot: null`. Contest rows also have `snapshot`.
+`ls.kind` is `problems`, `contests`, `archived` or `archived_contests`.
+Search reports matched fields,
+up to 16 matching notes line numbers per hit, findings, `incomplete_reasons`,
+`entries` and `bytes_read`, plus `notes` and `archives` flags.
 
 ## Filters and exit status
 
@@ -479,7 +513,7 @@ so they work the same on Linux, macOS and Windows, as do `tag`, `untag`,
 | Status | Meaning |
 |---|---|
 | 0 | listed or searched (also when incomplete or with findings) |
-| 2 | invalid flags, filter values or search terms; a problem-only filter with `--contests` |
+| 2 | invalid flags, filter values or search terms; a problem-only filter with `--contests`; `ls --root` without `--archived` |
 | 8 | outside a workspace, `problems/` or `contests/` unreadable, an unknown `--contest` |
 | 11 | `--json` output could not be written |
 
@@ -580,6 +614,12 @@ cpf test add --from-stress f-0123456789abcdef0123456789abcdef-12-417
 ```
 cpf [--problem <ref>] interactor-test [--case <id>]... [--profile <p>] [--deadline <d>]
 ```
+
+**Not available yet.** Interactive judging is on hold: the command
+refuses with status 2 and the message `cpf interactor-test: not available
+yet`, before reading configuration or creating a job, and interactive
+problems refuse before job admission with status 7. The rest of this
+section describes the planned command.
 
 `cpf interactor-test` checks an interactive problem's interactor against
 the known solutions declared in `[check.interactor_test]` of
@@ -700,15 +740,13 @@ removes the versions that are not current.
 (7). On Windows, source copy works; stage mode is refused with status 10
 before anything is created (7 first for a configuration error).
 
-The artifact-test outcomes in the table below remain planned.
-
 | Status | Source copy | Stage mode |
 |---|---|---|
 | 0 | the version was published and is `current` | the same (the artifact test passed, or `--no-test`) |
 | 1 | — | the artifact failed a test |
 | 3 | — | the submit tool failed (`submit_failed`), or a build of the artifact test failed |
 | 4 | — | the artifact test did not check every test (no answer, no tests) |
-| 5 | — | a checker, validator or interactor failed |
+| 5 | — | a checker or validator failed, or invalid test data |
 | 7 | configuration error, nothing to submit, unsupported kind | the same, and a declared tool version that does not match (`submit_version_mismatch`) |
 | 8 | workspace error, lock busy, the version could not be published | the same |
 | 9 | the version was published but `current` was not updated | the same |
@@ -720,7 +758,7 @@ already published stays published.
 
 # Archiving
 
-`cpf archive <problem>` prints a read-only plan, in human form or with
+`cpf archive <problem>` prints a plan, in human form or with
 `--json`. `--apply --cleanup keep` publishes a verified snapshot and reports
 `exported` (0); the problem, selection, facts and history stay active and unchanged.
 A plan whose problem belongs to an active contest also supports publication:
@@ -765,8 +803,9 @@ retirement from `problems/` (archive contract). `<target>` is a problem referenc
 of these commands starts a program, runs a hook or uses the network; they
 run the same on Linux, macOS and Windows.
 
-**Plan, then apply.** Without `--apply`, `cpf archive` prints the plan and
-changes nothing: per class
+**Plan, then apply.** Without `--apply`, `cpf archive` prints the plan.
+It takes the workspace lock and performs ordinary leftover recovery;
+otherwise it changes nothing. The plan lists, per class
 (`sources`, `tests:sample`, `tests:custom`, `tests:stress`, `stress`,
 `notes`, `metadata`, `fetch`, `submit`, `other`; archive contract §3.3) the
 files and bytes kept or discarded, the destination, whether the problem
@@ -789,10 +828,14 @@ before publication return 8 and remove staging, leaving workspace content intact
 
 **Configuration** (`[archive]`, configuration contract §7.6): `roots`
 (searched by `ls --archived`, `search` and `restore`), `default_root`,
-`layout`, `keep`/`discard` classes, `cleanup` and `on_existing`, and named
-profiles selected with `--keep-profile`. `--to <dir>` replaces the root for one run; the plan warns when
-it is not in `roots`. No root from any source is a configuration error
-(7).
+`layout`, `contest_layout`, `keep`/`discard` classes, `cleanup` and
+`on_existing`, and named profiles selected with `--keep-profile`.
+`--to <dir>` replaces the destination root for one run; otherwise
+`default_root`, then the first of `roots`, is used. The plan warns when
+the destination is not in `roots`. No root from any source is a
+configuration error (7). By default all classes except `submit` are kept;
+`keep` opts submission data in, and `discard` names classes to omit.
+Metadata, fetch history and unclassified `other` files are always kept.
 
 **Retirement and cleanup.** The snapshot is complete and verified
 before anything in the workspace changes. Then the problem directory is
@@ -805,7 +848,7 @@ renamed into `.cpforge/archive/<txn>/` and cleaned up by `--cleanup`
 - `quarantine`: to `.cpforge/quarantine/<txn>/`, kept until you purge it;
 - `delete`: removed after a last check; the plan warns that bytes written
   later through a file already open are lost;
-- `keep` (available now): snapshot only (an export); the workspace is not changed.
+- `keep`: snapshot only (an export); the problem stays active.
 
 On Linux, trash requires a writable home trash on the same mount as the
 workspace, including the trash's `files/` directory. Otherwise cleanup uses
@@ -972,7 +1015,7 @@ The global `--problem` flag is rejected by these commands (2).
 | 9 | the snapshot is committed but the problem was not retired (`snapshot_only`) or its cleanup is incomplete; a transaction left incomplete by `--resume` or `--close`; a problem restored without its fetch history; a purge that left a selected entry |
 | 11 | `--json` output could not be written |
 
-Per form (report contract §5.5): `cpf archive <target>` without `--apply`
+Besides usage errors (2), per form (report contract §5.5): `cpf archive <target>` without `--apply`
 exits 0, 7, 8 or 11, with `--apply` also 9; `cpf archive --resume` (with or
 without `--apply`) 0, 8, 9 or 11; `cpf archive --close` 0, 8 or 9 (archive
 contract §5.4); `cpf restore` 0, 7, 8, 9 or 11; `cpf quarantine ls` 0 or 8;
@@ -1015,8 +1058,10 @@ problem's `current` reference does not name (all of them when there is no
 reference yet). When the reference cannot be read or names a missing
 version, nothing of that problem is removed (reported). Removing a job
 directory of `cpf submit-prep` removes its captured sources and staged
-output. External artifact-test directories and their recovery are not
-available yet.
+output. Before removing a stage job, cleanup removes its external
+artifact-test directory only when the job's valid record and the directory's
+marker prove ownership. An unmarked external directory is kept and reported;
+an unreadable or newer-schema external record keeps the job from pruning.
 
 ## Preserved files and exit status
 
@@ -1162,8 +1207,8 @@ human-readable output only; `--json` and `--events` are rejected.
 
 Every `cpf` command exits with one of these statuses (report contract
 §5.1). Each code has one meaning on every command; the sections above say
-which codes each command can return. Entries marked "not available yet"
-describe planned commands or outcomes. When several conditions hold, the
+which codes each command can return. `interactor-test` currently
+refuses with status 2. When several conditions hold, the
 status is that of the first row of report contract §5.2 that applies:
 usage, a forced exit, an internal error, an output failure, cancellation,
 then configuration, workspace, partial, site, infrastructure, build,
@@ -1171,17 +1216,17 @@ judging, solution failure, not verified, success.
 
 | Status | Name | Meaning | Returned by |
 |---|---|---|---|
-| 0 | success | the command did what was asked | every command |
-| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, idle and session limit (not available yet), output limit, runtime error, a score below the full scale); `interactor-test` (not available yet): an expectation contradicted | `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
+| 0 | success | the command did what was asked | every implemented command |
+| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, output limit, runtime error, a score below the full scale) | `test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection, refused after its one listing request) | every command |
-| 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `run`, `cmd`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
-| 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
-| 5 | checker_failed | judging could not decide: a checker, validator, interactor (not available yet), generator or brute failed, or invalid test data | `test`, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
+| 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
+| 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `submit-prep` (stage) |
+| 5 | checker_failed | judging could not decide: a checker, validator, generator or brute failed, or invalid test data | `test`, `stress`, `submit-prep` (stage) |
 | 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch`, `search`, `ls --archived`, `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
 | 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch`, `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
-| 10 | infrastructure | a program could not be run or observed reliably, or its resources released; on Windows, every command that would start a program | job commands, `stress`, `interactor-test` (not available yet), `submit-prep` (stage) |
+| 10 | infrastructure | a program could not be run or observed reliably, or its resources released; job execution on Windows | `build`, `test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
 | 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` |
 | 70 | internal | a bug in cpf, detected and reported | every command |

@@ -15,8 +15,15 @@ Early development. The following commands are implemented:
   `test disable`, including `test add --from-stress`.
 - Stress testing: `stress` searches, `--replay`, `--replay-binaries`,
   and `stress ls`.
-- Organisation: `ls`, `ls --contests`, workspace `search`, `tag`, `untag`,
-  `mark`, `notes`, `status` with filters.
+- Fetching: AtCoder problems and contests, CSES problemset tasks and
+  sections, safe refetching, offline HTTP cache, JSON output and history.
+  Request spacing and cooldowns are shared across `cpf` processes.
+- Organisation: `ls`, `ls --contests`, `ls --archived`, workspace and
+  archive `search` with `--root`, `tag`, `untag`, `mark`, `notes`, and
+  `status` with filters.
+- Archiving: conservative problem and contest snapshots, cleanup with
+  trash, quarantine or deletion, exports with `--cleanup keep`, recovery
+  with `--resume` and `--close`, and `restore`.
 - Submission: `submit-prep` source copy on every OS, stage jobs with
   artifact testing outside the workspace on Linux and macOS, immutable
   versions, `--copy`, and submission staleness in `status`. The artifact
@@ -26,20 +33,19 @@ Early development. The following commands are implemented:
   `clean`, `adopt`, `ignore`, `gitignore`, `fsck`.
 
 Process execution is supported and tested in CI on Linux and macOS. On
-Windows, commands that start processes refuse with exit status 10; commands
-that do not start processes, including `stress ls`, promotion of saved
-failures to tests, and source-copy `submit-prep` (including `--copy`), work
-on every OS.
+Windows, job commands (`build`, `test`, `run`, `cmd`, `stress` and
+`submit-prep` stage mode) refuse with exit status 10. Fetching, organisation,
+archiving, `stress ls`, promotion of saved failures to tests, and source-copy
+`submit-prep` (including `--copy`) work on every OS.
 
 Batch stress searches reuse checkers and validators, build each role once,
 and save up to 20 failures per job under the problem's `stress/failures/`
 directory, with evidence and preserved programs within fixed size caps.
 Replay uses current sources or verified preserved programs.
 
-`fetch`, `interactor-test`, `archive`,
-`quarantine`, `restore`, `ls --archived` and `search --root` are not available
-yet. Search currently reads only the workspace. Interactive judging refuses
-with exit status 7.
+`interactor-test` is not available yet. Interactive judging is on hold;
+interactive problems refuse before job admission with exit status 7.
+CSES contests are unsupported.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own
 programs; it is not a security sandbox. See the [roadmap](ROADMAP.md) for
@@ -81,10 +87,12 @@ python3 -B -m unittest discover -s scripts -p 'test_live_smoke.py'
 ```
 
 The [script](scripts/live_smoke.py) names both fixed problems in `PROBLEMS`.
-Its `run --cpf <release-binary>` command contacts the real sites; ordinary
-tests use synthetic fixtures and replay transport instead (sites contract
-§9.1). Smoke failure classes are `site_unreachable` (including login,
-challenge, rate-limit and unavailable-task responses), `unrecognized_page`,
+Its `run --cpf <release-binary>` command contacts the real sites; public
+parser tests use synthetic fixtures and replay transport instead (sites
+contract §9.1). CI also runs real-page parser tests from a private encrypted
+fixture bundle ([sites contract §9.3](docs/contracts/sites.md#93-private-bundle)),
+except on fork pull requests. Smoke failure classes are `site_unreachable`
+(including login, challenge, rate-limit and unavailable-task responses), `unrecognized_page`,
 `parser_failure` (including missing samples), and `request_budget`.
 `workflow_failure` covers build, invocation or diagnostic failures. Issue
 titles start with `[live-smoke] <class>:`; a subsequent failure comments on
@@ -111,7 +119,7 @@ reported fallback or a clean error as specified by the execution contract.
 ## Documentation
 
 The designs describe intended behavior; they are not a list of implemented
-CLI features. The command guide marks planned forms that are not available yet.
+CLI features. The command guide describes current availability.
 
 - [Roadmap and implementation status](ROADMAP.md)
 - [Overall design](docs/design.md)
@@ -124,6 +132,11 @@ CLI features. The command guide marks planned forms that are not available yet.
 - [Execution contract](docs/contracts/execution.md)
 - [Storage contract](docs/contracts/storage.md)
 - [Configuration and commands contract](docs/contracts/config.md)
+- [Sites and HTTP contract](docs/contracts/sites.md)
+- [Archive contract](docs/contracts/archive.md)
+- [Stress contract](docs/contracts/stress.md)
+- [Submission contract](docs/contracts/submit.md)
+- [Report contract](docs/contracts/report.md)
 
 ## Usage
 
@@ -155,6 +168,21 @@ See [configuring judging](docs/judging.md) for comparators, checkers,
 validators, answers, scores and file I/O. With `[stress]` configured in
 `problem.toml`, `cpf stress` searches for failures; the
 [command guide](docs/commands.md#stress-testing) covers replay and promotion.
+
+Fetch a remote problem by URL, then refetch it by its recorded identity:
+
+```sh
+cpf fetch https://atcoder.jp/contests/abc086/tasks/abc086_a
+cpf fetch atcoder:abc086_a
+```
+
+Snapshot the local problem `sum` into an archive root without removing it
+(`--cleanup keep`), then restore a copy from the printed snapshot path:
+
+```sh
+cpf archive sum --cleanup keep --to ~/cp-archive --apply
+cpf restore <snapshot-path> --into sum-copy
+```
 
 ## Test catalogs
 
