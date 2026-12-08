@@ -427,6 +427,9 @@ fn cses_section_selects_once_in_listing_order() {
 fn unchanged_fetch_after_restore_keeps_restore_idempotent() {
     let f = Fixture::new();
     f.fetch(&body("atcoder"));
+    // Archive inventory resolves a solution target, which needs a language;
+    // set it after the fetch so the fetched problem is unchanged.
+    f.write("cpforge.toml", "schema=1\ndefault_language='cpp'\n");
     // Archive roots must be disjoint from the workspace (archive §4.2).
     let archive_root = Directory::new();
     let archive = archive_root.0.clone();
