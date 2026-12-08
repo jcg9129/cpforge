@@ -539,7 +539,7 @@ impl Walker<'_> {
             drop(frame.pin);
             drop(directory);
             if frame.complete && self.action.removes() {
-                if let Err(error) = native::remove(
+                if let Err(error) = self.remove(
                     &parent,
                     &frame.name,
                     &frame.path,
@@ -561,6 +561,33 @@ impl Walker<'_> {
 
     fn vanished(&self, error: &io::Error) -> bool {
         self.action.removes() && error.kind() == io::ErrorKind::NotFound
+    }
+
+    fn remove(
+        &self,
+        parent: &File,
+        name: &OsStr,
+        path: &Path,
+        kind: Kind,
+        repair_parent: bool,
+    ) -> io::Result<()> {
+        #[cfg(all(windows, feature = "storage-test-hooks"))]
+        let mut inject_sharing = self.test_hooks.is_some_and(|hooks| {
+            hooks.walker_remove_sharing_violation_once.as_deref() == Some(path)
+        });
+        // Owner cleanup and another writer's recovery may walk the same
+        // reclaimed download area after the workspace lock is released. On
+        // Windows the other walker's directory pin temporarily denies deletion;
+        // our own handles to this entry have already been closed by the caller.
+        super::publish::publication_attempts(|| {
+            #[cfg(all(windows, feature = "storage-test-hooks"))]
+            if std::mem::take(&mut inject_sharing) {
+                return Err(io::Error::from_raw_os_error(
+                    windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32,
+                ));
+            }
+            native::remove(parent, name, path, kind, repair_parent)
+        })
     }
 
     // None means a completed leaf; Some descends into a directory. Every
@@ -650,7 +677,7 @@ impl Walker<'_> {
                 ));
             }
             if self.action.removes() {
-                native::remove(parent, name, path, info.kind, repair_parent)?;
+                self.remove(parent, name, path, info.kind, repair_parent)?;
                 #[cfg(feature = "storage-test-hooks")]
                 if self.action == Action::Purge {
                     self.purged_files += 1;

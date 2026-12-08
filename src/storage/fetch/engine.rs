@@ -370,8 +370,10 @@ impl Attempt {
         match released {
             Ok(area) => match area.remove() {
                 Ok(report) => {
-                    for (_, error) in report.errors {
-                        outcome.warnings.push(error.to_string());
+                    for (path, error) in report.errors {
+                        outcome
+                            .warnings
+                            .push(format!("{}: {error}", path.display()));
                     }
                     for skipped in report.skipped {
                         outcome

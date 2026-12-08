@@ -1544,6 +1544,47 @@ fn walker_removes_read_only_disposable_entries() {
     assert_eq!(fs::read(outside.path("keep")).unwrap(), b"outside");
 }
 
+#[cfg(all(windows, feature = "storage-test-hooks"))]
+#[test]
+fn walker_retries_sharing_violations_when_removing_reclaimed_downloads() {
+    // Exercise both leaf deletion and directory deletion after the walker has
+    // closed its own pins, as in fetch owner cleanup racing writer recovery.
+    for entry in ["1.in", "nested", ""] {
+        let dir = Directory::new();
+        let lock = dir.lock();
+        let area = dir
+            .path(".cpforge")
+            .join("downloads")
+            .join(".reclaim-20261123101500123-0123456789abcdef");
+        // Create after acquisition: leftover recovery must not remove the
+        // fixture before the walk under test starts.
+        let guard = lock
+            .acquire_with_options(
+                "sharing during download cleanup",
+                LockOptions {
+                    test_hooks: cpforge::storage::TestHooks {
+                        walker_remove_sharing_violation_once: Some(if entry.is_empty() {
+                            area.clone()
+                        } else {
+                            area.join(entry)
+                        }),
+                        ..cpforge::storage::TestHooks::default()
+                    },
+                    ..LockOptions::default()
+                },
+            )
+            .unwrap();
+        guard.create_dir_all(area.join("nested")).unwrap();
+        fs::write(area.join("1.in"), b"sample input").unwrap();
+        fs::write(area.join("1.ans"), b"sample answer").unwrap();
+        let removed = remove_tree(&guard, &area).unwrap();
+        assert!(removed.errors.is_empty(), "{entry}: {removed:?}");
+        assert!(removed.skipped.is_empty(), "{entry}: {removed:?}");
+        assert_eq!(removed.bytes, 25);
+        assert!(!area.exists(), "{entry}");
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_forward_slash_relative_paths_work_through_storage_primitives() {
