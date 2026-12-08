@@ -475,6 +475,28 @@ fn real_linux_trash_preserves_bundle_identity_and_late_writes() {
         fs::read(files[0].join("problem").join("main.cpp")).unwrap(),
         [b'r'; 1024]
     );
+    // The freedesktop trash specification requires both keys; the backend
+    // writes DeletionDate only with its `chrono` feature (archive §6.5).
+    let name = files[0].file_name().unwrap().to_str().unwrap().to_owned();
+    let info =
+        fs::read_to_string(f.path("data/Trash/info").join(format!("{name}.trashinfo"))).unwrap();
+    let lines: Vec<_> = info.lines().collect();
+    assert_eq!(lines.first(), Some(&"[Trash Info]"), "{info}");
+    assert!(lines.iter().any(|line| line.starts_with("Path=")), "{info}");
+    let date = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("DeletionDate="))
+        .unwrap_or_else(|| panic!("no DeletionDate in {info}"));
+    let bytes = date.as_bytes();
+    assert_eq!(bytes.len(), 19, "{date}");
+    for (i, byte) in bytes.iter().enumerate() {
+        match i {
+            4 | 7 => assert_eq!(*byte, b'-', "{date}"),
+            10 => assert_eq!(*byte, b'T', "{date}"),
+            13 | 16 => assert_eq!(*byte, b':', "{date}"),
+            _ => assert!(byte.is_ascii_digit(), "{date}"),
+        }
+    }
 }
 
 fn fixture_at(path: PathBuf) -> Fixture {
