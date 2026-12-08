@@ -253,12 +253,19 @@ fn time_budget_precedes_counter_limit() {
         Box::new(clock.clone()),
     )
     .unwrap();
+    // Inject before the first admission; its five runs leave too little
+    // headroom for the next batch when the time budget also expires.
+    engine
+        .set_counters(StressCounters {
+            runs_started: u64::MAX - 8,
+            ..StressCounters::default()
+        })
+        .unwrap();
     finish(engine.admit().unwrap(), IterationClass::Passed);
     let counters = StressCounters {
         runs_started: u64::MAX - 3,
         ..engine.counters()
     };
-    engine.set_counters(counters).unwrap();
     clock.advance(Duration::from_secs(10));
     assert_eq!(
         stop(&mut engine),
