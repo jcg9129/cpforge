@@ -773,3 +773,37 @@ fn entries_without_download_do_not_match_upstream_ordinals() {
         assert_eq!(input(&root, "sample-1.ans"), b"ONE\n");
     });
 }
+
+#[test]
+fn missing_catalog_path_reserves_revision_stem() {
+    run_test(move || async move {
+        let root = seeded(&ORIGINAL[..1], false).await;
+        edit_catalog(&root, |doc| {
+            let mut custom = toml_edit::Table::new();
+            custom["id"] = value("custom");
+            custom["input"] = value("tests/sample-1.r2.in");
+            custom["answer"] = value("tests/custom.ans");
+            custom["origin"] = value("custom");
+            custom["enabled"] = value(false);
+            doc["test"].as_array_of_tables_mut().unwrap().push(custom);
+        });
+        write(
+            &root,
+            &format!("{PROBLEM}/tests/custom.ans"),
+            b"custom answer\n",
+        );
+        let before = document(&root, CATALOG)["test"][1].to_string();
+        let out = refetch(&root, &CHANGED[..1]).await;
+        let h = history(&root, &out);
+        pair(&h, 1, "updated");
+        assert_eq!(
+            files(&h, "registered"),
+            ["tests/sample-1.r3.in", "tests/sample-1.r3.ans"]
+        );
+        assert!(!path(&root, &format!("{PROBLEM}/tests/sample-1.r2.in")).exists());
+        assert!(!path(&root, &format!("{PROBLEM}/tests/sample-1.r2.ans")).exists());
+        assert_eq!(document(&root, CATALOG)["test"][1].to_string(), before);
+        assert_eq!(input(&root, "sample-1.r3.in"), b"new one\n");
+        assert_eq!(input(&root, "sample-1.r3.ans"), b"NEW ONE\n");
+    });
+}

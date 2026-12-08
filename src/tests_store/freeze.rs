@@ -140,6 +140,7 @@ impl TestStore {
                     }
                 }
             };
+            crate::storage::crash::barrier(&format!("inputs.test_copied#{}", entries.len() + 1));
             entries.push(FrozenTest {
                 id: entry.id.clone(),
                 origin: entry.origin,

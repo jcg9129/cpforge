@@ -187,3 +187,67 @@ fn template_collisions_are_refused_before_the_journal() {
         assert_clean(&root);
     }
 }
+
+#[test]
+fn parsed_url_and_kind_bounds_precede_publication() {
+    for field in ["url", "kind"] {
+        for multibyte in [false, true] {
+            for overflow in [false, true] {
+                let root = Scenario::C.fixture();
+                let lock = root.lock();
+                let attempt = Attempt::prepare(&lock, ID, TIME).unwrap();
+                let mut parsed = parsed();
+                let cap = if field == "url" { 2048 } else { 64 };
+                let prefix = if field == "url" { URL } else { "" };
+                let remaining = cap - prefix.len();
+                let text = if multibyte {
+                    format!(
+                        "{prefix}{}{}",
+                        "é".repeat(remaining / 2),
+                        "x".repeat(remaining % 2)
+                    )
+                } else {
+                    format!("{prefix}{}", "x".repeat(remaining))
+                } + if overflow { "x" } else { "" };
+                assert_eq!(text.len(), cap + usize::from(overflow));
+                if field == "url" {
+                    parsed.url = text.clone();
+                } else {
+                    parsed.kind = Some(text.clone());
+                }
+                let out = attempt.finish(&lock, Ok(parsed), TIME);
+                assert_eq!(
+                    out.outcome,
+                    if overflow { "failed" } else { "committed" },
+                    "{out:?}"
+                );
+                if overflow {
+                    assert_eq!(out.findings, ["invalid adapter result"]);
+                    assert_eq!(out.txn, None);
+                    assert!(!root.path(format!("problems/{NAME}")).exists());
+                    assert!(histories(&root).is_empty());
+                    let status = document(&root, &fetch("status.toml"));
+                    assert_eq!(status["outcome"].as_str(), Some("failed"));
+                    assert_eq!(
+                        status["finding"][0]["kind"].as_str(),
+                        Some("invalid adapter result")
+                    );
+                    assert_eq!(tree(&root.path(format!(".cpforge/fetch/{NAME}"))).len(), 1);
+                } else {
+                    let doc = document(&root, &problem("problem.toml"));
+                    assert_eq!(doc["problem"][field].as_str(), Some(text.as_str()));
+                    assert_eq!(histories(&root).len(), 1);
+                    assert_eq!(
+                        bytes(&root, &problem("tests/sample-1.in")).unwrap(),
+                        b"new input 1\n"
+                    );
+                    assert_eq!(
+                        bytes(&root, &problem("tests/sample-1.ans")).unwrap(),
+                        b"new answer 1\n"
+                    );
+                }
+                assert_clean(&root);
+            }
+        }
+    }
+}

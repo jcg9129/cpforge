@@ -21,7 +21,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::{Instant, SystemTime},
+    time::Instant,
 };
 use toml_edit::Item;
 
@@ -156,7 +156,11 @@ fn execute(
     };
     let mut http = CachedDispatcher::new(root.clone(), dispatcher, offline);
     let lock = WorkspaceLock::new(&root)?;
-    let clock = wire::timestamp(SystemTime::now()).map_err(|e| Error::Internal(e.to_string()))?;
+    #[cfg(feature = "storage-test-hooks")]
+    let clock = crate::organisation::now()?;
+    #[cfg(not(feature = "storage-test-hooks"))]
+    let clock = wire::timestamp(std::time::SystemTime::now())
+        .map_err(|e| Error::Internal(e.to_string()))?;
     let attempted_at = format!("{}Z", &clock[..19]);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -316,14 +320,14 @@ fn history(root: &Path, cwd: &Path, operand: Option<&str>) -> Result<ExitCode, E
         Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(Error::Workspace(e.to_string())),
     };
-    if !entries
-        .iter()
-        .any(|entry| entry.file_name() == "status.toml")
-    {
-        output.push_str("  status.toml: missing\n");
+    if entries.is_empty() {
+        return Ok(ExitCode::Success);
     }
+    let status_missing = !entries
+        .iter()
+        .any(|entry| entry.file_name() == "status.toml");
     let mut entries = entries;
-    entries.sort_by_key(|e| e.file_name());
+    entries.sort_by_key(|e| (e.file_name() == "status.toml", e.file_name()));
     for entry in entries {
         let filename = entry.file_name();
         let filename = filename.to_string_lossy();
@@ -354,6 +358,9 @@ fn history(root: &Path, cwd: &Path, operand: Option<&str>) -> Result<ExitCode, E
         };
         use std::fmt::Write as _;
         let _ = writeln!(output, "  {filename}: {record}");
+    }
+    if status_missing {
+        output.push_str("  status.toml: missing\n");
     }
     if let Some(incomplete) = storage::fetch::incomplete(root, selected.identity.name()) {
         output.push_str(&format!("  {}\n", incomplete.message()));

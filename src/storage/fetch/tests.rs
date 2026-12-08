@@ -519,3 +519,125 @@ fn status_missing_is_distinct_from_malformed() {
     fixture.write(&["status.toml"], "schema=1");
     assert!(matches!(read_status(&path), Record::Malformed(_)));
 }
+
+#[test]
+fn provenance_is_independent_of_order_clock_and_open_journal() {
+    use std::collections::BTreeSet;
+    let older = "20261121101500123-0123456789abcdef";
+    for (winner, lower) in [
+        ("superseded", "registered"),
+        ("registered", "unregistered-upstream"),
+        ("unregistered-upstream", "unreferenced"),
+    ] {
+        let records = [(OTHER, lower), (older, winner), (TXN, winner)];
+        let mut observations = Vec::new();
+        for reverse in [false, true] {
+            let fixture = Fixture::new();
+            fixture.write(
+                &["problems", problem().as_str(), "tests", "sample-1.in"],
+                b"input\n",
+            );
+            fixture.write(
+                &["problems", problem().as_str(), "tests", "sample-1.ans"],
+                b"answer\n",
+            );
+            let mut ordered = records;
+            if reverse {
+                ordered.reverse();
+            }
+            for (txn, role) in ordered {
+                let mut doc = journal(true).history("committed", &[]).unwrap().document;
+                doc["txn"] = toml_edit::value(txn);
+                if role == "unreferenced" {
+                    doc["outcome"] = toml_edit::value("failed");
+                }
+                // Later publication can carry an earlier clock and txn string.
+                doc["fetched_at"] = toml_edit::value(if role == winner {
+                    "2026-11-21T10:15:00Z"
+                } else {
+                    TIME
+                });
+                doc["pair"][0]["outcome"] = toml_edit::value(match role {
+                    "superseded" => "updated",
+                    "unregistered-upstream" => "kept_edited",
+                    _ => "added",
+                });
+                for file in doc["file"].as_array_of_tables_mut().unwrap() {
+                    file["role"] = toml_edit::value(role);
+                }
+                if role == "superseded" {
+                    // An update also records the new pair it published. Those
+                    // revision paths are now absent and confer no ownership.
+                    for (index, extension) in ["in", "ans"].into_iter().enumerate() {
+                        let mut file = doc["file"][index].as_table().unwrap().clone();
+                        let revision = if txn == older { 2 } else { 3 };
+                        file["path"] =
+                            toml_edit::value(format!("tests/sample-1.r{revision}.{extension}"));
+                        file["role"] = toml_edit::value("registered");
+                        doc["file"].as_array_of_tables_mut().unwrap().push(file);
+                    }
+                }
+                let text = doc.to_string();
+                assert!(
+                    matches!(classify_history(text.as_bytes()), Record::Valid(_)),
+                    "{text}"
+                );
+                fixture.write(
+                    &[
+                        ".cpforge",
+                        "fetch",
+                        problem().as_str(),
+                        &format!("txn-{txn}.toml"),
+                    ],
+                    text,
+                );
+            }
+            let identity = ProblemIdentity::parse(ID).unwrap();
+            let journal_states: &[bool] = if winner == "superseded" {
+                &[false, true, false]
+            } else {
+                &[false]
+            };
+            for &open in journal_states {
+                let path = fixture.path(&[".cpforge", "fetch", problem().as_str(), "journal.toml"]);
+                if open {
+                    fixture.journal(journal_text(true).replace(TXN, OTHER));
+                    fixture.write(
+                        &["problems", problem().as_str(), "tests.toml"],
+                        format!(
+                            "schema=1\n[fetch]\ntxn='{OTHER}'\nupstream_samples=1\nmax_ordinal=1\n"
+                        ),
+                    );
+                    assert_eq!(fixture.phase(), "finished");
+                } else if path.exists() {
+                    fs::remove_file(path).unwrap();
+                }
+                let mut diagnostics = Vec::new();
+                let owned = downloads(
+                    &fixture.0,
+                    &identity,
+                    None,
+                    &BTreeSet::new(),
+                    &mut diagnostics,
+                );
+                assert_eq!(
+                    owned,
+                    BTreeSet::from([
+                        PathBuf::from("tests").join("sample-1.in"),
+                        PathBuf::from("tests").join("sample-1.ans")
+                    ])
+                );
+                assert_eq!(
+                    diagnostics,
+                    [
+                        format!("downloaded {winner}: tests/sample-1.ans (txn {TXN})"),
+                        format!("downloaded {winner}: tests/sample-1.in (txn {TXN})"),
+                        format!("downloads {winner}: 2 files; latest txn {TXN}"),
+                    ]
+                );
+                observations.push((owned, diagnostics));
+            }
+        }
+        assert!(observations.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+}

@@ -313,7 +313,10 @@ pub(crate) fn invocation(
         conditional: bool,
         status: u16,
         headers: Vec<(String, String)>,
+        #[serde(default)]
         body: String,
+        // Raw wire bytes allow invalid UTF-8 to reach the production decoder.
+        body_bytes: Option<Vec<u8>>,
     }
     let Some(path) = std::env::var_os("CPF_HTTP_REPLAY") else {
         return Ok((timing, None, None));
@@ -337,13 +340,27 @@ pub(crate) fn invocation(
             conditional: e.conditional,
             status: e.status,
             headers,
-            body: e.body.into_bytes(),
+            body: match e.body_bytes {
+                Some(bytes) if e.body.is_empty() => bytes,
+                Some(_) => {
+                    return Err(invalid("body and body_bytes are mutually exclusive".into()));
+                }
+                None => e.body.into_bytes(),
+            },
         });
     }
     timing.test.divisor = 100;
     let replay = Replay::new(exchanges);
     let transport = Transport::replay(replay.clone()).map_err(|e| invalid(e.to_string()))?;
     Ok((timing, Some(transport), Some(replay)))
+}
+
+/// Replayed response timestamps can be fixed independently of the permit clock.
+/// Real-time deadlines and reservations continue to advance normally.
+pub(super) fn response_time(actual: u64) -> u64 {
+    std::env::var("CPF_HTTP_FETCHED_AT_MS").map_or(actual, |value| {
+        value.parse().expect("fixture response timestamp")
+    })
 }
 
 #[cfg(test)]

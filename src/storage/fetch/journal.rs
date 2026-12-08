@@ -477,6 +477,10 @@ impl Journal {
         guard: &WorkspaceGuard<'_>,
         problem: &crate::names::Identifier,
     ) -> Result<storage::Published, StorageError> {
+        #[cfg(feature = "storage-test-hooks")]
+        let test_guard = guard.fetch_test_step("journal");
+        #[cfg(feature = "storage-test-hooks")]
+        let guard = &test_guard;
         super::binding(&self.identity, problem)?;
         if self.document["phase"].as_str() != Some("files") {
             return Err(StorageError::io(
@@ -499,6 +503,10 @@ impl Journal {
         problem: &crate::names::Identifier,
         after_sha256: &str,
     ) -> Result<storage::Published, StorageError> {
+        #[cfg(feature = "storage-test-hooks")]
+        let test_guard = guard.fetch_test_step("journal_metadata");
+        #[cfg(feature = "storage-test-hooks")]
+        let guard = &test_guard;
         super::binding(&self.identity, problem)?;
         let mut doc = self.document.clone();
         doc["phase"] = value("metadata");

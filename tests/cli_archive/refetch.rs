@@ -216,3 +216,52 @@ fn real_refetches_restart_register_and_archive_classify_each_downloaded_file() {
     assert_eq!(actual, expected);
     assert_eq!(histories(&f), before);
 }
+
+#[test]
+fn downloaded_precedes_created_and_adopted() {
+    let f = Fixture::with_identity("atcoder-abc400_a", "atcoder:abc400_a");
+    fetched(&f, "a\n", "A\n");
+    fetched(&f, "b\n", "B\n");
+    let path = "problems/p/problem.toml";
+    let mut record = fs::read_to_string(f.path(path)).unwrap();
+    record.push_str("\n[files]\ncreated=[{path='tests/sample-1.in',command='fetch'},{path='tests/sample-1.ans',command='fetch'}]\nuser=['tests/sample-1.in','tests/sample-1.ans']\n");
+    f.write(path, record);
+    let before = histories(&f);
+    assert_eq!(f.classes(&[])["tests:sample"].0, 4);
+    let out = f
+        .command(&[
+            "--problem",
+            "p",
+            "test",
+            "register",
+            "problems/p/tests/sample-1.in",
+            "--answer",
+            "problems/p/tests/sample-1.ans",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(f.classes(&[])["tests:sample"].0, 2);
+    assert_eq!(f.classes(&[])["tests:custom"].0, 2);
+    let catalog: DocumentMut = fs::read_to_string(f.path("problems/p/tests.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let entry = catalog["test"]
+        .as_array_of_tables()
+        .unwrap()
+        .iter()
+        .find(|e| e["input"].as_str() == Some("tests/sample-1.in"))
+        .unwrap();
+    assert_eq!(entry["origin"].as_str(), Some("custom"));
+    assert!(entry.get("download").is_none());
+    assert_eq!(histories(&f), before);
+    assert_eq!(
+        fs::read(f.path("problems/p/tests/sample-1.in")).unwrap(),
+        b"a\n"
+    );
+    assert_eq!(
+        fs::read(f.path("problems/p/tests/sample-1.ans")).unwrap(),
+        b"A\n"
+    );
+}

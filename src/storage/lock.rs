@@ -280,6 +280,48 @@ impl<'a> WorkspaceGuard<'a> {
         }
     }
 
+    /// A borrowed test-only view retains the owner's lock while selecting the
+    /// existing primitive hooks for one fetch step. It owns no lock handle.
+    #[cfg(feature = "storage-test-hooks")]
+    pub(crate) fn fetch_test_step(&self, step: &str) -> WorkspaceGuard<'_> {
+        assert!(!self.archive);
+        let mut hooks = if std::env::var_os("CPF_STORAGE_FETCH_FAULTS").is_some() {
+            super::TestHooks::default()
+        } else {
+            self.test_hooks.clone()
+        };
+        if let Ok(setting) = std::env::var("CPF_STORAGE_FETCH_FAULTS") {
+            for clause in setting.split(',') {
+                let Some((selected, faults)) = clause.split_once('=') else {
+                    continue;
+                };
+                if selected != step {
+                    continue;
+                }
+                for fault in faults.split('+') {
+                    match fault {
+                        "write" => hooks.fail_write_disk_full = true,
+                        "io" => hooks.fail_publish_permission_denied = true,
+                        "sync" => hooks.fail_pre_commit_sync = true,
+                        "uncertain" => hooks.post_commit_sync_failure = true,
+                        "cleanup" => hooks.fail_unlink = true,
+                        "link" => hooks.force_link_fallback = true,
+                        "conflict" => hooks.edit_after_read = Some(fetch_editor_save),
+                        _ => panic!("unknown fetch fault {fault}"),
+                    }
+                }
+            }
+        }
+        WorkspaceGuard {
+            root: self.root,
+            archive: false,
+            state: None,
+            created: RefCell::new(self.created.borrow().clone()),
+            recovery: None,
+            test_hooks: hooks,
+        }
+    }
+
     pub fn root(&self) -> &Path {
         self.root
     }
@@ -330,6 +372,17 @@ impl<'a> WorkspaceGuard<'a> {
         }
         Ok(target)
     }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+fn fetch_editor_save(path: &Path) {
+    use std::io::Write;
+    OpenOptions::new()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(b"# editor save\n")
+        .unwrap();
 }
 
 impl Drop for WorkspaceGuard<'_> {

@@ -59,11 +59,23 @@ impl Fixture {
     fn run_command(&self, mut command: Command, args: &[&str], code: i32) -> Output {
         self.finish_child(command.spawn().unwrap(), args, code)
     }
-    fn finish_child(&self, mut child: Child, args: &[&str], code: i32) -> Output {
+    fn collect_child(&self, mut child: Child, args: &[&str]) -> Output {
+        use std::io::Read;
+        // Drain both streams while waiting: a 64-pair document can exceed a
+        // Windows pipe buffer before the process exits.
+        fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                pipe.read_to_end(&mut bytes).unwrap();
+                bytes
+            })
+        }
+        let stdout = drain(child.stdout.take().unwrap());
+        let stderr = drain(child.stderr.take().unwrap());
         let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if child.try_wait().unwrap().is_some() {
-                break;
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
             }
             if Instant::now() >= deadline {
                 let _ = child.kill();
@@ -71,8 +83,15 @@ impl Fixture {
                 panic!("fetch binary watchdog: {args:?}");
             }
             std::thread::sleep(Duration::from_millis(10));
+        };
+        Output {
+            status,
+            stdout: stdout.join().unwrap(),
+            stderr: stderr.join().unwrap(),
         }
-        let output = child.wait_with_output().unwrap();
+    }
+    fn finish_child(&self, child: Child, args: &[&str], code: i32) -> Output {
+        let output = self.collect_child(child, args);
         assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
         output
     }
@@ -832,4 +851,610 @@ fn disable_removed_changes_only_the_removed_entry() {
     let entries = catalog["test"].as_array_of_tables().unwrap();
     assert_eq!(entries.get(1).unwrap()["enabled"].as_bool(), Some(false));
     assert_eq!(tree(&f.path(&format!("{DIR}/tests"))), samples);
+}
+
+#[test]
+fn fsck_removes_only_malformed_fetch_journal() {
+    for classification in ["malformed", "too_new", "unreadable"] {
+        let f = Fixture::new();
+        f.write(
+            &format!("{DIR}/problem.toml"),
+            format!("schema=1\n[problem]\nid='{ID}'\n"),
+        );
+        f.write(&format!("{DIR}/tests.toml"), b"schema=1\n");
+        f.write(&format!("{DIR}/tests/sample-1.in"), b"unclaimed input\r\n");
+        f.write(&format!("{DIR}/tests/sample-1.ans"), b"unclaimed answer\0");
+        let journal = ".cpforge/fetch/atcoder-abc400_a/journal.toml";
+        if classification == "unreadable" {
+            fs::create_dir_all(f.path(journal)).unwrap();
+            f.write(&format!("{journal}/keep"), b"directory journal");
+        } else {
+            f.write(
+                journal,
+                if classification == "too_new" {
+                    "schema=2\nfuture=true\n"
+                } else {
+                    "schema=1\nnot toml ["
+                },
+            );
+        }
+        let before = tree(&f.path(DIR));
+        let records = tree(&f.path(".cpforge/fetch"));
+        let doc = f.json(&["fetch", ID, "--json"], 8);
+        assert_eq!(doc["document"], "fetch");
+        assert_eq!(doc["network"]["wire_requests"], 0);
+        assert_eq!(doc["problems"][0]["outcome"], "refused");
+        assert!(
+            doc["problems"][0]["findings"]
+                .to_string()
+                .contains(classification),
+            "{doc}"
+        );
+        assert!(!f.path(".cpforge/downloads").exists());
+        assert_eq!(tree(&f.path(DIR)), before);
+        assert_eq!(tree(&f.path(".cpforge/fetch")), records);
+        let output = f.run(&["fsck", "--apply"], 0);
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(tree(&f.path(DIR)), before);
+        if classification == "malformed" {
+            assert!(
+                text.contains("removed malformed fetch journal; samples kept"),
+                "{text}"
+            );
+            assert!(!f.path(journal).exists());
+            let doc = f.json(&["status", ID, "--json"], 0);
+            assert_eq!(
+                doc["problems"][0]["untracked"],
+                json!([
+                    {"utf8":"tests/sample-1.ans"}, {"utf8":"tests/sample-1.in"}
+                ])
+            );
+        } else {
+            assert_eq!(tree(&f.path(".cpforge/fetch")), records);
+            f.json(&["fetch", ID, "--json"], 8);
+            assert_eq!(tree(&f.path(".cpforge/fetch")), records);
+        }
+    }
+}
+
+#[test]
+fn fetch_preserves_judging_tables_byte_for_byte() {
+    let f = Fixture::new();
+    let original = body("atcoder");
+    f.fetch(&original);
+    let path = format!("{DIR}/problem.toml");
+    let mut record = fs::read_to_string(f.path(&path)).unwrap();
+    let tables = "\n# local judging\n[config] # config decor\nlanguage  = 'cpp' # language\ncompare = { tokens = true } # comparator\n\n[check] # check decor\nkind  = 'compare'\nanswer = 'file' # answer policy\n";
+    record.push_str(tables);
+    f.write(&path, &record);
+    let contest = "schema=1\n# user contest keys\ntags = [ 'practice' ] # tags\n[[problem]]\nid='atcoder:abc400_a'\nlabel = 'mine' # label\nlimits = { time_ms = 7000 } # override\nuser_key  = 42 # unknown\n";
+    f.write("contests/practice/contest.toml", contest);
+    let page = original.replace("New Problem", "Changed title").replace("2 sec", "3 sec").replace("<div id=", "<p>This is an interactive problem. Print any valid answer. The absolute or relative error must not exceed 1e-6.</p><div id=");
+    let doc = f.fetch(&page);
+    assert_eq!(doc["problems"][0]["outcome"], "committed");
+    let after = fs::read_to_string(f.path(path)).unwrap();
+    assert_eq!(
+        after.split_once("\n# local judging").unwrap().1,
+        tables.strip_prefix("\n# local judging").unwrap()
+    );
+    let parsed: toml_edit::DocumentMut = after.parse().unwrap();
+    assert_eq!(parsed["problem"]["title"].as_str(), Some("Changed title"));
+    assert_eq!(parsed["problem"]["kind"].as_str(), Some("interactive"));
+    assert_eq!(
+        parsed["problem"]["limits"]["time_ms"].as_integer(),
+        Some(3000)
+    );
+    assert_eq!(
+        fs::read(f.path("contests/practice/contest.toml")).unwrap(),
+        contest.as_bytes()
+    );
+}
+
+#[test]
+fn canonical_golden_table_is_published_exactly() {
+    let cases = [
+        ("1 2\n", "1 2\n"),
+        ("\n1 2\n", "1 2\n"),
+        ("\n\n1\n", "\n1\n"),
+        ("1 2", "1 2\n"),
+        ("1\n\n", "1\n\n"),
+        ("a&lt;b&amp;c&#x41;&#66;&nbsp;d", "a<b&cAB d\n"),
+        ("1<br>2<br/>3", "1\n2\n3\n"),
+        ("1\r\n2\r3", "1\n2\n3\n"),
+        ("1&#13;&#10;2&#13;3", "1\n2\n3\n"),
+        ("1 \n2\t ", "1 \n2\t \n"),
+        ("é", "é\n"),
+        ("1\u{a0}2", "1 2\n"),
+        ("", ""),
+        ("\n", ""),
+        (" ", " \n"),
+        ("<var>N</var> <span>3</span>", "N 3\n"),
+        ("1<!-- c -->2", "12\n"),
+        ("&#0;", "\u{fffd}\n"),
+    ];
+    for (source, expected) in cases {
+        let f = Fixture::new();
+        let page = format!(
+            "<span class='h2'>A - Golden</span><p>Time Limit: 2 sec / Memory Limit: 1024 MB</p><div id='task-statement'><span class='lang-en'><section><h3>Sample Input 1</h3><pre>{source}</pre></section><section><h3>Sample Output 1</h3><pre>{source}</pre></section></span></div>"
+        );
+        let doc = f.fetch(&page);
+        assert_eq!(doc["problems"][0]["outcome"], "committed");
+        for extension in ["in", "ans"] {
+            assert_eq!(
+                fs::read(f.path(&format!("{DIR}/tests/sample-1.{extension}"))).unwrap(),
+                expected.as_bytes(),
+                "{source:?}"
+            );
+        }
+    }
+    for mode in ["utf8", "header", "meta", "bom", "override"] {
+        let f = Fixture::new();
+        let original = body("atcoder");
+        let mut e = exchange(URL, 200, &original);
+        match mode {
+            "utf8" => {
+                let mut bytes = original.as_bytes().to_vec();
+                bytes.push(0xff);
+                e["body"] = json!("");
+                e["body_bytes"] = json!(bytes);
+            }
+            "header" => e["headers"] = json!([["content-type", "text/html; charset=iso-8859-1"]]),
+            "meta" => {
+                e["headers"] = json!([]);
+                e["body"] = json!(format!("<meta charset='windows-1252'>{original}"));
+            }
+            "bom" => e["body"] = json!(format!("\u{feff}{original}")),
+            "override" => e["body"] = json!(format!("<meta charset='windows-1252'>{original}")),
+            _ => unreachable!(),
+        }
+        f.replay(&[e]);
+        let accepted = matches!(mode, "bom" | "override");
+        let doc = f.json(&["fetch", URL, "--json"], if accepted { 0 } else { 12 });
+        if accepted {
+            assert_eq!(
+                fs::read(f.path(&format!("{DIR}/tests/sample-1.in"))).unwrap(),
+                b"1 2\n"
+            );
+            assert_eq!(
+                fs::read(f.path(&format!("{DIR}/tests/sample-1.ans"))).unwrap(),
+                b"3\n"
+            );
+        } else {
+            assert_eq!(
+                doc["problems"][0]["failure"]["class"],
+                if mode == "utf8" {
+                    "parser_failure"
+                } else {
+                    "unsupported"
+                }
+            );
+            assert_eq!(
+                doc["problems"][0]["failure"]["reason"],
+                if mode == "utf8" { "utf8" } else { "charset" }
+            );
+            assert!(!f.path(DIR).exists());
+            assert!(f.histories().is_empty());
+            assert!(
+                !f.path(".cpforge/fetch/atcoder-abc400_a/journal.toml")
+                    .exists()
+            );
+            assert_eq!(
+                fs::read_dir(f.path(".cpforge/downloads")).unwrap().count(),
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn unwritable_status_is_command_warning_only() {
+    let f = Fixture::new();
+    let original = body("atcoder");
+    f.fetch(&original);
+    let status = f.path(".cpforge/fetch/atcoder-abc400_a/status.toml");
+    fs::remove_file(&status).unwrap();
+    fs::create_dir(&status).unwrap();
+    f.write(
+        ".cpforge/fetch/atcoder-abc400_a/status.toml/keep",
+        b"keep status directory",
+    );
+    let changed = original
+        .replace("New Problem", "Changed title")
+        .replace("1 2", "7 8");
+    let doc = f.fetch(&changed);
+    let problem = &doc["problems"][0];
+    assert_eq!(problem["outcome"], "committed");
+    assert_eq!(
+        problem["findings"],
+        json!([{"kind":"updated", "ordinal":1, "test":"sample-1", "detail":null}])
+    );
+    let warnings = problem["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{doc}");
+    assert_eq!(warnings[0]["kind"], "status_not_written");
+    assert_eq!(warnings[0]["ordinal"], Value::Null);
+    assert_eq!(warnings[0]["test"], Value::Null);
+    assert_eq!(warnings[0].as_object().unwrap().len(), 4);
+    assert!(
+        warnings[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("status.toml"),
+        "{doc}"
+    );
+    let txn = problem["txn"].as_str().unwrap();
+    let history: toml_edit::DocumentMut =
+        fs::read_to_string(f.path(&format!(".cpforge/fetch/atcoder-abc400_a/txn-{txn}.toml")))
+            .unwrap()
+            .parse()
+            .unwrap();
+    assert_eq!(history["outcome"].as_str(), Some("committed"));
+    assert_eq!(history["pair"][0]["outcome"].as_str(), Some("updated"));
+    assert_eq!(history["file"].as_array_of_tables().unwrap().len(), 4);
+    assert_eq!(f.histories().len(), 2);
+    let catalog: toml_edit::DocumentMut = fs::read_to_string(f.path(&format!("{DIR}/tests.toml")))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(catalog["fetch"]["txn"].as_str(), problem["txn"].as_str());
+    assert_eq!(
+        catalog["test"][0]["input"].as_str(),
+        Some("tests/sample-1.r2.in")
+    );
+    assert_eq!(
+        fs::read(f.path(&format!("{DIR}/tests/sample-1.r2.in"))).unwrap(),
+        b"7 8\n"
+    );
+    let metadata: toml_edit::DocumentMut =
+        fs::read_to_string(f.path(&format!("{DIR}/problem.toml")))
+            .unwrap()
+            .parse()
+            .unwrap();
+    assert_eq!(metadata["problem"]["title"].as_str(), Some("Changed title"));
+    assert_eq!(
+        fs::read(status.join("keep")).unwrap(),
+        b"keep status directory"
+    );
+    assert!(
+        !f.path(".cpforge/fetch/atcoder-abc400_a/journal.toml")
+            .exists()
+    );
+}
+
+fn padded_record(text: &str, size: usize) -> Vec<u8> {
+    assert!(text.len() + 2 <= size);
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(b'#');
+    bytes.resize(size - 1, b'p');
+    bytes.push(b'\n');
+    bytes
+}
+
+#[test]
+fn size_preflight_refuses_before_journal() {
+    const CAP: usize = 1024 * 1024;
+    for (record, changed) in [
+        ("problem.toml", false),
+        ("problem.toml", true),
+        ("tests.toml", true),
+    ] {
+        let f = Fixture::new();
+        let original = body("atcoder").replace("New Problem", "X");
+        f.fetch(&original);
+        let path = format!("{DIR}/{record}");
+        let text = fs::read_to_string(f.path(&path)).unwrap();
+        f.write(
+            &path,
+            padded_record(&text, CAP - if record == "problem.toml" { 500 } else { 1 }),
+        );
+        let before = tree(&f.path(DIR));
+        let history = f.histories();
+        let page = original.replace("A - X", &format!("A - {}", "t".repeat(1024)));
+        let page = if changed {
+            page.replace("1 2", "7 8")
+        } else {
+            page
+        };
+        f.replay(&[exchange(URL, 200, &page)]);
+        let doc = f.json(&["fetch", ID, "--json"], 8);
+        assert_eq!(doc["problems"][0]["outcome"], "refused");
+        let mut expected = Vec::new();
+        if changed {
+            expected.push(json!({"kind":"updated", "ordinal":1, "test":"sample-1", "detail":null}));
+        }
+        expected
+            .push(json!({"kind":"record_too_large", "ordinal":null, "test":null, "detail":null}));
+        assert_eq!(doc["problems"][0]["findings"], json!(expected));
+        assert_eq!(doc["problems"][0]["txn"], Value::Null);
+        assert_eq!(tree(&f.path(DIR)), before);
+        assert_eq!(f.histories(), history);
+        assert!(
+            !f.path(".cpforge/fetch/atcoder-abc400_a/journal.toml")
+                .exists()
+        );
+        assert_eq!(
+            fs::read_dir(f.path(".cpforge/downloads")).unwrap().count(),
+            0
+        );
+    }
+}
+
+fn sample_page(count: usize, prefix: &str) -> String {
+    let mut page = String::from(
+        "<span class='h2'>A - Bounded</span><p>Time Limit: 2 sec / Memory Limit: 1024 MB</p><div id='task-statement'><span class='lang-en'>",
+    );
+    use std::fmt::Write as _;
+    for k in 1..=count {
+        write!(page, "<section><h3>Sample Input {k}</h3><pre>{prefix} input {k}</pre></section><section><h3>Sample Output {k}</h3><pre>{prefix} answer {k}</pre></section>").unwrap();
+    }
+    page.push_str("</span></div>");
+    page
+}
+
+#[test]
+fn bounded_history_plan_refuses_oversize_catalog_before_journal() {
+    const CAP: usize = 1024 * 1024;
+    let f = Fixture::new();
+    let first = sample_page(64, "old");
+    let second = sample_page(64, "new");
+    f.fetch(&first);
+    // A reference transaction demonstrates the largest legal file list:
+    // 64 pairs, each with its two publications and two superseded paths.
+    let reference = Fixture::new();
+    reference.fetch(&first);
+    let committed = reference.fetch(&second);
+    let txn = committed["problems"][0]["txn"].as_str().unwrap();
+    let history =
+        fs::read(reference.path(&format!(".cpforge/fetch/atcoder-abc400_a/txn-{txn}.toml")))
+            .unwrap();
+    assert!(history.len() <= CAP);
+    let doc: toml_edit::DocumentMut = std::str::from_utf8(&history).unwrap().parse().unwrap();
+    assert_eq!(doc["pair"].as_array_of_tables().unwrap().len(), 64);
+    assert_eq!(doc["file"].as_array_of_tables().unwrap().len(), 256);
+    let path = format!("{DIR}/tests.toml");
+    let catalog = fs::read_to_string(f.path(&path)).unwrap();
+    f.write(&path, padded_record(&catalog, CAP - 1));
+    let before = tree(&f.path(DIR));
+    let histories = f.histories();
+    f.replay(&[exchange(URL, 200, &second)]);
+    let refused = f.json(&["fetch", ID, "--json"], 8);
+    let mut expected: Vec<Value> = (1..=64)
+        .map(
+            |k| json!({"kind":"updated", "ordinal":k, "test":format!("sample-{k}"), "detail":null}),
+        )
+        .collect();
+    expected.push(json!({"kind":"record_too_large", "ordinal":null, "test":null, "detail":null}));
+    assert_eq!(refused["problems"][0]["findings"], json!(expected));
+    assert_eq!(refused["problems"][0]["outcome"], "refused");
+    assert_eq!(refused["problems"][0]["txn"], Value::Null);
+    assert_eq!(tree(&f.path(DIR)), before);
+    assert_eq!(f.histories(), histories);
+    assert!(
+        !f.path(".cpforge/fetch/atcoder-abc400_a/journal.toml")
+            .exists()
+    );
+    assert_eq!(
+        fs::read_dir(f.path(".cpforge/downloads")).unwrap().count(),
+        0
+    );
+}
+
+#[test]
+fn history_lists_every_class_and_status_counts_roles() {
+    let f = Fixture::new();
+    let original = body("atcoder");
+    let first = f.fetch(&original);
+    let first_txn = first["problems"][0]["txn"].as_str().unwrap();
+    let initial_history = fs::read_to_string(f.path(&format!(
+        ".cpforge/fetch/atcoder-abc400_a/txn-{first_txn}.toml"
+    )))
+    .unwrap();
+    for path in f.histories().keys() {
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_file(f.path(".cpforge/lock")).unwrap();
+    let mut expected = format!("{ID}\n");
+    for (i, class) in [
+        "committed",
+        "rolled_back",
+        "conflict",
+        "failed",
+        "malformed",
+        "too_new",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let txn = format!("2026112310150012{i}-0123456789abcdef");
+        let path = format!(".cpforge/fetch/atcoder-abc400_a/txn-{txn}.toml");
+        if matches!(class, "malformed" | "too_new") {
+            f.write(
+                &path,
+                if class == "too_new" {
+                    "schema=2\nfuture=true\n"
+                } else {
+                    "schema=1\ninvalid ["
+                },
+            );
+            expected.push_str(&format!("  txn-{txn}.toml: {class}\n"));
+        } else {
+            let mut doc: toml_edit::DocumentMut = initial_history.parse().unwrap();
+            doc["txn"] = toml_edit::value(&txn);
+            doc["outcome"] = toml_edit::value(class);
+            if class != "committed" {
+                for file in doc["file"].as_array_of_tables_mut().unwrap() {
+                    file["role"] = toml_edit::value("unreferenced");
+                }
+            }
+            f.write(&path, doc.to_string());
+            expected.push_str(&format!("  txn-{txn}.toml: valid {txn} {class}\n"));
+        }
+    }
+    let status = "schema=1\nattempted_at='2026-11-23T10:15:00Z'\noutcome='unchanged'\nrecovered=false\nreason=''\n";
+    f.write(".cpforge/fetch/atcoder-abc400_a/status.toml", status);
+    expected.push_str("  status.toml: valid 2026-11-23T10:15:00Z unchanged\n");
+    f.replay(&[]);
+    let before = tree(&f.0.0);
+    let out = f.run(&["fetch", "--history", ID], 0);
+    assert_eq!(out.stdout, expected.as_bytes());
+    assert_eq!(tree(&f.0.0), before);
+    assert!(!f.path(".cpforge/lock").exists());
+    for path in f.histories().keys() {
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_file(f.path(".cpforge/fetch/atcoder-abc400_a/status.toml")).unwrap();
+    let before = tree(&f.0.0);
+    assert_eq!(f.run(&["fetch", "--history", ID], 0).stdout, b"");
+    assert_eq!(tree(&f.0.0), before);
+    assert!(!f.path(".cpforge/lock").exists());
+    fs::remove_dir(f.path(".cpforge/fetch/atcoder-abc400_a")).unwrap();
+    let before = tree(&f.0.0);
+    assert_eq!(f.run(&["fetch", "--history", ID], 0).stdout, b"");
+    assert_eq!(tree(&f.0.0), before);
+    assert!(!f.path(".cpforge/lock").exists());
+    fs::remove_file(f.path("cpforge.toml")).unwrap();
+    let before = tree(&f.0.0);
+    f.run(&["fetch", "--history", ID], 8);
+    assert_eq!(tree(&f.0.0), before);
+
+    let f = Fixture::new();
+    f.fetch(&original);
+    let second = f.fetch(&original.replace("1 2", "7 8"));
+    f.write(&format!("{DIR}/tests/sample-1.r2.ans"), b"edited answer\n");
+    let third = f.fetch(&original.replace("1 2", "9 8"));
+    let status = f.json(&["status", ID, "--json"], 0);
+    let counts: Vec<_> = status["problems"][0]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|s| s.starts_with("downloads "))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            format!(
+                "downloads registered: 1 files; latest txn {}",
+                second["problems"][0]["txn"].as_str().unwrap()
+            ),
+            format!(
+                "downloads superseded: 2 files; latest txn {}",
+                second["problems"][0]["txn"].as_str().unwrap()
+            ),
+            format!(
+                "downloads unregistered-upstream: 2 files; latest txn {}",
+                third["problems"][0]["txn"].as_str().unwrap()
+            ),
+        ]
+    );
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn real_membership_crashes_preserve_members_and_repair_on_followup() {
+    let contest_url = "https://atcoder.jp/contests/abc400/tasks";
+    let second_url = "https://atcoder.jp/contests/abc400/tasks/abc400_b";
+    let listing = "<a class='contest-title'>Contest</a><div class='table-responsive'><table><thead><tr><th>Task</th></tr></thead><tbody><tr><td><a href='/contests/abc400/tasks/abc400_a'>A</a></td></tr><tr><td><a href='/contests/abc400/tasks/abc400_b'>B</a></td></tr></tbody></table></div>";
+    for point in [
+        "fetch.member_finished#1",
+        "fetch.member_finished#2",
+        "fetch.contest_created",
+        "fetch.membership_edited",
+    ] {
+        for applying_fsck in [false, true] {
+            let f = Fixture::new();
+            f.replay(&[
+                exchange(contest_url, 200, listing),
+                exchange(URL, 200, &body("atcoder")),
+                exchange(second_url, 200, &body("atcoder")),
+            ]);
+            let args = ["fetch", contest_url, "--json"];
+            let output = f.collect_child(
+                f.command(&args)
+                    .env("CPF_STORAGE_CRASH_AT", point)
+                    .spawn()
+                    .unwrap(),
+                &args,
+            );
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(&format!("CPF-CRASH-AT {point}")),
+                "{output:?}"
+            );
+            assert_eq!(
+                fs::read(f.path(&format!("{DIR}/tests/sample-1.in"))).unwrap(),
+                b"1 2\n"
+            );
+            assert_eq!(
+                fs::read(f.path(&format!("{DIR}/tests/sample-1.ans"))).unwrap(),
+                b"3\n"
+            );
+            let b = "problems/atcoder-abc400_b";
+            assert_eq!(f.path(b).exists(), point != "fetch.member_finished#1");
+            if point != "fetch.member_finished#1" {
+                assert_eq!(
+                    fs::read(f.path(&format!("{b}/tests/sample-1.in"))).unwrap(),
+                    b"1 2\n"
+                );
+                assert_eq!(
+                    fs::read(f.path(&format!("{b}/tests/sample-1.ans"))).unwrap(),
+                    b"3\n"
+                );
+            }
+            let contest = "contests/atcoder-abc400/contest.toml";
+            if point == "fetch.contest_created" {
+                assert_eq!(fs::read(f.path(contest)).unwrap(), b"schema = 1\n");
+            } else if point == "fetch.membership_edited" {
+                let doc: toml_edit::DocumentMut = fs::read_to_string(f.path(contest))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert_eq!(doc["problem"].as_array_of_tables().unwrap().len(), 2);
+            } else {
+                assert!(!f.path(contest).exists());
+            }
+            let before = tree(&f.path(DIR));
+            let histories = f.histories();
+            if applying_fsck {
+                f.run(&["fsck", "--apply"], 0);
+            }
+            f.replay(&[
+                exchange(contest_url, 200, listing),
+                exchange(URL, 200, &body("atcoder")),
+                exchange(second_url, 200, &body("atcoder")),
+            ]);
+            let doc = f.json(&args, 0);
+            assert_eq!(doc["problems"][0]["outcome"], "unchanged");
+            assert_eq!(
+                doc["problems"][1]["outcome"],
+                if point == "fetch.member_finished#1" {
+                    "committed"
+                } else {
+                    "unchanged"
+                }
+            );
+            assert_eq!(tree(&f.path(DIR)), before);
+            assert_eq!(f.histories(), histories);
+            let contest: toml_edit::DocumentMut = fs::read_to_string(f.path(contest))
+                .unwrap()
+                .parse()
+                .unwrap();
+            let members: Vec<_> = contest["problem"]
+                .as_array_of_tables()
+                .unwrap()
+                .iter()
+                .map(|p| (p["id"].as_str().unwrap(), p["label"].as_str().unwrap()))
+                .collect();
+            assert_eq!(members, [(ID, "A"), ("atcoder:abc400_b", "B")]);
+            let stable = tree(&f.path("contests"));
+            f.replay(&[
+                exchange(contest_url, 200, listing),
+                exchange(URL, 200, &body("atcoder")),
+                exchange(second_url, 200, &body("atcoder")),
+            ]);
+            let doc = f.json(&args, 0);
+            assert_eq!(doc["problems"][0]["outcome"], "unchanged");
+            assert_eq!(doc["problems"][1]["outcome"], "unchanged");
+            assert_eq!(tree(&f.path("contests")), stable);
+        }
+    }
 }

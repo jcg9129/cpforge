@@ -424,6 +424,7 @@ impl Attempt {
             }
             let journal = plan::build(self, guard, parsed, hashes, &mut out)?;
             storage::crash::point("fetch.revalidated");
+            storage::crash::barrier("fetch.revalidated");
             Ok(journal)
         })();
         let plan = match before {
@@ -470,8 +471,10 @@ impl Attempt {
                 self.publish_sample(guard, &journal, index, &mut out)?;
                 published.push(file.clone());
                 storage::crash::point("fetch.file_published");
+                storage::crash::barrier(&format!("fetch.file_published#{}", index + 1));
             }
             storage::crash::point("fetch.files_published");
+            storage::crash::barrier("fetch.files_published");
             commit_catalog(guard, &self.name, &journal, false, &mut out)?;
             Ok(())
         })();
@@ -535,6 +538,10 @@ impl Attempt {
         let problem = guard.root().join("problems").join(self.name.as_str());
         let tests = guard.create_dir_all(problem.join("tests"))?;
         let target = test_path(&problem, &planned.path);
+        #[cfg(feature = "storage-test-hooks")]
+        let test_guard = guard.fetch_test_step(&format!("publish#{}", index + 1));
+        #[cfg(feature = "storage-test-hooks")]
+        let guard = &test_guard;
         let published = storage::publish::publish_reader_checked(
             guard,
             &target,
@@ -825,7 +832,9 @@ fn apply_catalog(doc: &mut DocumentMut, journal: &Journal) -> std::result::Resul
 }
 
 fn point(recovered: bool, live: &'static str, recovery: &'static str) {
-    storage::crash::point(if recovered { recovery } else { live });
+    let name = if recovered { recovery } else { live };
+    storage::crash::barrier(name);
+    storage::crash::point(name);
 }
 
 fn commit_catalog(
@@ -835,6 +844,10 @@ fn commit_catalog(
     recovered: bool,
     out: &mut Outcome,
 ) -> Result<()> {
+    #[cfg(feature = "storage-test-hooks")]
+    let test_guard = guard.fetch_test_step("catalog");
+    #[cfg(feature = "storage-test-hooks")]
+    let guard = &test_guard;
     let directory = guard.root().join("problems").join(name.as_str());
     let path = directory.join("tests.toml");
     let base = journal.document["base"]["catalog"]
@@ -928,11 +941,6 @@ fn commit_catalog(
                 }
             }
             storage::crash::barrier("fetch.after_rehash");
-            storage::crash::barrier(if recovered {
-                "fetch_reconcile.catalog_validated"
-            } else {
-                "fetch.catalog_validated"
-            });
             point(
                 recovered,
                 "fetch.catalog_validated",
@@ -1029,6 +1037,10 @@ fn metadata(
         return true;
     }
     storage::crash::barrier("fetch.before_metadata");
+    #[cfg(feature = "storage-test-hooks")]
+    let test_guard = guard.fetch_test_step("metadata");
+    #[cfg(feature = "storage-test-hooks")]
+    let guard = &test_guard;
     let path = guard
         .root()
         .join("problems")
@@ -1092,11 +1104,6 @@ fn metadata(
             "fetch_reconcile.metadata_prepared",
         );
         match prepared.publish::<String>(guard, || {
-            storage::crash::barrier(if recovered {
-                "fetch_reconcile.metadata_validated"
-            } else {
-                "fetch.metadata_validated"
-            });
             point(
                 recovered,
                 "fetch.metadata_validated",
@@ -1153,6 +1160,7 @@ fn settle(
     out: &mut Outcome,
 ) {
     if committed || !present.is_empty() {
+        storage::crash::barrier("fetch.before_history");
         let result = journal
             .history(if committed { "committed" } else { &out.outcome }, present)
             .map_err(Failure::from)
@@ -1240,10 +1248,21 @@ fn finish_decided(
 fn unlink_journal(guard: &WorkspaceGuard<'_>, name: &Identifier) -> io::Result<()> {
     let path = super::directory(guard.root(), name).join("journal.toml");
     guard.check_path(&path).map_err(io::Error::other)?;
+    storage::crash::barrier("fetch.before_unlink");
+    #[cfg(feature = "storage-test-hooks")]
+    if guard
+        .fetch_test_step("unlink")
+        .test_hooks
+        .fail_publish_permission_denied
+    {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
     storage::publish::publication_attempts(|| fs::remove_file(&path))?;
     storage::crash::fsync_trace("unlink", &path);
     storage::crash::point("fetch.journal_unlinked");
+    storage::crash::barrier("fetch.journal_unlinked");
     storage::sys::sync_dir(path.parent().expect("journal parent"))?;
     storage::crash::point("fetch.journal_removed");
+    storage::crash::barrier("fetch.journal_removed");
     Ok(())
 }

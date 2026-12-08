@@ -547,3 +547,161 @@ pub fn edit_text<E>(
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{Durability, WorkspaceLock};
+    use std::collections::BTreeMap;
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let mut random = [0; 16];
+            getrandom::fill(&mut random).unwrap();
+            let path = std::env::temp_dir().join(format!(
+                "cpforge-prepared-{:032x}",
+                u128::from_le_bytes(random)
+            ));
+            fs::create_dir(&path).unwrap();
+            let path = crate::storage::paths::plain(&fs::canonicalize(path).unwrap());
+            fs::create_dir(path.join("records")).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> PathBuf {
+            self.0.join("records").join("problem.toml")
+        }
+        fn tree(&self) -> BTreeMap<std::ffi::OsString, Vec<u8>> {
+            fs::read_dir(self.0.join("records"))
+                .unwrap()
+                .map(|e| {
+                    let e = e.unwrap();
+                    (e.file_name(), fs::read(e.path()).unwrap())
+                })
+                .collect()
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    const ORIGINAL: &str = "# header\r\nschema = 1\r\n[problem] # comment\r\ntitle = 'Old' # title\r\n[user]\r\nodd  =  'keep' # decor\r\n";
+    fn prepare(guard: &WorkspaceGuard<'_>, path: &Path) -> PreparedEdit {
+        prepare_toml(
+            guard,
+            path,
+            None,
+            |_| Ok::<_, String>(()),
+            |doc| {
+                doc["problem"]["title"] = toml_edit::value("New");
+                Ok(())
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn prepared_edit_preserves_exact_bytes_and_baseline() {
+        let f = Fixture::new();
+        fs::write(f.path(), ORIGINAL).unwrap();
+        let lock = WorkspaceLock::new(&f.0).unwrap();
+        let guard = lock
+            .acquire("prepared bytes and retained baseline")
+            .unwrap();
+        let before = f.tree();
+        let edit = prepare(&guard, &f.path());
+        let output = edit.bytes().to_vec();
+        assert_eq!(f.tree(), before);
+        assert!(
+            std::str::from_utf8(&output)
+                .unwrap()
+                .contains("[user]\r\nodd  =  'keep' # decor\r\n")
+        );
+        let after_hash = format!("{:x}", Sha256::digest(&output));
+        let published = edit.publish::<String>(&guard, || Ok(())).unwrap();
+        assert!(published.committed);
+        assert!(matches!(published.durability, Durability::Ok));
+        assert_eq!(published.cleanup, Cleanup::Done);
+        assert_eq!(fs::read(f.path()).unwrap(), output);
+        assert_eq!(
+            format!("{:x}", Sha256::digest(fs::read(f.path()).unwrap())),
+            after_hash
+        );
+        let unchanged =
+            prepare_toml(&guard, &f.path(), None, |_| Ok::<_, String>(()), |_| Ok(())).unwrap();
+        assert_eq!(unchanged.bytes(), unchanged.baseline.bytes);
+        let before = f.tree();
+        let unchanged = unchanged.publish::<String>(&guard, || Ok(())).unwrap();
+        assert!(!unchanged.committed);
+        assert!(matches!(unchanged.durability, Durability::Ok));
+        assert_eq!(unchanged.cleanup, Cleanup::Done);
+        assert_eq!(f.tree(), before);
+        fs::write(f.path(), ORIGINAL).unwrap();
+        let edit = prepare(&guard, &f.path());
+        let before = f.tree();
+        drop(edit);
+        assert_eq!(f.tree(), before);
+        let edit = prepare(&guard, &f.path());
+        let save = ORIGINAL.replace("Old", "Editor");
+        fs::write(f.path(), &save).unwrap();
+        assert!(matches!(
+            edit.publish::<String>(&guard, || Ok(())).unwrap_err(),
+            EditError::Conflict {
+                cleanup: Cleanup::Done,
+                ..
+            }
+        ));
+        assert_eq!(
+            f.tree(),
+            BTreeMap::from([(std::ffi::OsString::from("problem.toml"), save.into_bytes())])
+        );
+    }
+
+    #[cfg(all(windows, feature = "storage-test-hooks"))]
+    #[test]
+    fn prepared_windows_retry_keeps_the_original_baseline() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        fn save(path: &Path, attempt: usize) {
+            assert_eq!(attempt, 1);
+            fs::write(path, ORIGINAL.replace("Old", "Editor")).unwrap();
+        }
+        let f = Fixture::new();
+        fs::write(f.path(), ORIGINAL).unwrap();
+        let blocker = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(f.path())
+            .unwrap();
+        let lock = WorkspaceLock::new(&f.0).unwrap();
+        let guard = lock
+            .acquire_with_options(
+                "prepared retry baseline",
+                crate::storage::LockOptions {
+                    test_hooks: crate::storage::TestHooks {
+                        replace_after_failure: Some(save),
+                        ..crate::storage::TestHooks::default()
+                    },
+                    ..crate::storage::LockOptions::default()
+                },
+            )
+            .unwrap();
+        let edit = prepare(&guard, &f.path());
+        assert!(matches!(
+            edit.publish::<String>(&guard, || Ok(())).unwrap_err(),
+            EditError::Conflict {
+                cleanup: Cleanup::Done,
+                ..
+            }
+        ));
+        drop(blocker);
+        assert_eq!(
+            f.tree(),
+            BTreeMap::from([(
+                std::ffi::OsString::from("problem.toml"),
+                ORIGINAL.replace("Old", "Editor").into_bytes()
+            )])
+        );
+    }
+}

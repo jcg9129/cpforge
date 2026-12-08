@@ -162,7 +162,7 @@ fn planned_registered_file_is_rehashed_before_catalog_publication() {
 }
 
 #[test]
-fn save_after_last_rehash_exercises_the_documented_remaining_race() {
+fn status_reports_edited_superseded_pair_after_rehash_race() {
     let root = fixture();
     let mut child = spawn(
         &root,
@@ -198,6 +198,29 @@ fn save_after_last_rehash_exercises_the_documented_remaining_race() {
         Some(hash(b"old input 1\n").as_str())
     );
     assert_clean(&root);
+    let output = command(&root, false, NEXT)
+        .args(["--config", "user.toml", "status", ID, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diagnostics = doc["problems"][0]["diagnostics"].as_array().unwrap();
+    assert!(diagnostics.contains(&serde_json::Value::String(format!(
+        "superseded edited: tests/sample-1.in (txn {TXN})"
+    ))));
+    assert!(
+        !diagnostics
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|s| s.starts_with("downloaded ") && s.contains(": tests/sample-1.in ("))
+    );
+    assert!(
+        doc["problems"][0]["untracked"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({"utf8":"tests/sample-1.in"})),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -290,4 +313,1090 @@ fn windows_catalog_retry_rehashes_samples_after_an_editor_save() {
     wait(&root, child, true);
     assert_eq!(bytes(&root, &problem("tests.toml")).unwrap(), catalog);
     assert_aborted(&root, "edited_during_commit");
+}
+
+#[test]
+fn changed_refetch_preserves_existing_solution() {
+    let root = fixture();
+    let before = bytes(&root, &problem("src/main.cpp")).unwrap();
+    run(&root);
+    assert_eq!(
+        document(&root, &fetch("status.toml"))["outcome"].as_str(),
+        Some("committed")
+    );
+    assert_eq!(
+        document(&root, &problem("problem.toml"))["problem"]["title"].as_str(),
+        Some("New")
+    );
+    assert_eq!(
+        bytes(&root, &problem("tests/sample-1.r2.in")).unwrap(),
+        b"new input 1\n"
+    );
+    assert_eq!(bytes(&root, &problem("src/main.cpp")).unwrap(), before);
+}
+
+fn reconcile_selected(root: &Directory) {
+    let mut child = spawn(
+        root,
+        command(root, true, NEXT).env("CPF_STORAGE_PAUSE_AT", "fetch.after_reconcile"),
+    );
+    paused(root, &mut child, "CPF-PAUSED fetch.after_reconcile");
+    // Observe recovery before this selected fetch can create its own area.
+    child.kill().unwrap();
+    wait(root, child, false);
+}
+
+fn recover_edited(root: &Directory, via_fetch: bool) {
+    if via_fetch {
+        reconcile_selected(root);
+    } else {
+        recover_via_fsck(root);
+    }
+}
+
+#[test]
+fn recovery_requires_unchanged_catalog_and_problem_bases() {
+    for edit in ["enabled", "title", "register", "add"] {
+        for via_fetch in [false, true] {
+            let root = fixture();
+            let cell = cells()
+                .into_iter()
+                .find(|c| c.point == "fetch.files_published")
+                .unwrap();
+            killed(&root, &cell);
+            match edit {
+                "enabled" => {
+                    let mut doc = document(&root, &problem("tests.toml"));
+                    doc["test"][0]["enabled"] = value(true);
+                    write(&root, &problem("tests.toml"), doc.to_string());
+                }
+                "title" => {
+                    let mut doc = document(&root, &problem("problem.toml"));
+                    doc["problem"]["title"] = value("Editor after crash");
+                    write(&root, &problem("problem.toml"), doc.to_string());
+                }
+                "register" => maintenance(
+                    &root,
+                    &[
+                        "--problem",
+                        ID,
+                        "test",
+                        "register",
+                        &problem("tests/sample-1.r2.in"),
+                        "--answer",
+                        &problem("tests/sample-1.r2.ans"),
+                    ],
+                ),
+                "add" => {
+                    write(&root, "added.in", b"added input");
+                    write(&root, "added.ans", b"added answer");
+                    maintenance(
+                        &root,
+                        &[
+                            "--problem",
+                            ID,
+                            "test",
+                            "add",
+                            "--input",
+                            "added.in",
+                            "--answer",
+                            "added.ans",
+                        ],
+                    );
+                }
+                _ => unreachable!(),
+            }
+            let before = tree(&root.path("problems"));
+            recover_edited(&root, via_fetch);
+            assert_eq!(tree(&root.path("problems")), before);
+            let history = document(&root, &fetch(&format!("txn-{TXN}.toml")));
+            assert_eq!(history["outcome"].as_str(), Some("rolled_back"));
+            let files = history["file"].as_array_of_tables().unwrap();
+            assert_eq!(files.len(), 6);
+            for (file, name) in files.iter().zip(PLANNED) {
+                assert_eq!(file["role"].as_str(), Some("unreferenced"));
+                assert_eq!(
+                    file["path"].as_str(),
+                    Some(format!("tests/{name}").as_str())
+                );
+                assert_eq!(
+                    file["sha256"].as_str(),
+                    Some(hash(&bytes(&root, &problem(&format!("tests/{name}"))).unwrap()).as_str())
+                );
+            }
+            let status = document(&root, &fetch("status.toml"));
+            assert_eq!(status["outcome"].as_str(), Some("rolled_back"));
+            assert_eq!(status["recovered"].as_bool(), Some(true));
+            assert_eq!(
+                document(&root, &problem("tests.toml"))["fetch"]["txn"].as_str(),
+                Some(OLD)
+            );
+            assert_clean(&root);
+            assert_idempotent_fsck(&root);
+        }
+    }
+}
+
+#[test]
+fn post_crash_refetch_edits_follow_restart_rules() {
+    for point in [
+        "fetch.catalog_committed",
+        "fetch.metadata_prepared",
+        "fetch.metadata_committed",
+        "fetch.history_published",
+    ] {
+        for edit in ["old", "third", "alone", "enabled"] {
+            if edit == "enabled" && point != "fetch.catalog_committed" {
+                continue;
+            }
+            for via_fetch in [false, true] {
+                let root = fixture();
+                let initial = bytes(&root, &problem("problem.toml")).unwrap();
+                let cell = cells().into_iter().find(|c| c.point == point).unwrap();
+                killed(&root, &cell);
+                match edit {
+                    "old" => write(&root, &problem("problem.toml"), &initial),
+                    "third" => {
+                        let mut doc = document(&root, &problem("problem.toml"));
+                        doc["problem"]["title"] = value("Third title");
+                        write(&root, &problem("problem.toml"), doc.to_string());
+                    }
+                    "enabled" => {
+                        let mut doc = document(&root, &problem("tests.toml"));
+                        doc["test"][0]["enabled"] = value(true);
+                        write(&root, &problem("tests.toml"), doc.to_string());
+                    }
+                    _ => {}
+                }
+                let metadata = bytes(&root, &problem("problem.toml")).unwrap();
+                let catalog = bytes(&root, &problem("tests.toml")).unwrap();
+                let tests = tree(&root.path(problem("tests")));
+                recover_edited(&root, via_fetch);
+                assert_eq!(bytes(&root, &problem("tests.toml")).unwrap(), catalog);
+                assert_eq!(tree(&root.path(problem("tests"))), tests);
+                let status = document(&root, &fetch("status.toml"));
+                assert_eq!(status["outcome"].as_str(), Some("committed"));
+                let findings: Vec<_> = status
+                    .get("finding")
+                    .and_then(Item::as_array_of_tables)
+                    .into_iter()
+                    .flatten()
+                    .map(|f| f["kind"].as_str().unwrap())
+                    .collect();
+                let expected: &[&str] = if point == "fetch.catalog_committed" && edit == "third" {
+                    &["metadata_conflict:title"]
+                } else if point == "fetch.metadata_prepared"
+                    || (point == "fetch.metadata_committed" && edit != "alone")
+                {
+                    &["metadata_not_applied:interrupted"]
+                } else {
+                    &[]
+                };
+                assert_eq!(findings, expected, "{point} {edit}");
+                if point != "fetch.catalog_committed" || edit == "third" {
+                    assert_eq!(bytes(&root, &problem("problem.toml")).unwrap(), metadata);
+                } else {
+                    assert_eq!(
+                        document(&root, &problem("problem.toml"))["problem"]["title"].as_str(),
+                        Some("New")
+                    );
+                }
+                let histories_before = histories(&root);
+                assert_idempotent_fsck(&root);
+                let child = spawn(&root, &mut command(&root, true, NEXT));
+                wait(&root, child, true);
+                assert_eq!(
+                    document(&root, &problem("problem.toml"))["problem"]["title"].as_str(),
+                    Some("New")
+                );
+                for (path, data) in histories_before {
+                    assert_eq!(histories(&root)[&path], data);
+                }
+                assert_eq!(tree(&root.path(problem("tests"))), tests);
+                assert_clean(&root);
+            }
+        }
+    }
+}
+
+#[test]
+fn live_input_case_collision_and_corrupt_refetch_abort() {
+    for index in [1, 2, 3, 4] {
+        for case_variant in [false, true] {
+            let root = fixture();
+            let barrier = format!("fetch.before_publish#{index}");
+            let mut child = spawn(
+                &root,
+                command(&root, true, TXN)
+                    .env("CPF_FETCH_EXPECT_FAILED", "1")
+                    .env("CPF_STORAGE_PAUSE_AT", &barrier),
+            );
+            paused(&root, &mut child, &format!("CPF-PAUSED {barrier}"));
+            let name = if case_variant {
+                PLANNED[index - 1].to_uppercase()
+            } else {
+                PLANNED[index - 1].to_owned()
+            };
+            let path = problem(&format!("tests/{name}"));
+            write(&root, &path, b"offending user bytes");
+            let catalog = bytes(&root, &problem("tests.toml"));
+            release(&root, &barrier);
+            wait(&root, child, true);
+            assert_eq!(bytes(&root, &path).unwrap(), b"offending user bytes");
+            assert_eq!(bytes(&root, &problem("tests.toml")), catalog);
+            let records = histories(&root);
+            assert_eq!(records.len(), usize::from(index > 1));
+            if index > 1 {
+                let h = document(&root, &fetch(&format!("txn-{TXN}.toml")));
+                assert_eq!(h["outcome"].as_str(), Some("failed"));
+                let files = h["file"].as_array_of_tables().unwrap();
+                assert_eq!(files.len(), index - 1);
+                for (f, name) in files.iter().zip(PLANNED) {
+                    assert_eq!(f["path"].as_str(), Some(format!("tests/{name}").as_str()));
+                    assert_eq!(f["role"].as_str(), Some("unreferenced"));
+                }
+            }
+            for name in &PLANNED[index..] {
+                assert!(!root.path(problem(&format!("tests/{name}"))).exists());
+            }
+            let child = spawn(&root, &mut command(&root, true, NEXT));
+            wait(&root, child, true);
+            let ordinal = index.div_ceil(2);
+            let catalog = document(&root, &problem("tests.toml"));
+            assert_eq!(
+                catalog["test"][0]["input"].as_str(),
+                Some("tests/sample-1.r3.in")
+            );
+            if ordinal == 2 {
+                assert_eq!(
+                    bytes(&root, &problem("tests/sample-2.r3.in")).unwrap(),
+                    b"new input 2\n"
+                );
+                assert_eq!(
+                    bytes(&root, &problem("tests/sample-2.r3.ans")).unwrap(),
+                    b"new answer 2\n"
+                );
+            }
+            assert_eq!(bytes(&root, &path).unwrap(), b"offending user bytes");
+            assert_clean(&root);
+        }
+    }
+    let root = fixture();
+    let mut child = spawn(
+        &root,
+        command(&root, true, TXN)
+            .env("CPF_FETCH_EXPECT_FAILED", "1")
+            .env("CPF_FETCH_EXPECT_REASON", "hash mismatch")
+            .env("CPF_STORAGE_PAUSE_AT", "fetch.downloaded"),
+    );
+    paused(&root, &mut child, "CPF-PAUSED fetch.downloaded");
+    let before = tree(&root.path("problems"));
+    write(
+        &root,
+        &format!(".cpforge/downloads/{TXN}/1.in"),
+        b"corrupt scratch",
+    );
+    release(&root, "fetch.downloaded");
+    wait(&root, child, true);
+    assert_eq!(tree(&root.path("problems")), before);
+    assert!(histories(&root).is_empty());
+    assert_clean(&root);
+    let child = spawn(&root, &mut command(&root, true, NEXT));
+    wait(&root, child, true);
+    assert_eq!(
+        bytes(&root, &problem("tests/sample-1.r2.in")).unwrap(),
+        b"new input 1\n"
+    );
+    assert_eq!(
+        bytes(&root, &problem("tests/sample-1.r2.ans")).unwrap(),
+        b"new answer 1\n"
+    );
+}
+
+#[test]
+fn primitive_failures_map_to_fetch_transitions() {
+    // Step, primitive failure, live outcome, catalog committed, journal kept,
+    // published-file count in abort history, persistent finding.
+    for (faults, outcome, committed, kept, count, finding) in [
+        ("journal=io", "failed", false, false, 0, ""),
+        ("journal=sync", "failed", false, false, 0, ""),
+        ("publish#3=write", "failed", false, false, 2, ""),
+        ("publish#3=sync+cleanup", "failed", false, false, 2, ""),
+        ("catalog=io", "failed", false, false, 6, ""),
+        ("publish#1=uncertain", "committed", true, false, 8, ""),
+        (
+            "metadata=io",
+            "committed",
+            true,
+            true,
+            0,
+            "metadata_pending",
+        ),
+        (
+            "metadata=conflict",
+            "committed",
+            true,
+            true,
+            0,
+            "metadata_pending",
+        ),
+        (
+            "journal_metadata=io",
+            "committed",
+            true,
+            true,
+            0,
+            "metadata_pending",
+        ),
+        ("history=io", "committed", true, true, 0, "history_pending"),
+        ("status=io", "committed", true, false, 8, ""),
+        ("unlink=io", "committed", true, true, 8, "journal_pending"),
+        (
+            "catalog=io,history=io",
+            "failed",
+            false,
+            true,
+            0,
+            "abort_unrecorded",
+        ),
+        (
+            "catalog=io,unlink=io",
+            "failed",
+            false,
+            true,
+            6,
+            "journal_pending",
+        ),
+    ] {
+        let root = fixture();
+        let before = bytes(&root, &problem("tests.toml")).unwrap();
+        let child = spawn(
+            &root,
+            command(&root, true, TXN)
+                .env("CPF_STORAGE_FETCH_FAULTS", faults)
+                .env("CPF_FETCH_EXPECT_OUTCOME", outcome),
+        );
+        wait(&root, child, true);
+        assert_eq!(root.path(fetch("journal.toml")).exists(), kept, "{faults}");
+        let catalog = document(&root, &problem("tests.toml"));
+        assert_eq!(
+            catalog["fetch"]["txn"].as_str(),
+            Some(if committed { TXN } else { OLD }),
+            "{faults}"
+        );
+        if !committed {
+            assert_eq!(bytes(&root, &problem("tests.toml")).unwrap(), before);
+        }
+        assert_eq!(histories(&root).len(), usize::from(count > 0), "{faults}");
+        if count > 0 {
+            let history = document(&root, &fetch(&format!("txn-{TXN}.toml")));
+            assert_eq!(
+                history["outcome"].as_str(),
+                Some(if committed { "committed" } else { "failed" })
+            );
+            assert_eq!(history["file"].as_array_of_tables().unwrap().len(), count);
+            if !committed {
+                for (file, name) in history["file"]
+                    .as_array_of_tables()
+                    .unwrap()
+                    .iter()
+                    .zip(PLANNED)
+                {
+                    assert_eq!(file["role"].as_str(), Some("unreferenced"));
+                    assert_eq!(
+                        file["path"].as_str(),
+                        Some(format!("tests/{name}").as_str())
+                    );
+                    assert_eq!(
+                        file["sha256"].as_str(),
+                        Some(
+                            hash(&bytes(&root, &problem(&format!("tests/{name}"))).unwrap())
+                                .as_str()
+                        )
+                    );
+                }
+            }
+        }
+        if faults == "status=io" {
+            assert!(!root.path(fetch("status.toml")).exists());
+        } else {
+            let status = document(&root, &fetch("status.toml"));
+            assert_eq!(status["outcome"].as_str(), Some(outcome), "{faults}");
+            if !finding.is_empty() {
+                assert!(
+                    status["finding"]
+                        .as_array_of_tables()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f["kind"].as_str() == Some(finding)),
+                    "{faults}: {status}"
+                );
+            }
+        }
+        assert_eq!(
+            fs::read_dir(root.path(".cpforge/downloads"))
+                .unwrap()
+                .count(),
+            0
+        );
+        if faults == "publish#3=sync+cleanup" {
+            let files = tree(&root.path(problem("tests")));
+            let leftovers: Vec<_> = files
+                .iter()
+                .filter(|(name, _)| name.starts_with(".cpf-tmp-"))
+                .collect();
+            assert_eq!(leftovers.len(), 1);
+            assert_eq!(leftovers[0].1.as_slice(), b"new input 2\n");
+            let status = document(&root, &fetch("status.toml"));
+            let failures: Vec<_> = status["finding"]
+                .as_array_of_tables()
+                .unwrap()
+                .iter()
+                .filter_map(|finding| finding["kind"].as_str())
+                .filter(|reason| reason.contains("injected pre-commit sync failure"))
+                .collect();
+            assert_eq!(failures.len(), 1, "{status}");
+            assert!(failures[0].contains("cleanup pending:"), "{status}");
+        }
+        // Restoring access redecides an undecided abort by rule 6. A
+        // transient catalog error with every planned file present commits.
+        maintenance(&root, &["fsck", "--apply"]);
+        assert_clean(&root);
+        if kept {
+            let expected = committed || faults == "catalog=io,history=io";
+            assert_eq!(
+                document(&root, &fetch("status.toml"))["outcome"].as_str(),
+                Some(if expected { "committed" } else { "rolled_back" }),
+                "{faults}"
+            );
+            assert_eq!(
+                document(&root, &problem("tests.toml"))["fetch"]["txn"].as_str(),
+                Some(if expected { TXN } else { OLD })
+            );
+        }
+        let history = histories(&root);
+        let child = spawn(&root, &mut command(&root, true, NEXT));
+        wait(&root, child, true);
+        for (path, data) in history {
+            assert_eq!(histories(&root)[&path], data);
+        }
+        assert_eq!(
+            document(&root, &problem("problem.toml"))["problem"]["title"].as_str(),
+            Some("New")
+        );
+        assert_clean(&root);
+    }
+}
+
+#[test]
+fn undecided_conflict_abort_rolls_back_after_history_access_is_restored() {
+    let root = fixture();
+    let mut child = spawn(
+        &root,
+        command(&root, true, TXN)
+            .env("CPF_STORAGE_FETCH_FAULTS", "history=io")
+            .env("CPF_FETCH_EXPECT_OUTCOME", "conflict")
+            .env("CPF_FETCH_EXPECT_FINDING", "abort_unrecorded")
+            .env("CPF_STORAGE_PAUSE_AT", "fetch.before_catalog_read"),
+    );
+    paused(&root, &mut child, "CPF-PAUSED fetch.before_catalog_read");
+    let mut doc = document(&root, &problem("tests.toml"));
+    doc["test"][0]["enabled"] = value(true);
+    let saved = doc.to_string();
+    write(&root, &problem("tests.toml"), &saved);
+    release(&root, "fetch.before_catalog_read");
+    wait(&root, child, true);
+    assert!(root.path(fetch("journal.toml")).exists());
+    assert!(histories(&root).is_empty());
+    assert_eq!(
+        document(&root, &fetch("status.toml"))["outcome"].as_str(),
+        Some("conflict")
+    );
+    recover_via_fsck(&root);
+    assert_eq!(
+        bytes(&root, &problem("tests.toml")).unwrap(),
+        saved.as_bytes()
+    );
+    let h = document(&root, &fetch(&format!("txn-{TXN}.toml")));
+    assert_eq!(h["outcome"].as_str(), Some("rolled_back"));
+    assert_eq!(h["file"].as_array_of_tables().unwrap().len(), 6);
+    assert!(
+        h["file"]
+            .as_array_of_tables()
+            .unwrap()
+            .iter()
+            .all(|f| f["role"].as_str() == Some("unreferenced"))
+    );
+    assert_clean(&root);
+    assert_idempotent_fsck(&root);
+}
+
+#[test]
+fn fetch_io_failures_preserve_transition_state() {
+    for index in [1, 2, 3, 4, 5, 6] {
+        let root = fixture();
+        let catalog = bytes(&root, &problem("tests.toml"));
+        let metadata = bytes(&root, &problem("problem.toml"));
+        let child = spawn(
+            &root,
+            command(&root, true, TXN)
+                .env("CPF_STORAGE_FETCH_FAULTS", format!("publish#{index}=write"))
+                .env("CPF_FETCH_EXPECT_OUTCOME", "failed"),
+        );
+        wait(&root, child, true);
+        assert_eq!(bytes(&root, &problem("tests.toml")), catalog);
+        assert_eq!(bytes(&root, &problem("problem.toml")), metadata);
+        assert_eq!(histories(&root).len(), usize::from(index > 1));
+        if index > 1 {
+            let h = document(&root, &fetch(&format!("txn-{TXN}.toml")));
+            assert_eq!(h["outcome"].as_str(), Some("failed"));
+            let files = h["file"].as_array_of_tables().unwrap();
+            assert_eq!(files.len(), index - 1);
+            for (file, name) in files.iter().zip(PLANNED) {
+                assert_eq!(
+                    file["path"].as_str(),
+                    Some(format!("tests/{name}").as_str())
+                );
+                assert_eq!(file["role"].as_str(), Some("unreferenced"));
+                assert_eq!(
+                    file["sha256"].as_str(),
+                    Some(hash(&bytes(&root, &problem(&format!("tests/{name}"))).unwrap()).as_str())
+                );
+            }
+        }
+        for name in &PLANNED[index - 1..] {
+            assert!(!root.path(problem(&format!("tests/{name}"))).exists());
+        }
+        assert_clean(&root);
+        let child = spawn(&root, &mut command(&root, true, NEXT));
+        wait(&root, child, true);
+        assert_eq!(
+            document(&root, &fetch("status.toml"))["outcome"].as_str(),
+            Some("committed")
+        );
+        assert_clean(&root);
+    }
+}
+
+#[test]
+fn metadata_refusals_preserve_bytes_after_catalog_commit() {
+    for refusal in ["not_single_file", "too_large", "invalid", "unbound"] {
+        for via_recovery in [false, true] {
+            let root = fixture();
+            let mut child = spawn(
+                &root,
+                command(&root, true, TXN)
+                    .env("CPF_FETCH_EXPECT_OUTCOME", "committed")
+                    .env(
+                        "CPF_FETCH_LONG_TITLE",
+                        if refusal == "too_large" { "1" } else { "0" },
+                    )
+                    .env("CPF_STORAGE_PAUSE_AT", "fetch.before_metadata"),
+            );
+            paused(&root, &mut child, "CPF-PAUSED fetch.before_metadata");
+            let path = problem("problem.toml");
+            match refusal {
+                "not_single_file" => {
+                    fs::hard_link(root.path(&path), root.path("alias.toml")).unwrap()
+                }
+                "too_large" => {
+                    // The baseline remains below the cap; the pending title
+                    // edit grows it past the cap at metadata publication.
+                    let mut doc = document(&root, &path);
+                    doc["problem"]["title"] = value("Old");
+                    let text = doc.to_string();
+                    let mut padded = text.into_bytes();
+                    padded.push(b'#');
+                    padded.resize(1024 * 1024 - 1, b'p');
+                    padded.push(b'\n');
+                    write(&root, &path, padded);
+                }
+                "invalid" => write(&root, &path, b"schema=1\ninvalid ["),
+                "unbound" => {
+                    let text = fs::read_to_string(root.path(&path))
+                        .unwrap()
+                        .replace(ID, "atcoder:abc400_b");
+                    write(&root, &path, text);
+                }
+                _ => unreachable!(),
+            }
+            let before = bytes(&root, &path).unwrap();
+            if via_recovery {
+                child.kill().unwrap();
+                wait(&root, child, false);
+                recover_via_fsck(&root);
+            } else {
+                release(&root, "fetch.before_metadata");
+                wait(&root, child, true);
+            }
+            assert_eq!(bytes(&root, &path).unwrap(), before);
+            if refusal == "not_single_file" {
+                assert_eq!(bytes(&root, "alias.toml").unwrap(), before);
+            }
+            let status = document(&root, &fetch("status.toml"));
+            assert_eq!(status["outcome"].as_str(), Some("committed"));
+            assert!(
+                status["finding"]
+                    .as_array_of_tables()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["kind"].as_str()
+                        == Some(format!("metadata_not_applied:{refusal}").as_str())),
+                "{status}"
+            );
+            assert_eq!(
+                document(&root, &problem("tests.toml"))["fetch"]["txn"].as_str(),
+                Some(TXN)
+            );
+            assert_eq!(
+                document(&root, &fetch(&format!("txn-{TXN}.toml")))["outcome"].as_str(),
+                Some("committed")
+            );
+            assert_clean(&root);
+        }
+    }
+}
+
+#[test]
+fn prepared_metadata_journal_hash_matches_exact_crlf_publication() {
+    let root = fixture();
+    let path = problem("problem.toml");
+    let original = fs::read_to_string(root.path(&path))
+        .unwrap()
+        .replace('\n', "\r\n");
+    write(&root, &path, &original);
+    let mut child = spawn(
+        &root,
+        command(&root, true, TXN).env("CPF_STORAGE_PAUSE_AT", "fetch.metadata_prepared"),
+    );
+    paused(&root, &mut child, "CPF-PAUSED fetch.metadata_prepared");
+    assert_eq!(bytes(&root, &path).unwrap(), original.as_bytes());
+    let journal = document(&root, &fetch("journal.toml"));
+    let expected_hash = journal["metadata_step"]["after_sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    release(&root, "fetch.metadata_prepared");
+    wait(&root, child, true);
+    let published = bytes(&root, &path).unwrap();
+    assert_eq!(hash(&published), expected_hash);
+    // Exact untouched CRLF comments survive the prepared output path.
+    assert!(published.ends_with(b"[user]\r\nkeep=42\r\n"));
+    assert_eq!(
+        document(&root, &path)["problem"]["title"].as_str(),
+        Some("New")
+    );
+    assert_clean(&root);
+}
+
+#[cfg(windows)]
+#[test]
+fn metadata_and_journal_sharing_timeouts_recover() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    for (target, barrier, finding, count) in [
+        ("catalog", "fetch.before_catalog_read", "", 1),
+        ("metadata", "fetch.before_metadata", "metadata_pending", 0),
+        ("journal", "fetch.before_unlink", "journal_pending", 1),
+    ] {
+        let root = fixture();
+        let mut child = spawn(
+            &root,
+            command(&root, true, TXN)
+                .env(
+                    "CPF_FETCH_EXPECT_OUTCOME",
+                    if target == "catalog" {
+                        "failed"
+                    } else {
+                        "committed"
+                    },
+                )
+                .env("CPF_STORAGE_PAUSE_AT", barrier),
+        );
+        paused(&root, &mut child, &format!("CPF-PAUSED {barrier}"));
+        let path = match target {
+            "catalog" => problem("tests.toml"),
+            "metadata" => problem("problem.toml"),
+            _ => fetch("journal.toml"),
+        };
+        let before = bytes(&root, &path).unwrap();
+        let blocker = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(root.path(&path))
+            .unwrap();
+        release(&root, barrier);
+        // Keep the nonsharing handle through the complete native backoff.
+        wait(&root, child, true);
+        assert_eq!(bytes(&root, &path).unwrap(), before);
+        assert_eq!(histories(&root).len(), count);
+        assert_eq!(
+            root.path(fetch("journal.toml")).exists(),
+            target != "catalog"
+        );
+        let status = document(&root, &fetch("status.toml"));
+        assert_eq!(
+            status["outcome"].as_str(),
+            Some(if target == "catalog" {
+                "failed"
+            } else {
+                "committed"
+            })
+        );
+        if !finding.is_empty() {
+            assert!(
+                status["finding"]
+                    .as_array_of_tables()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["kind"].as_str() == Some(finding))
+            );
+        }
+        drop(blocker);
+        let catalog = bytes(&root, &problem("tests.toml"));
+        let metadata = bytes(&root, &problem("problem.toml"));
+        recover_via_fsck(&root);
+        if target == "journal" {
+            assert_eq!(bytes(&root, &problem("tests.toml")), catalog);
+            assert_eq!(bytes(&root, &problem("problem.toml")), metadata);
+        }
+        let child = spawn(&root, &mut command(&root, true, NEXT));
+        wait(&root, child, true);
+        assert_eq!(
+            document(&root, &problem("problem.toml"))["problem"]["title"].as_str(),
+            Some("New")
+        );
+        assert_clean(&root);
+    }
+}
+
+fn job_fixture() -> Directory {
+    let root = fixture();
+    write(
+        &root,
+        "cpforge.toml",
+        "schema=1\ndefault_language='python'\n",
+    );
+    write(
+        &root,
+        &problem("main.py"),
+        b"import sys\nsys.stdout.write(sys.stdin.read().replace('input', 'answer'))\n",
+    );
+    write(&root, &problem("tests/sample-2.in"), b"old input 2\n");
+    let mut doc = document(&root, &problem("tests.toml"));
+    for entry in doc["test"].as_array_of_tables_mut().unwrap() {
+        entry["enabled"] = value(true);
+    }
+    write(&root, &problem("tests.toml"), doc.to_string());
+    root
+}
+
+fn assert_frozen_job(root: &Directory, job: &str, prefix: &str, count: usize) {
+    let report: serde_json::Value =
+        serde_json::from_slice(&bytes(root, &format!(".cpforge/runs/{job}/report.json")).unwrap())
+            .unwrap();
+    let tests = report["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), count);
+    for (index, test) in tests.iter().enumerate() {
+        let ordinal = index + 1;
+        assert_eq!(test["id"], format!("sample-{ordinal}"));
+        assert_eq!(test["check"]["kind"], "passed");
+        for (extension, side) in [("in", "input"), ("ans", "answer")] {
+            let data = bytes(
+                root,
+                &format!(".cpforge/runs/{job}/inputs/sample-{ordinal}.{extension}"),
+            )
+            .unwrap();
+            assert_eq!(data, format!("{prefix} {side} {ordinal}\n").as_bytes());
+            assert_eq!(test[format!("{side}_sha256")], hash(&data));
+        }
+    }
+    assert_eq!(
+        bytes(root, &format!(".cpforge/runs/{job}/inputs/src/main.py")).unwrap(),
+        bytes(root, &problem("main.py")).unwrap()
+    );
+}
+
+#[test]
+fn pending_planned_candidates_never_enter_job_selection() {
+    let root = job_fixture();
+    let cell = cells()
+        .into_iter()
+        .find(|c| c.point == "fetch.files_published")
+        .unwrap();
+    killed(&root, &cell);
+    let journal = bytes(&root, &fetch("journal.toml"));
+    for (explicit, expected) in [
+        (true, if cfg!(windows) { 10 } else { 8 }),
+        (false, if cfg!(windows) { 10 } else { 0 }),
+    ] {
+        let mut cmd = command(&root, false, NEXT);
+        cmd.args(["--config", "user.toml", "--problem", ID, "test", "--json"]);
+        if explicit {
+            cmd.args(["--case", "sample-3"]);
+        }
+        let child = spawn_logged(&root, &mut cmd, "selection.log");
+        let status = wait_logged_status(child);
+        assert_eq!(
+            status.code(),
+            Some(expected),
+            "{}",
+            fs::read_to_string(root.path("selection.log")).unwrap()
+        );
+        if explicit || cfg!(windows) {
+            assert!(!root.path(".cpforge/runs").exists());
+            assert!(!root.path(".cpforge/job-seq").exists());
+        } else {
+            assert_frozen_job(&root, NEXT, "old", 2);
+        }
+    }
+    assert_eq!(bytes(&root, &fetch("journal.toml")), journal);
+    assert_eq!(
+        document(&root, &problem("tests.toml"))["fetch"]["txn"].as_str(),
+        Some(OLD)
+    );
+}
+
+#[test]
+fn jobs_freeze_the_catalog_resolved_before_or_after_refetch() {
+    for barrier in ["inputs.source_copied", "inputs.test_copied#1"] {
+        let root = job_fixture();
+        let mut child = spawn_logged(
+            &root,
+            command(&root, false, NEXT)
+                .args(["--config", "user.toml", "--problem", ID, "test", "--json"])
+                .env("CPF_STORAGE_PAUSE_AT", barrier),
+            "job.log",
+        );
+        if cfg!(windows) {
+            assert_eq!(wait_logged_status(child).code(), Some(10));
+            assert!(!root.path(".cpforge/runs").exists());
+            assert!(!root.path(".cpforge/job-seq").exists());
+            continue;
+        }
+        paused_logged(
+            &root,
+            &mut child,
+            &format!("CPF-PAUSED {barrier}"),
+            "job.log",
+        );
+        run(&root);
+        assert_eq!(
+            document(&root, &problem("tests.toml"))["fetch"]["txn"].as_str(),
+            Some(TXN)
+        );
+        release(&root, barrier);
+        wait_logged(&root, child, true, "job.log");
+        assert_frozen_job(&root, NEXT, "old", 2);
+        let next_job = "20261123101500125-0123456789abcdef";
+        let child = spawn_logged(
+            &root,
+            command(&root, false, next_job).args([
+                "--config",
+                "user.toml",
+                "--problem",
+                ID,
+                "test",
+                "--json",
+            ]),
+            "new-job.log",
+        );
+        wait_logged(&root, child, true, "new-job.log");
+        assert_frozen_job(&root, next_job, "new", 3);
+        assert_clean(&root);
+    }
+}
+
+#[cfg(feature = "http-test-hooks")]
+#[test]
+fn blocked_undetermined_and_inconsistent_journals_redecide_after_repair() {
+    for state in [
+        "malformed_history",
+        "future_history",
+        "pending_marker",
+        "committed_marker",
+        "inconsistent",
+    ] {
+        let root = fixture();
+        let point = if matches!(state, "committed_marker" | "inconsistent") {
+            "fetch.catalog_committed"
+        } else {
+            "fetch.files_published"
+        };
+        let cell = cells().into_iter().find(|c| c.point == point).unwrap();
+        killed(&root, &cell);
+        let catalog = bytes(&root, &problem("tests.toml")).unwrap();
+        let history_path = fetch(&format!("txn-{TXN}.toml"));
+        let reason = match state {
+            "malformed_history" => {
+                write(&root, &history_path, b"schema=1\ninvalid [");
+                "history_blocked"
+            }
+            "future_history" => {
+                write(&root, &history_path, b"schema=2\nfuture=true\n");
+                "history_blocked"
+            }
+            "pending_marker" | "committed_marker" => {
+                write(&root, &problem("tests.toml"), b"schema=1\ninvalid [");
+                "undetermined"
+            }
+            "inconsistent" => {
+                let journal = document(&root, &fetch("journal.toml"));
+                let mut h = DocumentMut::new();
+                *h.as_table_mut() = journal["history"].as_table().unwrap().clone();
+                h["schema"] = value(1);
+                h["txn"] = value(TXN);
+                h["identity"] = value(ID);
+                h["outcome"] = value("rolled_back");
+                let files = h["file"].as_array_of_tables_mut().unwrap();
+                for index in (0..files.len()).rev() {
+                    if files.get(index).unwrap()["role"].as_str() == Some("superseded") {
+                        files.remove(index);
+                    }
+                }
+                for file in files {
+                    file["role"] = value("unreferenced");
+                }
+                write(&root, &history_path, h.to_string());
+                "fetch_inconsistent"
+            }
+            _ => unreachable!(),
+        };
+        write(&root, "replay.json", b"[]");
+        let before = tree(&root.path("problems"));
+        let records = tree(&root.path(".cpforge/fetch"));
+        let out = command(&root, false, NEXT)
+            .args(["--config", "user.toml", "fetch", ID, "--json"])
+            .env("CPF_HTTP_REPLAY", root.path("replay.json"))
+            .env("CPF_CACHE_DIR", root.path("permit"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(8), "{out:?}");
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["network"]["wire_requests"], 0);
+        assert_eq!(doc["problems"][0]["outcome"], "refused");
+        assert!(
+            doc["problems"][0]["findings"].to_string().contains(reason),
+            "{doc}"
+        );
+        assert_eq!(tree(&root.path("problems")), before);
+        assert_eq!(tree(&root.path(".cpforge/fetch")), records);
+        maintenance(&root, &["fsck", "--apply"]);
+        let output = fs::read_to_string(root.path("driver.log")).unwrap();
+        assert!(output.contains(reason), "{output}");
+        assert_eq!(tree(&root.path("problems")), before);
+        assert_eq!(tree(&root.path(".cpforge/fetch")), records);
+        assert_eq!(
+            fs::read_dir(root.path(".cpforge/downloads"))
+                .unwrap()
+                .count(),
+            0
+        );
+        if state.ends_with("marker") {
+            write(&root, &problem("tests.toml"), catalog);
+        } else {
+            fs::rename(root.path(&history_path), root.path("blocking-history.toml")).unwrap();
+        }
+        reconcile_selected(&root);
+        assert_clean(&root);
+        assert_eq!(
+            document(&root, &problem("tests.toml"))["fetch"]["txn"].as_str(),
+            Some(TXN)
+        );
+        assert_eq!(
+            document(&root, &problem("problem.toml"))["problem"]["title"].as_str(),
+            Some("New")
+        );
+        let history = document(&root, &history_path);
+        assert_eq!(history["outcome"].as_str(), Some("committed"));
+        assert_eq!(history["file"].as_array_of_tables().unwrap().len(), 8);
+        assert_eq!(
+            document(&root, &fetch("status.toml"))["recovered"].as_bool(),
+            Some(true)
+        );
+        assert_idempotent_fsck(&root);
+    }
+}
+
+#[test]
+fn live_history_exists_preserves_committed_and_abort_decisions_until_repair() {
+    for aborted in [false, true] {
+        let root = fixture();
+        let mut cmd = command(&root, true, TXN);
+        cmd.env("CPF_STORAGE_PAUSE_AT", "fetch.before_history")
+            .env(
+                "CPF_FETCH_EXPECT_OUTCOME",
+                if aborted { "failed" } else { "committed" },
+            )
+            .env("CPF_FETCH_EXPECT_FINDING", "history_blocked");
+        if aborted {
+            cmd.env("CPF_STORAGE_FETCH_FAULTS", "catalog=io");
+        }
+        let mut child = spawn(&root, &mut cmd);
+        paused(&root, &mut child, "CPF-PAUSED fetch.before_history");
+        let path = fetch(&format!("txn-{TXN}.toml"));
+        let blocker = b"schema=2\nfuture='user planted'\n";
+        write(&root, &path, blocker);
+        let catalog = bytes(&root, &problem("tests.toml"));
+        release(&root, "fetch.before_history");
+        wait(&root, child, true);
+        assert_eq!(bytes(&root, &path).unwrap(), blocker);
+        assert!(root.path(fetch("journal.toml")).exists());
+        assert_eq!(bytes(&root, &problem("tests.toml")), catalog);
+        let status = document(&root, &fetch("status.toml"));
+        assert_eq!(
+            status["outcome"].as_str(),
+            Some(if aborted { "failed" } else { "committed" })
+        );
+        assert!(
+            status["finding"]
+                .as_array_of_tables()
+                .unwrap()
+                .iter()
+                .any(|f| f["kind"].as_str() == Some("history_blocked"))
+        );
+        fs::rename(root.path(&path), root.path("blocked-history.toml")).unwrap();
+        recover_via_fsck(&root);
+        assert_eq!(bytes(&root, "blocked-history.toml").unwrap(), blocker);
+        assert_eq!(
+            document(&root, &path)["outcome"].as_str(),
+            Some("committed")
+        );
+        assert_eq!(
+            document(&root, &problem("tests.toml"))["fetch"]["txn"].as_str(),
+            Some(TXN)
+        );
+        assert_clean(&root);
+        assert_idempotent_fsck(&root);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn committed_fetch_with_pending_sample_link_cleanup_recovers_without_republication() {
+    let root = fixture();
+    let child = spawn(
+        &root,
+        command(&root, true, TXN)
+            .env("CPF_STORAGE_FETCH_FAULTS", "publish#1=link+cleanup")
+            .env("CPF_FETCH_EXPECT_OUTCOME", "committed"),
+    );
+    wait(&root, child, true);
+    assert!(!root.path(fetch("journal.toml")).exists());
+    let before = bytes(&root, &problem("tests.toml"));
+    let history = histories(&root);
+    let files = tree(&root.path(problem("tests")));
+    assert_eq!(
+        files.keys().filter(|s| s.starts_with(".cpf-tmp-")).count(),
+        1
+    );
+    maintenance(&root, &["fsck", "--apply"]);
+    assert_eq!(bytes(&root, &problem("tests.toml")), before);
+    assert_eq!(histories(&root), history);
+    assert_eq!(tree(&root.path(problem("tests"))).len(), files.len() - 1);
+    assert_eq!(
+        bytes(&root, &problem("tests/sample-1.r2.in")).unwrap(),
+        b"new input 1\n"
+    );
+    assert_clean(&root);
 }

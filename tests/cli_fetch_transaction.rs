@@ -73,6 +73,11 @@ fn fixture() -> Directory {
             "schema=1\n[problem]\nid='{ID}'\nurl='{URL}'\ntitle='Old' # retained\n[user]\nkeep=42\n"
         ),
     );
+    write(
+        &root,
+        &problem("src/main.cpp"),
+        b"// edited solution\r\nint main() { return 42; }\r\n",
+    );
     let mut catalog = String::from("schema=1\n# user catalog\n");
     for k in 1..=2 {
         let input = format!("old input {k}\n");
@@ -153,6 +158,15 @@ impl Scenario {
         }
     }
     fn command(self, root: &Directory, txn: &str) -> Command {
+        #[cfg(feature = "http-test-hooks")]
+        if root.path("real-fetch").exists() {
+            let mut cmd = command(root, false, txn);
+            cmd.args(["--config", "user.toml", "fetch", URL, "--json"])
+                .env("CPF_HTTP_REPLAY", root.path("replay.json"))
+                .env("CPF_CACHE_DIR", root.path("permit"))
+                .env("CPF_HTTP_FETCHED_AT_MS", "1795428900000");
+            return cmd;
+        }
         let mut cmd = command(root, true, txn);
         cmd.env("CPF_FETCH_SCENARIO", self.setting());
         cmd
@@ -185,6 +199,10 @@ fn command(root: &Directory, driver: bool, txn: &str) -> Command {
         .env_remove("CPF_STORAGE_PAUSE_AT")
         .env_remove("CPF_STORAGE_FSYNC_TRACE")
         .env_remove("CPF_FETCH_SCENARIO")
+        .env_remove("CPF_STORAGE_FETCH_FAULTS")
+        .env_remove("CPF_FETCH_LONG_TITLE")
+        .env_remove("CPF_FETCH_EXPECT_OUTCOME")
+        .env_remove("CPF_FETCH_EXPECT_FINDING")
         .env_remove("CPF_FETCH_EXPECT_FAILED")
         .env_remove("CPF_FETCH_EXPECT_REASON")
         .env_remove("CPF_FETCH_EXPECT_REFUSED")
@@ -206,17 +224,20 @@ fn spawn_logged(root: &Directory, cmd: &mut Command, log: &str) -> Child {
 fn wait(root: &Directory, child: Child, success: bool) {
     wait_logged(root, child, success, "driver.log");
 }
-fn wait_logged(root: &Directory, mut child: Child, success: bool, log: &str) {
+fn wait_logged(root: &Directory, child: Child, success: bool, log: &str) {
+    let status = wait_logged_status(child);
+    assert_eq!(
+        status.success(),
+        success,
+        "{}",
+        fs::read_to_string(root.path(log)).unwrap()
+    );
+}
+fn wait_logged_status(mut child: Child) -> std::process::ExitStatus {
     let until = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
-            assert_eq!(
-                status.success(),
-                success,
-                "{}",
-                fs::read_to_string(root.path(log)).unwrap()
-            );
-            return;
+            return status;
         }
         if Instant::now() >= until {
             let _ = child.kill();
@@ -284,8 +305,20 @@ fn prepared_adapter_driver() {
         _ => Scenario::R,
     };
     let attempt = Attempt::prepare(&lock, ID, TIME).unwrap();
-    let outcome = attempt.finish(&lock, Ok(scenario.parsed()), TIME);
-    if std::env::var_os("CPF_FETCH_EXPECT_REFUSED").is_some() {
+    let mut parsed = scenario.parsed();
+    if std::env::var("CPF_FETCH_LONG_TITLE").as_deref() == Ok("1") {
+        parsed.title = Some("t".repeat(1024));
+    }
+    let outcome = attempt.finish(&lock, Ok(parsed), TIME);
+    if let Ok(expected) = std::env::var("CPF_FETCH_EXPECT_OUTCOME") {
+        assert_eq!(outcome.outcome, expected, "{outcome:?}");
+        if let Ok(finding) = std::env::var("CPF_FETCH_EXPECT_FINDING") {
+            assert!(
+                outcome.findings.iter().any(|f| f == &finding),
+                "{outcome:?}"
+            );
+        }
+    } else if std::env::var_os("CPF_FETCH_EXPECT_REFUSED").is_some() {
         assert_eq!(outcome.outcome, "refused", "{outcome:?}");
         assert!(outcome.txn.is_none());
     } else if std::env::var_os("CPF_FETCH_EXPECT_FAILED").is_some()
@@ -306,11 +339,51 @@ fn prepared_adapter_driver() {
             "{outcome:?}"
         );
     }
+    if let Ok(faults) = std::env::var("CPF_STORAGE_FETCH_FAULTS") {
+        if faults.contains("uncertain") {
+            assert_eq!(
+                outcome
+                    .warnings
+                    .iter()
+                    .filter(|w| w.starts_with("durability_uncertain:"))
+                    .count(),
+                1,
+                "{outcome:?}"
+            );
+        }
+        if faults == "status=io" {
+            assert_eq!(
+                outcome
+                    .warnings
+                    .iter()
+                    .filter(|w| w.starts_with("status_not_written:"))
+                    .count(),
+                1,
+                "{outcome:?}"
+            );
+            assert!(
+                !outcome.findings.iter().any(|f| f.starts_with("status")),
+                "{outcome:?}"
+            );
+        }
+        if faults == "publish#1=link+cleanup" {
+            assert_eq!(
+                outcome
+                    .warnings
+                    .iter()
+                    .filter(|w| w.starts_with("cleanup_pending:"))
+                    .count(),
+                1,
+                "{outcome:?}"
+            );
+        }
+    }
     assert!(
         outcome
             .warnings
             .iter()
-            .all(|w| w.starts_with("edited_sample_kept:")),
+            .all(|w| w.starts_with("edited_sample_kept:")
+                || std::env::var_os("CPF_FETCH_EXPECT_OUTCOME").is_some()),
         "{outcome:?}"
     );
 }
@@ -384,6 +457,12 @@ fn recovered(
     cell: &Cell,
 ) {
     assert_clean(root);
+    if scenario != Scenario::C {
+        assert_eq!(
+            bytes(root, &problem("src/main.cpp")),
+            bytes(initial, &problem("src/main.cpp"))
+        );
+    }
     let expected = if cell.committed { reference } else { initial };
     assert_eq!(
         bytes(root, &problem("tests.toml")),
@@ -729,7 +808,29 @@ fn collision(root: &Directory, crash: Option<&str>) {
     paused(root, &mut child, "CPF-PAUSED fetch.before_publish#4");
     write(root, &problem("tests/sample-2.r2.ans"), b"user file");
     fs::write(root.path("fetch.before_publish#4.release"), b"release").unwrap();
-    wait(root, child, crash.is_none());
+    if crash.is_none() && root.path("real-fetch").exists() {
+        // The CLI reports a failed transaction with the workspace exit code.
+        let mut child = child;
+        let until = Instant::now() + Duration::from_secs(30);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= until {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("real fetch abort watchdog");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(status.code(), Some(8));
+        let log = fs::read_to_string(root.path("driver.log")).unwrap();
+        let doc: serde_json::Value =
+            serde_json::from_str(log.lines().find(|line| line.starts_with('{')).unwrap()).unwrap();
+        assert_eq!(doc["problems"][0]["outcome"], "failed");
+    } else {
+        wait(root, child, crash.is_none());
+    }
 }
 fn killed_for(root: &Directory, scenario: Scenario, cell: &Cell) {
     if cell.aborted {
@@ -783,6 +884,11 @@ fn next_fixture(root: &Directory) -> Directory {
     for parent in ["problems", ".cpforge/fetch"] {
         for (path, bytes) in tree(&root.path(parent)) {
             write(&next, &format!("{parent}/{path}"), bytes);
+        }
+    }
+    if root.path("real-fetch").exists() {
+        for name in ["real-fetch", "replay.json"] {
+            write(&next, name, bytes(root, name).unwrap());
         }
     }
     next
@@ -865,8 +971,9 @@ fn assert_followup(
     let reference_history = document(reference, &fetch(&format!("txn-{TXN}.toml")));
     // Row 23's reference is failed; its successful pair/file reference is R.
     let successful = cell.aborted.then(|| {
-        let successful = Scenario::R.fixture();
-        run(&successful);
+        let successful = matrix_fixture(Scenario::R, root.path("real-fetch").exists());
+        let child = spawn(&successful, &mut Scenario::R.command(&successful, TXN));
+        wait(&successful, child, true);
         successful
     });
     let reference_history = if let Some(successful) = &successful {
@@ -977,17 +1084,37 @@ fn assert_followup(
     }
     assert_eq!(catalog.to_string(), expected.to_string());
 }
-fn matrix(scenario: Scenario) {
-    let reference = scenario.fixture();
+fn matrix_fixture(scenario: Scenario, real: bool) -> Directory {
+    let root = scenario.fixture();
+    if real {
+        let parsed = scenario.parsed();
+        let mut page = String::from(
+            "<span class='h2'>A - New</span><p>Time Limit: 2 sec / Memory Limit: 1024 MB</p><div id='task-statement'><span class='lang-en'>",
+        );
+        use std::fmt::Write as _;
+        for (index, pair) in parsed.samples.iter().enumerate() {
+            let ordinal = index + 1;
+            write!(page, "<section><h3>Sample Input {ordinal}</h3><pre>{}</pre></section><section><h3>Sample Output {ordinal}</h3><pre>{}</pre></section>", std::str::from_utf8(&pair[0]).unwrap(), std::str::from_utf8(&pair[1]).unwrap()).unwrap();
+        }
+        page.push_str("</span></div>");
+        write(&root, "replay.json", serde_json::to_vec(&serde_json::json!([{"url":URL,"conditional":false,"status":200,"headers":[["content-type","text/html; charset=utf-8"]],"body":page}])).unwrap());
+        write(&root, "real-fetch", b"real binary replay");
+    }
+    root
+}
+
+fn matrix(scenario: Scenario, real: bool) {
+    let reference = matrix_fixture(scenario, real);
     if scenario == Scenario::X {
         collision(&reference, None);
     } else {
         let child = spawn(&reference, &mut scenario.command(&reference, TXN));
         wait(&reference, child, true);
     }
-    let successful = Scenario::R.fixture();
-    run(&successful);
-    let initial = scenario.fixture();
+    let successful = matrix_fixture(Scenario::R, real);
+    let child = spawn(&successful, &mut Scenario::R.command(&successful, TXN));
+    wait(&successful, child, true);
+    let initial = matrix_fixture(scenario, real);
     let cells = cells_for(scenario);
     let expected_counts = match scenario {
         Scenario::C => (14, 2),
@@ -1012,7 +1139,7 @@ fn matrix(scenario: Scenario) {
             &reference
         };
         for via_fetch in [true, false] {
-            let root = scenario.fixture();
+            let root = matrix_fixture(scenario, real);
             killed_for(&root, scenario, &cell);
             if via_fetch {
                 let mut child = spawn(
@@ -1041,7 +1168,7 @@ fn matrix(scenario: Scenario) {
             assert_idempotent_fsck(&root);
         }
         for point in &cell.recovery {
-            let root = scenario.fixture();
+            let root = matrix_fixture(scenario, real);
             killed_for(&root, scenario, &cell);
             maintenance(&root, &["clean", "--apply"]);
             let child = spawn(
@@ -1069,23 +1196,23 @@ fn matrix(scenario: Scenario) {
 
 #[test]
 fn creation_crash_matrix_and_reconciliation_kills() {
-    matrix(Scenario::C);
+    matrix(Scenario::C, false);
 }
 #[test]
 fn refetch_crash_matrix_r_and_reconciliation_kills() {
-    matrix(Scenario::R);
+    matrix(Scenario::R, false);
 }
 #[test]
 fn metadata_crash_matrix_m_and_reconciliation_kills() {
-    matrix(Scenario::M);
+    matrix(Scenario::M, false);
 }
 #[test]
 fn missing_catalog_crash_matrix_a_and_reconciliation_kills() {
-    matrix(Scenario::A);
+    matrix(Scenario::A, false);
 }
 #[test]
 fn collision_crash_matrix_x_and_reconciliation_kills() {
-    matrix(Scenario::X);
+    matrix(Scenario::X, false);
 }
 
 #[test]
@@ -1176,3 +1303,17 @@ mod creation_tests;
 
 #[path = "cli_fetch_transaction/refetch.rs"]
 mod refetch_tests;
+
+#[cfg(feature = "http-test-hooks")]
+#[test]
+fn real_fetch_crash_matrix_matches_allowed_states() {
+    for scenario in [
+        Scenario::C,
+        Scenario::R,
+        Scenario::M,
+        Scenario::A,
+        Scenario::X,
+    ] {
+        matrix(scenario, true);
+    }
+}

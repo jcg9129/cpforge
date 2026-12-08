@@ -266,3 +266,106 @@ fn transaction_fsync_trace_orders_publications_and_never_flushes_downloads() {
     }
     assert_clean(&root);
 }
+
+#[test]
+fn fetch_mutations_exclude_other_writers_through_finish() {
+    use cpforge::storage::{ErrorKind, LockOptions};
+    for barrier in [
+        "fetch.area_created",
+        "fetch.prepared",
+        "fetch.revalidated",
+        "fetch.journal_published",
+        "fetch.before_publish#1",
+        "fetch.before_publish#2",
+        "fetch.before_publish#3",
+        "fetch.before_publish#4",
+        "fetch.before_publish#5",
+        "fetch.before_publish#6",
+        "fetch.file_published#1",
+        "fetch.file_published#2",
+        "fetch.file_published#3",
+        "fetch.file_published#4",
+        "fetch.file_published#5",
+        "fetch.file_published#6",
+        "fetch.files_published",
+        "fetch.before_catalog_read",
+        "fetch.catalog_validated",
+        "fetch.catalog_committed",
+        "fetch.before_metadata",
+        "fetch.metadata_prepared",
+        "fetch.metadata_validated",
+        "fetch.metadata_committed",
+        "fetch.before_history",
+        "fetch.history_published",
+        "fetch.status_replaced",
+        "fetch.before_unlink",
+        "fetch.journal_unlinked",
+        "fetch.journal_removed",
+        "fetch.area_renamed",
+    ] {
+        let root = fixture();
+        write(&root, "competing.in", b"competing input\0\r\n");
+        write(&root, "competing.ans", b"competing answer\r\n");
+        let mut child = spawn(
+            &root,
+            command(&root, true, TXN).env("CPF_STORAGE_PAUSE_AT", barrier),
+        );
+        paused(&root, &mut child, &format!("CPF-PAUSED {barrier}"));
+        let catalog = bytes(&root, &problem("tests.toml"));
+        let files = tree(&root.path(problem("tests")));
+        let lock = root.lock(); // This process opens its own OS handle.
+        let error = lock
+            .acquire_with_options(
+                "independent fetch lock probe",
+                LockOptions {
+                    timeout: Duration::ZERO,
+                    ..LockOptions::default()
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(error.kind, ErrorKind::Busy { .. }), "{error:?}");
+        let writer = spawn_logged(
+            &root,
+            command(&root, false, NEXT).args([
+                "--config",
+                "user.toml",
+                "--problem",
+                ID,
+                "test",
+                "add",
+                "--input",
+                "competing.in",
+                "--answer",
+                "competing.ans",
+            ]),
+            "writer.log",
+        );
+        let mut writer = writer;
+        // Give the other process a chance to attempt acquisition while the
+        // explicit independent probe above proves the actual exclusion.
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(writer.try_wait().unwrap(), None);
+        assert_eq!(bytes(&root, &problem("tests.toml")), catalog);
+        assert_eq!(tree(&root.path(problem("tests"))), files);
+        fs::write(root.path(format!("{barrier}.release")), b"release").unwrap();
+        wait(&root, child, true);
+        wait_logged(&root, writer, true, "writer.log");
+        let catalog = document(&root, &problem("tests.toml"));
+        assert_eq!(catalog["fetch"]["txn"].as_str(), Some(TXN));
+        assert_eq!(catalog["test"].as_array_of_tables().unwrap().len(), 4);
+        assert_eq!(
+            bytes(&root, &problem("tests/custom-1.in")).unwrap(),
+            b"competing input\0\r\n"
+        );
+        assert_eq!(
+            bytes(&root, &problem("tests/custom-1.ans")).unwrap(),
+            b"competing answer\r\n"
+        );
+        assert_eq!(
+            document(&root, &fetch(&format!("txn-{TXN}.toml")))["outcome"].as_str(),
+            Some("committed")
+        );
+        drop(lock.acquire("writer after fetch release").unwrap());
+        assert_clean(&root);
+    }
+}

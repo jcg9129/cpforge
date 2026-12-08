@@ -109,12 +109,21 @@
 //! identities captured, before inventory), `archive.plan_before_payload`
 //! (inventory and classification complete, before reopening problem.toml).
 //! Barriers: `inputs.source_copied` (after the first captured source copy),
+//! `inputs.test_copied#i` (after both sides of the selected test are frozen),
 //! `fact.cutoff`, `fact.after_cutoff`, `fact.after_replace`;
 //! `atomic_replace.failed` (after a native failed replace, before retry);
 //! Fetch observations: `fetch.network` (before revalidation),
 //! `fetch.before_catalog_read` (before the expected-baseline read or creation),
 //! `fetch.before_validation` (before each sample rehash), `fetch.after_rehash`
-//! (the remaining editor race), `fetch.before_metadata` (before per-field edits).
+//! (the remaining editor race), `fetch.before_metadata` (before per-field edits),
+//! `fetch.before_history` and `fetch.before_unlink` (while the commit lock is held).
+//! Fetch primitive faults: `CPF_STORAGE_FETCH_FAULTS=step=fault+fault,...`
+//! selects existing TestHooks for `journal`, `publish#i`, `catalog`, `metadata`,
+//! `journal_metadata`, `history`, `status` or `unlink`. Faults are `write`
+//! (disk full), `io` (permission denied), `sync` (pre-commit), `uncertain`
+//! (post-commit), `cleanup`, `link` (Linux fallback), and `conflict` (editor save).
+//! Unselected steps run without fault hooks; the real workspace guard retains
+//! its lock throughout the attempt.
 //! `command.between_iterations` (after the first command job execution);
 //! `config.load`, `selection.resolve` (planning, before admission);
 //! `supervisor.before_cancel_kill` (live root before orderly cancellation kill);

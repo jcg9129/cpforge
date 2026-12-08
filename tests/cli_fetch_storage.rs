@@ -217,3 +217,96 @@ fn status_classifies_every_attempt_record_without_writing_or_locking() {
     assert_eq!(doc["problems"][0]["fetch"]["incomplete"], "finished");
     assert!(!fixture.0.path(".cpforge/lock").exists());
 }
+
+#[test]
+fn fsck_reports_and_preserves_unexpected_download_entry() {
+    let fixture = Workspace::new();
+    let path = ".cpforge/downloads/unknown/keep";
+    fixture.write(path, b"user bytes\0\r\n");
+    for args in [&["fsck"][..], &["fsck", "--apply"][..]] {
+        let output = fixture.run(args);
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains(".cpforge/downloads/unknown"), "{text}");
+        assert!(text.contains("unexpected download entry; kept"), "{text}");
+        assert_eq!(fs::read(fixture.0.path(path)).unwrap(), b"user bytes\0\r\n");
+        assert_eq!(
+            fs::read_dir(fixture.0.path(".cpforge/downloads"))
+                .unwrap()
+                .count(),
+            1
+        );
+    }
+}
+
+fn snapshot(
+    path: &std::path::Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
+    let mut files = std::collections::BTreeMap::new();
+    for e in fs::read_dir(path).unwrap() {
+        let e = e.unwrap();
+        let name = std::path::PathBuf::from(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            files.insert(name.clone(), None);
+            for (p, bytes) in snapshot(&e.path()) {
+                files.insert(name.join(p), bytes);
+            }
+        } else {
+            files.insert(name, Some(fs::read(e.path()).unwrap()));
+        }
+    }
+    files
+}
+
+#[test]
+fn all_journal_phases_leave_readers_committed_and_byte_identical() {
+    for phase in ["pending", "committed", "finished", "undetermined"] {
+        let fixture = Workspace::new();
+        fixture.journal();
+        fixture.write(
+            "problems/atcoder-abc400_a/tests/candidate.in",
+            b"planned input\n",
+        );
+        fixture.write(
+            "problems/atcoder-abc400_a/tests/candidate.ans",
+            b"planned answer\n",
+        );
+        if matches!(phase, "committed" | "finished") {
+            fixture.write(
+                "problems/atcoder-abc400_a/tests.toml",
+                format!("schema=1\n[fetch]\ntxn='{TXN}'\nupstream_samples=0\nmax_ordinal=0\n"),
+            );
+        }
+        if phase == "finished" {
+            fixture.write(&format!("{FETCH}/txn-{TXN}.toml"), format!("schema=1\ntxn='{TXN}'\nidentity='{ID}'\noutcome='committed'\nfetched_at='2026-11-23T10:15:00Z'\nurl='https://atcoder.jp/contests/abc400/tasks/abc400_a'\n"));
+        }
+        if phase == "undetermined" {
+            fixture.write(&format!("{FETCH}/journal.toml"), "schema=2\nfuture=true\n");
+        }
+        let before = snapshot(&fixture.0.0);
+        let output = fixture.run(&["status", ID, "--json"]);
+        let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(doc["problems"][0]["fetch"]["incomplete"], phase);
+        assert!(
+            doc["problems"][0]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .any(|s| s.starts_with(&format!("fetch_incomplete: {phase}"))),
+            "{doc}"
+        );
+        assert_eq!(snapshot(&fixture.0.0), before);
+        let output = fixture.run(&["--problem", ID, "test", "ls"]);
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(&format!("fetch_incomplete: {phase}")),
+            "{output:?}"
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            text,
+            "candidate tests/candidate.in answer tests/candidate.ans\n"
+        );
+        assert_eq!(snapshot(&fixture.0.0), before);
+        assert!(!fixture.0.path(".cpforge/lock").exists());
+    }
+}

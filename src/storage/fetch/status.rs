@@ -100,6 +100,10 @@ impl Status {
         guard: &WorkspaceGuard<'_>,
         problem: &crate::names::Identifier,
     ) -> Result<storage::Published, storage::StorageError> {
+        #[cfg(feature = "storage-test-hooks")]
+        let test_guard = guard.fetch_test_step("status");
+        #[cfg(feature = "storage-test-hooks")]
+        let guard = &test_guard;
         let directory = guard.create_dir_all(super::directory(guard.root(), problem))?;
         let path = directory.join("status.toml");
         storage::atomic_replace(guard, &path, &super::encoded(&self.document)?, || {

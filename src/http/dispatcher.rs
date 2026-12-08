@@ -261,6 +261,8 @@ impl Dispatcher {
                         }
                     };
                     let fetched_at_ms = self.permits.timing.now();
+                    #[cfg(feature = "http-test-hooks")]
+                    let fetched_at_ms = super::test_hooks::response_time(fetched_at_ms);
                     if let Ok(body) = &bytes {
                         if let Ok(seconds) = i64::try_from(fetched_at_ms / 1000) {
                             if let Ok(time) = jiff::Timestamp::from_second(seconds) {

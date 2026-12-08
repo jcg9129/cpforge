@@ -824,3 +824,102 @@ mod fifo_swap {
         );
     }
 }
+
+#[test]
+fn download_and_fetch_known_fields_are_strict() {
+    use cpforge::tests_store::read_catalog;
+    use toml_edit::{DocumentMut, value};
+
+    let directory = Directory::new();
+    let store = setup(&directory);
+    let path = directory.path("problems/A/tests.toml");
+    let txn = "20261123101500123-0123456789abcdef";
+    let valid = format!(
+        "schema=1\n[fetch]\ntxn='{txn}'\nupstream_samples=1\nmax_ordinal=1\nkeep='fetch decor' # keep\n[[test]]\nid='sample-1'\ninput='tests/sample-1.in'\nanswer='tests/sample-1.ans'\norigin='sample'\nenabled=true\n[test.download]\nordinal=1\ninput_sha256='{}'\nanswer_sha256='{}'\nfetched_at='2026-11-23T10:15:00Z'\ntxn='{txn}'\nkeep='download decor' # keep\n",
+        "a".repeat(64),
+        "b".repeat(64)
+    );
+    let base: DocumentMut = valid.parse().unwrap();
+    let mut cases = Vec::new();
+    for key in [
+        "ordinal",
+        "input_sha256",
+        "answer_sha256",
+        "fetched_at",
+        "txn",
+    ] {
+        let mut doc = base.clone();
+        doc["test"][0]["download"]
+            .as_table_mut()
+            .unwrap()
+            .remove(key);
+        cases.push(doc);
+    }
+    for (key, bad) in [
+        ("ordinal", value(0)),
+        ("ordinal", value(65)),
+        ("input_sha256", value("A".repeat(64))),
+        ("input_sha256", value("a".repeat(63))),
+        ("answer_sha256", value("B".repeat(64))),
+        ("answer_sha256", value("b".repeat(63))),
+        ("fetched_at", value("2026-11-23T10:15:00+00:00")),
+        ("txn", value("bad-txn")),
+    ] {
+        let mut doc = base.clone();
+        doc["test"][0]["download"][key] = bad;
+        cases.push(doc);
+    }
+    let mut custom = base.clone();
+    custom["test"][0]["origin"] = value("custom");
+    cases.push(custom);
+    let mut no_answer = base.clone();
+    no_answer["test"][0]
+        .as_table_mut()
+        .unwrap()
+        .remove("answer");
+    cases.push(no_answer);
+    for key in ["txn", "upstream_samples", "max_ordinal"] {
+        let mut doc = base.clone();
+        doc["fetch"].as_table_mut().unwrap().remove(key);
+        cases.push(doc);
+    }
+    let mut bad_fetch_txn = base.clone();
+    bad_fetch_txn["fetch"]["txn"] = value("bad-txn");
+    cases.push(bad_fetch_txn);
+    for key in ["upstream_samples", "max_ordinal"] {
+        for bad in [-1, 65] {
+            let mut doc = base.clone();
+            doc["fetch"][key] = value(bad);
+            cases.push(doc);
+        }
+    }
+    for doc in cases {
+        fs::write(&path, doc.to_string()).unwrap();
+        assert!(matches!(read_catalog(&path), Record::Malformed(_)), "{doc}");
+    }
+    for ordinal in [1, 64] {
+        for count in [0, 64] {
+            let mut doc = base.clone();
+            doc["test"][0]["download"]["ordinal"] = value(ordinal);
+            doc["fetch"]["upstream_samples"] = value(count);
+            doc["fetch"]["max_ordinal"] = value(count);
+            fs::write(&path, doc.to_string()).unwrap();
+            let Record::Valid(catalog) = read_catalog(&path) else {
+                panic!("{doc}")
+            };
+            assert_eq!(catalog.entries.len(), 1);
+            let lock = directory.lock();
+            let guard = lock.acquire("preserve nested fetch keys").unwrap();
+            store.set_enabled(&guard, "sample-1", false).unwrap();
+            let after = fs::read_to_string(&path).unwrap();
+            let parsed: DocumentMut = after.parse().unwrap();
+            assert_eq!(parsed["test"][0]["enabled"].as_bool(), Some(false));
+            for line in [
+                "keep='fetch decor' # keep\n",
+                "keep='download decor' # keep\n",
+            ] {
+                assert_eq!(after.matches(line).count(), 1);
+            }
+        }
+    }
+}

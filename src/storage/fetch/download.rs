@@ -34,10 +34,12 @@ impl DownloadArea {
                 Err(e) => return Err(StorageError::io(&path, e)),
             }
             storage::crash::point("fetch.area_created");
+            storage::crash::barrier("fetch.area_created");
             let owner = JobLease::create_and_lock(&path).map_err(|e| StorageError::io(&path, e))?;
             let directory =
                 StorageDirectory::open(&path).map_err(|e| StorageError::io(&path, e))?;
             storage::crash::point("fetch.prepared");
+            storage::crash::barrier("fetch.prepared");
             return Ok(Self {
                 root: guard.root().into(),
                 id,
@@ -114,6 +116,7 @@ impl DownloadArea {
         drop(self.owner);
         rename(&source, &target).map_err(|e| StorageError::io(&source, e))?;
         storage::crash::point("fetch.area_renamed");
+        storage::crash::barrier("fetch.area_renamed");
         Ok(ReleasedArea { root, path: target })
     }
 }

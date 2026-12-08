@@ -207,6 +207,10 @@ impl History {
         guard: &super::WorkspaceGuard<'_>,
         problem: &crate::names::Identifier,
     ) -> Result<super::Published, super::StorageError> {
+        #[cfg(feature = "storage-test-hooks")]
+        let test_guard = guard.fetch_test_step("history");
+        #[cfg(feature = "storage-test-hooks")]
+        let guard = &test_guard;
         binding(&self.identity, problem)?;
         let bytes = encoded(&self.document)?;
         let path = guard.create_dir_all(directory(guard.root(), problem))?;
