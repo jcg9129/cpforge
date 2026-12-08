@@ -243,6 +243,21 @@ impl Transport {
     pub(crate) fn client(&self) -> &HttpClient {
         &self.client
     }
+    pub(crate) fn attempt_deadline(
+        &self,
+        attempt: tokio::time::Instant,
+        budget: tokio::time::Instant,
+    ) -> tokio::time::Instant {
+        // Replay has no socket or scripted delays. Runner scheduling and
+        // filesystem writes must not turn an in-process exchange into a timeout.
+        // Using budget as the attempt deadline keeps the invocation budget and
+        // cancellation active throughout decoding, without an earlier timeout.
+        if self.replay.is_some() {
+            budget
+        } else {
+            attempt
+        }
+    }
     pub(crate) async fn execute(
         &self,
         request: Request,
@@ -299,7 +314,7 @@ impl BodySource for ReplayResponse {
             .ok()
     }
     async fn next_chunk(&mut self, _timing: &Timing) -> Result<Option<impl AsRef<[u8]>>, Failure> {
-        // Give the same deadline/cancellation checks a scheduling opportunity.
+        // Give budget/cancellation checks a scheduling opportunity.
         tokio::time::sleep(Duration::ZERO).await;
         if self.offset == self.body.len() {
             return Ok(None);
@@ -358,6 +373,9 @@ pub(crate) fn invocation(
             },
         });
     }
+    // Keep permit spacing, cooldown waits and retry backoffs fast. Transport
+    // exempts replay from the attempt deadline independently of this scale;
+    // execute returns before the client (and its connect timeout) is called.
     timing.test.divisor = 100;
     let replay = Replay::new(exchanges);
     let transport = Transport::replay(replay.clone()).map_err(|e| invalid(e.to_string()))?;
@@ -375,6 +393,15 @@ pub(super) fn response_time(actual: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_transport_keeps_the_attempt_deadline() {
+        let timing = Timing::default();
+        let transport = Transport::server("127.0.0.1:443".parse().unwrap(), &timing).unwrap();
+        let attempt = tokio::time::Instant::now();
+        let budget = attempt + Duration::from_secs(60);
+        assert_eq!(transport.attempt_deadline(attempt, budget), attempt);
+    }
 
     #[test]
     fn diagnostics_keep_nested_sources_and_each_attempts_bytes() {

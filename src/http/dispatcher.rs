@@ -166,7 +166,14 @@ impl Dispatcher {
             let request = request.build().map_err(|_| Failure::network("protocol"))?;
             let mut permit = self.permits.acquire(host, deadline, cancel).await?;
             let attempt_deadline = permit.deadline(deadline);
-            if let Err(error) = permit.before_send(deadline, cancel) {
+            #[cfg(feature = "http-test-hooks")]
+            let attempt_deadline = self
+                .transport
+                .as_ref()
+                .map_or(attempt_deadline, |transport| {
+                    transport.attempt_deadline(attempt_deadline, deadline)
+                });
+            if let Err(error) = permit.before_send(deadline, attempt_deadline, cancel) {
                 permit.finish(
                     self.permits.timing.now(),
                     None,
@@ -705,7 +712,7 @@ async fn read_body(
         let mut offset = 0;
         while offset < chunk.len() {
             permit::check(budget, cancel)?;
-            if Instant::now() >= attempt {
+            if attempt < budget && Instant::now() >= attempt {
                 return Err(Failure::network("timeout"));
             }
             let end = (offset + decoder.read_limit()).min(chunk.len());

@@ -528,10 +528,17 @@ impl Permit<'_> {
     pub(crate) fn deadline(&self, budget: Instant) -> Instant {
         (self.start + self.store.timing.duration(ATTEMPT)).min(budget)
     }
-    pub(crate) fn before_send(&self, budget: Instant, cancel: &CancelToken) -> Result<(), Failure> {
+    /// Use the transport's selected attempt deadline here as well as during
+    /// receipt and decoding, so replay cannot expire before consuming its entry.
+    pub(crate) fn before_send(
+        &self,
+        budget: Instant,
+        attempt: Instant,
+        cancel: &CancelToken,
+    ) -> Result<(), Failure> {
         self.store.timing.point("http.before_send");
         check(budget, cancel)?;
-        if Instant::now() >= self.deadline(budget) {
+        if attempt < budget && Instant::now() >= attempt {
             return Err(Failure::network("timeout"));
         }
         Ok(())

@@ -505,9 +505,23 @@ mod store {
             .await
             .unwrap();
         permit.start = Instant::now() - timing.duration(ATTEMPT);
+        let budget = deadline();
+        let attempt = permit.deadline(budget);
         assert_eq!(
-            permit.before_send(deadline(), &cancel).unwrap_err().reason,
+            permit
+                .before_send(budget, attempt, &cancel)
+                .unwrap_err()
+                .reason,
             "timeout"
         );
+        // In-process replay uses the invocation budget as its only deadline,
+        // including when scheduling has already exhausted the attempt deadline.
+        let replay = crate::http::test_hooks::Transport::replay(
+            crate::http::test_hooks::Replay::new(Vec::new()),
+        )
+        .unwrap();
+        permit
+            .before_send(budget, replay.attempt_deadline(attempt, budget), &cancel)
+            .unwrap();
     }
 }

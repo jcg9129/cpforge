@@ -176,3 +176,104 @@ async fn exhausted_budget_is_sticky_even_for_later_logical_requests() {
     }
     assert_eq!(dispatcher.wire_requests(), 0);
 }
+
+#[cfg(feature = "http-test-hooks")]
+#[tokio::test]
+async fn replay_receives_and_decodes_after_the_attempt_deadline() {
+    use crate::http::{
+        permit::Timing,
+        test_hooks::{Exchange, Replay, Transport},
+    };
+    use std::time::Duration;
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        // Expire the attempt without sleeping or relying on runner load. Use
+        // several chunks so both receive and incremental decoding are covered.
+        let body = vec![b'x'; super::super::body::WIRE_STEP * 2 + 1];
+        let replay = Replay::new(vec![Exchange {
+            url: "https://cses.fi/task/1".into(),
+            conditional: false,
+            status: 200,
+            headers: HeaderMap::new(),
+            body: body.clone(),
+        }]);
+        let transport = Transport::replay(replay.clone()).unwrap();
+        let timing = Timing::default();
+        let budget = Instant::now() + Duration::from_secs(60);
+        let expired_attempt = Instant::now() - Duration::from_secs(1);
+        let attempt = transport.attempt_deadline(expired_attempt, budget);
+        assert_eq!(attempt, budget);
+        let cancel = CancelToken::new();
+        let request = transport
+            .client()
+            .get("https://cses.fi/task/1")
+            .unwrap()
+            .build()
+            .unwrap();
+        let mut connect_failed = false;
+        let wire = bounded(
+            transport.execute(request, &mut connect_failed, &timing),
+            budget,
+            attempt,
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert!(!connect_failed);
+        let WireResponse::Replay(mut wire) = wire else {
+            panic!("expected replay response");
+        };
+        let mut wire_bytes = 0;
+        let decoded = read_body(
+            wire.as_mut(),
+            200,
+            budget,
+            attempt,
+            &cancel,
+            &timing,
+            &mut wire_bytes,
+        )
+        .await
+        .unwrap();
+        assert_eq!(decoded, body);
+        assert_eq!(wire_bytes, body.len() as u64);
+        replay.assert_finished(1);
+
+        // Exempting the attempt must not exempt the invocation budget or
+        // cancellation, including while consuming the replayed body.
+        let expired_budget = Instant::now() - Duration::from_secs(1);
+        assert_eq!(
+            read_body(
+                wire.as_mut(),
+                200,
+                expired_budget,
+                transport.attempt_deadline(expired_attempt, expired_budget),
+                &cancel,
+                &timing,
+                &mut wire_bytes,
+            )
+            .await
+            .unwrap_err()
+            .reason,
+            "budget"
+        );
+        cancel.cancel();
+        assert_eq!(
+            read_body(
+                wire.as_mut(),
+                200,
+                budget,
+                attempt,
+                &cancel,
+                &timing,
+                &mut wire_bytes,
+            )
+            .await
+            .unwrap_err()
+            .class,
+            "cancelled"
+        );
+    })
+    .await
+    .expect("replay deadline watchdog");
+}
