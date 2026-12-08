@@ -670,7 +670,9 @@ Common type `Submission`:
 
 Serialized bound 16 942 B ≤ **17 KiB** (17 408 B; the 16 file entries
 of 521 B dominate); report §3.7 adds it to the header bound of a `submit`
-job and to the `submit` document.
+job and to the `submit` document. The 16 942 B figure is a conservative
+sum: the canonical encoder's structural maximum is 16 809 B, because a
+native summary never reaches the slack the per-member sum allows.
 
 - **Source copy**, `--json`: the document `{"schema":1,"document":
   "submit","platform":…,"problem":pident,"submission":Submission,
@@ -1018,7 +1020,7 @@ seam: the same job plan, the same `D` lifecycle, the same checker.
 | Id | Case | Expected |
 |---|---|---|
 | SB-R1 | `submit.json` (source copy), `submit_stage.json` (stage `job_report`) fixtures | encoder vectors and the Python oracle round trip |
-| SB-R2 | worst-case `Submission` (16 files with 128-byte names of escaped characters, `nsum` maxima) | serialized ≤ 17 408 B, and the computed 16 942 B is reached by the vector |
+| SB-R2 | worst-case `Submission` (16 files with 128-byte names of escaped characters, `nsum` maxima) | serialized exactly 16 809 B (the structural maximum) ≤ the conservative sum 16 942 B ≤ 17 408 B, asserted by the Rust vector and independently by the Python oracle |
 | SB-R3 | exit precedence: `submit_version_mismatch` → 7; `submit_failed` → 3; `published{current:false}` + `passed` → 9; `not_published` + `passed` → 8; machine-output delivery failure with any of those → 11; internal failure + delivery failure → 70; forced cancellation + delivery failure → R §5.3 status; orderly cancellation + delivery failure → 11 (R §5.2 pairs) | each status |
 
 ## 15. Amendments to other documents
