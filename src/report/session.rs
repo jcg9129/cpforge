@@ -262,7 +262,7 @@ pub fn interactive_outcome(input: &InteractiveInput<'_>) -> InteractiveOutcome {
         test: input.test,
         solution: input.solution,
         interactor: input.interactor,
-        solution_status: input.record.events.iter().find_map(|e| match e.fact {
+        solution_status: input.record.iter().find_map(|e| match e.fact {
             Fact::RootExited {
                 role: Role::S,
                 status,
