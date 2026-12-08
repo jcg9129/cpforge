@@ -837,3 +837,54 @@ async fn si_3_20_permit_directory_selection_and_invalid_environment() {
         server.finish(0).await;
     }
 }
+
+#[tokio::test]
+async fn actual_refused_connects_retry_three_times() {
+    // Reserve the port without listening, so another test cannot take it and
+    // every real TCP connect gets ECONNREFUSED/WSAECONNREFUSED.
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved
+        .bind((std::net::Ipv4Addr::LOCALHOST, 0).into())
+        .unwrap();
+    let address = reserved.local_addr().unwrap();
+    // Use the full 10 s connect / 30 s attempt deadlines: Windows can take
+    // longer than the usual fixture's scaled 1 s to report a refusal.
+    let mut unscaled = timing();
+    unscaled.test.divisor = 1;
+    let mut fixture = Fixture::with_timing(address, unscaled);
+    let result = fixture.get().await;
+    class_traced(&result, ("network", "transport"), &fixture.dispatcher, None);
+    let failure = result.unwrap_err();
+    assert_eq!(failure.http_status, None);
+    assert_eq!(failure.retry_at_ms, None);
+    assert_eq!(fixture.dispatcher.counts.connection_attempts, 3);
+    assert_eq!(fixture.dispatcher.counts.retries, 2);
+    assert_eq!(fixture.dispatcher.wire_requests(), 0);
+    fixture.expiry(Some(("http.t_end", 8000)));
+    let samples = fixture.samples.lock().unwrap();
+    assert_eq!(samples.len(), 3);
+    assert!(samples[1]["http.t_send"] >= samples[0]["http.t_end"] + 2000);
+    assert!(samples[2]["http.t_send"] >= samples[1]["http.t_end"] + 4000);
+    let diagnostics = fixture
+        .dispatcher
+        .permits
+        .timing
+        .test
+        .diagnostics
+        .0
+        .lock()
+        .unwrap();
+    assert_eq!(diagnostics.len(), 3);
+    for attempt in diagnostics.iter() {
+        assert_eq!(attempt.outcome, Some(("network", "transport")));
+        assert_eq!(attempt.body_received, 0);
+        assert!(
+            attempt
+                .error_sources
+                .iter()
+                .any(|source| source.contains("ConnectionRefused")),
+            "{attempt:?}"
+        );
+    }
+    drop(reserved);
+}

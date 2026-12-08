@@ -36,8 +36,6 @@ def document(problem, wire_count=1):
 
 def failed_document(problem, site_class, reason=None, wire_count=1):
     doc = document(problem, wire_count)
-    if site_class == "network" and reason == "dns":
-        doc["network"]["connection_attempts"] = 1
     doc["problems"][0].update(
         outcome="failed", provenance=None, txn=None,
         failure={"class": site_class, "reason": reason, "http_status": None,

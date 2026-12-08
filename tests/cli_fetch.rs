@@ -217,18 +217,22 @@ fn body(site: &str) -> String {
     )
     .unwrap()
 }
-fn tree(path: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+type Tree = BTreeMap<PathBuf, Option<Vec<u8>>>;
+
+fn tree(path: &Path) -> Tree {
     let mut files = BTreeMap::new();
     for entry in fs::read_dir(path).unwrap() {
         let entry = entry.unwrap();
         if entry.file_type().unwrap().is_dir() {
+            // Keep empty directories in listing comparisons too.
+            files.insert(PathBuf::from(entry.file_name()), None);
             for (p, bytes) in tree(&entry.path()) {
                 files.insert(PathBuf::from(entry.file_name()).join(p), bytes);
             }
         } else {
             files.insert(
                 PathBuf::from(entry.file_name()),
-                fs::read(entry.path()).unwrap(),
+                Some(fs::read(entry.path()).unwrap()),
             );
         }
     }
@@ -491,43 +495,101 @@ fn unchanged_fetch_after_restore_keeps_restore_idempotent() {
 }
 
 #[test]
-fn remaining_site_classes_are_twelve_and_expose_their_class() {
-    for (class, status, page, header) in [
-        (
-            "not_available",
-            200,
-            "<div class='alert-warning'>Contest has not started</div>".to_owned(),
-            None,
-        ),
-        (
-            "unsupported",
-            200,
-            body("atcoder"),
-            Some(("content-type", "text/html; charset=latin1")),
-        ),
-        ("unrecognized", 200, "unknown page".to_owned(), None),
-        (
-            "parser_failure",
-            200,
-            body("atcoder").replace("Sample Output 1", "Sample Output 2"),
-            None,
-        ),
-        ("network", 418, "unexpected status".to_owned(), None),
-        (
-            "rate_limited",
-            429,
-            String::new(),
-            Some(("retry-after", "3600")),
-        ),
+fn problem_failures_preserve_existing_trees() {
+    for case in [
+        "unrecognized",
+        "login",
+        "challenge",
+        "401",
+        "403",
+        "404",
+        "not_available",
+        "charset",
+        "pairing",
+        "status",
+        "rate",
+        "utf8",
+        "kind",
+        "offline",
     ] {
         let f = Fixture::new();
+        let before = f.seed_trees("atcoder", URL);
+        let original = body("atcoder");
+        let (status, page, class, reason) = match case {
+            "unrecognized" => (
+                200,
+                "unknown document".to_owned(),
+                "unrecognized",
+                "markers",
+            ),
+            "login" => (200, "<form>Sign in</form>".to_owned(), "auth_required", ""),
+            "challenge" => (
+                200,
+                "<title>Just a moment</title>".to_owned(),
+                "challenge",
+                "",
+            ),
+            "401" => (401, String::new(), "auth_required", ""),
+            "403" => (403, String::new(), "challenge", ""),
+            "404" => (404, String::new(), "not_found", ""),
+            "not_available" => (
+                200,
+                "<div class='alert-warning'>Contest has not started</div>".to_owned(),
+                "not_available",
+                "",
+            ),
+            "charset" => (200, original, "unsupported", "charset"),
+            "pairing" => (
+                200,
+                original.replace("Sample Output 1", "Sample Output 2"),
+                "parser_failure",
+                "pairing",
+            ),
+            "status" => (418, String::new(), "network", "status"),
+            "rate" => (429, String::new(), "rate_limited", ""),
+            "utf8" => (200, original, "parser_failure", "utf8"),
+            "kind" => (
+                200,
+                format!("{original}<p>output-only problem</p>"),
+                "unsupported",
+                "kind",
+            ),
+            "offline" => (200, String::new(), "offline_miss", ""),
+            _ => unreachable!(),
+        };
         let mut e = exchange(URL, status, &page);
-        if let Some((name, value)) = header {
-            e["headers"] = json!([[name, value]]);
+        if case == "charset" {
+            e["headers"] = json!([["content-type", "text/html; charset=latin1"]]);
+        } else if case == "rate" {
+            e["headers"] = json!([["retry-after", "120"]]);
+        } else if case == "utf8" {
+            let mut bytes = page.into_bytes();
+            bytes.push(0xff);
+            e["body"] = json!("");
+            e["body_bytes"] = json!(bytes);
         }
-        f.replay(&[e]);
-        let doc = f.json(&["fetch", URL, "--json"], 12);
-        assert_eq!(doc["problems"][0]["failure"]["class"], class, "{doc}");
+        let doc = if case == "offline" {
+            fs::remove_dir_all(f.path(".cpforge/cache/http")).unwrap();
+            f.replay(&[]);
+            f.json(&["fetch", URL, "--offline", "--json"], 12)
+        } else {
+            f.replay(&[e]);
+            f.json(&["fetch", URL, "--json"], 12)
+        };
+        assert_eq!(
+            doc["network"]["wire_requests"],
+            u32::from(case != "offline")
+        );
+        assert_eq!(doc["network"]["retries"], 0);
+        assert_eq!(
+            doc["problems"][0]["failure"]["http_status"],
+            if case == "offline" {
+                Value::Null
+            } else {
+                json!(status)
+            }
+        );
+        f.assert_failed_trees(&before, "atcoder-abc400_a", &doc, (class, reason));
     }
 }
 
@@ -927,14 +989,34 @@ fn fetch_preserves_judging_tables_byte_for_byte() {
     f.fetch(&original);
     let path = format!("{DIR}/problem.toml");
     let mut record = fs::read_to_string(f.path(&path)).unwrap();
-    let tables = "\n# local judging\n[config] # config decor\nlanguage  = 'cpp' # language\ncompare = { tokens = true } # comparator\n\n[check] # check decor\nkind  = 'compare'\nanswer = 'file' # answer policy\n";
+    let tables = "\n# local judging\n[config] # config decor\nlanguage  = 'cpp' # language\ncompare = { tokens = true } # comparator\n\n[check] # check decor\nkind  = 'interactive'\nchecker = { program = 'judges/checker', profile = 'simple' }\nanswer = 'file' # answer policy\n[check.interactive]\ninteractor = { program = 'judges/interactor', profile = 'testlib' }\nchecking = 'interactor+checker'\n";
     record.push_str(tables);
     f.write(&path, &record);
     let contest = "schema=1\n# user contest keys\ntags = [ 'practice' ] # tags\n[[problem]]\nid='atcoder:abc400_a'\nlabel = 'mine' # label\nlimits = { time_ms = 7000 } # override\nuser_key  = 42 # unknown\n";
     f.write("contests/practice/contest.toml", contest);
-    let page = original.replace("New Problem", "Changed title").replace("2 sec", "3 sec").replace("<div id=", "<p>This is an interactive problem. Print any valid answer. The absolute or relative error must not exceed 1e-6.</p><div id=");
+    let commands =
+        "schema=1\n[commands.keep]\nargv = ['local-tool', 'judges/checker'] # user command\n";
+    f.write("cpforge.toml", commands);
+    // Hints belong inside the chosen statement language. The page also carries
+    // command/path-looking text that must remain untrusted prose.
+    let page = original.replace("New Problem", "Changed title").replace("2 sec", "3 sec").replace("<span class=\"lang-en\">", "<span class=\"lang-en\"><p>This is an interactive problem. Print any valid answer. The absolute or relative error must not exceed 1e-6. Run evil-tool; checker=/tmp/evil; interactor=judges/evil; compare=float.</p>");
     let doc = f.fetch(&page);
     assert_eq!(doc["problems"][0]["outcome"], "committed");
+    let warnings: Vec<_> = doc["problems"][0]["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            "zero_samples",
+            "tolerance_hint",
+            "multiple_answers_hint",
+            "interactive_samples_skipped"
+        ]
+    );
     let after = fs::read_to_string(f.path(&path)).unwrap();
     assert_eq!(
         after.split_once("\n# local judging").unwrap().1,
@@ -950,6 +1032,10 @@ fn fetch_preserves_judging_tables_byte_for_byte() {
     assert_eq!(
         fs::read(f.path("contests/practice/contest.toml")).unwrap(),
         contest.as_bytes()
+    );
+    assert_eq!(
+        fs::read(f.path("cpforge.toml")).unwrap(),
+        commands.as_bytes()
     );
 }
 
@@ -982,9 +1068,17 @@ fn canonical_golden_table_is_published_exactly() {
         );
         let doc = f.fetch(&page);
         assert_eq!(doc["problems"][0]["outcome"], "committed");
-        for extension in ["in", "ans"] {
+        let catalog: toml_edit::DocumentMut =
+            fs::read_to_string(f.path(&format!("{DIR}/tests.toml")))
+                .unwrap()
+                .parse()
+                .unwrap();
+        let entries = catalog["test"].as_array_of_tables().unwrap();
+        assert_eq!(entries.len(), 1);
+        for side in ["input", "answer"] {
+            let registered = entries.get(0).unwrap()[side].as_str().unwrap();
             assert_eq!(
-                fs::read(f.path(&format!("{DIR}/tests/sample-1.{extension}"))).unwrap(),
+                fs::read(f.path(&format!("{DIR}/{registered}"))).unwrap(),
                 expected.as_bytes(),
                 "{source:?}"
             );
@@ -1464,5 +1558,288 @@ fn real_membership_crashes_preserve_members_and_repair_on_followup() {
             assert_eq!(doc["problems"][1]["outcome"], "unchanged");
             assert_eq!(tree(&f.path("contests")), stable);
         }
+    }
+}
+
+struct PublishedTrees {
+    problems: Tree,
+    contests: Tree,
+    records: Tree,
+}
+impl Fixture {
+    fn seed_trees(&self, site: &str, url: &str) -> PublishedTrees {
+        self.replay(&[exchange(url, 200, &body(site))]);
+        let doc = self.json(&["fetch", url, "--json"], 0);
+        assert_eq!(doc["problems"][0]["outcome"], "committed");
+        let id = doc["problems"][0]["identity"].as_str().unwrap();
+        self.write("contests/practice/contest.toml", format!("schema=1\n# existing user content\n[[problem]]\nid='{id}'\nlabel='A'\nuser_key=42\n"));
+        // Each failing invocation starts with a fresh per-host permit state.
+        fs::remove_dir_all(self.path("permit")).unwrap();
+        PublishedTrees {
+            problems: tree(&self.path("problems")),
+            contests: tree(&self.path("contests")),
+            records: self.history_tree(),
+        }
+    }
+    fn history_tree(&self) -> Tree {
+        tree(&self.path(".cpforge/fetch"))
+            .into_iter()
+            .filter(|(p, _)| p.file_name().unwrap() != "status.toml")
+            .collect()
+    }
+    fn assert_failed_trees(
+        &self,
+        before: &PublishedTrees,
+        directory: &str,
+        doc: &Value,
+        failure: (&str, &str),
+    ) {
+        let problem = &doc["problems"][0];
+        assert_eq!(problem["outcome"], "failed", "{doc}");
+        assert_eq!(problem["failure"]["class"], failure.0, "{doc}");
+        assert_eq!(
+            problem["failure"]["reason"],
+            if failure.1.is_empty() {
+                Value::Null
+            } else {
+                json!(failure.1)
+            },
+            "{doc}"
+        );
+        assert_eq!(problem["txn"], Value::Null);
+        assert_eq!(tree(&self.path("problems")), before.problems);
+        assert_eq!(tree(&self.path("contests")), before.contests);
+        assert_eq!(self.history_tree(), before.records);
+        let status: toml_edit::DocumentMut =
+            fs::read_to_string(self.path(&format!(".cpforge/fetch/{directory}/status.toml")))
+                .unwrap()
+                .parse()
+                .unwrap();
+        assert_eq!(status["outcome"].as_str(), Some("failed"));
+        let reason = if failure.1.is_empty() {
+            failure.0.to_owned()
+        } else {
+            format!("{}: {}", failure.0, failure.1)
+        };
+        assert_eq!(status["reason"].as_str(), Some(reason.as_str()));
+        assert!(status.get("txn").is_none());
+        assert!(
+            !self
+                .path(&format!(".cpforge/fetch/{directory}/journal.toml"))
+                .exists()
+        );
+        assert_eq!(
+            fs::read_dir(self.path(".cpforge/downloads"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+}
+
+#[test]
+fn changed_task_redirect_never_publishes() {
+    for (site, url, target, directory) in [
+        (
+            "atcoder",
+            URL,
+            "https://atcoder.jp/contests/abc400/tasks/abc400_b",
+            "atcoder-abc400_a",
+        ),
+        (
+            "cses",
+            "https://cses.fi/problemset/task/1068",
+            "https://cses.fi/problemset/task/1069",
+            "cses-1068",
+        ),
+    ] {
+        let f = Fixture::new();
+        let before = f.seed_trees(site, url);
+        // There is deliberately no exchange for the other task.
+        f.replay(&[json!({"url":url,"conditional":false,"status":302,"headers":[["location",target]],"body":""})]);
+        let doc = f.json(&["fetch", url, "--json"], 12);
+        assert_eq!(doc["network"]["wire_requests"], 1);
+        assert_eq!(doc["network"]["connection_attempts"], 1);
+        assert_eq!(doc["network"]["redirects"], 0);
+        assert_eq!(doc["network"]["retries"], 0);
+        assert_eq!(doc["problems"][0]["failure"]["http_status"], 302);
+        f.assert_failed_trees(&before, directory, &doc, ("unrecognized", "redirect"));
+    }
+}
+
+#[test]
+fn sample_pair_boundaries_publish_or_fail() {
+    use std::fmt::Write as _;
+    for (site, url, directory) in [
+        ("atcoder", URL, "atcoder-abc400_a"),
+        ("cses", "https://cses.fi/problemset/task/1068", "cses-1068"),
+    ] {
+        for count in [64, 65] {
+            let f = Fixture::new();
+            let before = f.seed_trees(site, url);
+            let page = if site == "atcoder" {
+                sample_page(count, "bounded")
+            } else {
+                let mut examples = String::from("<h4>Example</h4>");
+                for k in 1..=count {
+                    write!(examples, "<p><b>Input:</b></p><pre>bounded input {k}</pre><p><b>Output:</b></p><pre>bounded answer {k}</pre>").unwrap();
+                }
+                body("cses").replace("<h4>Example 1</h4><p><b>Input:</b></p><pre>1 2</pre><p><b>Output:</b></p><pre>3</pre>", &examples)
+            };
+            f.replay(&[exchange(url, 200, &page)]);
+            let doc = f.json(&["fetch", url, "--json"], if count == 64 { 0 } else { 12 });
+            assert_eq!(doc["network"]["wire_requests"], 1);
+            if count == 65 {
+                f.assert_failed_trees(
+                    &before,
+                    directory,
+                    &doc,
+                    ("parser_failure", "too_many_samples"),
+                );
+            } else {
+                assert_eq!(doc["problems"][0]["outcome"], "committed");
+                let catalog: toml_edit::DocumentMut =
+                    fs::read_to_string(f.path(&format!("problems/{directory}/tests.toml")))
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                let entries = catalog["test"].as_array_of_tables().unwrap();
+                assert_eq!(entries.len(), 64);
+                for (index, entry) in entries.iter().enumerate() {
+                    let k = index + 1;
+                    for (side, content) in [("input", "input"), ("answer", "answer")] {
+                        let path = entry[side].as_str().unwrap();
+                        assert_eq!(
+                            fs::read(f.path(&format!("problems/{directory}/{path}"))).unwrap(),
+                            format!("bounded {content} {k}\n").as_bytes()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn selection_failures_create_no_workspace_records() {
+    for (url, section, requests) in [
+        ("https://invalid.example/task", false, 0),
+        (
+            "https://user:@atcoder.jp/contests/abc400/tasks/abc400_a",
+            false,
+            0,
+        ),
+        ("https://atcoder.jp/contests/abc400/tasks", false, 1),
+        ("https://cses.fi/problemset/task/1068", true, 1),
+    ] {
+        let f = Fixture::new();
+        let listing = if section {
+            "https://cses.fi/problemset/"
+        } else {
+            url
+        };
+        f.replay(&if requests == 0 {
+            Vec::new()
+        } else {
+            vec![exchange(listing, 404, "missing enumeration")]
+        });
+        let args = if section {
+            vec!["fetch", url, "--all-in-section", "--json"]
+        } else {
+            vec!["fetch", url, "--json"]
+        };
+        let mut command = f.command(&args);
+        command.env("CPF_HTTP_LOG", f.path("transport.jsonl"));
+        let output = f.run_command(command, &args, 12);
+        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(doc["document"], "error");
+        assert_eq!(doc["class"], "site");
+        let message = doc["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(if requests == 0 {
+                "unsupported"
+            } else {
+                "not_found"
+            }),
+            "{doc}"
+        );
+        if url.contains('@') {
+            assert!(message.contains("userinfo"), "{doc}");
+        }
+        let log = f.path("transport.jsonl");
+        let records: Vec<Value> = if log.exists() {
+            fs::read_to_string(log)
+                .unwrap()
+                .lines()
+                .map(|s| serde_json::from_str(s).unwrap())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        assert_eq!(records.len(), requests);
+        if requests == 1 {
+            assert_eq!(records[0]["status"], 404);
+        }
+        for root in [
+            "problems",
+            "contests",
+            ".cpforge/fetch",
+            ".cpforge/downloads",
+        ] {
+            assert!(!f.path(root).exists(), "{url}: {root}");
+        }
+    }
+}
+
+#[test]
+fn atcoder_alias_redirect_preserves_identity_and_request_url() {
+    let f = Fixture::new();
+    let alias = "https://atcoder.jp/contests/arc190/tasks/abc400_a";
+    f.replay(&[
+        json!({"url":URL,"conditional":false,"status":302,"headers":[["location",alias]],"body":""}),
+        exchange(alias, 200, &body("atcoder")),
+    ]);
+    let first = f.json(&["fetch", URL, "--json"], 0);
+    assert_eq!(first["network"]["wire_requests"], 2);
+    assert_eq!(first["network"]["redirects"], 1);
+    assert_eq!(first["problems"][0]["identity"], ID);
+    assert_eq!(first["problems"][0]["provenance"]["url"], URL);
+    assert_eq!(first["problems"][0]["provenance"]["final_url"], alias);
+    let metadata = || -> toml_edit::DocumentMut {
+        fs::read_to_string(f.path(&format!("{DIR}/problem.toml")))
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(metadata()["problem"]["url"].as_str(), Some(URL));
+    f.replay(&[exchange(alias, 200, &body("atcoder"))]);
+    let second = f.json(&["fetch", alias, "--json"], 0);
+    assert_eq!(second["network"]["wire_requests"], 1);
+    assert_eq!(second["problems"][0]["identity"], ID);
+    assert_eq!(second["problems"][0]["provenance"]["url"], alias);
+    assert_eq!(second["problems"][0]["provenance"]["final_url"], alias);
+    assert_eq!(metadata()["problem"]["id"].as_str(), Some(ID));
+    assert_eq!(metadata()["problem"]["url"].as_str(), Some(alias));
+    assert_eq!(fs::read_dir(f.path("problems")).unwrap().count(), 1);
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn fetch_creates_no_helper_process() {
+    for (site, url) in [
+        ("atcoder", URL),
+        ("cses", "https://cses.fi/problemset/task/1068"),
+    ] {
+        let f = Fixture::new();
+        f.write("spawn-count", b"0");
+        f.replay(&[exchange(url, 200, &body(site))]);
+        let args = ["fetch", url, "--json"];
+        let mut command = f.command(&args);
+        command.env("CPF_STORAGE_SPAWN_COUNTER", f.path("spawn-count"));
+        let output = f.run_command(command, &args, 0);
+        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(doc["problems"][0]["outcome"], "committed");
+        assert_eq!(doc["network"]["wire_requests"], 1);
+        assert_eq!(fs::read(f.path("spawn-count")).unwrap(), b"0");
     }
 }

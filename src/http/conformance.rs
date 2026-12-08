@@ -598,3 +598,88 @@ async fn replay_uses_permits_redirects_conditionals_and_decoding() {
 }
 
 mod outcomes;
+
+#[tokio::test]
+async fn si_1_06_redirect_userinfo_stops_after_one_request() {
+    for userinfo in ["user:pass@", "user:@", "@", ":@"] {
+        let target = format!("https://{userinfo}cses.fi/target");
+        let server = Server::start(vec![
+            Reply::new(302).header("Location", &target).path("/task/1"),
+        ])
+        .await;
+        let mut fixture = Fixture::new(server.address);
+        let result = fixture.get().await;
+        class(
+            &result,
+            ("network", "redirect_userinfo"),
+            &fixture.dispatcher,
+            &server,
+        );
+        assert_eq!(result.unwrap_err().http_status, Some(302));
+        assert_eq!(fixture.dispatcher.counts.connection_attempts, 1);
+        assert_eq!(fixture.dispatcher.counts.redirects, 0);
+        assert_eq!(fixture.dispatcher.counts.retries, 0);
+        fixture.expiry(None);
+        let requests = server.finish(1).await;
+        assert!(requests[0].text.starts_with("GET /task/1 HTTP/1.1\r\n"));
+    }
+}
+
+#[tokio::test]
+async fn si_1_03_direct_http_dispatch_never_connects() {
+    let server = Server::start(vec![]).await;
+    let mut fixture = Fixture::new(server.address);
+    let result = fixture
+        .dispatcher
+        .get(
+            Host::Cses,
+            "http://cses.fi/task/1",
+            &Identity,
+            None,
+            &CancelToken::new(),
+        )
+        .await;
+    class(&result, ("network", "url"), &fixture.dispatcher, &server);
+    assert_eq!(fixture.dispatcher.wire_requests(), 0);
+    assert_eq!(fixture.dispatcher.counts.connection_attempts, 0);
+    assert_eq!(fixture.dispatcher.counts.retries, 0);
+    assert_eq!(server.trace.lock().unwrap().connections, 0);
+    assert_eq!(fs::read_dir(&fixture.directory.0).unwrap().count(), 0);
+    assert!(fixture.samples.lock().unwrap().is_empty());
+    server.finish(0).await;
+}
+
+#[tokio::test]
+async fn dns_failure_is_classified_without_retry() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct FailingResolver(Arc<AtomicUsize>);
+    impl reqwest::dns::Resolve for FailingResolver {
+        fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+            assert_eq!(name.as_str(), "cses.fi");
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                Err(std::io::Error::new(std::io::ErrorKind::NotFound, "fixture DNS refusal").into())
+            })
+        }
+    }
+    let server = Server::start(vec![]).await;
+    let mut fixture = Fixture::new(server.address);
+    let resolutions = Arc::new(AtomicUsize::new(0));
+    let client = super::client::for_test_resolver(FailingResolver(resolutions.clone())).unwrap();
+    fixture.dispatcher = fixture
+        .dispatcher
+        .with_test_transport(Transport::from_client(client));
+    let result = fixture.get().await;
+    class(&result, ("network", "dns"), &fixture.dispatcher, &server);
+    let failure = result.unwrap_err();
+    assert_eq!(failure.http_status, None);
+    assert_eq!(failure.retry_at_ms, None);
+    assert_eq!(resolutions.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.dispatcher.wire_requests(), 0);
+    assert_eq!(fixture.dispatcher.counts.connection_attempts, 0);
+    assert_eq!(fixture.dispatcher.counts.retries, 0);
+    assert_eq!(server.trace.lock().unwrap().connections, 0);
+    assert_eq!(fixture.samples.lock().unwrap().len(), 1);
+    fixture.expiry(None);
+    server.finish(0).await;
+}

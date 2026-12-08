@@ -12,12 +12,66 @@ async fn si_4_01_gateway_retry_success() {
 #[tokio::test]
 async fn si_4_02_exhausted_gateway_retries() {
     for status in [502, 504, 503] {
-        outcome(
-            vec![Reply::new(status).header("Retry-After", "bad"); 3],
-            ("network", "status"),
-            Some(("http.t_end", 800)),
-        )
-        .await;
+        let server = Server::start(vec![Reply::new(status).header("Retry-After", "bad"); 3]).await;
+        let mut fixture = Fixture::new(server.address);
+        let result = fixture.get().await;
+        class(&result, ("network", "status"), &fixture.dispatcher, &server);
+        assert_eq!(result.unwrap_err().http_status, Some(status));
+        assert_eq!(fixture.dispatcher.wire_requests(), 3);
+        assert_eq!(fixture.dispatcher.counts.retries, 2);
+        fixture.expiry(Some(("http.t_end", 800)));
+        let samples = fixture.samples.lock().unwrap().clone();
+        let requests = server.finish(3).await;
+        for (index, delay) in [200, 400].into_iter().enumerate() {
+            assert!(
+                requests[index + 1].arrival >= samples[index]["http.t_end"] + delay,
+                "status {status}, retry {}",
+                index + 1
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn mixed_retry_responses_use_last_class() {
+    for rate_last in [true, false] {
+        let replies = if rate_last {
+            vec![
+                Reply::new(502),
+                Reply::new(504),
+                Reply::new(429).header("Retry-After", "5"),
+            ]
+        } else {
+            vec![
+                Reply::new(429).header("Retry-After", "5"),
+                Reply::new(503).header("Retry-After", "5"),
+                Reply::new(502),
+            ]
+        };
+        let server = Server::start(replies).await;
+        let mut fixture = Fixture::new(server.address);
+        let result = fixture.get().await;
+        class(
+            &result,
+            if rate_last {
+                ("rate_limited", "")
+            } else {
+                ("network", "status")
+            },
+            &fixture.dispatcher,
+            &server,
+        );
+        assert_eq!(fixture.dispatcher.wire_requests(), 3);
+        assert_eq!(fixture.dispatcher.counts.retries, 2);
+        let expiry = fixture.expiry(Some(if rate_last {
+            ("http.t_headers", 500)
+        } else {
+            ("http.t_end", 800)
+        }));
+        let failure = result.unwrap_err();
+        assert_eq!(failure.http_status, Some(if rate_last { 429 } else { 502 }));
+        assert_eq!(failure.retry_at_ms, rate_last.then_some(expiry));
+        server.finish(3).await;
     }
 }
 #[tokio::test]

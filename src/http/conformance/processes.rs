@@ -18,24 +18,29 @@ impl Worker {
         mode: &str,
         divisor: u32,
     ) -> Self {
-        let result = directory.0.join(format!("{name}.result"));
-        let ready = directory.0.join(format!("{name}.ready"));
-        let snapshot = directory.0.join(format!("{name}.snapshot"));
-        let times = directory.0.join(format!("{name}.times"));
-        let child = Command::new(std::env::current_exe().unwrap())
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
             .args([
                 "--ignored",
                 "--exact",
                 "http::conformance::processes::worker",
                 "--nocapture",
             ])
-            .env("CPF_HTTP_PROCESS_BASE", &directory.0)
             .env("CPF_HTTP_PROCESS_ADDRESS", address.to_string())
-            .env("CPF_HTTP_PROCESS_NAME", name)
             .env("CPF_HTTP_PROCESS_HOST", host.name())
             .env("CPF_HTTP_PROCESS_COUNT", count.to_string())
             .env("CPF_HTTP_PROCESS_MODE", mode)
-            .env("CPF_HTTP_PROCESS_DIVISOR", divisor.to_string())
+            .env("CPF_HTTP_PROCESS_DIVISOR", divisor.to_string());
+        Self::start_command(directory, name, command)
+    }
+    fn start_command(directory: &Directory, name: &str, mut command: Command) -> Self {
+        let result = directory.0.join(format!("{name}.result"));
+        let ready = directory.0.join(format!("{name}.ready"));
+        let snapshot = directory.0.join(format!("{name}.snapshot"));
+        let times = directory.0.join(format!("{name}.times"));
+        let child = command
+            .env("CPF_HTTP_PROCESS_BASE", &directory.0)
+            .env("CPF_HTTP_PROCESS_NAME", name)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .spawn()
@@ -486,4 +491,97 @@ async fn si_3_07_kill_after_body_classification_recovers_pending() {
     assert_eq!(br["results"][0]["retry_at"].as_u64(), Some(since + 9000));
     assert_eq!(br["wire"], 0);
     server.finish(1).await;
+}
+
+#[tokio::test]
+async fn si_1_06_proxy_credentials_fail_before_connections() {
+    use std::net::{Ipv4Addr, TcpListener};
+    for variable in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        for userinfo in ["user:pass@", "user:@", "user@", "@", ":@"] {
+            let directory = Directory::new();
+            let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            origin.set_nonblocking(true).unwrap();
+            proxy.set_nonblocking(true).unwrap();
+            let address = origin.local_addr().unwrap();
+            let proxy_address = proxy.local_addr().unwrap();
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command.args([
+                "--ignored",
+                "--exact",
+                "http::conformance::processes::proxy_credentials_worker",
+                "--test-threads=1",
+                "--nocapture",
+            ]);
+            for key in [
+                "HTTPS_PROXY",
+                "https_proxy",
+                "ALL_PROXY",
+                "all_proxy",
+                "HTTP_PROXY",
+                "http_proxy",
+                "NO_PROXY",
+                "no_proxy",
+                "CPF_HTTP_LOG",
+            ] {
+                command.env_remove(key);
+            }
+            if variable != "HTTPS_PROXY" {
+                command.env("HTTPS_PROXY", format!("http://{proxy_address}"));
+            }
+            command
+                .env(variable, format!("http://{userinfo}{proxy_address}"))
+                .env("NO_PROXY", "*")
+                .env("CPF_HTTP_PROCESS_ADDRESS", address.to_string());
+            let mut worker = Worker::start_command(&directory, "proxy", command);
+            let result = worker.wait().await;
+            assert_eq!(
+                result,
+                serde_json::json!({"class":"network", "reason":"proxy_credentials", "wire":0, "connections":0, "retries":0})
+            );
+            assert_eq!(
+                origin.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+            assert_eq!(
+                proxy.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+            assert!(!directory.0.join("http").exists());
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "isolated singleton and proxy environment; launched by the parent test"]
+async fn proxy_credentials_worker() {
+    let base = PathBuf::from(std::env::var_os("CPF_HTTP_PROCESS_BASE").unwrap());
+    let name = std::env::var("CPF_HTTP_PROCESS_NAME").unwrap();
+    // No replacement transport: this exercises shared() and production proxy
+    // validation. The test build maps only the origin address to loopback.
+    let mut dispatcher = Dispatcher::new(PermitStore::new(base.clone(), timing()));
+    for _ in 0..2 {
+        let failure = tokio::time::timeout(
+            Duration::from_secs(3),
+            dispatcher.get(
+                Host::Cses,
+                "https://cses.fi/task/1",
+                &Identity,
+                None,
+                &CancelToken::new(),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(failure, Failure::network("proxy_credentials"));
+    }
+    fs::write(base.join(format!("{name}.result")), serde_json::to_vec(&serde_json::json!({"class":"network", "reason":"proxy_credentials", "wire":dispatcher.wire_requests(), "connections":dispatcher.counts.connection_attempts, "retries":dispatcher.counts.retries})).unwrap()).unwrap();
 }

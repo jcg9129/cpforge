@@ -99,6 +99,14 @@ fn build() -> Result<HttpClient, ClientError> {
     if let Some(proxy) = proxy {
         builder = builder.proxy(proxy);
     }
+    // Address-only routing for isolated singleton tests. Proxy validation above
+    // remains the production path, including overridden environment variables.
+    #[cfg(all(test, feature = "http-test-hooks"))]
+    if let Ok(address) = std::env::var("CPF_HTTP_PROCESS_ADDRESS") {
+        let address: std::net::SocketAddr = address.parse().expect("fixture address");
+        assert!(address.ip().is_loopback());
+        builder = builder.resolve("cses.fi", address);
+    }
     builder
         .build()
         .map(|client| HttpClient { client })
@@ -236,6 +244,16 @@ pub(crate) fn for_test_server_scaled(
         builder = builder.resolve(host, *address);
     }
     builder
+        .build()
+        .map_err(|error| ClientError::Build(error.into()))
+}
+
+#[cfg(all(test, feature = "http-test-hooks"))]
+pub(crate) fn for_test_resolver(
+    resolver: impl reqwest::dns::Resolve + 'static,
+) -> Result<Client, ClientError> {
+    builder(tls_config()?)
+        .dns_resolver(resolver)
         .build()
         .map_err(|error| ClientError::Build(error.into()))
 }

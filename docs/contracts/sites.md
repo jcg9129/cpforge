@@ -105,8 +105,10 @@ governs requests to the origin host; a proxy's `CONNECT` belongs to the
 same wire request.
 
 Consequence: one dispatcher call of the client writes at most one HTTP
-request. It may make several TCP connection attempts first (one per
-resolved address, hyper's connector); those are **connection attempts**,
+request. It may first open a connection: each call of the client's
+connector that is not served from its pool is one **connection attempt**
+(hyper's connector may try several resolved addresses inside one call;
+those are not observable through the pinned client and count once),
 counted separately (§3.1) and never a second request.
 
 Trust: the operating system store through the platform verifier; no
@@ -123,7 +125,7 @@ feature (§10.1).
   failure.
 - A **wire request** is one HTTP request written to a connection; the
   permit, spacing and budget count wire requests. **Connection attempts**
-  (TCP connects, including those of a proxy) are counted in the transport
+  (connector calls, §2.2; through a proxy, the connect to the proxy) are counted in the transport
   log and the `fetch` document but never spaced or budgeted separately.
 - Headers sent, exactly: `Host`; `User-Agent: cpforge/<version>`;
   `Accept: text/html`; `Accept-Encoding: gzip`; on a conditional request
@@ -908,7 +910,7 @@ unless stated.
   `CONNECT` without `Proxy-Authorization` and the origin one request
   without `Authorization`.
 - `SI-1.07` **Connection attempts**: a host name resolving to two addresses, the first
-  refusing → 2 connection attempts and 1 wire request in the transport log,
+  refusing → 1 connection attempt (one connector call) and 1 wire request in the transport log,
   permit and budget count 1.
 
 ### 10.2 Dispatcher

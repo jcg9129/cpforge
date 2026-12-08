@@ -189,6 +189,15 @@ pub struct Transport {
     attempts: Arc<std::sync::atomic::AtomicU32>,
 }
 impl Transport {
+    #[cfg(test)]
+    pub(crate) fn from_client(client: reqwest::Client) -> Self {
+        Self {
+            client: HttpClient::from_test_client(client),
+            replay: None,
+            connect_fault: None,
+            attempts: Arc::default(),
+        }
+    }
     /// No environment proxy or process singleton is consulted by fixtures.
     pub fn replay(replay: Replay) -> Result<Self, ClientError> {
         Ok(Self {

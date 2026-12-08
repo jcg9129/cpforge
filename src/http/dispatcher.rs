@@ -197,6 +197,12 @@ impl Dispatcher {
                     .map_err(|error| observed_transport_failure(error, &self.permits.timing))
             };
             let wire = bounded(transfer, deadline, attempt_deadline, cancel).await;
+            // A resolver failure happens before any TCP connect, including
+            // when resolving a proxy. Do not count it as a connection attempt.
+            if wire.as_ref().is_err_and(|error| error.reason == "dns") {
+                self.counts.connection_attempts -= 1;
+                connection_attempts -= 1;
+            }
             if connect_failed {
                 self.counts.wire_requests -= 1;
             }
