@@ -521,6 +521,10 @@ impl e::Context<'_> {
                 runs.push(retirement);
             }
             // R1 is the last record's finalization, before classification/folding.
+            #[cfg(any(test, feature = "storage-test-hooks"))]
+            for step in [RetirementStep::Finalize, RetirementStep::Classify] {
+                self.phase_point(Point::StressRetire { iteration: k, step });
+            }
             let decision = live.classify_batch(&BatchEvidence {
                 from_input,
                 runs: &evidence,
@@ -559,8 +563,18 @@ impl e::Context<'_> {
                     )),
                     _ => None,
                 });
-            let lease = live.begin_retirement(decision.class)?;
+            #[cfg(any(test, feature = "storage-test-hooks"))]
+            self.phase_point(Point::StressRetire {
+                iteration: k,
+                step: RetirementStep::Fold,
+            });
             report.fold(k, seed, decision, diagnostic);
+            #[cfg(any(test, feature = "storage-test-hooks"))]
+            self.phase_point(Point::StressRetire {
+                iteration: k,
+                step: RetirementStep::Disposition,
+            });
+            let lease = live.begin_retirement(decision.class)?;
             if let Some(replay) = &mut report.replay {
                 replay.reproduced = decision.class.token() == replay.original_class;
             }

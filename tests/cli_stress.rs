@@ -1,4 +1,7 @@
 //! Real search programs; Windows exercises the same command lines at its gate.
+#[path = "support/spec_digest.rs"]
+mod spec_digest;
+
 use cpforge::report::wire;
 use serde_json::Value;
 use std::fs;
@@ -264,21 +267,41 @@ fn st_r04_all_applicable_roles_build_once_in_contract_order() {
 }
 
 #[test]
-fn st_r05_generator_build_failure_admits_no_iteration() {
+fn failed_generator_build_skips_later_brute_build() {
     let f = Fixture::new();
     f.program("gen.cpp", "this is a syntax error\n");
+    f.program("brute.cpp", "int main() { return 0; }\n");
     f.problem("", "", "");
     let problem = fs::read_to_string(f.path("problems/A/problem.toml"))
         .unwrap()
         .replace(
             "sources = ['gen.py'], language = 'python'",
             "sources = ['gen.cpp'], language = 'cpp'",
+        )
+        .replace(
+            "sources = ['brute.py'], language = 'python'",
+            "sources = ['brute.cpp'], language = 'cpp'",
         );
     f.write("problems/A/problem.toml", &problem);
     if let Some(doc) = f.search(&["--seed", "1", "--iterations", "2"], 3) {
         assert_eq!(doc["result"]["primary_verdict"], "build_failed");
         assert_eq!(doc["stress"]["iterations"]["admitted"], "0");
         assert_eq!(doc["stress"]["stop"]["reason"], "build_failed");
+        assert_eq!(doc["stress"]["runs"], "0");
+        assert_eq!(doc["executions"].as_array().unwrap().len(), 2);
+        assert_eq!(doc["executions"][0]["coverage"]["kind"], "started");
+        assert_eq!(
+            doc["executions"][1]["coverage"],
+            serde_json::json!({"kind":"skipped", "reason":"build_not_succeeded"})
+        );
+        assert_eq!(doc["roles"][0]["role"], "generator");
+        assert_eq!(doc["roles"][0]["build"]["result"]["kind"], "failed");
+        assert_eq!(doc["roles"][1]["role"], "brute");
+        assert_eq!(
+            doc["roles"][1]["build"]["result"],
+            serde_json::json!({"kind":"skipped", "reason":"build_not_succeeded"})
+        );
+        assert!(!f.jobs()[0].join("r00001").join("spec.json").exists());
     }
 }
 
@@ -865,6 +888,36 @@ fn verify_failure(path: &Path) -> toml_edit::DocumentMut {
         manifest["id"].as_str(),
         path.file_name().and_then(|n| n.to_str())
     );
+    fn files(base: &Path, directory: &Path, result: &mut Vec<String>) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                files(base, &entry.path(), result);
+            } else {
+                let relative = entry
+                    .path()
+                    .strip_prefix(base)
+                    .unwrap()
+                    .components()
+                    .map(|c| c.as_os_str().to_str().unwrap().to_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if relative != "failure.toml" {
+                    result.push(relative);
+                }
+            }
+        }
+    }
+    let mut actual = Vec::new();
+    files(path, path, &mut actual);
+    actual.sort();
+    let listed: Vec<_> = manifest["file"]
+        .as_array_of_tables()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(actual, listed);
     let mut previous = String::new();
     for file in manifest["file"].as_array_of_tables().unwrap() {
         let name = file["path"].as_str().unwrap();
@@ -1505,3 +1558,279 @@ fn promotion_reports_native_refusals_and_post_commit_durability() {
 
 #[path = "cli_stress/replay.rs"]
 mod replay;
+
+#[test]
+fn interactive_stress_requires_brute_and_no_answer() {
+    let f = Fixture::new();
+    f.problem("", "[check]\nkind='interactive'\nanswer='none'\n[check.interactive]\nchecking='interactor'\ninteractor={sources=['int.py'],language='python',profile='testlib'}", "");
+    let valid = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    let seq = fs::read(f.path(".cpforge/job-seq")).unwrap();
+    for (document, diagnostic) in [
+        (
+            valid.replace(
+                "brute = { sources = ['brute.py'], language = 'python' }",
+                "",
+            ),
+            "stress.brute",
+        ),
+        (valid.replace("answer='none'", "answer='file'"), "answer"),
+    ] {
+        f.write("problems/A/problem.toml", &document);
+        let out = f.run(&["stress"], 7);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(diagnostic), "{stderr}");
+        if diagnostic == "answer" {
+            assert!(stderr.contains("none"), "{stderr}");
+        }
+        f.unchanged(&seq);
+    }
+}
+
+#[test]
+fn oracle_and_judge_failures_preserve_payloads() {
+    for judge in [false, true] {
+        let f = Fixture::new();
+        f.program("gen.py", "import sys\nsys.stdout.buffer.write(b'input payload\\n')\nsys.stderr.write('generator stderr')\n");
+        f.program("brute.py", if judge {
+            "import sys\nsys.stdout.write('brute payload\\n')\nsys.stderr.write('brute stderr')\n"
+        } else {
+            "import sys\nsys.stdout.write('brute payload\\n')\nsys.stderr.write('brute stderr')\nraise SystemExit(2)\n"
+        });
+        if judge {
+            f.program("main.py", "import sys\nsys.stdout.write('candidate payload\\n')\nsys.stderr.write('candidate stderr')\n");
+            f.program("check.py", "import sys\nsys.stderr.write('checker stderr')\nopen(sys.argv[4], 'w').write('<result outcome=\"fail\">judge payload</result>')\nraise SystemExit(3)\n");
+            f.problem("", "[check]\nkind='checker'\nchecker={sources=['check.py'],language='python',profile='testlib'}", "");
+        }
+        if let Some(doc) = f.search(&["--seed", "37", "--iterations", "1"], 5) {
+            Fixture::class(
+                &doc,
+                if judge {
+                    "judge_failure"
+                } else {
+                    "oracle_failure"
+                },
+                if judge {
+                    "declared_fail"
+                } else {
+                    "nonzero_exit"
+                },
+            );
+            let path = failure_path(&f, &doc, 0);
+            let manifest = verify_failure(&path);
+            assert_eq!(
+                manifest["class"].as_str(),
+                Some(if judge {
+                    "judge_failure"
+                } else {
+                    "oracle_failure"
+                })
+            );
+            assert_eq!(fs::read(path.join("input")).unwrap(), b"input payload\n");
+            assert_eq!(
+                fs::read(path.join("out").join("brute")).unwrap(),
+                b"brute payload\n"
+            );
+            assert_eq!(
+                fs::read(path.join("err").join("generator")).unwrap(),
+                b"generator stderr"
+            );
+            assert_eq!(
+                fs::read(path.join("err").join("brute")).unwrap(),
+                b"brute stderr"
+            );
+            assert_eq!(doc["stress"]["runs"], if judge { "4" } else { "2" });
+            if judge {
+                assert_eq!(manifest["answer"].as_str(), Some("out/brute"));
+                assert_eq!(
+                    fs::read(path.join("out").join("candidate")).unwrap(),
+                    b"candidate payload\n"
+                );
+                assert_eq!(
+                    fs::read(path.join("err").join("candidate")).unwrap(),
+                    b"candidate stderr"
+                );
+                assert_eq!(
+                    fs::read(path.join("err").join("checker")).unwrap(),
+                    b"checker stderr"
+                );
+                assert_eq!(
+                    fs::read(path.join("judge").join("checker").join("report")).unwrap(),
+                    b"<result outcome=\"fail\">judge payload</result>"
+                );
+            } else {
+                assert!(manifest.get("answer").is_none());
+                assert!(!path.join("out").join("candidate").exists());
+                assert!(!path.join("err").join("checker").exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn brute_default_cap_kills_overflow_before_candidate() {
+    let f = Fixture::new();
+    f.program(
+        "brute.py",
+        "import sys\nsys.stdout.buffer.write(b'x' * (64*1024*1024+1))\n",
+    );
+    f.program(
+        "main.py",
+        &format!(
+            "open({:?}, 'w').write('ran')\n",
+            f.path("candidate-started").to_str().unwrap()
+        ),
+    );
+    if let Some(doc) = f.search(&["--seed", "0", "--iterations", "1"], 5) {
+        Fixture::class(&doc, "oracle_failure", "output_budget");
+        assert_eq!(doc["stress"]["runs"], "2");
+        assert!(!f.path("candidate-started").exists());
+        let path = failure_path(&f, &doc, 0);
+        let manifest = verify_failure(&path);
+        assert!(manifest.get("answer").is_none());
+        assert_eq!(
+            fs::metadata(path.join("out").join("brute")).unwrap().len(),
+            67_108_864
+        );
+        let spec: Value = serde_json::from_slice(
+            &fs::read(
+                f.jobs()[0]
+                    .join("iterations")
+                    .join("0.brute")
+                    .join("spec.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(spec["stdout"]["budget"], "67108864");
+        assert_eq!(spec["stdout"]["on_exceed"], "kill");
+    }
+}
+
+#[test]
+fn saved_argv_and_build_identities_match_frozen_specs() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    f.program(
+        "main.cpp",
+        "#include <iostream>\nint main() { std::cout << \"wrong\\n\"; }\n",
+    );
+    f.program("brute.sh", "#!/bin/sh\ncat\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            f.path("problems/A/brute.sh"),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+    }
+    f.write("problems/A/problem.toml", "schema=1\n[problem]\nid='local:A'\n[config]\nlanguage='cpp'\n[stress]\ngenerator={sources=['gen.py'],language='python'}\nbrute={program='brute.sh'}\n");
+    let config = fs::read_to_string(f.path("user.toml")).unwrap();
+    f.write("user.toml", &format!("{config}\n[languages.cpp.run]\nargv=['{{artifact}}','candidate argument with spaces','--literal=42']\n[languages.python.run]\nargv=['python3','-B','{{source}}','role argument with spaces']\n"));
+    if let Some(doc) = f.search(&["--seed", "43", "--iterations", "1"], 1) {
+        let manifest = verify_failure(&failure_path(&f, &doc, 0));
+        let job = &f.jobs()[0];
+        let runs = manifest["run"].as_array_of_tables().unwrap();
+        assert_eq!(runs.len(), 3);
+        for run in runs {
+            let role = run["role"].as_str().unwrap();
+            let spec: Value = serde_json::from_slice(
+                &fs::read(
+                    job.join("iterations")
+                        .join(format!("0.{role}"))
+                        .join("spec.json"),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let expected: Vec<_> = std::iter::once(&spec["program"])
+                .chain(spec["args"].as_array().unwrap())
+                .map(|v| wire::decode_native(&serde_json::to_vec(v).unwrap()).unwrap())
+                .collect();
+            let actual: Vec<_> = run["argv"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| {
+                    let native = v.as_inline_table().unwrap();
+                    std::ffi::OsString::from(native.get("utf8").unwrap().as_str().unwrap())
+                })
+                .collect();
+            assert_eq!(actual, expected);
+            assert_eq!(
+                run["spec_sha256"].as_str(),
+                Some(spec_digest::published_spec_digest(&spec).as_str())
+            );
+            if role == "brute" {
+                assert_eq!(actual.len(), 1);
+            } else {
+                assert!(actual.iter().any(|arg| arg
+                    == if role == "candidate" {
+                        "candidate argument with spaces"
+                    } else {
+                        "role argument with spaces"
+                    }));
+            }
+        }
+        let builds = manifest["build"].as_array_of_tables().unwrap();
+        assert_eq!(builds.len(), 3);
+        for (index, (role, name)) in [
+            ("candidate", "main.cpp"),
+            ("generator", "gen.py"),
+            ("brute", "brute.sh"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let build = builds.get(index).unwrap();
+            assert_eq!(build["role"].as_str(), Some(role));
+            let base = if role == "candidate" {
+                job.join("inputs").join("src")
+            } else {
+                job.join("inputs").join("roles").join(role)
+            };
+            let bytes = fs::read(base.join(name)).unwrap();
+            let mut hash = Sha256::new();
+            hash.update(1_u64.to_le_bytes());
+            hash.update((name.len() as u64).to_le_bytes());
+            hash.update(name.as_bytes());
+            hash.update((bytes.len() as u64).to_le_bytes());
+            hash.update(&bytes);
+            assert_eq!(
+                build["content_sha256"].as_str(),
+                Some(format!("{:x}", hash.finalize()).as_str())
+            );
+            if role == "candidate" {
+                assert_eq!(build["origin"].as_str(), Some("built"));
+                let spec: Value = serde_json::from_slice(
+                    &fs::read(job.join("r00000").join("spec.json")).unwrap(),
+                )
+                .unwrap();
+                let digest = spec_digest::published_spec_digest(&spec);
+                assert_eq!(build["spec_sha256"].as_str(), Some(digest.as_str()));
+                assert_eq!(doc["executions"][0]["spec"]["digest"], digest);
+                assert_eq!(doc["build"]["result"]["kind"], "succeeded");
+            } else {
+                assert_eq!(
+                    build["origin"].as_str(),
+                    Some(if role == "brute" {
+                        "prebuilt"
+                    } else {
+                        "build_free"
+                    })
+                );
+                assert!(build.get("spec_sha256").is_none());
+                let evidence = doc["roles"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["role"] == role)
+                    .unwrap();
+                assert_eq!(
+                    evidence["capture"]["content_sha256"].as_str(),
+                    build["content_sha256"].as_str()
+                );
+            }
+        }
+    }
+}

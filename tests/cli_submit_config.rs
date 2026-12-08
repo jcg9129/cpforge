@@ -475,3 +475,38 @@ fn windows_stage_refusal_follows_configuration_and_precedes_phase_three() {
     let out = f.run(&["submit-prep"], 7);
     assert!(stderr(&out).contains("invalid version expect"));
 }
+
+#[test]
+fn workspace_and_selection_errors_precede_configuration() {
+    let f = Fixture::new();
+    f.write("user/config.toml", "this is not TOML [");
+    fs::remove_file(f.path("cpforge.toml")).unwrap();
+    let out = f.run(&["submit-prep", "--source-copy"], 8);
+    assert!(stderr(&out).contains("workspace"), "{out:?}");
+    f.workspace("");
+    fs::remove_file(f.path("problems/p/problem.toml")).unwrap();
+    let out = f.run(&["submit-prep", "--source-copy"], 8);
+    assert!(stderr(&out).contains("problem"), "{out:?}");
+}
+
+#[test]
+fn multi_file_and_unknown_kinds_refuse_before_storage() {
+    let f = Fixture::new();
+    for kind in ["multi-file", "unrecognized-kind"] {
+        f.problem(kind, "sources=['main.cpp']\n");
+        for stage in [false, true] {
+            if stage {
+                f.stage(&["{submit_file}"], "");
+            } else {
+                f.workspace("");
+            }
+            let out = f.run(&["submit-prep"], 7);
+            assert!(
+                stderr(&out).contains("unsupported in this version"),
+                "{kind}: {out:?}"
+            );
+            assert!(stderr(&out).contains(kind), "{out:?}");
+            assert!(!f.path(".cpforge/runs").exists());
+        }
+    }
+}

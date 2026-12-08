@@ -82,6 +82,7 @@ pub(crate) fn copy_text(text: &str, cancel: &crate::supervisor::CancelToken) -> 
             break;
         }
         let error = io::Error::last_os_error();
+        crate::storage::crash::clipboard_trace("clipboard.open_retry");
         if attempt == 9 {
             return Err(error);
         }

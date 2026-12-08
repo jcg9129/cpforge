@@ -143,6 +143,19 @@ fn source_copy_preserves_effective_solution_order_and_bytes() {
             );
         }
         let source_before = snapshot(&f.path("problems"));
+        #[cfg(all(unix, feature = "storage-test-hooks"))]
+        let value = {
+            let out = f
+                .command()
+                .args(["submit-prep", "--source-copy", "--json"])
+                .env("CPF_STORAGE_SPAWN_COUNTER", f.path("spawn-count"))
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            assert_eq!(fs::read_to_string(f.path("spawn-count")).unwrap(), "0");
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        };
+        #[cfg(not(all(unix, feature = "storage-test-hooks")))]
         let value = f.prepare();
         let submission = &value["submission"];
         assert_eq!(value["document"], "submit");
@@ -424,6 +437,8 @@ fn human_paths_and_submit_urls_follow_the_problem_identity_and_canonical_url() {
 fn collisions_partial_publication_and_durability_have_distinct_outcomes() {
     let f = Fixture::new("sources=['main.cpp']\n");
     let first = f.prepare();
+    let first_before = snapshot(&f.version(id(&first)));
+    let current_before = fs::read(f.path(".cpforge/submit/p/current")).unwrap();
     for (fault, code) in [("current", 9), ("uncertain", 0)] {
         let out = f
             .command()
@@ -436,10 +451,44 @@ fn collisions_partial_publication_and_durability_have_distinct_outcomes() {
         if code == 9 {
             assert_eq!(value["document"], "error");
             assert_eq!(f.current(), id(&first));
+            assert_eq!(
+                fs::read(f.path(".cpforge/submit/p/current")).unwrap(),
+                current_before
+            );
+            let versions: Vec<_> = fs::read_dir(f.path(".cpforge/submit/p"))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.starts_with("v-") && name != id(&first))
+                .collect();
+            assert_eq!(versions.len(), 1);
+            let manifest = f.manifest(&versions[0]);
+            assert_eq!(manifest["id"].as_str(), Some(versions[0].as_str()));
+            assert_eq!(manifest["mode"].as_str(), Some("source_copy"));
+            for key in ["input", "file"] {
+                let entries = manifest[key].as_array_of_tables().unwrap();
+                assert_eq!(entries.len(), 1);
+                let entry = entries.get(0).unwrap();
+                let bytes =
+                    fs::read(f.version(&versions[0]).join("files").join("main.cpp")).unwrap();
+                assert_eq!(bytes, b"int main() {}\n");
+                assert_eq!(entry["path"].as_str(), Some("main.cpp"));
+                assert_eq!(entry["bytes"].as_integer(), Some(bytes.len() as i64));
+                assert_eq!(
+                    entry["sha256"].as_str(),
+                    Some(format!("{:x}", Sha256::digest(&bytes)).as_str())
+                );
+            }
+            assert_eq!(snapshot(&f.version(id(&first))), first_before);
             f.run(&["clean", "--apply"], 0);
             assert_eq!(
                 fs::read_dir(f.path(".cpforge/submit/p")).unwrap().count(),
                 2
+            );
+            assert!(!f.version(&versions[0]).exists());
+            assert_eq!(snapshot(&f.version(id(&first))), first_before);
+            assert_eq!(
+                fs::read(f.path(".cpforge/submit/p/current")).unwrap(),
+                current_before
             );
         } else {
             assert_eq!(value["warnings"][0]["kind"], "durability");
@@ -491,9 +540,9 @@ fn copy_rechecks_file_type_and_enforces_the_bound_on_bytes_read() {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
     #[cfg(windows)]
-    let cases = ["grow"];
+    let cases = ["grow", "parent"];
     #[cfg(unix)]
-    let cases = ["grow", "link", "fifo"];
+    let cases = ["grow", "link", "fifo", "parent"];
     for case in cases {
         let f = Fixture::new("sources=['main.cpp']\n");
         let source = f.path("problems/p/main.cpp");
@@ -533,6 +582,22 @@ fn copy_rechecks_file_type_and_enforces_the_bound_on_bytes_read() {
                     .set_len(64 * 1024 * 1024 + 1)
                     .unwrap();
             }
+            "parent" => {
+                fs::rename(f.path("problems/p"), f.path("old-problem")).unwrap();
+                f.write("replacement/main.cpp", "foreign target\n");
+                #[cfg(windows)]
+                {
+                    let out = Command::new("cmd")
+                        .args(["/C", "mklink", "/J"])
+                        .arg(f.path("problems/p"))
+                        .arg(f.path("replacement"))
+                        .output()
+                        .unwrap();
+                    assert!(out.status.success(), "{out:?}");
+                }
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(f.path("replacement"), f.path("problems/p")).unwrap();
+            }
             #[cfg(unix)]
             "link" => {
                 fs::remove_file(&source).unwrap();
@@ -566,6 +631,17 @@ fn copy_rechecks_file_type_and_enforces_the_bound_on_bytes_read() {
         );
         assert!(!f.path(".cpforge/submit").exists());
         f.staging_empty();
+        if case == "parent" {
+            assert_eq!(
+                fs::read(f.path("replacement/main.cpp")).unwrap(),
+                b"foreign target\n"
+            );
+            assert_eq!(fs::read_dir(f.path("replacement")).unwrap().count(), 1);
+            #[cfg(windows)]
+            fs::remove_dir(f.path("problems/p")).unwrap();
+            #[cfg(unix)]
+            fs::remove_file(f.path("problems/p")).unwrap();
+        }
     }
 }
 
@@ -581,14 +657,24 @@ fn unreadable_current_is_kept_by_preparation_and_clean() {
     let f = Fixture::new("sources=['main.cpp']\n");
     let value = f.prepare();
     let before = snapshot(&f.version(id(&value)));
+    let submit_before = snapshot(&f.path(".cpforge/submit"));
+    let staging_before = snapshot(&f.path(".cpforge/staging"));
     let current = f.path(".cpforge/submit/p/current");
     fs::set_permissions(&current, fs::Permissions::from_mode(0o000)).unwrap();
     let out = f.run(&["submit-prep", "--json"], 8);
     assert!(String::from_utf8_lossy(&out.stderr).contains("current"));
+    fs::set_permissions(&current, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(snapshot(&f.path(".cpforge/submit")), submit_before);
+    assert_eq!(snapshot(&f.path(".cpforge/staging")), staging_before);
+    f.staging_empty();
+    fs::set_permissions(&current, fs::Permissions::from_mode(0o000)).unwrap();
     assert_eq!(f.submit_state()["state"], "unknown");
     f.run(&["clean", "--apply"], 0);
     assert_eq!(snapshot(&f.version(id(&value))), before);
     fs::set_permissions(current, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(snapshot(&f.path(".cpforge/submit")), submit_before);
+    assert_eq!(snapshot(&f.path(".cpforge/staging")), staging_before);
+    f.staging_empty();
 }
 
 #[test]
@@ -788,3 +874,97 @@ fn source_copy_syncs_files_before_each_rename_and_parent_after_it() {
 
 #[path = "cli_submit_copy/clipboard.rs"]
 mod clipboard;
+
+#[test]
+fn source_copy_ids_do_not_depend_on_job_sequence() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    for sequence in [
+        "schema=1\nepoch='0123456789abcdef0123456789abcdef'\nnext='42'\n",
+        "schema=2\n",
+    ] {
+        f.write(".cpforge/job-seq", sequence);
+        let first = f.prepare();
+        let second = f.prepare();
+        assert_ne!(id(&first), id(&second));
+        for value in [&first, &second] {
+            let name = id(value);
+            assert_eq!(name.len(), 30);
+            assert!(name.starts_with("v-"));
+            assert_eq!(&name[10..11], "T");
+            assert_eq!(&name[20..22], "Z-");
+            assert!(
+                name.as_bytes()[2..10]
+                    .iter()
+                    .chain(&name.as_bytes()[11..20])
+                    .all(u8::is_ascii_digit)
+            );
+            assert!(
+                name.as_bytes()[22..]
+                    .iter()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c))
+            );
+            assert_eq!(f.manifest(name)["id"].as_str(), Some(name));
+        }
+        assert_eq!(
+            fs::read(f.path(".cpforge/job-seq")).unwrap(),
+            sequence.as_bytes()
+        );
+        assert!(!f.path(".cpforge/runs").exists());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn unreadable_current_refuses_without_creating_anything() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = Fixture::new("sources=['main.cpp']\n");
+    f.prepare();
+    let before = snapshot(&f.path(".cpforge/submit"));
+    let staging = snapshot(&f.path(".cpforge/staging"));
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(f.path(".cpforge/submit/p/current"))
+        .unwrap();
+    let out = f.run(&["submit-prep", "--source-copy", "--json"], 8);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("current"));
+    drop(held);
+    assert_eq!(snapshot(&f.path(".cpforge/submit")), before);
+    assert_eq!(snapshot(&f.path(".cpforge/staging")), staging);
+    f.staging_empty();
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn clean_retries_failed_version_deletion() {
+    let f = Fixture::new("sources=['main.cpp']\n");
+    let first = f.prepare();
+    let old = snapshot(&f.version(id(&first)));
+    let second = f.prepare();
+    let current = fs::read(f.path(".cpforge/submit/p/current")).unwrap();
+    let latest = snapshot(&f.version(id(&second)));
+    let out = f
+        .command()
+        .args(["clean", "--apply"])
+        .env("CPF_STORAGE_SUBMIT_FAULT", "delete")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(9), "{out:?}");
+    assert!(!f.version(id(&first)).exists());
+    let reclaim = f
+        .path(".cpforge/submit/p")
+        .join(format!(".reclaim-{}", id(&first)));
+    assert_eq!(snapshot(&reclaim), old);
+    assert_eq!(snapshot(&f.version(id(&second))), latest);
+    assert_eq!(
+        fs::read(f.path(".cpforge/submit/p/current")).unwrap(),
+        current
+    );
+    f.run(&["clean", "--apply"], 0);
+    assert!(!reclaim.exists());
+    assert_eq!(snapshot(&f.version(id(&second))), latest);
+    assert_eq!(
+        fs::read(f.path(".cpforge/submit/p/current")).unwrap(),
+        current
+    );
+}

@@ -185,7 +185,18 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     partial |= !report.failed_renames.is_empty();
     let mut output = submit_output;
     for path in submit_reclaim {
-        match storage::remove_owned_tree(&root, &path) {
+        #[cfg(feature = "storage-test-hooks")]
+        let removal = if std::env::var("CPF_STORAGE_SUBMIT_FAULT").as_deref() == Ok("delete") {
+            Err(storage::StorageError::io(
+                &path,
+                std::io::Error::other("injected deletion failure"),
+            ))
+        } else {
+            storage::remove_owned_tree(&root, &path)
+        };
+        #[cfg(not(feature = "storage-test-hooks"))]
+        let removal = storage::remove_owned_tree(&root, &path);
+        match removal {
             Ok(report) if report.errors.is_empty() && report.skipped.is_empty() => {
                 let _ = writeln!(output, "removed {}", path.display());
             }

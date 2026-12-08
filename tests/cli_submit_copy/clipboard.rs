@@ -125,6 +125,55 @@ fn helper_receives_the_exact_published_bytes_and_no_copy_overrides_config() {
 
 #[cfg(unix)]
 #[test]
+fn platform_and_display_select_the_named_helper() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("sources=['main.cpp']\n");
+    let mut cmd = helper(&f, "");
+    for name in ["pbcopy", "wl-copy", "xclip"] {
+        f.write(&format!("bin/{name}"), format!("#!/bin/sh\nprintf '%s\\n' '{name}' > selected\nprintf '%s\\n' \"$@\" > arguments\n/bin/cat > received\n"));
+        fs::set_permissions(
+            f.path(&format!("bin/{name}")),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    for wayland in [true, false] {
+        cmd.env("DISPLAY", ":test");
+        if wayland {
+            cmd.env("WAYLAND_DISPLAY", "wayland-test");
+        } else {
+            cmd.env_remove("WAYLAND_DISPLAY");
+        }
+        let out = Running::start(&mut cmd).finish(Duration::from_secs(5));
+        assert_eq!(
+            document(&out, 0)["submission"]["clipboard"]["kind"],
+            "copied"
+        );
+        let expected = if cfg!(target_os = "macos") {
+            "pbcopy"
+        } else if wayland {
+            "wl-copy"
+        } else {
+            "xclip"
+        };
+        assert_eq!(
+            fs::read_to_string(f.path("selected")).unwrap(),
+            format!("{expected}\n")
+        );
+        assert_eq!(fs::read(f.path("received")).unwrap(), b"int main() {}\n");
+        assert_eq!(
+            fs::read_to_string(f.path("arguments")).unwrap(),
+            if expected == "xclip" {
+                "-selection\nclipboard\n"
+            } else {
+                "\n"
+            }
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn missing_helper_and_absent_display_are_warnings() {
     let f = Fixture::new("sources=['main.cpp']\n");
     fs::create_dir(f.path("empty-bin")).unwrap();

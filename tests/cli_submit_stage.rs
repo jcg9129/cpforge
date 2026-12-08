@@ -192,10 +192,50 @@ fn release(f: &Fixture, point: &str) {
     fs::write(f.path("barriers").join(format!("{point}.release")), "").unwrap();
 }
 
+fn assert_manifest_hashes(f: &Fixture, report: &Value) {
+    use sha2::{Digest, Sha256};
+    let manifest = f.manifest(report);
+    let job = f
+        .path(".cpforge/runs")
+        .join(report["job"]["id"].as_str().unwrap());
+    let version = f
+        .path(".cpforge/submit/p")
+        .join(report["submission"]["id"].as_str().unwrap());
+    for (key, base) in [
+        ("input", job.join("inputs").join("src")),
+        ("file", version.join("files")),
+    ] {
+        let entries = manifest[key].as_array_of_tables().unwrap();
+        assert_eq!(entries.len(), if key == "input" { 2 } else { 1 });
+        for entry in entries {
+            let path = entry["path"]
+                .as_str()
+                .unwrap()
+                .split('/')
+                .fold(base.clone(), |p, c| p.join(c));
+            let bytes = fs::read(path).unwrap();
+            assert_eq!(entry["bytes"].as_integer(), Some(bytes.len() as i64));
+            assert_eq!(
+                entry["sha256"].as_str(),
+                Some(format!("{:x}", Sha256::digest(&bytes)).as_str())
+            );
+        }
+    }
+    assert_eq!(
+        manifest["tested"].as_bool(),
+        report["submission"]["tested"].as_bool()
+    );
+    assert_ne!(
+        fs::read(job.join("inputs").join("src").join("main.cpp")).unwrap(),
+        fs::read(version.join("files").join("main.cpp")).unwrap()
+    );
+}
+
 #[test]
 fn pinned_job_captures_inputs_inlines_and_publishes_without_builds() {
     let f = Fixture::new();
     let report = f.json(&[], 0);
+    assert_manifest_hashes(&f, &report);
     assert_eq!(report["result"]["verdict"], "succeeded");
     assert_eq!(report["executions"].as_array().unwrap().len(), 2);
     assert_eq!(report["executions"][0]["stage"], "submit_probe");
@@ -305,14 +345,36 @@ fn artifact_selection_rejects_unsafe_empty_and_missing_outputs() {
 }
 
 #[test]
-fn submit_exit_and_deadline_are_submit_failures() {
+fn submit_exit_and_deadline_keep_out_without_publication() {
     for mode in ["exit", "sleep"] {
-        let f = Fixture::new();
-        f.stage(true, "deadline_s=1\n");
+        let t = tested::Tested::new();
+        t.config("cpp", "deadline_s=1\n");
+        let report = t.report(&[("CPF_DISTILL_MODE", mode)], 3);
+        assert_eq!(report["result"]["verdict"], "submit_failed");
+        let job =
+            t.f.path(".cpforge/runs")
+                .join(report["job"]["id"].as_str().unwrap());
         assert_eq!(
-            f.json(&[("CPF_DISTILL_MODE", mode)], 3)["result"]["verdict"],
-            "submit_failed"
+            fs::read(job.join("submit").join("out").join("sentinel")).unwrap(),
+            b"retained submit output\n"
         );
+        assert!(!t.f.path(".cpforge/submit/p").exists());
+        let executions = report["executions"].as_array().unwrap();
+        assert_eq!(executions.len(), 10);
+        assert_eq!(executions[0]["coverage"]["kind"], "started");
+        assert_eq!(executions[1]["coverage"]["kind"], "started");
+        assert_eq!(executions[1]["stage"], "submit");
+        for execution in &executions[2..] {
+            assert_eq!(
+                execution["coverage"],
+                serde_json::json!({"kind":"skipped", "reason":"submit_not_succeeded"})
+            );
+        }
+        let tests = report["tests"].as_array().unwrap();
+        assert_eq!(tests.len(), 3);
+        for test in tests {
+            assert_eq!(test["verdict"]["kind"], "not_run");
+        }
     }
 }
 

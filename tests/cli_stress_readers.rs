@@ -285,6 +285,47 @@ fn st_f14_every_entry_is_classified_in_byte_order_without_payload_checks() {
     if linked {
         assert_eq!(counts["unreadable"], 1);
     }
+    let output = f.run(&["stress", "ls", "--problem", "A"], 0);
+    let text = String::from_utf8(output.stdout).unwrap();
+    let actual: Vec<_> = text
+        .lines()
+        .map(|line| {
+            let (name, rest) = line.split_once(": ").unwrap();
+            (
+                name.to_owned(),
+                rest.split_whitespace().next().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let mut expected = vec![(
+        "\"f-0123456789abcdef0123456789abcdef-0-0\"".to_owned(),
+        "valid".to_owned(),
+    )];
+    for (n, state) in [
+        (1, "unexpected"),
+        (2, "too_new"),
+        (3, "malformed"),
+        (4, "malformed"),
+        (5, "malformed"),
+        (6, "malformed"),
+    ] {
+        expected.push((
+            format!("\"f-0123456789abcdef0123456789abcdef-{n}-0\""),
+            state.to_owned(),
+        ));
+    }
+    if linked {
+        expected.push((
+            "\"f-0123456789abcdef0123456789abcdef-7-0\"".into(),
+            "unreadable".into(),
+        ));
+    }
+    expected.push((
+        "\"f-ABCDEF0123456789abcdef0123456789ab-0-0\"".into(),
+        "unexpected".into(),
+    ));
+    expected.push(("\"notes.txt\"".into(), "unexpected".into()));
+    assert_eq!(actual, expected);
 }
 
 #[test]
@@ -884,4 +925,56 @@ fn st_p11_modified_or_missing_payloads_publish_nothing_on_every_os() {
     assert!(!f.path("problems/A/tests").exists());
     assert!(!f.path("problems/A/tests.toml").exists());
     assert!(!f.path(".cpforge/runs").exists());
+}
+
+#[test]
+fn saved_failure_bytes_and_identities_survive_job_maintenance() {
+    use cpforge::storage::job::{Epoch, JobLease, JobRecord};
+    let f = Fixture::new();
+    let failure = f.failure(0);
+    let mut before = BTreeMap::new();
+    snapshot(&failure, &mut before);
+    let producer = f.path(".cpforge/runs/20261124101500123-0123456789abcdef");
+    fs::create_dir_all(&producer).unwrap();
+    fs::write(
+        producer.join("job.toml"),
+        JobRecord {
+            epoch: Epoch::parse("0123456789abcdef0123456789abcdef").unwrap(),
+            n: 0,
+        }
+        .encode(),
+    )
+    .unwrap();
+    drop(JobLease::create_and_lock(producer.clone()).unwrap());
+    f.run(&["clean", "--apply"], 0);
+    assert!(!producer.exists());
+    let mut after = BTreeMap::new();
+    snapshot(&failure, &mut after);
+    assert_eq!(after, before);
+    #[cfg(not(windows))]
+    {
+        f.write("cpforge.toml", "schema=1\n[retention]\nkeep_jobs=1\n");
+        f.run(&["--problem", "A", "run"], 0);
+        let jobs: Vec<_> = fs::read_dir(f.path(".cpforge/runs"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(jobs.len(), 1);
+        f.run(&["--problem", "A", "run"], 0);
+        after.clear();
+        snapshot(&failure, &mut after);
+        assert_eq!(after, before);
+        f.run(&["--problem", "A", "run"], 0);
+        assert!(!jobs[0].exists());
+        after.clear();
+        snapshot(&failure, &mut after);
+        assert_eq!(after, before);
+    }
+    #[cfg(windows)]
+    {
+        f.run(&["--problem", "A", "run"], 10);
+        after.clear();
+        snapshot(&failure, &mut after);
+        assert_eq!(after, before);
+    }
 }

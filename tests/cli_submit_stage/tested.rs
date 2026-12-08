@@ -120,6 +120,7 @@ fn inline_artifact_passes_checker_and_leaky_artifact_fails_at_the_seam() {
     t.tests(&report, "passed");
     assert_eq!(report["submission"]["tested"], true);
     assert_eq!(report["submission"]["test_check"]["kind"], "checked");
+    assert_manifest_hashes(&t.f, &report);
     let manifest = t.f.manifest(&report);
     assert_eq!(manifest["test"]["verdict"].as_str(), Some("passed"));
     assert_eq!(manifest["test"]["tests"].as_integer(), Some(3));

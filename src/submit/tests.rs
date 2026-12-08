@@ -120,3 +120,83 @@ fn submission_native_storage_uses_lossless_wtf16le() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn manifest_rejects_unknown_keys() {
+    let (id, created_at) = records::version_id().unwrap();
+    let root = std::env::temp_dir().join(format!(
+        "cpf-manifest-{}",
+        crate::build::BuildId::generate().unwrap()
+    ));
+    let directory = root.join(&id);
+    std::fs::create_dir_all(directory.join("files")).unwrap();
+    std::fs::write(directory.join("files").join("main.cpp"), b"source\n").unwrap();
+    let mut manifest = Manifest {
+        id,
+        created_at,
+        problem: "local:p".into(),
+        language: "cpp".into(),
+        files: vec![File {
+            path: "main.cpp".into(),
+            sha256: format!("{:x}", Sha256::digest(b"source\n")),
+            bytes: 7,
+        }],
+        stage: None,
+    };
+    for stage in [false, true] {
+        if stage {
+            manifest.stage = Some(Box::new(records::StageManifest {
+                test: Some(records::ArtifactTest {
+                    verdict: "passed",
+                    tests: 1,
+                    score: None,
+                }),
+                profile: None,
+                job: "20261124153012345-0123456789abcdef".into(),
+                judge: None,
+                program: PathBuf::from("distill"),
+                spec_sha256: "a".repeat(64),
+                version: "unpinned".into(),
+                probe_program: None,
+                inputs: manifest.files.clone(),
+                solutions: vec!["main.cpp".into()],
+                primary: Some("main.cpp".into()),
+            }));
+        }
+        let bytes = manifest.render();
+        let path = directory.join("manifest.toml");
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(matches!(
+            records::read_manifest(&directory),
+            crate::storage::Record::Valid(_)
+        ));
+        let keys: &[&str] = if stage {
+            &["root", "input", "file", "tool", "test", "solution"]
+        } else {
+            &["root", "input", "file"]
+        };
+        for &key in keys {
+            let mut document: toml_edit::DocumentMut =
+                std::str::from_utf8(&bytes).unwrap().parse().unwrap();
+            match key {
+                "root" => document["unknown"] = toml_edit::value(true),
+                "input" | "file" | "solution" => {
+                    document[key]
+                        .as_array_of_tables_mut()
+                        .unwrap()
+                        .get_mut(0)
+                        .unwrap()["unknown"] = toml_edit::value(true)
+                }
+                _ => document[key]["unknown"] = toml_edit::value(true),
+            }
+            std::fs::write(&path, document.to_string()).unwrap();
+            match records::read_manifest(&directory) {
+                crate::storage::Record::Malformed(crate::storage::MalformedRecord::Fields(
+                    reason,
+                )) => assert_eq!(reason, "unknown manifest key", "{key}"),
+                other => panic!("{key}: {other:?}"),
+            }
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -236,6 +236,42 @@ fn st_l14_time_budget_checks_only_admission() {
 }
 
 #[test]
+fn time_budget_precedes_counter_limit() {
+    let clock = Clock::default();
+    let mut engine = StressAdmission::new(
+        templates(),
+        Schedule::Search {
+            start_seed: 0,
+            budget: SearchBudget {
+                iterations: 3,
+                time: Duration::from_secs(10),
+            },
+            keep_going: true,
+        },
+        CancelState::new(),
+        true,
+        Box::new(clock.clone()),
+    )
+    .unwrap();
+    finish(engine.admit().unwrap(), IterationClass::Passed);
+    let counters = StressCounters {
+        runs_started: u64::MAX - 3,
+        ..engine.counters()
+    };
+    engine.set_counters(counters).unwrap();
+    clock.advance(Duration::from_secs(10));
+    assert_eq!(
+        stop(&mut engine),
+        Stop {
+            reason: StopReason::TimeBudget,
+            iteration: Some(1)
+        }
+    );
+    assert_eq!(engine.counters(), counters);
+    assert_eq!(engine.counters().runs_admitted, 5);
+}
+
+#[test]
 fn st_l15_iteration_budget_three_and_one() {
     for n in [3, 1] {
         let mut engine = admission(n, true);

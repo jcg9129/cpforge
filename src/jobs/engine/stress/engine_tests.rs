@@ -70,6 +70,8 @@ type Holder = (
 #[derive(Debug, Default)]
 struct Script {
     calls: u64,
+    incomplete_brute: Option<bool>, // false: infrastructure loss; true: Kill overflow
+    timing_fixture: bool,
     clock: Clock,
     iteration_time: Duration,
     cancel: Option<(IterationRunId, CancelState)>,
@@ -219,6 +221,38 @@ impl Executor for Script {
                     outcome.stdout = Some(capture);
                 } else {
                     outcome.stderr = Some(capture);
+                }
+            }
+            if self.timing_fixture {
+                outcome.timing.wall = if id.role == BatchRole::Validator
+                    || (id.role == BatchRole::Generator && id.iteration == 1)
+                {
+                    None
+                } else {
+                    Some(Duration::from_micros(
+                        10 * (role_index(id.role) as u64 + 1) + id.iteration,
+                    ))
+                };
+            }
+            if id.role == BatchRole::Brute {
+                if let Some(overflow) = self.incomplete_brute {
+                    let capture = outcome.stdout.as_mut().unwrap();
+                    capture.eof = false;
+                    if overflow {
+                        capture.observed = 5;
+                        capture.exceeded_at = Some(4);
+                        capture.losses.push(supervisor::CaptureLoss::BudgetDiscard);
+                        outcome.stop_trigger =
+                            Some(supervisor::StopTrigger::OutputBudget(Stream::Stdout));
+                        outcome
+                            .violations
+                            .push(supervisor::Violation::OutputBudget {
+                                stream: Stream::Stdout,
+                                offset: 4,
+                            });
+                    } else {
+                        capture.losses.push(supervisor::CaptureLoss::PipeRead(5));
+                    }
                 }
             }
             if self.unverified && id.role == BatchRole::Candidate {
@@ -2025,7 +2059,6 @@ fn st_l05_intent_at_retirement_finishes_actual_promotion() {
     });
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 #[ignore = "ten thousand failures with exact resource samples; dedicated stress CI step"]
 fn st_l08_failure_plateau_saves_exactly_twenty() {
@@ -2109,6 +2142,279 @@ fn st_l08_failure_plateau_saves_exactly_twenty() {
         assert_eq!(samples.lock().unwrap().len(), 10);
         wire(&report);
         drop((report, persistence, executor, creation));
+        released_budget(&budget).await;
+    });
+}
+
+#[test]
+fn incomplete_brute_capture_never_becomes_answer() {
+    run_test(move || async move {
+        for overflow in [false, true] {
+            let f = Fixture::new();
+            let (ready, request) = saving_fixture(&f, 1);
+            let budget = ready.budget.clone();
+            let directory = ready.dir.clone();
+            let admitted = Arc::new(Mutex::new(Vec::new()));
+            let observed = admitted.clone();
+            let mut persistence = JobPersistence::for_execution(&ready, None).unwrap();
+            let mut executor = Script {
+                incomplete_brute: Some(overflow),
+                ..Default::default()
+            };
+            let report = Engine::stress(ready, request)
+                .unwrap()
+                .observe(move |point| {
+                    if let Point::StressRunAdmit(id) = point {
+                        observed.lock().unwrap().push(id.role);
+                    }
+                })
+                .run_stress(&mut executor, &mut persistence, &mut NoRetirementHooks)
+                .await;
+            assert_eq!(
+                *admitted.lock().unwrap(),
+                [BatchRole::Generator, BatchRole::Validator, BatchRole::Brute]
+            );
+            assert_eq!(executor.calls, 3);
+            assert_eq!(stress(&report).counters.runs_started, 3);
+            assert_eq!(stress(&report).counters.retired, 1);
+            assert!(!directory.join("iterations").join("0.candidate").exists());
+            assert!(!directory.join("iterations").join("0.checker").exists());
+            let value = wire(&report);
+            assert_eq!(
+                value["stress"]["classes"][0]["class"],
+                if overflow {
+                    "oracle_failure"
+                } else {
+                    "infrastructure"
+                }
+            );
+            assert_eq!(
+                value["stress"]["classes"][0]["diagnostics"][0]["reason"],
+                if overflow {
+                    "output_budget"
+                } else {
+                    "capture_loss"
+                }
+            );
+            if overflow {
+                assert_eq!(stress(&report).counters.promoted, 1);
+                let failure = fs::read_dir(f.path("problem/stress/failures"))
+                    .unwrap()
+                    .next()
+                    .unwrap()
+                    .unwrap()
+                    .path();
+                let manifest: toml_edit::DocumentMut =
+                    fs::read_to_string(failure.join("failure.toml"))
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                assert!(manifest.get("answer").is_none());
+                assert_eq!(manifest["class"].as_str(), Some("oracle_failure"));
+                assert_eq!(
+                    fs::read(failure.join("out").join("brute")).unwrap(),
+                    b"yes\n"
+                );
+                assert!(!failure.join("out").join("candidate").exists());
+            } else {
+                assert_eq!(stress(&report).counters.saved, 0);
+                assert!(!f.path("problem/stress/failures").exists());
+                assert_eq!(
+                    fs::read(
+                        directory
+                            .join("iterations")
+                            .join("0.brute")
+                            .join("out")
+                            .join("stdout")
+                    )
+                    .unwrap(),
+                    b"yes\n"
+                );
+            }
+            // No judge staging of an answer can exist without judge admission.
+            assert!(
+                !directory
+                    .join("iterations")
+                    .join("0.checker")
+                    .join("cwd")
+                    .join("answer")
+                    .exists()
+            );
+            drop((report, persistence, executor));
+            released_budget(&budget).await;
+        }
+    });
+}
+
+#[test]
+fn role_timing_aggregates_use_each_roles_started_runs() {
+    run_test(move || async move {
+        let f = Fixture::new();
+        let ready = ready(&f, "python", 0, &Tools);
+        let request = request(&ready, 3, true);
+        let budget = ready.budget.clone();
+        let mut persistence = JobPersistence::new(&ready).unwrap();
+        let mut executor = Script {
+            timing_fixture: true,
+            fail: Some(id(1, BatchRole::Brute)),
+            ..Default::default()
+        };
+        let report = Engine::stress(ready, request)
+            .unwrap()
+            .run(&mut executor, &mut persistence, &mut NoHooks)
+            .await;
+        assert_eq!(executor.calls, 13);
+        let value = wire(&report);
+        assert_eq!(
+            value["stress"]["timing"],
+            serde_json::json!([
+                {"role":"generator", "runs":"3", "wall_us":{"min":"10", "max":"12", "total":"22"}},
+                {"role":"validator", "runs":"3", "wall_us":null},
+                {"role":"brute", "runs":"3", "wall_us":{"min":"30", "max":"32", "total":"93"}},
+                {"role":"candidate", "runs":"2", "wall_us":{"min":"40", "max":"42", "total":"82"}},
+                {"role":"checker", "runs":"2", "wall_us":{"min":"50", "max":"52", "total":"102"}}
+            ])
+        );
+        let lines = stress(&report).result_lines(Duration::ZERO);
+        let timings: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains("wall min/max/total"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            timings,
+            [
+                "generator: 3 runs, wall min/max/total 10/12/22 us",
+                "brute: 3 runs, wall min/max/total 30/32/93 us",
+                "candidate: 2 runs, wall min/max/total 40/42/82 us",
+                "checker: 2 runs, wall min/max/total 50/52/102 us",
+            ]
+        );
+        drop((report, persistence, executor));
+        released_budget(&budget).await;
+    });
+}
+
+#[test]
+fn retirement_orders_r1_through_r11_before_next_admission() {
+    run_test(move || async move {
+        let f = Fixture::new();
+        let (ready, request) = saving_fixture(&f, 2);
+        let directory = ready.dir.clone();
+        let budget = ready.budget.clone();
+        let accounting = budget.clone();
+        let trace = Arc::new(Mutex::new(Vec::new()));
+        let observed = trace.clone();
+        let retained = Arc::new(Mutex::new(None));
+        let before_release = retained.clone();
+        let mut persistence = JobPersistence::for_execution(&ready, None).unwrap();
+        let mut executor = Script {
+            fail: Some(id(0, BatchRole::Checker)),
+            ..Default::default()
+        };
+        let report = Engine::stress(ready, request)
+            .unwrap()
+            .observe(move |point| {
+                match point {
+                    Point::StressRetire { iteration: 0, step } => {
+                        observed.lock().unwrap().push(format!("{step:?}"));
+                        if step == RetirementStep::Finalize {
+                            for role in BatchRole::ALL {
+                                assert!(
+                                    id(0, role)
+                                        .directory(&directory)
+                                        .join("out")
+                                        .join("stdout")
+                                        .is_file()
+                                );
+                            }
+                        }
+                        if step == RetirementStep::Evict {
+                            // R8 settled every accepted artefact before R9 can evict it.
+                            for role in BatchRole::ALL {
+                                let run = id(0, role).directory(&directory);
+                                for name in ["spec.json", "record.json", "cleanup.log"] {
+                                    assert!(fs::metadata(run.join(name)).unwrap().is_file());
+                                }
+                            }
+                        }
+                        if step == RetirementStep::Remove {
+                            *before_release.lock().unwrap() = Some(accounting.usage().retained);
+                        }
+                        if step == RetirementStep::Release {
+                            // All scratch is gone while its retained charge is still held.
+                            for role in BatchRole::ALL {
+                                let run = id(0, role).directory(&directory);
+                                let mut names: Vec<_> = fs::read_dir(run)
+                                    .unwrap()
+                                    .map(|e| e.unwrap().file_name())
+                                    .collect();
+                                names.sort();
+                                assert_eq!(
+                                    names,
+                                    ["cleanup.log", "record.json", "spec.json"]
+                                        .map(std::ffi::OsString::from)
+                                );
+                            }
+                            assert_eq!(
+                                Some(accounting.usage().retained),
+                                *before_release.lock().unwrap()
+                            );
+                        }
+                    }
+                    Point::StressPromote(0) => observed.lock().unwrap().push("promotion".into()),
+                    Point::StressRemove(run) if run.iteration == 0 => observed
+                        .lock()
+                        .unwrap()
+                        .push(format!("remove:{}", run.role.token())),
+                    Point::StressRetired {
+                        iteration: 0,
+                        debug,
+                    } => {
+                        assert_eq!(debug, RetirementDebug::default());
+                        // Promotion moved generator/brute/candidate stdout; the
+                        // validator and checker each leave four charged bytes.
+                        assert_eq!(
+                            accounting.usage().retained + 8,
+                            before_release.lock().unwrap().unwrap()
+                        );
+                        observed.lock().unwrap().push("retired".into());
+                    }
+                    Point::StressIterationAdmit(1) => {
+                        observed.lock().unwrap().push("next admission".into())
+                    }
+                    _ => {}
+                }
+            })
+            .run_stress(&mut executor, &mut persistence, &mut NoRetirementHooks)
+            .await;
+        assert_eq!(
+            *trace.lock().unwrap(),
+            [
+                "Finalize",
+                "Classify",
+                "Fold",
+                "Disposition",
+                "Enqueue",
+                "ResourcesReleased",
+                "Promote",
+                "promotion",
+                "Settle",
+                "Evict",
+                "Remove",
+                "remove:generator",
+                "remove:validator",
+                "remove:brute",
+                "remove:candidate",
+                "remove:checker",
+                "Release",
+                "retired",
+                "next admission",
+            ]
+        );
+        assert_eq!(stress(&report).counters.retired, 2);
+        assert_eq!(stress(&report).counters.promoted, 1);
+        drop((report, persistence, executor));
         released_budget(&budget).await;
     });
 }

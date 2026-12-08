@@ -265,7 +265,7 @@ fn copy_files(
             .components()
             .iter()
             .fold(selected.dir.clone(), |p, c| p.join(c));
-        storage::checked_path(&selected.dir, &path, false)?;
+        storage::checked_path(&selected.root, &path, false)?;
         let mut input = storage::stress_failures::open_regular(&path)
             .map_err(|e| storage::StorageError::io(&path, e))?;
         let name = declaration.value.components().join("/");

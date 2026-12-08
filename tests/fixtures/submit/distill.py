@@ -34,6 +34,10 @@ def main():
     output = Path(sys.argv[2])
     inputs = list(map(Path, sys.argv[3:]))
     mode = os.environ.get("CPF_DISTILL_MODE")
+    if mode in ("exit", "sleep"):
+        output.with_name("sentinel").write_bytes(b"retained submit output\n")
+    if mode == "exit":
+        return 2
     if mode == "empty":
         return 0
     if mode == "link":

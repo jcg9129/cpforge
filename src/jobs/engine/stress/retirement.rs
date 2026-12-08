@@ -17,9 +17,13 @@ const MAX_RUNS: usize = 8;
 const PERSISTENCE_EXECUTIONS: u32 = 6 + 8 * 21;
 const METADATA_FILES: [&str; 3] = ["spec.json", "record.json", "cleanup.log"];
 
-/// Named observation boundaries, immediately before the corresponding step.
+/// Named retirement boundaries. Finalize marks R1 complete; the others precede their step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RetirementStep {
+    Finalize,
+    Classify,
+    Fold,
+    Disposition,
     Enqueue,
     ResourcesReleased,
     Promote,
