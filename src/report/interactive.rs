@@ -24,15 +24,6 @@ pub struct InteractiveAuthority {
     pub early_reader_close: bool,
 }
 
-/// Borrowed closed-record view. Session facts do not encode wakeup boundaries;
-/// exclusive end indices supply that causal information without changing the
-/// fact wire format or the execution producer. Empty wakeups are omitted.
-#[derive(Clone, Copy, Debug)]
-pub struct ClosedSessionRecord<'a> {
-    pub events: &'a [Event],
-    pub wakeup_ends: &'a [usize],
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionReduction {
     pub verdict: SessionVerdict,
@@ -280,21 +271,6 @@ fn once<'a>(
     }
 }
 
-fn fact_key(fact: &Fact) -> (u8, Option<StopCause>, Option<Role>) {
-    match fact {
-        Fact::NotStarted { role, .. } => (0, None, Some(*role)),
-        Fact::RootExited { role, .. } => (1, None, Some(*role)),
-        Fact::CleanupResult { role, .. } => (2, None, Some(*role)),
-        Fact::ValidationDone { role, .. } => (3, None, Some(*role)),
-        Fact::AuthorityComplete { .. } => (4, None, None),
-        Fact::CheckerSkipped { .. } => (5, None, None),
-        Fact::Started { role } => (6, None, Some(*role)),
-        Fact::StopRequested { role, cause } => (7, Some(*cause), Some(*role)),
-        Fact::CancelRequested => (8, None, None),
-        Fact::Infrastructure { .. } => (9, None, None),
-    }
-}
-
 fn visible_condition(fact: &Fact) -> Option<crate::supervisor::session::InfrastructureKind> {
     use crate::supervisor::session::InfrastructureKind as K;
     match fact {
@@ -327,128 +303,14 @@ fn extraction_condition(events: &[Event], event: &Event, authority: InteractiveA
         && events.iter().any(|e| matches!(e.fact, Fact::RootExited { role: r, status, provenance: Provenance::Natural } if r == role && !crash(status, profile(role, authority))))
 }
 
-/// §6.1 same-wakeup order: choose the smallest currently eligible fact,
-/// re-evaluating causal prerequisites after each observation.
-fn eligible(fact: &Fact, prefix: &[Event], authority: InteractiveAuthority) -> bool {
-    let checker_ready = || {
-        [Role::S, Role::I].into_iter().all(|role| {
-            prefix
-                .iter()
-                .any(|e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == role))
-        }) && validation(prefix, Role::I).is_some()
-    };
-    match fact {
-        Fact::Started {
-            role: Role::Checker,
-        }
-        | Fact::NotStarted {
-            role: Role::Checker,
-            ..
-        }
-        | Fact::CheckerSkipped { .. }
-            if !checker_ready() =>
-        {
-            false
-        }
-        Fact::NotStarted { reason, .. }
-            if reason.kind == StartFailureKind::CancelledBeforeStart =>
-        {
-            prefix
-                .iter()
-                .any(|e| matches!(e.fact, Fact::CancelRequested))
-        }
-        Fact::RootExited {
-            role, provenance, ..
-        } => {
-            prefix
-                .iter()
-                .any(|e| matches!(e.fact, Fact::Started { role: r } if r == *role))
-                && (matches!(provenance, Provenance::Natural)
-                    || prefix.iter().any(
-                        |e| matches!(e.fact, Fact::StopRequested { role: r, .. } if r == *role),
-                    ))
-        }
-        Fact::CleanupResult { role, .. } => prefix
-            .iter()
-            .any(|e| matches!(e.fact, Fact::RootExited { role: r, .. } if r == *role)),
-        Fact::ValidationDone { role, .. } => prefix
-            .iter()
-            .any(|e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == *role)),
-        Fact::AuthorityComplete { .. } => matches!(
-            prefix.last().map(|e| &e.fact),
-            Some(Fact::ValidationDone { .. })
-        ),
-        Fact::StopRequested { role, cause } => {
-            prefix
-                .iter()
-                .any(|e| matches!(e.fact, Fact::Started { role: r } if r == *role))
-                && match cause {
-                    StopCause::Teardown(Teardown::PeerDecided) => prefix
-                        .iter()
-                        .any(|e| decisive(e, prefix, authority).is_some()),
-                    StopCause::Teardown(Teardown::Cancel) => prefix
-                        .iter()
-                        .any(|e| matches!(e.fact, Fact::CancelRequested)),
-                    StopCause::Teardown(Teardown::Infrastructure) => prefix
-                        .iter()
-                        .any(|e| matches!(e.fact, Fact::Infrastructure { .. })),
-                    _ => true,
-                }
-        }
-        Fact::Infrastructure { detail, .. } => match detail.kind {
-            crate::supervisor::session::InfrastructureKind::NotStarted
-            | crate::supervisor::session::InfrastructureKind::UnknownTermination
-            | crate::supervisor::session::InfrastructureKind::CleanupIncomplete => prefix
-                .iter()
-                .any(|e| visible_condition(&e.fact) == Some(detail.kind)),
-            crate::supervisor::session::InfrastructureKind::JudgeExtraction => prefix
-                .iter()
-                .any(|e| extraction_condition(prefix, e, authority)),
-            crate::supervisor::session::InfrastructureKind::Transport
-            | crate::supervisor::session::InfrastructureKind::Supervisor => true,
-        },
-        _ => true,
-    }
-}
-
-fn validate_wakeups(
-    record: ClosedSessionRecord<'_>,
-    authority: InteractiveAuthority,
-) -> Result<(), &'static str> {
-    let mut start = 0;
-    for &end in record.wakeup_ends {
-        if end <= start || end > record.events.len() {
-            return Err("wakeup_boundaries");
-        }
-        for (offset, event) in record.events[start..end].iter().enumerate() {
-            let index = start + offset;
-            let prefix = &record.events[..index];
-            if !eligible(&event.fact, prefix, authority) {
-                return Err("causal_order");
-            }
-            if record.events[index + 1..end].iter().any(|later| {
-                eligible(&later.fact, prefix, authority)
-                    && fact_key(&later.fact) < fact_key(&event.fact)
-            }) {
-                return Err("wakeup_order");
-            }
-        }
-        start = end;
-    }
-    if start != record.events.len() {
-        return Err("wakeup_boundaries");
-    }
-    Ok(())
-}
-
 // Step 0: §6.1 items 1–8, §6.2 domain invariants. The rule tokens are
 // stable report tokens identifying the violated normative requirement.
 fn validate(
-    record: ClosedSessionRecord<'_>,
+    record: &[Event],
     authority: InteractiveAuthority,
     scoring: Scoring,
 ) -> Result<(), &'static str> {
-    let events = record.events;
+    let events = record;
     if events.len() > 17 {
         return Err("record_bound");
     }
@@ -457,7 +319,6 @@ fn validate(
             return Err("scoring_scale");
         }
     }
-    validate_wakeups(record, authority)?;
     let mut roles = [RoleFacts::default(); 3];
     let mut cancel = None;
     let mut infrastructure = None;
@@ -468,9 +329,8 @@ fn validate(
             return Err("observation_order");
         }
         previous = Some(event.obs_seq);
-        // Item 8: visible infrastructure is emitted in its condition's wakeup,
-        // or coalesced into the already recorded fact, never deferred.
-        if visible_condition(&event.fact).is_some() && !extraction_supported(record, index) {
+        // Item 8: infrastructure presence is observable; wakeup timing is not.
+        if visible_condition(&event.fact).is_some() && !infrastructure_present(record) {
             return Err("infrastructure_required");
         }
         // §6.1 attribution exceptions are checked against their prerequisites below.
@@ -650,7 +510,7 @@ fn validate(
                                 JudgeFailClass::Crashed | JudgeFailClass::TestDataError => false,
                             },
                             ValidationResult::Unverified => false,
-                            ValidationResult::NotRead => extraction_supported(record, index),
+                            ValidationResult::NotRead => infrastructure_present(record),
                         },
                     }
                 };
@@ -670,8 +530,24 @@ fn validate(
                     return Err("authority_prerequisites");
                 }
             }
-            // Item 8: one infrastructure condition, subsequent ones coalesced.
-            Fact::Infrastructure { .. } => once(&mut infrastructure, event, "infrastructure_once")?,
+            // Item 8: a reported condition must already have been observed.
+            // Timing within a wakeup is checked only by the producer.
+            Fact::Infrastructure { detail, .. } => {
+                use crate::supervisor::session::InfrastructureKind as K;
+                let justified = match detail.kind {
+                    K::NotStarted | K::UnknownTermination | K::CleanupIncomplete => events[..index]
+                        .iter()
+                        .any(|e| visible_condition(&e.fact) == Some(detail.kind)),
+                    K::JudgeExtraction => events[..index]
+                        .iter()
+                        .any(|e| extraction_condition(events, e, authority)),
+                    K::Transport | K::Supervisor => true,
+                };
+                if !justified {
+                    return Err("infrastructure_cause");
+                }
+                once(&mut infrastructure, event, "infrastructure_once")?;
+            }
         }
     }
     // Item 8: every additional visible infrastructure condition is counted.
@@ -782,17 +658,11 @@ fn checker_decision(
     if authority.checking == InteractiveChecking::Interactor {
         return Err("unplanned_checker");
     }
-    // §6.1 item 6: S and I must have closed before the single checker decision.
+    // §6.1 item 6: NotStarted closes a role without cleanup or validation.
     for role in [Role::S, Role::I] {
-        if !events
-            .iter()
-            .any(|e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == role))
-        {
+        if !crate::supervisor::session::role_closed(events, role) {
             return Err("checker_after_closure");
         }
-    }
-    if validation(events, Role::I).is_none() {
-        return Err("checker_after_validation");
     }
     let cancelled = events
         .iter()
@@ -829,31 +699,25 @@ fn checker_decision(
     }
 }
 
-fn extraction_supported(record: ClosedSessionRecord<'_>, index: usize) -> bool {
-    let end = record
-        .wakeup_ends
-        .iter()
-        .copied()
-        .find(|end| *end > index)
-        .unwrap_or(0);
-    // Rule 5.4 as amended by report §10: infrastructure at or before this
-    // validation's wakeup. Item 8 separately checks the suppressed count,
-    // including another condition whose first fact is in this same wakeup.
-    record.events[..end]
+// Wakeup boundaries are not recorded. A later Infrastructure may have been
+// delivered with the condition; step 0 can check its presence and accounting,
+// but only the producer can check that both were delivered by the same wakeup.
+fn infrastructure_present(events: &[Event]) -> bool {
+    events
         .iter()
         .any(|e| matches!(e.fact, Fact::Infrastructure { .. }))
 }
 
 /// Reduce a closed, lossless session event record. Step 0 rejects snapshots.
 pub fn reduce(
-    record: ClosedSessionRecord<'_>,
+    record: &[Event],
     authority: InteractiveAuthority,
     scoring: Scoring,
 ) -> SessionReduction {
     if let Err(rule) = validate(record, authority, scoring) {
         return invariant(rule);
     }
-    let events = record.events;
+    let events = record;
     let sigpipe_normalised = normalised(events, authority);
     let result = |verdict, decided_by| SessionReduction {
         verdict,

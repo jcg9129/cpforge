@@ -483,10 +483,6 @@ fn j_r18() {
     )));
 }
 
-// J-R26 and J-R27 are omitted (§6.1 items 1, 6, 7): AuthorityComplete and
-// CheckerSkipped are mutually exclusive. CheckerSkipped cannot precede a new
-// Started in one wakeup: S/I start before its prerequisites, and a checker
-// Started excludes CheckerSkipped. The required adjacent orders are impossible.
 fn order_pair(row: u8) {
     let mut b = normal();
     let pair = match row {
@@ -600,7 +596,11 @@ fn order_pair(row: u8) {
         ],
         _ => unreachable!(),
     };
-    b.wakeup(vec![pair[1].clone(), pair[0].clone()]);
+    let ordered =
+        crate::supervisor::session::order_wakeup(&b.events, vec![pair[1].clone(), pair[0].clone()])
+            .unwrap();
+    assert_eq!(ordered, pair, "row {row}");
+    b.wakeup(ordered);
     let left = b.events.iter().position(|e| e.fact == pair[0]).unwrap();
     let right = b.events.iter().position(|e| e.fact == pair[1]).unwrap();
     assert!(left < right, "row {row}");
@@ -628,6 +628,34 @@ fn j_r24() {
 #[test]
 fn j_r25() {
     order_pair(25);
+}
+// These pairs cannot coexist in a valid session (items 6–7); only
+// their ordering keys are required by the amended rows.
+#[test]
+fn j_r26() {
+    assert!(
+        Fact::AuthorityComplete {
+            result: AuthorityResult::Passed
+        }
+        .order_key()
+            < Fact::CheckerSkipped {
+                reason: CheckerSkipReason::NotEligible
+            }
+            .order_key()
+    );
+}
+#[test]
+fn j_r27() {
+    assert!(
+        Fact::CheckerSkipped {
+            reason: CheckerSkipReason::NotEligible
+        }
+        .order_key()
+            < Fact::Started {
+                role: Role::Checker
+            }
+            .order_key()
+    );
 }
 #[test]
 fn j_r28() {
@@ -673,13 +701,14 @@ fn j_r37() {
 #[test]
 fn j_r38() {
     assert!(
-        fact_key(&Fact::Started { role: Role::S }) < fact_key(&Fact::Started { role: Role::I })
+        Fact::Started { role: Role::S }.order_key() < Fact::Started { role: Role::I }.order_key()
     );
     assert!(
-        fact_key(&Fact::Started { role: Role::I })
-            < fact_key(&Fact::Started {
+        Fact::Started { role: Role::I }.order_key()
+            < Fact::Started {
                 role: Role::Checker
-            })
+            }
+            .order_key()
     );
     let mut b = RecordBuilder::empty(InteractiveChecking::Checker);
     b.wakeup(vec![
@@ -744,6 +773,64 @@ fn j_r39() {
     ]);
     b.expect(SessionVerdict::WallDeadline);
 }
+#[test]
+fn ordering_rechecks_the_full_closure_chain_and_preserves_the_record() {
+    use crate::supervisor::session::order_wakeup;
+    let mut completed = normal();
+    completed.close();
+    let delivered: Vec<_> = completed
+        .events
+        .iter()
+        .rev()
+        .map(|e| e.fact.clone())
+        .collect();
+    let first = order_wakeup(&[], delivered.clone()).unwrap();
+    assert_eq!(order_wakeup(&[], delivered).unwrap(), first);
+    let mut b = RecordBuilder::empty(InteractiveChecking::Interactor);
+    b.wakeup(first);
+    b.expect(SessionVerdict::Passed);
+    let snapshot = b.events.clone();
+    assert_eq!(
+        order_wakeup(
+            &b.events,
+            vec![Fact::CleanupResult {
+                role: Role::Checker,
+                cleanup: Cleanup::Confirmed,
+            }]
+        ),
+        Err("missing fact prerequisite")
+    );
+    assert_eq!(b.events, snapshot);
+}
+
+#[test]
+fn ordering_waits_for_refused_role_closure_and_skip_causes() {
+    use crate::supervisor::session::order_wakeup;
+    for cancel in [false, true] {
+        let skipped = Fact::CheckerSkipped {
+            reason: if cancel {
+                CheckerSkipReason::Cancelled
+            } else {
+                CheckerSkipReason::NotEligible
+            },
+        };
+        let failures = [Some(StartFailureKind::Worker); 2];
+        let mut b = RecordBuilder::start_decisions(InteractiveChecking::Checker, failures, cancel);
+        b.close();
+        let delivered = b.events.iter().rev().map(|e| e.fact.clone()).collect();
+        let ordered = order_wakeup(&[], delivered).unwrap();
+        let skip = ordered.iter().position(|f| *f == skipped).unwrap();
+        for (index, fact) in ordered.iter().enumerate() {
+            if matches!(fact, Fact::NotStarted { .. })
+                || (cancel && matches!(fact, Fact::CancelRequested))
+                || (!cancel && matches!(fact, Fact::Infrastructure { .. }))
+            {
+                assert!(index < skip);
+            }
+        }
+    }
+}
+
 #[test]
 fn j_r40() {
     let mut b = normal();
@@ -1093,7 +1180,6 @@ fn mutation(row: u8) {
                     fact: Fact::CancelRequested,
                 });
             }
-            b.singleton_wakeups();
         }
         _ => unreachable!(),
     }
@@ -1527,6 +1613,33 @@ fn cancellation(mode: InteractiveChecking, phase: u8) {
             b.wakeup(vec![Fact::CancelRequested]);
             SessionVerdict::Cancelled
         }
+        3 => {
+            b.finish_role(Role::S, passed());
+            let judge = if mode == InteractiveChecking::Interactor {
+                Role::I
+            } else {
+                b.finish_role(Role::I, passed());
+                b.decide_checker();
+                Role::Checker
+            };
+            b.exit(judge, Termination::Exited { code: 0 });
+            b.wakeup(vec![Fact::CancelRequested]);
+            b.cleanup(judge, Cleanup::Confirmed);
+            b.validate(judge, passed());
+            let cancel = b
+                .events
+                .iter()
+                .find(|e| matches!(e.fact, Fact::CancelRequested))
+                .unwrap();
+            let complete = b
+                .events
+                .iter()
+                .find(|e| matches!(e.fact, Fact::AuthorityComplete { .. }))
+                .unwrap();
+            assert!(complete.obs_seq > cancel.obs_seq);
+            assert!(complete.decision_pos < cancel.decision_pos);
+            SessionVerdict::Passed
+        }
         4 => {
             b.close();
             b.wakeup(vec![Fact::CancelRequested]);
@@ -1548,8 +1661,18 @@ fn j_r98() {
 fn j_r99() {
     cancellation(InteractiveChecking::Interactor, 2);
 }
-// J-R100, J-R105, J-R110 are omitted: the row's cancellation expectation
-// conflicts with §6.2's use of decision_pos and §6.1 authority attribution.
+#[test]
+fn j_r100() {
+    cancellation(InteractiveChecking::Interactor, 3);
+}
+#[test]
+fn j_r105() {
+    cancellation(InteractiveChecking::Checker, 3);
+}
+#[test]
+fn j_r110() {
+    cancellation(InteractiveChecking::InteractorChecker, 3);
+}
 #[test]
 fn j_r101() {
     cancellation(InteractiveChecking::Interactor, 4);
@@ -1662,6 +1785,43 @@ fn j_r119() {
     }
 }
 
+#[test]
+fn never_started_pair_roles_close_without_cleanup_or_validation() {
+    for mode in [
+        InteractiveChecking::Interactor,
+        InteractiveChecking::Checker,
+        InteractiveChecking::InteractorChecker,
+    ] {
+        for failed_role in [Role::S, Role::I] {
+            for kind in [
+                StartFailureKind::Worker,
+                StartFailureKind::CancelledBeforeStart,
+            ] {
+                for cancel in [false, true] {
+                    if kind == StartFailureKind::CancelledBeforeStart && !cancel {
+                        continue;
+                    }
+                    let mut failures = [None; 2];
+                    failures[failed_role as usize] = Some(kind);
+                    let mut b = RecordBuilder::start_decisions(mode, failures, cancel);
+                    b.expect(if kind == StartFailureKind::CancelledBeforeStart {
+                        SessionVerdict::Cancelled
+                    } else {
+                        SessionVerdict::Infrastructure
+                    });
+                    assert!(!b.has(|f| matches!(f,
+                        Fact::RootExited { role, .. } | Fact::CleanupResult { role, .. }
+                            | Fact::ValidationDone { role, .. } if *role == failed_role)));
+                    if mode != InteractiveChecking::Interactor {
+                        assert!(b.has(|f| matches!(f, Fact::CheckerSkipped { reason }
+                            if *reason == if cancel { CheckerSkipReason::Cancelled } else { CheckerSkipReason::NotEligible })));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// All shuffles of per-role chains; the role's internal order is preserved.
 /// No random choices, OS scheduling, process execution or clock is involved.
 fn interleavings(remaining: [u8; 3], prefix: &mut Vec<usize>, all: &mut Vec<Vec<usize>>) {
@@ -1758,6 +1918,64 @@ fn model_records() -> Vec<RecordBuilder> {
         }
     }
     assert_eq!(records.len(), 2100);
+    // After admission refusal, all shuffles of any surviving role's closure
+    // and cancellation. Refused roles get no validation or cleanup.
+    for mode in [
+        InteractiveChecking::Interactor,
+        InteractiveChecking::Checker,
+        InteractiveChecking::InteractorChecker,
+    ] {
+        for failures in [
+            [Some(StartFailureKind::Worker), None],
+            [None, Some(StartFailureKind::Worker)],
+            [Some(StartFailureKind::Worker); 2],
+            [Some(StartFailureKind::CancelledBeforeStart), None],
+            [None, Some(StartFailureKind::CancelledBeforeStart)],
+            [Some(StartFailureKind::CancelledBeforeStart); 2],
+        ] {
+            for with_cancel in [false, true] {
+                if !with_cancel && failures.contains(&Some(StartFailureKind::CancelledBeforeStart))
+                {
+                    continue;
+                }
+                let mut schedules = Vec::new();
+                interleavings(
+                    [
+                        if failures[0].is_none() { 2 } else { 0 },
+                        if failures[1].is_none() { 3 } else { 0 },
+                        u8::from(with_cancel),
+                    ],
+                    &mut Vec::new(),
+                    &mut schedules,
+                );
+                for schedule in schedules {
+                    let cancel_at_start =
+                        failures.contains(&Some(StartFailureKind::CancelledBeforeStart));
+                    let mut b = RecordBuilder::start_decisions(mode, failures, cancel_at_start);
+                    let mut next = [0; 2];
+                    for role in schedule {
+                        match role {
+                            0 | 1 => {
+                                let actual = if role == 0 { Role::S } else { Role::I };
+                                match next[role] {
+                                    0 => b.exit(actual, Termination::Exited { code: 0 }),
+                                    1 => b.cleanup(actual, Cleanup::Confirmed),
+                                    2 => b.validate(actual, passed()),
+                                    _ => unreachable!(),
+                                }
+                                next[role] += 1;
+                            }
+                            2 => b.wakeup(vec![Fact::CancelRequested]),
+                            _ => unreachable!(),
+                        }
+                    }
+                    b.close();
+                    records.push(b);
+                }
+            }
+        }
+    }
+    assert_eq!(records.len(), 2157);
     records
 }
 
@@ -1792,7 +2010,7 @@ fn j_r121() {
 fn j_r122() {
     for mut b in model_records() {
         // Exactly one invariant changes: an ordinary fact's attributed position.
-        // Observation order, wakeups, prerequisites and payloads stay intact.
+        // Observation order, prerequisites and payloads stay intact.
         b.events[0].decision_pos = 1000;
         assert_eq!(
             b.reduction().decided_by,
@@ -1862,21 +2080,13 @@ fn j_r126() {
         .position(|e| matches!(e.fact, Fact::Infrastructure { .. }))
         .unwrap();
     assert!(validation < infra);
-    let end = b
-        .wakeups
-        .iter()
-        .copied()
-        .find(|end| *end > validation)
-        .unwrap();
-    assert!(infra < end);
     let mut no_infra = b.clone();
     no_infra.events.remove(infra);
     no_infra.reindex();
     assert_policy_error(&no_infra);
-    // Moving the extraction fact to a later wakeup must also fail step 0.
-    let mut later = b;
-    later.singleton_wakeups();
-    assert_policy_error(&later);
+    // The record cannot reveal whether this later infrastructure fact arrived
+    // in the validation's wakeup. The ordering function owns that check.
+    assert_eq!(b.reduction().verdict, SessionVerdict::Infrastructure);
 
     let mut b = normal();
     b.exit(Role::S, Termination::Exited { code: 0 });
@@ -1904,7 +2114,6 @@ fn j_r126() {
             reason: CheckerSkipReason::NotEligible,
         },
     });
-    b.singleton_wakeups();
     assert_policy_error(&b);
 }
 
@@ -1915,20 +2124,40 @@ fn late_authority_uses_the_judge_exit_position() {
         InteractiveChecking::Checker,
         InteractiveChecking::InteractorChecker,
     ] {
-        let mut b = RecordBuilder::new(mode);
-        b.finish_role(Role::S, passed());
-        let judge = if mode == InteractiveChecking::Interactor {
-            Role::I
-        } else {
-            b.finish_role(Role::I, passed());
-            b.decide_checker();
-            Role::Checker
-        };
-        b.exit(judge, Termination::Exited { code: 0 });
-        b.cleanup(judge, Cleanup::Confirmed);
-        b.wakeup(vec![Fact::CancelRequested]);
-        b.finish_role(judge, passed());
-        b.expect(SessionVerdict::Passed);
+        for outcome in [passed(), scored(), rejected()] {
+            // I's rejection is decisive and cannot complete authority.
+            if mode == InteractiveChecking::Interactor && outcome == rejected() {
+                continue;
+            }
+            let mut b = RecordBuilder::new(mode);
+            b.points();
+            b.finish_role(Role::S, passed());
+            let judge = if mode == InteractiveChecking::Interactor {
+                Role::I
+            } else {
+                b.finish_role(Role::I, passed());
+                b.decide_checker();
+                Role::Checker
+            };
+            let ValidationResult::Ok(result) = &outcome else {
+                unreachable!()
+            };
+            let expected = authority_result(result, b.authority);
+            let code = match result {
+                AuthorityResult::Passed => 0,
+                AuthorityResult::Failed { .. } => 1,
+                AuthorityResult::Scored { .. } => 7,
+            };
+            b.exit(judge, Termination::Exited { code });
+            b.cleanup(judge, Cleanup::Confirmed);
+            b.wakeup(vec![Fact::CancelRequested]);
+            b.finish_role(judge, outcome);
+            b.expect(expected);
+            assert!(matches!(
+                b.reduction().decided_by,
+                SessionDecision::Authority { .. }
+            ));
+        }
     }
 }
 
@@ -2157,7 +2386,14 @@ fn step_zero_checks_infrastructure_timing_and_suppression() {
     let mut b = normal();
     b.exit(Role::S, Termination::Unknown);
     b.close();
-    b.singleton_wakeups(); // Delaying the first infrastructure fact is invalid.
+    let infra = b
+        .events
+        .iter()
+        .position(|e| matches!(e.fact, Fact::Infrastructure { .. }))
+        .unwrap();
+    let event = b.events.remove(infra);
+    b.events.insert(0, event); // A reported condition cannot follow its Infrastructure.
+    b.reindex();
     assert_policy_error(&b);
 }
 
@@ -2368,28 +2604,13 @@ fn a_natural_checker_signal_is_a_crash_for_both_profiles() {
 }
 
 #[test]
-fn step_zero_rejects_noncanonical_wakeup_order_and_boundaries() {
+fn reduction_does_not_infer_wakeups_from_observation_order() {
     let mut b = normal();
     b.close();
-    b.events.swap(0, 1);
-    let wakeups = b.wakeups.clone();
+    let expected = b.reduction().verdict;
+    b.events.swap(0, 1); // These starts could have arrived in separate wakeups.
     b.reindex();
-    b.wakeups = wakeups;
-    assert_eq!(
-        b.reduction().decided_by,
-        SessionDecision::Invariant {
-            rule: "wakeup_order".into()
-        }
-    );
-    b.events.swap(0, 1);
-    b.reindex();
-    b.wakeups = vec![b.events.len() + 1];
-    assert_eq!(
-        b.reduction().decided_by,
-        SessionDecision::Invariant {
-            rule: "wakeup_boundaries".into()
-        }
-    );
+    assert_eq!(b.reduction().verdict, expected);
 }
 
 #[test]

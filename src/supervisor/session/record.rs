@@ -222,7 +222,7 @@ pub enum Fact {
     },
 }
 impl Fact {
-    fn key(&self) -> (u8, Option<StopCause>, Option<Role>) {
+    pub(crate) fn order_key(&self) -> (u8, Option<StopCause>, Option<Role>) {
         match self {
             Self::NotStarted { role, .. } => (0, None, Some(*role)),
             Self::RootExited { role, .. } => (1, None, Some(*role)),
@@ -379,7 +379,7 @@ impl SessionRecord {
                 .iter()
                 .enumerate()
                 .filter(|(_, fact)| self.eligible(fact))
-                .min_by_key(|(_, fact)| fact.key())
+                .min_by_key(|(_, fact)| fact.order_key())
                 .map(|(index, _)| index)
                 .expect("acyclic fact prerequisites");
             let mut fact = pending.remove(index);

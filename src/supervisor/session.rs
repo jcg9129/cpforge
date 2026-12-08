@@ -1,4 +1,7 @@
 //! Connected Unix sessions. This module records execution facts, never verdicts.
+mod order;
+pub use order::order_wakeup;
+pub(crate) use order::role_closed;
 mod record;
 pub use record::*;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

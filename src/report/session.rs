@@ -213,14 +213,14 @@ pub struct Session {
 }
 
 /// I1–I4 apply after B1–B7 have settled validation. I1–I3 bypass reduction;
-/// I4 requires a closed session record, including its wakeup boundaries.
+/// I4 requires a closed session record.
 #[derive(Debug)]
 pub struct InteractiveInput<'a> {
     pub test: &'a str,
     pub solution: &'a ExecutionResult,
     pub interactor: &'a ExecutionResult,
     pub checker: Option<&'a ExecutionResult>,
-    pub record: super::interactive::ClosedSessionRecord<'a>,
+    pub record: &'a [Event],
     pub authority: super::interactive::InteractiveAuthority,
     pub scoring: Scoring,
 }

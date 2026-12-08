@@ -11,7 +11,6 @@ use crate::supervisor::{
 #[derive(Clone, Debug)]
 pub(super) struct RecordBuilder {
     pub events: Vec<Event>,
-    pub wakeups: Vec<usize>,
     pub authority: InteractiveAuthority,
     pub scoring: Scoring,
     pub checker_result: ValidationResult,
@@ -56,7 +55,6 @@ impl RecordBuilder {
     pub fn empty(checking: InteractiveChecking) -> Self {
         Self {
             events: Vec::new(),
-            wakeups: Vec::new(),
             authority: InteractiveAuthority {
                 checking,
                 checker_profile: JudgeProfile::Testlib,
@@ -74,17 +72,43 @@ impl RecordBuilder {
         ]);
         b
     }
+    /// Initial pair with either role refused at admission; the other may start
+    /// or also be refused. Non-cancel refusals emit their Infrastructure fact.
+    pub fn start_decisions(
+        checking: InteractiveChecking,
+        failures: [Option<StartFailureKind>; 2],
+        cancelled: bool,
+    ) -> Self {
+        let mut b = Self::empty(checking);
+        let mut pending: Vec<_> = [Role::S, Role::I]
+            .into_iter()
+            .zip(failures)
+            .map(|(role, failure)| match failure {
+                Some(kind) => Fact::NotStarted {
+                    role,
+                    reason: crate::supervisor::session::StartFailure {
+                        kind,
+                        code: 0,
+                        text: crate::supervisor::session::BoundedText::new("start failure"),
+                    },
+                },
+                None => Fact::Started { role },
+            })
+            .collect();
+        if cancelled {
+            pending.push(Fact::CancelRequested);
+        }
+        b.wakeup(pending);
+        b
+    }
     pub fn points(&mut self) {
         self.scoring = Scoring::Points {
             scale: Score::parse("100").unwrap(),
             aggregation: super::super::Aggregation::Sum,
         };
     }
-    pub fn record(&self) -> ClosedSessionRecord<'_> {
-        ClosedSessionRecord {
-            events: &self.events,
-            wakeup_ends: &self.wakeups,
-        }
+    pub fn record(&self) -> &[Event] {
+        &self.events
     }
     pub fn reduction(&self) -> SessionReduction {
         reduce(self.record(), self.authority, self.scoring)
@@ -98,28 +122,30 @@ impl RecordBuilder {
         })
     }
     pub fn wakeup(&mut self, mut pending: Vec<Fact>) {
-        let before = self.events.len();
-        while !pending.is_empty() {
-            let index = pending
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| eligible(f, &self.events, self.authority))
-                .min_by_key(|(_, f)| fact_key(f))
-                .map(|(i, _)| i)
-                .expect("emission prerequisites must be acyclic");
-            let mut fact = pending.remove(index);
+        // Supply the consequences of this delivery before pure ordering.
+        let conditions: Vec<_> = pending.iter().filter_map(visible_condition).collect();
+        pending.extend(conditions.into_iter().map(infrastructure));
+        if !pending
+            .iter()
+            .any(|f| matches!(f, Fact::AuthorityComplete { .. }))
+        {
+            let completion = pending.iter().find_map(|fact| {
+                let mut prefix = self.events.clone();
+                prefix.push(Event {
+                    obs_seq: 0,
+                    decision_pos: 0,
+                    fact: fact.clone(),
+                });
+                authority_completion(&prefix, self.authority).cloned()
+            });
+            if let Some(result) = completion {
+                pending.push(Fact::AuthorityComplete { result });
+            }
+        }
+        for mut fact in crate::supervisor::session::order_wakeup(&self.events, pending)
+            .expect("emission prerequisites must be acyclic")
+        {
             match &mut fact {
-                Fact::StopRequested { role, cause }
-                    if self.stop(*role).is_some()
-                        || (self.has(
-                            |f| matches!(f, Fact::RootExited { role: r, .. } if *r == *role),
-                        ) && !matches!(
-                            cause,
-                            StopCause::OwnLimit(OwnLimit::DialogueOutput) | StopCause::Teardown(_)
-                        )) =>
-                {
-                    continue;
-                }
                 Fact::CancelRequested if self.has(|f| matches!(f, Fact::CancelRequested)) => {
                     continue;
                 }
@@ -146,9 +172,6 @@ impl RecordBuilder {
                 } => *seq = self.stop(*role).unwrap(),
                 _ => {}
             }
-            if let Some(kind) = visible_condition(&fact) {
-                pending.push(infrastructure(kind));
-            }
             let seq = self.events.len() as u64;
             let decision_pos = match &fact {
                 Fact::ValidationDone { role, .. } => self
@@ -167,18 +190,6 @@ impl RecordBuilder {
                 decision_pos,
                 fact,
             });
-            if let Some(result) = authority_completion(&self.events, self.authority).filter(|_| {
-                !pending
-                    .iter()
-                    .any(|f| matches!(f, Fact::AuthorityComplete { .. }))
-            }) {
-                pending.push(Fact::AuthorityComplete {
-                    result: result.clone(),
-                });
-            }
-        }
-        if self.events.len() > before {
-            self.wakeups.push(self.events.len());
         }
         assert!(self.events.len() <= 17);
     }
@@ -332,11 +343,6 @@ impl RecordBuilder {
         let reduced = self.reduction();
         assert_eq!(reduced.verdict, expected, "{reduced:?}\n{:#?}", self.events);
     }
-    /// Mutations use singleton wakeups so an unrelated ordering violation cannot
-    /// mask the intended domain error. Attribution is recomputed explicitly.
-    pub fn singleton_wakeups(&mut self) {
-        self.wakeups = (1..=self.events.len()).collect();
-    }
     pub fn reindex(&mut self) {
         let mut exits = [0; 3];
         let mut stops = [0; 3];
@@ -362,6 +368,5 @@ impl RecordBuilder {
                 self.events[index].decision_pos = self.events[index - 1].decision_pos;
             }
         }
-        self.singleton_wakeups();
     }
 }
