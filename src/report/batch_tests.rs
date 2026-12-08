@@ -1,5 +1,11 @@
 use super::*;
 
+#[test]
+fn j_r117() {
+    // TestDataError is B5's validator failure before any session is admitted.
+    row("J-B05");
+}
+
 fn score(v: &str) -> Score {
     Score::parse(v).unwrap()
 }

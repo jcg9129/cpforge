@@ -411,6 +411,7 @@ fn unknown_nested_session_members_remain_forward_compatible() {
 
 #[test]
 fn every_session_verdict_decision_and_fact_has_an_encoder_vector() {
+    // J-R05: all ten fact kinds, encoder/decoder vectors and the Python oracle.
     let values = vectors();
     let bytes = encode(&checked_array(&values, 32, session::session).unwrap());
     assert_eq!(bytes, include_bytes!("fixtures/session_vectors.json"));
@@ -614,6 +615,7 @@ pub(super) fn fact_vectors() -> Vec<c::Event> {
 }
 #[test]
 fn exhaustive_fact_payload_vectors_and_bounds() {
+    // J-R19: maximal payloads and escaped text bounds.
     let values = fact_vectors();
     assert_eq!(
         encode(&checked_array(&values, 128, session::fact).unwrap()),
@@ -651,6 +653,7 @@ fn exhaustive_fact_payload_vectors_and_bounds() {
 
 #[test]
 fn unknown_kinds_missing_members_and_noncanonical_scores_are_rejected() {
+    // J-R21: canonical fixed-point scores.
     let mut fact = read::read_json(&encode_session_fact(&fact_vectors()[0]).unwrap()).unwrap();
     for unknown in ["future", "ValidationDone", "authority", "", "started "] {
         fact["kind"] = unknown.into();
@@ -782,7 +785,7 @@ fn interactive_mapping_rows_i01_through_i20() {
         };
         let solution = execution(C::Started, Some(class.clone()));
         for scoring in [scoring, r::Scoring::PassFail] {
-            let outcome = r::interactive_outcome(&r::InteractiveInput {
+            let outcome = r::project_interactive_outcome(&r::InteractiveProjectionInput {
                 test: "a",
                 solution: &solution,
                 interactor: &normal,
@@ -844,7 +847,7 @@ fn interactive_mapping_rows_i01_through_i20() {
         }
     }
     let late_class = execution(C::Started, Some(K::WallDeadline));
-    let runtime = r::interactive_outcome(&r::InteractiveInput {
+    let runtime = r::project_interactive_outcome(&r::InteractiveProjectionInput {
         test: "a",
         solution: &late_class,
         interactor: &normal,
@@ -866,7 +869,7 @@ fn interactive_mapping_rows_i01_through_i20() {
         r::SkipReason::SubmitNotSucceeded,
     ] {
         let skipped = execution(C::Skipped { reason }, None);
-        let outcome = r::interactive_outcome(&r::InteractiveInput {
+        let outcome = r::project_interactive_outcome(&r::InteractiveProjectionInput {
             test: "a",
             solution: &skipped,
             interactor: &skipped,
@@ -890,7 +893,7 @@ fn interactive_mapping_rows_i01_through_i20() {
     let transferred = execution(C::Transferred, Some(K::Cancelled));
     for pair in [true, false] {
         let solution = if pair { &transferred } else { &normal };
-        let outcome = r::interactive_outcome(&r::InteractiveInput {
+        let outcome = r::project_interactive_outcome(&r::InteractiveProjectionInput {
             test: "a",
             solution,
             interactor: solution,
@@ -1048,6 +1051,7 @@ pub(super) fn max_session() -> r::Session {
 }
 #[test]
 fn session_maxima_and_optional_variants_fit_the_contract_bounds() {
+    // J-R20: the existing seventeen-slot serialized envelope.
     let mut values = vec![max_session()];
     for transcript in [
         r::SessionTranscript::Complete {

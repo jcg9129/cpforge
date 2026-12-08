@@ -1,0 +1,2411 @@
+use super::builder::*;
+use super::*;
+use crate::report::{Aggregation, JudgeFail, SessionUnchecked};
+use crate::supervisor::session::{BoundedText, InfrastructureKind, StartFailure};
+
+fn normal() -> RecordBuilder {
+    RecordBuilder::new(InteractiveChecking::Interactor)
+}
+fn checker() -> RecordBuilder {
+    RecordBuilder::new(InteractiveChecking::Checker)
+}
+fn wa() -> SessionVerdict {
+    SessionVerdict::Rejected {
+        fail: JudgeFail::WrongAnswer,
+        role: JudgeRole::Interactor,
+    }
+}
+fn unchecked() -> SessionVerdict {
+    SessionVerdict::Unchecked {
+        reason: SessionUnchecked::CheckingUnverified,
+    }
+}
+fn not_started(role: Role, kind: StartFailureKind) -> Fact {
+    Fact::NotStarted {
+        role,
+        reason: StartFailure {
+            kind,
+            code: 0,
+            text: BoundedText::new("start"),
+        },
+    }
+}
+fn assert_policy_error(b: &RecordBuilder) {
+    let r = b.reduction();
+    assert_eq!(r.verdict, SessionVerdict::InternalPolicyError, "{r:?}");
+    assert!(matches!(r.decided_by, SessionDecision::Invariant { ref rule } if !rule.is_empty()));
+}
+fn expect_crashed(b: &mut RecordBuilder, role: Role, reason: JudgeReason) {
+    b.expect(failed(role, JudgeFailClass::Crashed, reason));
+}
+fn exit_index(b: &RecordBuilder, role: Role) -> usize {
+    b.events
+        .iter()
+        .position(|e| matches!(e.fact, Fact::RootExited { role: r, .. } if r == role))
+        .unwrap()
+}
+
+#[test]
+fn j_r01() {
+    let mut b = checker();
+    b.close();
+    assert!(b.events.windows(2).all(|w| w[0].obs_seq < w[1].obs_seq));
+    b.events[1].obs_seq = b.events[0].obs_seq;
+    assert_policy_error(&b);
+}
+#[test]
+fn j_r02() {
+    let mut b = checker();
+    b.close();
+    for role in [Role::I, Role::Checker] {
+        let exit = b.events[exit_index(&b, role)].obs_seq;
+        let validation = b
+            .events
+            .iter()
+            .find(|e| matches!(e.fact, Fact::ValidationDone { role: r, .. } if r == role))
+            .unwrap();
+        assert_eq!(validation.decision_pos, exit);
+    }
+}
+#[test]
+fn j_r03() {
+    let mut b = checker();
+    b.close();
+    let index = b
+        .events
+        .iter()
+        .position(|e| matches!(e.fact, Fact::AuthorityComplete { .. }))
+        .unwrap();
+    assert_eq!(
+        b.events[index].decision_pos,
+        b.events[index - 1].decision_pos
+    );
+    b.events[index].decision_pos += 1;
+    assert_policy_error(&b);
+}
+#[test]
+fn j_r04() {
+    let mut b = normal();
+    b.exit(Role::I, Termination::Exited { code: 1 });
+    b.wakeup(vec![stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall))]);
+    b.finish_role(Role::I, rejected());
+    b.expect(wa());
+    let r = b.reduction();
+    let validation = b
+        .events
+        .iter()
+        .find(|e| matches!(e.fact, Fact::ValidationDone { role: Role::I, .. }))
+        .unwrap();
+    assert_eq!(
+        r.decided_by,
+        SessionDecision::Decisive {
+            fact: validation.obs_seq as u32
+        }
+    );
+}
+// J-R05 and J-R19–J-R21 are covered by report::wire::session_tests and
+// tests/verify_session.py; the existing envelope/canonical-score tests remain.
+#[test]
+fn j_r06() {
+    for mode in [
+        InteractiveChecking::Interactor,
+        InteractiveChecking::Checker,
+        InteractiveChecking::InteractorChecker,
+    ] {
+        let mut b = RecordBuilder::new(mode);
+        b.expect(SessionVerdict::Passed);
+        for role in [Role::S, Role::I] {
+            assert_eq!(b.events.iter().filter(|e| matches!(e.fact, Fact::Started { role: r } | Fact::NotStarted { role: r, .. } if r == role)).count(), 1);
+        }
+        assert_eq!(
+            b.events
+                .iter()
+                .filter(|e| matches!(
+                    e.fact,
+                    Fact::Started {
+                        role: Role::Checker
+                    } | Fact::NotStarted {
+                        role: Role::Checker,
+                        ..
+                    } | Fact::CheckerSkipped { .. }
+                ))
+                .count(),
+            usize::from(mode != InteractiveChecking::Interactor)
+        );
+    }
+    let mut b = RecordBuilder::empty(InteractiveChecking::Interactor);
+    b.wakeup(vec![
+        not_started(Role::I, StartFailureKind::CancelledBeforeStart),
+        not_started(Role::S, StartFailureKind::CancelledBeforeStart),
+        Fact::CancelRequested,
+    ]);
+    b.expect(SessionVerdict::Cancelled);
+    let mut b = checker();
+    b.finish_role(Role::S, passed());
+    b.finish_role(Role::I, passed());
+    b.wakeup(vec![not_started(Role::Checker, StartFailureKind::Worker)]);
+    b.expect(SessionVerdict::Infrastructure);
+}
+#[test]
+fn j_r07() {
+    let mut b = normal();
+    b.wakeup(vec![
+        stopped(Role::S, StopCause::Idle),
+        stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+    ]);
+    b.wakeup(vec![stopped(
+        Role::S,
+        StopCause::OwnLimit(OwnLimit::DialogueOutput),
+    )]);
+    b.expect(SessionVerdict::WallDeadline);
+    assert_eq!(
+        b.events
+            .iter()
+            .filter(|e| matches!(e.fact, Fact::StopRequested { role: Role::S, .. }))
+            .count(),
+        1
+    );
+}
+#[test]
+fn j_r08() {
+    for teardown in [
+        Teardown::PeerDecided,
+        Teardown::Cancel,
+        Teardown::Infrastructure,
+    ] {
+        let mut b = normal();
+        let cause = match teardown {
+            Teardown::PeerDecided => stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+            Teardown::Cancel => Fact::CancelRequested,
+            Teardown::Infrastructure => infrastructure(InfrastructureKind::Supervisor),
+        };
+        b.wakeup(vec![
+            stopped(Role::I, StopCause::Teardown(teardown)),
+            cause.clone(),
+        ]);
+        let cause_pos = b.events.iter().position(|e| e.fact == cause).unwrap();
+        let stop_pos = b
+            .events
+            .iter()
+            .position(|e| matches!(e.fact, Fact::StopRequested { role: Role::I, .. }))
+            .unwrap();
+        assert!(cause_pos < stop_pos);
+        b.close();
+        assert_ne!(b.reduction().verdict, SessionVerdict::InternalPolicyError);
+    }
+}
+#[test]
+fn j_r09() {
+    let mut b = checker();
+    b.expect(SessionVerdict::Passed);
+    for role in [Role::S, Role::I, Role::Checker] {
+        let exit = exit_index(&b, role);
+        let cleanup = b
+            .events
+            .iter()
+            .position(|e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == role))
+            .unwrap();
+        assert!(exit < cleanup);
+        assert_eq!(
+            b.events
+                .iter()
+                .filter(|e| matches!(e.fact, Fact::RootExited { role: r, .. } if r == role))
+                .count(),
+            1
+        );
+    }
+}
+#[test]
+fn j_r10() {
+    let mut b = checker();
+    b.close();
+    for role in [Role::I, Role::Checker] {
+        let validation = b
+            .events
+            .iter()
+            .position(|e| matches!(e.fact, Fact::ValidationDone { role: r, .. } if r == role))
+            .unwrap();
+        let cleanup = b
+            .events
+            .iter()
+            .position(|e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == role))
+            .unwrap();
+        assert!(cleanup < validation);
+        assert_eq!(
+            b.events
+                .iter()
+                .filter(|e| matches!(e.fact, Fact::ValidationDone { role: r, .. } if r == role))
+                .count(),
+            1
+        );
+    }
+}
+#[test]
+fn j_r11() {
+    let mut b = normal();
+    b.exit(Role::I, signal(9));
+    expect_crashed(&mut b, Role::I, JudgeReason::Signal);
+    assert_eq!(
+        validation(&b.events, Role::I),
+        Some(&ValidationResult::NotRead)
+    );
+    let mut b = normal();
+    b.wakeup(vec![stopped(Role::I, StopCause::OwnLimit(OwnLimit::Wall))]);
+    expect_crashed(&mut b, Role::I, JudgeReason::WallDeadline);
+    for code in [-1, 2, 3, 7, 42] {
+        let mut b = checker();
+        b.authority.checker_profile = JudgeProfile::Simple;
+        b.finish_role(Role::S, passed());
+        b.finish_role(Role::I, passed());
+        b.decide_checker();
+        b.exit(Role::Checker, Termination::Exited { code });
+        expect_crashed(&mut b, Role::Checker, JudgeReason::ExitCode);
+        assert_eq!(
+            validation(&b.events, Role::Checker),
+            Some(&ValidationResult::NotRead)
+        );
+    }
+}
+#[test]
+fn j_r12() {
+    for role in [Role::S, Role::I, Role::Checker] {
+        let mut b = if role == Role::Checker {
+            checker()
+        } else {
+            normal()
+        };
+        if role == Role::Checker {
+            b.finish_role(Role::S, passed());
+            b.finish_role(Role::I, passed());
+            b.decide_checker();
+        }
+        b.exit(role, Termination::Exited { code: 0 });
+        b.cleanup(role, Cleanup::Incomplete { survivors: 1 });
+        b.expect(SessionVerdict::Infrastructure);
+        if role != Role::S {
+            assert_eq!(
+                validation(&b.events, role),
+                Some(&ValidationResult::NotRead)
+            );
+        }
+    }
+}
+#[test]
+fn j_r13() {
+    for profile in [JudgeProfile::Testlib, JudgeProfile::Simple] {
+        for role in [Role::I, Role::Checker] {
+            let mut b = if role == Role::Checker {
+                checker()
+            } else {
+                normal()
+            };
+            b.authority.checker_profile = profile;
+            if role == Role::Checker {
+                b.finish_role(Role::S, passed());
+                b.finish_role(Role::I, passed());
+                b.decide_checker();
+            }
+            b.exit(role, Termination::Exited { code: 0 });
+            b.cleanup(role, unverified());
+            b.expect(unchecked());
+            assert_eq!(
+                validation(&b.events, role),
+                Some(&ValidationResult::Unverified)
+            );
+        }
+    }
+    let mut b = normal();
+    b.exit(Role::I, signal(9));
+    b.cleanup(Role::I, unverified());
+    expect_crashed(&mut b, Role::I, JudgeReason::Signal);
+    assert_eq!(
+        validation(&b.events, Role::I),
+        Some(&ValidationResult::NotRead)
+    );
+}
+#[test]
+fn j_r14() {
+    for (outcome, expected) in [
+        (passed(), SessionVerdict::Passed),
+        (rejected(), wa()),
+        (
+            ValidationResult::Failed {
+                class: JudgeFailClass::DeclaredFail,
+                reason: JudgeReason::DeclaredFail,
+            },
+            failed(
+                Role::I,
+                JudgeFailClass::DeclaredFail,
+                JudgeReason::DeclaredFail,
+            ),
+        ),
+    ] {
+        let mut b = normal();
+        b.finish_role(Role::I, outcome);
+        b.expect(expected);
+    }
+    let mut b = checker();
+    b.points();
+    b.finish_role(Role::I, scored());
+    b.expect(failed(
+        Role::I,
+        JudgeFailClass::ProtocolUnsupported,
+        JudgeReason::OutsideAuthority,
+    ));
+    let mut b = checker();
+    b.finish_role(
+        Role::I,
+        ValidationResult::Failed {
+            class: JudgeFailClass::DeclaredFail,
+            reason: JudgeReason::DeclaredFail,
+        },
+    );
+    b.expect(failed(
+        Role::I,
+        JudgeFailClass::DeclaredFail,
+        JudgeReason::DeclaredFail,
+    ));
+}
+#[test]
+fn j_r15() {
+    let mut b = checker();
+    b.expect(SessionVerdict::Passed);
+    let decision = b
+        .events
+        .iter()
+        .position(|e| {
+            matches!(
+                e.fact,
+                Fact::Started {
+                    role: Role::Checker
+                }
+            )
+        })
+        .unwrap();
+    assert!(
+        b.events[..decision]
+            .iter()
+            .any(|e| matches!(e.fact, Fact::CleanupResult { role: Role::S, .. }))
+    );
+    assert!(
+        b.events[..decision]
+            .iter()
+            .any(|e| matches!(e.fact, Fact::ValidationDone { role: Role::I, .. }))
+    );
+    for cancel in [false, true] {
+        let mut b = checker();
+        b.finish_role(Role::I, rejected());
+        if cancel {
+            b.wakeup(vec![Fact::CancelRequested]);
+        }
+        b.close();
+        assert!(b.has(|f| matches!(f, Fact::CheckerSkipped { reason } if *reason == if cancel { CheckerSkipReason::Cancelled } else { CheckerSkipReason::NotEligible })));
+        assert_ne!(b.reduction().verdict, SessionVerdict::InternalPolicyError);
+    }
+}
+#[test]
+fn j_r16() {
+    for outcome in [passed(), rejected(), scored()] {
+        let mut b = normal();
+        b.points();
+        b.finish_role(Role::I, outcome.clone());
+        b.close();
+        let complete = b
+            .events
+            .iter()
+            .position(|e| matches!(e.fact, Fact::AuthorityComplete { .. }));
+        assert_eq!(complete.is_some(), outcome != rejected());
+        if let Some(index) = complete {
+            assert!(matches!(
+                b.events[index - 1].fact,
+                Fact::ValidationDone { role: Role::I, .. }
+            ));
+        }
+        assert_ne!(b.reduction().verdict, SessionVerdict::InternalPolicyError);
+    }
+}
+#[test]
+fn j_r17() {
+    for mode in [
+        InteractiveChecking::Checker,
+        InteractiveChecking::InteractorChecker,
+    ] {
+        for result in [passed(), rejected(), scored()] {
+            let mut b = RecordBuilder::new(mode);
+            b.points();
+            b.checker_result = result.clone();
+            b.close();
+            let index = b
+                .events
+                .iter()
+                .position(|e| matches!(e.fact, Fact::AuthorityComplete { .. }))
+                .unwrap();
+            assert!(
+                matches!(&b.events[index].fact, Fact::AuthorityComplete { result: r } if Some(r) == match &result { ValidationResult::Ok(r) => Some(r), _ => None })
+            );
+            assert!(matches!(
+                b.events[index - 1].fact,
+                Fact::ValidationDone {
+                    role: Role::Checker,
+                    ..
+                }
+            ));
+            assert_ne!(b.reduction().verdict, SessionVerdict::InternalPolicyError);
+        }
+    }
+}
+#[test]
+fn j_r18() {
+    let mut b = normal();
+    b.wakeup(vec![infrastructure(InfrastructureKind::Supervisor)]);
+    b.wakeup(vec![Fact::Infrastructure {
+        detail: crate::supervisor::session::InfrastructureDetail::new(
+            InfrastructureKind::Transport,
+            "later",
+        ),
+        suppressed: u32::MAX,
+    }]);
+    b.wakeup(vec![infrastructure(InfrastructureKind::Supervisor)]);
+    b.expect(SessionVerdict::Infrastructure);
+    assert_eq!(
+        b.events
+            .iter()
+            .filter(|e| matches!(e.fact, Fact::Infrastructure { .. }))
+            .count(),
+        1
+    );
+    assert!(b.has(|f| matches!(
+        f,
+        Fact::Infrastructure {
+            suppressed: u32::MAX,
+            ..
+        }
+    )));
+}
+
+// J-R26 and J-R27 are omitted (§6.1 items 1, 6, 7): AuthorityComplete and
+// CheckerSkipped are mutually exclusive. CheckerSkipped cannot precede a new
+// Started in one wakeup: S/I start before its prerequisites, and a checker
+// Started excludes CheckerSkipped. The required adjacent orders are impossible.
+fn order_pair(row: u8) {
+    let mut b = normal();
+    let pair = match row {
+        22 => {
+            b = RecordBuilder::empty(InteractiveChecking::Interactor);
+            b.wakeup(vec![Fact::Started { role: Role::S }]);
+            [
+                not_started(Role::I, StartFailureKind::Worker),
+                Fact::RootExited {
+                    role: Role::S,
+                    status: Termination::Exited { code: 0 },
+                    provenance: Provenance::Natural,
+                },
+            ]
+        }
+        23 => [
+            Fact::RootExited {
+                role: Role::S,
+                status: Termination::Exited { code: 0 },
+                provenance: Provenance::Natural,
+            },
+            Fact::CleanupResult {
+                role: Role::S,
+                cleanup: Cleanup::Confirmed,
+            },
+        ],
+        24 => {
+            b.exit(Role::I, Termination::Exited { code: 0 });
+            [
+                Fact::CleanupResult {
+                    role: Role::I,
+                    cleanup: Cleanup::Confirmed,
+                },
+                Fact::ValidationDone {
+                    role: Role::I,
+                    outcome: passed(),
+                },
+            ]
+        }
+        25 => {
+            b.exit(Role::I, Termination::Exited { code: 0 });
+            b.cleanup(Role::I, Cleanup::Confirmed);
+            [
+                Fact::ValidationDone {
+                    role: Role::I,
+                    outcome: passed(),
+                },
+                Fact::AuthorityComplete {
+                    result: AuthorityResult::Passed,
+                },
+            ]
+        }
+        28 => {
+            b = RecordBuilder::empty(InteractiveChecking::Interactor);
+            b.wakeup(vec![Fact::Started { role: Role::I }]);
+            [
+                Fact::Started { role: Role::S },
+                stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+            ]
+        }
+        29 => [
+            stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+            stopped(Role::I, StopCause::OwnLimit(OwnLimit::DialogueOutput)),
+        ],
+        30 => [
+            stopped(Role::S, StopCause::OwnLimit(OwnLimit::DialogueOutput)),
+            stopped(Role::I, StopCause::PeerAllowanceExpired),
+        ],
+        31 => [
+            stopped(Role::S, StopCause::PeerAllowanceExpired),
+            stopped(Role::I, StopCause::SessionLimit),
+        ],
+        32 => [
+            stopped(Role::S, StopCause::SessionLimit),
+            stopped(Role::I, StopCause::Idle),
+        ],
+        33 => [
+            stopped(Role::S, StopCause::Idle),
+            stopped(Role::I, StopCause::Teardown(Teardown::PeerDecided)),
+        ],
+        34 => {
+            b.exit(Role::I, Termination::Exited { code: 0 });
+            b.cleanup(Role::I, unverified());
+            b.validate(Role::I, passed());
+            b.wakeup(vec![Fact::CancelRequested]);
+            [
+                stopped(Role::S, StopCause::Teardown(Teardown::PeerDecided)),
+                stopped(Role::I, StopCause::Teardown(Teardown::Cancel)),
+            ]
+        }
+        35 => {
+            b.wakeup(vec![
+                Fact::CancelRequested,
+                infrastructure(InfrastructureKind::Supervisor),
+            ]);
+            [
+                stopped(Role::S, StopCause::Teardown(Teardown::Cancel)),
+                stopped(Role::I, StopCause::Teardown(Teardown::Infrastructure)),
+            ]
+        }
+        36 => {
+            b.wakeup(vec![infrastructure(InfrastructureKind::Supervisor)]);
+            [
+                stopped(Role::S, StopCause::Teardown(Teardown::Infrastructure)),
+                Fact::CancelRequested,
+            ]
+        }
+        37 => [
+            Fact::CancelRequested,
+            infrastructure(InfrastructureKind::Supervisor),
+        ],
+        _ => unreachable!(),
+    };
+    b.wakeup(vec![pair[1].clone(), pair[0].clone()]);
+    let left = b.events.iter().position(|e| e.fact == pair[0]).unwrap();
+    let right = b.events.iter().position(|e| e.fact == pair[1]).unwrap();
+    assert!(left < right, "row {row}");
+    b.close();
+    assert_ne!(
+        b.reduction().verdict,
+        SessionVerdict::InternalPolicyError,
+        "row {row}: {:?}",
+        b.reduction()
+    );
+}
+
+#[test]
+fn j_r22() {
+    order_pair(22);
+}
+#[test]
+fn j_r23() {
+    order_pair(23);
+}
+#[test]
+fn j_r24() {
+    order_pair(24);
+}
+#[test]
+fn j_r25() {
+    order_pair(25);
+}
+#[test]
+fn j_r28() {
+    order_pair(28);
+}
+#[test]
+fn j_r29() {
+    order_pair(29);
+}
+#[test]
+fn j_r30() {
+    order_pair(30);
+}
+#[test]
+fn j_r31() {
+    order_pair(31);
+}
+#[test]
+fn j_r32() {
+    order_pair(32);
+}
+#[test]
+fn j_r33() {
+    order_pair(33);
+}
+#[test]
+fn j_r34() {
+    order_pair(34);
+}
+#[test]
+fn j_r35() {
+    order_pair(35);
+}
+#[test]
+fn j_r36() {
+    order_pair(36);
+}
+#[test]
+fn j_r37() {
+    order_pair(37);
+}
+
+#[test]
+fn j_r38() {
+    assert!(
+        fact_key(&Fact::Started { role: Role::S }) < fact_key(&Fact::Started { role: Role::I })
+    );
+    assert!(
+        fact_key(&Fact::Started { role: Role::I })
+            < fact_key(&Fact::Started {
+                role: Role::Checker
+            })
+    );
+    let mut b = RecordBuilder::empty(InteractiveChecking::Checker);
+    b.wakeup(vec![
+        Fact::Started { role: Role::I },
+        Fact::Started { role: Role::S },
+    ]);
+    assert!(matches!(b.events[0].fact, Fact::Started { role: Role::S }));
+    assert!(matches!(b.events[1].fact, Fact::Started { role: Role::I }));
+    b.expect(SessionVerdict::Passed);
+    let mut b = checker();
+    b.finish_role(Role::S, passed());
+    b.finish_role(Role::I, passed());
+    b.decide_checker();
+    b.wakeup(vec![Fact::CancelRequested]);
+    b.wakeup(vec![
+        stopped(Role::Checker, StopCause::Teardown(Teardown::Cancel)),
+        stopped(Role::I, StopCause::Teardown(Teardown::Cancel)),
+    ]);
+    let i = b
+        .events
+        .iter()
+        .position(|e| matches!(e.fact, Fact::StopRequested { role: Role::I, .. }))
+        .unwrap();
+    let c = b
+        .events
+        .iter()
+        .position(|e| {
+            matches!(
+                e.fact,
+                Fact::StopRequested {
+                    role: Role::Checker,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert!(i < c);
+    b.expect(SessionVerdict::Cancelled);
+}
+#[test]
+fn j_r39() {
+    let mut b = RecordBuilder::empty(InteractiveChecking::Interactor);
+    b.wakeup(vec![
+        not_started(Role::S, StartFailureKind::CancelledBeforeStart),
+        not_started(Role::I, StartFailureKind::CancelledBeforeStart),
+        Fact::CancelRequested,
+    ]);
+    assert!(matches!(b.events[0].fact, Fact::CancelRequested));
+    b.expect(SessionVerdict::Cancelled);
+    let mut b = normal();
+    b.wakeup(vec![
+        Fact::CleanupResult {
+            role: Role::S,
+            cleanup: Cleanup::Confirmed,
+        },
+        Fact::RootExited {
+            role: Role::S,
+            status: Termination::Exited { code: 0 },
+            provenance: Provenance::Stopped(0),
+        },
+        stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+    ]);
+    b.expect(SessionVerdict::WallDeadline);
+}
+#[test]
+fn j_r40() {
+    let mut b = normal();
+    b.wakeup(vec![
+        stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+        Fact::RootExited {
+            role: Role::S,
+            status: Termination::Exited { code: 0 },
+            provenance: Provenance::Natural,
+        },
+    ]);
+    assert!(!b.has(|f| matches!(f, Fact::StopRequested { role: Role::S, .. })));
+    b.expect(SessionVerdict::Passed);
+}
+#[test]
+fn j_r41() {
+    let mut b = normal();
+    b.wakeup(vec![
+        stopped(Role::S, StopCause::OwnLimit(OwnLimit::DialogueOutput)),
+        stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+    ]);
+    b.expect(SessionVerdict::WallDeadline);
+    assert!(!b.has(|f| matches!(
+        f,
+        Fact::StopRequested {
+            cause: StopCause::OwnLimit(OwnLimit::DialogueOutput),
+            ..
+        }
+    )));
+}
+#[test]
+fn j_r42() {
+    let mut b = normal();
+    assert_policy_error(&b);
+    b.close();
+    let expected = b.reduction();
+    for _ in 0..20 {
+        assert_eq!(b.reduction(), expected);
+    }
+    assert_eq!(expected.verdict, SessionVerdict::Passed);
+}
+
+fn decisive_row(row: u8) {
+    let mut b = normal();
+    let expected = match row {
+        43 => {
+            b.wakeup(vec![stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall))]);
+            SessionVerdict::WallDeadline
+        }
+        44 => {
+            b.wakeup(vec![stopped(
+                Role::S,
+                StopCause::OwnLimit(OwnLimit::DialogueOutput),
+            )]);
+            SessionVerdict::OutputBudget
+        }
+        45 => {
+            b.finish_role(Role::I, passed());
+            b.wakeup(vec![stopped(Role::S, StopCause::PeerAllowanceExpired)]);
+            SessionVerdict::WallDeadline
+        }
+        46 => {
+            b.exit(Role::S, signal(9));
+            SessionVerdict::RuntimeError
+        }
+        47 => {
+            b.wakeup(vec![stopped(
+                Role::I,
+                StopCause::OwnLimit(OwnLimit::DialogueOutput),
+            )]);
+            failed(
+                Role::I,
+                JudgeFailClass::Crashed,
+                JudgeReason::DialogueOutput,
+            )
+        }
+        48 => {
+            b.exit(Role::I, signal(9));
+            failed(Role::I, JudgeFailClass::Crashed, JudgeReason::Signal)
+        }
+        49 => {
+            b.wakeup(vec![stopped(Role::S, StopCause::SessionLimit)]);
+            SessionVerdict::SessionLimit
+        }
+        50 => {
+            b.wakeup(vec![stopped(Role::I, StopCause::Idle)]);
+            SessionVerdict::Idle
+        }
+        51 => {
+            b.finish_role(
+                Role::I,
+                ValidationResult::Failed {
+                    class: JudgeFailClass::DeclaredFail,
+                    reason: JudgeReason::DeclaredFail,
+                },
+            );
+            failed(
+                Role::I,
+                JudgeFailClass::DeclaredFail,
+                JudgeReason::DeclaredFail,
+            )
+        }
+        52 => {
+            b.exit(Role::I, Termination::Exited { code: 0 });
+            b.cleanup(Role::I, unverified());
+            unchecked()
+        }
+        53 => {
+            b.finish_role(Role::I, rejected());
+            wa()
+        }
+        _ => unreachable!(),
+    };
+    b.expect(expected);
+    assert!(matches!(
+        b.reduction().decided_by,
+        SessionDecision::Decisive { .. }
+    ));
+}
+#[test]
+fn j_r43() {
+    decisive_row(43);
+}
+#[test]
+fn j_r44() {
+    decisive_row(44);
+}
+#[test]
+fn j_r45() {
+    decisive_row(45);
+}
+#[test]
+fn j_r46() {
+    decisive_row(46);
+}
+#[test]
+fn j_r47() {
+    decisive_row(47);
+}
+#[test]
+fn j_r48() {
+    decisive_row(48);
+}
+#[test]
+fn j_r49() {
+    decisive_row(49);
+}
+#[test]
+fn j_r50() {
+    decisive_row(50);
+}
+#[test]
+fn j_r51() {
+    decisive_row(51);
+}
+#[test]
+fn j_r52() {
+    decisive_row(52);
+}
+#[test]
+fn j_r53() {
+    decisive_row(53);
+}
+
+#[test]
+fn j_r54() {
+    let mut b = normal();
+    b.wakeup(vec![
+        stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+        stopped(Role::I, StopCause::Teardown(Teardown::PeerDecided)),
+    ]);
+    b.expect(SessionVerdict::WallDeadline);
+    let teardown = b
+        .events
+        .iter()
+        .find(|e| {
+            matches!(
+                e.fact,
+                Fact::StopRequested {
+                    cause: StopCause::Teardown(_),
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert_eq!(decisive(teardown, &b.events, b.authority), None);
+}
+#[test]
+fn j_r55() {
+    let mut b = normal();
+    b.exit(Role::I, signal(9));
+    b.close();
+    let event = b
+        .events
+        .iter()
+        .find(|e| {
+            matches!(
+                e.fact,
+                Fact::ValidationDone {
+                    outcome: ValidationResult::NotRead,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert_eq!(decisive(event, &b.events, b.authority), None);
+    expect_crashed(&mut b, Role::I, JudgeReason::Signal);
+}
+#[test]
+fn j_r56() {
+    for outcome in [passed(), scored()] {
+        let mut b = normal();
+        b.points();
+        b.finish_role(Role::I, outcome);
+        b.close();
+        let event = b
+            .events
+            .iter()
+            .find(|e| matches!(e.fact, Fact::ValidationDone { .. }))
+            .unwrap();
+        assert_eq!(decisive(event, &b.events, b.authority), None);
+        b.events
+            .retain(|e| !matches!(e.fact, Fact::AuthorityComplete { .. }));
+        b.reindex();
+        assert_policy_error(&b);
+    }
+}
+#[test]
+fn j_r57() {
+    let mut b = RecordBuilder::empty(InteractiveChecking::Interactor);
+    b.wakeup(vec![
+        not_started(Role::S, StartFailureKind::CancelledBeforeStart),
+        Fact::CancelRequested,
+        not_started(Role::I, StartFailureKind::CancelledBeforeStart),
+    ]);
+    b.expect(SessionVerdict::Cancelled);
+    for event in &b.events {
+        assert_eq!(decisive(event, &b.events, b.authority), None);
+    }
+}
+#[test]
+fn j_r58() {
+    let mut b = checker();
+    b.finish_role(Role::I, rejected());
+    b.expect(wa());
+    let event = b
+        .events
+        .iter()
+        .find(|e| matches!(e.fact, Fact::CheckerSkipped { .. }))
+        .unwrap();
+    assert_eq!(decisive(event, &b.events, b.authority), None);
+}
+#[test]
+fn j_r59() {
+    let mut b = normal();
+    b.exit(Role::S, Termination::Exited { code: 42 });
+    b.exit(Role::I, signal(9));
+    b.expect(SessionVerdict::RuntimeError);
+    assert_eq!(
+        b.reduction().decided_by,
+        SessionDecision::Decisive {
+            fact: b.events[exit_index(&b, Role::S)].obs_seq as u32
+        }
+    );
+}
+
+fn mutation(row: u8) {
+    let mut b = if row == 61 { checker() } else { normal() };
+    b.close();
+    match row {
+        60 => {
+            b.events
+                .retain(|e| !matches!(e.fact, Fact::CleanupResult { role: Role::S, .. }));
+            b.reindex();
+        }
+        61 => {
+            let event = b
+                .events
+                .iter_mut()
+                .find(|e| {
+                    matches!(
+                        e.fact,
+                        Fact::Started {
+                            role: Role::Checker
+                        }
+                    )
+                })
+                .unwrap();
+            event.fact = Fact::CheckerSkipped {
+                reason: CheckerSkipReason::NotEligible,
+            };
+        }
+        62 => {
+            let event = b
+                .events
+                .iter_mut()
+                .find(|e| matches!(e.fact, Fact::ValidationDone { .. }))
+                .unwrap();
+            event.fact = Fact::ValidationDone {
+                role: Role::I,
+                outcome: ValidationResult::Unverified,
+            };
+        }
+        63 => {
+            b.events
+                .retain(|e| !matches!(e.fact, Fact::AuthorityComplete { .. }));
+            b.reindex();
+        }
+        64 => {
+            b = normal();
+            b.wakeup(vec![
+                stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+                stopped(Role::I, StopCause::OwnLimit(OwnLimit::Wall)),
+            ]);
+            b.close();
+            let index = exit_index(&b, Role::I);
+            if let Fact::RootExited { provenance, .. } = &mut b.events[index].fact {
+                *provenance = Provenance::Stopped(2); // S's stop, not I's.
+            }
+        }
+        65 => {
+            b = RecordBuilder::empty(InteractiveChecking::Interactor);
+            b.wakeup(vec![
+                Fact::CancelRequested,
+                not_started(Role::S, StartFailureKind::CancelledBeforeStart),
+                not_started(Role::I, StartFailureKind::CancelledBeforeStart),
+            ]);
+            b.events.remove(0);
+            b.reindex();
+        }
+        66 => {
+            b = normal();
+            b.wakeup(vec![
+                stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+                stopped(Role::I, StopCause::Idle),
+            ]);
+            b.close();
+            let pos = b.events[2].decision_pos;
+            b.events[3].decision_pos = pos;
+        }
+        67 => {
+            while b.events.len() < 18 {
+                let seq = b.events.len() as u64;
+                b.events.push(Event {
+                    obs_seq: seq,
+                    decision_pos: seq,
+                    fact: Fact::CancelRequested,
+                });
+            }
+            b.singleton_wakeups();
+        }
+        _ => unreachable!(),
+    }
+    assert_policy_error(&b);
+}
+#[test]
+fn j_r60() {
+    mutation(60);
+}
+#[test]
+fn j_r61() {
+    mutation(61);
+}
+#[test]
+fn j_r62() {
+    mutation(62);
+}
+#[test]
+fn j_r63() {
+    mutation(63);
+}
+#[test]
+fn j_r64() {
+    mutation(64);
+}
+#[test]
+fn j_r65() {
+    mutation(65);
+}
+#[test]
+fn j_r66() {
+    mutation(66);
+}
+#[test]
+fn j_r67() {
+    mutation(67);
+}
+#[test]
+fn j_r68() {
+    let mut b = normal();
+    b.wakeup(vec![stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall))]);
+    b.wakeup(vec![infrastructure(InfrastructureKind::Transport)]);
+    b.expect(SessionVerdict::Infrastructure);
+    assert!(matches!(
+        b.reduction().decided_by,
+        SessionDecision::Infrastructure { fact: 3 }
+    ));
+}
+#[test]
+fn j_r69() {
+    let mut b = normal();
+    b.exit(Role::I, Termination::Exited { code: 1 });
+    b.exit(Role::S, signal(9));
+    b.finish_role(Role::I, rejected());
+    b.expect(wa());
+    let mut b = normal();
+    b.exit(Role::S, signal(9));
+    b.finish_role(Role::I, rejected());
+    b.expect(SessionVerdict::RuntimeError);
+}
+#[test]
+fn j_r70() {
+    for cancel_first in [false, true] {
+        let mut b = normal();
+        if cancel_first {
+            b.wakeup(vec![Fact::CancelRequested]);
+        }
+        b.wakeup(vec![stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall))]);
+        if !cancel_first {
+            b.wakeup(vec![Fact::CancelRequested]);
+        }
+        b.expect(if cancel_first {
+            SessionVerdict::Cancelled
+        } else {
+            SessionVerdict::WallDeadline
+        });
+    }
+}
+#[test]
+fn j_r71() {
+    for outcome in [
+        passed(),
+        rejected(),
+        ValidationResult::Ok(AuthorityResult::Failed {
+            kind: JudgeFail::PresentationError,
+        }),
+        scored(),
+    ] {
+        let mut b = checker();
+        b.points();
+        b.checker_result = outcome.clone();
+        b.close();
+        let ValidationResult::Ok(value) = outcome else {
+            unreachable!();
+        };
+        assert_eq!(b.reduction().verdict, authority_result(&value, b.authority));
+        assert!(matches!(
+            b.reduction().decided_by,
+            SessionDecision::Authority { .. }
+        ));
+    }
+}
+
+fn coverage(row: u8) {
+    let mut b = normal();
+    let expected = match row {
+        72 => {
+            b.wakeup(vec![stopped(Role::I, StopCause::OwnLimit(OwnLimit::Wall))]);
+            failed(Role::I, JudgeFailClass::Crashed, JudgeReason::WallDeadline)
+        }
+        73 => {
+            b.wakeup(vec![stopped(
+                Role::S,
+                StopCause::OwnLimit(OwnLimit::DialogueOutput),
+            )]);
+            b.finish_role(Role::I, passed());
+            SessionVerdict::OutputBudget
+        }
+        74 => {
+            b.wakeup(vec![
+                stopped(Role::S, StopCause::OwnLimit(OwnLimit::DialogueOutput)),
+                stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+            ]);
+            SessionVerdict::WallDeadline
+        }
+        75 => {
+            b.exit(Role::S, Termination::Exited { code: 1 });
+            b.wakeup(vec![stopped(
+                Role::I,
+                StopCause::Teardown(Teardown::PeerDecided),
+            )]);
+            SessionVerdict::RuntimeError
+        }
+        76 => {
+            b.finish_role(Role::S, passed());
+            b.wakeup(vec![stopped(Role::I, StopCause::PeerAllowanceExpired)]);
+            failed(
+                Role::I,
+                JudgeFailClass::Crashed,
+                JudgeReason::PeerAllowanceExpired,
+            )
+        }
+        77 => {
+            b = checker();
+            b.checker_result = rejected();
+            SessionVerdict::Rejected {
+                fail: JudgeFail::WrongAnswer,
+                role: JudgeRole::Checker,
+            }
+        }
+        78 => {
+            b = checker();
+            b.finish_role(Role::S, passed());
+            b.finish_role(Role::I, passed());
+            b.decide_checker();
+            b.wakeup(vec![stopped(
+                Role::Checker,
+                StopCause::OwnLimit(OwnLimit::Wall),
+            )]);
+            failed(
+                Role::Checker,
+                JudgeFailClass::Crashed,
+                JudgeReason::WallDeadline,
+            )
+        }
+        79 => {
+            b = checker();
+            b.finish_role(Role::S, passed());
+            b.finish_role(Role::I, passed());
+            b.wakeup(vec![not_started(
+                Role::Checker,
+                StartFailureKind::CreateFailed,
+            )]);
+            SessionVerdict::Infrastructure
+        }
+        80 => {
+            b = checker();
+            b.finish_role(Role::I, rejected());
+            wa()
+        }
+        81 => {
+            b.wakeup(vec![Fact::CancelRequested]);
+            b.wakeup(vec![stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall))]);
+            SessionVerdict::Cancelled
+        }
+        82 => {
+            b = checker();
+            b.finish_role(Role::S, passed());
+            b.finish_role(Role::I, passed());
+            b.wakeup(vec![Fact::CancelRequested]);
+            SessionVerdict::Cancelled
+        }
+        83 => {
+            b.points();
+            b.finish_role(Role::I, scored());
+            b.exit(Role::S, signal(9));
+            SessionVerdict::RuntimeError
+        }
+        84 => {
+            b.authority.early_reader_close = true;
+            b.finish_role(Role::I, passed());
+            b.exit(Role::S, signal(13));
+            SessionVerdict::Passed
+        }
+        85 => {
+            b.wakeup(vec![
+                stopped(Role::S, StopCause::Idle),
+                stopped(Role::I, StopCause::Idle),
+            ]);
+            SessionVerdict::Idle
+        }
+        86 => {
+            b.wakeup(vec![stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall))]);
+            b.finish_role(Role::I, rejected());
+            SessionVerdict::WallDeadline
+        }
+        87 => {
+            b.exit(Role::S, signal(9));
+            b.finish_role(Role::I, rejected());
+            SessionVerdict::RuntimeError
+        }
+        88 => {
+            b.authority.early_reader_close = true;
+            b.finish_role(Role::I, rejected());
+            b.exit(Role::S, signal(13));
+            wa()
+        }
+        89 => {
+            b = RecordBuilder::empty(InteractiveChecking::Interactor);
+            b.wakeup(vec![
+                Fact::Started { role: Role::S },
+                not_started(Role::I, StartFailureKind::CreateFailed),
+            ]);
+            SessionVerdict::Infrastructure
+        }
+        90 => {
+            b.exit(Role::I, signal(9));
+            b.cleanup(Role::I, unverified());
+            failed(Role::I, JudgeFailClass::Crashed, JudgeReason::Signal)
+        }
+        91 => {
+            b.exit(Role::I, Termination::Exited { code: 0 });
+            b.cleanup(Role::I, unverified());
+            unchecked()
+        }
+        92 => {
+            b = checker();
+            b.finish_role(Role::S, passed());
+            b.finish_role(Role::I, passed());
+            b.decide_checker();
+            b.wakeup(vec![
+                Fact::CancelRequested,
+                stopped(Role::Checker, StopCause::Teardown(Teardown::Cancel)),
+            ]);
+            SessionVerdict::Cancelled
+        }
+        93 => {
+            b = checker();
+            b.checker_result = rejected();
+            b.close();
+            b.wakeup(vec![Fact::CancelRequested]);
+            SessionVerdict::Rejected {
+                fail: JudgeFail::WrongAnswer,
+                role: JudgeRole::Checker,
+            }
+        }
+        94 => {
+            b.finish_role(Role::I, passed());
+            b.wakeup(vec![
+                Fact::CancelRequested,
+                stopped(Role::S, StopCause::Teardown(Teardown::Cancel)),
+            ]);
+            SessionVerdict::Cancelled
+        }
+        95 => {
+            b.finish_role(
+                Role::I,
+                ValidationResult::Failed {
+                    class: JudgeFailClass::ReportInvalid,
+                    reason: JudgeReason::Disagreement,
+                },
+            );
+            failed(
+                Role::I,
+                JudgeFailClass::ReportInvalid,
+                JudgeReason::Disagreement,
+            )
+        }
+        96 => {
+            b = checker();
+            b.checker_result = ValidationResult::Failed {
+                class: JudgeFailClass::DeclaredFail,
+                reason: JudgeReason::DeclaredFail,
+            };
+            failed(
+                Role::Checker,
+                JudgeFailClass::DeclaredFail,
+                JudgeReason::DeclaredFail,
+            )
+        }
+        _ => unreachable!(),
+    };
+    b.expect(expected);
+    if row == 84 {
+        assert!(b.reduction().sigpipe_normalised);
+    }
+    if matches!(row, 80 | 82) {
+        assert!(b.has(|f| matches!(f, Fact::CheckerSkipped { .. })));
+    }
+}
+#[test]
+fn j_r72() {
+    coverage(72);
+}
+#[test]
+fn j_r73() {
+    coverage(73);
+}
+#[test]
+fn j_r74() {
+    coverage(74);
+}
+#[test]
+fn j_r75() {
+    coverage(75);
+}
+#[test]
+fn j_r76() {
+    coverage(76);
+}
+#[test]
+fn j_r77() {
+    coverage(77);
+}
+#[test]
+fn j_r78() {
+    coverage(78);
+}
+#[test]
+fn j_r79() {
+    coverage(79);
+}
+#[test]
+fn j_r80() {
+    coverage(80);
+}
+#[test]
+fn j_r81() {
+    coverage(81);
+}
+#[test]
+fn j_r82() {
+    coverage(82);
+}
+#[test]
+fn j_r83() {
+    coverage(83);
+}
+#[test]
+fn j_r84() {
+    coverage(84);
+}
+#[test]
+fn j_r85() {
+    coverage(85);
+}
+#[test]
+fn j_r86() {
+    coverage(86);
+}
+#[test]
+fn j_r87() {
+    coverage(87);
+}
+#[test]
+fn j_r88() {
+    coverage(88);
+}
+#[test]
+fn j_r89() {
+    coverage(89);
+}
+#[test]
+fn j_r90() {
+    coverage(90);
+}
+#[test]
+fn j_r91() {
+    coverage(91);
+}
+#[test]
+fn j_r92() {
+    coverage(92);
+}
+#[test]
+fn j_r93() {
+    coverage(93);
+}
+#[test]
+fn j_r94() {
+    coverage(94);
+}
+#[test]
+fn j_r95() {
+    coverage(95);
+}
+#[test]
+fn j_r96() {
+    coverage(96);
+}
+
+fn cancellation(mode: InteractiveChecking, phase: u8) {
+    let mut b = RecordBuilder::new(mode);
+    let expected = match phase {
+        0 => {
+            b.wakeup(vec![Fact::CancelRequested]);
+            b.wakeup(vec![stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall))]);
+            SessionVerdict::Cancelled
+        }
+        1 => {
+            b.wakeup(vec![stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall))]);
+            b.wakeup(vec![Fact::CancelRequested]);
+            SessionVerdict::WallDeadline
+        }
+        2 => {
+            b.finish_role(Role::I, passed());
+            if mode != InteractiveChecking::Interactor {
+                b.finish_role(Role::S, passed());
+                b.decide_checker();
+            }
+            b.wakeup(vec![Fact::CancelRequested]);
+            SessionVerdict::Cancelled
+        }
+        4 => {
+            b.close();
+            b.wakeup(vec![Fact::CancelRequested]);
+            SessionVerdict::Passed
+        }
+        _ => unreachable!(),
+    };
+    b.expect(expected);
+}
+#[test]
+fn j_r97() {
+    cancellation(InteractiveChecking::Interactor, 0);
+}
+#[test]
+fn j_r98() {
+    cancellation(InteractiveChecking::Interactor, 1);
+}
+#[test]
+fn j_r99() {
+    cancellation(InteractiveChecking::Interactor, 2);
+}
+// J-R100, J-R105, J-R110 are omitted: the row's cancellation expectation
+// conflicts with §6.2's use of decision_pos and §6.1 authority attribution.
+#[test]
+fn j_r101() {
+    cancellation(InteractiveChecking::Interactor, 4);
+}
+#[test]
+fn j_r102() {
+    cancellation(InteractiveChecking::Checker, 0);
+}
+#[test]
+fn j_r103() {
+    cancellation(InteractiveChecking::Checker, 1);
+}
+#[test]
+fn j_r104() {
+    cancellation(InteractiveChecking::Checker, 2);
+}
+#[test]
+fn j_r106() {
+    cancellation(InteractiveChecking::Checker, 4);
+}
+#[test]
+fn j_r107() {
+    cancellation(InteractiveChecking::InteractorChecker, 0);
+}
+#[test]
+fn j_r108() {
+    cancellation(InteractiveChecking::InteractorChecker, 1);
+}
+#[test]
+fn j_r109() {
+    cancellation(InteractiveChecking::InteractorChecker, 2);
+}
+#[test]
+fn j_r111() {
+    cancellation(InteractiveChecking::InteractorChecker, 4);
+}
+
+fn validation_failure(class: JudgeFailClass, reason: JudgeReason) {
+    let mut b = normal();
+    if class == JudgeFailClass::ProtocolUnsupported && reason == JudgeReason::ExitUnsupported {
+        b.exit(Role::I, Termination::Exited { code: 42 });
+    }
+    b.finish_role(Role::I, ValidationResult::Failed { class, reason });
+    b.expect(failed(Role::I, class, reason));
+}
+#[test]
+fn j_r112() {
+    validation_failure(JudgeFailClass::DeclaredFail, JudgeReason::DeclaredFail);
+}
+#[test]
+fn j_r113() {
+    validation_failure(
+        JudgeFailClass::ProtocolUnsupported,
+        JudgeReason::ExitUnsupported,
+    );
+}
+#[test]
+fn j_r114() {
+    validation_failure(JudgeFailClass::ReportInvalid, JudgeReason::ReportMalformed);
+}
+#[test]
+fn j_r115() {
+    validation_failure(JudgeFailClass::ArtefactInvalid, JudgeReason::ToutMissing);
+}
+#[test]
+fn j_r116() {
+    let mut b = normal();
+    b.exit(Role::I, signal(9));
+    expect_crashed(&mut b, Role::I, JudgeReason::Signal);
+}
+// J-R117 is exercised through B5 in report::batch_tests::j_r117, before admission.
+#[test]
+fn j_r118() {
+    let mut b = normal();
+    b.finish_role(Role::I, scored());
+    b.expect(failed(
+        Role::I,
+        JudgeFailClass::ProtocolUnsupported,
+        JudgeReason::OutcomeUnsupported,
+    ));
+    assert!(!b.has(|f| matches!(f, Fact::AuthorityComplete { .. })));
+}
+#[test]
+fn j_r119() {
+    for mode in [
+        InteractiveChecking::Checker,
+        InteractiveChecking::InteractorChecker,
+    ] {
+        let mut b = RecordBuilder::new(mode);
+        b.points();
+        b.finish_role(Role::I, scored());
+        b.expect(failed(
+            Role::I,
+            JudgeFailClass::ProtocolUnsupported,
+            JudgeReason::OutsideAuthority,
+        ));
+        let exit = b.events[exit_index(&b, Role::I)].obs_seq;
+        let event = b
+            .events
+            .iter()
+            .find(|e| matches!(e.fact, Fact::ValidationDone { role: Role::I, .. }))
+            .unwrap();
+        assert_eq!(event.decision_pos, exit);
+        assert_eq!(
+            b.reduction().decided_by,
+            SessionDecision::Decisive {
+                fact: event.obs_seq as u32
+            }
+        );
+    }
+}
+
+/// All shuffles of per-role chains; the role's internal order is preserved.
+/// No random choices, OS scheduling, process execution or clock is involved.
+fn interleavings(remaining: [u8; 3], prefix: &mut Vec<usize>, all: &mut Vec<Vec<usize>>) {
+    if remaining == [0; 3] {
+        all.push(prefix.clone());
+        return;
+    }
+    for (role, count) in remaining.iter().enumerate() {
+        if *count == 0 {
+            continue;
+        }
+        let mut rest = remaining;
+        rest[role] -= 1;
+        prefix.push(role);
+        interleavings(rest, prefix, all);
+        let _ = prefix.pop();
+    }
+}
+
+fn model_records() -> Vec<RecordBuilder> {
+    let mut records = Vec::new();
+    for with_cancel in [false, true] {
+        let mut schedules = Vec::new();
+        interleavings(
+            [2, 3, u8::from(with_cancel)],
+            &mut Vec::new(),
+            &mut schedules,
+        );
+        assert_eq!(schedules.len(), if with_cancel { 60 } else { 10 });
+        for mode in [
+            InteractiveChecking::Interactor,
+            InteractiveChecking::Checker,
+            InteractiveChecking::InteractorChecker,
+        ] {
+            for outcome in 0..5 {
+                for solution_code in [0, 42] {
+                    for schedule in &schedules {
+                        let mut b = RecordBuilder::new(mode);
+                        if outcome == 2 {
+                            b.points();
+                        }
+                        let requested = match outcome {
+                            1 => rejected(),
+                            2 => scored(),
+                            _ => passed(),
+                        };
+                        let i_status = match outcome {
+                            1 => Termination::Exited { code: 1 },
+                            2 => Termination::Exited { code: 7 },
+                            4 => signal(9),
+                            _ => Termination::Exited { code: 0 },
+                        };
+                        let mut next = [0; 2];
+                        for &role in schedule {
+                            match role {
+                                0 => {
+                                    if next[0] == 0 {
+                                        b.exit(
+                                            Role::S,
+                                            Termination::Exited {
+                                                code: solution_code,
+                                            },
+                                        );
+                                    } else {
+                                        b.cleanup(Role::S, Cleanup::Confirmed);
+                                    }
+                                    next[0] += 1;
+                                }
+                                1 => {
+                                    match next[1] {
+                                        0 => b.exit(Role::I, i_status),
+                                        1 => b.cleanup(
+                                            Role::I,
+                                            if outcome == 3 {
+                                                unverified()
+                                            } else {
+                                                Cleanup::Confirmed
+                                            },
+                                        ),
+                                        2 => b.validate(Role::I, requested.clone()),
+                                        _ => unreachable!(),
+                                    }
+                                    next[1] += 1;
+                                }
+                                2 => b.wakeup(vec![Fact::CancelRequested]),
+                                _ => unreachable!(),
+                            }
+                        }
+                        b.close();
+                        records.push(b);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(records.len(), 2100);
+    records
+}
+
+#[test]
+fn j_r120() {
+    for mut b in model_records()
+        .into_iter()
+        .filter(|b| b.authority.checking == InteractiveChecking::Checker)
+    {
+        let expected = b.reduction();
+        b.authority.checking = InteractiveChecking::InteractorChecker;
+        assert_eq!(b.reduction(), expected);
+    }
+}
+#[test]
+fn j_r121() {
+    for b in model_records() {
+        let result = b.reduction();
+        assert_ne!(
+            result.verdict,
+            SessionVerdict::InternalPolicyError,
+            "{result:?}\n{:#?}",
+            b.events
+        );
+        assert!(!matches!(
+            result.decided_by,
+            SessionDecision::Invariant { .. }
+        ));
+    }
+}
+#[test]
+fn j_r122() {
+    for mut b in model_records() {
+        // Exactly one invariant changes: an ordinary fact's attributed position.
+        // Observation order, wakeups, prerequisites and payloads stay intact.
+        b.events[0].decision_pos = 1000;
+        assert_eq!(
+            b.reduction().decided_by,
+            SessionDecision::Invariant {
+                rule: "decision_position".into()
+            }
+        );
+    }
+}
+#[test]
+fn j_r123() {
+    for mut b in model_records() {
+        if matches!(
+            b.reduction().verdict,
+            SessionVerdict::Passed | SessionVerdict::Scored { .. }
+        ) {
+            assert!(b.has(|f| matches!(f, Fact::AuthorityComplete { .. })));
+        }
+        b.events
+            .retain(|e| !matches!(e.fact, Fact::AuthorityComplete { .. }));
+        b.reindex();
+        assert!(!matches!(
+            b.reduction().verdict,
+            SessionVerdict::Passed | SessionVerdict::Scored { .. }
+        ));
+    }
+}
+#[test]
+fn j_r124() {
+    for b in model_records() {
+        assert!(b.events.len() <= 17);
+        let mut bytes = 2 + b.events.len().saturating_sub(1);
+        for event in &b.events {
+            bytes += crate::report::wire::encode_session_fact(event)
+                .unwrap()
+                .len();
+        }
+        assert!(bytes <= 13_056);
+        assert!(bytes <= 16 * 1024);
+    }
+}
+#[test]
+fn j_r125() {
+    for b in model_records() {
+        assert!(
+            !serde_json::to_string(&b.reduction().verdict)
+                .unwrap()
+                .contains("checking_interrupted")
+        );
+    }
+}
+#[test]
+fn j_r126() {
+    let mut b = normal();
+    b.exit(Role::I, Termination::Exited { code: 0 });
+    b.cleanup(Role::I, Cleanup::Confirmed);
+    b.validate(Role::I, ValidationResult::NotRead);
+    b.expect(SessionVerdict::Infrastructure);
+    let validation = b
+        .events
+        .iter()
+        .position(|e| matches!(e.fact, Fact::ValidationDone { .. }))
+        .unwrap();
+    let infra = b
+        .events
+        .iter()
+        .position(|e| matches!(e.fact, Fact::Infrastructure { .. }))
+        .unwrap();
+    assert!(validation < infra);
+    let end = b
+        .wakeups
+        .iter()
+        .copied()
+        .find(|end| *end > validation)
+        .unwrap();
+    assert!(infra < end);
+    let mut no_infra = b.clone();
+    no_infra.events.remove(infra);
+    no_infra.reindex();
+    assert_policy_error(&no_infra);
+    // Moving the extraction fact to a later wakeup must also fail step 0.
+    let mut later = b;
+    later.singleton_wakeups();
+    assert_policy_error(&later);
+
+    let mut b = normal();
+    b.exit(Role::S, Termination::Exited { code: 0 });
+    b.cleanup(Role::S, Cleanup::Incomplete { survivors: 1 });
+    b.exit(Role::I, Termination::Exited { code: 0 });
+    b.cleanup(Role::I, Cleanup::Confirmed);
+    b.validate(Role::I, ValidationResult::NotRead);
+    b.expect(SessionVerdict::Infrastructure);
+    assert_eq!(
+        b.events
+            .iter()
+            .filter(|e| matches!(e.fact, Fact::Infrastructure { .. }))
+            .count(),
+        1
+    );
+    assert!(b.has(|f| matches!(f, Fact::Infrastructure { suppressed: 1, .. })));
+    assert!(b.events.len() <= 17);
+
+    let mut b = checker();
+    b.close();
+    b.events.push(Event {
+        obs_seq: b.events.len() as u64,
+        decision_pos: b.events.len() as u64,
+        fact: Fact::CheckerSkipped {
+            reason: CheckerSkipReason::NotEligible,
+        },
+    });
+    b.singleton_wakeups();
+    assert_policy_error(&b);
+}
+
+#[test]
+fn late_authority_uses_the_judge_exit_position() {
+    for mode in [
+        InteractiveChecking::Interactor,
+        InteractiveChecking::Checker,
+        InteractiveChecking::InteractorChecker,
+    ] {
+        let mut b = RecordBuilder::new(mode);
+        b.finish_role(Role::S, passed());
+        let judge = if mode == InteractiveChecking::Interactor {
+            Role::I
+        } else {
+            b.finish_role(Role::I, passed());
+            b.decide_checker();
+            Role::Checker
+        };
+        b.exit(judge, Termination::Exited { code: 0 });
+        b.cleanup(judge, Cleanup::Confirmed);
+        b.wakeup(vec![Fact::CancelRequested]);
+        b.finish_role(judge, passed());
+        b.expect(SessionVerdict::Passed);
+    }
+}
+
+#[test]
+fn sigpipe_normalisation_requires_every_declared_condition() {
+    for early_close in [false, true] {
+        for i_first in [false, true] {
+            for status in [signal(13), signal(9), Termination::Exited { code: 1 }] {
+                for result in [passed(), scored()] {
+                    let mut b = normal();
+                    b.points();
+                    b.authority.early_reader_close = early_close;
+                    if !i_first {
+                        b.exit(Role::S, status);
+                    }
+                    b.finish_role(Role::I, result.clone());
+                    if i_first {
+                        b.exit(Role::S, status);
+                    }
+                    let expected_normalised = early_close && i_first && status == signal(13);
+                    let expected = if expected_normalised {
+                        let ValidationResult::Ok(value) = result else {
+                            unreachable!();
+                        };
+                        authority_result(&value, b.authority)
+                    } else {
+                        SessionVerdict::RuntimeError
+                    };
+                    b.expect(expected);
+                    assert_eq!(b.reduction().sigpipe_normalised, expected_normalised);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn i4_reduces_and_preserves_the_decision_and_score() {
+    use crate::report::{
+        Coverage, ExecutionResult, InteractiveInput, RunClass, TestVerdict, interactive_outcome,
+    };
+    let mut b = normal();
+    b.points();
+    b.finish_role(Role::I, scored());
+    b.close();
+    let execution = ExecutionResult {
+        coverage: Coverage::Started,
+        class: Some(RunClass::ExitedZero),
+        invariant: None,
+    };
+    let interactor = ExecutionResult {
+        coverage: Coverage::Started,
+        class: Some(RunClass::NonzeroExit { code: 7 }),
+        invariant: None,
+    };
+    let outcome = interactive_outcome(&InteractiveInput {
+        test: "a",
+        solution: &execution,
+        interactor: &interactor,
+        checker: None,
+        record: b.record(),
+        authority: b.authority,
+        scoring: b.scoring,
+    });
+    assert_eq!(outcome.verdict, TestVerdict::Scored);
+    assert_eq!(outcome.score, Score::parse("12.5"));
+    assert_eq!(outcome.reduction, Some(b.reduction()));
+    assert_eq!(outcome.class, Some(RunClass::ExitedZero));
+    assert_eq!(outcome.check, None);
+    assert!(!outcome.diagnostic);
+    let open = normal();
+    let outcome = interactive_outcome(&InteractiveInput {
+        test: "a",
+        solution: &execution,
+        interactor: &execution,
+        checker: None,
+        record: open.record(),
+        authority: open.authority,
+        scoring: Scoring::PassFail,
+    });
+    assert!(matches!(outcome.verdict, TestVerdict::InternalError { .. }));
+    assert!(outcome.internal.is_some());
+}
+
+#[test]
+fn i1_i2_i3_bypass_the_reducer_on_snapshots() {
+    use crate::report::{
+        Coverage, ExecutionResult, InteractiveInput, RunClass, SkipReason, TestVerdict,
+        interactive_outcome,
+    };
+    for (coverage, expected) in [
+        (
+            Coverage::Skipped {
+                reason: SkipReason::Cancelled,
+            },
+            TestVerdict::Cancelled,
+        ),
+        (
+            Coverage::Skipped {
+                reason: SkipReason::BuildNotSucceeded,
+            },
+            TestVerdict::NotRun {
+                reason: SkipReason::BuildNotSucceeded,
+            },
+        ),
+        (Coverage::Transferred, TestVerdict::Cancelled),
+    ] {
+        let mut b = RecordBuilder::empty(InteractiveChecking::Interactor);
+        if coverage == Coverage::Transferred {
+            b.wakeup(vec![Fact::CancelRequested]);
+        }
+        let execution = ExecutionResult {
+            coverage,
+            class: (coverage == Coverage::Transferred).then_some(RunClass::Cancelled),
+            invariant: None,
+        };
+        let outcome = interactive_outcome(&InteractiveInput {
+            test: "a",
+            solution: &execution,
+            interactor: &execution,
+            checker: None,
+            record: b.record(),
+            authority: b.authority,
+            scoring: Scoring::Points {
+                scale: Score::parse("100").unwrap(),
+                aggregation: Aggregation::Sum,
+            },
+        });
+        assert_eq!(outcome.verdict, expected);
+        assert_eq!(outcome.reduction, None);
+        assert_eq!(outcome.internal, None);
+        assert_eq!(outcome.score, None);
+    }
+    let mut b = checker();
+    b.finish_role(Role::S, passed());
+    b.finish_role(Role::I, passed());
+    b.wakeup(vec![Fact::CancelRequested]);
+    let started = ExecutionResult {
+        coverage: Coverage::Started,
+        class: Some(RunClass::ExitedZero),
+        invariant: None,
+    };
+    let transferred = ExecutionResult {
+        coverage: Coverage::Transferred,
+        class: Some(RunClass::Cancelled),
+        invariant: None,
+    };
+    let outcome = interactive_outcome(&InteractiveInput {
+        test: "a",
+        solution: &started,
+        interactor: &started,
+        checker: Some(&transferred),
+        record: b.record(),
+        authority: b.authority,
+        scoring: Scoring::PassFail,
+    });
+    assert_eq!(outcome.verdict, TestVerdict::Cancelled);
+    assert_eq!(outcome.reduction, None);
+}
+
+#[test]
+fn every_stop_cause_has_the_specified_role_sensitive_verdict() {
+    for role in [Role::S, Role::I, Role::Checker] {
+        for (cause, reason) in [
+            (
+                StopCause::OwnLimit(OwnLimit::Wall),
+                JudgeReason::WallDeadline,
+            ),
+            (
+                StopCause::OwnLimit(OwnLimit::DialogueOutput),
+                JudgeReason::DialogueOutput,
+            ),
+            (
+                StopCause::PeerAllowanceExpired,
+                JudgeReason::PeerAllowanceExpired,
+            ),
+            (StopCause::SessionLimit, JudgeReason::WallDeadline),
+            (StopCause::Idle, JudgeReason::WallDeadline),
+        ] {
+            let mut b = if role == Role::Checker {
+                checker()
+            } else {
+                normal()
+            };
+            if role == Role::Checker {
+                b.finish_role(Role::S, passed());
+                b.finish_role(Role::I, passed());
+                b.decide_checker();
+            }
+            b.wakeup(vec![stopped(role, cause)]);
+            let expected = match cause {
+                StopCause::SessionLimit => SessionVerdict::SessionLimit,
+                StopCause::Idle => SessionVerdict::Idle,
+                StopCause::OwnLimit(OwnLimit::DialogueOutput) if role == Role::S => {
+                    SessionVerdict::OutputBudget
+                }
+                _ if role == Role::S => SessionVerdict::WallDeadline,
+                _ => failed(role, JudgeFailClass::Crashed, reason),
+            };
+            b.expect(expected);
+        }
+    }
+}
+
+#[test]
+fn step_zero_checks_infrastructure_timing_and_suppression() {
+    let mut b = normal();
+    b.exit(Role::S, Termination::Unknown);
+    b.cleanup(Role::S, Cleanup::Incomplete { survivors: 1 });
+    b.expect(SessionVerdict::Infrastructure);
+    let event = b
+        .events
+        .iter_mut()
+        .find(|e| matches!(e.fact, Fact::Infrastructure { .. }))
+        .unwrap();
+    if let Fact::Infrastructure { suppressed, .. } = &mut event.fact {
+        *suppressed = 0;
+    }
+    assert_eq!(
+        b.reduction().decided_by,
+        SessionDecision::Invariant {
+            rule: "infrastructure_suppressed".into()
+        }
+    );
+
+    let mut b = normal();
+    b.exit(Role::S, Termination::Unknown);
+    b.close();
+    b.singleton_wakeups(); // Delaying the first infrastructure fact is invalid.
+    assert_policy_error(&b);
+}
+
+#[test]
+fn step_zero_checks_authority_result_and_immediacy() {
+    let mut b = normal();
+    b.close();
+    let authority = b
+        .events
+        .iter()
+        .position(|e| matches!(e.fact, Fact::AuthorityComplete { .. }))
+        .unwrap();
+    b.events[authority].fact = Fact::AuthorityComplete {
+        result: AuthorityResult::Failed {
+            kind: JudgeFail::WrongAnswer,
+        },
+    };
+    assert_policy_error(&b);
+    b.events[authority].fact = Fact::AuthorityComplete {
+        result: AuthorityResult::Passed,
+    };
+    let event = b.events.remove(authority);
+    b.events.insert(authority - 1, event);
+    b.reindex();
+    assert_policy_error(&b);
+}
+
+#[test]
+fn step_zero_checks_duplicates_and_unplanned_roles() {
+    let mut base = normal();
+    base.close();
+    for original in &base.events {
+        let mut b = base.clone();
+        b.events.push(original.clone());
+        b.reindex();
+        assert_policy_error(&b);
+    }
+    let mut b = checker();
+    b.close();
+    b.authority.checking = InteractiveChecking::Interactor;
+    assert_policy_error(&b);
+    let mut b = base;
+    let event = b
+        .events
+        .iter_mut()
+        .find(|e| matches!(e.fact, Fact::ValidationDone { .. }))
+        .unwrap();
+    event.fact = Fact::ValidationDone {
+        role: Role::S,
+        outcome: passed(),
+    };
+    assert_policy_error(&b);
+}
+
+#[test]
+fn step_zero_rejects_invalid_scores_and_outside_authority_ok() {
+    let mut base = normal();
+    base.points();
+    base.finish_role(Role::I, scored());
+    base.close();
+    for scoring in [
+        Scoring::PassFail,
+        Scoring::Points {
+            scale: Score::parse("10").unwrap(),
+            aggregation: Aggregation::Sum,
+        },
+    ] {
+        let mut b = base.clone();
+        b.scoring = scoring;
+        assert_policy_error(&b);
+    }
+    let mut b = base.clone();
+    let event = b
+        .events
+        .iter_mut()
+        .find(|e| matches!(e.fact, Fact::ValidationDone { .. }))
+        .unwrap();
+    event.fact = Fact::ValidationDone {
+        role: Role::I,
+        outcome: ValidationResult::Ok(AuthorityResult::Scored {
+            raw: Score::parse("101").unwrap(),
+            scale: Score::parse("100").unwrap(),
+        }),
+    };
+    assert_policy_error(&b);
+    let mut b = base;
+    b.authority.checking = InteractiveChecking::Checker;
+    assert_policy_error(&b);
+}
+
+#[test]
+fn step_zero_rejects_non_report_failure_classes() {
+    for class in [JudgeFailClass::Crashed, JudgeFailClass::TestDataError] {
+        let mut b = normal();
+        b.close();
+        let event = b
+            .events
+            .iter_mut()
+            .find(|e| matches!(e.fact, Fact::ValidationDone { .. }))
+            .unwrap();
+        event.fact = Fact::ValidationDone {
+            role: Role::I,
+            outcome: ValidationResult::Failed {
+                class,
+                reason: JudgeReason::Signal,
+            },
+        };
+        assert_policy_error(&b);
+    }
+}
+
+#[test]
+fn clipboard_cleanup_is_not_a_session_cleanup() {
+    let mut b = normal();
+    b.close();
+    let event = b
+        .events
+        .iter_mut()
+        .find(|e| matches!(e.fact, Fact::CleanupResult { role: Role::S, .. }))
+        .unwrap();
+    event.fact = Fact::CleanupResult {
+        role: Role::S,
+        cleanup: Cleanup::Released,
+    };
+    assert_eq!(
+        b.reduction().decided_by,
+        SessionDecision::Invariant {
+            rule: "session_cleanup".into()
+        }
+    );
+}
+
+#[test]
+fn i4_uses_the_record_status_for_runtime_error_and_keeps_the_run_class() {
+    use crate::report::{
+        Coverage, ExecutionResult, InteractiveInput, RunClass, TestVerdict, interactive_outcome,
+    };
+    for (status, expected) in [
+        (signal(9), TestVerdict::Signal),
+        (Termination::Exited { code: 42 }, TestVerdict::NonzeroExit),
+    ] {
+        let mut b = normal();
+        b.exit(Role::S, status);
+        b.close();
+        let class = match status {
+            Termination::Signalled {
+                signal,
+                core_dumped,
+            } => RunClass::Signal {
+                signal,
+                core_dumped,
+            },
+            Termination::Exited { code } => RunClass::NonzeroExit { code },
+            Termination::Unknown => unreachable!(),
+        };
+        let execution = ExecutionResult {
+            coverage: Coverage::Started,
+            class: Some(class.clone()),
+            invariant: None,
+        };
+        let interactor = ExecutionResult {
+            coverage: Coverage::Started,
+            class: Some(RunClass::ExitedZero),
+            invariant: None,
+        };
+        let outcome = interactive_outcome(&InteractiveInput {
+            test: "a",
+            solution: &execution,
+            interactor: &interactor,
+            checker: None,
+            record: b.record(),
+            authority: b.authority,
+            scoring: Scoring::PassFail,
+        });
+        assert_eq!(outcome.verdict, expected);
+        assert_eq!(outcome.class, Some(class));
+    }
+}
+
+#[test]
+fn solution_cleanup_uncertainty_does_not_block_authority() {
+    let mut b = normal();
+    b.exit(Role::S, Termination::Exited { code: 0 });
+    b.cleanup(Role::S, unverified());
+    b.expect(SessionVerdict::Passed);
+}
+
+#[test]
+fn late_rejection_precedes_cancellation_by_its_exit_position() {
+    let mut b = normal();
+    b.exit(Role::I, Termination::Exited { code: 1 });
+    b.wakeup(vec![Fact::CancelRequested]);
+    b.finish_role(Role::I, rejected());
+    b.expect(wa());
+}
+
+#[test]
+fn a_natural_checker_signal_is_a_crash_for_both_profiles() {
+    for profile in [JudgeProfile::Simple, JudgeProfile::Testlib] {
+        let mut b = checker();
+        b.authority.checker_profile = profile;
+        b.finish_role(Role::S, passed());
+        b.finish_role(Role::I, passed());
+        b.decide_checker();
+        b.exit(Role::Checker, signal(9));
+        expect_crashed(&mut b, Role::Checker, JudgeReason::Signal);
+    }
+}
+
+#[test]
+fn step_zero_rejects_noncanonical_wakeup_order_and_boundaries() {
+    let mut b = normal();
+    b.close();
+    b.events.swap(0, 1);
+    let wakeups = b.wakeups.clone();
+    b.reindex();
+    b.wakeups = wakeups;
+    assert_eq!(
+        b.reduction().decided_by,
+        SessionDecision::Invariant {
+            rule: "wakeup_order".into()
+        }
+    );
+    b.events.swap(0, 1);
+    b.reindex();
+    b.wakeups = vec![b.events.len() + 1];
+    assert_eq!(
+        b.reduction().decided_by,
+        SessionDecision::Invariant {
+            rule: "wakeup_boundaries".into()
+        }
+    );
+}
+
+#[test]
+fn step_zero_rejects_invalid_scoring_scales_even_without_points_facts() {
+    for scale in ["0", "0.5", "1.5", "1000000001"] {
+        let mut b = normal();
+        b.close();
+        b.scoring = Scoring::Points {
+            scale: Score::parse(scale).unwrap(),
+            aggregation: Aggregation::Sum,
+        };
+        assert_eq!(
+            b.reduction().decided_by,
+            SessionDecision::Invariant {
+                rule: "scoring_scale".into()
+            }
+        );
+    }
+}

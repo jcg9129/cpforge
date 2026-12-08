@@ -10,6 +10,7 @@ pub mod derive;
 mod display;
 mod documents;
 mod file_io;
+pub mod interactive;
 mod judging;
 mod roles;
 mod session;

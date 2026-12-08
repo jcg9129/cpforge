@@ -1,5 +1,4 @@
-//! Interactive report data and the §2.12 projection of an already reduced verdict.
-//! No execution or record reduction is performed here.
+//! Interactive report data and the §2.12 mapping, including I4 reduction.
 use super::{
     CheckOutcome, Coverage, ExecutionResult, InteractiveChecking, InteractiveMode, InternalFailure,
     InternalLocus, Invariant, JudgeFail, JudgeFailClass, JudgeReason, JudgeRole, NotStartedReason,
@@ -213,10 +212,22 @@ pub struct Session {
     pub rerun: Option<SessionRerun>,
 }
 
-/// I1–I4 apply after B1–B7 have settled validation. The reduced verdict is
-/// supplied by the caller, and is never inferred from the record here.
+/// I1–I4 apply after B1–B7 have settled validation. I1–I3 bypass reduction;
+/// I4 requires a closed session record, including its wakeup boundaries.
 #[derive(Debug)]
 pub struct InteractiveInput<'a> {
+    pub test: &'a str,
+    pub solution: &'a ExecutionResult,
+    pub interactor: &'a ExecutionResult,
+    pub checker: Option<&'a ExecutionResult>,
+    pub record: super::interactive::ClosedSessionRecord<'a>,
+    pub authority: super::interactive::InteractiveAuthority,
+    pub scoring: Scoring,
+}
+
+/// Separate projection input keeps the §2.12 mapping independently testable.
+#[derive(Debug)]
+pub(crate) struct InteractiveProjectionInput<'a> {
     pub test: &'a str,
     pub solution: &'a ExecutionResult,
     pub interactor: &'a ExecutionResult,
@@ -237,8 +248,41 @@ pub struct InteractiveOutcome {
     pub transferred: Option<SessionDecision>,
     /// Feed this into the existing job-result derivation before V.
     pub internal: Option<InternalFailure>,
+    pub reduction: Option<super::interactive::SessionReduction>,
 }
 pub fn interactive_outcome(input: &InteractiveInput<'_>) -> InteractiveOutcome {
+    let admitted = |coverage| matches!(coverage, Coverage::Started | Coverage::NotStarted { .. });
+    let reduction = (admitted(input.solution.coverage)
+        && admitted(input.interactor.coverage)
+        && !input
+            .checker
+            .is_some_and(|c| c.coverage == Coverage::Transferred))
+    .then(|| super::interactive::reduce(input.record, input.authority, input.scoring));
+    let mut outcome = project_interactive_outcome(&InteractiveProjectionInput {
+        test: input.test,
+        solution: input.solution,
+        interactor: input.interactor,
+        solution_status: input.record.events.iter().find_map(|e| match e.fact {
+            Fact::RootExited {
+                role: Role::S,
+                status,
+                ..
+            } => Some(status),
+            _ => None,
+        }),
+        checker: input.checker,
+        reduced: reduction
+            .as_ref()
+            .map_or(&SessionVerdict::InternalPolicyError, |v| &v.verdict),
+        scoring: input.scoring,
+    });
+    outcome.reduction = reduction;
+    outcome
+}
+
+pub(crate) fn project_interactive_outcome(
+    input: &InteractiveProjectionInput<'_>,
+) -> InteractiveOutcome {
     let pair = (input.solution.coverage, input.interactor.coverage);
     let mut transferred = None;
     let verdict = match pair {
@@ -348,6 +392,7 @@ pub fn interactive_outcome(input: &InteractiveInput<'_>) -> InteractiveOutcome {
         diagnostic: false,
         transferred,
         internal,
+        reduction: None,
     }
 }
 /// Only coverage projection: checker eligibility is a coordinator decision.
