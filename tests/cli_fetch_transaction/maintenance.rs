@@ -306,10 +306,19 @@ fn fetch_mutations_exclude_other_writers_through_finish() {
         let root = fixture();
         write(&root, "competing.in", b"competing input\0\r\n");
         write(&root, "competing.ans", b"competing answer\r\n");
-        let mut child = spawn(
-            &root,
-            command(&root, true, TXN).env("CPF_STORAGE_PAUSE_AT", barrier),
-        );
+        let preparing = matches!(barrier, "fetch.area_created" | "fetch.prepared");
+        let mut cmd = command(&root, true, TXN);
+        if preparing {
+            // Preparation releases the lock for the network phase. Hold that
+            // phase until the waiting writer commits, then require revalidation
+            // to detect the changed base rather than racing to reacquire.
+            cmd.env("CPF_STORAGE_PAUSE_AT", format!("{barrier},fetch.network"))
+                .env("CPF_FETCH_EXPECT_CONFLICT", "1")
+                .env("CPF_FETCH_EXPECT_REASON", "base_changed");
+        } else {
+            cmd.env("CPF_STORAGE_PAUSE_AT", barrier);
+        }
+        let mut child = spawn(&root, &mut cmd);
         paused(&root, &mut child, &format!("CPF-PAUSED {barrier}"));
         let catalog = bytes(&root, &problem("tests.toml"));
         let files = tree(&root.path(problem("tests")));
@@ -344,14 +353,39 @@ fn fetch_mutations_exclude_other_writers_through_finish() {
         // Give the other process a chance to attempt acquisition while the
         // explicit independent probe above proves the actual exclusion.
         std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(writer.try_wait().unwrap(), None);
-        assert_eq!(bytes(&root, &problem("tests.toml")), catalog);
-        assert_eq!(tree(&root.path(problem("tests"))), files);
+        assert_eq!(
+            writer.try_wait().unwrap(),
+            None,
+            "{barrier}: {}",
+            fs::read_to_string(root.path("writer.log")).unwrap()
+        );
+        assert_eq!(bytes(&root, &problem("tests.toml")), catalog, "{barrier}");
+        assert_eq!(tree(&root.path(problem("tests"))), files, "{barrier}");
         fs::write(root.path(format!("{barrier}.release")), b"release").unwrap();
-        wait(&root, child, true);
-        wait_logged(&root, writer, true, "writer.log");
+        let committed_txn = if preparing {
+            paused(&root, &mut child, "CPF-PAUSED fetch.network");
+            wait_logged(&root, writer, true, "writer.log");
+            let after_writer = bytes(&root, &problem("tests.toml"));
+            let tests_after_writer = tree(&root.path(problem("tests")));
+            let doc = document(&root, &problem("tests.toml"));
+            assert_eq!(doc["fetch"]["txn"].as_str(), Some(OLD));
+            assert_eq!(doc["test"].as_array_of_tables().unwrap().len(), 3);
+            fs::write(root.path("fetch.network.release"), b"release").unwrap();
+            wait(&root, child, true);
+            assert_eq!(bytes(&root, &problem("tests.toml")), after_writer);
+            assert_eq!(tree(&root.path(problem("tests"))), tests_after_writer);
+            assert!(histories(&root).is_empty());
+            assert_clean(&root);
+            let retry = spawn(&root, &mut command(&root, true, NEXT));
+            wait(&root, retry, true);
+            NEXT
+        } else {
+            wait(&root, child, true);
+            wait_logged(&root, writer, true, "writer.log");
+            TXN
+        };
         let catalog = document(&root, &problem("tests.toml"));
-        assert_eq!(catalog["fetch"]["txn"].as_str(), Some(TXN));
+        assert_eq!(catalog["fetch"]["txn"].as_str(), Some(committed_txn));
         assert_eq!(catalog["test"].as_array_of_tables().unwrap().len(), 4);
         assert_eq!(
             bytes(&root, &problem("tests/custom-1.in")).unwrap(),
@@ -362,7 +396,7 @@ fn fetch_mutations_exclude_other_writers_through_finish() {
             b"competing answer\r\n"
         );
         assert_eq!(
-            document(&root, &fetch(&format!("txn-{TXN}.toml")))["outcome"].as_str(),
+            document(&root, &fetch(&format!("txn-{committed_txn}.toml")))["outcome"].as_str(),
             Some("committed")
         );
         drop(lock.acquire("writer after fetch release").unwrap());

@@ -1072,6 +1072,12 @@ fn metadata_and_journal_sharing_timeouts_recover() {
 
 fn job_fixture() -> Directory {
     let root = fixture();
+    // Job admission fails closed without a valid sequence (storage §6.2).
+    write(
+        &root,
+        ".cpforge/job-seq",
+        "schema=1\nepoch='0123456789abcdef0123456789abcdef'\nnext='0'\n",
+    );
     write(
         &root,
         "cpforge.toml",
@@ -1120,6 +1126,7 @@ fn assert_frozen_job(root: &Directory, job: &str, prefix: &str, count: usize) {
 #[test]
 fn pending_planned_candidates_never_enter_job_selection() {
     let root = job_fixture();
+    let sequence = bytes(&root, ".cpforge/job-seq");
     let cell = cells()
         .into_iter()
         .find(|c| c.point == "fetch.files_published")
@@ -1145,7 +1152,7 @@ fn pending_planned_candidates_never_enter_job_selection() {
         );
         if explicit || cfg!(windows) {
             assert!(!root.path(".cpforge/runs").exists());
-            assert!(!root.path(".cpforge/job-seq").exists());
+            assert_eq!(bytes(&root, ".cpforge/job-seq"), sequence);
         } else {
             assert_frozen_job(&root, NEXT, "old", 2);
         }
@@ -1161,6 +1168,7 @@ fn pending_planned_candidates_never_enter_job_selection() {
 fn jobs_freeze_the_catalog_resolved_before_or_after_refetch() {
     for barrier in ["inputs.source_copied", "inputs.test_copied#1"] {
         let root = job_fixture();
+        let sequence = bytes(&root, ".cpforge/job-seq");
         let mut child = spawn_logged(
             &root,
             command(&root, false, NEXT)
@@ -1171,7 +1179,7 @@ fn jobs_freeze_the_catalog_resolved_before_or_after_refetch() {
         if cfg!(windows) {
             assert_eq!(wait_logged_status(child).code(), Some(10));
             assert!(!root.path(".cpforge/runs").exists());
-            assert!(!root.path(".cpforge/job-seq").exists());
+            assert_eq!(bytes(&root, ".cpforge/job-seq"), sequence);
             continue;
         }
         paused_logged(

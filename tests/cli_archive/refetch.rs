@@ -237,6 +237,8 @@ fn downloaded_precedes_created_and_adopted() {
             "problems/p/tests/sample-1.in",
             "--answer",
             "problems/p/tests/sample-1.ans",
+            "--id",
+            "superseded-sample-1",
         ])
         .output()
         .unwrap();
@@ -254,6 +256,7 @@ fn downloaded_precedes_created_and_adopted() {
         .find(|e| e["input"].as_str() == Some("tests/sample-1.in"))
         .unwrap();
     assert_eq!(entry["origin"].as_str(), Some("custom"));
+    assert_eq!(entry["id"].as_str(), Some("superseded-sample-1"));
     assert!(entry.get("download").is_none());
     assert_eq!(histories(&f), before);
     assert_eq!(

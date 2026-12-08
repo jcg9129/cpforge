@@ -542,6 +542,7 @@ impl Attempt {
         let test_guard = guard.fetch_test_step(&format!("publish#{}", index + 1));
         #[cfg(feature = "storage-test-hooks")]
         let guard = &test_guard;
+        let mut hash_mismatch = false;
         let published = storage::publish::publish_reader_checked(
             guard,
             &target,
@@ -553,6 +554,7 @@ impl Attempt {
             None,
             || {
                 if format!("{:x}", hash.borrow().clone().finalize()) != planned.sha256 {
+                    hash_mismatch = true;
                     return Err(storage::StorageError::io(
                         &target,
                         io::Error::other("hash mismatch"),
@@ -579,7 +581,16 @@ impl Attempt {
                 }
                 Ok(())
             },
-        )?;
+        )
+        .map_err(|error| {
+            if hash_mismatch {
+                // Match creation's semantic finding, independent of the path
+                // attached by the publication primitive to its I/O error.
+                Failure::from("hash mismatch".to_owned())
+            } else {
+                Failure::from(error)
+            }
+        })?;
         out.publication(published);
         Ok(())
     }

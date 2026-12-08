@@ -226,7 +226,10 @@ fn fsck_reports_and_preserves_unexpected_download_entry() {
     for args in [&["fsck"][..], &["fsck", "--apply"][..]] {
         let output = fixture.run(args);
         let text = String::from_utf8(output.stdout).unwrap();
-        assert!(text.contains(".cpforge/downloads/unknown"), "{text}");
+        let entry = std::path::Path::new(".cpforge")
+            .join("downloads")
+            .join("unknown");
+        assert!(text.contains(&entry.display().to_string()), "{text}");
         assert!(text.contains("unexpected download entry; kept"), "{text}");
         assert_eq!(fs::read(fixture.0.path(path)).unwrap(), b"user bytes\0\r\n");
         assert_eq!(

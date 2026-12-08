@@ -70,7 +70,8 @@ impl Fixture {
                 bytes
             })
         }
-        let stdout = drain(child.stdout.take().unwrap());
+        // A barrier reader may already own stdout and collect it separately.
+        let stdout = child.stdout.take().map(drain);
         let stderr = drain(child.stderr.take().unwrap());
         let deadline = Instant::now() + Duration::from_secs(30);
         let status = loop {
@@ -86,7 +87,9 @@ impl Fixture {
         };
         Output {
             status,
-            stdout: stdout.join().unwrap(),
+            stdout: stdout
+                .map(|reader| reader.join().unwrap())
+                .unwrap_or_default(),
             stderr: stderr.join().unwrap(),
         }
     }
@@ -859,7 +862,7 @@ fn fsck_removes_only_malformed_fetch_journal() {
         let f = Fixture::new();
         f.write(
             &format!("{DIR}/problem.toml"),
-            format!("schema=1\n[problem]\nid='{ID}'\n"),
+            format!("schema=1\n[problem]\nid='{ID}'\nurl='{URL}'\n"),
         );
         f.write(&format!("{DIR}/tests.toml"), b"schema=1\n");
         f.write(&format!("{DIR}/tests/sample-1.in"), b"unclaimed input\r\n");
@@ -881,7 +884,7 @@ fn fsck_removes_only_malformed_fetch_journal() {
         let before = tree(&f.path(DIR));
         let records = tree(&f.path(".cpforge/fetch"));
         let doc = f.json(&["fetch", ID, "--json"], 8);
-        assert_eq!(doc["document"], "fetch");
+        assert_eq!(doc["document"], "fetch", "{classification}: {doc}");
         assert_eq!(doc["network"]["wire_requests"], 0);
         assert_eq!(doc["problems"][0]["outcome"], "refused");
         assert!(
@@ -1402,7 +1405,12 @@ fn real_membership_crashes_preserve_members_and_repair_on_followup() {
             }
             let contest = "contests/atcoder-abc400/contest.toml";
             if point == "fetch.contest_created" {
-                assert_eq!(fs::read(f.path(contest)).unwrap(), b"schema = 1\n");
+                // Step 8 publishes the bound contest header before membership.
+                assert_eq!(
+                    fs::read(f.path(contest)).unwrap(),
+                    format!("schema = 1\n\n[contest]\nid = \"atcoder:abc400\"\nurl = \"{contest_url}\"\ntitle = \"Contest\"\n").as_bytes(),
+                    "{point}, applying_fsck={applying_fsck}"
+                );
             } else if point == "fetch.membership_edited" {
                 let doc: toml_edit::DocumentMut = fs::read_to_string(f.path(contest))
                     .unwrap()
