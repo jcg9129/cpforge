@@ -1,4 +1,10 @@
 //! The archive's single-bundle backend. Only this module calls trash 5.2.9.
+//! Windows uses quarantine-only cleanup under archive §6.5's fallback rule:
+//! 5.2.9 cannot distinguish recycling from a successful permanent deletion.
+//! Its IFileOperation uses FOF_ALLOWUNDO, not FOFX_RECYCLEONDELETE, and no
+//! progress sink. PerformOperations/GetAnyOperationsAborted do not distinguish
+//! recycling from permanent deletion; PostDeleteItem's psiNewlyCreated does:
+//! https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperationprogresssink-postdeleteitem
 //! Mount inspection elsewhere uses /proc/self/mountinfo, never libc's shared
 //! getmntent/getmntinfo buffers. Calls here are synchronous on the CLI thread.
 use super::StorageDirectory;
@@ -21,12 +27,12 @@ pub(crate) fn available(path: &Path) -> Result<(), &'static str> {
     {
         linux_available(directory.path())
     }
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(target_os = "macos")]
     {
         let _ = directory;
         Ok(())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = directory;
         Err("unsupported_platform")
@@ -152,7 +158,26 @@ pub(crate) fn delete(bundle: &Path, items: &[PathBuf]) -> Result<(), BackendErro
     if let Some(mode) = std::env::var_os("CPF_STORAGE_TRASH_BACKEND") {
         return test_delete(bundle, items, &mode.to_string_lossy());
     }
-    let _ = items;
+    #[cfg(windows)]
+    {
+        // Refuse here too, including replay of an older trash-started record.
+        // An absent source after 5.2.9 returns success cannot prove recycling;
+        // reporting an error after that call would be too late to save discards.
+        let _ = (bundle, items);
+        Err(BackendError {
+            sharing: false,
+            message: "Windows trash backend disabled by archive fallback rule".into(),
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = items;
+        delete_with_backend(bundle)
+    }
+}
+
+#[cfg(not(windows))]
+fn delete_with_backend(bundle: &Path) -> Result<(), BackendError> {
     let context = ::trash::TrashContext::new();
     #[cfg(target_os = "macos")]
     let context = {
@@ -161,30 +186,14 @@ pub(crate) fn delete(bundle: &Path, items: &[PathBuf]) -> Result<(), BackendErro
         context.set_delete_method(DeleteMethod::NsFileManager);
         context
     };
-    // Some Windows COM setup failures panic inside 5.2.9. They are ambiguous
-    // backend outcomes too: the caller must reconcile before using quarantine.
+    // Panics are ambiguous backend outcomes too: reconcile before quarantine.
     let result = std::panic::catch_unwind(|| context.delete(bundle)).map_err(|_| BackendError {
         sharing: false,
         message: "trash backend panicked".into(),
     })?;
-    result.map_err(|e| {
-        // HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION), or a raw Win32 code.
-        let sharing = cfg!(windows)
-            && matches!(&e, ::trash::Error::Os { code, .. } if *code == 32 || *code as u32 == 0x8007_0020);
-        // IFileOperation sometimes reports only "aborted" through the crate.
-        // Diagnose sharing without moving anything; reconciliation still checks
-        // that the entire bundle is intact before allowing the single retry.
-        #[cfg(windows)]
-        let sharing = sharing || items.iter().any(|path| {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-            std::fs::OpenOptions::new()
-                .access_mode(0x0001_0000) // DELETE access; no write or deletion.
-                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(path)
-                .is_err_and(|error| error.raw_os_error() == Some(32))
-        });
-        BackendError { sharing, message: e.to_string() }
+    result.map_err(|e| BackendError {
+        sharing: false,
+        message: e.to_string(),
     })
 }
 
@@ -246,4 +255,19 @@ fn test_move(bundle: &Path, items: &[PathBuf], mode: &str) -> std::io::Result<()
         _ => return Err(std::io::Error::other("unknown test trash mode")),
     }
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_refuses_even_without_the_availability_check() {
+        let error = delete(Path::new("invalid\0bundle"), &[]).unwrap_err();
+        assert!(!error.sharing);
+        assert_eq!(
+            error.message,
+            "Windows trash backend disabled by archive fallback rule"
+        );
+    }
 }

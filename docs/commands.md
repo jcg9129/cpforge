@@ -842,9 +842,9 @@ before anything in the workspace changes. Then the problem directory is
 renamed into `.cpforge/archive/<txn>/` and cleaned up by `--cleanup`
 (archive contract §6):
 
-- `trash` (default): to the OS trash (freedesktop trash, the macOS Trash
-  through the system API, the Windows Recycle Bin); when the trash cannot
-  be used safely, the files go to the quarantine instead;
+- `trash` (default): to the OS trash (freedesktop trash or the macOS Trash
+  through the system API); Windows uses quarantine instead. When the trash
+  cannot be used safely, the files go to the quarantine;
 - `quarantine`: to `.cpforge/quarantine/<txn>/`, kept until you purge it;
 - `delete`: removed after a last check; the plan warns that bytes written
   later through a file already open are lost;
@@ -853,8 +853,13 @@ renamed into `.cpforge/archive/<txn>/` and cleaned up by `--cleanup`
 On Linux, trash requires a writable home trash on the same mount as the
 workspace, including the trash's `files/` directory. Otherwise cleanup uses
 quarantine. On macOS, cleanup uses the in-process `NSFileManager` API.
-On Windows, a disabled Recycle Bin or a bin too small for the bundle can
-cause the shell to destroy it; cpf cannot query these settings in advance.
+On Windows, `trash` always acts as `quarantine`, under the archive contract's
+fallback rule. The pinned shell backend cannot guarantee recycling: it can
+report permanent deletion as success, including for a long bundle path on
+a volume with an enabled bin.
+A disabled bin or one too small for the bundle can also cause permanent
+deletion. The Windows CI fixture records the dependency's behaviour on disposable
+data; cpf never sends archive bundles to it.
 A backend that copies instead of renaming can also lose writes made through
 an already-open handle during its call. Quarantine preserves those writes.
 

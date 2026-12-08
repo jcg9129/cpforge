@@ -521,12 +521,13 @@ section gives the shape and the reasons.
   problem yet, so a running stress job blocks every archive) and while a
   fetch of the problem is incomplete; rejects source/archive overlap and
   symlink/junction traversal; disk-full, permission and cleanup failures are
-  reported separately from snapshot success. The OS trash is used on every
-  platform; a trash that copies instead of renaming, or a disabled or too
-  small Windows Recycle Bin, can lose discarded files (never snapshot
-  content), and the documentation says so. Network or cloud-synced archive
-  roots are outside the initial durability guarantee; cpf warns about a
-  known network filesystem.
+  reported separately from snapshot success. Linux and macOS use the OS trash
+  when safe; Windows uses quarantine-only cleanup under the archive contract's
+  fallback rule because the pinned shell backend cannot guarantee recycling.
+  A trash that copies instead of renaming can lose discarded files (never
+  snapshot content), and the documentation says so. Network or cloud-synced
+  archive roots are outside the initial durability guarantee; cpf warns about
+  a known network filesystem.
 
 **What to keep:** a base policy plus at most one named profile chosen
 explicitly (`cpf archive --keep-profile minimal`). Overlapping automatic
@@ -689,9 +690,9 @@ Design decisions:
   CLI foundation spike validates process lifecycle.
 - Archive cleanup is configurable (`cleanup = "trash" | "quarantine" |
   "delete" | "keep"`, per run and per profile). Default: `trash` (OS trash:
-  macOS Trash through the in-process file manager call, Windows Recycle Bin,
-  freedesktop trash), falling back to `quarantine` when a trash move fails
-  after its items were reconciled; `delete` only explicitly with an
+  macOS Trash through the in-process file manager call, freedesktop trash;
+  Windows always uses quarantine), falling back to `quarantine` when a trash
+  move fails after its items were reconciled; `delete` only explicitly with an
   irreversible-warning in the plan. `keep` is not a cleanup step: it is a
   copy-only export chosen before retirement. The other modes run only after
   the snapshot is verified and published, and only on the retired tree.

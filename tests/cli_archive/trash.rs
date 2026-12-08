@@ -857,17 +857,342 @@ fn real_macos_trash_uses_nsfilemanager_with_an_empty_path() {
     );
 }
 
+// Dependency probes use only disposable fixture data. Archive cleanup itself
+// must never call this backend on Windows (archive §6.5 fallback rule).
+#[cfg(windows)]
+fn windows_bin() -> PathBuf {
+    let volume = std::env::var_os("CPF_TRASH_WINDOWS_VOLUME")
+        .expect("CPF_TRASH_WINDOWS_VOLUME must name the disposable NTFS volume");
+    let sid = std::env::var("CPF_TRASH_WINDOWS_SID").expect("missing runner SID");
+    assert!(
+        sid.starts_with("S-1-")
+            && sid
+                .bytes()
+                .all(|b| b == b'S' || b == b'-' || b.is_ascii_digit())
+    );
+    PathBuf::from(volume).join("$Recycle.Bin").join(sid)
+}
+
+#[cfg(windows)]
+fn windows_dependency_probe(path: &Path, case: &str) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let problem = path.join("problem");
+    fs::create_dir_all(&problem).unwrap();
+    let main = problem.join("main.cpp");
+    fs::write(&main, b"before late write").unwrap();
+    fs::write(problem.join("notes.md"), vec![b'n'; 2 * 1024 * 1024]).unwrap();
+    let object = object_identity(path);
+    let main_object = object_identity(&main);
+    let notes_object = object_identity(&problem.join("notes.md"));
+    let mut writer = fs::OpenOptions::new().write(true).open(&main).unwrap();
+    writer.write_all(&[b'w'; 1024]).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    let held = (case == "sharing").then(|| {
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&main)
+            .unwrap()
+    });
+    let bin = windows_bin();
+    let before: std::collections::BTreeSet<_> = if bin.is_dir() {
+        fs::read_dir(&bin)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect()
+    } else {
+        std::collections::BTreeSet::new()
+    };
+    let outcome = ::trash::delete(path);
+    match ::trash::os_limited::list() {
+        Ok(items) => println!(
+            "shell enumeration matches for original name/parent: {:?}",
+            items
+                .iter()
+                .filter(|item| item.name == path.file_name().unwrap()
+                    && item.original_parent == path.parent().unwrap())
+                .map(|item| &item.id)
+                .collect::<Vec<_>>()
+        ),
+        Err(error) => println!("shell enumeration failed: {error}"),
+    }
+    // Shell enumeration alone is not proof of deletion, particularly for long
+    // original paths. Find the actual $R directory by NTFS object identity.
+    let mut recycled = None;
+    if bin.exists() {
+        for entry in fs::read_dir(&bin).unwrap() {
+            let entry = entry.unwrap();
+            println!("physical bin entry: {:?}", entry.path());
+            if entry.file_name().to_string_lossy().starts_with("$R")
+                && entry.file_type().unwrap().is_dir()
+                && (object_identity(&entry.path()) == object || !before.contains(&entry.path()))
+            {
+                assert!(recycled.replace(entry.path()).is_none());
+            }
+        }
+    }
+    println!(
+        "trash 5.2.9 probe: case={case}, source={path:?}, object={object}, return={outcome:?}"
+    );
+    let destination = if let Some(recycled) = recycled {
+        assert!(!path.exists(), "recycling must move the source");
+        assert_eq!(
+            object_identity(&recycled),
+            object,
+            "backend copied the bundle"
+        );
+        println!("trash 5.2.9 probe: recycled at {recycled:?}");
+        recycled
+    } else if path.exists() {
+        assert!(
+            outcome.is_err(),
+            "successful backend left its source in place"
+        );
+        assert_eq!(object_identity(path), object);
+        println!("trash 5.2.9 probe: error with intact source");
+        path.to_owned()
+    } else {
+        assert_ne!(case, "sharing", "sharing violation destroyed a bundle");
+        assert!(
+            outcome.is_ok(),
+            "error removed a bundle without recycling it"
+        );
+        println!(
+            "trash 5.2.9 probe: permanent deletion reported as success; cpf must use quarantine-only"
+        );
+        return false;
+    };
+    assert_eq!(
+        object_identity(&destination.join("problem").join("main.cpp")),
+        main_object
+    );
+    assert_eq!(
+        object_identity(&destination.join("problem").join("notes.md")),
+        notes_object
+    );
+    assert_eq!(
+        fs::read(destination.join("problem").join("main.cpp")).unwrap(),
+        [b'w'; 1024]
+    );
+    assert_eq!(
+        fs::read(destination.join("problem").join("notes.md")).unwrap(),
+        vec![b'n'; 2 * 1024 * 1024]
+    );
+    drop(held);
+    destination != path
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires the disposable NTFS volume provisioned by CI"]
+fn initialise_windows_recycle_bin_on_a_disposable_volume() {
+    // Run before creating the per-volume registry key. A successful shell
+    // delete must initialise a real bin for the account that runs these tests.
+    let volume = PathBuf::from(std::env::var_os("CPF_TRASH_WINDOWS_VOLUME").unwrap());
+    let marker = Directory::new();
+    let root = volume.join(marker.0.file_name().unwrap());
+    fs::create_dir(&root).unwrap();
+    let root = Directory(root);
+    assert!(
+        windows_dependency_probe(&root.0.join("initialise"), "ordinary"),
+        "runner has no usable Recycle Bin on the disposable volume"
+    );
+    assert!(windows_bin().is_dir());
+    println!(
+        "Windows Recycle Bin initialised for runner SID: {:?}",
+        windows_bin()
+    );
+}
+
+#[cfg(windows)]
+fn windows_quarantine_only(f: &Fixture, case: &str) {
+    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    f.write("cpforge.toml", "schema=1\n[archive]\ndiscard=['notes']\n");
+    f.write("problems/p/notes.md", vec![b'n'; 2 * 1024 * 1024]);
+    let trace = f.path("trash-trace");
+    let mut cmd = command(f, "trash");
+    cmd.env_remove("CPF_STORAGE_TRASH_BACKEND")
+        .env("CPF_STORAGE_FSYNC_TRACE", &trace);
+    let mut writer = None;
+    let mut held = None;
+    let mut main_object = String::new();
+    let mut notes_object = String::new();
+    let (out, report) = at_points(
+        cmd,
+        &[
+            "archive.phase_retired",
+            "archive.cleanup_planned",
+            "archive.item_moved#3",
+        ],
+        |point| {
+            let txn = transactions(f).remove(0);
+            if point == "archive.phase_retired" {
+                let retired = txn.join("retired");
+                main_object = object_identity(&retired.join("main.cpp"));
+                notes_object = object_identity(&retired.join("notes.md"));
+                writer = Some(
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .open(retired.join("main.cpp"))
+                        .unwrap(),
+                );
+            } else if point == "archive.cleanup_planned" {
+                let planned: Value =
+                    serde_json::from_slice(&fs::read(txn.join("cleanup.json")).unwrap()).unwrap();
+                let items = planned["items"].as_array().unwrap();
+                assert_eq!(items.len(), 3);
+                for item in items {
+                    assert_eq!(item["decision"], "quarantine");
+                    assert_eq!(item["reason"], "trash_unavailable");
+                    assert_eq!(item["cause"], "unsupported_platform");
+                }
+                let journal = super::retirement::journal(&txn);
+                let bundle = txn.join("trash").join(format!(
+                    "{}.{}",
+                    journal["dir"].as_str().unwrap(),
+                    journal["snapshot"].as_str().unwrap()
+                ));
+                if case == "long" {
+                    assert!(bundle.as_os_str().encode_wide().count() > 260, "{bundle:?}");
+                }
+                assert!(!txn.join("trash-started").exists());
+                assert!(!txn.join("trash-result.json").exists());
+                assert!(!txn.join("trash").exists());
+                assert!(!f.path(".cpforge/quarantine").exists());
+                assert!(txn.join("retired").join("main.cpp").is_file());
+            } else {
+                // This write is after the quarantine rename, through the same
+                // handle opened before it. The object's identity must survive.
+                let mut file = writer.take().unwrap();
+                file.write_all(&[b'w'; 1024]).unwrap();
+                file.flush().unwrap();
+                drop(file);
+                if case == "sharing" {
+                    // The quarantined object can remain open without DELETE
+                    // sharing while the archive finishes; no shell may touch it.
+                    let path = f
+                        .path(".cpforge/quarantine")
+                        .join(txn.file_name().unwrap())
+                        .join("files")
+                        .join("1")
+                        .join("problem")
+                        .join("main.cpp");
+                    held = Some(
+                        fs::OpenOptions::new()
+                            .read(true)
+                            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                            .open(path)
+                            .unwrap(),
+                    );
+                }
+            }
+        },
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(!fs::read_to_string(&trace).unwrap().contains("trash-call"));
+    let cleanup = &report["problems"][0]["cleanup"];
+    assert_eq!(cleanup["state"], "complete");
+    assert_eq!(cleanup["trashed"], 0);
+    assert_eq!(cleanup["snapshot_only"], 0);
+    assert_eq!(cleanup["quarantined"], 3);
+    let quarantine = quarantined(f, &report);
+    let files = quarantine.join("files").join("1").join("problem");
+    assert_eq!(object_identity(&files.join("main.cpp")), main_object);
+    assert_eq!(object_identity(&files.join("notes.md")), notes_object);
+    assert_eq!(fs::read(files.join("main.cpp")).unwrap(), [b'w'; 1024]);
+    assert_eq!(
+        fs::read(files.join("notes.md")).unwrap(),
+        vec![b'n'; 2 * 1024 * 1024]
+    );
+    let record: Value =
+        serde_json::from_slice(&fs::read(quarantine.join("record.json")).unwrap()).unwrap();
+    assert_eq!(record["items"].as_array().unwrap().len(), 3);
+    for item in record["items"].as_array().unwrap() {
+        assert_eq!(item["reason"], "trash_unavailable");
+        assert_eq!(item["outcome"], "quarantined");
+    }
+    assert!(transactions(f).is_empty());
+    drop(held);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_default_trash_is_quarantine_only_before_moves() {
+    windows_quarantine_only(&Fixture::new(), "ordinary");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_old_trash_plans_and_markers_recover_without_backend_calls() {
+    for point in ["archive.cleanup_planned", "archive.trash_marked"] {
+        let f = Fixture::new();
+        f.write("cpforge.toml", "schema=1\n[archive]\ndiscard=['notes']\n");
+        f.write(
+            "problems/p/notes.md",
+            b"discarded bytes must survive recovery",
+        );
+        let object = object_identity(&f.path("problems/p/notes.md"));
+        let trace = f.path("trash-trace");
+        // The double creates exactly the records an older Windows backend
+        // left, without ever invoking that backend on user data.
+        let mut initial = command(&f, "trash");
+        initial.env("CPF_STORAGE_FSYNC_TRACE", &trace);
+        super::recovery::abort(initial, point);
+        let txn = transactions(&f).remove(0);
+        let destination = f.path(".cpforge/quarantine").join(txn.file_name().unwrap());
+        let mut resume = f.command(&["archive", "--resume", "--apply", "--json"]);
+        resume.env("CPF_STORAGE_FSYNC_TRACE", &trace);
+        super::recovery::abort(resume, "archive.trash_result");
+        let saved = result(&f);
+        assert_eq!(saved["cause"], "unsupported_platform");
+        let items = saved["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(
+            items
+                .iter()
+                .all(|item| item["outcome"] == "fallback" && item["reason"] == "trash_unavailable")
+        );
+        assert!(!destination.exists(), "result must precede fallback moves");
+        assert!(!fs::read_to_string(&trace).unwrap().contains("trash-call"));
+        let staged = bundle(&f).join("problem").join("notes.md");
+        assert_eq!(object_identity(&staged), object);
+        let mut resume = f.command(&["archive", "--resume", "--apply", "--json"]);
+        resume.env("CPF_STORAGE_FSYNC_TRACE", &trace);
+        let out = super::recovery::execute(resume);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["resumed"][0]["cleanup"]["quarantined"], 3);
+        assert_eq!(report["resumed"][0]["cleanup"]["trashed"], 0);
+        assert!(!fs::read_to_string(&trace).unwrap().contains("trash-call"));
+        let notes = destination
+            .join("files")
+            .join("1")
+            .join("problem")
+            .join("notes.md");
+        assert_eq!(object_identity(&notes), object);
+        assert_eq!(
+            fs::read(notes).unwrap(),
+            b"discarded bytes must survive recovery"
+        );
+        assert!(transactions(&f).is_empty());
+    }
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "requires the disposable NTFS volume and bin policies provisioned by CI"]
 fn real_windows_trash_on_a_disposable_volume() {
-    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
-    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-    let volume = std::env::var_os("CPF_TRASH_WINDOWS_VOLUME")
-        .expect("CPF_TRASH_WINDOWS_VOLUME must name the disposable NTFS volume");
-    let volume = PathBuf::from(volume);
+    use std::os::windows::ffi::OsStrExt;
+    let volume = PathBuf::from(std::env::var_os("CPF_TRASH_WINDOWS_VOLUME").unwrap());
     assert!(volume.is_absolute() && volume.is_dir());
-    let policy = std::env::var("CPF_TRASH_WINDOWS_POLICY").unwrap_or_else(|_| "normal".into());
+    assert!(
+        windows_bin().is_dir(),
+        "initialise the runner's bin before setting policy"
+    );
+    let policy = std::env::var("CPF_TRASH_WINDOWS_POLICY").unwrap();
     assert!(matches!(policy.as_str(), "normal" | "disabled" | "small"));
     let marker = Directory::new();
     let root = volume.join(marker.0.file_name().unwrap());
@@ -881,153 +1206,34 @@ fn real_windows_trash_on_a_disposable_volume() {
         cases += 1;
         let mut parent = root.0.join(case);
         if case == "long" {
-            // CreateProcess rejects an over-MAX_PATH current directory. The
-            // transaction and bundle suffixes still put the backend path over
-            // 260 UTF-16 units with this shorter workspace prefix.
+            // Keep CreateProcess's cwd below MAX_PATH, while the archive's
+            // would-be bundle and the dependency probe both exceed it.
             for index in 0..5 {
                 parent.push(format!("folder-{index:02}-abcdefghij"));
             }
         }
         fs::create_dir_all(&parent).unwrap();
         let f = fixture_at(parent.join("workspace"));
-        f.write("cpforge.toml", "schema=1\n[archive]\ndiscard=['notes']\n");
-        f.write("problems/p/notes.md", vec![b'n'; 2 * 1024 * 1024]);
-        let trace = f.path("trash-trace");
-        let mut cmd = command(&f, "trash");
-        assert!(
-            f.workspace.0.as_os_str().encode_wide().count() < 260,
-            "policy={policy}, case={case}, cwd={:?}",
-            f.workspace.0
+        assert!(f.workspace.0.as_os_str().encode_wide().count() < 260);
+        windows_quarantine_only(&f, case);
+        println!(
+            "Windows policy {policy}, {case}: cpf quarantine-only; zero backend calls; identities and late-write bytes intact"
         );
-        cmd.env_remove("CPF_STORAGE_TRASH_BACKEND")
-            .env("CPF_STORAGE_FSYNC_TRACE", &trace);
-        let mut writer = None;
-        let mut held = None;
-        let mut object = String::new();
-        let mut name = std::ffi::OsString::new();
-        let mut original_parent = PathBuf::new();
-        let (out, report) = at_points(
-            cmd,
-            &[
-                "archive.phase_retired",
-                "archive.trash_marked",
-                "archive.trash_result",
-            ],
-            |point| {
-                if point == "archive.phase_retired" {
-                    // NTFS refuses retirement with this handle open. Keep it
-                    // across the individual staging move instead.
-                    writer = Some(
-                        fs::OpenOptions::new()
-                            .write(true)
-                            .open(transactions(&f).remove(0).join("retired").join("main.cpp"))
-                            .unwrap(),
-                    );
-                } else if point == "archive.trash_marked" {
-                    let path = bundle(&f);
-                    if case == "long" {
-                        assert!(
-                            path.as_os_str().encode_wide().count() > 260,
-                            "policy={policy}, case={case}, bundle={path:?}"
-                        );
-                    }
-                    object = object_identity(&path);
-                    name = path.file_name().unwrap().to_owned();
-                    original_parent = path.parent().unwrap().to_owned();
-                    let mut file = writer.take().unwrap();
-                    file.write_all(&[b'w'; 1024]).unwrap();
-                    file.flush().unwrap();
-                    drop(file);
-                    if case == "sharing" {
-                        // Open after staging, so the backend meets the sharing
-                        // violation. Release only after both calls and settlement.
-                        held = Some(
-                            fs::OpenOptions::new()
-                                .read(true)
-                                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                                .open(path.join("problem").join("main.cpp"))
-                                .unwrap(),
-                        );
-                    }
-                } else if case == "sharing" {
-                    assert_eq!(
-                        fs::read_to_string(&trace)
-                            .unwrap()
-                            .lines()
-                            .filter(|l| l.contains("trash-call"))
-                            .count(),
-                        2
-                    );
-                    let saved = result(&f);
-                    assert_eq!(saved["items"].as_array().unwrap().len(), 3);
-                    assert!(
-                        saved["items"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .all(|i| i["outcome"] == "fallback")
-                    );
-                    drop(held.take());
-                }
-            },
-        );
-        assert_eq!(out.status.code(), Some(0), "{out:?}");
-        assert_eq!(
-            fs::read_to_string(&trace)
-                .unwrap()
-                .lines()
-                .filter(|line| line.contains("trash-call"))
-                .count(),
-            if case == "sharing" { 2 } else { 1 }
-        );
-        let cleanup = &report["problems"][0]["cleanup"];
-        assert_eq!(cleanup["state"], "complete");
-        if cleanup["quarantined"] == 3 {
-            let path = quarantined(&f, &report)
-                .join("files")
-                .join("1")
-                .join("problem");
-            assert_eq!(fs::read(path.join("main.cpp")).unwrap(), [b'w'; 1024]);
-            assert_eq!(
-                fs::read(path.join("notes.md")).unwrap(),
-                vec![b'n'; 2 * 1024 * 1024]
-            );
-            println!(
-                "Windows Recycle Bin policy {policy}, {case}: error with intact bundle; quarantined"
-            );
-            continue;
+        // Observe the pinned dependency separately, after proving cpf refused
+        // it. Permanent deletion of these throwaway probes cannot pass as a
+        // successful archive. Leave recycled probes for the job's bin listing.
+        let probe = f
+            .workspace
+            .0
+            .join("dependency-probe")
+            .join("transaction-with-a-long-enough-name-for-the-shell")
+            .join("trash")
+            .join("bundle-with-a-long-enough-name-for-the-shell");
+        if case == "long" {
+            assert!(probe.as_os_str().encode_wide().count() > 260);
         }
-        assert_ne!(case, "sharing");
-        assert_eq!(cleanup["trashed"], 3);
-        let items = ::trash::os_limited::list().unwrap();
-        let item = items
-            .iter()
-            .find(|i| i.name == name && i.original_parent == original_parent);
-        if let Some(item) = item {
-            let path = Path::new(&item.id);
-            assert_eq!(object_identity(path), object);
-            assert_eq!(
-                fs::read(path.join("problem").join("main.cpp")).unwrap(),
-                [b'w'; 1024]
-            );
-            assert_eq!(
-                fs::read(path.join("problem").join("notes.md")).unwrap(),
-                vec![b'n'; 2 * 1024 * 1024]
-            );
-            println!(
-                "Windows Recycle Bin policy {policy}, {case}: recycled with identity and late-write bytes intact"
-            );
-            // Only this fixture's uniquely identified item is purged.
-            ::trash::os_limited::purge_all(std::slice::from_ref(item)).unwrap();
-        } else {
-            assert_ne!(
-                policy, "normal",
-                "enabled bin destroyed a bundle: disable this OS backend by the archive fallback rule"
-            );
-            println!(
-                "Windows Recycle Bin policy {policy}: destroyed (the documented user-setting exception)"
-            );
-        }
+        println!("Windows dependency observation: policy={policy}, case={case}");
+        windows_dependency_probe(&probe, case);
     }
     assert_eq!(cases, if policy == "normal" { 3 } else { 1 });
     println!("Windows trash fixture completed: policy={policy}, cases={cases}");
