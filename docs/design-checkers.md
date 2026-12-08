@@ -502,8 +502,11 @@ exclusive, and every other decisive fact has its own `obs_seq`), so no tie
 order between decisive facts is needed; the §6.1 bound. A
 `ValidationDone{_, NotRead}` after a `Confirmed` cleanup of a judge that
 exited naturally **without** a crash status (so rule 5.1 does not apply) is
-valid iff the record has an `Infrastructure` fact at or before that
-`ValidationDone`'s wakeup (rule 5.4 extraction failure); a `NotRead` from
+valid iff the record has an `Infrastructure` fact (rule 5.4 extraction
+failure). That the fact is recorded at or before that `ValidationDone`'s
+wakeup is a producer obligation like the same-wakeup order: the record
+carries no wakeup boundaries, and `Infrastructure` sorts last in a wakeup,
+so step 0 checks only its presence; a `NotRead` from
 rule 5.1, a crash deciding, needs no such fact. Items 1
 and 6 are unchanged: only a planned follow-up checker that never started
 gets `CheckerSkipped` (`Cancelled` before `NotEligible`).

@@ -142,8 +142,12 @@ impl RecordBuilder {
                 pending.push(Fact::AuthorityComplete { result });
             }
         }
-        for mut fact in crate::supervisor::session::order_wakeup(&self.events, pending)
-            .expect("emission prerequisites must be acyclic")
+        for mut fact in crate::supervisor::session::order_wakeup(
+            &self.events,
+            pending,
+            self.authority.checker_profile,
+        )
+        .expect("delivery must satisfy the emission contract")
         {
             match &mut fact {
                 Fact::CancelRequested if self.has(|f| matches!(f, Fact::CancelRequested)) => {

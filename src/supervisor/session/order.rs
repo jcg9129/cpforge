@@ -3,6 +3,7 @@ use super::{
     AuthorityResult, CheckerSkipReason, Event, Fact, InfrastructureKind, OwnLimit, Provenance,
     Role, StartFailureKind, StopCause, Teardown, ValidationResult,
 };
+use crate::report::JudgeProfile;
 use crate::supervisor::{Cleanup, Termination};
 
 pub(crate) fn role_closed(events: &[Event], role: Role) -> bool {
@@ -25,8 +26,8 @@ fn closed(facts: &[&Fact], role: Role) -> bool {
 
 // A supplied PeerDecided trigger asserts that its witness is decisive under the
 // producer's checking configuration. Ordering only needs the causal witness;
-// the reducer separately checks that policy assertion (including SIGPIPE and
-// simple-profile exits), since configuration is not part of a delivery.
+// the reducer separately checks the full policy assertion, including SIGPIPE
+// and checking mode, which are not part of a delivery.
 fn decision_witness(fact: &Fact) -> bool {
     matches!(fact,
         Fact::StopRequested { cause, .. } if !matches!(cause, StopCause::Teardown(_)))
@@ -112,14 +113,24 @@ fn eligible(fact: &Fact, prefix: &[&Fact]) -> bool {
 /// infrastructure. This pure function neither invents facts nor assigns
 /// positions or merges infrastructure counts. Those remain recorder duties;
 /// returned `Stopped` references must be filled with the recorded stop position.
-/// Configuration-dependent validity is checked by the reducer. Missing causal
-/// prerequisites return an error without changing `recorded` or recording a
-/// partial delivery. Duplicate cancellation/infrastructure are left for the
-/// recorder to coalesce. Input deliveries are bounded by the session contract.
+/// `checker_profile` distinguishes rule-5.1 simple exits from extraction
+/// failures; I always uses testlib. Other policy validity is checked by the
+/// reducer. Missing causal prerequisites return an error without changing
+/// `recorded` or recording a partial delivery. Duplicate cancellation and
+/// infrastructure are left for the recorder to coalesce. Input deliveries are
+/// bounded by the session contract.
 pub fn order_wakeup(
     recorded: &[Event],
     mut delivered: Vec<Fact>,
+    checker_profile: JudgeProfile,
 ) -> Result<Vec<Fact>, &'static str> {
+    // Rule 5.4 permits evidence anywhere in this delivery, including after
+    // validation in the topological order, but never in a future wakeup.
+    let infrastructure_present = recorded
+        .iter()
+        .map(|e| &e.fact)
+        .chain(delivered.iter())
+        .any(|f| matches!(f, Fact::Infrastructure { .. }));
     let mut ordered = Vec::with_capacity(delivered.len());
     while !delivered.is_empty() {
         let prefix: Vec<_> = recorded
@@ -136,6 +147,25 @@ pub fn order_wakeup(
             .ok_or("missing fact prerequisite")?;
         let fact = delivered.remove(index);
         match &fact {
+            Fact::ValidationDone {
+                role: role @ (Role::I | Role::Checker),
+                outcome: ValidationResult::NotRead,
+            } if !infrastructure_present
+                && prefix.iter().any(|f| {
+                    matches!(f,
+                    Fact::CleanupResult { role: r, cleanup: Cleanup::Confirmed } if r == role)
+                })
+                && prefix.iter().any(|f| {
+                    matches!(f,
+                    Fact::RootExited { role: r, provenance: Provenance::Natural,
+                        status: Termination::Exited { code } }
+                    if r == role && (*role == Role::I
+                        || checker_profile == JudgeProfile::Testlib
+                        || matches!(*code, 0 | 1)))
+                }) =>
+            {
+                return Err("infrastructure_required");
+            }
             Fact::StopRequested { role, cause }
                 if prefix
                     .iter()

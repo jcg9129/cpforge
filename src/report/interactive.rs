@@ -510,6 +510,11 @@ fn validate(
                                 JudgeFailClass::Crashed | JudgeFailClass::TestDataError => false,
                             },
                             ValidationResult::Unverified => false,
+                            // §6.1 numbers individual facts, not wakeups, and
+                            // attributes this validation to the judge's exit.
+                            // Infrastructure can follow it in the same wakeup;
+                            // neither position can distinguish that valid case
+                            // from late evidence. order_wakeup checks timing.
                             ValidationResult::NotRead => infrastructure_present(record),
                         },
                     }

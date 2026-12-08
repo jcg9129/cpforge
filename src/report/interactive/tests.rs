@@ -35,8 +35,12 @@ fn assert_policy_error(b: &RecordBuilder) {
     assert_eq!(r.verdict, SessionVerdict::InternalPolicyError, "{r:?}");
     assert!(matches!(r.decided_by, SessionDecision::Invariant { ref rule } if !rule.is_empty()));
 }
-fn expect_crashed(b: &mut RecordBuilder, role: Role, reason: JudgeReason) {
-    b.expect(failed(role, JudgeFailClass::Crashed, reason));
+fn expect_crashed(b: &mut RecordBuilder, role: JudgeRole, reason: JudgeReason) {
+    b.expect(SessionVerdict::CheckerFailed {
+        class: JudgeFailClass::Crashed,
+        role,
+        reason,
+    });
 }
 fn exit_index(b: &RecordBuilder, role: Role) -> usize {
     b.events
@@ -244,14 +248,14 @@ fn j_r10() {
 fn j_r11() {
     let mut b = normal();
     b.exit(Role::I, signal(9));
-    expect_crashed(&mut b, Role::I, JudgeReason::Signal);
+    expect_crashed(&mut b, JudgeRole::Interactor, JudgeReason::Signal);
     assert_eq!(
         validation(&b.events, Role::I),
         Some(&ValidationResult::NotRead)
     );
     let mut b = normal();
     b.wakeup(vec![stopped(Role::I, StopCause::OwnLimit(OwnLimit::Wall))]);
-    expect_crashed(&mut b, Role::I, JudgeReason::WallDeadline);
+    expect_crashed(&mut b, JudgeRole::Interactor, JudgeReason::WallDeadline);
     for code in [-1, 2, 3, 7, 42] {
         let mut b = checker();
         b.authority.checker_profile = JudgeProfile::Simple;
@@ -259,7 +263,7 @@ fn j_r11() {
         b.finish_role(Role::I, passed());
         b.decide_checker();
         b.exit(Role::Checker, Termination::Exited { code });
-        expect_crashed(&mut b, Role::Checker, JudgeReason::ExitCode);
+        expect_crashed(&mut b, JudgeRole::Checker, JudgeReason::ExitCode);
         assert_eq!(
             validation(&b.events, Role::Checker),
             Some(&ValidationResult::NotRead)
@@ -317,7 +321,7 @@ fn j_r13() {
     let mut b = normal();
     b.exit(Role::I, signal(9));
     b.cleanup(Role::I, unverified());
-    expect_crashed(&mut b, Role::I, JudgeReason::Signal);
+    expect_crashed(&mut b, JudgeRole::Interactor, JudgeReason::Signal);
     assert_eq!(
         validation(&b.events, Role::I),
         Some(&ValidationResult::NotRead)
@@ -333,11 +337,11 @@ fn j_r14() {
                 class: JudgeFailClass::DeclaredFail,
                 reason: JudgeReason::DeclaredFail,
             },
-            failed(
-                Role::I,
-                JudgeFailClass::DeclaredFail,
-                JudgeReason::DeclaredFail,
-            ),
+            SessionVerdict::CheckerFailed {
+                class: JudgeFailClass::DeclaredFail,
+                role: JudgeRole::Interactor,
+                reason: JudgeReason::DeclaredFail,
+            },
         ),
     ] {
         let mut b = normal();
@@ -347,11 +351,11 @@ fn j_r14() {
     let mut b = checker();
     b.points();
     b.finish_role(Role::I, scored());
-    b.expect(failed(
-        Role::I,
-        JudgeFailClass::ProtocolUnsupported,
-        JudgeReason::OutsideAuthority,
-    ));
+    b.expect(SessionVerdict::CheckerFailed {
+        class: JudgeFailClass::ProtocolUnsupported,
+        role: JudgeRole::Interactor,
+        reason: JudgeReason::OutsideAuthority,
+    });
     let mut b = checker();
     b.finish_role(
         Role::I,
@@ -360,11 +364,11 @@ fn j_r14() {
             reason: JudgeReason::DeclaredFail,
         },
     );
-    b.expect(failed(
-        Role::I,
-        JudgeFailClass::DeclaredFail,
-        JudgeReason::DeclaredFail,
-    ));
+    b.expect(SessionVerdict::CheckerFailed {
+        class: JudgeFailClass::DeclaredFail,
+        role: JudgeRole::Interactor,
+        reason: JudgeReason::DeclaredFail,
+    });
 }
 #[test]
 fn j_r15() {
@@ -596,9 +600,12 @@ fn order_pair(row: u8) {
         ],
         _ => unreachable!(),
     };
-    let ordered =
-        crate::supervisor::session::order_wakeup(&b.events, vec![pair[1].clone(), pair[0].clone()])
-            .unwrap();
+    let ordered = crate::supervisor::session::order_wakeup(
+        &b.events,
+        vec![pair[1].clone(), pair[0].clone()],
+        b.authority.checker_profile,
+    )
+    .unwrap();
     assert_eq!(ordered, pair, "row {row}");
     b.wakeup(ordered);
     let left = b.events.iter().position(|e| e.fact == pair[0]).unwrap();
@@ -784,8 +791,11 @@ fn ordering_rechecks_the_full_closure_chain_and_preserves_the_record() {
         .rev()
         .map(|e| e.fact.clone())
         .collect();
-    let first = order_wakeup(&[], delivered.clone()).unwrap();
-    assert_eq!(order_wakeup(&[], delivered).unwrap(), first);
+    let first = order_wakeup(&[], delivered.clone(), JudgeProfile::Testlib).unwrap();
+    assert_eq!(
+        order_wakeup(&[], delivered, JudgeProfile::Testlib).unwrap(),
+        first
+    );
     let mut b = RecordBuilder::empty(InteractiveChecking::Interactor);
     b.wakeup(first);
     b.expect(SessionVerdict::Passed);
@@ -796,7 +806,8 @@ fn ordering_rechecks_the_full_closure_chain_and_preserves_the_record() {
             vec![Fact::CleanupResult {
                 role: Role::Checker,
                 cleanup: Cleanup::Confirmed,
-            }]
+            }],
+            JudgeProfile::Testlib,
         ),
         Err("missing fact prerequisite")
     );
@@ -818,7 +829,7 @@ fn ordering_waits_for_refused_role_closure_and_skip_causes() {
         let mut b = RecordBuilder::start_decisions(InteractiveChecking::Checker, failures, cancel);
         b.close();
         let delivered = b.events.iter().rev().map(|e| e.fact.clone()).collect();
-        let ordered = order_wakeup(&[], delivered).unwrap();
+        let ordered = order_wakeup(&[], delivered, JudgeProfile::Testlib).unwrap();
         let skip = ordered.iter().position(|f| *f == skipped).unwrap();
         for (index, fact) in ordered.iter().enumerate() {
             if matches!(fact, Fact::NotStarted { .. })
@@ -866,7 +877,11 @@ fn j_r42() {
     let mut b = normal();
     assert_policy_error(&b);
     b.close();
-    let expected = b.reduction();
+    let expected = SessionReduction {
+        verdict: SessionVerdict::Passed,
+        decided_by: SessionDecision::Authority { fact: 7 },
+        sigpipe_normalised: false,
+    };
     for _ in 0..20 {
         assert_eq!(b.reduction(), expected);
     }
@@ -901,15 +916,19 @@ fn decisive_row(row: u8) {
                 Role::I,
                 StopCause::OwnLimit(OwnLimit::DialogueOutput),
             )]);
-            failed(
-                Role::I,
-                JudgeFailClass::Crashed,
-                JudgeReason::DialogueOutput,
-            )
+            SessionVerdict::CheckerFailed {
+                class: JudgeFailClass::Crashed,
+                role: JudgeRole::Interactor,
+                reason: JudgeReason::DialogueOutput,
+            }
         }
         48 => {
             b.exit(Role::I, signal(9));
-            failed(Role::I, JudgeFailClass::Crashed, JudgeReason::Signal)
+            SessionVerdict::CheckerFailed {
+                class: JudgeFailClass::Crashed,
+                role: JudgeRole::Interactor,
+                reason: JudgeReason::Signal,
+            }
         }
         49 => {
             b.wakeup(vec![stopped(Role::S, StopCause::SessionLimit)]);
@@ -927,11 +946,11 @@ fn decisive_row(row: u8) {
                     reason: JudgeReason::DeclaredFail,
                 },
             );
-            failed(
-                Role::I,
-                JudgeFailClass::DeclaredFail,
-                JudgeReason::DeclaredFail,
-            )
+            SessionVerdict::CheckerFailed {
+                class: JudgeFailClass::DeclaredFail,
+                role: JudgeRole::Interactor,
+                reason: JudgeReason::DeclaredFail,
+            }
         }
         52 => {
             b.exit(Role::I, Termination::Exited { code: 0 });
@@ -1037,7 +1056,7 @@ fn j_r55() {
         })
         .unwrap();
     assert_eq!(decisive(event, &b.events, b.authority), None);
-    expect_crashed(&mut b, Role::I, JudgeReason::Signal);
+    expect_crashed(&mut b, JudgeRole::Interactor, JudgeReason::Signal);
 }
 #[test]
 fn j_r56() {
@@ -1260,22 +1279,37 @@ fn j_r70() {
 }
 #[test]
 fn j_r71() {
-    for outcome in [
-        passed(),
-        rejected(),
-        ValidationResult::Ok(AuthorityResult::Failed {
-            kind: JudgeFail::PresentationError,
-        }),
-        scored(),
+    for (outcome, expected) in [
+        (passed(), SessionVerdict::Passed),
+        (
+            rejected(),
+            SessionVerdict::Rejected {
+                fail: JudgeFail::WrongAnswer,
+                role: JudgeRole::Checker,
+            },
+        ),
+        (
+            ValidationResult::Ok(AuthorityResult::Failed {
+                kind: JudgeFail::PresentationError,
+            }),
+            SessionVerdict::Rejected {
+                fail: JudgeFail::PresentationError,
+                role: JudgeRole::Checker,
+            },
+        ),
+        (
+            scored(),
+            SessionVerdict::Scored {
+                raw: Score::parse("12.5").unwrap(),
+                scale: Score::parse("100").unwrap(),
+                role: JudgeRole::Checker,
+            },
+        ),
     ] {
         let mut b = checker();
         b.points();
-        b.checker_result = outcome.clone();
-        b.close();
-        let ValidationResult::Ok(value) = outcome else {
-            unreachable!();
-        };
-        assert_eq!(b.reduction().verdict, authority_result(&value, b.authority));
+        b.checker_result = outcome;
+        b.expect(expected);
         assert!(matches!(
             b.reduction().decided_by,
             SessionDecision::Authority { .. }
@@ -1288,7 +1322,11 @@ fn coverage(row: u8) {
     let expected = match row {
         72 => {
             b.wakeup(vec![stopped(Role::I, StopCause::OwnLimit(OwnLimit::Wall))]);
-            failed(Role::I, JudgeFailClass::Crashed, JudgeReason::WallDeadline)
+            SessionVerdict::CheckerFailed {
+                class: JudgeFailClass::Crashed,
+                role: JudgeRole::Interactor,
+                reason: JudgeReason::WallDeadline,
+            }
         }
         73 => {
             b.wakeup(vec![stopped(
@@ -1316,11 +1354,11 @@ fn coverage(row: u8) {
         76 => {
             b.finish_role(Role::S, passed());
             b.wakeup(vec![stopped(Role::I, StopCause::PeerAllowanceExpired)]);
-            failed(
-                Role::I,
-                JudgeFailClass::Crashed,
-                JudgeReason::PeerAllowanceExpired,
-            )
+            SessionVerdict::CheckerFailed {
+                class: JudgeFailClass::Crashed,
+                role: JudgeRole::Interactor,
+                reason: JudgeReason::PeerAllowanceExpired,
+            }
         }
         77 => {
             b = checker();
@@ -1339,11 +1377,11 @@ fn coverage(row: u8) {
                 Role::Checker,
                 StopCause::OwnLimit(OwnLimit::Wall),
             )]);
-            failed(
-                Role::Checker,
-                JudgeFailClass::Crashed,
-                JudgeReason::WallDeadline,
-            )
+            SessionVerdict::CheckerFailed {
+                class: JudgeFailClass::Crashed,
+                role: JudgeRole::Checker,
+                reason: JudgeReason::WallDeadline,
+            }
         }
         79 => {
             b = checker();
@@ -1418,7 +1456,11 @@ fn coverage(row: u8) {
         90 => {
             b.exit(Role::I, signal(9));
             b.cleanup(Role::I, unverified());
-            failed(Role::I, JudgeFailClass::Crashed, JudgeReason::Signal)
+            SessionVerdict::CheckerFailed {
+                class: JudgeFailClass::Crashed,
+                role: JudgeRole::Interactor,
+                reason: JudgeReason::Signal,
+            }
         }
         91 => {
             b.exit(Role::I, Termination::Exited { code: 0 });
@@ -1462,11 +1504,11 @@ fn coverage(row: u8) {
                     reason: JudgeReason::Disagreement,
                 },
             );
-            failed(
-                Role::I,
-                JudgeFailClass::ReportInvalid,
-                JudgeReason::Disagreement,
-            )
+            SessionVerdict::CheckerFailed {
+                class: JudgeFailClass::ReportInvalid,
+                role: JudgeRole::Interactor,
+                reason: JudgeReason::Disagreement,
+            }
         }
         96 => {
             b = checker();
@@ -1474,11 +1516,11 @@ fn coverage(row: u8) {
                 class: JudgeFailClass::DeclaredFail,
                 reason: JudgeReason::DeclaredFail,
             };
-            failed(
-                Role::Checker,
-                JudgeFailClass::DeclaredFail,
-                JudgeReason::DeclaredFail,
-            )
+            SessionVerdict::CheckerFailed {
+                class: JudgeFailClass::DeclaredFail,
+                role: JudgeRole::Checker,
+                reason: JudgeReason::DeclaredFail,
+            }
         }
         _ => unreachable!(),
     };
@@ -1716,7 +1758,11 @@ fn validation_failure(class: JudgeFailClass, reason: JudgeReason) {
         b.exit(Role::I, Termination::Exited { code: 42 });
     }
     b.finish_role(Role::I, ValidationResult::Failed { class, reason });
-    b.expect(failed(Role::I, class, reason));
+    b.expect(SessionVerdict::CheckerFailed {
+        class,
+        role: JudgeRole::Interactor,
+        reason,
+    });
 }
 #[test]
 fn j_r112() {
@@ -1741,18 +1787,18 @@ fn j_r115() {
 fn j_r116() {
     let mut b = normal();
     b.exit(Role::I, signal(9));
-    expect_crashed(&mut b, Role::I, JudgeReason::Signal);
+    expect_crashed(&mut b, JudgeRole::Interactor, JudgeReason::Signal);
 }
 // J-R117 is exercised through B5 in report::batch_tests::j_r117, before admission.
 #[test]
 fn j_r118() {
     let mut b = normal();
     b.finish_role(Role::I, scored());
-    b.expect(failed(
-        Role::I,
-        JudgeFailClass::ProtocolUnsupported,
-        JudgeReason::OutcomeUnsupported,
-    ));
+    b.expect(SessionVerdict::CheckerFailed {
+        class: JudgeFailClass::ProtocolUnsupported,
+        role: JudgeRole::Interactor,
+        reason: JudgeReason::OutcomeUnsupported,
+    });
     assert!(!b.has(|f| matches!(f, Fact::AuthorityComplete { .. })));
 }
 #[test]
@@ -1764,11 +1810,11 @@ fn j_r119() {
         let mut b = RecordBuilder::new(mode);
         b.points();
         b.finish_role(Role::I, scored());
-        b.expect(failed(
-            Role::I,
-            JudgeFailClass::ProtocolUnsupported,
-            JudgeReason::OutsideAuthority,
-        ));
+        b.expect(SessionVerdict::CheckerFailed {
+            class: JudgeFailClass::ProtocolUnsupported,
+            role: JudgeRole::Interactor,
+            reason: JudgeReason::OutsideAuthority,
+        });
         let exit = b.events[exit_index(&b, Role::I)].obs_seq;
         let event = b
             .events
@@ -1841,7 +1887,7 @@ fn interleavings(remaining: [u8; 3], prefix: &mut Vec<usize>, all: &mut Vec<Vec<
     }
 }
 
-fn model_records() -> Vec<RecordBuilder> {
+fn model_records() -> Vec<(RecordBuilder, SessionVerdict)> {
     let mut records = Vec::new();
     for with_cancel in [false, true] {
         let mut schedules = Vec::new();
@@ -1856,7 +1902,7 @@ fn model_records() -> Vec<RecordBuilder> {
             InteractiveChecking::Checker,
             InteractiveChecking::InteractorChecker,
         ] {
-            for outcome in 0..5 {
+            for outcome in 0..6 {
                 for solution_code in [0, 42] {
                     for schedule in &schedules {
                         let mut b = RecordBuilder::new(mode);
@@ -1866,6 +1912,7 @@ fn model_records() -> Vec<RecordBuilder> {
                         let requested = match outcome {
                             1 => rejected(),
                             2 => scored(),
+                            5 => ValidationResult::NotRead,
                             _ => passed(),
                         };
                         let i_status = match outcome {
@@ -1910,14 +1957,73 @@ fn model_records() -> Vec<RecordBuilder> {
                                 _ => unreachable!(),
                             }
                         }
+                        // Independent verdict oracle from the scenario and
+                        // schedule, without calling any reducer helpers.
+                        let s_exit = schedule.iter().position(|&role| role == 0).unwrap();
+                        let i_exit = schedule.iter().position(|&role| role == 1).unwrap();
+                        let mut expected = match outcome {
+                            0 => SessionVerdict::Passed,
+                            1 => SessionVerdict::Rejected {
+                                fail: JudgeFail::WrongAnswer,
+                                role: JudgeRole::Interactor,
+                            },
+                            2 if mode == InteractiveChecking::Interactor => {
+                                SessionVerdict::Scored {
+                                    raw: Score::parse("12.5").unwrap(),
+                                    scale: Score::parse("100").unwrap(),
+                                    role: JudgeRole::Interactor,
+                                }
+                            }
+                            2 => SessionVerdict::CheckerFailed {
+                                class: JudgeFailClass::ProtocolUnsupported,
+                                role: JudgeRole::Interactor,
+                                reason: JudgeReason::OutsideAuthority,
+                            },
+                            3 => SessionVerdict::Unchecked {
+                                reason: SessionUnchecked::CheckingUnverified,
+                            },
+                            4 => SessionVerdict::CheckerFailed {
+                                class: JudgeFailClass::Crashed,
+                                role: JudgeRole::Interactor,
+                                reason: JudgeReason::Signal,
+                            },
+                            5 => SessionVerdict::Infrastructure,
+                            _ => unreachable!(),
+                        };
+                        let i_decisive = matches!(outcome, 1 | 3 | 4)
+                            || (outcome == 2 && mode != InteractiveChecking::Interactor);
+                        let decision = if solution_code != 0 && (!i_decisive || s_exit < i_exit) {
+                            expected = SessionVerdict::RuntimeError;
+                            Some(s_exit)
+                        } else if i_decisive {
+                            Some(i_exit)
+                        } else {
+                            None
+                        };
+                        if let Some(cancel) = schedule.iter().position(|&role| role == 2) {
+                            let cancelled = match decision {
+                                Some(pos) => cancel < pos,
+                                None => {
+                                    mode != InteractiveChecking::Interactor
+                                        || s_exit > cancel
+                                        || i_exit > cancel
+                                }
+                            };
+                            if cancelled {
+                                expected = SessionVerdict::Cancelled;
+                            }
+                        }
+                        if outcome == 5 {
+                            expected = SessionVerdict::Infrastructure;
+                        }
                         b.close();
-                        records.push(b);
+                        records.push((b, expected));
                     }
                 }
             }
         }
     }
-    assert_eq!(records.len(), 2100);
+    assert_eq!(records.len(), 2520);
     // After admission refusal, all shuffles of any surviving role's closure
     // and cancellation. Refused roles get no validation or cleanup.
     for mode in [
@@ -1969,31 +2075,37 @@ fn model_records() -> Vec<RecordBuilder> {
                             _ => unreachable!(),
                         }
                     }
+                    let expected = if cancel_at_start {
+                        SessionVerdict::Cancelled
+                    } else {
+                        SessionVerdict::Infrastructure
+                    };
                     b.close();
-                    records.push(b);
+                    records.push((b, expected));
                 }
             }
         }
     }
-    assert_eq!(records.len(), 2157);
+    assert_eq!(records.len(), 2577);
     records
 }
 
 #[test]
 fn j_r120() {
-    for mut b in model_records()
+    for (mut b, expected) in model_records()
         .into_iter()
-        .filter(|b| b.authority.checking == InteractiveChecking::Checker)
+        .filter(|(b, _)| b.authority.checking == InteractiveChecking::Checker)
     {
-        let expected = b.reduction();
+        assert_eq!(b.reduction().verdict, expected);
         b.authority.checking = InteractiveChecking::InteractorChecker;
-        assert_eq!(b.reduction(), expected);
+        assert_eq!(b.reduction().verdict, expected);
     }
 }
 #[test]
 fn j_r121() {
-    for b in model_records() {
+    for (b, expected) in model_records() {
         let result = b.reduction();
+        assert_eq!(result.verdict, expected, "{result:?}\n{:#?}", b.events);
         assert_ne!(
             result.verdict,
             SessionVerdict::InternalPolicyError,
@@ -2008,7 +2120,7 @@ fn j_r121() {
 }
 #[test]
 fn j_r122() {
-    for mut b in model_records() {
+    for (mut b, _) in model_records() {
         // Exactly one invariant changes: an ordinary fact's attributed position.
         // Observation order, prerequisites and payloads stay intact.
         b.events[0].decision_pos = 1000;
@@ -2022,7 +2134,7 @@ fn j_r122() {
 }
 #[test]
 fn j_r123() {
-    for mut b in model_records() {
+    for (mut b, _) in model_records() {
         if matches!(
             b.reduction().verdict,
             SessionVerdict::Passed | SessionVerdict::Scored { .. }
@@ -2040,7 +2152,7 @@ fn j_r123() {
 }
 #[test]
 fn j_r124() {
-    for b in model_records() {
+    for (b, _) in model_records() {
         assert!(b.events.len() <= 17);
         let mut bytes = 2 + b.events.len().saturating_sub(1);
         for event in &b.events {
@@ -2054,7 +2166,7 @@ fn j_r124() {
 }
 #[test]
 fn j_r125() {
-    for b in model_records() {
+    for (b, _) in model_records() {
         assert!(
             !serde_json::to_string(&b.reduction().verdict)
                 .unwrap()
@@ -2084,10 +2196,6 @@ fn j_r126() {
     no_infra.events.remove(infra);
     no_infra.reindex();
     assert_policy_error(&no_infra);
-    // The record cannot reveal whether this later infrastructure fact arrived
-    // in the validation's wakeup. The ordering function owns that check.
-    assert_eq!(b.reduction().verdict, SessionVerdict::Infrastructure);
-
     let mut b = normal();
     b.exit(Role::S, Termination::Exited { code: 0 });
     b.cleanup(Role::S, Cleanup::Incomplete { survivors: 1 });
@@ -2117,6 +2225,311 @@ fn j_r126() {
     assert_policy_error(&b);
 }
 
+fn judge_with_confirmed_cleanup(
+    role: Role,
+    checker_profile: JudgeProfile,
+    status: Termination,
+) -> RecordBuilder {
+    let mut b = checker();
+    b.authority.checker_profile = checker_profile;
+    b.finish_role(Role::S, passed());
+    if role == Role::Checker {
+        b.finish_role(Role::I, passed());
+        b.decide_checker();
+    }
+    b.exit(role, status);
+    b.cleanup(role, Cleanup::Confirmed);
+    b
+}
+
+#[test]
+fn extraction_requires_infrastructure_in_the_current_or_an_earlier_wakeup() {
+    use crate::supervisor::session::order_wakeup;
+
+    for role in [Role::I, Role::Checker] {
+        for profile in [JudgeProfile::Testlib, JudgeProfile::Simple] {
+            for code in [0, 1, 2, 7, 42] {
+                if role == Role::Checker && profile == JudgeProfile::Simple && code > 1 {
+                    continue; // These exits are crashes under rule 5.1.
+                }
+                let b = judge_with_confirmed_cleanup(role, profile, Termination::Exited { code });
+                let validation = Fact::ValidationDone {
+                    role,
+                    outcome: ValidationResult::NotRead,
+                };
+                let snapshot = b.events.clone();
+                assert_eq!(
+                    order_wakeup(&b.events, vec![validation.clone()], profile),
+                    Err("infrastructure_required")
+                );
+                // A future delivery cannot repair the rejected delivery.
+                let future = infrastructure(InfrastructureKind::Supervisor);
+                assert_eq!(
+                    order_wakeup(&b.events, vec![future.clone()], profile),
+                    Ok(vec![future])
+                );
+                assert_eq!(b.events, snapshot);
+
+                // Both input positions must permit the dependency on a
+                // JudgeExtraction condition that is recorded after NotRead.
+                for kind in [
+                    InfrastructureKind::JudgeExtraction,
+                    InfrastructureKind::Supervisor,
+                ] {
+                    let mut evidence = infrastructure(kind);
+                    if let Fact::Infrastructure { suppressed, .. } = &mut evidence {
+                        // Supervisor's first condition is not the extraction.
+                        *suppressed = u32::from(kind == InfrastructureKind::Supervisor);
+                    }
+                    for evidence_first in [false, true] {
+                        let mut accepted = b.clone();
+                        let mut delivered = vec![validation.clone(), evidence.clone()];
+                        if evidence_first {
+                            delivered.reverse();
+                        }
+                        assert_eq!(
+                            order_wakeup(&accepted.events, delivered.clone(), profile),
+                            Ok(vec![validation.clone(), evidence.clone()])
+                        );
+                        accepted.wakeup(delivered);
+                        accepted.expect(SessionVerdict::Infrastructure);
+                        assert_eq!(
+                            validate(accepted.record(), accepted.authority, accepted.scoring),
+                            Ok(())
+                        );
+                    }
+                }
+
+                let mut earlier = b;
+                earlier.wakeup(vec![infrastructure(InfrastructureKind::Supervisor)]);
+                assert_eq!(
+                    order_wakeup(&earlier.events, vec![validation.clone()], profile),
+                    Ok(vec![validation])
+                );
+                earlier.validate(role, ValidationResult::NotRead);
+                earlier.expect(SessionVerdict::Infrastructure);
+                assert_eq!(
+                    validate(earlier.record(), earlier.authority, earlier.scoring),
+                    Ok(())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ordering_checks_extraction_after_prerequisites_in_the_same_delivery() {
+    use crate::supervisor::session::order_wakeup;
+
+    let mut b = normal();
+    let mut delivered = vec![
+        Fact::RootExited {
+            role: Role::I,
+            status: Termination::Exited { code: 0 },
+            provenance: Provenance::Natural,
+        },
+        Fact::CleanupResult {
+            role: Role::I,
+            cleanup: Cleanup::Confirmed,
+        },
+        Fact::ValidationDone {
+            role: Role::I,
+            outcome: ValidationResult::NotRead,
+        },
+    ];
+    assert_eq!(
+        order_wakeup(&b.events, delivered.clone(), JudgeProfile::Testlib),
+        Err("infrastructure_required")
+    );
+    delivered.push(infrastructure(InfrastructureKind::JudgeExtraction));
+    assert_eq!(
+        order_wakeup(&b.events, delivered.clone(), JudgeProfile::Testlib),
+        Ok(delivered.clone())
+    );
+    b.wakeup(delivered);
+    b.expect(SessionVerdict::Infrastructure);
+}
+
+#[test]
+fn same_wakeup_infrastructure_can_precede_a_stopped_judges_not_read() {
+    use crate::supervisor::session::order_wakeup;
+
+    let mut b = normal();
+    let delivered = vec![
+        infrastructure(InfrastructureKind::Supervisor),
+        stopped(Role::I, StopCause::Teardown(Teardown::Infrastructure)),
+        Fact::RootExited {
+            role: Role::I,
+            status: Termination::Exited { code: 0 },
+            provenance: Provenance::Stopped(0),
+        },
+        Fact::CleanupResult {
+            role: Role::I,
+            cleanup: Cleanup::Confirmed,
+        },
+        Fact::ValidationDone {
+            role: Role::I,
+            outcome: ValidationResult::NotRead,
+        },
+    ];
+    assert_eq!(
+        order_wakeup(&b.events, delivered.clone(), JudgeProfile::Testlib),
+        Ok(delivered.clone())
+    );
+    b.wakeup(delivered);
+    b.expect(SessionVerdict::Infrastructure);
+}
+
+#[test]
+fn extraction_wakeup_timing_is_not_recoverable_from_record_positions() {
+    use crate::supervisor::session::order_wakeup;
+
+    for role in [Role::I, Role::Checker] {
+        let mut together = judge_with_confirmed_cleanup(
+            role,
+            JudgeProfile::Testlib,
+            Termination::Exited { code: 0 },
+        );
+        let mut late = together.clone();
+        let validation = Fact::ValidationDone {
+            role,
+            outcome: ValidationResult::NotRead,
+        };
+        let mut evidence = infrastructure(InfrastructureKind::Supervisor);
+        if let Fact::Infrastructure { suppressed, .. } = &mut evidence {
+            *suppressed = 1; // The additional extraction condition is counted.
+        }
+        assert_eq!(
+            order_wakeup(
+                &late.events,
+                vec![validation.clone()],
+                JudgeProfile::Testlib
+            ),
+            Err("infrastructure_required")
+        );
+        together.wakeup(vec![validation.clone(), evidence.clone()]);
+        together.expect(SessionVerdict::Infrastructure);
+
+        // Deliberately bypass the rejected producer call to model an invalid
+        // history: validation in one wakeup, Supervisor in the next. §6.1
+        // assigns precisely the same positions as the valid combined delivery.
+        let seq = late.events.len() as u64;
+        let decision_pos = late.events[exit_index(&late, role)].obs_seq;
+        late.events.push(Event {
+            obs_seq: seq,
+            decision_pos,
+            fact: validation,
+        });
+        assert_eq!(
+            validate(late.record(), late.authority, late.scoring),
+            Err("validation_rule")
+        );
+        late.wakeup(vec![evidence]);
+        late.close();
+        assert_eq!(late.events, together.events);
+        // No comparison of obs_seq or decision_pos can reject this history
+        // while accepting the identical record above. No wakeup field exists.
+        assert_eq!(
+            validate(late.record(), late.authority, late.scoring),
+            Ok(())
+        );
+
+        // Infrastructure before validation is also valid when already recorded;
+        // moving its observation position must not be confused with attribution.
+        let mut before = together;
+        let validation_index = before
+            .events
+            .iter()
+            .position(|e| matches!(e.fact, Fact::ValidationDone { role: r, .. } if r == role))
+            .unwrap();
+        before.events.swap(validation_index, validation_index + 1);
+        before.reindex();
+        assert_eq!(
+            validate(before.record(), before.authority, before.scoring),
+            Ok(())
+        );
+    }
+}
+
+#[test]
+fn rule_5_1_crash_not_read_needs_no_infrastructure() {
+    use crate::supervisor::session::order_wakeup;
+
+    for (role, profile, status, expected_role, reason) in [
+        (
+            Role::I,
+            JudgeProfile::Testlib,
+            signal(9),
+            JudgeRole::Interactor,
+            JudgeReason::Signal,
+        ),
+        (
+            Role::Checker,
+            JudgeProfile::Testlib,
+            signal(9),
+            JudgeRole::Checker,
+            JudgeReason::Signal,
+        ),
+        (
+            Role::Checker,
+            JudgeProfile::Simple,
+            Termination::Exited { code: 2 },
+            JudgeRole::Checker,
+            JudgeReason::ExitCode,
+        ),
+    ] {
+        let mut b = judge_with_confirmed_cleanup(role, profile, status);
+        let validation = Fact::ValidationDone {
+            role,
+            outcome: ValidationResult::NotRead,
+        };
+        assert_eq!(
+            order_wakeup(&b.events, vec![validation.clone()], profile),
+            Ok(vec![validation.clone()])
+        );
+        b.wakeup(vec![validation]);
+        b.expect(SessionVerdict::CheckerFailed {
+            class: JudgeFailClass::Crashed,
+            role: expected_role,
+            reason,
+        });
+        assert!(!b.has(|f| matches!(f, Fact::Infrastructure { .. })));
+        assert_eq!(validate(b.record(), b.authority, b.scoring), Ok(()));
+    }
+}
+
+#[test]
+fn model_extraction_deliveries_cannot_defer_infrastructure() {
+    use crate::supervisor::session::order_wakeup;
+
+    let mut extractions = 0;
+    for (b, _) in model_records() {
+        for (index, pair) in b.events.windows(2).enumerate() {
+            if !matches!(
+                pair[0].fact,
+                Fact::ValidationDone {
+                    outcome: ValidationResult::NotRead,
+                    ..
+                }
+            ) || !matches!(&pair[1].fact, Fact::Infrastructure { detail, .. }
+                    if detail.kind == InfrastructureKind::JudgeExtraction)
+            {
+                continue;
+            }
+            assert_eq!(
+                order_wakeup(
+                    &b.events[..index],
+                    vec![pair[0].fact.clone()],
+                    b.authority.checker_profile
+                ),
+                Err("infrastructure_required")
+            );
+            extractions += 1;
+        }
+    }
+    assert_eq!(extractions, 420);
+}
+
 #[test]
 fn late_authority_uses_the_judge_exit_position() {
     for mode in [
@@ -2124,7 +2537,29 @@ fn late_authority_uses_the_judge_exit_position() {
         InteractiveChecking::Checker,
         InteractiveChecking::InteractorChecker,
     ] {
-        for outcome in [passed(), scored(), rejected()] {
+        let expected_role = if mode == InteractiveChecking::Interactor {
+            JudgeRole::Interactor
+        } else {
+            JudgeRole::Checker
+        };
+        for (outcome, expected) in [
+            (passed(), SessionVerdict::Passed),
+            (
+                scored(),
+                SessionVerdict::Scored {
+                    raw: Score::parse("12.5").unwrap(),
+                    scale: Score::parse("100").unwrap(),
+                    role: expected_role,
+                },
+            ),
+            (
+                rejected(),
+                SessionVerdict::Rejected {
+                    fail: JudgeFail::WrongAnswer,
+                    role: JudgeRole::Checker,
+                },
+            ),
+        ] {
             // I's rejection is decisive and cannot complete authority.
             if mode == InteractiveChecking::Interactor && outcome == rejected() {
                 continue;
@@ -2142,7 +2577,6 @@ fn late_authority_uses_the_judge_exit_position() {
             let ValidationResult::Ok(result) = &outcome else {
                 unreachable!()
             };
-            let expected = authority_result(result, b.authority);
             let code = match result {
                 AuthorityResult::Passed => 0,
                 AuthorityResult::Failed { .. } => 1,
@@ -2166,7 +2600,17 @@ fn sigpipe_normalisation_requires_every_declared_condition() {
     for early_close in [false, true] {
         for i_first in [false, true] {
             for status in [signal(13), signal(9), Termination::Exited { code: 1 }] {
-                for result in [passed(), scored()] {
+                for (result, normalised_verdict) in [
+                    (passed(), SessionVerdict::Passed),
+                    (
+                        scored(),
+                        SessionVerdict::Scored {
+                            raw: Score::parse("12.5").unwrap(),
+                            scale: Score::parse("100").unwrap(),
+                            role: JudgeRole::Interactor,
+                        },
+                    ),
+                ] {
                     let mut b = normal();
                     b.points();
                     b.authority.early_reader_close = early_close;
@@ -2179,10 +2623,7 @@ fn sigpipe_normalisation_requires_every_declared_condition() {
                     }
                     let expected_normalised = early_close && i_first && status == signal(13);
                     let expected = if expected_normalised {
-                        let ValidationResult::Ok(value) = result else {
-                            unreachable!();
-                        };
-                        authority_result(&value, b.authority)
+                        normalised_verdict
                     } else {
                         SessionVerdict::RuntimeError
                     };
@@ -2224,7 +2665,18 @@ fn i4_reduces_and_preserves_the_decision_and_score() {
     });
     assert_eq!(outcome.verdict, TestVerdict::Scored);
     assert_eq!(outcome.score, Score::parse("12.5"));
-    assert_eq!(outcome.reduction, Some(b.reduction()));
+    assert_eq!(
+        outcome.reduction,
+        Some(SessionReduction {
+            verdict: SessionVerdict::Scored {
+                raw: Score::parse("12.5").unwrap(),
+                scale: Score::parse("100").unwrap(),
+                role: JudgeRole::Interactor,
+            },
+            decided_by: SessionDecision::Authority { fact: 5 },
+            sigpipe_normalised: false,
+        })
+    );
     assert_eq!(outcome.class, Some(RunClass::ExitedZero));
     assert_eq!(outcome.check, None);
     assert!(!outcome.diagnostic);
@@ -2355,7 +2807,15 @@ fn every_stop_cause_has_the_specified_role_sensitive_verdict() {
                     SessionVerdict::OutputBudget
                 }
                 _ if role == Role::S => SessionVerdict::WallDeadline,
-                _ => failed(role, JudgeFailClass::Crashed, reason),
+                _ => SessionVerdict::CheckerFailed {
+                    class: JudgeFailClass::Crashed,
+                    role: match role {
+                        Role::I => JudgeRole::Interactor,
+                        Role::Checker => JudgeRole::Checker,
+                        Role::S => unreachable!(),
+                    },
+                    reason,
+                },
             };
             b.expect(expected);
         }
@@ -2599,7 +3059,7 @@ fn a_natural_checker_signal_is_a_crash_for_both_profiles() {
         b.finish_role(Role::I, passed());
         b.decide_checker();
         b.exit(Role::Checker, signal(9));
-        expect_crashed(&mut b, Role::Checker, JudgeReason::Signal);
+        expect_crashed(&mut b, JudgeRole::Checker, JudgeReason::Signal);
     }
 }
 
@@ -2607,10 +3067,9 @@ fn a_natural_checker_signal_is_a_crash_for_both_profiles() {
 fn reduction_does_not_infer_wakeups_from_observation_order() {
     let mut b = normal();
     b.close();
-    let expected = b.reduction().verdict;
     b.events.swap(0, 1); // These starts could have arrived in separate wakeups.
     b.reindex();
-    assert_eq!(b.reduction().verdict, expected);
+    assert_eq!(b.reduction().verdict, SessionVerdict::Passed);
 }
 
 #[test]
