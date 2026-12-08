@@ -286,7 +286,11 @@ fn clipboard_corruption_preserves_contents(job: &Job) {
     let doc = document(&out, 0);
     assert_eq!(
         doc["submission"]["clipboard"],
-        serde_json::json!({"kind":"failed", "reason":"io"})
+        serde_json::json!({
+            "kind": "failed",
+            "reason": "io",
+            "message": "published primary file differs from manifest"
+        })
     );
     assert_eq!(
         doc["warnings"]
