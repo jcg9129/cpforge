@@ -1973,10 +1973,7 @@ pub(crate) fn switch_hooks(selected: &Selected, config: LoadedConfig) -> ExitCod
             let mut ready = crate::jobs::prepare_command_job(
                 registered,
                 selected.root.clone(),
-                Some((
-                    problem_binding(selected),
-                    problem_metadata(selected)?.presentation,
-                )),
+                Some((problem_binding(selected), problem_metadata(selected)?)),
                 &[],
             )
             .map_err(ready_error)?;
