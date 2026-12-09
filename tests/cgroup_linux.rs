@@ -8,7 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::future::Future;
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -178,15 +178,54 @@ fn delegated_cgroup_suite() {
         );
         let f = Fixture::new();
         let owner = f.owner("driver");
+        let base = own_path();
+        for name in ["memory.max", "memory.oom.group"] {
+            let path = base.join(name);
+            assert_eq!(fs::metadata(&path).unwrap().uid(), 0);
+            assert_eq!(
+                OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::PermissionDenied,
+                "CI must leave manager-owned settings at {path:?}"
+            );
+        }
+        for name in ["cgroup.procs", "cgroup.subtree_control"] {
+            drop(
+                OpenOptions::new()
+                    .write(true)
+                    .open(base.join(name))
+                    .unwrap(),
+            );
+        }
+        let controllers = fs::read_to_string(base.join("cgroup.subtree_control")).unwrap();
+        let capabilities = s::capabilities();
         assert!(
-            s::capabilities()
+            capabilities
                 .limits
                 .iter()
                 .any(|c| c.kind == s::LimitKind::CgroupMemory && c.probe.is_ok())
         );
+        assert!(
+            capabilities
+                .metrics
+                .iter()
+                .any(|c| c.kind == s::MetricKind::PeakMemory && c.probe.is_ok())
+        );
+        assert_eq!(
+            controllers,
+            fs::read_to_string(base.join("cgroup.subtree_control")).unwrap()
+        );
+        assert!(!base.join(format!("cpf-{}", std::process::id())).exists());
         let before = fs::read_to_string("/proc/self/cgroup").unwrap();
         let first = run(program(&f, "identity"), &options(&owner)).await;
         clean(&first);
+        assert_eq!(first.limits[0].installed, Some(LIMIT));
+        assert_eq!(peak(&first).completeness, s::Completeness::Final);
+        assert!(peak(&first).value.is_some());
+        assert_eq!(peak(&first).reason, None);
         let group = owner_path(&owner);
         let first_leaf = fs::read_to_string(f.path(&["signal"])).unwrap();
         assert_eq!(Path::new(&first_leaf).parent(), Some(group.as_path()));
@@ -209,8 +248,13 @@ fn delegated_cgroup_suite() {
             std::process::id().to_string()
         );
         assert_ne!(before, fs::read_to_string("/proc/self/cgroup").unwrap());
-        let second = run(program(&f, "identity"), &options(&owner)).await;
+        let mut ordinary = program(&f, "identity");
+        ordinary.limits.clear();
+        let second = run(ordinary, &options(&owner)).await;
         clean(&second);
+        assert_eq!(peak(&second).completeness, s::Completeness::Final);
+        assert!(peak(&second).value.is_some());
+        assert_eq!(peak(&second).reason, None);
         assert_ne!(first_leaf, fs::read_to_string(f.path(&["signal"])).unwrap());
         until(|| !Path::new(&first_leaf).exists()).await;
         // Later planning must use the original delegation, not supervisor/.
@@ -252,6 +296,14 @@ fn delegated_cgroup_suite() {
             ("counter_policy", "events_oom_only"),
             ("counter_policy", "events_zero"),
             ("incomplete", "no_kill,no_kill_effect"),
+            (
+                "transfer",
+                "cleanup_reap_timeout,partial_peak,events_kill_only",
+            ),
+            (
+                "transfer",
+                "cleanup_reap_timeout,partial_peak,events_kill_only,no_kill",
+            ),
             ("session_stopped", ""),
             ("oom", ""),
             ("stopped", ""),
@@ -560,6 +612,78 @@ fn isolated_cgroup_case() {
                     Some("cleanup_not_confirmed")
                 );
                 assert!(matches!(class(&outcome), RunClass::Infrastructure { .. }));
+            }
+            "transfer" => {
+                let creator = s::Creator::start().unwrap();
+                let root = s::create_root(
+                    &creator,
+                    program(&f, "identity"),
+                    s::admit().unwrap(),
+                    &opts,
+                    &s::CancelToken::new(),
+                )
+                .await
+                .unwrap();
+                let ticket = root.ticket();
+                let logical = s::wait_root(
+                    root,
+                    s::RunControls {
+                        wall_deadline: Duration::from_secs(10),
+                        cancel: s::CancelToken::new(),
+                        events: None,
+                    },
+                )
+                .await;
+                assert_eq!(logical.status, s::Termination::Unknown);
+                assert!(logical.errors.contains(&s::SupervisorError::ReapTimeout));
+                assert!(logical.notes.contains(&s::Note::Transferred));
+                assert_eq!(
+                    logical.termination.cleanup,
+                    s::Cleanup::Unverified {
+                        reason: s::UnverifiedReason::ReapDeadline,
+                    }
+                );
+                let partial = peak(&logical).clone();
+                assert_eq!(partial.value, Some(1));
+                assert_eq!(partial.completeness, s::Completeness::Partial);
+                assert_eq!(partial.reason.as_deref(), Some("cleanup_not_confirmed"));
+                let evidence = s::Note::OomKillObserved { count: 1, oom: 0 };
+                assert!(logical.notes.contains(&evidence));
+
+                let physical = tokio::time::timeout(Duration::from_secs(10), ticket.outcome())
+                    .await
+                    .expect("transferred root did not finish")
+                    .unwrap();
+                assert_eq!(physical.status, s::Termination::Exited { code: 0 });
+                assert_eq!(physical.termination.cleanup, s::Cleanup::Confirmed);
+                assert_eq!(peak(&physical).completeness, s::Completeness::Final);
+                assert!(peak(&physical).value.unwrap() > partial.value.unwrap());
+                assert_eq!(peak(&physical).reason, None);
+                assert_eq!(physical.timing.exit_observed, logical.timing.exit_observed);
+                assert_eq!(physical.notes, logical.notes);
+                assert!(physical.notes.contains(&evidence));
+                assert_eq!(physical.stop_trigger, logical.stop_trigger);
+                assert_eq!(physical.violations, logical.violations);
+                if fault.split(',').any(|part| part == "no_kill") {
+                    assert!(logical.termination.attempts.iter().any(|attempt| {
+                        attempt.method == "cgroup_recursive_kill"
+                            && attempt.result == Err(libc::ETIMEDOUT)
+                    }));
+                    assert!(physical.termination.attempts.iter().any(|attempt| {
+                        attempt.method == "cgroup_recursive_kill" && attempt.result.is_ok()
+                    }));
+                }
+                let leaf = fs::read_to_string(f.path(&["signal"])).unwrap();
+                // A final peak must have been read while the leaf still existed.
+                until(|| !Path::new(&leaf).exists()).await;
+                assert_eq!(peak(&logical), &partial);
+                assert_eq!(logical.status, s::Termination::Unknown);
+                assert_eq!(
+                    logical.termination.cleanup,
+                    s::Cleanup::Unverified {
+                        reason: s::UnverifiedReason::ReapDeadline,
+                    }
+                );
             }
             "session_stopped" => {
                 let mut spec = c::SessionSpec::new(

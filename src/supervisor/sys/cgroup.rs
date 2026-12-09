@@ -296,10 +296,17 @@ fn delegation(base: &Base, initialized: bool) -> io::Result<File> {
             return Err(io::Error::from_raw_os_error(libc::EBUSY));
         }
     }
-    // W_OK on the directory is required to exclusively create our owner node.
+    // Directory write/search access is required to create our owner node.
     let path = CString::new(base.own.as_os_str().as_bytes()).map_err(|_| invalid())?;
     // SAFETY: the path is NUL terminated; faccessat only checks effective access.
-    if unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::W_OK, libc::AT_EACCESS) } != 0
+    if unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        )
+    } != 0
     {
         return Err(io::Error::last_os_error());
     }
@@ -320,14 +327,23 @@ fn probe_failure() -> Option<(&'static str, i32)> {
     }
 }
 fn interfaces(controls: &File, peak: bool) -> io::Result<()> {
-    drop(writable(controls, "memory.max")?);
-    drop(writable(controls, "memory.oom.group")?);
+    // The manager retains ownership of controller settings at the delegation
+    // root. Only require their availability here; our children own settings.
+    read(controls, "memory.max")?;
+    read(controls, "memory.oom.group")?;
     let events = read(controls, "memory.events.local")?;
     counter(&events, "oom")?;
     counter(&events, "oom_kill")?;
     if peak {
         number(read(controls, "memory.peak")?.trim())?;
     }
+    Ok(())
+}
+
+fn owned_interfaces(controls: &File, peak: bool) -> io::Result<()> {
+    interfaces(controls, peak)?;
+    drop(writable(controls, "memory.max")?);
+    drop(writable(controls, "memory.oom.group")?);
     Ok(())
 }
 
@@ -349,14 +365,13 @@ pub(in crate::supervisor) fn probe(peak: bool) -> Result<(), String> {
     }
     let own = delegation(&base, state.owner.is_some()).map_err(|_| "not_delegated".to_string())?;
     let check = (|| -> io::Result<()> {
-        let controls = if let Some(owner) = &state.owner {
+        interfaces(&own, peak)?;
+        if let Some(owner) = &state.owner {
             drop(writable(&owner.directory, "cgroup.procs")?);
             drop(writable(&owner.directory, "cgroup.subtree_control")?);
-            &owner.directory
-        } else {
-            &own
-        };
-        interfaces(controls, peak)
+            owned_interfaces(&owner.directory, peak)?;
+        }
+        Ok(())
     })();
     state.base = Some(base);
     check.map_err(|error| reason(&error).into())
@@ -627,6 +642,7 @@ fn initialize(
         return Err(io::Error::from_raw_os_error(libc::EPERM));
     }
     write(&own, "cgroup.subtree_control", b"+memory")?;
+    owned_interfaces(&owner.directory, false)?;
     write(&owner.directory, "cgroup.subtree_control", b"+memory")?;
     Ok(())
 }
@@ -873,8 +889,21 @@ impl RunCgroup {
             }),
         }
     }
+    fn peak(&self, confirmed: bool) -> io::Result<u64> {
+        if fault("partial_peak") && !confirmed {
+            // Make a stale partial read distinguishable after transfer.
+            return Ok(1);
+        }
+        if fault("missing_peak") {
+            return Err(missing());
+        }
+        if fault("unreadable_peak") {
+            return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
+        number(read(&self.directory, "memory.peak")?.trim())
+    }
     pub(in crate::supervisor) fn finish(&self, outcome: &mut RootOutcome) {
-        if self.finished.swap(true, Ordering::AcqRel) {
+        if self.finished.load(Ordering::Acquire) {
             if outcome.termination.cleanup != Cleanup::Confirmed {
                 if let Some(metric) = outcome
                     .measurements
@@ -906,20 +935,13 @@ impl RunCgroup {
                 _ => Err(libc::ETIMEDOUT),
             };
         }
+        let confirmed = outcome.termination.cleanup == Cleanup::Confirmed;
+        let value = self.peak(confirmed);
         if let Some(metric) = outcome
             .measurements
             .iter_mut()
             .find(|m| m.kind == MetricKind::PeakMemory)
         {
-            let value = if fault("missing_peak") {
-                Err(missing())
-            } else if fault("unreadable_peak") {
-                Err(io::Error::from_raw_os_error(libc::EIO))
-            } else {
-                read(&self.directory, "memory.peak")
-            };
-            let value = value.and_then(|s| number(s.trim()));
-            let confirmed = outcome.termination.cleanup == Cleanup::Confirmed;
             match value {
                 Ok(value) => {
                     metric.value = Some(value);
@@ -932,9 +954,15 @@ impl RunCgroup {
                 }
                 Err(error) => {
                     metric.value = None;
+                    metric.completeness = Completeness::Partial;
                     metric.reason = Some(reason(&error).into());
                 }
             }
+        }
+        // Partial reads belong to the published logical snapshot. The service
+        // must refresh its own outcome after confirming the entire leaf empty.
+        if confirmed {
+            self.finished.store(true, Ordering::Release);
         }
     }
 }
@@ -1004,7 +1032,7 @@ pub(in crate::supervisor) fn prepare(
             fallback_reason = Some("not_delegated");
             return Err(error);
         }
-        interfaces(&owner.directory, false)?;
+        owned_interfaces(&owner.directory, false)?;
         owner.next = owner
             .next
             .checked_add(1)
@@ -1167,6 +1195,12 @@ pub(in crate::supervisor) fn poll_cleanup() {
         if !matches!(populated(&group.directory), Ok(false)) {
             let _ = group.kill();
             return true;
+        }
+        if !group.finished.load(Ordering::Acquire) {
+            // Failed setup or an unverified outcome can leave no live reader.
+            // Even then, attempt final accounting after populated 0, before rmdir.
+            let _ = group.peak(true);
+            group.finished.store(true, Ordering::Release);
         }
         if !fault("remove_leaf") {
             let mut budget = MAX_WALK;

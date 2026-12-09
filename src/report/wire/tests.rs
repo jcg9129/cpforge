@@ -1253,7 +1253,7 @@ fn cgroup_recursive_attempt_keeps_its_result() {
         error: None,
     };
     let bytes = encode_record(&Record {
-        platform: "linux",
+        platform: "unix",
         spec: &reference,
         execution: &execution,
     })

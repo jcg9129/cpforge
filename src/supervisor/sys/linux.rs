@@ -40,7 +40,14 @@ impl CleanupScan {
     ) -> Option<super::super::Cleanup> {
         match self {
             Self::Proc(scan) => scan.poll(deadline, reap),
-            Self::Cgroup(group) => group.poll(reap.map_or(deadline, |r| r.min(deadline))),
+            Self::Cgroup(group) => {
+                if reap.is_some() && super::cgroup::fault("cleanup_reap_timeout") {
+                    return Some(super::super::Cleanup::Unverified {
+                        reason: super::super::UnverifiedReason::ReapDeadline,
+                    });
+                }
+                group.poll(reap.map_or(deadline, |r| r.min(deadline)))
+            }
         }
     }
 }

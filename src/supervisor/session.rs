@@ -1120,7 +1120,7 @@ mod unix {
                         provenance: record
                             .stop(role)
                             .map_or(Provenance::Natural, Provenance::Stopped),
-                        memory_limit: outcome.notes.iter().any(|note| matches!(note, super::Note::OomKillObserved { count, oom } if *count > 0 && *oom > 0)),
+                        memory_limit: outcome.notes.iter().any(|note| matches!(note, crate::supervisor::Note::OomKillObserved { count, oom } if *count > 0 && *oom > 0)),
                     });
                 }
                 pending.push(Fact::CleanupResult {
