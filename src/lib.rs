@@ -79,15 +79,6 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             archive::validate_root(path)?;
         }
     }
-    if let Some(command) = cli.command.as_ref() {
-        let unavailable = match command {
-            Command::InteractorTest { .. } => Some("interactor-test"),
-            _ => None,
-        };
-        if let Some(name) = unavailable {
-            return Err(unavailable_command(name));
-        }
-    }
     match cli.command {
         Some(Command::Fetch(args)) => return fetch_command::run(args, cli.config),
         Some(Command::Archive(args)) => return archive::run(args, cli.config),
@@ -182,6 +173,19 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
                 cli.config,
             );
         }
+        Some(Command::InteractorTest {
+            cases,
+            profile,
+            deadline,
+        }) => {
+            return job_command::interactor_test(
+                cases,
+                deadline,
+                cli.problem.as_deref(),
+                profile,
+                cli.config,
+            );
+        }
         Some(Command::Test {
             command,
             cases,
@@ -271,18 +275,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             .map(|()| exit::ExitCode::Success);
         }
         None => {}
-        // Unfinished surfaces returned above.
-        Some(_) => unreachable!("unfinished command dispatched above"),
     }
     let help = Cli::command().render_help().to_string();
     Err(clap::Error::raw(ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand, help).into())
-}
-
-/// Contract §9.9 R-U02: parsing succeeds, but no feature work may start.
-pub(crate) fn unavailable_command(name: &str) -> Error {
-    clap::Error::raw(
-        ErrorKind::InvalidValue,
-        format!("cpf {name}: not available yet"),
-    )
-    .into()
 }

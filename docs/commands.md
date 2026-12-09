@@ -1,8 +1,7 @@
 # Configured commands
 
-`cpf test` supports interactive judging on Linux and macOS.
-`interactor-test` is parsed but refuses before doing work; its section
-keeps the planned specification.
+`cpf test` and `cpf interactor-test` support interactive judging on Linux
+and macOS.
 
 ```
 cpf [--problem <ref>] cmd <name> [--profile <p>] [--json | --events[=output]] [-- <extra>...]
@@ -139,12 +138,11 @@ or validator failure; 10 means infrastructure failure. Build failure is 3,
 configuration refusal is 7, and output delivery failure is 11. Cancellation
 uses the normal job cancellation status. Windows refuses before admission
 with status 10 and `unsupported platform: build/test/run/cmd execution
-requires Linux or macOS`. Interactive stress and `cpf interactor-test`
-remain unavailable.
+requires Linux or macOS`. Interactive stress remains unavailable.
 
 # Interrupting jobs
 
-This applies to `cpf build`, `cpf test`, `cpf run`, `cpf cmd`, `cpf stress`,
+This applies to `cpf build`, `cpf test`, `cpf interactor-test`, `cpf run`, `cpf cmd`, `cpf stress`,
 `cpf submit-prep` in stage mode and the `on_switch` hooks of `cpf switch`,
 on Linux and macOS.
 Source-copy `submit-prep`, including `--copy`, is available on every OS.
@@ -654,15 +652,9 @@ cpf test add --from-stress f-0123456789abcdef0123456789abcdef-12-417
 
 # Interactor test
 
-`cpf interactor-test` is not available yet.
-
 ```
 cpf [--problem <ref>] interactor-test [--case <id>]... [--profile <p>] [--deadline <d>]
 ```
-
-**Not available yet.** The command refuses with status 2 and the message
-`cpf interactor-test: not available yet`, before reading configuration or
-creating a job. The rest of this section describes the planned command.
 
 `cpf interactor-test` checks an interactive problem's interactor against
 the known solutions declared in `[check.interactor_test]` of
@@ -1255,8 +1247,7 @@ human-readable output only; `--json` and `--events` are rejected.
 
 Every `cpf` command exits with one of these statuses (report contract
 §5.1). Each code has one meaning on every command; the sections above say
-which codes each command can return. `interactor-test` currently
-refuses with status 2. When several conditions hold, the
+which codes each command can return. When several conditions hold, the
 status is that of the first row of report contract §5.2 that applies:
 usage, a forced exit, an internal error, an output failure, cancellation,
 then configuration, workspace, partial, site, infrastructure, build,
@@ -1265,16 +1256,16 @@ judging, solution failure, not verified, success.
 | Status | Name | Meaning | Returned by |
 |---|---|---|---|
 | 0 | success | the command did what was asked | every implemented command |
-| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, output limit, runtime error, a score below the full scale) | `test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
+| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, output limit, runtime error, a score below the full scale) | `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection, refused after its one listing request) | every command |
-| 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
-| 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `stress`, `submit-prep` (stage) |
-| 5 | checker_failed | judging could not decide: a checker, validator, generator or brute failed, or invalid test data | `test`, `stress`, `submit-prep` (stage) |
+| 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
+| 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |
+| 5 | checker_failed | judging could not decide: a checker, validator, generator or brute failed, or invalid test data | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |
 | 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch`, `search`, `ls --archived`, `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
 | 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch`, `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
-| 10 | infrastructure | a program could not be run or observed reliably, or its resources released; job execution on Windows | `build`, `test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
+| 10 | infrastructure | a program could not be run or observed reliably, or its resources released; job execution on Windows | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
 | 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` |
 | 70 | internal | a bug in cpf, detected and reported | every command |

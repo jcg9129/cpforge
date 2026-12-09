@@ -987,6 +987,83 @@ impl LoadedConfig {
         ))
     }
 
+    /// Bind a declared solution as the target, retaining ordinary test stage
+    /// composition, profile and deadline. Reused nodes retain their origins.
+    pub(crate) fn interactor_target(
+        &self,
+        list: &str,
+        index: usize,
+        profile: Option<String>,
+    ) -> Result<TargetPlan, crate::error::Error> {
+        use super::EffectiveValue;
+        use crate::error::Error;
+        self.clean().map_err(|e| Error::Config(e.to_string()))?;
+        let declaration = self.merged.at(&["check", "interactor_test"])
+            .ok_or_else(|| Error::Config("interactor-test requires [check.interactor_test] and at least one declared solution".into()))?;
+        let count = |key| {
+            declaration
+                .get(key)
+                .and_then(EffectiveNode::array)
+                .map_or(0, <[_]>::len)
+        };
+        if count("good") + count("bad") == 0 {
+            return Err(Error::Config(
+                "check.interactor_test: at least one declared solution is required".into(),
+            ));
+        }
+        if list.is_empty() {
+            for key in ["good", "bad"] {
+                for index in 0..count(key) {
+                    let _ = Box::new(self.interactor_target(key, index, profile.clone())?);
+                }
+            }
+        }
+        let list = if list.is_empty() {
+            if count("good") > 0 { "good" } else { "bad" }
+        } else {
+            list
+        };
+        let solution = declaration
+            .get(list)
+            .and_then(EffectiveNode::array)
+            .and_then(|solutions| solutions.get(index))
+            .ok_or_else(|| Error::Internal("declared solution index out of range".into()))?;
+        let mut merged = self.merged.clone();
+        let super::EffectiveValue::Table(root) = &mut merged.root.value else {
+            unreachable!("effective configuration root is a table")
+        };
+        let config = root
+            .entry("config".into())
+            .or_insert_with(|| solution.clone());
+        config.name = "config".into();
+        let EffectiveValue::Table(settings) = &mut config.value else {
+            unreachable!("validated config is a table")
+        };
+        for key in [
+            "language",
+            "sources",
+            "support_files",
+            "entry",
+            "solution_files",
+            "template",
+        ] {
+            settings.remove(key);
+        }
+        for key in ["language", "sources", "support_files", "entry"] {
+            if let Some(node) = solution.get(key) {
+                settings.insert(key.into(), node.clone());
+            }
+        }
+        let selection = Selection {
+            operation: Operation::Test,
+            profile,
+            ..self.selection.clone()
+        };
+        let resolved = resolve(&merged, &selection)
+            .map_err(|diagnostics| Error::Config(ConfigErrors { diagnostics }.to_string()))?;
+        Ok(TargetPlan::from_resolved(&resolved, &merged, &selection))
+    }
+
     /// Require a clean report and a named command; no target is needed here.
     pub fn command(&self, name: &str) -> Result<CommandPlan, ConfigErrors> {
         self.clean()?;

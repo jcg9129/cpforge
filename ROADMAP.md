@@ -11,8 +11,9 @@ Validated in CI on Linux and macOS:
 - The process supervisor: spawn, observe and reap ownership, cancellation,
   deadlines, bounded output capture, a cleanup service and typed
   measurements.
-- Connected runs for interactive problems. These are the process and relay
-  mechanics only; interactive judging is not implemented yet.
+- Interactive judging with connected solution/interactor sessions, optional
+  follow-up checkers and failure transcripts; `cpf interactor-test` checks
+  declared good and bad solutions.
 - The job engine, with reports and the `--json` and `--events` outputs.
 - The workspace commands: `init`, `add`, `current`, `switch`,
   `test add/register/ls/enable/disable`, `build`, `test`, `run`, `cmd`, `config`,
@@ -46,16 +47,14 @@ Also implemented:
 
 Limits of this version:
 
-- On Windows, `build`, `test`, `run`, `cmd`, `stress` and `submit-prep`
-  stage mode refuse with exit status 10 until a Windows supervisor exists.
+- On Windows, `build`, `test`, `interactor-test`, `run`, `cmd`, `stress` and
+  `submit-prep` stage mode refuse with exit status 10 until a Windows supervisor exists.
   `stress ls`, saved-failure promotion and source-copy submission work.
-- Interactive judging is on hold. Interactive problems refuse before job
-  admission with exit status 7.
-- `cpf interactor-test` refuses with "not available yet" (exit status 2).
+- Seeded reruns and interactive stress remain unavailable.
 
 ## Next
 
-- Interactive problems with adaptive interactors, and `cpf interactor-test`.
+- Seeded reruns and interactive stress.
 
 Not planned for the first release, and refused when requested: parallel test
 execution, a build cache, cgroup accounting, subtasks, output-only and

@@ -33,7 +33,7 @@ Early development. The following commands are implemented:
   `clean`, `adopt`, `ignore`, `gitignore`, `fsck`.
 
 Process execution is supported and tested in CI on Linux and macOS. On
-Windows, job commands (`build`, `test`, `run`, `cmd`, `stress` and
+Windows, job commands (`build`, `test`, `interactor-test`, `run`, `cmd`, `stress` and
 `submit-prep` stage mode) refuse with exit status 10. Fetching, organisation,
 archiving, `stress ls`, promotion of saved failures to tests, and source-copy
 `submit-prep` (including `--copy`) work on every OS.
@@ -46,7 +46,9 @@ Replay uses current sources or verified preserved programs.
 `cpf test` judges interactive problems on Linux and macOS using connected
 solution/interactor sessions and optional follow-up checkers. Relay sessions
 retain transcripts for failures; passing sessions remove them.
-`interactor-test`, seeded reruns and interactive stress are not available yet.
+`cpf interactor-test` checks declared good and bad solutions with the same
+judging and keeps a separate report for each solution. Seeded reruns and
+interactive stress are not available yet.
 CSES contests are unsupported.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own

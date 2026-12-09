@@ -61,6 +61,15 @@ impl CancelState {
         Self::at(Instant::now())
     }
 
+    /// A new job has its own V/F lock and run numbering, while invocation
+    /// cancellation and the signal listener remain live across all jobs.
+    pub(crate) fn job_state(&self) -> Self {
+        let mut job = Self::new();
+        job.token = self.token.clone();
+        job.signals = self.signals.clone();
+        job
+    }
+
     pub(super) fn at(start: Instant) -> Self {
         Self {
             state: Arc::new(Mutex::new(VerdictState {

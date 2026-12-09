@@ -56,6 +56,7 @@ fn judge(args: &[String]) -> io::Result<i32> {
     }
     let role = &args[0];
     let scenario = &args[1];
+    eprintln!("judge fixture: {role} {scenario}");
     let input = Path::new(&args[2]);
     let output = Path::new(&args[3]);
     let answer = Path::new(&args[4]);

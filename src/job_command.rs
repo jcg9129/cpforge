@@ -44,8 +44,10 @@ use crate::storage::prune::PrunePolicy;
 use crate::tests_store::TestStore;
 use crate::transport::{self, Delivery, MachineArgs, MachineMode};
 
+mod interactor;
 mod stress;
 mod warnings;
+pub(crate) use interactor::run as interactor_test;
 pub(crate) use stress::StressSearch;
 
 /// Command-specific policy, evaluated before job registration. Test selection
@@ -53,6 +55,10 @@ pub(crate) use stress::StressSearch;
 pub trait JobCommand {
     fn kind(&self) -> JobKind;
     fn operation(&self) -> Operation;
+    /// Declared solutions have their own target binding and no user hooks.
+    fn declared_solution(&self) -> Option<(&str, usize)> {
+        None
+    }
     fn replay(&self) -> Option<(&str, bool)> {
         None
     }
@@ -474,11 +480,31 @@ pub fn run_with_config(
     machine: MachineArgs,
     config_path: Option<PathBuf>,
 ) -> Result<ExitCode, Error> {
+    run_job(command, problem, profile, machine, config_path, None)
+}
+
+struct SharedInvocation {
+    cancel: CancelState,
+    plan: Option<Box<InvocationPlan>>,
+}
+
+fn run_job(
+    command: &impl JobCommand,
+    problem: Option<&str>,
+    profile: Option<String>,
+    machine: MachineArgs,
+    config_path: Option<PathBuf>,
+    shared: Option<SharedInvocation>,
+) -> Result<ExitCode, Error> {
+    let standalone = shared.is_none();
     let kind = command.kind();
     let mode = machine.mode();
     let mut delivery = Some(machine.prepare(kind)?);
     let mut refusal = transport::early_refusal(kind, &Error::Internal("preparing job".into()));
-    let cancel = CancelState::new();
+    let (cancel, prepared) = shared.map_or_else(
+        || (CancelState::new(), None),
+        |shared| (shared.cancel, shared.plan),
+    );
     let mut signals = None;
     let mut progress = None;
     let mut events = None;
@@ -496,7 +522,7 @@ pub fn run_with_config(
         }
         // An unsupported platform always refuses during planning; it installs
         // no signal listener.
-        if supported {
+        if supported && standalone {
             signals = Some(
                 CancelSignals::install(cancel.clone())
                     .map_err(|e| Error::Infrastructure(format!("signal listener: {e}")))?,
@@ -504,14 +530,19 @@ pub fn run_with_config(
         }
         let root = crate::workspace::find_root(&cwd)?;
         refusal.workspace = Some(root.clone());
-        let plan = plan_invocation(
-            command,
-            &root,
-            &cwd,
-            problem,
-            profile,
-            config_path,
-            &mut refusal,
+        let plan = prepared.map_or_else(
+            || {
+                plan_invocation(
+                    command,
+                    &root,
+                    &cwd,
+                    problem,
+                    profile,
+                    config_path,
+                    &mut refusal,
+                )
+            },
+            Ok,
         );
         // Planning can fail concurrently with a signal. Cancellation selects
         // the refusal before any workspace admission or execution is attempted.
@@ -526,8 +557,8 @@ pub fn run_with_config(
             tests,
             baseline,
             replay,
-        } = plan;
-        let hook_plans = if kind == JobKind::Test {
+        } = *plan;
+        let hook_plans = if kind == JobKind::Test && command.declared_solution().is_none() {
             config
                 .hooks()
                 .map_err(|e| Error::Config(e.to_string()))?
@@ -831,8 +862,10 @@ pub fn run_with_config(
         .map_err(|e| Error::Config(e.to_string()))?
         .file_io(file_io)
         .map_err(|e| Error::Config(e.to_string()))?
-        .progress(progress.as_ref().expect("stderr writer").queue())
         .output_events(mode.output_chunks());
+        if command.declared_solution().is_none() {
+            engine = engine.progress(progress.as_ref().expect("stderr writer").queue());
+        }
         if kind == JobKind::Test {
             if let Some(reason) = hook_reason {
                 engine = engine.disabled_hooks(
@@ -891,7 +924,7 @@ pub fn run_with_config(
             }
             // The report retains the lease through delivery and the summary.
             crate::storage::crash::barrier("job.after_delivery");
-            Ok(signals.expect("signal listener").finish(status))
+            Ok(signals.map_or(status, |signals| signals.finish(status)))
         }
         Err(error) => {
             let base = transport::early_refusal(kind, &error);
@@ -992,7 +1025,7 @@ fn plan_invocation(
     profile: Option<String>,
     config_path: Option<PathBuf>,
     refusal: &mut wire::Refusal,
-) -> Result<InvocationPlan, Error> {
+) -> Result<Box<InvocationPlan>, Error> {
     let mut request = ConfigRequest {
         environment: Environment {
             home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
@@ -1005,7 +1038,11 @@ fn plan_invocation(
         current_dir: cwd.to_owned(),
         platform: Platform::host(),
         operation: command.operation(),
-        profile,
+        profile: if command.declared_solution().is_some() {
+            None
+        } else {
+            profile.clone()
+        },
         deadline_ms: command.deadline_ms()?,
         ..ConfigRequest::default()
     };
@@ -1117,13 +1154,31 @@ fn plan_invocation(
                 .iter()
                 .any(|v| v.placeholder == crate::config::Placeholder::Entry)
     });
-    let target = needs_target
-        .then(|| config.target())
-        .transpose()
-        .map_err(|e| {
-            refusal.diagnostics = diagnostics(&e.diagnostics);
-            Error::Config(e.to_string())
-        })?;
+    let target = if let Some((list, index)) = command.declared_solution() {
+        if presentation
+            .as_ref()
+            .is_none_or(|p| p.problem_kind != "interactive")
+        {
+            return Err(Error::Config(
+                "interactor-test requires an interactive problem".into(),
+            ));
+        }
+        Some(config.interactor_target(list, index, profile)?)
+    } else {
+        needs_target
+            .then(|| config.target())
+            .transpose()
+            .map_err(|e| {
+                refusal.diagnostics = diagnostics(&e.diagnostics);
+                Error::Config(e.to_string())
+            })?
+    };
+    let mut presentation = presentation;
+    if let Some((list, index)) = command.declared_solution() {
+        if let Some(presentation) = &mut presentation {
+            presentation.target_name = Some(format!("{list}-{}", index + 1));
+        }
+    }
     // A reserved per-test declaration selected by a judged job (`cpf test`;
     // storage §8.1) is an early configuration refusal, also on unsupported
     // platforms. Other catalog/selection failures keep their existing
@@ -1307,7 +1362,7 @@ fn plan_invocation(
             },
         )?;
     }
-    Ok(InvocationPlan {
+    Ok(Box::new(InvocationPlan {
         config,
         selected,
         presentation,
@@ -1316,7 +1371,7 @@ fn plan_invocation(
         tests,
         baseline,
         replay,
-    })
+    }))
 }
 
 pub(crate) fn refuse_test_overrides<'a>(

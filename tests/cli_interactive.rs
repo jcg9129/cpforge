@@ -59,7 +59,7 @@ impl Fixture {
         };
         self.write("problems/A/problem.toml", &format!("schema = 1\n[problem]\nid = 'local:A'\nkind = 'interactive'\n[config]\nlanguage = 'sol'\n[check]\nkind = 'interactive'\n{checker}{check_extra}\n[check.interactive]\nchecking = '{checking}'\ninteractor = {{ sources = ['interactor.int'], language = 'int', profile = 'testlib' }}\n{settings}\n"));
     }
-    fn run(&self, args: &[&str], settings: &[(&str, &str)]) -> Output {
+    fn command(&self, args: &[&str], settings: &[(&str, &str)]) -> Command {
         let stdout = self.path("stdout");
         let stderr = self.path("stderr");
         let mut command = Command::new(env!("CARGO_BIN_EXE_cpf"));
@@ -82,7 +82,10 @@ impl Fixture {
             .stdin(Stdio::null())
             .stdout(fs::File::create(&stdout).unwrap())
             .stderr(fs::File::create(&stderr).unwrap());
-        let mut child = command.spawn().unwrap();
+        command
+    }
+    fn run(&self, args: &[&str], settings: &[(&str, &str)]) -> Output {
+        let mut child = self.command(args, settings).spawn().unwrap();
         let until = Instant::now() + Duration::from_secs(120);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
@@ -97,9 +100,56 @@ impl Fixture {
         };
         Output {
             status,
-            stdout: fs::read(stdout).unwrap(),
-            stderr: fs::read(stderr).unwrap(),
+            stdout: fs::read(self.path("stdout")).unwrap(),
+            stderr: fs::read(self.path("stderr")).unwrap(),
         }
+    }
+    fn append(&self, path: &str, text: &str) {
+        let mut content = fs::read_to_string(self.path(path)).unwrap();
+        content.push_str(text);
+        self.write(path, &content);
+    }
+    fn solution_language(&self, name: &str, mode: &str) {
+        let executable = serde_json::to_string(&fixture_path().to_string_lossy()).unwrap();
+        self.append("cpforge.toml", &format!("\n[languages.{name}]\nextensions = ['{name}']\nbuild = false\n[languages.{name}.run]\nargv = [{executable}, 'session-solution', '{mode}']\n"));
+    }
+    fn declare(&self, good: &[&str], bad: &[&str]) {
+        let specs = |languages: &[&str]| {
+            languages
+                .iter()
+                .map(|language| format!("{{ sources = ['main.sol'], language = '{language}' }}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        self.append(
+            "problems/A/problem.toml",
+            &format!(
+                "\n[check.interactor_test]\ngood = [{}]\nbad = [{}]\n",
+                specs(good),
+                specs(bad)
+            ),
+        );
+    }
+    fn reports(&self) -> Vec<Value> {
+        let Ok(entries) = fs::read_dir(self.path(".cpforge/runs")) else {
+            return Vec::new();
+        };
+        let mut paths: Vec<_> = entries.map(|e| e.unwrap().path()).collect();
+        paths.sort();
+        paths
+            .into_iter()
+            .map(|path| {
+                serde_json::from_slice(&fs::read(path.join("report.json")).unwrap()).unwrap()
+            })
+            .collect()
+    }
+    fn interactor_test(&self, code: i32, args: &[&str], settings: &[(&str, &str)]) -> Output {
+        let mut command = vec!["interactor-test"];
+        command.extend_from_slice(args);
+        let output = self.run(&command, settings);
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        output
     }
     fn report(&self, code: i32, settings: &[(&str, &str)]) -> Value {
         let output = self.run(&["test", "--json"], settings);
@@ -354,12 +404,13 @@ fn seeds_are_private_and_the_effective_specs_preserve_wiring() {
             "",
         );
         f.problem("interactor", "", "solution_seed = 'env'");
+        f.write("problems/A/data/asset", "asset bytes\n");
         let problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
         f.write(
             "problems/A/problem.toml",
             &problem.replace(
                 "profile = 'testlib'",
-                &format!("profile = 'testlib', seed = '{seed}'"),
+                &format!("profile = 'testlib', seed = '{seed}', assets = ['data/asset']"),
             ),
         );
         let report = f.report(
@@ -407,6 +458,47 @@ fn seeds_are_private_and_the_effective_specs_preserve_wiring() {
         assert_eq!(argv[0]["utf8"], "session-solution");
         assert_eq!(argv[1]["utf8"], "echo");
         let recorded = &report["tests"][0]["session"]["seeds"];
+        assert_eq!(report["tests"][0]["session"]["mode"], "relay");
+        assert_eq!(
+            report["tests"][0]["session"]["deadlines"],
+            serde_json::json!({
+                "solution_us": "5000000", "interactor_us": "6000000", "session_us": "7000000",
+                "peer_allowance_us": "1000000", "idle_us": null
+            })
+        );
+        use sha2::{Digest, Sha256};
+        assert_eq!(
+            report["tests"][0]["answer_sha256"],
+            format!("{:x}", Sha256::digest(b"answer\n"))
+        );
+        assert_eq!(
+            fs::read(
+                f.path(report["job"]["dir"].as_str().unwrap())
+                    .join("inputs")
+                    .join("a.ans")
+            )
+            .unwrap(),
+            b"answer\n"
+        );
+        let mut content = Sha256::new();
+        content.update(2_u64.to_le_bytes());
+        for name in ["data/asset", "interactor.int"] {
+            content.update((name.len() as u64).to_le_bytes());
+            content.update(name.as_bytes());
+            let bytes = fs::read(f.path(&format!("problems/A/{name}"))).unwrap();
+            content.update((bytes.len() as u64).to_le_bytes());
+            content.update(bytes);
+        }
+        let role = report["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|role| role["role"] == "interactor")
+            .unwrap();
+        assert_eq!(
+            role["capture"]["content_sha256"],
+            format!("{:x}", content.finalize())
+        );
         let env_value = |spec: &Value, name: &str| {
             spec["env"]
                 .as_array()
@@ -457,6 +549,150 @@ fn seeds_are_private_and_the_effective_specs_preserve_wiring() {
             assert_eq!(
                 report["executions"][index]["spec"]["digest"],
                 record["spec"]["digest"]
+            );
+            let spec = if index == 0 { &solution } else { &interactor };
+            assert_eq!(
+                report["executions"][index]["spec"]["digest"],
+                persisted_spec_digest(spec)
+            );
+            let program = spec["program"]["utf8"].as_str().unwrap();
+            let recorded_program = &report["executions"][index]["program"];
+            assert_eq!(
+                recorded_program["sha256"],
+                format!("{:x}", Sha256::digest(program.as_bytes()))
+            );
+            assert_eq!(recorded_program["len"], program.len().to_string());
+            assert!(program.starts_with(recorded_program["head"]["utf8"].as_str().unwrap()));
+        }
+    }
+}
+
+// Independently check E §2's binary digest against the persisted JSON fields.
+// These fixture specs use UTF-8 paths and no file-based stage input/output.
+fn persisted_spec_digest(spec: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    fn blob(hash: &mut Sha256, bytes: &[u8]) {
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    }
+    fn text(hash: &mut Sha256, value: &Value) {
+        blob(hash, value.as_str().unwrap().as_bytes());
+    }
+    fn number(value: &Value) -> u64 {
+        value.as_str().unwrap().parse().unwrap()
+    }
+    let mut hash = Sha256::new();
+    text(&mut hash, &spec["stage"]);
+    text(&mut hash, &spec["program"]["utf8"]);
+    let args = spec["args"].as_array().unwrap();
+    hash.update((args.len() as u64).to_le_bytes());
+    for arg in args {
+        text(&mut hash, &arg["utf8"]);
+    }
+    text(&mut hash, &spec["cwd"]["utf8"]);
+    let env = spec["env"].as_array().unwrap();
+    hash.update((env.len() as u64).to_le_bytes());
+    for entry in env {
+        text(&mut hash, &entry["name"]["utf8"]);
+        text(&mut hash, &entry["value"]["utf8"]);
+    }
+    assert_eq!(spec["stdin"]["kind"], "connected");
+    blob(&mut hash, b"connected");
+    text(&mut hash, &spec["stdin"]["peer"]);
+    for name in ["stdout", "stderr"] {
+        let stream = &spec[name];
+        let sink = &stream["sink"];
+        text(&mut hash, &sink["kind"]);
+        if name == "stdout" {
+            text(&mut hash, &sink["peer"]);
+        } else {
+            text(&mut hash, &sink["path"]["utf8"]);
+        }
+        hash.update(number(&stream["budget"]).to_le_bytes());
+        text(&mut hash, &stream["on_exceed"]);
+        hash.update([u8::from(stream["events"].as_bool().unwrap())]);
+    }
+    hash.update(number(&spec["wall_deadline_us"]).to_le_bytes());
+    blob(&mut hash, b"some");
+    text(&mut hash, &spec["deadline_group"]);
+    let limits = spec["limits"].as_array().unwrap();
+    hash.update((limits.len() as u64).to_le_bytes());
+    for limit in limits {
+        text(&mut hash, &limit["kind"]);
+        hash.update(number(&limit["bytes"]).to_le_bytes());
+    }
+    let measures = spec["measure"].as_array().unwrap();
+    hash.update((measures.len() as u64).to_le_bytes());
+    for measure in measures {
+        text(&mut hash, measure);
+    }
+    for key in ["stage_input", "output_file"] {
+        assert!(spec[key].is_null());
+        blob(&mut hash, b"none");
+    }
+    format!("{:x}", hash.finalize())
+}
+
+#[test]
+fn follow_up_checker_failure_retains_the_entire_session_evidence() {
+    for (checker, code) in [("wa", 1), ("accepted", 0)] {
+        let f = Fixture::new();
+        f.language("echo", "accepted", checker, "");
+        let config = fs::read_to_string(f.path("cpforge.toml")).unwrap();
+        f.write(
+            "cpforge.toml",
+            &config.replace("'judge', 'simple'", "'judge', 'checker'"),
+        );
+        f.problem("interactor+checker", "", "");
+        let problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+        f.write(
+            "problems/A/problem.toml",
+            &problem.replace("profile = 'simple'", "profile = 'testlib'"),
+        );
+        let report = f.report(code, &[]);
+        let job = f.path(report["job"]["dir"].as_str().unwrap());
+        assert_eq!(
+            fs::read(job.join("inputs").join("a.in")).unwrap(),
+            b"input\n"
+        );
+        assert_eq!(
+            fs::read(job.join("inputs").join("a.ans")).unwrap(),
+            b"answer\n"
+        );
+        let interactor = f.run_path(&report, 1);
+        let tout = interactor.join("judge").join("tout");
+        assert_eq!(tout.exists(), code != 0);
+        if code != 0 {
+            assert_eq!(fs::read(&tout).unwrap(), b"session-output\n");
+        }
+        assert_eq!(interactor.join("transcript").exists(), code != 0);
+        if code == 0 {
+            assert_eq!(
+                report["tests"][0]["session"]["transcript"]["kind"],
+                "removed"
+            );
+        }
+        for (index, role, scenario, outcome) in [
+            (1, "interactor", "accepted", "accepted"),
+            (
+                2,
+                "checker",
+                checker,
+                if code == 0 {
+                    "accepted"
+                } else {
+                    "wrong-answer"
+                },
+            ),
+        ] {
+            let directory = f.run_path(&report, index);
+            assert_eq!(
+                fs::read(directory.join("judge").join("report")).unwrap(),
+                format!("<result outcome='{outcome}'/>").as_bytes()
+            );
+            assert_eq!(
+                fs::read(directory.join("out").join("stderr")).unwrap(),
+                format!("judge fixture: {role} {scenario}\n").as_bytes()
             );
         }
     }
@@ -728,5 +964,352 @@ fn a_failed_interactor_build_skips_the_pair() {
         assert_eq!(execution["coverage"]["kind"], "skipped");
         assert_eq!(execution["coverage"]["reason"], "build_not_succeeded");
         assert!(execution["run"].is_null());
+    }
+}
+
+#[test]
+fn declared_expectations_run_good_then_bad_without_facts_or_hooks() {
+    let f = Fixture::new();
+    f.solution_language("bad", "exchange-hold");
+    f.append("cpforge.toml", "\n[commands.h]\nargv = ['sh', '-c', 'touch \"$1/hook-ran\"', 'sh', '{workspace}']\n[hooks]\nafter_test = ['h']\n");
+    let root = serde_json::to_string(f.0.to_str().unwrap()).unwrap();
+    f.write(
+        "user/cpforge/config.toml",
+        &format!("schema = 1\n[hooks]\nenabled = true\ntrusted_workspaces = [{root}]\n"),
+    );
+    f.problem("interactor", "", "peer_allowance_s = '100ms'");
+    f.declare(&["sol", "sol"], &["bad"]);
+    let output = f.interactor_test(0, &[], &[]);
+    let reports = f.reports();
+    assert_eq!(reports.len(), 3);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut previous = 0;
+    for (report, name) in reports.iter().zip(["good-1", "good-2", "bad-1"]) {
+        assert_eq!(report["target"]["name"], name);
+        assert!(report["fact"].is_null(), "{report}");
+        assert_eq!(report["hooks"], serde_json::json!([]));
+        assert_eq!(report["result"]["counts"]["hooks"]["planned"], 0);
+        let position = stderr.find(report["job"]["id"].as_str().unwrap()).unwrap();
+        assert!(position >= previous, "{stderr}");
+        previous = position;
+    }
+    assert_eq!(reports[0]["result"]["verdict"], "passed");
+    assert_eq!(reports[2]["result"]["verdict"], "wall_deadline");
+    assert!(
+        stderr.contains("3 met, 0 contradicted, 0 not decided, 0 not run"),
+        "{stderr}"
+    );
+    assert!(!f.path("hook-ran").exists());
+    assert!(!f.path("problems/A/hook-ran").exists());
+    assert!(!f.path(".cpforge/facts").exists());
+}
+
+#[test]
+fn contradicted_expectations_do_not_stop_later_solutions() {
+    // A passing bad solution contradicts its declaration; a failing good
+    // solution does too. Neither is an inability to judge.
+    for interactor in ["accepted", "wa"] {
+        let f = Fixture::new();
+        f.language("echo", interactor, "accepted", "");
+        f.declare(&["sol", "sol"], &["sol"]);
+        let output = f.interactor_test(1, &[], &[]);
+        assert_eq!(f.reports().len(), 3);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("expectation contradicted"), "{stderr}");
+        assert!(stderr.contains("0 not run"), "{stderr}");
+    }
+}
+
+#[test]
+fn full_and_partial_scores_decide_declared_expectations() {
+    for (interactor, good, bad, code, full) in [
+        ("points", &["sol"][..], &[][..], 1, false),
+        ("points", &[][..], &["sol"][..], 0, false),
+        ("accepted", &["sol"][..], &[][..], 0, true),
+        ("accepted", &[][..], &["sol"][..], 1, true),
+    ] {
+        let f = Fixture::new();
+        f.language("echo", interactor, "accepted", "");
+        f.problem("interactor", "scoring = { points = true, scale = 1 }", "");
+        f.declare(good, bad);
+        f.interactor_test(code, &[], &[]);
+        assert_eq!(f.reports()[0]["result"]["verdict"], "scored");
+        assert_eq!(f.reports()[0]["result"]["score"]["full"], full);
+    }
+}
+
+#[test]
+fn no_tests_leave_both_kinds_of_expectation_undecided() {
+    let f = Fixture::new();
+    f.write("problems/A/tests.toml", "schema = 1\n");
+    f.declare(&["sol"], &["sol"]);
+    let output = f.interactor_test(4, &[], &[]);
+    assert_eq!(f.reports().len(), 2);
+    assert!(
+        f.reports()
+            .iter()
+            .all(|r| r["result"]["verdict"] == "no_tests")
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("0 met, 0 contradicted, 2 not decided, 0 not run")
+    );
+}
+
+#[test]
+fn checker_and_build_failures_stop_before_later_admissions() {
+    for (scenario, code) in [("fail", 5), ("build", 3)] {
+        let f = Fixture::new();
+        f.language(
+            "echo",
+            if scenario == "build" {
+                "accepted"
+            } else {
+                scenario
+            },
+            "accepted",
+            "",
+        );
+        if scenario == "build" {
+            f.append("cpforge.toml", "\n[languages.failing]\nextensions = ['fail']\nartifacts = { file = 'program' }\n[languages.failing.build]\nargv = ['sh', '-c', 'exit 1']\n[languages.failing.run]\nargv = ['{artifact}']\n");
+        }
+        f.declare(
+            &[
+                if scenario == "build" {
+                    "failing"
+                } else {
+                    "sol"
+                },
+                "sol",
+            ],
+            &["sol"],
+        );
+        let output = f.interactor_test(code, &[], &[]);
+        assert_eq!(f.reports().len(), 1);
+        assert_eq!(
+            f.reports()[0]["result"]["verdict"],
+            if scenario == "build" {
+                "build_failed"
+            } else {
+                "checker_failed"
+            }
+        );
+        assert_eq!(fs::read_dir(f.path(".cpforge/runs")).unwrap().count(), 1);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("good 2: not run"), "{stderr}");
+        assert!(stderr.contains("bad 1: not run"), "{stderr}");
+        assert!(stderr.contains("2 not run"), "{stderr}");
+    }
+}
+
+#[test]
+fn declaration_and_effective_profile_errors_precede_any_job() {
+    for scenario in ["missing", "empty", "kind", "raw", "later-profile"] {
+        let f = Fixture::new();
+        match scenario {
+            "empty" => f.declare(&[], &[]),
+            "kind" => f.write("problems/A/problem.toml", "schema = 1\n[problem]\nid = 'local:A'\nkind = 'batch'\n[config]\nlanguage = 'sol'\n"),
+            "raw" => f.append("problems/A/problem.toml", "\n[check.interactor_test]\ngood = 'invalid'\n"),
+            "later-profile" => {
+                f.append("cpforge.toml", "\n[languages.sol.profiles.p.run]\ndeadline_s = '1s'\n");
+                f.declare(&["sol"], &["int"]);
+            }
+            _ => {}
+        }
+        let sequence = fs::read(f.path(".cpforge/job-seq")).unwrap();
+        f.interactor_test(
+            7,
+            if scenario == "later-profile" {
+                &["--profile", "p"]
+            } else {
+                &[]
+            },
+            &[],
+        );
+        assert_eq!(fs::read(f.path(".cpforge/job-seq")).unwrap(), sequence);
+        assert!(!f.path(".cpforge/runs").exists());
+    }
+}
+
+#[test]
+fn missing_selected_case_is_a_workspace_error_without_admission() {
+    let f = Fixture::new();
+    f.declare(&["sol"], &[]);
+    let sequence = fs::read(f.path(".cpforge/job-seq")).unwrap();
+    f.interactor_test(8, &["--case", "absent"], &[]);
+    assert_eq!(fs::read(f.path(".cpforge/job-seq")).unwrap(), sequence);
+    assert!(!f.path(".cpforge/runs").exists());
+}
+
+#[test]
+fn declared_targets_need_no_workspace_solution_or_default_language() {
+    let f = Fixture::new();
+    let problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    f.write(
+        "problems/A/problem.toml",
+        &problem.replace("[config]\nlanguage = 'sol'\n", ""),
+    );
+    f.declare(&["sol"], &[]);
+    f.interactor_test(0, &[], &[]);
+    assert_eq!(f.reports()[0]["target"]["name"], "good-1");
+}
+
+#[test]
+fn a_later_build_failure_overrides_an_earlier_contradicted_expectation() {
+    let f = Fixture::new();
+    f.language("exchange-hold", "accepted", "accepted", "");
+    f.problem("interactor", "", "peer_allowance_s = '100ms'");
+    f.append("cpforge.toml", "\n[languages.failing]\nextensions = ['fail']\nartifacts = { file = 'program' }\n[languages.failing.build]\nargv = ['sh', '-c', 'exit 1']\n[languages.failing.run]\nargv = ['{artifact}']\n");
+    f.declare(&["sol", "failing", "sol"], &[]);
+    let output = f.interactor_test(3, &[], &[]);
+    let reports = f.reports();
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0]["result"]["verdict"], "wall_deadline");
+    assert_eq!(reports[1]["result"]["verdict"], "build_failed");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("good 3: not run"));
+}
+
+#[test]
+fn declared_solutions_share_test_selection_profile_deadline_and_seeds() {
+    let f = Fixture::new();
+    f.append(
+        "cpforge.toml",
+        "\n[languages.sol.profiles.p.run]\ndeadline_s = '3s'\n",
+    );
+    f.append("problems/A/tests.toml", "\n[[test]]\nid = 'b'\ninput = 'tests/b.in'\nanswer = 'tests/b.ans'\norigin = 'custom'\nenabled = false\n");
+    f.write("problems/A/tests/b.in", "input\n");
+    f.write("problems/A/tests/b.ans", "answer\n");
+    f.problem(
+        "interactor",
+        "display = 'judge-cf'",
+        "solution_seed = 'env'\ninteractor_allowance_s = '200ms'",
+    );
+    let problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    f.write(
+        "problems/A/problem.toml",
+        &problem.replace("profile = 'testlib'", "profile = 'testlib', seed = 'env'"),
+    );
+    f.declare(&["sol", "sol"], &[]);
+    f.interactor_test(
+        0,
+        &["--case", "b", "--profile", "p", "--deadline", "2s"],
+        &[],
+    );
+    for report in f.reports() {
+        assert_eq!(report["tests"].as_array().unwrap().len(), 1);
+        assert_eq!(report["tests"][0]["id"], "b");
+        assert_eq!(report["target"]["profile"], "p");
+        assert_eq!(report["target"]["check"]["display"], "judge-cf");
+        let session = &report["tests"][0]["session"];
+        assert_eq!(session["deadlines"]["solution_us"], "2000000");
+        assert_eq!(session["deadlines"]["interactor_us"], "2200000");
+        assert_eq!(session["seeds"]["solution"]["kind"], "env");
+        assert_eq!(session["seeds"]["interactor"]["kind"], "env");
+    }
+    let f = Fixture::new();
+    f.language("exchange-hold", "accepted", "accepted", "");
+    f.declare(&["sol"], &[]);
+    f.interactor_test(1, &["--deadline", "150ms"], &[]);
+    assert_eq!(
+        f.reports()[0]["tests"][0]["verdict"]["kind"],
+        "wall_deadline"
+    );
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn undecided_cleanup_and_unobservable_sessions_use_command_status_precedence() {
+    for good in [true, false] {
+        let f = Fixture::new();
+        f.declare(
+            if good { &["sol"] } else { &[] },
+            if good { &[] } else { &["sol"] },
+        );
+        f.interactor_test(
+            4,
+            &[],
+            &[("CPF_STORAGE_SESSION_FAULT", "interactor_cleanup_unverified")],
+        );
+        assert_eq!(f.reports()[0]["tests"][0]["verdict"]["kind"], "unchecked");
+        assert_eq!(
+            f.reports()[0]["tests"][0]["verdict"]["reason"],
+            "checking_unverified"
+        );
+    }
+    let f = Fixture::new();
+    f.declare(&["sol", "sol"], &["sol"]);
+    f.interactor_test(10, &[], &[("CPF_STORAGE_JUDGE_FAULT", "tout_reserve")]);
+    assert_eq!(f.reports().len(), 1);
+    assert_eq!(f.reports()[0]["result"]["verdict"], "infrastructure");
+
+    let f = Fixture::new();
+    f.problem("checker", "", "");
+    f.declare(&["sol", "sol"], &[]);
+    let output = f.interactor_test(
+        6,
+        &[],
+        &[("CPF_STORAGE_SESSION_FAULT", "cancel_before_checker")],
+    );
+    assert_eq!(f.reports().len(), 1);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("good 2: not run"));
+}
+
+#[test]
+fn cancellation_in_a_later_solution_lists_the_rest_and_reraises_the_signal() {
+    use std::os::unix::process::ExitStatusExt;
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        let f = Fixture::new();
+        f.solution_language("slow", "hold");
+        f.declare(&["sol", "slow"], &["sol"]);
+        let mut child = f.command(&["interactor-test"], &[]).spawn().unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let ready = fs::read_dir(f.path(".cpforge/runs"))
+                .ok()
+                .is_some_and(|entries| {
+                    let mut jobs: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+                    jobs.sort();
+                    jobs.len() == 2
+                        && jobs[1]
+                            .join("r00000")
+                            .join("cwd")
+                            .join("argv.txt")
+                            .is_file()
+                });
+            if ready {
+                break;
+            }
+            if Instant::now() >= until || child.try_wait().unwrap().is_some() {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!(
+                    "later solution did not start: {}",
+                    fs::read_to_string(f.path("stderr")).unwrap()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // SAFETY: this child is still owned and has not been reaped.
+        assert_eq!(unsafe { libc::kill(child.id() as libc::pid_t, signal) }, 0);
+        let until = Instant::now() + Duration::from_secs(20);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= until {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("interactor-test cancellation watchdog");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(status.signal(), Some(signal));
+        let reports = f.reports();
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0]["result"]["verdict"], "passed");
+        assert_eq!(reports[1]["result"]["pre_delivery_exit"]["code"], 6);
+        let stderr = fs::read_to_string(f.path("stderr")).unwrap();
+        assert!(stderr.contains("bad 1: not run"), "{stderr}");
+        assert!(stderr.contains("interactor-test:"), "{stderr}");
     }
 }

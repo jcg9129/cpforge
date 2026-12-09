@@ -1,4 +1,4 @@
-//! Parsing and unavailable-command refusals must be portable and perform no I/O.
+//! Portable CLI parsing and usage refusals.
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -62,17 +62,6 @@ fn forms() -> Vec<Vec<&'static str>> {
         ],
         vec!["fetch", "--history"],
         vec!["fetch", "--history", "atcoder:abc300_a"],
-        vec![
-            "interactor-test",
-            "--case",
-            "a",
-            "--case",
-            "b",
-            "--profile",
-            "p",
-            "--deadline",
-            "1s",
-        ],
     ]
 }
 
@@ -118,30 +107,6 @@ fn help_lists_all_commands_and_each_command_has_help() {
             "missing {name}: {help}"
         );
         assert!(cpf(&[name, "--help"]).status.success(), "{name}");
-    }
-}
-
-#[test]
-fn unfinished_forms_refuse_and_invalid_flags_are_clap_usage_errors() {
-    for mut args in forms().into_iter().filter(|args| args[0] != "fetch") {
-        let output = cpf(&args);
-        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
-        assert!(output.stdout.is_empty());
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let name = args[0];
-        assert!(
-            stderr.contains(&format!("cpf {name}: not available yet")),
-            "{args:?}: {stderr}"
-        );
-        args.push("--invalid-surface-flag");
-        let invalid = cpf(&args);
-        assert_eq!(invalid.status.code(), Some(2), "{args:?}");
-        let stderr = String::from_utf8_lossy(&invalid.stderr);
-        assert!(
-            stderr.contains("unexpected argument") && stderr.contains("Usage:"),
-            "{args:?}: {stderr}"
-        );
-        assert!(!stderr.contains("not available yet"));
     }
 }
 
@@ -232,6 +197,8 @@ fn unsupported_job_flags_are_usage_errors_and_create_nothing() {
     let original = tree(&root);
     // R-U05, R-U11 and R-U12: parsing wins over every job/platform gate.
     for (args, flag) in [
+        (vec!["interactor-test", "--json"], "--json"),
+        (vec!["interactor-test", "--events"], "--events"),
         (vec!["test", "--jobs", "2"], "--jobs"),
         (vec!["stress", "--jobs", "2"], "--jobs"),
         (vec!["build", "--jobs", "2"], "--jobs"),
@@ -270,40 +237,6 @@ fn fetch_forms_parse_without_running_a_request() {
         let cli = cpforge::cli::Cli::try_parse_from(std::iter::once("cpf").chain(args)).unwrap();
         assert!(matches!(cli.command, Some(cpforge::cli::Command::Fetch(_))));
     }
-}
-
-#[test]
-fn unfinished_commands_create_nothing() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join(format!(
-            "surface-refusals-{}",
-            cpforge::build::BuildId::generate().unwrap()
-        ));
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("cpforge.toml"), b"schema = 1\n").unwrap();
-    for args in forms().into_iter().filter(|args| args[0] != "fetch") {
-        let output = Command::new(env!("CARGO_BIN_EXE_cpf"))
-            .current_dir(&root)
-            .args(&args)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
-        let entries: Vec<_> = std::fs::read_dir(&root)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        assert_eq!(
-            entries,
-            [std::ffi::OsString::from("cpforge.toml")],
-            "{args:?}"
-        );
-        assert_eq!(
-            std::fs::read(root.join("cpforge.toml")).unwrap(),
-            b"schema = 1\n"
-        );
-    }
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
