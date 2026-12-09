@@ -1282,15 +1282,6 @@ fn plan_invocation(
             )
         })
         .transpose()?;
-    if let Some(replay) = &replay {
-        if let Some(check) = config
-            .judging()
-            .map_err(|e| Error::Config(e.to_string()))?
-            .filter(|c| c.interactive.is_some())
-        {
-            replay.seeds(check)?;
-        }
-    }
     if replay.is_none() {
         command.stress_schedule(&config)?;
     }
