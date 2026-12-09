@@ -298,6 +298,7 @@ pub struct TestReport {
     pub validation: Option<report::Validation>,
     pub judges: Vec<report::Judge>,
     pub session: Option<Box<report::Session>>,
+    pub rerun: Option<report::TestRerun>,
 }
 
 #[derive(Clone, Debug)]
@@ -480,4 +481,12 @@ pub(crate) fn wire_fixture_plan(index: u32, role: Role) -> PlannedExecution {
 #[cfg(test)]
 pub(crate) fn wire_fixture_run(index: u32) -> RunId {
     RunId(format!("r{index:05}"))
+}
+
+/// Recorded inputs and comparison for one selected original entry.
+#[derive(Clone, Debug)]
+pub struct SeededTest {
+    pub rerun: report::TestRerun,
+    pub seeds: report::SessionSeeds,
+    pub verdict: report::SessionVerdict,
 }

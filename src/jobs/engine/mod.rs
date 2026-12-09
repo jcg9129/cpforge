@@ -201,6 +201,7 @@ pub struct Engine<'probe> {
     output_events: bool,
     capture_enabled: bool,
     run_fact: bool,
+    seeded_tests: Vec<SeededTest>,
     cancel: CancelState,
     events: Events,
     progress: Option<crate::progress::ProgressQueue>,
@@ -357,7 +358,7 @@ impl<'probe> Engine<'probe> {
                     .manifest
                     .entries()
                     .iter()
-                    .position(|entry| entry.id == test.id)
+                    .position(|entry| entry == test)
                     .expect("frozen test");
                 if previous_test.is_some_and(|previous| position < previous) {
                     return Err(PlanError::InvalidIteration);
@@ -385,6 +386,7 @@ impl<'probe> Engine<'probe> {
             output_events: false,
             capture_enabled: needs_build || kind == JobKind::Run,
             run_fact: true,
+            seeded_tests: Vec::new(),
             cancel,
             events: Events::new(),
             progress: None,
@@ -441,7 +443,13 @@ impl<'probe> Engine<'probe> {
         Ok(self)
     }
 
-    /// Test jobs for declared solutions publish no run fact (report §4.9).
+    /// Install one recorded input per selected occurrence.
+    pub(crate) fn seeded_tests(mut self, tests: Vec<SeededTest>) -> Self {
+        self.seeded_tests = tests;
+        self
+    }
+
+    /// Declared-solution and seeded jobs publish no run fact (report §4.9).
     pub(crate) fn without_run_fact(mut self) -> Self {
         self.run_fact = false;
         self
@@ -627,6 +635,7 @@ impl<'probe> Engine<'probe> {
             output_events,
             capture_enabled,
             run_fact,
+            seeded_tests: _seeded_tests,
             cancel,
             events,
             progress,
@@ -889,6 +898,7 @@ impl<'probe> Engine<'probe> {
                     assert!(matches!(checker.role, Role::Checker { .. }));
                     checker
                 });
+                let original = _seeded_tests.get(tests.len());
                 let session = if let Some(reason) = skip {
                     executions.push(skipped(planned, reason));
                     executions.push(skipped(interactor, reason));
@@ -907,6 +917,7 @@ impl<'probe> Engine<'probe> {
                         persistence,
                         &mut admission_closed,
                         report_refused,
+                        original.map(|v| &v.seeds),
                     ))
                     .await;
                     details.warnings.extend(warnings);
@@ -915,7 +926,7 @@ impl<'probe> Engine<'probe> {
                 };
                 for execution in executions
                     .iter_mut()
-                    .filter(|e| e.plan.test.as_ref().is_some_and(|t| t.id == test.id))
+                    .filter(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
                 {
                     let not_eligible = matches!(execution.plan.role, Role::Checker { .. })
                         && matches!(
@@ -951,7 +962,7 @@ impl<'probe> Engine<'probe> {
                         );
                     }
                 }
-                let test_report = interactive_job::finish_test(
+                let mut test_report = interactive_job::finish_test(
                     &context,
                     test,
                     &executions,
@@ -960,6 +971,14 @@ impl<'probe> Engine<'probe> {
                     &details.roles,
                     session,
                 );
+                if let Some(original) = original {
+                    let mut rerun = original.rerun.clone();
+                    rerun.reproduced = test_report
+                        .session
+                        .as_ref()
+                        .map(|session| session.verdict == original.verdict);
+                    test_report.rerun = Some(rerun);
+                }
                 if let Some(report::TestVerdict::InternalError { invariant }) = test_report.verdict
                 {
                     record_internal(
@@ -972,7 +991,7 @@ impl<'probe> Engine<'probe> {
                 }
                 if let Some(progress) = &progress {
                     progress.result(&format!(
-                        "{}  {}",
+                        "{}  {}{}",
                         test_report.frozen.id,
                         report::render_label(&judging::display(
                             &test_report,
@@ -981,7 +1000,9 @@ impl<'probe> Engine<'probe> {
                             ready.target.as_ref().expect("test target"),
                             &config.report_config(),
                             None
-                        ))
+                        )),
+                        original
+                            .map_or_else(String::new, |v| rerun_suffix(&test_report, &v.verdict))
                     ));
                 }
                 tests.push(test_report);
@@ -1216,6 +1237,7 @@ impl<'probe> Engine<'probe> {
                     validation: None,
                     judges: Vec::new(),
                     session: None,
+                    rerun: None,
                 };
                 if let Some(progress) = &progress {
                     let context = report::DisplayContext {
@@ -1300,6 +1322,7 @@ impl<'probe> Engine<'probe> {
                         validation: None,
                         judges: Vec::new(),
                         session: None,
+                        rerun: None,
                     });
                 }
             }
@@ -3090,6 +3113,32 @@ fn configured_limits(limits: &crate::config::Limits) -> Vec<crate::supervisor::I
         });
     }
     result
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rerun_suffix(test: &TestReport, original: &report::SessionVerdict) -> String {
+    match test.rerun.as_ref().and_then(|v| v.reproduced) {
+        Some(true) => " | reproduced".into(),
+        Some(false) => {
+            let verdict = match original {
+                report::SessionVerdict::Passed => "passed",
+                report::SessionVerdict::Rejected { .. } => "rejected",
+                report::SessionVerdict::Scored { .. } => "scored",
+                report::SessionVerdict::WallDeadline => "wall_deadline",
+                report::SessionVerdict::OutputBudget => "output_budget",
+                report::SessionVerdict::RuntimeError => "runtime_error",
+                report::SessionVerdict::SessionLimit => "session_limit",
+                report::SessionVerdict::Idle => "idle",
+                report::SessionVerdict::CheckerFailed { .. } => "checker_failed",
+                report::SessionVerdict::Unchecked { .. } => "unchecked",
+                report::SessionVerdict::Cancelled => "cancelled",
+                report::SessionVerdict::Infrastructure => "infrastructure",
+                report::SessionVerdict::InternalPolicyError => "internal_policy_error",
+            };
+            format!(" | not reproduced (was {verdict})")
+        }
+        None => " | not compared".into(),
+    }
 }
 
 #[cfg(test)]

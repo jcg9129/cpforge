@@ -1540,6 +1540,12 @@ fn windows_refuses_stderr_fixture_commands_before_admission() {
     std::fs::create_dir_all(&directory).unwrap();
     for args in [
         vec!["test", "--json"],
+        vec![
+            "test",
+            "--rerun",
+            "20260101000000000-0123456789abcdef",
+            "--json",
+        ],
         vec!["cmd", "flood", "--json"],
         vec!["build", "--json"],
         vec!["run"],

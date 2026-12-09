@@ -264,6 +264,21 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
     for key in ["roles", "submission", "stress"] {
         member(v, key)?;
     }
+    if member(v, "tests")?
+        .as_array()
+        .is_some_and(|tests| tests.iter().any(|t| !t["rerun"].is_null()))
+        && (v["command"] != "test"
+            || !member(v, "fact")?.is_null()
+            || v["tests"]
+                .as_array()
+                .is_some_and(|tests| tests.iter().any(|t| t["rerun"].is_null()))
+            || member(v, "hooks")?
+                .as_array()
+                .is_none_or(|hooks| !hooks.is_empty())
+            || super::read::read_u32(member(v, "hooks_dropped")?)? != 0)
+    {
+        return Err(Error("rerun job cannot publish a fact or run hooks"));
+    }
     let stress = member(v, "command")?.as_str() == Some("stress");
     super::roles::read_roles(member(v, "roles")?, stress)?;
     for execution in member(v, "executions")?
@@ -330,6 +345,22 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
             read_judge(judge)?;
         }
         let session = optional(member(test, "session")?, super::session::read_session)?;
+        if let Some(rerun) = optional(member(test, "rerun")?, super::session::read_rerun)? {
+            if interactive.is_none()
+                || test["id"].as_str() != Some(rerun.of_test.as_str())
+                || rerun.reproduced.is_some() != session.is_some()
+            {
+                return Err(Error("rerun does not match interactive test/session"));
+            }
+            let session_bytes = session
+                .as_ref()
+                .map(super::session::session)
+                .transpose()?
+                .map_or(0, |v| encode(&v).len());
+            if session_bytes + encode(&super::session::rerun(&rerun)?).len() > 19 * 1024 {
+                return Err(Error("session and rerun exceed sizing row"));
+            }
+        }
         let pair_skipped = member(v, "executions")?
             .as_array()
             .into_iter()

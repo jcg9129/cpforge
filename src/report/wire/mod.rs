@@ -151,6 +151,9 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
         .and_then(|v| v.check.as_ref())
         .and_then(|v| v.interactive.as_ref());
     for test in &v.tests {
+        if test.rerun.is_some() && interactive.is_none() {
+            return Err(Error("rerun requires interactive problem"));
+        }
         schema::interactive_test_fields(
             interactive.is_some(),
             test.check.is_some(),
@@ -160,7 +163,8 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
             .executions
             .iter()
             .filter(|e| {
-                e.plan.test_id() == Some(&test.frozen.id)
+                e.plan.index >= test.first_execution
+                    && e.plan.index - test.first_execution < test.execution_count
                     && matches!(
                         e.plan.role,
                         e::Role::Test { .. } | e::Role::Interactor { .. }
@@ -214,6 +218,15 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
 }
 fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Result<Value> {
     let meta = &v.details;
+    if v.tests.iter().any(|test| test.rerun.is_some())
+        && (v.command != crate::report::JobKind::Test
+            || meta.fact.is_some()
+            || v.tests.iter().any(|test| test.rerun.is_none())
+            || !meta.hooks.is_empty()
+            || meta.hooks_dropped != 0)
+    {
+        return Err(Error("rerun job cannot publish a fact or run hooks"));
+    }
     let io = meta.target.as_ref().and_then(|v| v.io.as_ref());
     if io.is_some()
         && (!matches!(

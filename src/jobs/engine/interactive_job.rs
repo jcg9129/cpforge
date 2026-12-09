@@ -158,6 +158,7 @@ impl Context<'_> {
         persistence: &mut dyn Persistence,
         admission_closed: &mut bool,
         report_refused: bool,
+        recorded_seeds: Option<&r::SessionSeeds>,
     ) -> (
         Vec<ExecutionReport>,
         Option<Box<r::Session>>,
@@ -181,13 +182,19 @@ impl Context<'_> {
             state.next_run += 2;
             first
         };
-        let solution_seed = seed(settings.solution_seed.value);
-        let interactor_seed = seed(
-            settings
-                .interactor
-                .seed
-                .as_ref()
-                .map_or(r::SeedMode::None, |v| v.value),
+        let solution_seed =
+            recorded_seeds.map_or_else(|| seed(settings.solution_seed.value), |v| Ok(v.solution));
+        let interactor_seed = recorded_seeds.map_or_else(
+            || {
+                seed(
+                    settings
+                        .interactor
+                        .seed
+                        .as_ref()
+                        .map_or(r::SeedMode::None, |v| v.value),
+                )
+            },
+            |v| Ok(v.interactor),
         );
         let seed_failed = solution_seed.is_err() || interactor_seed.is_err();
         let seeds = r::SessionSeeds {
@@ -602,7 +609,6 @@ impl Context<'_> {
                 forwarded: idle.directions.iter().map(|d| d.bytes_forwarded).collect(),
                 queued: idle.directions.iter().map(|d| d.bytes_queued).collect(),
             }),
-            rerun: None,
         });
         // Both transcript workers have joined. The credited post-run worker
         // owns the reservation and lease until measurement/removal really ends.
@@ -1224,7 +1230,7 @@ pub(super) fn finish_test(
 ) -> TestReport {
     let runs: Vec<_> = executions
         .iter()
-        .filter(|e| e.plan.test.as_ref().is_some_and(|t| t.id == test.id))
+        .filter(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
         .collect();
     let solution = runs
         .iter()
@@ -1280,6 +1286,7 @@ pub(super) fn finish_test(
                 .and_then(|_| validation(&runs, profile(r::RoleName::Validator))),
             judges: Vec::new(),
             session: Some(session),
+            rerun: None,
         }
     } else {
         let mut result = judging::finish_test(context, test, executions, comparator, config, roles);

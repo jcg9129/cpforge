@@ -461,11 +461,6 @@ pub(super) fn session(v: &r::Session) -> Result<Value> {
         _ => serialized(&v.transcript)?,
     };
     bounded(&transcript, 347)?;
-    if let Some(rerun) = &v.rerun {
-        crate::storage::job::JobId::parse(&rerun.of_job)
-            .map_err(|_| Error("invalid rerun job id"))?;
-        ident(&rerun.of_test)?;
-    }
     let facts = checked_array(&v.facts, 17, fact)?;
     bounded(&facts, 16 * 1024)?;
     let value = obj([
@@ -483,7 +478,6 @@ pub(super) fn session(v: &r::Session) -> Result<Value> {
         ("sigpipe_normalised", b(v.sigpipe_normalised)),
         ("timing", serialized(&v.timing)?),
         ("idle", serialized(&v.idle)?),
-        ("rerun", serialized(&v.rerun)?),
     ]);
     bounded(&value, 19 * 1024)?;
     Ok(value)
@@ -509,7 +503,6 @@ pub fn read_session(v: &Json) -> Result<r::Session> {
         sigpipe_normalised: parsed(member(v, "sigpipe_normalised")?)?,
         timing: parsed(member(v, "timing")?)?,
         idle: optional(member(v, "idle")?, parsed)?,
-        rerun: optional(member(v, "rerun")?, parsed)?,
     };
     required(v, &json(&session(&result)?)?)?;
     if let r::SessionTranscript::Failed { error, .. } = &result.transcript {
@@ -528,4 +521,27 @@ pub fn encode_session(v: &r::Session) -> Result<Vec<u8>> {
 }
 pub fn encode_session_fact(v: &c::Event) -> Result<Vec<u8>> {
     Ok(encode(&fact(v)?))
+}
+
+/// The rerun belongs to the test even when its pair never starts.
+pub(super) fn rerun(v: &r::TestRerun) -> Result<Value> {
+    crate::storage::job::JobId::parse(&v.of_job).map_err(|_| Error("invalid rerun job id"))?;
+    ident(&v.of_test)?;
+    serialized(v)
+}
+pub fn read_rerun(v: &Json) -> Result<r::TestRerun> {
+    let result = r::TestRerun {
+        of_job: member(v, "of_job")?
+            .as_str()
+            .ok_or(Error("expected job id"))?
+            .into(),
+        of_index: super::read::read_u32(member(v, "of_index")?)?,
+        of_test: member(v, "of_test")?
+            .as_str()
+            .ok_or(Error("expected test id"))?
+            .into(),
+        reproduced: optional(member(v, "reproduced")?, parsed)?,
+    };
+    rerun(&result)?;
+    Ok(result)
 }

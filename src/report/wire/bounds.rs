@@ -295,6 +295,7 @@ fn max_test(class: Value, check: Value) -> Value {
         ("validation", Value::Null),
         ("judges", Value::Array(vec![])),
         ("session", Value::Null),
+        ("rerun", Value::Null),
         ("output_file", Value::Null),
     ])
 }
@@ -1344,6 +1345,11 @@ pub(super) fn maximal_interactive_test(shape: ReportShape, binary: bool) -> Valu
     replace(&mut value, "score", max_score());
     replace(
         &mut value,
+        "rerun",
+        session::rerun(&session_tests::max_rerun()).unwrap(),
+    );
+    replace(
+        &mut value,
         "session",
         session::session(&session_tests::max_session()).unwrap(),
     );
@@ -1380,6 +1386,11 @@ fn serialized_session_rows_and_interactive_shapes_fit_bounds() {
     );
     row("transcript", &fields("transcript"), 347, 347);
     row("session", &session, 18842, 19456);
+    assert!(
+        encode(&session).len()
+            + encode(&session::rerun(&session_tests::max_rerun()).unwrap()).len()
+            <= 18842
+    );
     for binary in [false, true] {
         for validator in [false, true] {
             for judges in [1, 2] {

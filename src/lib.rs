@@ -188,23 +188,24 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
         Some(Command::Test {
             command,
+            rerun,
             cases,
             profile,
             deadline,
             machine,
         }) => {
             if let Some(command) = command {
-                if !cases.is_empty() || profile.is_some() || deadline.is_some() {
+                if rerun.is_some() || !cases.is_empty() || profile.is_some() || deadline.is_some() {
                     return Err(clap::Error::raw(
                         ErrorKind::ArgumentConflict,
-                        "--case, --profile and --deadline apply to test jobs, not catalog subcommands",
+                        "--rerun, --case, --profile and --deadline apply to test jobs, not catalog subcommands",
                     )
                     .into());
                 }
                 return test_commands::run(cli.problem.as_deref(), command, machine)
                     .map(|()| exit::ExitCode::Success);
             }
-            let command = job_command::TestRunCommand::new(cases, deadline)?;
+            let command = job_command::TestRunCommand::with_rerun(cases, deadline, rerun)?;
             return job_command::run_with_config(
                 &command,
                 cli.problem.as_deref(),

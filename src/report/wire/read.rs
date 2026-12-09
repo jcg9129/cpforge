@@ -5,7 +5,7 @@ pub use super::judging::{
     read_validation,
 };
 pub use super::roles::{read_judge_warning, read_role, read_roles};
-pub use super::session::{read_session, read_session_fact};
+pub use super::session::{read_rerun, read_session, read_session_fact};
 use super::value::{Error, Result};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::collections::BTreeSet;
@@ -478,4 +478,167 @@ pub fn report_schema_prefix(bytes: &[u8]) -> Result<u32> {
         return Err(Error("invalid report document prefix"));
     }
     Ok(schema)
+}
+
+/// Load a persisted job report with the same regular-file, nonblocking reader
+/// as workspace records, bounded by the largest permitted report reservation.
+pub(crate) fn read_job_report(
+    path: &std::path::Path,
+) -> std::result::Result<serde_json::Value, String> {
+    use crate::storage::{RecordBytes, read_record_bytes_with_limit};
+    let bytes = match read_record_bytes_with_limit(path, 128 * 1024 * 1024) {
+        RecordBytes::Present(bytes) => bytes,
+        RecordBytes::Missing => return Err("missing report.json".into()),
+        RecordBytes::Unreadable(error) => return Err(format!("unreadable report.json: {error}")),
+        RecordBytes::TooLarge => return Err("report.json exceeds report cap".into()),
+    };
+    if read_document_kind(&bytes).map_err(|e| e.to_string())?
+        != crate::report::DocumentKind::JobReport
+    {
+        return Err("expected job report".into());
+    }
+    let value = read_json(&bytes).map_err(|e| e.to_string())?;
+    validate_job_source(&value, bytes.len()).map_err(|e| e.to_string())?;
+    Ok(value)
+}
+
+fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result<()> {
+    for key in [
+        "schema",
+        "document",
+        "platform",
+        "outcome",
+        "cpf_version",
+        "command",
+        "job",
+        "workspace",
+        "problem",
+        "target",
+        "capture",
+        "fingerprints",
+        "build",
+        "roles",
+        "executions",
+        "tests",
+        "aggregates",
+        "result",
+        "fact",
+        "submission",
+        "hooks",
+        "hooks_dropped",
+        "warnings",
+        "warnings_dropped",
+        "events",
+        "timing",
+        "refusal",
+        "stress",
+    ] {
+        member(v, key)?;
+    }
+    if v["outcome"] != "finished" || !v["refusal"].is_null() {
+        return Err(Error("expected finished job report"));
+    }
+    let command = crate::report::JobKind::try_from(string(&v["command"])?)
+        .map_err(|_| Error("invalid job command"))?;
+    let job = member(v, "job")?;
+    let id = string(member(job, "id")?)?;
+    crate::storage::job::JobId::parse(id).map_err(|_| Error("invalid report job id"))?;
+    if job["kind"] != v["command"] || job["dir"] != format!(".cpforge/runs/{id}") {
+        return Err(Error("inconsistent report job identity"));
+    }
+    crate::storage::job::Epoch::parse(string(&job["sequence"]["epoch"])?)
+        .map_err(|_| Error("invalid job epoch"))?;
+    read_u64(&job["sequence"]["n"])?;
+    let executions = member(v, "executions")?
+        .as_array()
+        .ok_or(Error("expected executions"))?;
+    if executions.len() > 10_000 {
+        return Err(Error("too many executions"));
+    }
+    for (index, execution) in executions.iter().enumerate() {
+        if read_u32(member(execution, "index")?)? as usize != index {
+            return Err(Error("invalid execution index"));
+        }
+    }
+    let tests = member(v, "tests")?
+        .as_array()
+        .ok_or(Error("expected tests"))?;
+    for test in tests {
+        for key in [
+            "id",
+            "origin",
+            "answer",
+            "input_sha256",
+            "answer_sha256",
+            "executions",
+            "class",
+            "check",
+            "diagnostic",
+            "verdict",
+            "score",
+            "validation",
+            "judges",
+            "session",
+            "rerun",
+            "output_file",
+        ] {
+            member(test, key)?;
+        }
+        super::value::ident(string(&test["id"])?)?;
+        super::roles::read_hash(&test["input_sha256"])?;
+        if !test["answer_sha256"].is_null() {
+            super::roles::read_hash(&test["answer_sha256"])?;
+        }
+        if !matches!(
+            test["answer"].as_str(),
+            Some("absent" | "empty" | "present")
+        ) || ((test["answer"] == "absent") != test["answer_sha256"].is_null())
+        {
+            return Err(Error("inconsistent answer hash"));
+        }
+        let first = read_u32(&test["executions"]["first"])? as usize;
+        let count = read_u32(&test["executions"]["count"])? as usize;
+        if count == 0 || first > executions.len() || count > executions.len() - first {
+            return Err(Error("invalid test execution range"));
+        }
+    }
+    let aggregates = member(v, "aggregates")?
+        .as_array()
+        .ok_or(Error("expected aggregates"))?;
+    // Test entries keep their planned interactive allowance after a skipped pair.
+    let shape = super::ReportShape {
+        validator: tests.iter().any(|t| !t["validation"].is_null()),
+        judges: tests
+            .iter()
+            .filter_map(|t| t["judges"].as_array().map(Vec::len))
+            .max()
+            .unwrap_or(0)
+            .try_into()
+            .map_err(|_| Error("too many judges"))?,
+        interactive: !v["target"]["check"]["interactive"].is_null(),
+        output_file: !v["target"]["io"]["output"].is_null(),
+    };
+    if command != crate::report::JobKind::Stress {
+        let bound =
+            super::shaped_report_bound(executions.len(), tests.len(), aggregates.len(), shape)?
+                + usize::from(command == crate::report::JobKind::Submit)
+                    * super::SUBMISSION_ALLOWANCE;
+        if bytes > bound {
+            return Err(Error("report exceeds planned size bound"));
+        }
+    }
+    if let Some(fact) = v.get("fact").filter(|v| !v.is_null()) {
+        if command != crate::report::JobKind::Test
+            || !matches!(
+                fact["outcome"]["kind"].as_str(),
+                Some("published" | "superseded" | "not_published" | "not_attempted")
+            )
+            || fact["warnings"]
+                .as_array()
+                .is_none_or(|warnings| warnings.len() > 2)
+        {
+            return Err(Error("invalid run fact outcome"));
+        }
+    }
+    Ok(())
 }

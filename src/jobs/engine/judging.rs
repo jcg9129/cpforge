@@ -8,7 +8,7 @@ fn same_test(a: &PlannedExecution, b: &PlannedExecution) -> bool {
     a.test
         .as_ref()
         .zip(b.test.as_ref())
-        .is_some_and(|(a, b)| a.id == b.id)
+        .is_some_and(|(a, b)| a == b)
 }
 
 pub(super) fn input_not_validated(plan: &PlannedExecution, earlier: &[ExecutionReport]) -> bool {
@@ -130,7 +130,7 @@ pub(super) fn finish_test(
 ) -> TestReport {
     let runs: Vec<_> = executions
         .iter()
-        .filter(|e| e.plan.test.as_ref().is_some_and(|t| t.id == test.id))
+        .filter(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
         .collect();
     let solution = runs
         .iter()
@@ -257,6 +257,7 @@ pub(super) fn finish_test(
         validation,
         judges,
         session: None,
+        rerun: None,
     }
 }
 
@@ -269,7 +270,7 @@ pub(super) fn display(
     io: Option<&r::FileIo>,
 ) -> r::DisplayLabel {
     let solution = executions.iter().find(|e| {
-        e.plan.test.as_ref().is_some_and(|t| t.id == test.frozen.id)
+        e.plan.test.as_ref().is_some_and(|t| t == &test.frozen)
             && matches!(e.plan.role, Role::Test { .. })
     });
     let deciding_role = test.session.as_ref().map(|session| match session.verdict {

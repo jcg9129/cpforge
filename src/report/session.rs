@@ -188,10 +188,11 @@ mod counters {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SessionRerun {
+pub struct TestRerun {
     pub of_job: String,
+    pub of_index: u32,
     pub of_test: String,
-    pub reproduced: bool,
+    pub reproduced: Option<bool>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Session {
@@ -209,7 +210,6 @@ pub struct Session {
     pub sigpipe_normalised: bool,
     pub timing: SessionTiming,
     pub idle: Option<SessionIdle>,
-    pub rerun: Option<SessionRerun>,
 }
 
 /// I1–I4 apply after B1–B7 have settled validation. I1–I3 bypass reduction;

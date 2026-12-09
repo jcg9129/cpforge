@@ -16,6 +16,30 @@ class SessionConformance(unittest.TestCase):
     def test_encoder_vectors_and_size_rows(self):
         ORACLE["verify_sessions"]()
 
+    def test_entry_rerun_with_and_without_session(self):
+        reader = ORACLE["rerun_read"]
+        original = dict(id="a", session=ORACLE["session_vectors"]()[0],
+                        rerun=dict(of_job="20260101000000000-0123456789abcdef", of_index=2**32-1,
+                                   of_test="a", reproduced=True))
+        reader(original)
+        for reproduced in [False, True, None]:
+            value = copy.deepcopy(original)
+            value["rerun"]["reproduced"] = reproduced
+            value["session"] = None if reproduced is None else value["session"]
+            reader(value)
+        for key, invalid in [("of_job", "../bad"), ("of_index", -1), ("of_index", 2**32),
+                             ("of_index", "1"), ("of_test", "b"), ("reproduced", "true")]:
+            value = copy.deepcopy(original)
+            value["rerun"][key] = invalid
+            self.reject(reader, value)
+        for key in original["rerun"]:
+            value = copy.deepcopy(original)
+            value["rerun"].pop(key)
+            self.reject(reader, value)
+        value = copy.deepcopy(original)
+        value["session"] = None
+        self.reject(reader, value)
+
     def test_exhaustive_fact_kinds(self):
         reader = ORACLE["session_fact"]
         facts = ORACLE["session_fact_vectors"]()
@@ -49,7 +73,7 @@ class SessionConformance(unittest.TestCase):
         for key in ["read", "forwarded", "discarded_over_cap", "delivery_incomplete", "queue_bytes"]:
             direction[key] = "1"
         direction["queue_records"] = 0
-        for key in ["verdict", "decided_by", "transcript", "idle", "rerun"]:
+        for key in ["verdict", "decided_by", "transcript", "idle"]:
             value[key]["future"] = dict(arbitrary=[None, True, "token"])
         value["directions"][0]["future"] = True
         value["facts"][0]["future"] = True

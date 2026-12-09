@@ -381,7 +381,27 @@ pub(super) fn interactive_test_fields(
 }
 pub(super) fn test(v: &e::TestReport) -> Result<Value> {
     let diagnostic = v.check.as_ref().is_some_and(|v| v.diagnostic);
-    interactive_test_fields(v.session.is_some(), v.check.is_some(), diagnostic)?;
+    interactive_test_fields(
+        v.session.is_some() || v.rerun.is_some(),
+        v.check.is_some(),
+        diagnostic,
+    )?;
+    if let Some(rerun) = &v.rerun {
+        if rerun.of_test != v.frozen.id.as_str()
+            || rerun.reproduced.is_some() != v.session.is_some()
+        {
+            return Err(Error("rerun does not match test/session"));
+        }
+        let session_bytes = v
+            .session
+            .as_deref()
+            .map(super::session::session)
+            .transpose()?
+            .map_or(0, |v| encode(&v).len());
+        if session_bytes + encode(&super::session::rerun(rerun)?).len() > 19 * 1024 {
+            return Err(Error("session and rerun exceed sizing row"));
+        }
+    }
     use crate::tests_store::{FrozenAnswer, Origin};
     super::io::test(v)?;
     let (answer, digest) = match &v.frozen.answer {
@@ -451,6 +471,14 @@ pub(super) fn test(v: &e::TestReport) -> Result<Value> {
                 .unwrap_or(Value::Null),
         ),
         (
+            "rerun",
+            v.rerun
+                .as_ref()
+                .map(super::session::rerun)
+                .transpose()?
+                .unwrap_or(Value::Null),
+        ),
+        (
             "output_file",
             v.output_file
                 .as_ref()
@@ -462,7 +490,7 @@ pub(super) fn test(v: &e::TestReport) -> Result<Value> {
     let shape = super::ReportShape {
         validator: v.validation.is_some(),
         judges: v.judges.len() as u8,
-        interactive: v.session.is_some(),
+        interactive: v.session.is_some() || v.rerun.is_some(),
         output_file: v.output_file.is_some(),
     };
     bounded(&value, shape.test_bound()?)?;

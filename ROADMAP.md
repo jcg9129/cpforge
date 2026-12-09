@@ -50,11 +50,11 @@ Limits of this version:
 - On Windows, `build`, `test`, `interactor-test`, `run`, `cmd`, `stress` and
   `submit-prep` stage mode refuse with exit status 10 until a Windows supervisor exists.
   `stress ls`, saved-failure promotion and source-copy submission work.
-- Seeded reruns and interactive stress remain unavailable.
+- Seeded reruns use `cpf test --rerun <job>`; interactive stress remains unavailable.
 
 ## Next
 
-- Seeded reruns and interactive stress.
+- Interactive stress.
 
 Not planned for the first release, and refused when requested: parallel test
 execution, a build cache, cgroup accounting, subtasks, output-only and

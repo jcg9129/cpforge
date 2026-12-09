@@ -94,13 +94,23 @@ impl TestStore {
         ids: &[TestId],
         inputs: &JobInputs<'_>,
     ) -> Result<FrozenManifest, FreezeError> {
-        inputs.finish(self.freeze_selected(ids, inputs))
+        inputs.finish(self.freeze_selected(ids, inputs, false))
+    }
+
+    /// Interactive jobs preserve occurrences, each with its own frozen files.
+    pub(crate) fn freeze_repeated_into(
+        &self,
+        ids: &[TestId],
+        inputs: &JobInputs<'_>,
+    ) -> Result<FrozenManifest, FreezeError> {
+        inputs.finish(self.freeze_selected(ids, inputs, true))
     }
 
     fn freeze_selected(
         &self,
         ids: &[TestId],
         inputs: &JobInputs<'_>,
+        repeated: bool,
     ) -> Result<FrozenManifest, FreezeError> {
         inputs.ensure_active()?;
         let catalog = self.catalog().map_err(FreezeError::Catalog)?;
@@ -113,19 +123,26 @@ impl TestStore {
                 .position(|entry| entry.id == *id)
                 .ok_or_else(|| FreezeError::UnknownId(id.clone()))?;
             let entry = &catalog.entries[index];
-            if std::mem::replace(&mut chosen[index], true) {
+            let duplicate = std::mem::replace(&mut chosen[index], true);
+            if duplicate && !repeated {
                 return Err(FreezeError::DuplicateId(id.clone()));
             }
-            selected.push(entry);
+            selected.push((entry, duplicate));
         }
         let mut entries = Vec::with_capacity(selected.len());
-        for entry in selected {
+        for (occurrence, (entry, duplicate)) in selected.into_iter().enumerate() {
             let copy = |source: &str, extension: &str| -> Result<FrozenFile, FreezeError> {
                 let path = self.directory.join(source);
                 let mut file = open_regular(&path)
                     .map_err(|health| FreezeError::Unhealthy { path, health })?;
+                let name = format!("{}.{extension}", entry.id);
+                let relative = if duplicate {
+                    Path::new("repeats").join(occurrence.to_string()).join(name)
+                } else {
+                    PathBuf::from(name)
+                };
                 inputs
-                    .copy(Path::new(&format!("{}.{extension}", entry.id)), &mut file)
+                    .copy(&relative, &mut file)
                     .map_err(FreezeError::Inputs)
             };
             let input = copy(&entry.input, "in")?;

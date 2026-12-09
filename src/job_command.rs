@@ -45,6 +45,7 @@ use crate::tests_store::TestStore;
 use crate::transport::{self, Delivery, MachineArgs, MachineMode};
 
 mod interactor;
+mod rerun;
 mod stress;
 mod warnings;
 pub(crate) use interactor::run as interactor_test;
@@ -58,6 +59,15 @@ pub trait JobCommand {
     /// Declared solutions have their own target binding and no user hooks.
     fn declared_solution(&self) -> Option<(&str, usize)> {
         None
+    }
+    fn rerun_job(&self) -> Option<&str> {
+        None
+    }
+    fn seeded_tests(&self) -> Vec<crate::jobs::engine::SeededTest> {
+        Vec::new()
+    }
+    fn publishes_run_fact(&self) -> bool {
+        self.declared_solution().is_none()
     }
     fn replay(&self) -> Option<(&str, bool)> {
         None
@@ -257,28 +267,62 @@ impl JobCommand for RunCommand {
 pub struct TestRunCommand {
     cases: Vec<String>,
     deadline: Option<String>,
+    rerun: Option<String>,
+    seeded: std::cell::RefCell<Vec<crate::jobs::engine::SeededTest>>,
 }
 impl TestRunCommand {
     pub fn new(cases: Vec<String>, deadline: Option<String>) -> Result<Self, Error> {
-        let mut seen = std::collections::BTreeSet::new();
-        for id in &cases {
-            if !seen.insert(id) {
-                return Err(clap::Error::raw(
-                    clap::error::ErrorKind::ArgumentConflict,
-                    format!("duplicate --case {id:?}"),
+        Self::with_rerun(cases, deadline, None)
+    }
+    pub fn with_rerun(
+        cases: Vec<String>,
+        deadline: Option<String>,
+        rerun: Option<String>,
+    ) -> Result<Self, Error> {
+        if let Some(job) = &rerun {
+            crate::storage::job::JobId::parse(job).map_err(|e| {
+                clap::Error::raw(
+                    clap::error::ErrorKind::InvalidValue,
+                    format!("--rerun: {e}"),
                 )
-                .into());
+            })?;
+            let mut seen = std::collections::BTreeSet::new();
+            for id in &cases {
+                if !seen.insert(id) {
+                    return Err(clap::Error::raw(
+                        clap::error::ErrorKind::ArgumentConflict,
+                        format!("duplicate --case {id:?}"),
+                    )
+                    .into());
+                }
             }
         }
-        Ok(Self { cases, deadline })
+        Ok(Self {
+            cases,
+            deadline,
+            rerun,
+            seeded: Default::default(),
+        })
     }
 }
 impl JobCommand for TestRunCommand {
+    fn rerun_job(&self) -> Option<&str> {
+        self.rerun.as_deref()
+    }
+    fn publishes_run_fact(&self) -> bool {
+        self.rerun.is_none()
+    }
+    fn seeded_tests(&self) -> Vec<crate::jobs::engine::SeededTest> {
+        self.seeded.borrow().clone()
+    }
+
     fn phase_hooks(
         &self,
         ready: &crate::jobs::ReadyJob<'_>,
         _config: &LoadedConfig,
     ) -> Result<Box<dyn PhaseHooks>, Error> {
+        // Keep captured-input fingerprints for seeded jobs too. The engine's
+        // no-fact policy gates publication; their after_test plan is empty.
         Ok(Box::new(crate::jobs::facts::TestFacts::new(ready)))
     }
     fn kind(&self) -> JobKind {
@@ -297,9 +341,28 @@ impl JobCommand for TestRunCommand {
     fn select_tests(
         &self,
         selected: &Selected,
-        _config: &LoadedConfig,
+        config: &LoadedConfig,
         _target: &TargetPlan,
     ) -> Result<Vec<Identifier>, Error> {
+        if let Some(job) = &self.rerun {
+            return rerun::select(self, selected, config, job);
+        }
+        if config
+            .judging()
+            .map_err(|e| Error::Config(e.to_string()))?
+            .is_none_or(|c| c.interactive.is_none())
+        {
+            let mut seen = std::collections::BTreeSet::new();
+            for id in &self.cases {
+                if !seen.insert(id) {
+                    return Err(clap::Error::raw(
+                        clap::error::ErrorKind::ArgumentConflict,
+                        format!("duplicate --case {id:?}"),
+                    )
+                    .into());
+                }
+            }
+        }
         let catalog = TestStore::new(selected.dir.clone())
             .catalog()
             .map_err(Error::Workspace)?;
@@ -558,7 +621,7 @@ fn run_job(
             baseline,
             replay,
         } = *plan;
-        let hook_plans = if kind == JobKind::Test && command.declared_solution().is_none() {
+        let hook_plans = if kind == JobKind::Test && command.publishes_run_fact() {
             config
                 .hooks()
                 .map_err(|e| Error::Config(e.to_string()))?
@@ -863,11 +926,13 @@ fn run_job(
         .file_io(file_io)
         .map_err(|e| Error::Config(e.to_string()))?
         .output_events(mode.output_chunks());
-        if command.declared_solution().is_some() {
+        if !command.publishes_run_fact() {
             engine = engine.without_run_fact();
-        } else {
+        }
+        if command.declared_solution().is_none() {
             engine = engine.progress(progress.as_ref().expect("stderr writer").queue());
         }
+        engine = engine.seeded_tests(command.seeded_tests());
         if kind == JobKind::Test {
             if let Some(reason) = hook_reason {
                 engine = engine.disabled_hooks(
@@ -929,6 +994,9 @@ fn run_job(
             Ok(signals.map_or(status, |signals| signals.finish(status)))
         }
         Err(error) => {
+            if matches!(error, Error::Cli(_)) {
+                return Err(error);
+            }
             let base = transport::early_refusal(kind, &error);
             refusal.class = base.class;
             refusal.error = base.error;
@@ -1186,7 +1254,8 @@ fn plan_invocation(
     // platforms. Other catalog/selection failures keep their existing
     // precedence: Windows does not enter phase 3 or open test data.
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
-        if named.is_none() && command.kind() == JobKind::Test {
+        // Recorded-source and hash checks belong after the platform refusal.
+        if named.is_none() && command.kind() == JobKind::Test && command.rerun_job().is_none() {
             if let Err(Error::Config(message)) = command.select_tests(
                 selected.as_ref().expect("selection"),
                 &config,

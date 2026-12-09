@@ -84,12 +84,26 @@ impl JobInputs<'_> {
         stress: Option<&crate::config::StressConfig>,
         problem_dir: &Path,
     ) -> Result<FrozenInputs, FreezeInputsError> {
-        let mut frozen = self.freeze(
-            store,
-            ids,
-            &CapturedSource::from_target(target),
-            problem_dir,
-        )?;
+        let mut frozen = if check.interactive.is_some() {
+            let manifest = store
+                .freeze_repeated_into(ids, self)
+                .map_err(FreezeInputsError::Tests)?;
+            let sources = capture_sources(&CapturedSource::from_target(target), problem_dir, self)
+                .map_err(FreezeInputsError::Sources)?;
+            FrozenInputs {
+                job_dir: self.job.dir.clone(),
+                manifest,
+                sources,
+                judging: None,
+            }
+        } else {
+            self.freeze(
+                store,
+                ids,
+                &CapturedSource::from_target(target),
+                problem_dir,
+            )?
+        };
         if !check.has_roles() && stress.is_none() {
             return Ok(frozen);
         }

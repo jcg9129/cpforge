@@ -47,8 +47,9 @@ Replay uses current sources or verified preserved programs.
 solution/interactor sessions and optional follow-up checkers. Relay sessions
 retain transcripts for failures; passing sessions remove them.
 `cpf interactor-test` checks declared good and bad solutions with the same
-judging and keeps a separate report for each solution. Seeded reruns and
-interactive stress are not available yet.
+judging and keeps a separate report for each solution.
+`cpf test --rerun <job>` repeats failed sessions with their recorded seeds.
+Interactive stress is not available yet.
 CSES contests are unsupported.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own

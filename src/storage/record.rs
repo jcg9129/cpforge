@@ -92,6 +92,10 @@ pub(crate) enum RecordBytes {
 }
 
 pub(crate) fn read_record_bytes(path: &Path) -> RecordBytes {
+    read_record_bytes_with_limit(path, RECORD_SIZE_LIMIT)
+}
+
+pub(crate) fn read_record_bytes_with_limit(path: &Path, limit: usize) -> RecordBytes {
     let mut open = OpenOptions::new();
     open.read(true);
     #[cfg(unix)]
@@ -113,7 +117,7 @@ pub(crate) fn read_record_bytes(path: &Path) -> RecordBytes {
     };
     match file.metadata() {
         Ok(metadata) if metadata.is_file() => {
-            if metadata.len() > RECORD_SIZE_LIMIT as u64 {
+            if metadata.len() > limit as u64 {
                 return RecordBytes::TooLarge;
             }
         }
@@ -131,7 +135,7 @@ pub(crate) fn read_record_bytes(path: &Path) -> RecordBytes {
             Some("problem.toml" | "contest.toml")
         ) {
             let half = file.metadata().map_or(1, |metadata| {
-                (metadata.len().min(RECORD_SIZE_LIMIT as u64 + 1) / 2).max(1)
+                (metadata.len().min(limit as u64 + 1) / 2).max(1)
             });
             if let Err(error) = file.by_ref().take(half).read_to_end(&mut bytes) {
                 return RecordBytes::Unreadable(error);
@@ -140,11 +144,11 @@ pub(crate) fn read_record_bytes(path: &Path) -> RecordBytes {
         }
         file
     };
-    let remaining = RECORD_SIZE_LIMIT as u64 + 1 - bytes.len() as u64;
+    let remaining = limit as u64 + 1 - bytes.len() as u64;
     if let Err(error) = file.take(remaining).read_to_end(&mut bytes) {
         return RecordBytes::Unreadable(error);
     }
-    if bytes.len() > RECORD_SIZE_LIMIT {
+    if bytes.len() > limit {
         return RecordBytes::TooLarge;
     }
     RecordBytes::Present(bytes)

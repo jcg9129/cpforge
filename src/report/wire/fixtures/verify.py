@@ -86,7 +86,7 @@ def check():
 
 
 def test(class_value, check_value):
-    return dict([("id", "x" * 64), ("origin", TOKEN), ("answer", TOKEN), ("input_sha256", HEX), ("answer_sha256", HEX), ("executions", dict(first=U32, count=U32)), ("class", class_value), ("check", check_value), ("diagnostic", False), ("verdict", dict(kind="internal_error", invariant=TOKEN)), ("score", None), ("validation", None), ("judges", []), ("session", None), ("output_file", None)])
+    return dict([("id", "x" * 64), ("origin", TOKEN), ("answer", TOKEN), ("input_sha256", HEX), ("answer_sha256", HEX), ("executions", dict(first=U32, count=U32)), ("class", class_value), ("check", check_value), ("diagnostic", False), ("verdict", dict(kind="internal_error", invariant=TOKEN)), ("score", None), ("validation", None), ("judges", []), ("session", None), ("rerun", None), ("output_file", None)])
 
 
 def aggregate():
@@ -378,7 +378,7 @@ def verify_judging():
 
 
 REPORT_MEMBERS = ["schema", "document", "platform", "outcome", "cpf_version", "command", "job", "workspace", "problem", "target", "capture", "fingerprints", "build", "roles", "executions", "tests", "aggregates", "result", "fact", "submission", "hooks", "hooks_dropped", "warnings", "warnings_dropped", "events", "timing", "refusal", "stress"]
-TEST_MEMBERS = ["id", "origin", "answer", "input_sha256", "answer_sha256", "executions", "class", "check", "diagnostic", "verdict", "score", "validation", "judges", "session", "output_file"]
+TEST_MEMBERS = ["id", "origin", "answer", "input_sha256", "answer_sha256", "executions", "class", "check", "diagnostic", "verdict", "score", "validation", "judges", "session", "rerun", "output_file"]
 BY_VERDICT = ["passed", "wrong_answer", "unchecked", "checker_failed", "wall_deadline", "output_budget", "signal", "nonzero_exit", "cancelled", "infrastructure", "not_run", "internal_error", "presentation_error", "scored", "session_limit", "idle"]
 
 
@@ -582,6 +582,21 @@ def verify_stress():
     print("stress: irid/fid widths, stress member and B_S, iteration event order and identities")
 
 
+def rerun_read(test):
+    rerun = test["rerun"]
+    if rerun is None:
+        return
+    assert re.fullmatch(r"[0-9]{17}-[0-9a-f]{16}", rerun["of_job"])
+    assert type(rerun["of_index"]) is int and 0 <= rerun["of_index"] <= 2**32 - 1
+    assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", rerun["of_test"])
+    assert ".." not in rerun["of_test"]
+    portable_name(rerun["of_test"])
+    assert rerun["of_test"] == test["id"]
+    assert rerun["reproduced"] is None or type(rerun["reproduced"]) is bool
+    assert (rerun["reproduced"] is None) == (test["session"] is None)
+    assert len(encode(rerun)) + (len(encode(test["session"])) if test["session"] else 0) <= 19456
+
+
 def job_report_members(report, path):
     """Appendix A order with every always-present member (report §3.6)."""
     members = list(report)
@@ -590,6 +605,10 @@ def job_report_members(report, path):
         assert list(report["target"]) == ["name", "language", "profile", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"], path
     if report["fingerprints"] is not None:
         assert list(report["fingerprints"]) == ["source", "tests", "judge"], path
+    if any(t["rerun"] is not None for t in report["tests"]):
+        assert report["command"] == "test" and report["fact"] is None
+        assert all(t["rerun"] is not None for t in report["tests"])
+        assert report["hooks"] == [] and report["hooks_dropped"] == 0
     for value in report["tests"]:
         assert list(value) == TEST_MEMBERS, path
         interactive = report.get("target", {}).get("check") if report.get("target") else None
@@ -600,6 +619,7 @@ def job_report_members(report, path):
         assert (value["session"] is not None) == (interactive is not None) or (interactive is not None and pair_skipped), path
         if interactive is not None:
             assert value["check"] is None and value["diagnostic"] is False
+        rerun_read(value)
         if value["session"] is not None:
             session_read(value["session"])
             assert all(value["session"][k] == interactive[k] for k in ["checking", "mode"])
@@ -855,7 +875,7 @@ def session_base(verdict):
                 directions=[], transcript=dict(kind="removed"),
                 seeds=dict(solution=dict(kind="none"), interactor=dict(kind="env", value="42")),
                 early_reader_close=False, sigpipe_normalised=False,
-                timing=dict(elapsed_us="123", solution_cpu_us=None, interactor_cpu_us=None), idle=None, rerun=None)
+                timing=dict(elapsed_us="123", solution_cpu_us=None, interactor_cpu_us=None), idle=None)
 
 
 def session_push(events, kind, **payload):
@@ -991,7 +1011,7 @@ def session_fact_vectors():
     return [dict(kind=f.pop("kind"), obs_seq=U32, decision_pos=U32, **f) for f in facts]
 
 
-SESSION_MEMBERS = ["policy", "checking", "mode", "verdict", "decided_by", "facts", "deadlines", "directions", "transcript", "seeds", "early_reader_close", "sigpipe_normalised", "timing", "idle", "rerun"]
+SESSION_MEMBERS = ["policy", "checking", "mode", "verdict", "decided_by", "facts", "deadlines", "directions", "transcript", "seeds", "early_reader_close", "sigpipe_normalised", "timing", "idle"]
 SESSION_VERDICTS = dict(passed=[], rejected=["fail", "role"], scored=["raw", "scale", "role"], wall_deadline=[], output_budget=[], runtime_error=[], session_limit=[], idle=[], checker_failed=["class", "role", "reason"], unchecked=["reason"], cancelled=[], infrastructure=[], internal_policy_error=[])
 FACT_MEMBERS = dict(started=["role"], not_started=["role", "reason"], checker_skipped=["reason"], stop_requested=["role", "cause"], cancel_requested=[], root_exited=["role", "status", "provenance"], cleanup_result=["role", "cleanup"], validation_done=["role", "outcome"], authority_complete=["result"], infrastructure=["detail", "suppressed"])
 
@@ -1177,17 +1197,16 @@ def session_read(value):
             for n in idle[key]:
                 decimal(n)
         assert len(encode(idle)) <= 243
-    if value["rerun"] is not None:
-        rerun = value["rerun"]
-        assert re.fullmatch(r"[0-9]{17}-[0-9a-f]{16}", rerun["of_job"])
-        assert isinstance(rerun["of_test"], str)
-        assert 1 <= len(rerun["of_test"].encode()) <= 64
-        assert type(rerun["reproduced"]) is bool
     assert len(encode(value)) <= 19456
     return value
 
 
 def verify_sessions():
+    reruns = [dict(of_job="9" * 17 + "-" + "f" * 16, of_index=U32, of_test="x" * 64, reproduced=v) for v in [None, False, True]]
+    assert json.loads((ROOT / "rerun_vectors.json").read_bytes(), object_pairs_hook=unique) == reruns
+    for rerun in reruns:
+        session = None if rerun["reproduced"] is None else session_vectors()[0]
+        rerun_read(dict(id="x" * 64, session=session, rerun=rerun))
     values = json.loads((ROOT / "session_vectors.json").read_bytes(), object_pairs_hook=unique)
     facts = json.loads((ROOT / "session_fact_vectors.json").read_bytes(), object_pairs_hook=unique)
     assert values == session_vectors() and facts == session_fact_vectors()
@@ -1236,7 +1255,7 @@ def verify_sessions():
             for judges in [1, 2]:
                 value = test(signal(), None)
                 index = 4 if binary else 0
-                value.update(score=SCORE, session=maximum, judges=[judge_sizes[index]] * judges, validation=judge_sizes[index + 1] if validator else None)
+                value.update(score=SCORE, session=maximum, rerun=dict(of_job="9" * 17 + "-" + "f" * 16, of_index=U32, of_test="x" * 64, reproduced=False), judges=[judge_sizes[index]] * judges, validation=judge_sizes[index + 1] if validator else None)
                 t = 3072 + validator * 2560 + judges * 11264 + 19456
                 assert len(encode(value)) < t
                 n = min(10000, (128 * 1024 * 1024 - 131072 - t * 1000) // 9216)
@@ -1262,7 +1281,6 @@ def session_size_vectors():
     value["seeds"] = dict(solution=dict(kind="argv", value=U64), interactor=dict(kind="env", value=U64))
     value["timing"] = dict(elapsed_us=U64, solution_cpu_us=U64, interactor_cpu_us=U64)
     value["idle"] = dict(limit_us=U64, elapsed_us=U64, read=[U64] * 2, forwarded=[U64] * 2, queued=[U64] * 2)
-    value["rerun"] = dict(of_job="9" * 17 + "-" + "f" * 16, of_test="x" * 64, reproduced=False)
     values = [value]
     for transcript in [dict(kind="complete", dir="r99999/transcript"), dict(kind="gapped", dir="r99999/transcript", gaps=U32, dropped_records=U64, dropped_bytes=U64), dict(kind="removed")]:
         values.append(dict(value, transcript=transcript))

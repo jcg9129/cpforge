@@ -14,7 +14,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
 }
 fn judge(args: &[String]) -> io::Result<i32> {
     fs::write("argv.txt", format!("{args:?}"))?;
-    let argv_seed = args.get(1).is_some_and(|s| s == "seed-argv");
+    let argv_seed = args
+        .get(1)
+        .is_some_and(|s| matches!(s.as_str(), "seed-argv" | "seed-odd-argv"));
     if argv_seed {
         let seed = args
             .last()
@@ -147,14 +149,30 @@ fn judge(args: &[String]) -> io::Result<i32> {
             std::thread::sleep(std::time::Duration::from_secs(30));
         }
     }
-    let (outcome, code) = match scenario.as_str() {
-        "wa" | "chatty-wa" => ("wrong-answer", 1),
-        "pe" => ("presentation-error", 2),
-        "fail" => ("fail", 3),
-        "points" => ("points", 7),
-        "disagreement" => ("wrong-answer", 0),
-        "unsupported" => ("accepted", 42),
-        _ => ("accepted", 0),
+    let rejects = if matches!(scenario.as_str(), "seed-odd-env" | "seed-odd-argv") {
+        let seed = if argv_seed {
+            fs::read_to_string("seed.txt")?
+        } else {
+            std::env::var("CPF_SEED_INTERACTOR").map_err(io::Error::other)?
+        };
+        seed.parse::<u64>().map_err(io::Error::other)? % 2 == 1
+    } else if let Some(path) = scenario.strip_prefix("marker:") {
+        fs::read_to_string(path)? == "A"
+    } else {
+        false
+    };
+    let (outcome, code) = if rejects {
+        ("wrong-answer", 1)
+    } else {
+        match scenario.as_str() {
+            "wa" | "chatty-wa" => ("wrong-answer", 1),
+            "pe" => ("presentation-error", 2),
+            "fail" => ("fail", 3),
+            "points" => ("points", 7),
+            "disagreement" => ("wrong-answer", 0),
+            "unsupported" => ("accepted", 42),
+            _ => ("accepted", 0),
+        }
     };
     if !simple {
         if scenario == "missing-report" {

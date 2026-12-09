@@ -55,7 +55,6 @@ fn base(verdict: r::SessionVerdict) -> r::Session {
             interactor_cpu_us: None,
         },
         idle: None,
-        rerun: None,
     }
 }
 fn closed(verdict: r::SessionVerdict, signal: bool, peer: bool) -> r::Session {
@@ -401,7 +400,7 @@ fn session_and_fact_string_tokens_reject_externally_tagged_objects() {
 #[test]
 fn unknown_nested_session_members_remain_forward_compatible() {
     let mut value = read::read_json(&encode_session(&max_session()).unwrap()).unwrap();
-    for key in ["verdict", "decided_by", "transcript", "idle", "rerun"] {
+    for key in ["verdict", "decided_by", "transcript", "idle"] {
         value[key]["future"] = serde_json::json!({"arbitrary": [null, true, "token"]});
     }
     value["directions"][0]["future"] = true.into();
@@ -1044,11 +1043,6 @@ pub(super) fn max_session() -> r::Session {
         forwarded: vec![u64::MAX; 2],
         queued: vec![u64::MAX; 2],
     });
-    v.rerun = Some(r::SessionRerun {
-        of_job: "9".repeat(17) + "-" + &"f".repeat(16),
-        of_test: "x".repeat(64),
-        reproduced: false,
-    });
     v
 }
 #[test]
@@ -1193,6 +1187,25 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
         session
     );
     assert_eq!(value["tests"][0]["diagnostic"], false);
+    for reproduced in [false, true] {
+        let mut rerun = Box::new(report.clone());
+        rerun.details.fact = None;
+        rerun.tests[0].rerun = Some(r::TestRerun {
+            of_test: "a".into(),
+            reproduced: Some(reproduced),
+            ..max_rerun()
+        });
+        let encoded = encode_report_data(&rerun).unwrap();
+        assert!(read::read_document_kind(&encoded).is_ok());
+        let decoded = read::read_json(&encoded).unwrap();
+        assert_eq!(
+            read::read_rerun(&decoded["tests"][0]["rerun"]).unwrap(),
+            *rerun.tests[0].rerun.as_ref().unwrap()
+        );
+        assert!(decoded["tests"][0]["session"].get("rerun").is_none());
+        rerun.details.fact = report.details.fact.clone();
+        assert!(encode_report_data(&rerun).is_err());
+    }
     // Declared-solution jobs retain the test report shape but publish no fact.
     let mut declared = Box::new(report.clone());
     declared.details.target.as_mut().unwrap().name = Some("good-1".into());
@@ -1265,6 +1278,18 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
         };
     let skipped = encode_report_data(&report).unwrap();
     assert!(read::read_document_kind(&skipped).is_ok());
+    let mut seeded = Box::new(report.clone());
+    seeded.details.fact = None;
+    seeded.tests[0].rerun = Some(r::TestRerun {
+        of_test: "a".into(),
+        reproduced: None,
+        ..max_rerun()
+    });
+    let encoded = encode_report_data(&seeded).unwrap();
+    assert!(read::read_document_kind(&encoded).is_ok());
+    let mut invalid = read::read_json(&encoded).unwrap();
+    invalid["tests"][0]["rerun"]["reproduced"] = false.into();
+    assert!(read::read_document_kind(&serde_json::to_vec(&invalid).unwrap()).is_err());
     let mut skipped = read::read_json(&skipped).unwrap();
     skipped["tests"][0]["diagnostic"] = true.into();
     assert!(read::read_document_kind(&serde_json::to_vec(&skipped).unwrap()).is_err());
@@ -1290,4 +1315,86 @@ fn interactive_encoder_guard_rejects_diagnostics_without_a_check() {
             }
         }
     }
+}
+
+pub(super) fn max_rerun() -> r::TestRerun {
+    r::TestRerun {
+        of_job: "9".repeat(17) + "-" + &"f".repeat(16),
+        of_index: u32::MAX,
+        of_test: "x".repeat(64),
+        reproduced: Some(false),
+    }
+}
+
+#[test]
+fn test_rerun_round_trip_requires_all_members_and_canonical_bounds() {
+    let values: Vec<_> = [None, Some(false), Some(true)]
+        .into_iter()
+        .map(|reproduced| r::TestRerun {
+            reproduced,
+            ..max_rerun()
+        })
+        .collect();
+    let bytes = encode(&checked_array(&values, 3, session::rerun).unwrap());
+    assert_eq!(bytes, include_bytes!("fixtures/rerun_vectors.json"));
+    for reproduced in [None, Some(false), Some(true)] {
+        let original = r::TestRerun {
+            reproduced,
+            ..max_rerun()
+        };
+        let value = read::read_json(&encode(&session::rerun(&original).unwrap())).unwrap();
+        assert_eq!(read::read_rerun(&value).unwrap(), original);
+        for key in ["of_job", "of_index", "of_test", "reproduced"] {
+            let mut absent = value.clone();
+            absent.as_object_mut().unwrap().remove(key);
+            assert!(read::read_rerun(&absent).is_err(), "{key}");
+        }
+        for (key, invalid) in [
+            ("of_job", serde_json::json!("../job")),
+            ("of_index", serde_json::json!("1")),
+            ("of_index", serde_json::json!(-1)),
+            ("of_index", serde_json::json!(u64::from(u32::MAX) + 1)),
+            ("of_test", serde_json::json!("x".repeat(65))),
+            ("reproduced", serde_json::json!("true")),
+        ] {
+            let mut invalid_value = value.clone();
+            invalid_value[key] = invalid;
+            assert!(read::read_rerun(&invalid_value).is_err(), "{key}");
+        }
+        let mut future = value;
+        future["future"] = true.into();
+        assert_eq!(read::read_rerun(&future).unwrap(), original);
+    }
+    let session = encode_session(&max_session()).unwrap();
+    let rerun = encode(&session::rerun(&max_rerun()).unwrap());
+    assert!(session.len() + rerun.len() <= 18842);
+    assert!(read::read_json(&session).unwrap().get("rerun").is_none());
+    // The entry has the s=1 allowance even if the session did not start.
+    let mut test = tests::passing().tests.remove(0);
+    test.check = None;
+    test.class = None;
+    test.verdict = Some(r::TestVerdict::NotRun {
+        reason: r::SkipReason::InputNotValidated,
+    });
+    test.rerun = Some(r::TestRerun {
+        of_test: test.frozen.id.to_string(),
+        reproduced: None,
+        ..max_rerun()
+    });
+    let bytes = encode(&schema::test(&test).unwrap());
+    assert!(
+        bytes.len()
+            <= ReportShape {
+                interactive: true,
+                ..Default::default()
+            }
+            .test_bound()
+            .unwrap()
+    );
+    test.rerun.as_mut().unwrap().reproduced = Some(false);
+    assert!(schema::test(&test).is_err());
+    test.session = Some(Box::new(max_session()));
+    assert!(schema::test(&test).is_ok());
+    test.rerun.as_mut().unwrap().reproduced = None;
+    assert!(schema::test(&test).is_err());
 }

@@ -60,12 +60,15 @@ impl Fixture {
         self.write("problems/A/problem.toml", &format!("schema = 1\n[problem]\nid = 'local:A'\nkind = 'interactive'\n[config]\nlanguage = 'sol'\n[check]\nkind = 'interactive'\n{checker}{check_extra}\n[check.interactive]\nchecking = '{checking}'\ninteractor = {{ sources = ['interactor.int'], language = 'int', profile = 'testlib' }}\n{settings}\n"));
     }
     fn command(&self, args: &[&str], settings: &[(&str, &str)]) -> Command {
+        self.command_for("A", args, settings)
+    }
+    fn command_for(&self, problem: &str, args: &[&str], settings: &[(&str, &str)]) -> Command {
         let stdout = self.path("stdout");
         let stderr = self.path("stderr");
         let mut command = Command::new(env!("CARGO_BIN_EXE_cpf"));
         command
             .current_dir(&self.0)
-            .args(["--problem", "A"])
+            .args(["--problem", problem])
             .args(args)
             .env("HOME", self.path("user"))
             .env("USERPROFILE", self.path("user"))
@@ -85,7 +88,10 @@ impl Fixture {
         command
     }
     fn run(&self, args: &[&str], settings: &[(&str, &str)]) -> Output {
-        let mut child = self.command(args, settings).spawn().unwrap();
+        self.run_for("A", args, settings)
+    }
+    fn run_for(&self, problem: &str, args: &[&str], settings: &[(&str, &str)]) -> Output {
+        let mut child = self.command_for(problem, args, settings).spawn().unwrap();
         let until = Instant::now() + Duration::from_secs(120);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
@@ -1348,3 +1354,6 @@ fn cancellation_in_a_later_solution_lists_the_rest_and_reraises_the_signal() {
         assert!(stderr.contains("interactor-test:"), "{stderr}");
     }
 }
+
+#[path = "cli_interactive/rerun.rs"]
+mod rerun;

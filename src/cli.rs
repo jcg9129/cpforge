@@ -126,6 +126,9 @@ pub enum Command {
     },
     /// Run selected tests, or manage the problem's test catalog.
     Test {
+        /// Rerun eligible failed sessions with their recorded seeds.
+        #[arg(long, value_parser = job_id)]
+        rerun: Option<String>,
         /// Run exactly these registered ids, including disabled tests, in order.
         #[arg(long = "case", action = clap::ArgAction::Append)]
         cases: Vec<String>,
@@ -548,6 +551,12 @@ fn iteration_budget(value: &str) -> Result<u64, String> {
         .filter(|n| *n != 0)
         .ok_or_else(|| "iteration budget must be in 1..=u64::MAX".into())
 }
+fn job_id(value: &str) -> Result<String, String> {
+    crate::storage::job::JobId::parse(value)
+        .map(|_| value.to_owned())
+        .map_err(|e| e.to_string())
+}
+
 fn failure_id(value: &str) -> Result<String, String> {
     let parts: Vec<_> = value.split('-').collect();
     let decimal = |s: &str| {
