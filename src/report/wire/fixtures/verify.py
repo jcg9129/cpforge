@@ -752,13 +752,14 @@ def verify():
     assert [n["state"] for n in notes] == ["created", "existing", "absent"]
     assert all(list(n) == ["schema", "document", "platform", "problem", "path", "state"] for n in notes)
     print(f"{len(files)} golden fixtures: compact UTF-8, unique members, canonical order/prefix")
+    assert 2868 + 35 + 13 + 22 + 18 + 12 + 15 + 19 + 13 == 3015 <= 3072
     for binary in [False, True]:
         refusal = json.loads((ROOT / "refusal.json").read_bytes())
         head = header(binary)
         for key in ["job", "workspace", "problem", "result", "warnings", "warnings_dropped", "events", "timing", "persistence"]:
             refusal[key] = head[key]
         refusal["refusal"] = dict([("class", TOKEN), ("error", dict(kind=TOKEN, message=TEXT, path=native(256, binary))), ("diagnostics", [diagnostic(binary)] * 64), ("diagnostics_dropped", U32)])
-        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Measurement", measurement(), 346, 346), ("InstalledLimit", limit(), 360, 360), ("RunSummary", summary(), 6774, 7168), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 8851, 9216), ("tests entry with diagnostic", test(signal(), check()), 3002, 3072), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3002, 3072), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 6664, 6664), ("report header", head, 119638, 131072), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 103966, 106496), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 6873, 7168), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 7168)]
+        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Measurement", measurement(), 346, 346), ("InstalledLimit", limit(), 360, 360), ("RunSummary", summary(), 6774, 7168), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 8851, 9216), ("tests entry with diagnostic", test(signal(), check()), 3015, 3072), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3015, 3072), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 6664, 6664), ("report header", head, 119638, 131072), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 103966, 106496), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 6873, 7168), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 7168)]
         # Every shape uses the same header allowance.
         assert len(encode(head)) <= 131072
         for name, value, total, bound in rows:
@@ -776,7 +777,7 @@ def verify():
                value["cwd_overflow_bytes"] is None for value in cwd)
     # Exact length of a complete serialization, counting all list commas.
     actual = len(encode(header())) + 10_000 * sum(len(encode(v)) for v in [entry(), test(signal(), check()), aggregate()]) + 3 * 9999
-    table = 119638 + 12080 * 10_000
+    table = 119638 + 12093 * 10_000
     bound = shaped_bound(10_000, 10_000, 10_000)
     assert actual <= table <= bound
     print(f"10000 full entries: {actual} <= table {table} <= reservation {bound}")
@@ -1245,8 +1246,12 @@ def verify_sessions():
                 else:
                     raise AssertionError(f"accepted object in place of string at {path}")
     maximum = sizes[0]
-    for name, value, total, bound in [("session facts", maximum["facts"], 13056, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", maximum["transcript"], 347, 347), ("session", maximum, 18842, 19456)]:
-        actual = len(encode(value))
+    # The session row includes the rerun value as well as the session.
+    rerun_size = max(len(encode(rerun)) for rerun in reruns)
+    assert rerun_size == 165
+    assert 18842 + rerun_size == 19007 <= 19456
+    for name, value, total, bound in [("session facts", maximum["facts"], 13056, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", maximum["transcript"], 347, 347), ("session", maximum, 19007, 19456)]:
+        actual = len(encode(value)) + (rerun_size if name == "session" else 0)
         assert actual <= total <= bound
         print(f"{name}: {actual} <= table {total} <= bound {bound}")
     judge_sizes = json.loads((ROOT / "batch_size_vectors.json").read_bytes())

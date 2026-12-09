@@ -219,7 +219,31 @@ fn validator_rejection_and_failed_build_leave_rerun_uncompared() {
             if scenario == "validator" { 5 } else { 3 },
             &[],
         );
-        assert_eq!(verdict(&report), "not_run");
+        if scenario == "validator" {
+            // §2.12 applies B6 before the pair's skipped coverage: the
+            // validator failure decides the verdict even without a session.
+            assert_eq!(verdict(&report), "checker_failed");
+            assert_eq!(report["tests"][0]["validation"]["outcome"], "invalid");
+            assert_eq!(report["executions"][0]["role"]["kind"], "validator");
+            assert_eq!(report["executions"][0]["coverage"]["kind"], "started");
+            assert_eq!(
+                report["executions"][0]["summary"]["class"]["kind"],
+                "nonzero_exit"
+            );
+            assert_eq!(report["executions"][0]["summary"]["class"]["code"], 1);
+            for (execution, role) in report["executions"].as_array().unwrap()[1..]
+                .iter()
+                .zip(["test", "interactor"])
+            {
+                assert_eq!(execution["role"]["kind"], role);
+                assert_eq!(execution["coverage"]["kind"], "skipped");
+                assert_eq!(execution["coverage"]["reason"], "input_not_validated");
+                assert!(execution["run"].is_null());
+            }
+            assert_eq!(report["executions"].as_array().unwrap().len(), 3);
+        } else {
+            assert_eq!(verdict(&report), "not_run");
+        }
         assert!(report["tests"][0]["session"].is_null());
         assert!(report["tests"][0]["rerun"]["reproduced"].is_null());
         assert_eq!(report["tests"][0]["rerun"]["of_job"], id(&original));
@@ -304,7 +328,8 @@ fn duplicates_disabled_entries_and_case_narrowing_keep_original_order() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(lines.first().unwrap()["event"], "job_started");
+    assert_eq!(lines[0]["document"], "event_stream");
+    assert_eq!(lines[1]["event"], "job_started");
     assert_eq!(lines[lines.len() - 2]["event"], "job_finished");
     assert_eq!(lines.last().unwrap()["event"], "report");
     assert!(lines.last().unwrap()["report"]["fact"].is_null());
@@ -352,7 +377,16 @@ fn noninteractive_and_each_changed_seed_declaration_refuse_before_admission() {
         "interactor-none",
     ] {
         let f = Fixture::new();
-        f.language("echo", "wa", "accepted", "");
+        f.language(
+            "echo",
+            if scenario == "interactor-argv" {
+                "wa-argv"
+            } else {
+                "wa"
+            },
+            "accepted",
+            "",
+        );
         seed_mode(
             &f,
             if scenario == "interactor-argv" {
@@ -362,6 +396,10 @@ fn noninteractive_and_each_changed_seed_declaration_refuse_before_admission() {
             },
         );
         let original = f.report(1, &[]);
+        assert_eq!(
+            original["tests"][0]["session"]["verdict"]["kind"],
+            "rejected"
+        );
         let problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
         if scenario == "batch" {
             f.write("problems/A/problem.toml", "schema = 1\n[problem]\nid = 'local:A'\nkind = 'batch'\n[config]\nlanguage = 'sol'\n");

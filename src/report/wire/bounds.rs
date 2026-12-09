@@ -604,7 +604,9 @@ fn max_counts() -> Value {
     value
 }
 fn row(name: &str, value: &Value, sum: usize, bound: usize) {
-    let actual = encode(value).len();
+    row_size(name, encode(value).len(), sum, bound);
+}
+fn row_size(name: &str, actual: usize, sum: usize, bound: usize) {
     let oracle = format!("{name}: {actual} <= table {sum} <= bound {bound}");
     assert!(
         include_str!("fixtures/bounds.txt")
@@ -635,13 +637,13 @@ fn every_arithmetic_row_in_both_native_forms() {
         row(
             "tests entry with diagnostic",
             &max_test(max_signal(), max_diag_check()),
-            3002,
+            3015,
             3 * 1024,
         );
         row(
             "tests entry infrastructure",
             &max_test(max_class(), kind("passed")),
-            3002,
+            3015,
             3 * 1024,
         );
         row("aggregate", &max_aggregate(), 224, 256);
@@ -760,7 +762,7 @@ fn ten_thousand_full_structural_entries_fit_reserved_report() {
     }
     bytes.push(b'}');
     let len = bytes.len() - start;
-    let table = 119638 + 12080 * 10_000;
+    let table = 119638 + 12093 * 10_000;
     eprintln!("10000 executions: serialized={len}, table={table}, reserved={bound}");
     assert!(len <= table);
     assert!(len <= bound);
@@ -1385,11 +1387,14 @@ fn serialized_session_rows_and_interactive_shapes_fit_bounds() {
         353,
     );
     row("transcript", &fields("transcript"), 347, 347);
-    row("session", &session, 18842, 19456);
-    assert!(
+    // The session row also pays for a set rerun, whose null member is in
+    // the base entry. Count both values in the independent oracle row.
+    row_size(
+        "session",
         encode(&session).len()
-            + encode(&session::rerun(&session_tests::max_rerun()).unwrap()).len()
-            <= 18842
+            + encode(&session::rerun(&session_tests::max_rerun()).unwrap()).len(),
+        19007,
+        19456,
     );
     for binary in [false, true] {
         for validator in [false, true] {

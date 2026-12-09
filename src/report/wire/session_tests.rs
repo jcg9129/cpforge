@@ -1367,7 +1367,7 @@ fn test_rerun_round_trip_requires_all_members_and_canonical_bounds() {
     }
     let session = encode_session(&max_session()).unwrap();
     let rerun = encode(&session::rerun(&max_rerun()).unwrap());
-    assert!(session.len() + rerun.len() <= 18842);
+    assert!(session.len() + rerun.len() <= 19007);
     assert!(read::read_json(&session).unwrap().get("rerun").is_none());
     // The entry has the s=1 allowance even if the session did not start.
     let mut test = tests::passing().tests.remove(0);

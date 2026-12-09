@@ -16,7 +16,7 @@ fn judge(args: &[String]) -> io::Result<i32> {
     fs::write("argv.txt", format!("{args:?}"))?;
     let argv_seed = args
         .get(1)
-        .is_some_and(|s| matches!(s.as_str(), "seed-argv" | "seed-odd-argv"));
+        .is_some_and(|s| matches!(s.as_str(), "seed-argv" | "seed-odd-argv" | "wa-argv"));
     if argv_seed {
         let seed = args
             .last()
@@ -165,7 +165,7 @@ fn judge(args: &[String]) -> io::Result<i32> {
         ("wrong-answer", 1)
     } else {
         match scenario.as_str() {
-            "wa" | "chatty-wa" => ("wrong-answer", 1),
+            "wa" | "wa-argv" | "chatty-wa" => ("wrong-answer", 1),
             "pe" => ("presentation-error", 2),
             "fail" => ("fail", 3),
             "points" => ("points", 7),
