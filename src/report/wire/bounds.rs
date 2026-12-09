@@ -885,6 +885,14 @@ fn actual_engine_values_fill_every_available_cap() {
     root.termination.cleanup = p::Cleanup::Unverified {
         reason: p::UnverifiedReason::NamespaceUnknown,
     };
+    root.termination.attempts = vec![
+        p::KillAttempt {
+            at: Duration::from_micros(u64::MAX),
+            method: "cgroup_recursive_kill",
+            result: Err(i32::MIN),
+        };
+        8
+    ];
     root.timing.setup = Duration::from_micros(u64::MAX);
     root.timing.wall = Some(Duration::from_micros(u64::MAX));
     root.measurements = [

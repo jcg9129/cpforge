@@ -1220,16 +1220,39 @@ pub(crate) fn doctor(
     );
     output.push_str("supervisor runtime launch probe: not performed (no child launched)\n");
     let capabilities = crate::supervisor::capabilities();
-    for (name, cgroup) in [
-        ("cgroup memory accounting", true),
-        ("cgroup memory limit", true),
-        ("root physical footprint", false),
-        ("sampled memory limit", false),
+    for (name, probe) in [
+        (
+            "cgroup memory accounting",
+            capabilities
+                .metrics
+                .iter()
+                .find(|c| c.kind == crate::supervisor::MetricKind::PeakMemory)
+                .map(|c| &c.probe),
+        ),
+        (
+            "cgroup memory limit",
+            capabilities
+                .limits
+                .iter()
+                .find(|c| c.kind == crate::supervisor::LimitKind::CgroupMemory)
+                .map(|c| &c.probe),
+        ),
     ] {
+        match probe {
+            Some(Ok(())) => {
+                let _ = writeln!(output, "{name}: available");
+            }
+            Some(Err(reason)) => {
+                let _ = writeln!(output, "{name}: unavailable ({reason})");
+            }
+            None => unreachable!("fixed capabilities"),
+        }
+    }
+    for name in ["root physical footprint", "sampled memory limit"] {
         let _ = writeln!(
             output,
             "{name}: unavailable ({})",
-            crate::supervisor::memory_probe_reason(cgroup)
+            crate::supervisor::memory_probe_reason(false)
         );
     }
     for capability in capabilities.metrics {
@@ -1240,6 +1263,9 @@ pub(crate) fn doctor(
             }
             crate::supervisor::MetricKind::PeakRss => {
                 "wait4 ru_maxrss bytes; root and waited descendants; max of processes"
+            }
+            crate::supervisor::MetricKind::PeakMemory if capability.compiled => {
+                "memory.peak; cgroup subtree; simultaneous charged peak"
             }
             crate::supervisor::MetricKind::CpuTime => {
                 "wait4 ru_utime + ru_stime; root and waited descendants; sum"
@@ -1256,6 +1282,9 @@ pub(crate) fn doctor(
     }
     for capability in capabilities.limits {
         let method = match capability.kind {
+            crate::supervisor::LimitKind::CgroupMemory if capability.compiled => {
+                "memory.max; page-rounded; checked at each run"
+            }
             crate::supervisor::LimitKind::AddressSpace if capability.compiled => {
                 "RLIMIT_AS; page-rounded; checked at each run"
             }

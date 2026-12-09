@@ -190,6 +190,16 @@ pub fn capabilities() -> Capabilities {
     #[cfg(not(target_os = "linux"))]
     let (accounting, address_space, pidfd, procfs) =
         (unsupported(), unsupported(), unsupported(), unsupported());
+    #[cfg(target_os = "linux")]
+    let (cgroup_peak, cgroup_limit) = (
+        super::sys::cgroup::probe(true),
+        super::sys::cgroup::probe(false),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let (cgroup_peak, cgroup_limit) = (
+        Err(memory_probe_reason(true).into()),
+        Err(memory_probe_reason(true).into()),
+    );
     let linux = cfg!(target_os = "linux");
     Capabilities {
         metrics: [
@@ -202,14 +212,18 @@ pub fn capabilities() -> Capabilities {
         ]
         .into_iter()
         .map(|kind| {
-            let compiled = linux && matches!(kind, MetricKind::PeakRss | MetricKind::CpuTime);
+            let compiled = linux
+                && matches!(
+                    kind,
+                    MetricKind::PeakMemory | MetricKind::PeakRss | MetricKind::CpuTime
+                );
             Capability {
                 kind,
                 compiled,
-                probe: if compiled {
+                probe: if kind == MetricKind::PeakMemory {
+                    cgroup_peak.clone()
+                } else if compiled {
                     accounting.clone()
-                } else if kind == MetricKind::PeakMemory {
-                    Err(memory_probe_reason(true).into())
                 } else {
                     unsupported()
                 },
@@ -219,8 +233,8 @@ pub fn capabilities() -> Capabilities {
         limits: vec![
             Capability {
                 kind: LimitKind::CgroupMemory,
-                compiled: false,
-                probe: Err(memory_probe_reason(true).into()),
+                compiled: linux,
+                probe: cgroup_limit,
             },
             Capability {
                 kind: LimitKind::SampledMemory,
@@ -452,7 +466,7 @@ pub(super) fn record_usage(outcome: &mut super::RootOutcome, usage: super::sys::
     }
 }
 
-/// Placeholder probes until the platform mechanisms are installed.
+/// Reason for a memory mechanism unavailable on this platform.
 pub fn memory_probe_reason(cgroup: bool) -> &'static str {
     if cgroup && cfg!(target_os = "linux") {
         "not_delegated"
@@ -532,11 +546,15 @@ mod tests {
                 .into_iter()
                 .find(|c| c.kind == kind)
                 .unwrap();
-            assert!(!capability.compiled);
-            assert_eq!(
-                capability.probe,
-                Err(memory_probe_reason(kind == LimitKind::CgroupMemory).into())
-            );
+            if cfg!(target_os = "linux") && kind == LimitKind::CgroupMemory {
+                assert!(capability.compiled);
+            } else {
+                assert!(!capability.compiled);
+                assert_eq!(
+                    capability.probe,
+                    Err(memory_probe_reason(kind == LimitKind::CgroupMemory).into())
+                );
+            }
         }
     }
 }

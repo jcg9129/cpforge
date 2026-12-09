@@ -300,6 +300,8 @@ async fn run_checker(
         };
         *retention.metadata.lock().unwrap_or_else(|e| e.into_inner()) = Some(metadata);
         let mut resources = super::RunResources {
+            #[cfg(target_os = "linux")]
+            cgroup_marker: None,
             file_io: None,
             release: None,
             reservation,
@@ -386,6 +388,10 @@ async fn run_checker(
             return;
         }
     };
+    #[cfg(target_os = "linux")]
+    {
+        checker.spawn_options.cgroup_owner = Some(judging_spec.owner.clone());
+    }
     let spawned = match s::admit() {
         Ok(mut admission) => {
             if let Some(resources) = checker.resources.take() {

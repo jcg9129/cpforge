@@ -56,6 +56,8 @@ struct SignalLease {
 static SIGNAL_LEASES: Mutex<Vec<SignalLease>> = Mutex::new(Vec::new());
 
 pub(super) fn force_kill_active() {
+    #[cfg(target_os = "linux")]
+    crate::supervisor::sys::cgroup::force_kill_active();
     let mut leases = SIGNAL_LEASES.lock().unwrap_or_else(|e| e.into_inner());
     leases.retain(|lease| {
         let Some(capable) = lease.capable.upgrade() else {
@@ -85,6 +87,8 @@ struct Lease {
     pid: i32,
     key: u64,
     capable: Arc<Mutex<bool>>,
+    #[cfg(target_os = "linux")]
+    cgroup: Option<Arc<crate::supervisor::sys::cgroup::RunCgroup>>,
     #[cfg(all(test, target_os = "macos"))]
     skip_kill: bool,
 }
@@ -127,6 +131,8 @@ pub(in crate::supervisor) struct Root {
     #[cfg(feature = "storage-test-hooks")]
     milestones: Option<Arc<Milestones>>,
     lease: Option<Lease>,
+    #[cfg(target_os = "linux")]
+    cgroup: Option<Arc<crate::supervisor::sys::cgroup::RunCgroup>>,
     admission: Option<Admission>,
     observer: Option<sys::Observer>,
     outcome: Option<RootOutcome>,
@@ -154,7 +160,21 @@ impl Root {
         self.outcome.as_mut().expect("outcome still owned")
     }
 
+    fn record_exit(&mut self, deadline: Option<Duration>) {
+        #[cfg(target_os = "linux")]
+        freeze_memory(self.cgroup.as_deref(), self.outcome.as_mut().unwrap());
+        record_exit(self.outcome(), deadline);
+    }
+
+    pub(in crate::supervisor) fn session_memory_limit(&self) -> bool {
+        memory_limit(self.outcome.as_ref().unwrap())
+    }
+
     fn wait_failed(&mut self, error: io::Error) {
+        #[cfg(target_os = "linux")]
+        if let Some(group) = &self.cgroup {
+            request_cgroup_kill(group, self.outcome.as_mut().unwrap());
+        }
         if let Some(mut lease) = self.lease.take() {
             // On every wait error, stop using this PID immediately. Its identity
             // protection may be gone; neither Drop nor the service may retry it.
@@ -197,6 +217,8 @@ impl Drop for Root {
                         };
                         match exited {
                             Ok(true) => {
+                                #[cfg(target_os = "linux")]
+                                freeze_memory(self.cgroup.as_deref(), &mut outcome);
                                 record_exit(
                                     &mut outcome,
                                     self.controls.as_ref().map(|c| c.wall_deadline),
@@ -238,6 +260,8 @@ impl Drop for Root {
                 .expect("reserved transfer entry")
                 .transfer(Transfer {
                     key: lease.key,
+                    #[cfg(target_os = "linux")]
+                    cgroup: self.cgroup.take(),
                     lease: Some(lease),
                     physical_done: false,
                     logical_published: false,
@@ -286,6 +310,8 @@ impl Drop for Root {
                 admission.transfer(Transfer {
                     key,
                     lease: None,
+                    #[cfg(target_os = "linux")]
+                    cgroup: self.cgroup.take(),
                     outcome,
                     observer: None,
                     scan: None,
@@ -303,7 +329,12 @@ impl Drop for Root {
 }
 
 fn push_note(outcome: &mut RootOutcome, note: Note) {
-    if outcome.notes.len() < 16 && !outcome.notes.contains(&note) {
+    let cap = if cfg!(target_os = "linux") && outcome.timing.exit_observed.is_none() {
+        15
+    } else {
+        16
+    };
+    if outcome.notes.len() < cap && !outcome.notes.contains(&note) {
         outcome.notes.push(note);
     }
 }
@@ -320,17 +351,90 @@ fn request_kill(lease: &Lease, outcome: &mut RootOutcome) {
         // can exercise force exit against the registry, including descendants.
         crate::storage::crash::barrier("supervisor.before_cancel_kill");
     }
-    outcome.kill_attempts = outcome.kill_attempts.saturating_add(1);
     outcome
         .termination
         .requested_at
         .get_or_insert_with(Instant::now);
     outcome.termination.method = Some("killpg(SIGKILL)");
-    if let Err(error) = lease.kill() {
-        push_error(
-            outcome,
-            SupervisorError::Kill(error.raw_os_error().unwrap_or(0)),
-        );
+    let result = lease.kill();
+    record_kill_attempt(outcome, "killpg(SIGKILL)", &result);
+    #[cfg(target_os = "linux")]
+    if let Some(group) = &lease.cgroup {
+        request_cgroup_kill(group, outcome);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn request_cgroup_kill(
+    group: &crate::supervisor::sys::cgroup::RunCgroup,
+    outcome: &mut RootOutcome,
+) {
+    outcome
+        .termination
+        .requested_at
+        .get_or_insert_with(Instant::now);
+    let method = group.method();
+    let result = group.kill();
+    outcome.termination.method = Some(method);
+    if method != "cgroup_recursive_kill"
+        || !outcome
+            .termination
+            .attempts
+            .iter()
+            .any(|attempt| attempt.method == method)
+    {
+        record_kill_attempt(outcome, method, &result);
+    }
+}
+
+fn record_kill_attempt(outcome: &mut RootOutcome, method: &'static str, result: &io::Result<()>) {
+    outcome.kill_attempts = outcome.kill_attempts.saturating_add(1);
+    let result = result
+        .as_ref()
+        .map(|()| ())
+        .map_err(|error| error.raw_os_error().unwrap_or(libc::EIO));
+    if outcome.termination.attempts.len() < 8 {
+        outcome.termination.attempts.push(super::KillAttempt {
+            at: Instant::now().saturating_duration_since(outcome.timing.create_end),
+            method,
+            result,
+        });
+    }
+    if let Err(errno) = result {
+        push_error(outcome, SupervisorError::Kill(errno));
+    }
+}
+
+fn memory_limit(outcome: &RootOutcome) -> bool {
+    outcome
+        .notes
+        .iter()
+        .any(|note| matches!(note, Note::OomKillObserved { count, oom } if *count > 0 && *oom > 0))
+}
+
+#[cfg(target_os = "linux")]
+fn freeze_memory(
+    group: Option<&crate::supervisor::sys::cgroup::RunCgroup>,
+    outcome: &mut RootOutcome,
+) {
+    if outcome.timing.exit_observed.is_some() {
+        return;
+    }
+    if group.is_none()
+        && !outcome
+            .measurements
+            .iter()
+            .any(|m| m.kind == MetricKind::PeakMemory)
+    {
+        return;
+    }
+    let evidence = group.map_or(super::MemoryEvidence::NoCgroup, |group| group.evidence());
+    if let Some(note) = evidence.note() {
+        // The evidence slot is reserved even if diagnostics consumed the ordinary slots.
+        if outcome.notes.len() == 16 {
+            outcome.notes.pop();
+        }
+        outcome.notes.push(note);
     }
 }
 
@@ -387,6 +491,8 @@ pub(in crate::supervisor) fn spawn_with_state(
 
 pub(in crate::supervisor) struct Prepared {
     command: sys::PreparedSpawn,
+    #[cfg(target_os = "linux")]
+    cgroup: Option<Arc<crate::supervisor::sys::cgroup::RunCgroup>>,
     measurements: Vec<Measurement>,
     captures: Captures,
     limits: Vec<InstalledLimit>,
@@ -395,13 +501,16 @@ pub(in crate::supervisor) struct Prepared {
 
 pub(in crate::supervisor) fn prepare(
     mut spec: ProgramSpec,
-    admission: Admission,
+    #[allow(unused_mut)] mut admission: Admission,
     opts: &SpawnOptions,
     state: &CreationState,
 ) -> Result<Prepared, NotStarted> {
     let setup_start = Instant::now();
     state.check()?;
-    let limits = sys::prepare_limits(&spec.limits)?;
+    #[allow(unused_mut)] // Linux installs the cgroup controls after admission.
+    let mut limits = sys::prepare_limits(&spec.limits)?;
+    #[cfg(target_os = "linux")]
+    let cgroup_marker = admission.cgroup_marker.take();
     let captures = Captures::prepare(
         &mut spec.stdin,
         &mut spec.stdout,
@@ -411,12 +520,38 @@ pub(in crate::supervisor) fn prepare(
         state,
     )?;
     state.check()?;
-    let measurements = crate::supervisor::accounting::measurements(
+    #[allow(unused_mut)] // Linux records the optional setup fallback reason.
+    let mut measurements = crate::supervisor::accounting::measurements(
         &crate::supervisor::requested_metrics(&spec.measure, &spec.limits),
     );
-    let command = sys::prepare_spawn(spec, &limits, state, opts.fail_limit_install)?;
+    #[cfg(target_os = "linux")]
+    let crate::supervisor::sys::cgroup::PreparedCgroup {
+        group: cgroup,
+        placement,
+        fallback,
+    } = crate::supervisor::sys::cgroup::prepare(opts, &mut limits, cgroup_marker)?;
+    #[cfg(target_os = "linux")]
+    for metric in &mut measurements {
+        if metric.kind == MetricKind::PeakMemory {
+            metric.reason = Some(fallback.unwrap_or("accounting_failed").into());
+        }
+    }
+    let command = sys::prepare_spawn(
+        spec,
+        &limits,
+        state,
+        opts.fail_limit_install,
+        #[cfg(target_os = "linux")]
+        placement,
+        #[cfg(all(target_os = "linux", feature = "storage-test-hooks"))]
+        opts.cgroup_placement_error,
+        #[cfg(all(target_os = "linux", not(feature = "storage-test-hooks")))]
+        None,
+    )?;
     Ok(Prepared {
         command,
+        #[cfg(target_os = "linux")]
+        cgroup,
         measurements,
         captures,
         limits,
@@ -431,19 +566,14 @@ pub(in crate::supervisor) fn spawn_prepared(
 ) -> Result<Root, NotStarted> {
     let Prepared {
         command,
+        #[cfg(target_os = "linux")]
+        cgroup,
         measurements,
         mut captures,
         limits,
         setup_start,
     } = prepared;
     let mut notes = Vec::with_capacity(16);
-    if cfg!(target_os = "linux")
-        && measurements
-            .iter()
-            .any(|m| m.kind == super::MetricKind::PeakMemory)
-    {
-        notes.push(Note::MemoryNoCgroup);
-    }
     if limits.iter().any(|limit| {
         limit
             .installed
@@ -490,6 +620,8 @@ pub(in crate::supervisor) fn spawn_prepared(
         pid,
         key: admission.key(),
         capable,
+        #[cfg(target_os = "linux")]
+        cgroup: cgroup.clone(),
         #[cfg(all(test, target_os = "macos"))]
         skip_kill: false,
     };
@@ -498,6 +630,8 @@ pub(in crate::supervisor) fn spawn_prepared(
         #[cfg(feature = "storage-test-hooks")]
         milestones: opts.milestones.clone(),
         lease: Some(lease),
+        #[cfg(target_os = "linux")]
+        cgroup,
         admission: Some(admission),
         observer: None,
         opts: opts.clone(),
@@ -518,6 +652,7 @@ pub(in crate::supervisor) fn spawn_prepared(
             stop_trigger: None,
             enforced_at: None,
             termination: TerminationEvidence {
+                attempts: Vec::with_capacity(8),
                 requested_at: None,
                 method: None,
                 cleanup: Cleanup::Unverified {
@@ -614,7 +749,7 @@ pub(in crate::supervisor) async fn wait(mut root: Box<Root>, controls: RunContro
             return finish_capture(&mut root, false).await;
         }
         Ok(true) => {
-            record_exit(root.outcome(), Some(controls.wall_deadline));
+            root.record_exit(Some(controls.wall_deadline));
             if let Some(trigger) = trigger {
                 push_note(root.outcome(), Note::LateTrigger(trigger));
             }
@@ -645,7 +780,7 @@ pub(in crate::supervisor) async fn wait(mut root: Box<Root>, controls: RunContro
             request_kill(root.lease.as_ref().unwrap(), root.outcome.as_mut().unwrap());
             let reap_deadline = root.outcome().termination.requested_at.unwrap() + REAP_DEADLINE;
             match tokio::time::timeout_at(reap_deadline.into(), observe(&mut root, pid)).await {
-                Ok(Ok(())) => record_exit(root.outcome(), Some(controls.wall_deadline)),
+                Ok(Ok(())) => root.record_exit(Some(controls.wall_deadline)),
                 Ok(Err(error)) => {
                     root.wait_failed(error);
                     return finish_capture(&mut root, false).await;
@@ -690,7 +825,10 @@ async fn finish_observed(
         }
         root.cleanup_started = true;
         #[cfg(target_os = "linux")]
-        match sys::cleanup_scan(pid, root.observer.as_ref()) {
+        match root.cgroup.as_ref().map_or_else(
+            || sys::cleanup_scan(pid, root.observer.as_ref()),
+            |group| Ok(sys::CleanupScan::Cgroup(group.clone())),
+        ) {
             Ok(mut scan) => {
                 scan.set_entry_delay(root.opts.cleanup_entry_delay);
                 #[cfg(feature = "storage-test-hooks")]
@@ -724,6 +862,10 @@ async fn finish_observed(
         if let Some(stamps) = &root.outcome().milestones {
             stamps.mark(Milestone::CleanupResult);
         }
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(group) = root.cgroup.as_ref() {
+        group.finish(root.outcome.as_mut().unwrap());
     }
     root.lease.as_mut().unwrap().revoke();
     let mut backoff = 1;
@@ -825,6 +967,10 @@ async fn finish_capture(root: &mut Root, transferred: bool) -> RootOutcome {
         }
         if captures.resources_released() {
             root.captures.take();
+            #[cfg(target_os = "linux")]
+            if let Some(group) = root.cgroup.as_ref() {
+                group.finish(root.outcome.as_mut().unwrap());
+            }
             root.finalized = true;
             #[cfg(feature = "storage-test-hooks")]
             if let Some(stamps) = &root.outcome().milestones {
@@ -877,6 +1023,10 @@ async fn reap_timeout(mut root: Box<Root>) -> RootOutcome {
         };
     }
     push_note(root.outcome(), Note::Transferred);
+    #[cfg(target_os = "linux")]
+    if let Some(group) = root.cgroup.as_ref() {
+        group.finish(root.outcome.as_mut().unwrap());
+    }
     // The logical outcome is immutable. Physical ownership and a separate copy
     // of the partial record move to the service, whose result goes to the ticket.
     if let Some(captures) = &mut root.captures {
@@ -890,6 +1040,8 @@ async fn reap_timeout(mut root: Box<Root>) -> RootOutcome {
 pub(in crate::supervisor) struct Transfer {
     key: u64,
     lease: Option<Lease>,
+    #[cfg(target_os = "linux")]
+    cgroup: Option<Arc<crate::supervisor::sys::cgroup::RunCgroup>>,
     physical_done: bool,
     logical_published: bool,
     transfer_cutoff: Instant,
@@ -964,7 +1116,11 @@ impl Transfer {
         if self.outcome.timing.exit_observed.is_none() {
             match sys::observe(lease.pid) {
                 Ok(false) => return false,
-                Ok(true) => record_exit(&mut self.outcome, self.deadline),
+                Ok(true) => {
+                    #[cfg(target_os = "linux")]
+                    freeze_memory(self.cgroup.as_deref(), &mut self.outcome);
+                    record_exit(&mut self.outcome, self.deadline);
+                }
                 Err(error) => {
                     lease.revoke();
                     wait_failed(&mut self.outcome, error);
@@ -977,7 +1133,10 @@ impl Transfer {
             request_kill(lease, &mut self.outcome);
             self.cleanup_started = true;
             #[cfg(target_os = "linux")]
-            match sys::cleanup_scan(lease.pid, self.observer.as_ref()) {
+            match self.cgroup.as_ref().map_or_else(
+                || sys::cleanup_scan(lease.pid, self.observer.as_ref()),
+                |group| Ok(sys::CleanupScan::Cgroup(group.clone())),
+            ) {
                 Ok(scan) => self.scan = Some(scan),
                 Err(reason) => self.outcome.termination.cleanup = Cleanup::Unverified { reason },
             }
@@ -991,6 +1150,10 @@ impl Transfer {
                 }
                 None => return false,
             }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(group) = &self.cgroup {
+            group.finish(&mut self.outcome);
         }
         lease.revoke();
         match sys::reap(lease.pid) {
@@ -1054,7 +1217,7 @@ impl Root {
         };
         match status {
             Ok(Some(status)) => {
-                record_exit(self.outcome(), Some(wall));
+                self.record_exit(Some(wall));
                 self.outcome().status = status;
                 Ok(Some(status))
             }
@@ -1104,15 +1267,8 @@ impl Root {
             .requested_at
             .get_or_insert_with(Instant::now);
         self.outcome().termination.method = Some("kill(SIGKILL)");
-        let outcome = self.outcome();
-        outcome.kill_attempts = outcome.kill_attempts.saturating_add(1);
         let result = sys::kill_root(pid);
-        if let Err(error) = &result {
-            push_error(
-                self.outcome(),
-                SupervisorError::Kill(error.raw_os_error().unwrap_or(0)),
-            );
-        }
+        record_kill_attempt(self.outcome(), "kill(SIGKILL)", &result);
         result
     }
 }
@@ -1138,7 +1294,7 @@ pub(in crate::supervisor) async fn session_finish(
     if root.outcome().timing.exit_observed.is_none() {
         let pid = root.pid() as i32;
         match tokio::time::timeout_at(reap_deadline.into(), observe(&mut root, pid)).await {
-            Ok(Ok(())) => record_exit(root.outcome(), Some(wall)),
+            Ok(Ok(())) => root.record_exit(Some(wall)),
             Ok(Err(error)) => {
                 root.wait_failed(error);
                 return finish_capture(&mut root, false).await;
@@ -1197,7 +1353,7 @@ pub(in crate::supervisor) mod tests {
                         };
                         let pid = root.pid() as i32;
                         observe(&mut root, pid).await.unwrap();
-                        record_exit(root.outcome(), Some(controls.wall_deadline));
+                        root.record_exit(Some(controls.wall_deadline));
                         let deadline = root.outcome().timing.create_end + controls.wall_deadline;
                         note_late_triggers(root.outcome(), &controls, deadline);
                         assert!(root.outcome().stop_trigger.is_none());

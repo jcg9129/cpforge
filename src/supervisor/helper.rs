@@ -28,7 +28,12 @@ pub(crate) async fn clipboard_helper(
     };
     let creator = Creator::start()?;
     let admission = admit()?;
-    let mut root = create_root(&creator, spec, admission, &SpawnOptions::default(), cancel).await?;
+    let options = SpawnOptions {
+        #[cfg(target_os = "linux")]
+        cgroup_exempt: true,
+        ..SpawnOptions::default()
+    };
+    let mut root = create_root(&creator, spec, admission, &options, cancel).await?;
     root.inner.clipboard_helper = true;
     crate::storage::crash::clipboard_trace(format_args!("helper.created {}", root.pid()));
     let outcome = Box::new(

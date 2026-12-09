@@ -2845,6 +2845,7 @@ fn root_outcome() -> supervisor::RootOutcome {
         stop_trigger: None,
         enforced_at: None,
         termination: supervisor::TerminationEvidence {
+            attempts: Vec::with_capacity(8),
             requested_at: None,
             method: None,
             cleanup: Cleanup::Confirmed,

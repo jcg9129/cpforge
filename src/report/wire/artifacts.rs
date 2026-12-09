@@ -222,6 +222,24 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
                 "termination",
                 obj([
                     (
+                        "attempts",
+                        checked_array(&root.termination.attempts, 8, |attempt| {
+                            Ok(obj([
+                                ("at_us", dur(attempt.at)?),
+                                ("method", supervisor_token(attempt.method)?),
+                                (
+                                    "result",
+                                    match attempt.result {
+                                        Ok(()) => kind("ok"),
+                                        Err(errno) => {
+                                            obj([("kind", s("error")), ("os_error", i(errno))])
+                                        }
+                                    },
+                                ),
+                            ]))
+                        })?,
+                    ),
+                    (
                         "requested_at_us",
                         root.termination
                             .requested_at

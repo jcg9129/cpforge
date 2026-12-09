@@ -202,6 +202,8 @@ impl fmt::Debug for RunCell {
 /// One reserved cleanup slot and its preallocated transfer/result entry.
 #[derive(Debug)]
 pub struct Admission {
+    #[cfg(target_os = "linux")]
+    pub(crate) cgroup_marker: Option<crate::storage::budget::Reservation>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) file_io: Option<Box<super::file_io::FileIoSetup>>,
     bounds: &'static GlobalBounds,
@@ -264,6 +266,8 @@ fn reserve(count: usize) -> Result<Vec<Admission>, NotStarted> {
         *entry = Some(cell.clone());
         bounds.slots_in_use.fetch_add(1, Ordering::AcqRel);
         admissions.push(Admission {
+            #[cfg(target_os = "linux")]
+            cgroup_marker: None,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             file_io: None,
             bounds,
@@ -525,6 +529,8 @@ impl GlobalBounds {
         let mut workers = Vec::with_capacity(THREAD_CREDITS);
         let mut backoff = 1;
         loop {
+            #[cfg(target_os = "linux")]
+            super::sys::cgroup::poll_cleanup();
             while let Ok(worker) = transfers.try_recv() {
                 workers.push(worker);
             }

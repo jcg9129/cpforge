@@ -25,11 +25,17 @@ pub(in crate::supervisor) fn prepare_limits(
 ) -> Result<Vec<InstalledLimit>, NotStarted> {
     use LimitValidation::{Duplicate, Zero};
     let mut bytes = None;
+    let mut cgroup = None;
     for limit in limits {
         match *limit {
-            LocalLimit::JobCommit { .. }
-            | LocalLimit::CgroupMemory { .. }
-            | LocalLimit::SampledMemory { .. } => return Err(NotStarted::UnsupportedLimit),
+            LocalLimit::JobCommit { .. } | LocalLimit::SampledMemory { .. } => {
+                return Err(NotStarted::UnsupportedLimit);
+            }
+            LocalLimit::CgroupMemory { bytes: value } => {
+                if cgroup.replace(value).is_some() {
+                    return Err(NotStarted::InvalidLimit(Duplicate));
+                }
+            }
             LocalLimit::AddressSpace { bytes: value } => {
                 if bytes.replace(value).is_some() {
                     return Err(NotStarted::InvalidLimit(Duplicate));
@@ -37,10 +43,8 @@ pub(in crate::supervisor) fn prepare_limits(
             }
         }
     }
-    let Some(bytes) = bytes else {
-        return Ok(Vec::new());
-    };
-    if bytes == 0 {
+    let mut result = Vec::with_capacity(2);
+    if bytes == Some(0) || cgroup == Some(0) {
         return Err(NotStarted::InvalidLimit(Zero));
     }
     // SAFETY: sysconf has no pointer arguments and does not mutate limits.
@@ -49,11 +53,26 @@ pub(in crate::supervisor) fn prepare_limits(
         .ok()
         .filter(|page| *page > 0)
         .ok_or_else(|| NotStarted::Setup(io::Error::other("invalid page size")))?;
+    if let Some(bytes) = cgroup {
+        result.push(InstalledLimit {
+            configured: LocalLimit::CgroupMemory { bytes },
+            inherited: None,
+            normalised: crate::supervisor::normalise_limit(bytes, page, u64::MAX)
+                .map_err(NotStarted::InvalidLimit)?,
+            installed: None,
+            swap: None,
+            mechanism: "cgroup_memory_max",
+            outer: OuterRestriction::Unknown,
+        });
+    }
+    let Some(bytes) = bytes else {
+        return Ok(result);
+    };
     let normalised = crate::supervisor::normalise_limit(bytes, page, libc::RLIM_INFINITY)
         .map_err(NotStarted::InvalidLimit)?;
     let inherited =
         inherited().map_err(|error| NotStarted::Limit(error.raw_os_error().unwrap_or(0)))?;
-    Ok(vec![InstalledLimit {
+    result.push(InstalledLimit {
         swap: None,
         configured: LocalLimit::AddressSpace { bytes },
         inherited: Some((inherited.rlim_cur, inherited.rlim_max)),
@@ -61,10 +80,12 @@ pub(in crate::supervisor) fn prepare_limits(
         installed: Some(normalised.min(inherited.rlim_max)),
         mechanism: "setrlimit RLIMIT_AS",
         outer: OuterRestriction::None,
-    }])
+    });
+    Ok(result)
 }
 
 const LIMIT_PHASE: u8 = 1;
+const PLACEMENT_PHASE: u8 = 2;
 
 #[derive(Debug)]
 pub(super) struct PhasePipe {
@@ -86,7 +107,8 @@ impl PhasePipe {
                     record.len(),
                 )
             };
-            if count == record.len() as isize && record[0] == LIMIT_PHASE {
+            if count == record.len() as isize && matches!(record[0], LIMIT_PHASE | PLACEMENT_PHASE)
+            {
                 return Some(i32::from_ne_bytes(record[1..].try_into().unwrap()));
             }
             if count != -1 || io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
@@ -100,23 +122,29 @@ pub(super) fn install_on_spawn(
     command: &mut Command,
     limits: &[InstalledLimit],
     fail: bool,
+    placement: Option<i32>,
+    placement_error: Option<i32>,
 ) -> io::Result<Option<PhasePipe>> {
-    let Some(limit) = limits.first() else {
+    let limit = limits
+        .iter()
+        .find(|limit| matches!(limit.configured, LocalLimit::AddressSpace { .. }))
+        .map(|limit| {
+            let value = limit.installed.expect("admission prepared limit");
+            if fail {
+                libc::rlimit {
+                    rlim_cur: 1,
+                    rlim_max: 0,
+                }
+            } else {
+                libc::rlimit {
+                    rlim_cur: value,
+                    rlim_max: value,
+                }
+            }
+        });
+    if limit.is_none() && placement.is_none() {
         return Ok(None);
-    };
-    let value = limit.installed.expect("admission prepared limit");
-    let limit = if fail {
-        // Test-only invalid soft > hard forces the real syscall to fail EINVAL.
-        libc::rlimit {
-            rlim_cur: 1,
-            rlim_max: 0,
-        }
-    } else {
-        libc::rlimit {
-            rlim_cur: value,
-            rlim_max: value,
-        }
-    };
+    }
     let mut fds = [-1; 2];
     // SAFETY: fds is writable for both returned descriptors. Both are CLOEXEC;
     // nonblocking read ensures a spawn error can never hang the parent.
@@ -135,14 +163,51 @@ pub(super) fn install_on_spawn(
     // io::Error's allocation-free raw OS error representation. It takes no locks.
     unsafe {
         command.pre_exec(move || {
-            if libc::setrlimit(libc::RLIMIT_AS, &limit) == 0 {
+            let failure = if let Some(fd) = placement {
+                loop {
+                    // A zero hook models a short write, with EIO and no user code.
+                    let count = if placement_error.is_some() {
+                        0
+                    } else {
+                        libc::write(fd, b"0".as_ptr().cast(), 1)
+                    };
+                    if count == 1 {
+                        break None;
+                    }
+                    let errno = if count >= 0 {
+                        placement_error.filter(|e| *e != 0).unwrap_or(libc::EIO)
+                    } else {
+                        io::Error::last_os_error()
+                            .raw_os_error()
+                            .unwrap_or(libc::EIO)
+                    };
+                    if count < 0 && errno == libc::EINTR {
+                        continue;
+                    }
+                    break Some((PLACEMENT_PHASE, errno));
+                }
+            } else {
+                None
+            };
+            let failure = failure.or_else(|| {
+                let limit = limit.as_ref()?;
+                loop {
+                    if libc::setrlimit(libc::RLIMIT_AS, limit) == 0 {
+                        return None;
+                    }
+                    let errno = io::Error::last_os_error()
+                        .raw_os_error()
+                        .unwrap_or(libc::EINVAL);
+                    if errno != libc::EINTR {
+                        return Some((LIMIT_PHASE, errno));
+                    }
+                }
+            });
+            let Some((phase, errno)) = failure else {
                 return Ok(());
-            }
-            let error = io::Error::last_os_error();
-            let errno = error.raw_os_error().unwrap_or(libc::EINVAL);
-            let mut record = [LIMIT_PHASE, 0, 0, 0, 0];
+            };
+            let mut record = [phase, 0, 0, 0, 0];
             record[1..].copy_from_slice(&errno.to_ne_bytes());
-            // One atomic record, smaller than PIPE_BUF, into this child's private pipe.
             loop {
                 if libc::write(write, record.as_ptr().cast(), record.len()) != -1
                     || io::Error::last_os_error().raw_os_error() != Some(libc::EINTR)
@@ -150,9 +215,10 @@ pub(super) fn install_on_spawn(
                     break;
                 }
             }
-            Err(error)
+            Err(io::Error::from_raw_os_error(errno))
         });
     }
+
     Ok(Some(pipe))
 }
 

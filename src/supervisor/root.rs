@@ -128,7 +128,15 @@ pub enum Cleanup {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct KillAttempt {
+    pub at: Duration,
+    pub method: &'static str,
+    pub result: Result<(), i32>,
+}
+
+#[derive(Clone, Debug)]
 pub struct TerminationEvidence {
+    pub attempts: Vec<KillAttempt>,
     pub requested_at: Option<Instant>,
     pub method: Option<&'static str>,
     pub cleanup: Cleanup,
@@ -272,6 +280,16 @@ pub struct RootOutcome {
 #[doc(hidden)]
 #[derive(Clone, Debug, Default)]
 pub struct SpawnOptions {
+    #[cfg(target_os = "linux")]
+    pub cgroup_owner: Option<crate::storage::job::JobOwner>,
+    #[cfg(target_os = "linux")]
+    pub cgroup_exempt: bool,
+    #[cfg(all(target_os = "linux", feature = "storage-test-hooks"))]
+    pub cgroup_setup_error: Option<i32>,
+    #[cfg(all(target_os = "linux", feature = "storage-test-hooks"))]
+    pub cgroup_placement_error: Option<i32>,
+    #[cfg(all(target_os = "linux", feature = "storage-test-hooks"))]
+    pub cgroup_no_kill: bool,
     #[cfg(all(
         feature = "storage-test-hooks",
         any(target_os = "linux", target_os = "macos")

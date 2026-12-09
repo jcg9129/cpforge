@@ -286,6 +286,7 @@ fn root(code: i64) -> supervisor::RootOutcome {
         stop_trigger: None,
         enforced_at: None,
         termination: supervisor::TerminationEvidence {
+            attempts: Vec::with_capacity(8),
             requested_at: None,
             method: None,
             cleanup: supervisor::Cleanup::Confirmed,
@@ -1363,6 +1364,8 @@ fn stream_reservations_rollback_atomically_and_count_actual_writes() {
     let (reservation, metadata) = reserve(&budget, 10).unwrap();
     let retained_bytes = Arc::new(AtomicU64::new(0));
     let resources = RunResources {
+        #[cfg(target_os = "linux")]
+        cgroup_marker: None,
         release: None,
         #[cfg(any(
             target_os = "linux",

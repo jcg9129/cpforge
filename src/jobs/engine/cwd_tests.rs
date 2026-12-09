@@ -273,6 +273,7 @@ fn fixed(summary: &RunSummary) -> RunSummary {
             stop_trigger: None,
             enforced_at: None,
             termination: p::TerminationEvidence {
+                attempts: Vec::with_capacity(8),
                 requested_at: None,
                 method: None,
                 cleanup: p::Cleanup::Confirmed,

@@ -2301,8 +2301,14 @@ impl Context<'_> {
             let reservations =
                 reservations.filter(|_| input_reservation.as_ref().is_none_or(Result::is_ok));
             if let Some((streams, meta)) = reservations {
+                #[allow(unused_mut)] // Linux carves the marker out of the fixed metadata allowance.
+                let mut meta = meta;
+                #[cfg(target_os = "linux")]
+                let cgroup_marker = meta.split(4096);
                 metadata = Some(meta);
                 resources = Some(RunResources {
+                    #[cfg(target_os = "linux")]
+                    cgroup_marker,
                     release: None,
                     #[cfg(any(
                         target_os = "linux",

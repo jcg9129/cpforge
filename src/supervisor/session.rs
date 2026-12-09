@@ -21,6 +21,8 @@ pub enum SessionMode {
 }
 /// Job-owned reservations follow the physical root through transferred cleanup.
 pub struct SessionResources {
+    #[cfg(target_os = "linux")]
+    pub(crate) cgroup_marker: Option<crate::storage::budget::Reservation>,
     held: Box<dyn Send>,
     on_admission: Option<Box<dyn FnOnce(super::TransferTicket) + Send>>,
     retained: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -40,6 +42,8 @@ impl SessionResources {
         retained: std::sync::Arc<std::sync::atomic::AtomicU64>,
     ) -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            cgroup_marker: None,
             held: Box::new(held),
             on_admission: None,
             retained,
@@ -55,6 +59,10 @@ impl SessionResources {
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) fn bind(mut self, admission: &mut super::Admission) {
+        #[cfg(target_os = "linux")]
+        {
+            admission.cgroup_marker = self.cgroup_marker.take();
+        }
         if let Some(callback) = self.on_admission.take() {
             callback(admission.ticket());
         }
@@ -582,6 +590,10 @@ mod unix {
         let mut records: [Option<RunRecord>; 2] = [None, None];
         let mut owned = [None, None];
         // Both preparations (credits, pipes, workers) complete before creation.
+        #[cfg(target_os = "linux")]
+        for options in &mut spec.spawn_options {
+            options.cgroup_owner = spec.owner.clone();
+        }
         let prepared_s = roots::prepare(
             take_program(&mut spec.solution),
             s_admission,
@@ -776,7 +788,7 @@ mod unix {
                                 provenance: record
                                     .stop(role)
                                     .map_or(Provenance::Natural, Provenance::Stopped),
-                                memory_limit: false,
+                                memory_limit: root.session_memory_limit(),
                             });
                             first_exit.get_or_insert_with(Instant::now);
                         }
@@ -1108,7 +1120,7 @@ mod unix {
                         provenance: record
                             .stop(role)
                             .map_or(Provenance::Natural, Provenance::Stopped),
-                        memory_limit: false,
+                        memory_limit: outcome.notes.iter().any(|note| matches!(note, super::Note::OomKillObserved { count, oom } if *count > 0 && *oom > 0)),
                     });
                 }
                 pending.push(Fact::CleanupResult {

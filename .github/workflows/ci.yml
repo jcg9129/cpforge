@@ -139,6 +139,25 @@ jobs:
             "$test_binary" --exact trash::real_macos_trash_uses_nsfilemanager_with_an_empty_path --ignored --nocapture
           fi
 
+  cgroup-linux:
+    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify delegation setup offline
+        run: python3 -B -m unittest discover -s scripts -p 'test_cgroup_delegation.py'
+      - name: Build the delegated cgroup suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_binary=$(cargo test --all-features --locked --test cgroup_linux --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "cgroup_linux" and .profile.test == true) | .executable')
+          test -x "$test_binary"
+          echo "CPF_CGROUP_TEST_BINARY=$test_binary" >> "$GITHUB_ENV"
+      - name: Exercise cgroup v2 as runner in a dedicated delegation
+        run: sudo python3 -B scripts/test_cgroup_linux.py "$CPF_CGROUP_TEST_BINARY"
+
   archive-windows-trash:
     timeout-minutes: 25
     runs-on: windows-latest

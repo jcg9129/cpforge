@@ -116,6 +116,8 @@ async fn records(
         let digest = spec.digest;
         let retained_bytes = Arc::new(AtomicU64::new(0));
         let mut resources = RunResources {
+            #[cfg(target_os = "linux")]
+            cgroup_marker: None,
             #[cfg(any(
                 target_os = "linux",
                 target_os = "macos",

@@ -10,7 +10,40 @@ use tokio::io::unix::AsyncFd;
 
 #[path = "linux_proc.rs"]
 mod proc;
-pub(in crate::supervisor) use proc::CleanupScan;
+#[derive(Debug)]
+pub(in crate::supervisor) enum CleanupScan {
+    Proc(Box<proc::CleanupScan>),
+    Cgroup(std::sync::Arc<super::cgroup::RunCgroup>),
+}
+impl CleanupScan {
+    pub(in crate::supervisor) fn new(
+        path: &std::path::Path,
+        fd: Option<i32>,
+    ) -> Result<Self, super::super::UnverifiedReason> {
+        proc::CleanupScan::new(path, fd).map(|scan| Self::Proc(Box::new(scan)))
+    }
+    pub(in crate::supervisor) fn set_entry_delay(&mut self, delay: Duration) {
+        if let Self::Proc(scan) = self {
+            scan.set_entry_delay(delay);
+        }
+    }
+    #[cfg(feature = "storage-test-hooks")]
+    pub(in crate::supervisor) fn set_rescan_delay(&mut self, delay: Option<Duration>) {
+        if let Self::Proc(scan) = self {
+            scan.set_rescan_delay(delay);
+        }
+    }
+    pub(in crate::supervisor) fn poll(
+        &mut self,
+        deadline: Instant,
+        reap: Option<Instant>,
+    ) -> Option<super::super::Cleanup> {
+        match self {
+            Self::Proc(scan) => scan.poll(deadline, reap),
+            Self::Cgroup(group) => group.poll(reap.map_or(deadline, |r| r.min(deadline))),
+        }
+    }
+}
 
 pub(in crate::supervisor) type Observer = AsyncFd<OwnedFd>;
 
@@ -19,6 +52,8 @@ pub(in crate::supervisor) fn prepare_spawn(
     limits: &[InstalledLimit],
     state: &crate::supervisor::creation::CreationState,
     fail_limit_install: bool,
+    placement: Option<File>,
+    placement_error: Option<i32>,
 ) -> Result<PreparedSpawn, NotStarted> {
     state.check()?;
     let stdin = match spec.stdin {
@@ -49,21 +84,44 @@ pub(in crate::supervisor) fn prepare_spawn(
         .stdout(output(spec.stdout))
         .stderr(output(spec.stderr));
     state.check()?;
-    let phase = super::limits::install_on_spawn(&mut command, limits, fail_limit_install)
-        .map_err(NotStarted::Setup)?;
-    Ok(PreparedSpawn { command, phase })
+    let phase = super::limits::install_on_spawn(
+        &mut command,
+        limits,
+        fail_limit_install,
+        placement.as_ref().map(AsRawFd::as_raw_fd),
+        placement_error.or_else(|| {
+            if super::cgroup::fault("placement") {
+                Some(libc::EPERM)
+            } else if super::cgroup::fault("short_placement") {
+                Some(0)
+            } else {
+                None
+            }
+        }),
+    )
+    .map_err(NotStarted::Setup)?;
+    Ok(PreparedSpawn {
+        command,
+        phase,
+        _placement: placement,
+    })
 }
 
 pub(in crate::supervisor) struct PreparedSpawn {
     command: Command,
     phase: Option<super::limits::PhasePipe>,
+    _placement: Option<File>,
 }
 
 pub(in crate::supervisor) fn spawn(
     prepared: PreparedSpawn,
     #[cfg(feature = "storage-test-hooks")] gate: Option<&crate::supervisor::CreationGate>,
 ) -> Result<(i32, Instant), NotStarted> {
-    let PreparedSpawn { mut command, phase } = prepared;
+    let PreparedSpawn {
+        mut command,
+        phase,
+        _placement,
+    } = prepared;
     #[cfg(feature = "storage-test-hooks")]
     if let Some(gate) = gate {
         gate.install(&mut command);

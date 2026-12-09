@@ -16,6 +16,8 @@ use crate::supervisor::CancelToken;
 /// record. A stalled writer still owns the full reservation and job lease.
 #[derive(Debug)]
 pub struct RunResources {
+    #[cfg(target_os = "linux")]
+    pub(super) cgroup_marker: Option<Reservation>,
     #[cfg(any(
         target_os = "linux",
         target_os = "macos",
@@ -522,6 +524,18 @@ impl Executor for SupervisorExecutor {
                 release.bind(admission.ticket());
             }
             admission.file_io = resources.file_io.take();
+            #[cfg(target_os = "linux")]
+            {
+                admission.cgroup_marker = resources.cgroup_marker.take();
+            }
+            #[cfg(target_os = "linux")]
+            let options = {
+                let mut options = self.options.clone();
+                options.cgroup_owner = Some(resources._owner.clone());
+                options
+            };
+            #[cfg(not(target_os = "linux"))]
+            let options = self.options.clone();
             let retained_bytes = resources.retained_bytes.clone();
             admission.hold_resources(resources, retained_bytes);
             let raw = matches!(spec.role, super::Role::Raw);
@@ -579,7 +593,7 @@ impl Executor for SupervisorExecutor {
                     supervisor::MetricKind::CpuTime,
                 ],
             };
-            match supervisor::create_root(&self.creator, program, admission, &self.options, &cancel)
+            match supervisor::create_root(&self.creator, program, admission, &options, &cancel)
                 .await
             {
                 Ok(root) => ExecutionRecord::Started(Box::new(

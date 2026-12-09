@@ -989,6 +989,8 @@ impl Context<'_> {
         } else {
             reserve(self.budget, streams).map_or((None, None), |(reservation, metadata)| {
                 let mut resources = RunResources {
+                    #[cfg(target_os = "linux")]
+                    cgroup_marker: None,
                     reservation,
                     _owner: self.owner.clone(),
                     retained_bytes: Arc::default(),
@@ -1003,7 +1005,14 @@ impl Context<'_> {
                         (release.clone(), counter.clone());
                     release
                 });
-                let resources = c::SessionResources::new(resources, counter);
+                #[allow(unused_mut)] // Linux borrows from this run's fixed metadata allowance.
+                let mut metadata = metadata;
+                #[allow(unused_mut)]
+                let mut resources = c::SessionResources::new(resources, counter);
+                #[cfg(target_os = "linux")]
+                {
+                    resources.cgroup_marker = metadata.split(4096);
+                }
                 (
                     Some(match release {
                         Some(release) => resources.on_admission(move |ticket| release.bind(ticket)),

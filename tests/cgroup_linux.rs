@@ -1,0 +1,1413 @@
+//! Run this binary in an exclusive, writable delegation (see the cgroup CI job).
+#![cfg(all(target_os = "linux", feature = "storage-test-hooks"))]
+
+use cpforge::report::{self as r, RunClass, RunInput};
+use cpforge::storage::job::{JobLease, JobOwner};
+use cpforge::supervisor::{self as s, session as c};
+use std::fs::{self, File, OpenOptions};
+use std::future::Future;
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const LIMIT: u64 = 64 << 20;
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "cpf-cgroup-{}",
+            cpforge::build::BuildId::generate().unwrap()
+        ));
+        fs::create_dir(&root).unwrap();
+        Self(root)
+    }
+    fn path(&self, components: &[&str]) -> PathBuf {
+        components
+            .iter()
+            .fold(self.0.clone(), |path, component| path.join(component))
+    }
+    fn owner(&self, name: &str) -> JobOwner {
+        let path = self.path(&["jobs", name]);
+        fs::create_dir_all(&path).unwrap();
+        JobLease::create_and_lock(path).unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn enabled() -> bool {
+    if std::env::var_os("CPF_TEST_CGROUP").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        true
+    } else {
+        eprintln!(
+            "skipped: cgroup suite requires CPF_TEST_CGROUP=1 and an exclusive delegated cgroup"
+        );
+        false
+    }
+}
+fn script() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("cgroup_memory.py")
+}
+fn program(f: &Fixture, mode: &str) -> s::ProgramSpec {
+    s::ProgramSpec {
+        program: PathBuf::from("/usr/bin/python3"),
+        args: vec![
+            script().into_os_string(),
+            mode.into(),
+            f.path(&["signal"]).into_os_string(),
+        ],
+        cwd: f.0.clone(),
+        env: Vec::new(),
+        stdin: s::StdinSpec::Null,
+        stdout: s::OutputSpec::Null,
+        stderr: s::OutputSpec::Null,
+        limits: vec![s::LocalLimit::CgroupMemory { bytes: LIMIT }],
+        measure: vec![s::MetricKind::PeakMemory, s::MetricKind::PeakRss],
+    }
+}
+fn options(owner: &JobOwner) -> s::SpawnOptions {
+    s::SpawnOptions {
+        cgroup_owner: Some(owner.clone()),
+        ..s::SpawnOptions::default()
+    }
+}
+async fn run(spec: s::ProgramSpec, options: &s::SpawnOptions) -> s::RootOutcome {
+    let creator = s::Creator::start().unwrap();
+    let root = s::create_root(
+        &creator,
+        spec,
+        s::admit().unwrap(),
+        options,
+        &s::CancelToken::new(),
+    )
+    .await
+    .unwrap();
+    s::wait_root(
+        root,
+        s::RunControls {
+            wall_deadline: Duration::from_secs(10),
+            cancel: s::CancelToken::new(),
+            events: None,
+        },
+    )
+    .await
+}
+async fn until(mut predicate: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !predicate() {
+        assert!(Instant::now() < deadline, "cgroup condition timed out");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+fn run_test<F: Future<Output = ()>>(test: impl FnOnce() -> F + Send + 'static) {
+    let (send, receive) = std::sync::mpsc::channel();
+    let worker = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                s::init_process().unwrap();
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(test());
+            }));
+            let _ = send.send(result);
+        })
+        .unwrap();
+    match receive.recv_timeout(Duration::from_secs(300)) {
+        Ok(Ok(())) => worker.join().unwrap(),
+        Ok(Err(panic)) => std::panic::resume_unwind(panic),
+        Err(_) => {
+            eprintln!("real-time cgroup test watchdog expired");
+            std::process::abort();
+        }
+    }
+}
+fn peak(outcome: &s::RootOutcome) -> &s::Measurement {
+    outcome
+        .measurements
+        .iter()
+        .find(|m| m.kind == s::MetricKind::PeakMemory)
+        .unwrap()
+}
+fn class(outcome: &s::RootOutcome) -> RunClass {
+    r::classify_run(&RunInput::from_root(
+        outcome,
+        false,
+        [s::Exceed::Discard; 2],
+    ))
+}
+fn clean(outcome: &s::RootOutcome) {
+    assert!(outcome.errors.is_empty(), "{outcome:?}");
+    assert_eq!(outcome.termination.cleanup, s::Cleanup::Confirmed);
+}
+fn owner_path(owner: &JobOwner) -> PathBuf {
+    let marker: serde_json::Value =
+        serde_json::from_slice(&fs::read(owner.directory().join("cgroup-owner.json")).unwrap())
+            .unwrap();
+    PathBuf::from(
+        cpforge::report::wire::decode_native(&serde_json::to_vec(&marker["owner_path"]).unwrap())
+            .unwrap(),
+    )
+}
+
+// The driver itself is the sole process placed by CI. Initialize once, then
+// launch each fault case in a new delegated child node, with no root privileges.
+#[test]
+fn delegated_cgroup_suite() {
+    if !enabled() {
+        return;
+    }
+    run_test(move || async move {
+        assert_ne!(
+            unsafe { libc::geteuid() },
+            0,
+            "the delegated suite must run as runner"
+        );
+        let f = Fixture::new();
+        let owner = f.owner("driver");
+        assert!(
+            s::capabilities()
+                .limits
+                .iter()
+                .any(|c| c.kind == s::LimitKind::CgroupMemory && c.probe.is_ok())
+        );
+        let before = fs::read_to_string("/proc/self/cgroup").unwrap();
+        let first = run(program(&f, "identity"), &options(&owner)).await;
+        clean(&first);
+        let group = owner_path(&owner);
+        let first_leaf = fs::read_to_string(f.path(&["signal"])).unwrap();
+        assert_eq!(Path::new(&first_leaf).parent(), Some(group.as_path()));
+        assert_eq!(
+            fs::read_to_string(group.join("cgroup.procs"))
+                .unwrap()
+                .trim(),
+            ""
+        );
+        assert_eq!(
+            fs::read_to_string(group.parent().unwrap().join("cgroup.procs"))
+                .unwrap()
+                .trim(),
+            ""
+        );
+        assert_eq!(
+            fs::read_to_string(group.join("supervisor").join("cgroup.procs"))
+                .unwrap()
+                .trim(),
+            std::process::id().to_string()
+        );
+        assert_ne!(before, fs::read_to_string("/proc/self/cgroup").unwrap());
+        let second = run(program(&f, "identity"), &options(&owner)).await;
+        clean(&second);
+        assert_ne!(first_leaf, fs::read_to_string(f.path(&["signal"])).unwrap());
+        until(|| !Path::new(&first_leaf).exists()).await;
+        // Later planning must use the original delegation, not supervisor/.
+        assert!(
+            s::capabilities()
+                .limits
+                .iter()
+                .any(|c| c.kind == s::LimitKind::CgroupMemory && c.probe.is_ok())
+        );
+        for (index, (case, fault)) in [
+            ("peak", ""),
+            ("limits", ""),
+            ("limits", "swap_absent"),
+            ("outer", ""),
+            ("install", "swap_fail"),
+            ("install", "migrate"),
+            ("install", "owner_open"),
+            ("install", "enable"),
+            ("install", "leaf"),
+            ("install", "leaf_open"),
+            ("install", "readback"),
+            ("install", "install_missing_events"),
+            ("optional", "migrate"),
+            ("optional", "owner_open"),
+            ("optional", "enable"),
+            ("optional", "leaf"),
+            ("optional", "leaf_open"),
+            ("optional", "readback"),
+            ("optional", "install_missing_events"),
+            ("placement", "placement"),
+            ("placement", "short_placement"),
+            ("optional_placement", "placement"),
+            ("optional_placement", "short_placement"),
+            ("accounting", "missing_peak"),
+            ("accounting", "unreadable_peak"),
+            ("events", "missing_events"),
+            ("events", "unreadable_events"),
+            ("counter_policy", "events_kill_only"),
+            ("counter_policy", "events_oom_only"),
+            ("counter_policy", "events_zero"),
+            ("incomplete", "no_kill,no_kill_effect"),
+            ("session_stopped", ""),
+            ("oom", ""),
+            ("stopped", ""),
+            ("escape", ""),
+            ("escape", "no_kill"),
+            ("cancel_escape", ""),
+            ("cancel_escape", "no_kill"),
+            ("session_solution", ""),
+            ("session_judge", ""),
+            ("session_evidence", "events_kill_only"),
+            ("session_evidence", "events_oom_only"),
+            ("session_evidence", "events_zero"),
+            ("session_evidence", "missing_events"),
+            ("session_evidence", "unreadable_events"),
+            ("session_evidence", "no_owner"),
+            ("fallback", "probe_no_v2"),
+            ("fallback", "probe_read_only"),
+            ("fallback", "probe_missing_memory"),
+            ("fallback", "probe_missing_events"),
+            ("read_only", ""),
+            ("missing_memory", ""),
+            ("recovery", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let node = group.join(format!("case-{index}"));
+            fs::create_dir(&node).unwrap();
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "isolated_cgroup_case",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env("CPF_CGROUP_CASE", case)
+                .env("CPF_STORAGE_CGROUP_FAULT", fault);
+            let launcher = if case == "missing_memory" {
+                let launcher = node.join("launcher");
+                fs::create_dir(&launcher).unwrap();
+                launcher
+            } else {
+                node.clone()
+            };
+            place(&mut command, &launcher);
+            assert!(
+                bounded_status(&mut command, &node).success(),
+                "case {case}, fault {fault}"
+            );
+            remove_tree(&node);
+        }
+        let mut shared = Command::new(std::env::current_exe().unwrap());
+        shared
+            .args([
+                "--exact",
+                "isolated_cgroup_case",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("CPF_CGROUP_CASE", "shared")
+            .env("CPF_STORAGE_CGROUP_FAULT", "");
+        assert!(bounded_status(&mut shared, &group).success());
+        cli_cases(&f, &group);
+    });
+}
+
+fn place(command: &mut Command, node: &Path) {
+    let file = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_CLOEXEC)
+        .open(node.join("cgroup.procs"))
+        .unwrap();
+    // Move a dedicated child before exec; the driver/runner is never moved here.
+    unsafe {
+        command.pre_exec(move || {
+            loop {
+                let count = libc::write(file.as_raw_fd(), b"0".as_ptr().cast(), 1);
+                if count == 1 {
+                    return Ok(());
+                }
+                let error = if count >= 0 {
+                    io::Error::from_raw_os_error(libc::EIO)
+                } else {
+                    io::Error::last_os_error()
+                };
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        });
+    }
+}
+fn bounded_status(command: &mut Command, node: &Path) -> ExitStatus {
+    let mut child = command.spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if Instant::now() >= deadline {
+            let _ = fs::write(node.join("cgroup.kill"), "1");
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("cgroup subprocess watchdog: {command:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+fn remove_tree(node: &Path) {
+    if !fs::read_to_string(node.join("cgroup.events"))
+        .unwrap()
+        .lines()
+        .any(|line| line == "populated 0")
+    {
+        fs::write(node.join("cgroup.kill"), "1").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !fs::read_to_string(node.join("cgroup.events"))
+            .unwrap()
+            .lines()
+            .any(|line| line == "populated 0")
+        {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(
+        fs::read_to_string(node.join("cgroup.events"))
+            .unwrap()
+            .lines()
+            .any(|line| line == "populated 0")
+    );
+    for entry in fs::read_dir(node).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            remove_tree(&entry.path());
+        }
+    }
+    fs::remove_dir(node).unwrap();
+}
+
+#[test]
+fn isolated_cgroup_case() {
+    let Ok(case) = std::env::var("CPF_CGROUP_CASE") else {
+        eprintln!("skipped: isolated cgroup cases are launched by delegated_cgroup_suite");
+        return;
+    };
+    if !enabled() {
+        return;
+    }
+    run_test(move || async move {
+        let f = Fixture::new();
+        let owner = f.owner("case");
+        let opts = options(&owner);
+        let fault = std::env::var("CPF_STORAGE_CGROUP_FAULT").unwrap_or_default();
+        match case.as_str() {
+            "peak" => {
+                let mut spec = program(&f, "peak");
+                spec.limits.clear();
+                let outcome = run(spec, &opts).await;
+                clean(&outcome);
+                let metric = peak(&outcome);
+                assert_eq!(metric.completeness, s::Completeness::Final);
+                assert_eq!(metric.reason, None);
+                assert!(metric.value.unwrap() >= 64 << 20);
+                let rss = outcome
+                    .measurements
+                    .iter()
+                    .find(|m| m.kind == s::MetricKind::PeakRss)
+                    .unwrap()
+                    .value
+                    .unwrap();
+                assert!(metric.value.unwrap() > rss + (16 << 20), "{outcome:?}");
+            }
+            "limits" => {
+                let swap_available = own_path().join("memory.swap.max").exists();
+                let mut spec = program(&f, "exit");
+                spec.limits = vec![
+                    s::LocalLimit::CgroupMemory { bytes: LIMIT + 1 },
+                    s::LocalLimit::AddressSpace { bytes: 512 << 20 },
+                ];
+                let outcome = run(spec, &opts).await;
+                clean(&outcome);
+                let limit = &outcome.limits[0];
+                let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+                assert_eq!(limit.normalised, LIMIT + page);
+                assert_eq!(limit.installed, Some(LIMIT + page));
+                assert_eq!(limit.outer, s::OuterRestriction::Unknown);
+                assert!(outcome.limits.iter().any(|limit| matches!(
+                    limit.configured,
+                    s::LocalLimit::AddressSpace { .. }
+                ) && limit.installed == Some(512 << 20)));
+                assert_eq!(
+                    limit.swap,
+                    Some(if fault == "swap_absent" || !swap_available {
+                        s::SwapLimit::NotLimited
+                    } else {
+                        s::SwapLimit::Zero
+                    })
+                );
+            }
+            "outer" => {
+                fs::write(own_path().join("memory.max"), (128_u64 << 20).to_string()).unwrap();
+                let mut spec = program(&f, "exit");
+                spec.limits = vec![s::LocalLimit::CgroupMemory { bytes: 256 << 20 }];
+                let outcome = run(spec, &opts).await;
+                clean(&outcome);
+                assert_eq!(outcome.limits[0].installed, Some(256 << 20));
+                assert_eq!(outcome.limits[0].outer, s::OuterRestriction::Unknown);
+            }
+            "install" | "placement" | "optional_placement" => {
+                let creator = s::Creator::start().unwrap();
+                let mut spec = program(&f, "identity");
+                if case == "optional_placement" {
+                    spec.limits.clear();
+                }
+                let result = s::create_root(
+                    &creator,
+                    spec,
+                    s::admit().unwrap(),
+                    &opts,
+                    &s::CancelToken::new(),
+                )
+                .await;
+                let expected = if fault == "short_placement" {
+                    libc::EIO
+                } else if fault == "install_missing_events" {
+                    libc::ENOENT
+                } else if fault == "readback" {
+                    libc::EIO
+                } else {
+                    libc::EPERM
+                };
+                assert!(
+                    matches!(result, Err(s::CreationError::NotStarted(s::NotStarted::Limit(errno))) if errno == expected),
+                    "{result:?}"
+                );
+                assert!(
+                    !f.path(&["signal"]).exists(),
+                    "user code ran after failed installation"
+                );
+            }
+            "optional" => {
+                let mut spec = program(&f, "exit");
+                spec.limits.clear();
+                let outcome = run(spec, &opts).await;
+                assert_eq!(outcome.status, s::Termination::Exited { code: 0 });
+                assert_eq!(peak(&outcome).value, None);
+                assert_eq!(
+                    peak(&outcome).reason.as_deref(),
+                    Some(if fault == "install_missing_events" {
+                        "interface_unavailable"
+                    } else {
+                        "accounting_failed"
+                    })
+                );
+                assert!(outcome.notes.contains(&s::Note::MemoryNoCgroup));
+            }
+            "accounting" => {
+                let outcome = run(program(&f, "exit"), &opts).await;
+                clean(&outcome);
+                assert_eq!(peak(&outcome).value, None);
+                assert_eq!(
+                    peak(&outcome).reason.as_deref(),
+                    Some(if fault == "missing_peak" {
+                        "interface_unavailable"
+                    } else {
+                        "accounting_failed"
+                    })
+                );
+                assert_eq!(class(&outcome), RunClass::ExitedZero);
+            }
+            "events" => {
+                let outcome = run(program(&f, "child_oom"), &opts).await;
+                clean(&outcome);
+                assert_eq!(class(&outcome), RunClass::ExitedZero);
+                assert!(outcome.notes.contains(&if fault == "missing_events" {
+                    s::Note::MemoryEventsUnavailable
+                } else {
+                    s::Note::MemoryEventsUnreadable
+                }));
+            }
+            "counter_policy" => {
+                let outcome = run(program(&f, "exit"), &opts).await;
+                clean(&outcome);
+                assert_eq!(class(&outcome), RunClass::ExitedZero);
+                let notes = outcome
+                    .notes
+                    .iter()
+                    .any(|note| matches!(note, s::Note::OomKillObserved { .. }));
+                assert_eq!(notes, fault == "events_kill_only");
+            }
+            "incomplete" => {
+                let outcome = run(program(&f, "escape"), &opts).await;
+                assert!(
+                    matches!(outcome.termination.cleanup, s::Cleanup::Incomplete { survivors } if survivors > 0)
+                );
+                assert_eq!(peak(&outcome).completeness, s::Completeness::Partial);
+                assert_eq!(
+                    peak(&outcome).reason.as_deref(),
+                    Some("cleanup_not_confirmed")
+                );
+                assert!(matches!(class(&outcome), RunClass::Infrastructure { .. }));
+            }
+            "session_stopped" => {
+                let mut spec = c::SessionSpec::new(
+                    program(&f, "oom_then_hold"),
+                    program(&f, "hold"),
+                    Duration::from_secs(10),
+                );
+                spec.creator = Some(Arc::new(s::Creator::start().unwrap()));
+                spec.owner = Some(owner.clone());
+                let cancel = spec.cancel.clone();
+                let running = tokio::spawn(c::run_session(spec));
+                until(|| f.path(&["signal"]).exists()).await;
+                cancel.cancel();
+                let outcome = running.await.unwrap();
+                assert!(outcome.record.events().iter().any(|e| matches!(
+                    e.fact,
+                    c::Fact::RootExited {
+                        role: c::Role::S,
+                        provenance: c::Provenance::Stopped(_),
+                        memory_limit: true,
+                        ..
+                    }
+                )));
+            }
+            "oom" => {
+                let outcome = run(program(&f, "child_oom"), &opts).await;
+                clean(&outcome);
+                assert_eq!(outcome.status, s::Termination::Exited { code: 0 });
+                assert_eq!(class(&outcome), RunClass::MemoryLimit);
+                assert!(outcome.notes.iter().any(|note| matches!(note, s::Note::OomKillObserved { count, oom } if *count > 0 && *oom > 0)));
+            }
+            "stopped" => {
+                let creator = s::Creator::start().unwrap();
+                let cancel = s::CancelToken::new();
+                let root = s::create_root(
+                    &creator,
+                    program(&f, "oom_then_hold"),
+                    s::admit().unwrap(),
+                    &opts,
+                    &cancel,
+                )
+                .await
+                .unwrap();
+                until(|| f.path(&["signal"]).exists()).await;
+                cancel.cancel();
+                let outcome = s::wait_root(
+                    root,
+                    s::RunControls {
+                        wall_deadline: Duration::from_secs(10),
+                        cancel,
+                        events: None,
+                    },
+                )
+                .await;
+                clean(&outcome);
+                assert_eq!(outcome.stop_trigger, Some(s::StopTrigger::Cancelled));
+                assert!(RunInput::from_root(&outcome, false, [s::Exceed::Discard; 2]).memory_limit);
+                assert_eq!(class(&outcome), RunClass::Cancelled);
+            }
+            "cancel_escape" => {
+                let creator = s::Creator::start().unwrap();
+                let cancel = s::CancelToken::new();
+                let root = s::create_root(
+                    &creator,
+                    program(&f, "escape_hold"),
+                    s::admit().unwrap(),
+                    &opts,
+                    &cancel,
+                )
+                .await
+                .unwrap();
+                until(|| f.path(&["signal"]).exists()).await;
+                cancel.cancel();
+                let outcome = s::wait_root(
+                    root,
+                    s::RunControls {
+                        wall_deadline: Duration::from_secs(10),
+                        cancel,
+                        events: None,
+                    },
+                )
+                .await;
+                clean(&outcome);
+                assert_eq!(class(&outcome), RunClass::Cancelled);
+                let pid = fs::read_to_string(f.path(&["signal"])).unwrap();
+                assert!(
+                    fs::read_to_string(Path::new("/proc").join(pid.trim()).join("stat")).map_or(
+                        true,
+                        |stat| {
+                            stat.rsplit_once(')').unwrap().1.split_whitespace().next() == Some("Z")
+                        }
+                    )
+                );
+            }
+            "escape" => {
+                let has_kill = own_path().join("cgroup.kill").exists();
+                let outcome = run(program(&f, "escape"), &opts).await;
+                clean(&outcome);
+                assert_eq!(outcome.status, s::Termination::Exited { code: 0 });
+                let pid = fs::read_to_string(f.path(&["signal"])).unwrap();
+                let stat = Path::new("/proc").join(pid.trim()).join("stat");
+                assert!(fs::read_to_string(stat).map_or(true, |stat| {
+                    stat.rsplit_once(')').unwrap().1.split_whitespace().next() == Some("Z")
+                }));
+                let method = if fault == "no_kill" || !has_kill {
+                    "cgroup_recursive_kill"
+                } else {
+                    "cgroup_kill"
+                };
+                assert!(
+                    outcome
+                        .termination
+                        .attempts
+                        .iter()
+                        .any(|a| a.method == method && a.result.is_ok())
+                );
+                if method == "cgroup_recursive_kill" {
+                    assert_eq!(
+                        outcome
+                            .termination
+                            .attempts
+                            .iter()
+                            .filter(|a| a.method == method)
+                            .count(),
+                        1
+                    );
+                }
+            }
+            "session_evidence" => {
+                let mut solution = program(&f, "exit");
+                let mut interactor = program(&f, "hold");
+                if fault == "no_owner" {
+                    solution.limits.clear();
+                    interactor.limits.clear();
+                }
+                let mut spec = c::SessionSpec::new(solution, interactor, Duration::from_secs(10));
+                spec.creator = Some(Arc::new(s::Creator::start().unwrap()));
+                spec.owner = (fault != "no_owner").then(|| owner.clone());
+                let outcome = Box::new(c::run_session(spec).await);
+                assert!(outcome.record.events().iter().any(|event| matches!(
+                    event.fact,
+                    c::Fact::RootExited {
+                        role: c::Role::S,
+                        memory_limit: false,
+                        provenance: c::Provenance::Natural,
+                        status: s::Termination::Exited { code: 0 }
+                    }
+                )));
+                let c::RunRecord::Started(root) = &outcome.solution else {
+                    panic!("solution did not start: {outcome:?}");
+                };
+                assert!(!r::RunInput::from_root(root, false, [s::Exceed::Discard; 2]).memory_limit);
+                match fault.as_str() {
+                    "missing_events" => {
+                        assert!(root.notes.contains(&s::Note::MemoryEventsUnavailable))
+                    }
+                    "unreadable_events" => {
+                        assert!(root.notes.contains(&s::Note::MemoryEventsUnreadable))
+                    }
+                    "no_owner" => assert!(root.notes.contains(&s::Note::MemoryNoCgroup)),
+                    _ => assert_eq!(
+                        root.notes
+                            .iter()
+                            .any(|note| matches!(note, s::Note::OomKillObserved { .. })),
+                        fault == "events_kill_only"
+                    ),
+                }
+            }
+            "session_solution" | "session_judge" => {
+                session_case(&f, &owner, case == "session_judge").await
+            }
+            "shared" | "read_only" | "missing_memory" => {
+                let base = own_path();
+                let permissions = fs::metadata(&base).unwrap().permissions();
+                if case == "read_only" {
+                    fs::set_permissions(&base, fs::Permissions::from_mode(0o555)).unwrap();
+                }
+                if case == "missing_memory" {
+                    assert!(
+                        !fs::read_to_string(base.join("cgroup.controllers"))
+                            .unwrap()
+                            .split_whitespace()
+                            .any(|c| c == "memory")
+                    );
+                }
+                let controls = fs::read_to_string(base.join("cgroup.subtree_control")).unwrap();
+                assert!(
+                    s::capabilities()
+                        .limits
+                        .iter()
+                        .any(|c| c.kind == s::LimitKind::CgroupMemory && c.probe.is_err())
+                );
+                let mut spec = program(&f, "exit");
+                spec.limits = vec![s::LocalLimit::AddressSpace { bytes: 256 << 20 }];
+                let outcome = run(spec, &opts).await;
+                assert_eq!(outcome.limits[0].installed, Some(256 << 20));
+                assert_eq!(peak(&outcome).reason.as_deref(), Some("not_delegated"));
+                assert_eq!(
+                    controls,
+                    fs::read_to_string(base.join("cgroup.subtree_control")).unwrap()
+                );
+                assert!(!base.join(format!("cpf-{}", std::process::id())).exists());
+                fs::set_permissions(&base, permissions).unwrap();
+            }
+            "fallback" => {
+                assert!(
+                    s::capabilities()
+                        .limits
+                        .iter()
+                        .any(|c| c.kind == s::LimitKind::CgroupMemory && c.probe.is_err())
+                );
+                let mut spec = program(&f, "exit");
+                spec.limits.clear();
+                let outcome = run(spec, &opts).await;
+                assert_eq!(outcome.status, s::Termination::Exited { code: 0 });
+                assert_eq!(
+                    peak(&outcome).reason.as_deref(),
+                    Some(if fault == "probe_missing_events" {
+                        "interface_unavailable"
+                    } else {
+                        "not_delegated"
+                    })
+                );
+                assert!(!owner.directory().join("cgroup-owner.json").exists());
+            }
+            "recovery" => recovery_case(&f, &owner).await,
+            _ => panic!("unknown cgroup case: {case}"),
+        }
+        if fault == "leaf_open" {
+            let group = owner_path(&owner);
+            until(|| {
+                !fs::read_dir(&group).unwrap().any(|entry| {
+                    entry
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("run-")
+                })
+            })
+            .await;
+        }
+        until(|| {
+            let counters = s::debug_counters();
+            counters.slots_in_use == 0 && counters.service_pending == 0
+        })
+        .await;
+    });
+}
+
+async fn session_case(f: &Fixture, owner: &JobOwner, judge: bool) {
+    let creator = Arc::new(s::Creator::start().unwrap());
+    let mut spec = c::SessionSpec::new(
+        program(f, if judge { "hold" } else { "child_oom" }),
+        program(f, if judge { "child_oom" } else { "hold" }),
+        Duration::from_secs(10),
+    );
+    spec.creator = Some(creator);
+    spec.owner = Some(owner.clone());
+    let outcome = Box::new(c::run_session(spec).await);
+    let role = if judge { c::Role::I } else { c::Role::S };
+    let index = outcome.record.events().iter().position(|e| matches!(e.fact, c::Fact::RootExited { role: r, provenance: c::Provenance::Natural, memory_limit: true, status: s::Termination::Exited { code: 0 } } if r == role)).expect("natural OOM exit fact");
+    let teardown = outcome
+        .record
+        .events()
+        .iter()
+        .position(|e| {
+            matches!(
+                e.fact,
+                c::Fact::StopRequested {
+                    cause: c::StopCause::Teardown(c::Teardown::PeerDecided),
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert!(index < teardown);
+    assert!(
+        !outcome
+            .record
+            .events()
+            .iter()
+            .any(|e| matches!(e.fact, c::Fact::AuthorityComplete { .. }))
+    );
+}
+
+async fn recovery_case(f: &Fixture, owner: &JobOwner) {
+    let base = own_path();
+    let supervisor = base.join("recovery-supervisor");
+    fs::create_dir(&supervisor).unwrap();
+    fs::write(supervisor.join("cgroup.procs"), "0").unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", "crash_owner", "--nocapture", "--test-threads=1"])
+        .env("CPF_CGROUP_RECOVERY_ROOT", &f.0)
+        .env("CPF_STORAGE_CGROUP_FAULT", "remove_leaf");
+    place(&mut child, &base);
+    let status = bounded_status(&mut child, &base);
+    assert_eq!(status.code(), Some(23));
+    let stale = f.path(&["jobs", "stale", "cgroup-owner.json"]);
+    let marker: serde_json::Value = serde_json::from_slice(&fs::read(&stale).unwrap()).unwrap();
+    let path = PathBuf::from(
+        r::wire::decode_native(&serde_json::to_vec(&marker["owner_path"]).unwrap()).unwrap(),
+    );
+    assert!(path.exists());
+    assert!(
+        path.join("run-1").exists(),
+        "injected leaf-removal failure was not retained"
+    );
+    // A launcher can enter an internal node only with its controllers disabled.
+    // Model that manager reset after the crashed process left the base empty.
+    fs::write(path.join("cgroup.subtree_control"), "-memory").unwrap();
+    fs::write(base.join("cgroup.subtree_control"), "-memory").unwrap();
+    fs::write(base.join("cgroup.procs"), "0").unwrap();
+    fs::remove_dir(supervisor).unwrap();
+    let mut foreign = Vec::new();
+    for (offset, variation) in [
+        "uid",
+        "mount",
+        "mount_root",
+        "live",
+        "unmarked",
+        "busy",
+        "lease",
+        "identity",
+        "boot",
+        "malformed",
+        "oversize",
+        "symlink",
+        "fifo",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pid = if variation == "live" {
+            (unsafe { libc::getppid() }) as u32
+        } else {
+            4_000_000_000 + offset as u32
+        };
+        let node = base.join(format!("cpf-{pid}"));
+        fs::create_dir(&node).unwrap();
+        let job = f.owner(variation);
+        if variation != "unmarked" {
+            let mut record = marker.clone();
+            record["pid"] = pid.into();
+            record["owner_path"] =
+                serde_json::from_slice(&r::wire::encode_native(node.as_os_str())).unwrap();
+            match variation {
+                "uid" => record["uid"] = (unsafe { libc::geteuid() } + 1).into(),
+                "mount" => {
+                    record["mount_id"] =
+                        (record["mount_id"].as_str().unwrap().parse::<u64>().unwrap() + 1)
+                            .to_string()
+                            .into()
+                }
+                "mount_root" => {
+                    record["mount_root"] = serde_json::json!({"utf8":"/different-mount-root"})
+                }
+                "live" => record["start_time_ticks"] = "0".into(),
+                "identity" => record["start_time_ticks"] = "01".into(),
+                "boot" => record["boot_id"] = "unknown".into(),
+                _ => (),
+            }
+            let marker_path = job.directory().join("cgroup-owner.json");
+            match variation {
+                "malformed" => fs::write(&marker_path, b"{").unwrap(),
+                "oversize" => fs::write(&marker_path, vec![b' '; 4097]).unwrap(),
+                "symlink" => std::os::unix::fs::symlink(&stale, &marker_path).unwrap(),
+                "fifo" => {
+                    use std::os::unix::ffi::OsStrExt;
+                    let path = std::ffi::CString::new(marker_path.as_os_str().as_bytes()).unwrap();
+                    // SAFETY: path is NUL-terminated and mkfifo retains no pointer.
+                    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+                }
+                _ => fs::write(marker_path, serde_json::to_vec(&record).unwrap()).unwrap(),
+            }
+        }
+        foreign.push((node, job, variation));
+    }
+    let busy = foreign
+        .iter()
+        .find(|(_, _, kind)| *kind == "busy")
+        .unwrap()
+        .0
+        .clone();
+    let mut command = Command::new("/bin/sleep");
+    command.arg("30");
+    place(&mut command, &busy);
+    let mut busy_child = command.spawn().unwrap();
+    // Release every lease except the explicit live-lease case before recovery.
+    let keep_lease = foreign
+        .iter()
+        .find(|(_, _, kind)| *kind == "lease")
+        .unwrap()
+        .1
+        .clone();
+    let foreign: Vec<_> = foreign
+        .into_iter()
+        .map(|(node, job, kind)| {
+            let marker = job.directory().join("cgroup-owner.json");
+            drop(job);
+            (node, marker, kind)
+        })
+        .collect();
+    let old_boot_owner = f.owner("old-boot");
+    let old_boot_pid = 3_999_999_999_u32;
+    let old_boot_path = base.join(format!("cpf-{old_boot_pid}"));
+    fs::create_dir(&old_boot_path).unwrap();
+    let old_boot_marker = old_boot_owner.directory().join("cgroup-owner.json");
+    let mut old_record = marker.clone();
+    old_record["pid"] = old_boot_pid.into();
+    old_record["owner_path"] =
+        serde_json::from_slice(&r::wire::encode_native(old_boot_path.as_os_str())).unwrap();
+    let mut old_boot = old_record["boot_id"].as_str().unwrap().to_owned();
+    let replacement = if old_boot.starts_with('0') { "1" } else { "0" };
+    old_boot.replace_range(..1, replacement);
+    old_record["boot_id"] = old_boot.into();
+    fs::write(&old_boot_marker, serde_json::to_vec(&old_record).unwrap()).unwrap();
+    drop(old_boot_owner);
+    let outcome = run(program(f, "exit"), &options(owner)).await;
+    clean(&outcome);
+    assert!(!path.exists(), "empty stale owned tree was not recovered");
+    assert!(!stale.exists());
+    assert!(!old_boot_path.exists());
+    assert!(!old_boot_marker.exists());
+    for (node, marker, kind) in &foreign {
+        assert!(node.exists(), "foreign {kind} tree was removed");
+        if *kind != "unmarked" {
+            assert!(fs::symlink_metadata(marker).is_ok());
+        }
+    }
+    busy_child.kill().unwrap();
+    busy_child.wait().unwrap();
+    drop(keep_lease);
+}
+
+fn own_path() -> PathBuf {
+    let group = fs::read_to_string("/proc/self/cgroup")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("0::").map(str::to_owned))
+        .unwrap();
+    for line in fs::read_to_string("/proc/self/mountinfo").unwrap().lines() {
+        let Some((left, right)) = line.split_once(" - ") else {
+            continue;
+        };
+        if right.split_whitespace().next() != Some("cgroup2") {
+            continue;
+        }
+        let fields: Vec<_> = left.split_whitespace().collect();
+        if let Ok(relative) = Path::new(&group).strip_prefix(fields[3]) {
+            return relative
+                .components()
+                .fold(PathBuf::from(fields[4]), |path, part| path.join(part));
+        }
+    }
+    panic!("no cgroup mount");
+}
+
+#[test]
+fn crash_owner() {
+    let Some(root) = std::env::var_os("CPF_CGROUP_RECOVERY_ROOT") else {
+        return;
+    };
+    run_test(move || async move {
+        let f = Fixture(PathBuf::from(root));
+        let owner = f.owner("stale");
+        let outcome = run(program(&f, "exit"), &options(&owner)).await;
+        clean(&outcome);
+        std::process::exit(23);
+    });
+}
+
+fn cli_cases(f: &Fixture, group: &Path) {
+    let mut sequence = 0;
+    for role in ["solution", "interactor", "checker"] {
+        for checking in ["interactor", "checker", "interactor+checker"] {
+            if role == "checker" && checking == "interactor" {
+                continue;
+            }
+            for profile in ["simple", "testlib"] {
+                for unverified in [false, true] {
+                    if role == "solution" && (profile == "simple" || unverified) {
+                        continue;
+                    }
+                    sequence += 1;
+                    let root = f.path(&[&format!("cli-{sequence}")]);
+                    configure_cli(&root, role, checking, profile);
+                    let node = group.join(format!("cli-{sequence}"));
+                    fs::create_dir(&node).unwrap();
+                    let mut command = cli(&root, &["test", "--json"]);
+                    if unverified {
+                        command.env(
+                            "CPF_STORAGE_SESSION_FAULT",
+                            if role == "interactor" {
+                                "interactor_cleanup_unverified"
+                            } else {
+                                "checker_cleanup_unverified"
+                            },
+                        );
+                    }
+                    place(&mut command, &node);
+                    let status = bounded_status(&mut command, &node);
+                    let stdout = fs::read(root.join("stdout")).unwrap();
+                    let stderr = fs::read(root.join("stderr")).unwrap();
+                    assert_eq!(
+                        status.code(),
+                        Some(if role == "solution" { 1 } else { 5 }),
+                        "{}",
+                        String::from_utf8_lossy(&stderr)
+                    );
+                    let report = r::wire::read::read_json(&stdout).unwrap();
+                    let test = &report["tests"][0];
+                    assert_eq!(
+                        test["verdict"]["kind"],
+                        if role == "solution" {
+                            "memory_limit"
+                        } else {
+                            "checker_failed"
+                        },
+                        "{report}"
+                    );
+                    let session = r::wire::read::read_session(&test["session"]).unwrap();
+                    let memory_role = match role {
+                        "solution" => c::Role::S,
+                        "interactor" => c::Role::I,
+                        _ => c::Role::Checker,
+                    };
+                    assert!(session.facts.iter().any(|e| matches!(e.fact, c::Fact::RootExited { role, memory_limit: true, provenance: c::Provenance::Natural, status: s::Termination::Exited { code: 0 } } if role == memory_role)));
+                    if role != "solution" {
+                        assert!(session.facts.iter().any(|e| matches!(e.fact, c::Fact::ValidationDone { role, outcome: c::ValidationResult::NotRead } if role == memory_role)));
+                        assert!(
+                            !session
+                                .facts
+                                .iter()
+                                .any(|e| matches!(e.fact, c::Fact::AuthorityComplete { .. }))
+                        );
+                        assert!(
+                            !session
+                                .facts
+                                .iter()
+                                .any(|e| matches!(e.fact, c::Fact::Infrastructure { .. }))
+                        );
+                        assert!(matches!(
+                            session.verdict,
+                            r::SessionVerdict::CheckerFailed {
+                                class: r::JudgeFailClass::Crashed,
+                                reason: r::JudgeReason::MemoryLimit,
+                                ..
+                            }
+                        ));
+                        if role == "interactor" {
+                            assert!(!session.facts.iter().any(|e| matches!(
+                                e.fact,
+                                c::Fact::Started {
+                                    role: c::Role::Checker
+                                }
+                            )));
+                        }
+                    }
+                    let reduced = r::interactive::reduce(
+                        &session.facts,
+                        r::interactive::InteractiveAuthority {
+                            checking: session.checking,
+                            checker_profile: if profile == "simple" {
+                                r::JudgeProfile::Simple
+                            } else {
+                                r::JudgeProfile::Testlib
+                            },
+                            early_reader_close: session.early_reader_close,
+                        },
+                        r::Scoring::PassFail,
+                    );
+                    assert_eq!(reduced.verdict, session.verdict);
+                    assert_eq!(reduced.decided_by, session.decided_by);
+                    remove_tree(&node);
+                }
+            }
+        }
+    }
+    for fault in [
+        "migrate",
+        "enable",
+        "leaf",
+        "readback",
+        "install_missing_events",
+        "placement",
+        "short_placement",
+    ] {
+        sequence += 1;
+        let root = f.path(&[&format!("installation-{sequence}")]);
+        configure_cli(&root, "solution", "interactor", "testlib");
+        let node = group.join(format!("installation-{sequence}"));
+        fs::create_dir(&node).unwrap();
+        let mut command = cli(&root, &["test", "--json"]);
+        command.env("CPF_STORAGE_CGROUP_FAULT", fault);
+        place(&mut command, &node);
+        assert_eq!(
+            bounded_status(&mut command, &node).code(),
+            Some(10),
+            "{fault}: {}",
+            fs::read_to_string(root.join("stderr")).unwrap()
+        );
+        assert!(root.join(".cpforge").join("runs").exists());
+        let report = r::wire::read::read_json(&fs::read(root.join("stdout")).unwrap()).unwrap();
+        let session = r::wire::read::read_session(&report["tests"][0]["session"]).unwrap();
+        assert!(session.facts.iter().any(|event| matches!(event.fact,
+            c::Fact::NotStarted { role: c::Role::S, ref reason } if reason.kind == c::StartFailureKind::Limit
+        )), "{report}");
+        remove_tree(&node);
+    }
+    // Phase 3 must refuse before admission and leave the delegated tree intact.
+    for fault in [
+        "probe_no_v2",
+        "probe_read_only",
+        "probe_missing_memory",
+        "probe_missing_events",
+    ] {
+        sequence += 1;
+        let root = f.path(&[&format!("refusal-{sequence}")]);
+        configure_cli(&root, "solution", "interactor", "testlib");
+        let node = group.join(format!("refusal-{sequence}"));
+        fs::create_dir(&node).unwrap();
+        let controls = fs::read_to_string(node.join("cgroup.subtree_control")).unwrap();
+        let mut command = cli(&root, &["test", "--json"]);
+        command.env("CPF_STORAGE_CGROUP_FAULT", fault);
+        place(&mut command, &node);
+        assert_eq!(bounded_status(&mut command, &node).code(), Some(7));
+        assert_eq!(
+            controls,
+            fs::read_to_string(node.join("cgroup.subtree_control")).unwrap()
+        );
+        assert!(!root.join(".cpforge").join("runs").exists());
+        assert!(
+            !fs::read_dir(&node)
+                .unwrap()
+                .any(|entry| entry.unwrap().file_type().unwrap().is_dir())
+        );
+        remove_tree(&node);
+    }
+    let root = f.path(&["refusal-shared"]);
+    configure_cli(&root, "solution", "interactor", "testlib");
+    let shared = group.join("supervisor");
+    let before = fs::read_to_string(shared.join("cgroup.subtree_control")).unwrap();
+    let mut command = cli(&root, &["test", "--json"]);
+    assert_eq!(bounded_status(&mut command, &group).code(), Some(7));
+    assert_eq!(
+        before,
+        fs::read_to_string(shared.join("cgroup.subtree_control")).unwrap()
+    );
+    assert!(!root.join(".cpforge").join("runs").exists());
+    // Doctor probes are read-only and report the same real capability.
+    let root = f.path(&["doctor"]);
+    configure_cli(&root, "solution", "interactor", "testlib");
+    let node = group.join("doctor");
+    fs::create_dir(&node).unwrap();
+    let controls = fs::read_to_string(node.join("cgroup.subtree_control")).unwrap();
+    let mut command = cli(&root, &["doctor"]);
+    place(&mut command, &node);
+    assert!(bounded_status(&mut command, &node).success());
+    let output = fs::read_to_string(root.join("stdout")).unwrap();
+    assert!(
+        output.contains("cgroup memory accounting: available"),
+        "{output}"
+    );
+    assert!(
+        output.contains("cgroup memory limit: available"),
+        "{output}"
+    );
+    assert_eq!(
+        controls,
+        fs::read_to_string(node.join("cgroup.subtree_control")).unwrap()
+    );
+    remove_tree(&node);
+    for interactive in [false, true] {
+        stress_cli(f, group, interactive);
+    }
+}
+
+fn write_file(root: &Path, components: &[&str], value: &str) {
+    let path = components
+        .iter()
+        .fold(root.to_path_buf(), |path, component| path.join(component));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, value).unwrap();
+}
+fn configure_cli(root: &Path, role: &str, checking: &str, profile: &str) {
+    write_file(root, &["user.toml"], "schema = 1\n");
+    write_file(
+        root,
+        &[".cpforge", "job-seq"],
+        "schema = 1\nepoch = '0123456789abcdef0123456789abcdef'\nnext = '0'\n",
+    );
+    let fixture = serde_json::to_string(&script().to_str().unwrap()).unwrap();
+    let good_s = root.join("good-s.py");
+    let good_i = root.join("good-i.py");
+    write_file(
+        root,
+        &["good-s.py"],
+        "import sys\ns=sys.stdin.readline()\nprint(s, end='', flush=True)\n",
+    );
+    write_file(
+        root,
+        &["good-i.py"],
+        "import sys,pathlib\nprint('hello',flush=True)\nassert sys.stdin.readline()=='hello\\n'\npathlib.Path(sys.argv[2]).write_text('session-output\\n')\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='accepted'/>\")\n",
+    );
+    let mut config = String::from("schema = 1\n");
+    for (language, member) in [
+        ("sol", "solution"),
+        ("int", "interactor"),
+        ("chk", "checker"),
+    ] {
+        let argv = if member == role {
+            format!("['/usr/bin/python3', {fixture}, 'child_oom']")
+        } else if role == "checker" {
+            let path = if member == "solution" {
+                &good_s
+            } else {
+                &good_i
+            };
+            format!(
+                "['/usr/bin/python3', {}]",
+                serde_json::to_string(path.to_str().unwrap()).unwrap()
+            )
+        } else {
+            format!("['/usr/bin/python3', {fixture}, 'hold']")
+        };
+        config.push_str(&format!("[languages.{language}]\nextensions = ['{language}']\nbuild = false\n[languages.{language}.run]\nargv = {argv}\ndeadline_s = 10\nlimits = {{ cgroup_memory = {LIMIT} }}\n"));
+        write_file(
+            root,
+            &["problems", "A", &format!("main.{language}")],
+            "source\n",
+        );
+    }
+    write_file(root, &["cpforge.toml"], &config);
+    let checker = if checking == "interactor" {
+        String::new()
+    } else {
+        format!("checker = {{ sources = ['main.chk'], language = 'chk', profile = '{profile}' }}\n")
+    };
+    write_file(
+        root,
+        &["problems", "A", "problem.toml"],
+        &format!(
+            "schema = 1\n[problem]\nid = 'local:A'\nkind = 'interactive'\n[config]\nlanguage = 'sol'\n[check]\nkind = 'interactive'\n{checker}[check.interactive]\nchecking = '{checking}'\ninteractor = {{ sources = ['main.int'], language = 'int', profile = 'testlib' }}\n"
+        ),
+    );
+    write_file(
+        root,
+        &["problems", "A", "tests.toml"],
+        "schema = 1\n[[test]]\nid = 'a'\ninput = 'tests/a.in'\nanswer = 'tests/a.ans'\norigin = 'custom'\nenabled = true\n",
+    );
+    write_file(root, &["problems", "A", "tests", "a.in"], "input\n");
+    write_file(root, &["problems", "A", "tests", "a.ans"], "answer\n");
+}
+fn cli(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cpf"));
+    command
+        .current_dir(root)
+        .args(["--problem", "A", "--config"])
+        .arg(root.join("user.toml"))
+        .args(args)
+        .env_remove("CPF_STORAGE_CGROUP_FAULT")
+        .env_remove("CPF_STORAGE_SESSION_FAULT")
+        .stdin(Stdio::null())
+        .stdout(File::create(root.join("stdout")).unwrap())
+        .stderr(File::create(root.join("stderr")).unwrap());
+    command
+}
+fn stress_cli(f: &Fixture, group: &Path, interactive: bool) {
+    let name = if interactive {
+        "stress-interactive"
+    } else {
+        "stress-batch"
+    };
+    let root = f.path(&[name]);
+    configure_cli(&root, "checker", "interactor", "testlib");
+    let trace = root.join("trace");
+    let prefix = format!(
+        "import pathlib\nwith open({:?}, 'a') as f: f.write(pathlib.Path('/proc/self/cgroup').read_text().strip()+'\\n')\n",
+        trace.to_str().unwrap()
+    );
+    write_file(
+        &root,
+        &["cpforge.toml"],
+        &format!("schema = 1\n[languages.python.run]\nlimits = {{ cgroup_memory = {LIMIT} }}\n"),
+    );
+    write_file(
+        &root,
+        &["problems", "A", "gen.py"],
+        &format!("{prefix}import sys\nprint(sys.argv[-1])\n"),
+    );
+    let solution = if interactive {
+        "import sys\nprint(sys.stdin.readline(),end='',flush=True)\n"
+    } else {
+        "import sys\nsys.stdout.write(sys.stdin.read())\n"
+    };
+    for source in ["main.py", "brute.py"] {
+        write_file(
+            &root,
+            &["problems", "A", source],
+            &format!("{prefix}{solution}"),
+        );
+    }
+    let check = if interactive {
+        write_file(
+            &root,
+            &["problems", "A", "int.py"],
+            &format!(
+                "{prefix}import sys,pathlib\nprint('hello',flush=True)\nassert sys.stdin.readline()=='hello\\n'\npathlib.Path(sys.argv[2]).write_text('output\\n')\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='accepted'/>\")\n"
+            ),
+        );
+        "[check]\nkind = 'interactive'\nanswer = 'none'\n[check.interactive]\nchecking = 'interactor'\nsolution_seed = 'env'\ninteractor = { sources = ['int.py'], language = 'python', profile = 'testlib', seed = 'env' }\n"
+    } else {
+        ""
+    };
+    write_file(
+        &root,
+        &["problems", "A", "problem.toml"],
+        &format!(
+            "schema = 1\n[problem]\nid = 'local:A'\nkind = '{}'\n[config]\nlanguage = 'python'\n{check}[stress]\ngenerator = {{ sources = ['gen.py'], language = 'python' }}\nbrute = {{ sources = ['brute.py'], language = 'python' }}\n",
+            if interactive { "interactive" } else { "batch" }
+        ),
+    );
+    let node = group.join(name);
+    fs::create_dir(&node).unwrap();
+    let mut command = cli(
+        &root,
+        &[
+            "stress",
+            "--json",
+            "--iterations",
+            "2",
+            "--seed",
+            "0",
+            "--time",
+            "30s",
+        ],
+    );
+    place(&mut command, &node);
+    assert!(
+        bounded_status(&mut command, &node).success(),
+        "{}",
+        fs::read_to_string(root.join("stderr")).unwrap()
+    );
+    let trace = fs::read_to_string(trace).unwrap();
+    let leaves: std::collections::BTreeSet<_> = trace.lines().collect();
+    assert_eq!(leaves.len(), if interactive { 10 } else { 6 }, "{trace}");
+    assert!(leaves.iter().all(|path| {
+        Path::new(path.trim_start_matches("0::"))
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("run-")
+    }));
+    remove_tree(&node);
+}

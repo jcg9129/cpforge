@@ -41,6 +41,7 @@ pub(super) fn small_summary() -> e::RunSummary {
             stop_trigger: None,
             enforced_at: None,
             termination: p::TerminationEvidence {
+                attempts: Vec::with_capacity(8),
                 requested_at: None,
                 method: None,
                 cleanup: p::Cleanup::Confirmed,
@@ -1228,4 +1229,39 @@ fn stage_submission_report_matches_independent_vector() {
     assert_eq!(parsed["document"], "job_report");
     assert_eq!(parsed["command"], "submit_prep");
     assert!(serde_json::to_vec(&parsed["submission"]).unwrap().len() <= SUBMISSION_ALLOWANCE);
+}
+
+#[test]
+fn cgroup_recursive_attempt_keeps_its_result() {
+    let summary = small_summary();
+    let mut execution = summary.record.as_ref().clone();
+    let e::ExecutionRecord::Started(root) = &mut execution else {
+        unreachable!()
+    };
+    root.kill_attempts = 1;
+    root.timing.exit_observed = Some(root.timing.create_end + Duration::from_micros(2));
+    root.termination.requested_at = root.timing.exit_observed;
+    root.termination.method = Some("cgroup_recursive_kill");
+    root.termination.attempts.push(p::KillAttempt {
+        at: Duration::from_micros(2),
+        method: "cgroup_recursive_kill",
+        result: Ok(()),
+    });
+    let reference = e::ArtifactRef {
+        digest: Some([0; 32]),
+        path: None,
+        error: None,
+    };
+    let bytes = encode_record(&Record {
+        platform: "linux",
+        spec: &reference,
+        execution: &execution,
+    })
+    .unwrap();
+    let value = read::read_json(&bytes).unwrap();
+    let attempts = &value["execution"]["termination"]["attempts"];
+    assert_eq!(attempts[0]["at_us"], "2");
+    assert_eq!(attempts[0]["method"], "cgroup_recursive_kill");
+    assert_eq!(attempts[0]["result"]["kind"], "ok");
+    assert_eq!(attempts.as_array().unwrap().len(), 1);
 }

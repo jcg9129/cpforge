@@ -28,6 +28,9 @@ mod capture_file;
 pub(super) use capture_file::CaptureFile;
 
 #[cfg(target_os = "linux")]
+pub(in crate::supervisor) mod cgroup;
+
+#[cfg(target_os = "linux")]
 mod limits;
 #[cfg(target_os = "linux")]
 pub(super) use limits::{prepare_limits, probe_capabilities};
