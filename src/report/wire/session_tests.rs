@@ -1152,13 +1152,17 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
     report.tests[0].execution_count = 2;
     report.tests[0].judges[0].execution = 1;
     // Pair admission is associated with the frozen test, including skipped runs.
-    report.executions[0].plan.test = Some(report.tests[0].frozen.clone());
+    report.executions[0]
+        .plan
+        .set_test(Some(report.tests[0].frozen.clone()));
     let mut interactor = report.executions[0].clone();
     interactor.plan = crate::jobs::engine::wire_fixture_plan(
         1,
         crate::jobs::engine::Role::Interactor { test: "a".into() },
     );
-    interactor.plan.test = Some(report.tests[0].frozen.clone());
+    interactor
+        .plan
+        .set_test(Some(report.tests[0].frozen.clone()));
     interactor.plan.stage = crate::jobs::engine::Stage::Interactor;
     interactor.run = Some(crate::jobs::engine::wire_fixture_run(1));
     interactor.spec.as_mut().unwrap().path =
