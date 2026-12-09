@@ -551,8 +551,10 @@ mod tests {
 
     #[test]
     fn simple_checker_crash_is_not_an_extraction_failure() {
-        let mut record = SessionRecord::default();
-        record.checker_profile = crate::report::JudgeProfile::Simple;
+        let mut record = SessionRecord {
+            checker_profile: crate::report::JudgeProfile::Simple,
+            ..SessionRecord::default()
+        };
         record.wakeup(vec![
             Fact::Started { role: Role::S },
             Fact::Started { role: Role::I },

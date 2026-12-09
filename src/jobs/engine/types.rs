@@ -147,6 +147,11 @@ pub struct PlannedExecution {
     pub(super) stdin: Option<PathBuf>,
     pub(super) test: Option<FrozenTest>,
 }
+impl PlannedExecution {
+    pub(crate) fn test_id(&self) -> Option<&crate::tests_store::TestId> {
+        self.test.as_ref().map(|test| &test.id)
+    }
+}
 
 /// Immutable execution input submitted at admission. Persistence can retain it
 /// separately from a supervisor's physical resources.

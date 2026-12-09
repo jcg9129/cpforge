@@ -160,7 +160,7 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
             .executions
             .iter()
             .filter(|e| {
-                e.plan.test.as_ref().is_some_and(|t| t.id == test.frozen.id)
+                e.plan.test_id() == Some(&test.frozen.id)
                     && matches!(
                         e.plan.role,
                         e::Role::Test { .. } | e::Role::Interactor { .. }

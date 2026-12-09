@@ -1146,7 +1146,7 @@ async fn settle_transcript(
             _ => (reservation.bytes(), true),
         };
         reservation.commit(bytes).expect("bounded transcript");
-        retention.0 = None;
+        drop(retention.0.take());
         (Some(bytes), warning)
     }).await.unwrap_or((None, true))
 }
