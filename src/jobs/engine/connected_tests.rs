@@ -83,7 +83,16 @@ struct Case {
     points: bool,
     short_wall: bool,
     native: Option<(PathBuf, PathBuf)>,
+    preparation_cancel: Option<Preparation>,
+    setup_error: Option<Preparation>,
 }
+
+#[derive(Clone, Copy)]
+enum Preparation {
+    CheckerDirectory,
+    Scratch(Role),
+}
+
 async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<JudgedSession> {
     let job = f.job(
         if case.small_budget { 4096 } else { 256 << 20 },
@@ -98,6 +107,16 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
     let answer = job.dir.join("frozen-answer");
     std::fs::write(&input, b"input\n").unwrap();
     std::fs::write(&answer, b"answer\n").unwrap();
+    if let Some(preparation) = case.setup_error {
+        match preparation {
+            Preparation::CheckerDirectory => std::fs::write(&c_dir, b"collision").unwrap(),
+            Preparation::Scratch(role) => {
+                let cwd = if role == Role::I { &i_dir } else { &c_dir }.join("cwd");
+                std::fs::create_dir_all(&cwd).unwrap();
+                std::fs::write(cwd.join("report"), b"collision").unwrap();
+            }
+        }
+    }
     if let Some(role) = case.extraction_failure {
         let directory = if role == Role::I { &i_dir } else { &c_dir };
         std::fs::create_dir_all(directory.join("judge")).unwrap();
@@ -144,6 +163,12 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
     }
     spec.cleanup_override = case.cleanup;
     let cancel = spec.cancel.clone();
+    // The worker cancels while it owns preparation, then stays blocked until
+    // the coordinator has returned its closed record. This forces the outer
+    // Creator::prepare cancellation result without relying on scheduling.
+    let preparation_gate = case
+        .preparation_cancel
+        .map(|_| Arc::new(std::sync::Barrier::new(2)));
     let checker = case.checker.map(|(profile, scenario)| {
         let mut program = program(
             c_dir.join("cwd"),
@@ -170,7 +195,10 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
             wall_deadline: Duration::from_millis(if scenario == "hold" { 100 } else { 3000 }),
             spawn_options: s::SpawnOptions::default(),
             resources: None,
-            create_directory: false,
+            create_directory: matches!(
+                case.preparation_cancel,
+                Some(Preparation::CheckerDirectory)
+            ) || matches!(case.setup_error, Some(Preparation::CheckerDirectory)),
             directory_prepared: None,
             retention: None,
             prepared_failure: None,
@@ -197,8 +225,24 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
         arguments_prepared: false,
         checker_cleanup: case.checker_cleanup,
         before_checker: case.cancel_decision.then_some(cancel),
+        directory_cancel: preparation_gate
+            .as_ref()
+            .filter(|_| matches!(case.preparation_cancel, Some(Preparation::CheckerDirectory)))
+            .cloned(),
+        staging_cancel: case
+            .preparation_cancel
+            .and_then(|preparation| match preparation {
+                Preparation::Scratch(role) => {
+                    Some((role, preparation_gate.as_ref().unwrap().clone()))
+                }
+                Preparation::CheckerDirectory => None,
+            }),
     });
-    let outcome = run_judged_session(spec, judging).await.unwrap();
+    let outcome = run_judged_session(spec, judging).await;
+    if let Some(gate) = preparation_gate {
+        gate.wait();
+    }
+    let outcome = outcome.unwrap();
     closed(&outcome, mode);
     drop(job);
     released_budget(&budget).await;
@@ -323,6 +367,132 @@ fn closed(outcome: &JudgedSession, mode: Checking) {
         }
     }
 }
+
+#[test]
+fn cancelled_preparation_closes_without_infrastructure() {
+    isolated(
+        "cancelled_preparation_closes_without_infrastructure",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                for mode in [
+                    Checking::Interactor,
+                    Checking::Checker,
+                    Checking::InteractorChecker,
+                ] {
+                    for preparation in [
+                        Preparation::Scratch(Role::I),
+                        Preparation::CheckerDirectory,
+                        Preparation::Scratch(Role::Checker),
+                    ] {
+                        if mode == Checking::Interactor
+                            && !matches!(preparation, Preparation::Scratch(Role::I))
+                        {
+                            continue;
+                        }
+                        let outcome = run(
+                            &f,
+                            mode,
+                            "accepted",
+                            Case {
+                                checker: (mode != Checking::Interactor)
+                                    .then_some((JudgeProfile::Simple, "accepted")),
+                                preparation_cancel: Some(preparation),
+                                ..Case::default()
+                            },
+                        )
+                        .await;
+                        let events = outcome.execution.record.events();
+                        let cancel = events
+                            .iter()
+                            .find(|e| matches!(e.fact, Fact::CancelRequested))
+                            .unwrap();
+                        let roles: &[Role] = if matches!(preparation, Preparation::Scratch(Role::I))
+                        {
+                            &[Role::S, Role::I]
+                        } else {
+                            &[Role::Checker]
+                        };
+                        for role in roles {
+                            let start = events.iter().find(|e| matches!(&e.fact,
+                            Fact::NotStarted { role: r, reason }
+                                if r == role && reason.kind == s::session::StartFailureKind::CancelledBeforeStart
+                        )).unwrap();
+                            assert!(cancel.obs_seq < start.obs_seq);
+                        }
+                        assert!(
+                            !events
+                                .iter()
+                                .any(|e| matches!(e.fact, Fact::Infrastructure { .. }))
+                        );
+                        let reduced = r::interactive::reduce(
+                            events,
+                            r::interactive::InteractiveAuthority {
+                                checking: mode,
+                                checker_profile: JudgeProfile::Simple,
+                                early_reader_close: false,
+                            },
+                            r::Scoring::PassFail,
+                        );
+                        // A cancelled verdict also proves that the closed record
+                        // passed step 0 rather than becoming InternalPolicyError.
+                        assert_eq!(reduced.verdict, r::SessionVerdict::Cancelled, "{outcome:?}");
+                    }
+                }
+            })
+        },
+    );
+}
+
+#[test]
+fn preparation_io_errors_remain_infrastructure() {
+    isolated("preparation_io_errors_remain_infrastructure", || {
+        run_test(move || async move {
+            let f = Fixture::new();
+            for preparation in [
+                Preparation::CheckerDirectory,
+                Preparation::Scratch(Role::I),
+                Preparation::Scratch(Role::Checker),
+            ] {
+                let outcome = run(
+                    &f,
+                    Checking::Checker,
+                    "accepted",
+                    Case {
+                        checker: Some((JudgeProfile::Simple, "accepted")),
+                        setup_error: Some(preparation),
+                        ..Case::default()
+                    },
+                )
+                .await;
+                let events = outcome.execution.record.events();
+                assert!(
+                    !events
+                        .iter()
+                        .any(|e| matches!(e.fact, Fact::CancelRequested))
+                );
+                assert!(events.iter().any(|e| matches!(&e.fact,
+                    Fact::NotStarted { reason, .. } if reason.kind == s::session::StartFailureKind::Setup
+                )));
+                let reduced = r::interactive::reduce(
+                    events,
+                    r::interactive::InteractiveAuthority {
+                        checking: Checking::Checker,
+                        checker_profile: JudgeProfile::Simple,
+                        early_reader_close: false,
+                    },
+                    r::Scoring::PassFail,
+                );
+                assert_eq!(
+                    reduced.verdict,
+                    r::SessionVerdict::Infrastructure,
+                    "{outcome:?}"
+                );
+            }
+        })
+    });
+}
+
 #[test]
 fn never_started_pair_members_close_in_every_mode() {
     isolated("never_started_pair_members_close_in_every_mode", || {

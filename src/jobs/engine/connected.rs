@@ -53,6 +53,10 @@ pub struct SessionJudging {
     pub(super) checker_cleanup: Option<s::Cleanup>,
     #[cfg(any(test, feature = "storage-test-hooks"))]
     pub(super) before_checker: Option<s::CancelToken>,
+    #[cfg(test)]
+    pub(super) directory_cancel: Option<Arc<std::sync::Barrier>>,
+    #[cfg(test)]
+    pub(super) staging_cancel: Option<(Role, Arc<std::sync::Barrier>)>,
 }
 
 #[derive(Debug)]
@@ -294,21 +298,26 @@ async fn run_checker(
     if checker.create_directory {
         let directory = c_directory.clone();
         let owner = judging_spec.owner.clone();
-        if !matches!(
-            creator
-                .prepare(cancel, move || {
-                    let _owner = owner;
-                    std::fs::create_dir(&directory)?;
-                    std::fs::create_dir(directory.join("cwd"))?;
-                    std::fs::create_dir(directory.join("out"))
-                })
-                .await,
-            Ok(Ok(()))
-        ) {
-            checker_not_started(
-                result,
-                s::NotStarted::Setup(io::Error::other("checker directory preparation failed")),
-            );
+        #[cfg(test)]
+        let directory_cancel = judging_spec.directory_cancel.clone();
+        #[cfg(test)]
+        let worker_cancel = cancel.clone();
+        let preparation = creator
+            .prepare(cancel, move || {
+                let _owner = owner;
+                std::fs::create_dir(&directory)?;
+                #[cfg(test)]
+                if let Some(gate) = directory_cancel {
+                    worker_cancel.cancel();
+                    gate.wait();
+                }
+                std::fs::create_dir(directory.join("cwd"))?;
+                std::fs::create_dir(directory.join("out"))
+            })
+            .await
+            .and_then(|result| result.map_err(s::NotStarted::Setup));
+        if let Err(reason) = preparation {
+            checker_not_started(result, reason);
             return;
         }
         if let Some(prepared) = &checker.directory_prepared {
@@ -536,22 +545,45 @@ async fn prepare(
     let owner = config.owner.clone();
     let budget = config.budget.clone();
     let worker_cancel = cancel.clone();
+    #[cfg(test)]
+    let staging_cancel = config.staging_cancel.as_ref().and_then(|(role, gate)| {
+        (*role
+            == if output.is_some() {
+                Role::Checker
+            } else {
+                Role::I
+            })
+        .then(|| gate.clone())
+    });
     creator
         .prepare(cancel, move || {
-            std::fs::create_dir_all(&cwd)?;
+            std::fs::create_dir_all(&cwd).map_err(s::NotStarted::Setup)?;
             // A report must never be inherited from a previous run.
             if std::fs::symlink_metadata(cwd.join("report")).is_ok() {
-                return Err(io::Error::new(
+                return Err(s::NotStarted::Setup(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "judge report already exists",
-                ));
+                )));
             }
             let mut scratch = judge_files::Scratch::new(owner);
-            scratch.stage(&files, &budget, Some(&worker_cancel))?;
+            #[cfg(test)]
+            {
+                scratch.staging_cancel = staging_cancel;
+            }
+            scratch
+                .stage(&files, &budget, Some(&worker_cancel))
+                .map_err(|error| staging_error(error, &worker_cancel))?;
             Ok(scratch)
         })
         .await?
-        .map_err(s::NotStarted::Setup)
+}
+
+fn staging_error(error: io::Error, cancel: &s::CancelToken) -> s::NotStarted {
+    if error.kind() == io::ErrorKind::Interrupted && cancel.is_cancelled() {
+        s::NotStarted::CancelledBeforeStart
+    } else {
+        s::NotStarted::Setup(error)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -767,12 +799,12 @@ fn skip(record: &mut SessionRecord) {
     record.wakeup(vec![Fact::CheckerSkipped { reason }]);
 }
 fn checker_not_started(result: &mut JudgedSession, reason: s::NotStarted) {
-    if matches!(reason, s::NotStarted::CancelledBeforeStart) {
-        result.execution.record.wakeup(vec![Fact::CancelRequested]);
-    }
     checker_failure(result, StartFailure::from_reason(&reason));
 }
 fn checker_failure(result: &mut JudgedSession, reason: StartFailure) {
+    if reason.kind == StartFailureKind::CancelledBeforeStart {
+        result.execution.record.wakeup(vec![Fact::CancelRequested]);
+    }
     result.execution.record.wakeup(vec![Fact::NotStarted {
         role: Role::Checker,
         reason: reason.clone(),
@@ -866,5 +898,30 @@ async fn finish_cwd(
         }
         Err(note) => notes.push((role, note)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn committed_staging_errors_keep_their_cause() {
+        let cancel = s::CancelToken::new();
+        assert!(matches!(
+            staging_error(io::ErrorKind::Interrupted.into(), &cancel),
+            s::NotStarted::Setup(_)
+        ));
+        cancel.cancel();
+        // The worker may commit an Interrupted result before the waiter sees
+        // cancellation; it must agree with the outer prepare cancellation.
+        assert!(matches!(
+            staging_error(io::ErrorKind::Interrupted.into(), &cancel),
+            s::NotStarted::CancelledBeforeStart
+        ));
+        assert!(matches!(
+            staging_error(io::ErrorKind::PermissionDenied.into(), &cancel),
+            s::NotStarted::Setup(error) if error.kind() == io::ErrorKind::PermissionDenied
+        ));
     }
 }

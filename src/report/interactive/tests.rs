@@ -150,6 +150,65 @@ fn j_r06() {
     b.wakeup(vec![not_started(Role::Checker, StartFailureKind::Worker)]);
     b.expect(SessionVerdict::Infrastructure);
 }
+
+#[test]
+fn cancellation_during_eligible_checker_preparation_passes_step_zero() {
+    for mode in [
+        InteractiveChecking::Checker,
+        InteractiveChecking::InteractorChecker,
+    ] {
+        for profile in [JudgeProfile::Simple, JudgeProfile::Testlib] {
+            let mut b = RecordBuilder::new(mode);
+            b.authority.checker_profile = profile;
+            b.finish_role(Role::S, passed());
+            b.finish_role(Role::I, passed());
+            b.wakeup(vec![Fact::CancelRequested]);
+            b.wakeup(vec![not_started(
+                Role::Checker,
+                StartFailureKind::CancelledBeforeStart,
+            )]);
+            b.expect(SessionVerdict::Cancelled);
+            assert!(!b.has(|f| matches!(f, Fact::Infrastructure { .. })));
+
+            // A cancelled NotStarted still requires its cancellation fact.
+            b.events
+                .retain(|e| !matches!(e.fact, Fact::CancelRequested));
+            assert_policy_error(&b);
+        }
+    }
+}
+
+#[test]
+fn cancelled_checker_preparation_requires_eligibility_before_cancellation() {
+    for closed_role in [Role::S, Role::I] {
+        let mut b = checker();
+        b.finish_role(closed_role, passed());
+        b.wakeup(vec![Fact::CancelRequested]);
+        b.finish_role(
+            if closed_role == Role::S {
+                Role::I
+            } else {
+                Role::S
+            },
+            passed(),
+        );
+        b.wakeup(vec![not_started(
+            Role::Checker,
+            StartFailureKind::CancelledBeforeStart,
+        )]);
+        assert_policy_error(&b);
+    }
+    let mut b = checker();
+    b.finish_role(Role::S, passed());
+    b.finish_role(Role::I, rejected());
+    b.wakeup(vec![Fact::CancelRequested]);
+    b.wakeup(vec![not_started(
+        Role::Checker,
+        StartFailureKind::CancelledBeforeStart,
+    )]);
+    assert_policy_error(&b);
+}
+
 #[test]
 fn j_r07() {
     let mut b = normal();

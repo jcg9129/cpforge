@@ -663,6 +663,20 @@ fn checker_decision(
     if authority.checking == InteractiveChecking::Interactor {
         return Err("unplanned_checker");
     }
+    // Cancellation can interrupt preparation after an eligible start decision.
+    // Its NotStarted must follow CancelRequested, so validate that decision
+    // against the prefix before cancellation, including both pair closures.
+    let events = if matches!(fact,
+        Fact::NotStarted { role: Role::Checker, reason }
+            if reason.kind == StartFailureKind::CancelledBeforeStart
+    ) {
+        events
+            .iter()
+            .position(|e| matches!(e.fact, Fact::CancelRequested))
+            .map_or(events, |index| &events[..index])
+    } else {
+        events
+    };
     // §6.1 item 6: NotStarted closes a role without cleanup or validation.
     for role in [Role::S, Role::I] {
         if !crate::supervisor::session::role_closed(events, role) {

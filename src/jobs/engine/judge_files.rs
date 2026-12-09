@@ -57,6 +57,8 @@ pub(super) struct Scratch {
     _owner: JobOwner,
     release: super::stress::RunRelease,
     extracted: Arc<std::sync::atomic::AtomicU64>,
+    #[cfg(test)]
+    pub(super) staging_cancel: Option<Arc<std::sync::Barrier>>,
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -73,6 +75,8 @@ impl Scratch {
             _owner: owner,
             release: super::stress::RunRelease::default(),
             extracted: Arc::default(),
+            #[cfg(test)]
+            staging_cancel: None,
         }
     }
 
@@ -142,6 +146,11 @@ impl Scratch {
                 bytes: 0,
                 removed: false,
             });
+            #[cfg(test)]
+            if let Some(gate) = self.staging_cancel.take() {
+                cancel.expect("staging cancellation token").cancel();
+                gate.wait();
+            }
             let copy = self.copies.last_mut().expect("registered copy");
             if let Some(source) = &mut source {
                 let mut remaining = bytes;

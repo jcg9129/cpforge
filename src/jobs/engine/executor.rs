@@ -90,7 +90,7 @@ pub struct PreparedRun {
 }
 
 impl PreparedRun {
-    fn failed(failure: StartFailure) -> Self {
+    pub(super) fn failed(failure: StartFailure) -> Self {
         Self {
             stage: None,
             interrupted: matches!(failure.reason, NotStartedReason::CancelledBeforeStart),

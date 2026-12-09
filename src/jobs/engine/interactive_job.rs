@@ -334,10 +334,13 @@ impl Context<'_> {
                     refused: checker_refused.clone(),
                 })),
                 prepared_failure: member.failure.as_ref().map(|failure| c::StartFailure {
-                    kind: if failure.reason == NotStartedReason::SpecTooLarge {
-                        c::StartFailureKind::SpecTooLarge
-                    } else {
-                        c::StartFailureKind::Setup
+                    kind: match failure.reason {
+                        NotStartedReason::CancelledBeforeStart => {
+                            c::StartFailureKind::CancelledBeforeStart
+                        }
+                        NotStartedReason::Worker => c::StartFailureKind::Worker,
+                        NotStartedReason::SpecTooLarge => c::StartFailureKind::SpecTooLarge,
+                        _ => c::StartFailureKind::Setup,
                     },
                     code: failure.os_error.unwrap_or(0),
                     text: c::BoundedText::new("checker preparation failed"),
@@ -390,6 +393,10 @@ impl Context<'_> {
             ),
             #[cfg(any(test, feature = "storage-test-hooks"))]
             before_checker: session_fault("cancel_before_checker").then(|| self.cancel.token()),
+            #[cfg(test)]
+            directory_cancel: None,
+            #[cfg(test)]
+            staging_cancel: None,
         });
         let mut publication = Publication {
             context: self,
@@ -407,23 +414,29 @@ impl Context<'_> {
         publication.admit(0).await;
         publication.admit(1).await;
         // A preparation failure closes the pair without starting either root.
-        // Preserve each member's admitted coverage; the session infrastructure
-        // fact, rather than a judge verdict, decides the test.
+        // Preserve each member's admitted coverage and cancellation reason;
+        // genuine setup failures decide the test through infrastructure.
         let mut judged = if seed_failed
             || retention_refused
             || publication.members[..2]
                 .iter()
                 .any(|m| m.failure.is_some() || m.spec.is_none())
         {
-            let reason = if self.cancel.token().is_cancelled() {
+            let cancelled = self.cancel.token().is_cancelled()
+                || publication.members[..2].iter().any(|m| {
+                    m.failure
+                        .as_ref()
+                        .is_some_and(|f| f.reason == NotStartedReason::CancelledBeforeStart)
+                });
+            let reason = if cancelled {
                 s::NotStarted::CancelledBeforeStart
             } else {
                 s::NotStarted::Setup(std::io::Error::other("session preparation failed"))
             };
             let mut failure = c::StartFailure::from_reason(&reason);
-            if retention_refused && !self.cancel.token().is_cancelled() {
+            if retention_refused && !cancelled {
                 failure.kind = c::StartFailureKind::RetentionBudget;
-            } else if !self.cancel.token().is_cancelled()
+            } else if !cancelled
                 && publication.members[..2].iter().any(|m| {
                     m.failure
                         .as_ref()
@@ -449,7 +462,7 @@ impl Context<'_> {
                     .execution
                     .record
                     .wakeup(vec![c::Fact::CheckerSkipped {
-                        reason: if self.cancel.token().is_cancelled() {
+                        reason: if cancelled {
                             c::CheckerSkipReason::Cancelled
                         } else {
                             c::CheckerSkipReason::NotEligible
@@ -684,8 +697,8 @@ impl Context<'_> {
                         }
                     })
                     .await
-                    .unwrap_or_else(|_| PreparedRun::interrupted()),
-                None => PreparedRun::interrupted(),
+                    .unwrap_or_else(|reason| PreparedRun::failed(executor::start_failure(reason))),
+                None => PreparedRun::failed(executor::start_failure(s::NotStarted::Worker)),
             }
         } else {
             executor
