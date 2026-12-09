@@ -2540,6 +2540,7 @@ impl Context<'_> {
             invariant: Some(Invariant::RecordMissing),
         };
         let mut summary = None;
+        let mut auxiliary = Vec::new();
         // Extract judge evidence before removing staged scratch and measuring cwd.
         let judge = if matches!(plan.role, Role::Checker { .. } | Role::Validator { .. })
             || scratch.is_some()
@@ -2564,6 +2565,11 @@ impl Context<'_> {
                         policies,
                         retained: extracted_counter,
                     })
+                }),
+                iteration.as_ref().map(|_| {
+                    let release = stress::RunRelease::default();
+                    auxiliary.push(release.clone());
+                    release
                 }),
             )
             .await
@@ -2598,6 +2604,11 @@ impl Context<'_> {
                     judge.kept_bytes,
                     self.cancel.token(),
                     &self.cwd_walker,
+                    iteration.as_ref().map(|_| {
+                        let release = stress::RunRelease::default();
+                        auxiliary.push(release.clone());
+                        release
+                    }),
                     #[cfg(any(target_os = "linux", target_os = "macos"))]
                     io_state.clone(),
                     #[cfg(feature = "storage-test-hooks")]
@@ -2683,7 +2694,7 @@ impl Context<'_> {
                     release,
                     retained_bytes,
                     staging_release,
-                    auxiliary: Vec::new(),
+                    auxiliary,
                 });
             }
         }

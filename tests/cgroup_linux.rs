@@ -508,7 +508,12 @@ fn isolated_cgroup_case() {
                         "accounting_failed"
                     })
                 );
-                assert!(outcome.notes.contains(&s::Note::MemoryNoCgroup));
+                assert!(outcome.notes.iter().all(|note| !matches!(
+                    note,
+                    s::Note::OomKillObserved { .. }
+                        | s::Note::MemoryEventsUnavailable
+                        | s::Note::MemoryEventsUnreadable
+                )));
             }
             "accounting" => {
                 let outcome = run(program(&f, "exit"), &opts).await;
@@ -714,7 +719,12 @@ fn isolated_cgroup_case() {
                     "unreadable_events" => {
                         assert!(root.notes.contains(&s::Note::MemoryEventsUnreadable))
                     }
-                    "no_owner" => assert!(root.notes.contains(&s::Note::MemoryNoCgroup)),
+                    "no_owner" => assert!(root.notes.iter().all(|note| !matches!(
+                        note,
+                        s::Note::OomKillObserved { .. }
+                            | s::Note::MemoryEventsUnavailable
+                            | s::Note::MemoryEventsUnreadable
+                    ))),
                     _ => assert_eq!(
                         root.notes
                             .iter()

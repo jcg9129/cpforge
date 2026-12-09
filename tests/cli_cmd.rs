@@ -390,7 +390,13 @@ mod execution {
         );
         assert_eq!(breached["stdout"]["exceeded_at"], "5");
         assert_eq!(breached["stdout"]["stored"], "4");
-        assert_eq!(breached["notes"][0], "truncated_stdout");
+        assert!(
+            breached["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|note| note == "truncated_stdout")
+        );
         assert_eq!(w.stdout(&report, 1), b"1234");
         assert_eq!(report["result"]["verdict"], "succeeded");
         assert_eq!(report["aggregates"][0]["succeeded"], 2);

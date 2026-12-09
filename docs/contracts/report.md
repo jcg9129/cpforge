@@ -1497,13 +1497,15 @@ entry (`program`, `spec`), named by `build.execution`.
   cgroup limit. Do not use hierarchical `memory.events` or infer counters
   from status. Both counters are from the same frozen root-observation
   read (after observing exit and before recording `RootExited`, E §4.1),
-  not a later cleanup read. No run cgroup, absent counters or a failed read
-  emits respectively the token `memory_no_cgroup`,
+  not a later cleanup read. No run cgroup emits no memory-evidence note:
+  the `peak_memory` measurement's `reason` explains the absence. A run
+  cgroup with absent counters or a failed read emits respectively the token
   `memory_events_unavailable` or `memory_events_unreadable`, never a
   structured OOM note or Linux memory verdict. Reserve one of the 16
-  note slots for the structured note or this unavailability token, so
-  truncation never loses the evidence or its absence reason; at most 15
-  ordinary notes remain and excess ones increment the existing dropped count.
+  note slots only when the structured note or an unavailability token is
+  emitted, so truncation never loses that evidence or absence reason;
+  then at most 15 ordinary notes remain and excess ones increment the
+  existing dropped count. Otherwise all 16 slots hold ordinary notes.
 - `Measurement` (E §7.1): `{kind, value: u64?, unit, scope, aggregation,
   completeness, method, reason: token?, sampling: Sampling?}`, all others
   `token` except the scoped method-width exception (§3.2): kinds
@@ -3523,7 +3525,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `InstalledLimit`: `LocalLimit` + `normalised`, `inherited_soft`,
   `inherited_hard`. Notes: `oom_kill_observed{count, oom}` (one structured
   note sharing a reserved slot with the unavailability tokens
-  `memory_no_cgroup`, `memory_events_unavailable`, `memory_events_unreadable`;
+  `memory_events_unavailable`, `memory_events_unreadable`;
   every other note is a token), E §6.1 `Note` values, `truncated_stdout`,
   `truncated_stderr`, `cleanup_unverified`, `cwd_overflow`,
   `cwd_unmeasured_timeout`, `cwd_unmeasured_io`, `cwd_unmeasured_cancelled`

@@ -348,6 +348,7 @@ fn credit_refusal_is_io_and_releases_the_walker_flag() {
             while let Some(credit) = bounds.thread_credits.try_reserve(1) {
                 held.push(credit);
             }
+            let worker_release = super::super::stress::RunRelease::default();
             let result = super::super::cwd::finish(
                 engine.ready.owner.clone(),
                 tree.clone(),
@@ -355,12 +356,16 @@ fn credit_refusal_is_io_and_releases_the_walker_flag() {
                 0,
                 CancelToken::new(),
                 &walking,
+                Some(worker_release.clone()),
                 None,
                 never_walks(),
                 0,
             )
             .await;
             assert_eq!(result, Err(RunNote::CwdUnmeasuredIo));
+            tokio::time::timeout(allowance(), worker_release.wait())
+                .await
+                .expect("refused cwd worker retained its retirement barrier");
             assert!(!walking.load(Ordering::Acquire), "walker flag leaked");
             assert!(tree.join("large").is_file());
             drop(held);
@@ -372,6 +377,7 @@ fn credit_refusal_is_io_and_releases_the_walker_flag() {
                 0,
                 CancelToken::new(),
                 &walking,
+                None,
                 None,
                 None,
                 0,
@@ -398,6 +404,7 @@ fn cancellation_before_the_step_skips_it_and_keeps_the_tree() {
                 let cancel = CancelToken::new();
                 cancel.cancel();
                 let credits = supervisor::debug_counters().credits_in_use;
+                let worker_release = super::super::stress::RunRelease::default();
                 let result = super::super::cwd::finish(
                     engine.ready.owner.clone(),
                     tree.clone(),
@@ -405,12 +412,16 @@ fn cancellation_before_the_step_skips_it_and_keeps_the_tree() {
                     0,
                     cancel,
                     &walking,
+                    Some(worker_release.clone()),
                     None,
                     never_walks(),
                     0,
                 )
                 .await;
                 assert_eq!(result, Err(RunNote::CwdUnmeasuredCancelled));
+                tokio::time::timeout(allowance(), worker_release.wait())
+                    .await
+                    .expect("cancelled cwd worker retained its retirement barrier");
                 // No worker was credited; an over-cap tree is kept.
                 assert_eq!(supervisor::debug_counters().credits_in_use, credits);
                 assert!(!walking.load(Ordering::Acquire));
@@ -453,6 +464,7 @@ fn dropped_wait_transfers_a_clearing_walker_that_finishes_its_clear() {
                 }));
                 let walking = Arc::new(AtomicBool::new(false));
                 let cancel = CancelToken::new();
+                let worker_release = super::super::stress::RunRelease::default();
                 let mut future = Box::pin(super::super::cwd::finish(
                     owner,
                     tree.clone(),
@@ -460,6 +472,7 @@ fn dropped_wait_transfers_a_clearing_walker_that_finishes_its_clear() {
                     0,
                     cancel.clone(),
                     &walking,
+                    Some(worker_release.clone()),
                     None,
                     Some(observation),
                     0,
@@ -494,7 +507,19 @@ fn dropped_wait_transfers_a_clearing_walker_that_finishes_its_clear() {
                     "lease accounting released early"
                 );
                 assert!(tree.join("large").is_file());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(20), worker_release.wait())
+                        .await
+                        .is_err(),
+                    "cwd retirement barrier released while the worker was blocked"
+                );
                 drop(release);
+                tokio::time::timeout(allowance(), worker_release.wait())
+                    .await
+                    .expect("cwd worker did not return its credit before retirement");
+                let counters = supervisor::debug_counters();
+                assert_eq!(counters.credits_in_use, 1); // cleanup service only
+                assert_eq!(counters.service_pending, 0);
                 idle().await;
                 // The transferred walker completed its clear after the waiter
                 // returned, then released the flag, lease and accounting.
@@ -642,6 +667,7 @@ fn judge_evidence_and_removal_do_not_need_a_post_run_credit() {
                     &walking,
                     &mut executor,
                     None,
+                    None,
                 )
                 .await;
                 assert!(!walking.load(Ordering::Acquire));
@@ -661,6 +687,7 @@ fn judge_evidence_and_removal_do_not_need_a_post_run_credit() {
                         0,
                         CancelToken::new(),
                         &walking,
+                        None,
                         None,
                         None,
                         0,
@@ -732,6 +759,7 @@ fn stalled_judge_scratch_is_bounded_with_and_without_a_post_run_credit() {
                             Some(scratch),
                             &walking,
                             &mut executor,
+                            None,
                             None,
                         ),
                     )

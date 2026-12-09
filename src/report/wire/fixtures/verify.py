@@ -658,7 +658,7 @@ def memory_vectors():
         vectors.append(dict(kind="peak_memory", value=U64, unit="bytes", scope=scope, aggregation=aggregation, completeness="partial" if sampled else "final", method=method, reason="sampled" if sampled else None, sampling=stats))
     for kind, mechanism, swap in [("cgroup_memory", "cgroup_memory_max", "zero"), ("cgroup_memory", "cgroup_memory_max", "not_limited"), ("sampled_memory", "sampled_phys_footprint", None)]:
         vectors.append(dict(kind=kind, configured="4097", installed="8192", mechanism=mechanism, swap=swap, outer=dict(kind="none" if kind == "sampled_memory" else "unknown"), normalised="8192", inherited_soft=None, inherited_hard=None))
-    return vectors + [dict(kind="memory_sample_limit", bytes=U64), dict(kind="oom_kill_observed", count="1", oom="0"), "memory_no_cgroup", "memory_events_unavailable", "memory_events_unreadable"]
+    return vectors + [dict(kind="memory_sample_limit", bytes=U64), dict(kind="oom_kill_observed", count="1", oom="0"), "memory_events_unavailable", "memory_events_unreadable"]
 
 
 def memory_measurement_read(value):

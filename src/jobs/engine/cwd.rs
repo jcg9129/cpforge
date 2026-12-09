@@ -30,6 +30,7 @@ fn absent(error: &crate::storage::StorageError) -> bool {
 }
 
 // The two test-hook arguments exist only with the storage-test-hooks feature.
+// The release callback tracks physical worker completion for stress retirement.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn finish(
     owner: JobOwner,
@@ -38,12 +39,14 @@ pub(super) async fn finish(
     excluded: u64,
     cancel: CancelToken,
     walking: &Arc<AtomicBool>,
+    release: Option<super::stress::RunRelease>,
     #[cfg(any(target_os = "linux", target_os = "macos"))] io: Option<
         crate::supervisor::file_io::FileIoState,
     >,
     #[cfg(feature = "storage-test-hooks")] observation: Option<super::Observation>,
     #[cfg(feature = "storage-test-hooks")] execution: u32,
 ) -> Result<Option<u64>, RunNote> {
+    let release = release.map(super::executor::PreparationRelease);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::sync::atomic::Ordering;
@@ -61,7 +64,7 @@ pub(super) async fn finish(
         let walking = Walking(walking.clone());
         let worker_cancel = cancel.clone();
         let worker_deadline = deadline.into_std();
-        crate::supervisor::post_run(&cancel, deadline, move || {
+        let work = move || {
             let _walking = walking;
             // Keep the lease (and its retained-byte accounting) with the actual
             // walker, including after timeout, cancellation or future drop.
@@ -137,13 +140,19 @@ pub(super) async fn finish(
                 return Err(RunNote::CwdUnmeasuredIo);
             }
             Ok(Some(bytes))
-        })
-        .await?
+        };
+        match release {
+            Some(release) => {
+                crate::supervisor::post_run_observed(&cancel, deadline, work, move || drop(release))
+                    .await?
+            }
+            None => crate::supervisor::post_run(&cancel, deadline, work).await?,
+        }
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         // Production refuses execution on these platforms before admission.
-        let _ = (owner, path, limit, excluded, cancel, walking);
+        let _ = (owner, path, limit, excluded, cancel, walking, release);
         #[cfg(feature = "storage-test-hooks")]
         let _ = (observation, execution);
         Err(RunNote::CwdUnmeasuredIo)

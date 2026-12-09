@@ -568,11 +568,7 @@ const SUMMARY: Schema = Read(|v| {
             note.is_object()
                 || matches!(
                     note.as_str(),
-                    Some(
-                        "memory_no_cgroup"
-                            | "memory_events_unavailable"
-                            | "memory_events_unreadable"
-                    )
+                    Some("memory_events_unavailable" | "memory_events_unreadable")
                 )
         })
         .count();

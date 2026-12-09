@@ -227,7 +227,7 @@ fn j_im06_local_counter_policy_never_infers_evidence() {
         .note(),
         None
     );
-    assert_eq!(M::NoCgroup.note(), Some(Note::MemoryNoCgroup));
+    assert_eq!(M::NoCgroup.note(), None);
     assert_eq!(
         M::EventsUnavailable.note(),
         Some(Note::MemoryEventsUnavailable)

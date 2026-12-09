@@ -525,7 +525,9 @@ pub(super) async fn finish(
     walking: &Arc<AtomicBool>,
     executor: &mut dyn super::Executor,
     request: Option<Box<ReportRequest>>,
+    release: Option<super::stress::RunRelease>,
 ) -> Finished {
+    let release = release.map(super::executor::PreparationRelease);
     let eligible = request
         .as_ref()
         .is_some_and(|r| r.eligible(record.as_deref()));
@@ -603,13 +605,20 @@ pub(super) async fn finish(
         let worker = slot.clone();
         // Removal is attempted even after cancellation: the wait uses its own
         // token, bounded by the deadline.
-        let note = match crate::supervisor::post_run(&CancelToken::new(), deadline, move || {
+        let work = move || {
             if let Some(work) = take(&worker) {
                 work();
             }
-        })
-        .await
-        {
+        };
+        let cancel = CancelToken::new();
+        let result = match release {
+            Some(release) => {
+                crate::supervisor::post_run_observed(&cancel, deadline, work, move || drop(release))
+                    .await
+            }
+            None => crate::supervisor::post_run(&cancel, deadline, work).await,
+        };
+        let note = match result {
             Ok(()) => RunNote::CwdUnmeasuredIo,
             Err(note) => note,
         };
@@ -642,7 +651,7 @@ pub(super) async fn finish(
     {
         // Production refuses judged execution on these platforms; inline
         // executors can still exercise the evidence adapters.
-        let _ = (owner, walking, executor, unfinished);
+        let _ = (owner, walking, executor, unfinished, release);
         let evidence = request.filter(|_| eligible).map(|r| r.extract());
         let stderr = diagnostic(record.as_deref()).ok().flatten();
         let mut scratch = scratch;

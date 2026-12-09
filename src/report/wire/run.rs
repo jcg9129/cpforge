@@ -374,7 +374,6 @@ pub(super) fn limit(v: &p::InstalledLimit, installed: bool) -> Result<Value> {
 pub(super) fn note_token(v: p::Note) -> &'static str {
     match v {
         p::Note::OomKillObserved { .. } => "oom_kill_observed",
-        p::Note::MemoryNoCgroup => "memory_no_cgroup",
         p::Note::MemoryEventsUnavailable => "memory_events_unavailable",
         p::Note::MemoryEventsUnreadable => "memory_events_unreadable",
         p::Note::ObserverFallback => "observer_fallback",
@@ -398,7 +397,6 @@ pub(super) fn memory_note(v: p::Note) -> bool {
     matches!(
         v,
         p::Note::OomKillObserved { .. }
-            | p::Note::MemoryNoCgroup
             | p::Note::MemoryEventsUnavailable
             | p::Note::MemoryEventsUnreadable
     )

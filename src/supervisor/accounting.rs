@@ -133,7 +133,7 @@ impl MemoryEvidence {
     }
     pub fn note(self) -> Option<super::Note> {
         match self {
-            Self::NoCgroup => Some(super::Note::MemoryNoCgroup),
+            Self::NoCgroup => None,
             Self::EventsUnavailable => Some(super::Note::MemoryEventsUnavailable),
             Self::EventsUnreadable => Some(super::Note::MemoryEventsUnreadable),
             Self::LocalEvents { oom, oom_kill } if oom_kill > 0 => {

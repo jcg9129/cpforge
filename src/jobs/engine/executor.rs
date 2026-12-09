@@ -57,7 +57,7 @@ impl Drop for RunResources {
     }
 }
 
-/// A retirement barrier held until the preparation worker stops using paths.
+/// A retirement barrier held until a preparation or post-run worker releases its resources.
 #[derive(Debug)]
 pub(super) struct PreparationRelease(pub(super) super::stress::RunRelease);
 

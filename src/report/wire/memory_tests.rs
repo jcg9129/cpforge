@@ -114,7 +114,6 @@ fn memory_measurements_limits_triggers_and_notes_use_final_wire_forms() {
     }));
     vectors.push(run::note(p::Note::OomKillObserved { count: 1, oom: 0 }));
     for note in [
-        p::Note::MemoryNoCgroup,
         p::Note::MemoryEventsUnavailable,
         p::Note::MemoryEventsUnreadable,
     ] {
@@ -146,11 +145,21 @@ fn memory_evidence_keeps_a_reserved_note_slot() {
     );
     assert!(value["notes"].as_array().unwrap().len() <= 16);
 
+    // With no run cgroup there is no evidence note and all ordinary slots remain.
+    assert_eq!(p::MemoryEvidence::NoCgroup.note(), None);
+    for count in [16, 17] {
+        let notes = (0..count)
+            .map(|index| s(format!("ordinary_{index}")))
+            .collect();
+        let (retained, dropped) = run::bounded_notes(notes, None);
+        assert_eq!(retained.len(), 16);
+        assert_eq!(encode(&dropped), if count == 16 { b"0" } else { b"1" });
+    }
+
     // Exercise the collector's full capacity directly, without constructing
     // an oversized execution record. Ordinary notes are opaque wire tokens.
     for note in [
         p::Note::OomKillObserved { count: 3, oom: 2 },
-        p::Note::MemoryNoCgroup,
         p::Note::MemoryEventsUnavailable,
         p::Note::MemoryEventsUnreadable,
     ] {

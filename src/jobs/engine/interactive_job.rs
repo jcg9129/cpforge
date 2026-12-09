@@ -1070,6 +1070,12 @@ impl Context<'_> {
         );
         if role == c::Role::S && !matches!(record.as_ref(), ExecutionRecord::Transferred) {
             if let Some(limit) = self.cwd_bytes {
+                let release = tracking.map(|tracking| {
+                    let release = super::stress::RunRelease::default();
+                    tracking.lock().unwrap_or_else(|e| e.into_inner()).cwd[role as usize] =
+                        release.clone();
+                    release
+                });
                 match cwd::finish(
                     self.owner.clone(),
                     run_directory(self.dir, &member.run).join("cwd"),
@@ -1077,6 +1083,7 @@ impl Context<'_> {
                     0,
                     self.cancel.token(),
                     &self.cwd_walker,
+                    release,
                     None,
                     #[cfg(feature = "storage-test-hooks")]
                     self.observer.cloned(),
@@ -1134,7 +1141,10 @@ impl Context<'_> {
                     release: release.clone(),
                     retained_bytes: retained_bytes.clone(),
                     staging_release: tracking.scratch[role as usize].clone(),
-                    auxiliary: vec![tracking.preparation[role as usize].clone()],
+                    auxiliary: vec![
+                        tracking.preparation[role as usize].clone(),
+                        tracking.cwd[role as usize].clone(),
+                    ],
                 });
         } else {
             self.events.offer(EventPayload::RunFinished {

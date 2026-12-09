@@ -234,7 +234,6 @@ pub enum Note {
     LimitLowered,
     LateTrigger(StopTrigger),
     OomKillObserved { count: u64, oom: u64 },
-    MemoryNoCgroup,
     MemoryEventsUnavailable,
     MemoryEventsUnreadable,
 }

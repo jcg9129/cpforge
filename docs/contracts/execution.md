@@ -737,10 +737,13 @@ ownership for recovery, without changing a confirmed cleanup result.
    recording the session's `RootExited`, read the run leaf's
    `memory.events.local` once, taking `oom` and `oom_kill` from that same
    snapshot. Set `RootExited.memory_limit = (oom > 0 and oom_kill > 0)`
-   only on a successful read; otherwise false. With no run cgroup, missing
-   counters or a failed read, record respectively `memory_no_cgroup`,
-   `memory_events_unavailable` or `memory_events_unreadable` in run notes
-   (reserve the evidence-note slot, report contract §4.5). The frozen
+   only on a successful read; otherwise false. With no run cgroup, emit no
+   memory-evidence note: the `peak_memory` measurement's `reason` explains
+   the absence. For a run cgroup with missing counters or a failed read,
+   record respectively `memory_events_unavailable` or
+   `memory_events_unreadable` in run notes. Reserve the evidence-note slot
+   only when one of these tokens or the structured OOM note is emitted
+   (report contract §4.5). The frozen
    snapshot also supplies batch memory evidence and the one structured
    `oom_kill_observed{count: oom_kill, oom}` note when `oom_kill > 0`.
    Counters are unsigned `u64` since exclusive leaf creation, with no

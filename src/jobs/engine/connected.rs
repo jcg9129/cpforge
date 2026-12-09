@@ -30,6 +30,7 @@ pub(super) struct SessionTracking {
     pub streams: [(super::stress::RunRelease, Arc<std::sync::atomic::AtomicU64>); 3],
     pub scratch: [super::stress::RunRelease; 3],
     pub preparation: [super::stress::RunRelease; 3],
+    pub cwd: [super::stress::RunRelease; 3],
 }
 impl Default for SessionTracking {
     fn default() -> Self {
@@ -39,6 +40,7 @@ impl Default for SessionTracking {
             }),
             scratch: std::array::from_fn(|_| super::stress::RunRelease::not_held()),
             preparation: std::array::from_fn(|_| super::stress::RunRelease::not_held()),
+            cwd: std::array::from_fn(|_| super::stress::RunRelease::not_held()),
         }
     }
 }
@@ -935,6 +937,11 @@ async fn finish_cwd(
         notes.push((role, r::RunNote::CwdUnmeasuredTimeout));
         return;
     }
+    let release = config.tracking.as_ref().map(|tracking| {
+        let release = super::stress::RunRelease::default();
+        tracking.lock().unwrap_or_else(|e| e.into_inner()).cwd[role as usize] = release.clone();
+        release
+    });
     match cwd::finish(
         config.owner.clone(),
         read.directory.join("cwd"),
@@ -942,6 +949,7 @@ async fn finish_cwd(
         read.kept,
         s::CancelToken::new(),
         walking,
+        release,
         None,
         #[cfg(feature = "storage-test-hooks")]
         None,

@@ -329,12 +329,7 @@ impl Drop for Root {
 }
 
 fn push_note(outcome: &mut RootOutcome, note: Note) {
-    let cap = if cfg!(target_os = "linux") && outcome.timing.exit_observed.is_none() {
-        15
-    } else {
-        16
-    };
-    if outcome.notes.len() < cap && !outcome.notes.contains(&note) {
+    if outcome.notes.len() < 16 && !outcome.notes.contains(&note) {
         outcome.notes.push(note);
     }
 }
@@ -420,15 +415,10 @@ fn freeze_memory(
     if outcome.timing.exit_observed.is_some() {
         return;
     }
-    if group.is_none()
-        && !outcome
-            .measurements
-            .iter()
-            .any(|m| m.kind == MetricKind::PeakMemory)
-    {
+    let Some(group) = group else {
         return;
-    }
-    let evidence = group.map_or(super::MemoryEvidence::NoCgroup, |group| group.evidence());
+    };
+    let evidence = group.evidence();
     if let Some(note) = evidence.note() {
         // The evidence slot is reserved even if diagnostics consumed the ordinary slots.
         if outcome.notes.len() == 16 {
