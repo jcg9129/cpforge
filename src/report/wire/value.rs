@@ -41,7 +41,7 @@ pub(super) fn required(input: &serde_json::Value, expected: &serde_json::Value) 
 }
 
 // Ordered objects are intentional: serde_json::Map's ordering is not the schema.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Value {
     Null,
     Verbatim(Vec<u8>),

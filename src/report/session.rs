@@ -45,6 +45,7 @@ pub enum SessionVerdict {
     },
     WallDeadline,
     OutputBudget,
+    MemoryLimit,
     RuntimeError,
     SessionLimit,
     Idle,
@@ -345,6 +346,7 @@ pub(crate) fn project_interactive_outcome(
             SessionVerdict::Scored { .. } => TestVerdict::Scored,
             SessionVerdict::WallDeadline => TestVerdict::WallDeadline,
             SessionVerdict::OutputBudget => TestVerdict::OutputBudget,
+            SessionVerdict::MemoryLimit => TestVerdict::MemoryLimit,
             SessionVerdict::RuntimeError => match input.solution_status {
                 Some(crate::supervisor::Termination::Signalled { .. }) => TestVerdict::Signal,
                 Some(crate::supervisor::Termination::Exited { code }) if code != 0 => {

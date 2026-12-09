@@ -10,7 +10,7 @@ use crate::storage::job::JobId;
 use crate::supervisor::Stream;
 
 pub const EVENT_BUDGET: usize = 8 * 1024 * 1024;
-pub const EVENT_BOUND: usize = 7 * 1024;
+pub const EVENT_BOUND: usize = 8 * 1024;
 
 #[derive(Clone, Debug)]
 pub enum EventPayload {

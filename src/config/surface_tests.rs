@@ -74,6 +74,16 @@ fn every_new_layer_key_accepts_its_type_and_rejects_another_type() {
             ),
             ("languages.cpp.submit.limits.job_commit", "'1GiB'", "true"),
             (
+                "languages.cpp.submit.limits.cgroup_memory",
+                "'1GiB'",
+                "true",
+            ),
+            (
+                "languages.cpp.submit.limits.sampled_memory",
+                "'1GiB'",
+                "true",
+            ),
+            (
                 "languages.cpp.submit.version",
                 "{ argv = ['bundle', '--version'], expect = '^bundle 1' }",
                 "{ argv = false, expect = '^bundle 1' }",

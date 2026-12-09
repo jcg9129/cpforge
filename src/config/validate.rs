@@ -354,7 +354,9 @@ impl<'a> Validator<'a> {
                 }
             }
             Context::Limits => match key {
-                "address_space" | "job_commit" => self.size(n, u64::MAX),
+                "address_space" | "job_commit" | "cgroup_memory" | "sampled_memory" => {
+                    self.size(n, u64::MAX)
+                }
                 _ => self.unknown(n),
             },
             Context::Artifacts => {

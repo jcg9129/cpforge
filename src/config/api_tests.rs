@@ -1491,3 +1491,62 @@ fn file_io_api_preserves_literal_names_and_problem_provenance() {
     dir.problem("");
     assert!(load_config(&dir.request(true)).file_io().unwrap().is_none());
 }
+
+#[test]
+fn memory_limits_keep_phase_two_values_and_refuse_unsupported_phase_three() {
+    let dir = Directory::new();
+    dir.user(
+        "default_language = 'cpp'\n[run.limits]\ncgroup_memory = 4097\nsampled_memory = '512MiB'\n",
+    );
+    let loaded = load_config(&dir.request(false));
+    clean(&loaded);
+    let plan = loaded.target().unwrap();
+    assert_eq!(plan.run.limits.cgroup_memory.as_ref().unwrap().value, 4097);
+    assert_eq!(
+        plan.run.limits.sampled_memory.as_ref().unwrap().value,
+        536_870_912
+    );
+    let errors = crate::exec::limit_errors(&plan.run.limits);
+    assert_eq!(errors.len(), 2);
+    for (error, key) in errors.iter().zip(["cgroup_memory", "sampled_memory"]) {
+        assert!(
+            error.ends_with(&format!("limits.{key} unsupported on this platform")),
+            "{error}"
+        );
+        assert!(error.contains(&format!("run.limits.{key}")), "{error}");
+    }
+}
+
+#[test]
+fn memory_limits_replace_as_a_unit_and_inactive_overlays_stay_structural() {
+    let dir = Directory::new();
+    dir.user("default_language = 'cpp'\n[run]\nlimits = { address_space = 4097, cgroup_memory = '512MiB' }\n");
+    let loaded = load_config(&dir.request(false));
+    clean(&loaded);
+    let limits = loaded.target().unwrap().run.limits;
+    assert_eq!(limits.address_space.unwrap().value, 4097);
+    assert_eq!(limits.cgroup_memory.unwrap().value, 536_870_912);
+    dir.workspace("[run]\nlimits = { sampled_memory = '512MB' }\n");
+    let loaded = load_config(&dir.request(false));
+    clean(&loaded);
+    let limits = loaded.target().unwrap().run.limits;
+    assert!(limits.address_space.is_none() && limits.cgroup_memory.is_none());
+    assert_eq!(limits.sampled_memory.unwrap().value, 512_000_000);
+    dir.workspace("[run]\nlimits = {}\n");
+    let loaded = load_config(&dir.request(false));
+    clean(&loaded);
+    assert_eq!(loaded.target().unwrap().run.limits, Limits::default());
+    let overlay = if Platform::host() == Platform::Linux {
+        "windows"
+    } else {
+        "linux"
+    };
+    dir.workspace(&format!(
+        "[run.{overlay}]\nlimits = {{ sampled_memory = '1GiB' }}\n"
+    ));
+    let loaded = load_config(&dir.request(false));
+    clean(&loaded);
+    let limits = loaded.target().unwrap().run.limits;
+    assert!(limits.sampled_memory.is_none());
+    assert_eq!(limits.cgroup_memory.unwrap().value, 536_870_912);
+}

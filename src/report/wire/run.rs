@@ -113,6 +113,9 @@ pub(super) fn status(v: p::Termination) -> Result<Value> {
 }
 pub(super) fn trigger(v: p::StopTrigger) -> Value {
     match v {
+        p::StopTrigger::MemorySampleLimit { bytes } => {
+            obj([("kind", s("memory_sample_limit")), ("bytes", u(bytes))])
+        }
         p::StopTrigger::WallDeadline => kind("wall_deadline"),
         p::StopTrigger::Cancelled => kind("cancelled"),
         p::StopTrigger::OutputBudget(stream) => obj([
@@ -200,6 +203,7 @@ pub(super) fn stream(
 }
 pub(super) fn metric(v: p::MetricKind) -> &'static str {
     match v {
+        p::MetricKind::PeakMemory => "peak_memory",
         p::MetricKind::PeakRss => "peak_rss",
         p::MetricKind::PeakWorkingSet => "peak_working_set",
         p::MetricKind::PeakJobCommit => "peak_job_commit",
@@ -208,6 +212,28 @@ pub(super) fn metric(v: p::MetricKind) -> &'static str {
     }
 }
 pub(super) fn measurement(v: &p::Measurement, full: bool) -> Result<Value> {
+    if v.sampling.is_none()
+        && matches!(
+            v.method,
+            "rusage_lifetime_max_phys_footprint" | "sampled_phys_footprint"
+        )
+    {
+        return Err(Error("footprint measurement needs sampling counters"));
+    }
+    if v.sampling.is_some_and(|sample| {
+        v.kind != p::MetricKind::PeakMemory
+            || v.scope != p::Scope::Root
+            || v.aggregation != p::Aggregation::MaxOfProcesses
+            || v.unit != p::Unit::Bytes
+            || !matches!(
+                v.method,
+                "rusage_lifetime_max_phys_footprint" | "sampled_phys_footprint"
+            )
+            || sample.interval_us != 10_000
+            || sample.incomplete_samples > sample.samples
+    }) {
+        return Err(Error("invalid measurement sampling"));
+    }
     let reason = match v.reason.as_deref() {
         None if v.value.is_none() || v.completeness == p::Completeness::Partial => {
             return Err(Error("measurement needs reason"));
@@ -216,6 +242,7 @@ pub(super) fn measurement(v: &p::Measurement, full: bool) -> Result<Value> {
         Some(reason) if full => text(reason),
         Some(reason) => s(match reason {
             "unsupported_platform" | "unsupported on this platform" => "unsupported_platform",
+            "not_delegated" | "interface_unavailable" | "sampled" => reason,
             "not_validated" => "not_validated",
             "cleanup_not_confirmed" | "cleanup not confirmed" => "cleanup_not_confirmed",
             "accounting_failed" | "root was not reaped" => "accounting_failed",
@@ -242,6 +269,7 @@ pub(super) fn measurement(v: &p::Measurement, full: bool) -> Result<Value> {
                 p::Scope::Root => "root",
                 p::Scope::RootAndWaitedDescendants => "root_and_waited_descendants",
                 p::Scope::Job => "job",
+                p::Scope::Cgroup => "cgroup",
             }),
         ),
         (
@@ -250,6 +278,7 @@ pub(super) fn measurement(v: &p::Measurement, full: bool) -> Result<Value> {
                 p::Aggregation::MaxOfProcesses => "max_of_processes",
                 p::Aggregation::Sum => "sum",
                 p::Aggregation::JobPeak => "job_peak",
+                p::Aggregation::CgroupPeak => "cgroup_peak",
             }),
         ),
         (
@@ -259,8 +288,25 @@ pub(super) fn measurement(v: &p::Measurement, full: bool) -> Result<Value> {
                 p::Completeness::Partial => "partial",
             }),
         ),
-        ("method", supervisor_token(method)?),
+        (
+            "method",
+            if method == "rusage_lifetime_max_phys_footprint" {
+                s(method)
+            } else {
+                supervisor_token(method)?
+            },
+        ),
         ("reason", reason),
+        (
+            "sampling",
+            opt(v.sampling, |sampling| {
+                obj([
+                    ("interval_us", u(sampling.interval_us)),
+                    ("samples", u(sampling.samples)),
+                    ("incomplete_samples", u(sampling.incomplete_samples)),
+                ])
+            }),
+        ),
     ]))
 }
 /// Supervisor method and mechanism names are descriptive (`wait4 ru_maxrss`,
@@ -284,6 +330,8 @@ pub(super) fn local(v: p::LocalLimit) -> (&'static str, u64) {
     match v {
         p::LocalLimit::AddressSpace { bytes } => ("address_space", bytes),
         p::LocalLimit::JobCommit { bytes } => ("job_commit", bytes),
+        p::LocalLimit::CgroupMemory { bytes } => ("cgroup_memory", bytes),
+        p::LocalLimit::SampledMemory { bytes } => ("sampled_memory", bytes),
     }
 }
 pub(super) fn outer(v: p::OuterRestriction) -> Value {
@@ -294,12 +342,24 @@ pub(super) fn outer(v: p::OuterRestriction) -> Value {
     }
 }
 pub(super) fn limit(v: &p::InstalledLimit, installed: bool) -> Result<Value> {
+    if v.swap.is_some() && !matches!(v.configured, p::LocalLimit::CgroupMemory { .. }) {
+        return Err(Error("swap is only valid for cgroup memory"));
+    }
     let (kind, configured) = local(v.configured);
     let mut fields = vec![
         ("kind", s(kind)),
         ("configured", u(configured)),
         ("installed", opt(v.installed, u)),
         ("mechanism", supervisor_token(v.mechanism)?),
+        (
+            "swap",
+            opt(v.swap, |swap| {
+                s(match swap {
+                    p::SwapLimit::Zero => "zero",
+                    p::SwapLimit::NotLimited => "not_limited",
+                })
+            }),
+        ),
         ("outer", outer(v.outer)),
     ];
     if installed {
@@ -311,14 +371,47 @@ pub(super) fn limit(v: &p::InstalledLimit, installed: bool) -> Result<Value> {
     }
     Ok(Value::Object(fields))
 }
-pub(super) fn note(v: p::Note) -> &'static str {
+pub(super) fn note_token(v: p::Note) -> &'static str {
     match v {
+        p::Note::OomKillObserved { .. } => "oom_kill_observed",
+        p::Note::MemoryNoCgroup => "memory_no_cgroup",
+        p::Note::MemoryEventsUnavailable => "memory_events_unavailable",
+        p::Note::MemoryEventsUnreadable => "memory_events_unreadable",
         p::Note::ObserverFallback => "observer_fallback",
         p::Note::Transferred => "transferred",
         p::Note::DeadlineGrace => "deadline_grace",
         p::Note::LimitLowered => "limit_lowered",
         p::Note::LateTrigger(_) => "late_trigger",
     }
+}
+pub(super) fn note(v: p::Note) -> Value {
+    match v {
+        p::Note::OomKillObserved { count, oom } => obj([
+            ("kind", s("oom_kill_observed")),
+            ("count", u(count)),
+            ("oom", u(oom)),
+        ]),
+        other => s(note_token(other)),
+    }
+}
+pub(super) fn memory_note(v: p::Note) -> bool {
+    matches!(
+        v,
+        p::Note::OomKillObserved { .. }
+            | p::Note::MemoryNoCgroup
+            | p::Note::MemoryEventsUnavailable
+            | p::Note::MemoryEventsUnreadable
+    )
+}
+pub(super) fn validate_memory_notes(notes: &[p::Note]) -> Result<()> {
+    if notes.iter().filter(|note| memory_note(**note)).count() > 1
+        || notes
+            .iter()
+            .any(|note| matches!(note, p::Note::OomKillObserved { count: 0, .. }))
+    {
+        return Err(Error("invalid memory evidence notes"));
+    }
+    Ok(())
 }
 pub(super) fn violation(v: &p::Violation) -> Value {
     match *v {
@@ -382,7 +475,7 @@ pub(super) fn summary(v: &e::RunSummary) -> Result<Value> {
                     root.stderr.as_ref(),
                     v.observation.capture_files[1].as_deref(),
                 )?,
-                checked_array(&root.measurements, 5, |v| measurement(v, false))?,
+                checked_array(&root.measurements, 6, |v| measurement(v, false))?,
                 checked_array(&root.limits, 2, |v| limit(v, true))?,
                 {
                     let mut errors: Vec<_> = root
@@ -433,13 +526,21 @@ pub(super) fn summary(v: &e::RunSummary) -> Result<Value> {
                 )
             }
         };
-    notes.extend(v.notes.iter().map(|v| v.wire_token()));
-    let mut unique = Vec::new();
-    for note in notes {
-        if !unique.contains(&note) {
-            unique.push(note);
+    notes.extend(v.notes.iter().map(|v| s(v.wire_token())));
+    let evidence = match v.record.as_ref() {
+        e::ExecutionRecord::Started(root) => {
+            validate_memory_notes(&root.notes)?;
+            let evidence: Vec<_> = root
+                .notes
+                .iter()
+                .copied()
+                .filter(|v| memory_note(*v))
+                .collect();
+            evidence.first().copied().map(note)
         }
-    }
+        _ => None,
+    };
+    let (notes, notes_dropped) = bounded_notes(notes, evidence);
     let value = obj([
         ("class", class(&v.class)?),
         ("execution", execution),
@@ -450,12 +551,33 @@ pub(super) fn summary(v: &e::RunSummary) -> Result<Value> {
         ("measurements", measurements),
         ("limits", limits),
         ("supervisor_errors", errors),
-        ("notes", array(unique.iter().take(16), |v| s(*v))),
-        ("notes_dropped", dropped(unique.len(), 16, 0)),
+        ("notes", Value::Array(notes)),
+        ("notes_dropped", notes_dropped),
         ("cwd_overflow_bytes", opt(v.cwd_overflow_bytes, u)),
     ]);
-    bounded(&value, 7 * 1024)?;
+    bounded(&value, 8 * 1024)?;
     Ok(value)
+}
+
+pub(super) fn bounded_notes(notes: Vec<Value>, evidence: Option<Value>) -> (Vec<Value>, Value) {
+    let mut unique = Vec::new();
+    for note in notes {
+        if !unique.contains(&note) {
+            unique.push(note);
+        }
+    }
+    let ordinary_cap = 16 - usize::from(evidence.is_some());
+    let total = unique.len();
+    let mut ordinary = 0;
+    unique.retain(|value| {
+        if Some(value) == evidence.as_ref() {
+            true
+        } else {
+            ordinary += 1;
+            ordinary <= ordinary_cap
+        }
+    });
+    (unique, dropped(total, 16, 0))
 }
 pub fn encode_run_summary(v: &e::RunSummary) -> Result<Vec<u8>> {
     Ok(encode(&summary(v)?))
@@ -655,6 +777,6 @@ pub(super) fn execution(v: &e::ExecutionReport) -> Result<Value> {
         ),
         ("invariant", opt(v.result.invariant, |v| s(v.wire_token()))),
     ]);
-    bounded(&value, 9 * 1024)?;
+    bounded(&value, 10 * 1024)?;
     Ok(value)
 }

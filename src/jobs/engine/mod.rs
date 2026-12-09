@@ -1281,6 +1281,7 @@ impl<'probe> Engine<'probe> {
                             .as_ref()
                             .is_some_and(|s| s.notes.contains(&report::RunNote::CleanupUnverified)),
                         ..report::DisplayContext::default()
+                            .with_execution(execution.evidence.as_deref())
                     };
                     let display = report::label(
                         report::LabelSubject::Test {
@@ -3101,11 +3102,20 @@ fn configured_limits(limits: &crate::config::Limits) -> Vec<crate::supervisor::I
             .job_commit
             .as_ref()
             .map(|v| LocalLimit::JobCommit { bytes: v.value }),
+        limits
+            .cgroup_memory
+            .as_ref()
+            .map(|v| LocalLimit::CgroupMemory { bytes: v.value }),
+        limits
+            .sampled_memory
+            .as_ref()
+            .map(|v| LocalLimit::SampledMemory { bytes: v.value }),
     ]
     .into_iter()
     .flatten()
     {
         result.push(InstalledLimit {
+            swap: None,
             configured,
             inherited: None,
             normalised: 0,
@@ -3128,6 +3138,7 @@ fn rerun_suffix(test: &TestReport, original: &report::SessionVerdict) -> String 
                 report::SessionVerdict::Scored { .. } => "scored",
                 report::SessionVerdict::WallDeadline => "wall_deadline",
                 report::SessionVerdict::OutputBudget => "output_budget",
+                report::SessionVerdict::MemoryLimit => "memory_limit",
                 report::SessionVerdict::RuntimeError => "runtime_error",
                 report::SessionVerdict::SessionLimit => "session_limit",
                 report::SessionVerdict::Idle => "idle",

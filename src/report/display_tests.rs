@@ -452,3 +452,72 @@ fn judged_summary_fixtures_and_validated_input_suffix() {
         "no tests: nothing verified (file I/O) (inputs validated)"
     );
 }
+
+#[test]
+fn memory_labels_use_frozen_cgroup_and_sample_evidence_in_both_profiles() {
+    use crate::supervisor as p;
+    let mut context = DisplayContext {
+        memory_oom_observed: true,
+        installed_limits: vec![p::LocalLimit::CgroupMemory { bytes: 536_870_912 }],
+        ..Default::default()
+    };
+    for profile in [DisplayProfile::Cpf, DisplayProfile::JudgeCf] {
+        let render = |context: &DisplayContext| {
+            render_label(&label_for_profile(
+                LabelSubject::Test {
+                    verdict: &TestVerdict::MemoryLimit,
+                    class: Some(&RunClass::MemoryLimit),
+                    check: None,
+                },
+                context,
+                profile,
+            ))
+        };
+        assert!(render(&context).starts_with(
+            "MLE  OOM kill observed (cgroup memory limit 512 MiB, peak unavailable: not requested)"
+        ));
+        context.measurements = vec![p::Measurement {
+            kind: p::MetricKind::PeakMemory,
+            value: Some(1_048_576),
+            unit: p::Unit::Bytes,
+            scope: p::Scope::Cgroup,
+            aggregation: p::Aggregation::CgroupPeak,
+            completeness: p::Completeness::Final,
+            method: "cgroup_memory_peak",
+            reason: None,
+            sampling: None,
+        }];
+        assert!(
+            render(&context)
+                .contains("OOM kill observed (cgroup memory limit 512 MiB, peak 1 MiB)")
+        );
+        context.measurements.clear();
+    }
+    context.memory_peak = Some(p::Measurement {
+        kind: p::MetricKind::PeakMemory,
+        value: None,
+        unit: p::Unit::Bytes,
+        scope: p::Scope::Cgroup,
+        aggregation: p::Aggregation::CgroupPeak,
+        completeness: p::Completeness::Partial,
+        method: "cgroup_memory_peak",
+        reason: Some("accounting_failed".into()),
+        sampling: None,
+    });
+    assert!(
+        test_label(&TestVerdict::MemoryLimit, &context)
+            .contains("peak unavailable: accounting_failed")
+    );
+    context.memory_peak = None;
+    context.installed_limits.clear();
+    assert!(
+        test_label(&TestVerdict::WallDeadline, &context)
+            .contains("OOM kill observed (cgroup memory, peak unavailable: not requested)")
+    );
+    context.memory_oom_observed = false;
+    context.memory_sample_bytes = Some(536_871_437);
+    context.installed_limits = vec![p::LocalLimit::SampledMemory { bytes: 536_870_912 }];
+    assert!(test_label(&TestVerdict::MemoryLimit, &context).contains(
+        "sampled memory limit 512 MiB exceeded (group footprint 512.001 MiB, target interval 10 ms)"
+    ));
+}

@@ -282,6 +282,7 @@ fn judge_reason(reason: report::JudgeReason) -> &'static str {
         R::ExitCode => "exit_code",
         R::WallDeadline => "wall_deadline",
         R::OutputBudget => "output_budget",
+        R::MemoryLimit => "memory_limit",
         R::DialogueOutput => "dialogue_output",
         R::PeerAllowanceExpired => "peer_allowance_expired",
         R::InvalidInput => "invalid_input",
@@ -496,6 +497,7 @@ fn session_reason(verdict: &report::SessionVerdict, brute: bool) -> &'static str
         }
         V::WallDeadline => "wall_deadline",
         V::OutputBudget => "output_budget",
+        V::MemoryLimit => "memory_limit",
         V::RuntimeError => "runtime_error",
         V::SessionLimit => "session_limit",
         V::Idle => "idle",
@@ -532,4 +534,203 @@ pub fn derived_seed(role: &str, generator: u64) -> u64 {
     hash.update(generator.to_le_bytes());
     let digest = hash.finalize();
     u64::from_le_bytes(digest[..8].try_into().expect("eight bytes"))
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+    fn session(verdict: &report::SessionVerdict) -> SessionEvidence<'_> {
+        SessionEvidence {
+            verdict,
+            unchecked_role: report::JudgeRole::Interactor,
+            infrastructure: None,
+        }
+    }
+
+    #[test]
+    fn memory_batch_retirement_keeps_the_failing_role_and_reason() {
+        use BatchRole as R;
+        use IterationClass as C;
+        for (role, expected) in [
+            (R::Generator, C::GeneratorFailure),
+            (R::Brute, C::OracleFailure),
+            (R::Candidate, C::CandidateFailure),
+        ] {
+            let mut runs = vec![BatchRunEvidence {
+                role: R::Brute,
+                class: RunClass::ExitedZero,
+                stdout_complete: true,
+            }];
+            if role == R::Generator {
+                runs.clear();
+            }
+            runs.push(BatchRunEvidence {
+                role,
+                class: RunClass::MemoryLimit,
+                stdout_complete: false,
+            });
+            if role == R::Brute {
+                runs.remove(0);
+            }
+            let decision = classify_batch(
+                &BatchEvidence {
+                    from_input: role != R::Generator,
+                    runs: &runs,
+                    check: None,
+                    validation: None,
+                    invalid_answer: false,
+                    min_score: None,
+                },
+                None,
+            );
+            assert_eq!(
+                (
+                    decision.class,
+                    decision.role,
+                    decision.reason,
+                    decision.invariant
+                ),
+                (expected, Some(role), "memory_limit", false)
+            );
+        }
+    }
+    #[test]
+    fn memory_validator_and_checker_retirement_uses_judging_rules() {
+        use BatchRole as R;
+        use IterationClass as C;
+        for (validation, expected) in [
+            (
+                report::ValidationOutcome::ValidationFailed,
+                "validation_failed",
+            ),
+            (report::ValidationOutcome::ValidatorFailed, "memory_limit"),
+        ] {
+            let runs = [BatchRunEvidence {
+                role: R::Validator,
+                class: RunClass::MemoryLimit,
+                stdout_complete: true,
+            }];
+            let result = classify_batch(
+                &BatchEvidence {
+                    from_input: true,
+                    runs: &runs,
+                    check: None,
+                    validation: Some(validation),
+                    invalid_answer: false,
+                    min_score: None,
+                },
+                None,
+            );
+            assert_eq!(
+                (result.class, result.role, result.reason),
+                (C::ValidatorFailure, Some(R::Validator), expected)
+            );
+        }
+        let runs = [
+            BatchRunEvidence {
+                role: R::Candidate,
+                class: RunClass::MemoryLimit,
+                stdout_complete: true,
+            },
+            BatchRunEvidence {
+                role: R::Checker,
+                class: RunClass::MemoryLimit,
+                stdout_complete: true,
+            },
+        ];
+        let check = report::CheckOutcome {
+            kind: CheckKind::Judged {
+                outcome: Box::new(report::JudgedCheck::JudgeFailed {
+                    class: report::JudgeFailClass::Crashed,
+                    role: report::JudgeRole::Checker,
+                    reason: report::JudgeReason::MemoryLimit,
+                }),
+            },
+            diagnostic: true,
+        };
+        let result = classify_batch(
+            &BatchEvidence {
+                from_input: true,
+                runs: &runs,
+                check: Some(&check),
+                validation: None,
+                invalid_answer: false,
+                min_score: None,
+            },
+            None,
+        );
+        assert_eq!(
+            (result.class, result.role, result.reason),
+            (C::JudgeFailure, Some(R::Checker), "memory_limit")
+        );
+    }
+    #[test]
+    fn memory_interactive_retirement_covers_judge_oracle_and_candidate() {
+        use BatchRole as R;
+        use IterationClass as C;
+        use report::{JudgeFailClass, JudgeReason, JudgeRole, SessionVerdict as V};
+        let evidence = BatchEvidence {
+            from_input: true,
+            runs: &[],
+            check: None,
+            validation: None,
+            invalid_answer: false,
+            min_score: None,
+        };
+        let memory = V::MemoryLimit;
+        let passed = V::Passed;
+        let oracle = classify_interactive(&evidence, Some(session(&memory)), None, None);
+        assert_eq!(
+            (oracle.class, oracle.role, oracle.reason),
+            (C::OracleFailure, Some(R::Brute), "memory_limit")
+        );
+        let candidate = classify_interactive(
+            &evidence,
+            Some(session(&passed)),
+            Some(session(&memory)),
+            None,
+        );
+        assert_eq!(
+            (candidate.class, candidate.role, candidate.reason),
+            (C::CandidateFailure, Some(R::Candidate), "memory_limit")
+        );
+        for role in [JudgeRole::Interactor, JudgeRole::Checker] {
+            let failed = V::CheckerFailed {
+                class: JudgeFailClass::Crashed,
+                role,
+                reason: JudgeReason::MemoryLimit,
+            };
+            for (brute, candidate, expected_role) in [
+                (
+                    &failed,
+                    None,
+                    if role == JudgeRole::Interactor {
+                        R::BruteInteractor
+                    } else {
+                        R::BruteChecker
+                    },
+                ),
+                (
+                    &passed,
+                    Some(&failed),
+                    if role == JudgeRole::Interactor {
+                        R::CandidateInteractor
+                    } else {
+                        R::CandidateChecker
+                    },
+                ),
+            ] {
+                let judge = classify_interactive(
+                    &evidence,
+                    Some(session(brute)),
+                    candidate.map(session),
+                    None,
+                );
+                assert_eq!(
+                    (judge.class, judge.role, judge.reason),
+                    (C::JudgeFailure, Some(expected_role), "memory_limit")
+                );
+            }
+        }
+    }
 }

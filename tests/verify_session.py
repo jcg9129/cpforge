@@ -40,6 +40,37 @@ class SessionConformance(unittest.TestCase):
         value["session"] = None
         self.reject(reader, value)
 
+    def test_memory_wire_boolean_stop_and_sampling_are_strict(self):
+        event = next(v for v in ORACLE["session_fact_vectors"]() if v["kind"] == "root_exited")
+        for bit in [False, True]:
+            value = copy.deepcopy(event)
+            value["memory_limit"] = bit
+            ORACLE["session_fact"](value)
+        for bit in [None, "true", 0, 1]:
+            value = copy.deepcopy(event)
+            value["memory_limit"] = bit
+            self.reject(ORACLE["session_fact"], value)
+        value = copy.deepcopy(event)
+        value.pop("memory_limit")
+        self.reject(ORACLE["session_fact"], value)
+        stop = dict(kind="stop_requested", obs_seq=2, decision_pos=2, role="solution", cause=dict(kind="own_limit", limit="memory"))
+        ORACLE["session_fact"](stop)
+        reader = ORACLE["memory_measurement_read"]
+        original = ORACLE["memory_vectors"]()[1]
+        reader(original)
+        for field, invalid in [("sampling", None), ("method", "x" * 34), ("kind", "peak_rss"), ("scope", "cgroup")]:
+            value = copy.deepcopy(original)
+            value[field] = invalid
+            self.reject(reader, value)
+        for field, invalid in [("interval_us", "9999"), ("samples", "0"), ("incomplete_samples", str(2**64)), ("interval_us", 10000)]:
+            value = copy.deepcopy(original)
+            value["sampling"][field] = invalid
+            self.reject(reader, value)
+        memory = dict(kind="memory_limit")
+        mapped = ORACLE["session_mapping"](memory, dict(kind="exited", code=0), scale="100")
+        self.assertEqual(mapped["verdict"], memory)
+        self.assertEqual(mapped["score"], "0")
+
     def test_exhaustive_fact_kinds(self):
         reader = ORACLE["session_fact"]
         facts = ORACLE["session_fact_vectors"]()
@@ -121,7 +152,7 @@ class SessionConformance(unittest.TestCase):
     def test_ten_fact_payloads_are_bounded(self):
         value = ORACLE["session_size_vectors"]()[0]
         self.assertEqual(len(value["facts"]), 17)
-        self.assertLessEqual(len(ORACLE["encode"](value["facts"])), 13056)
+        self.assertLessEqual(len(ORACLE["encode"](value["facts"])), 13074)
         value["facts"].append(copy.deepcopy(value["facts"][0]))
         self.reject(ORACLE["session_read"], value)
         for text in ["x" * 257, "\0" * 43]:

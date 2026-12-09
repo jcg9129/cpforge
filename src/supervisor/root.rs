@@ -64,7 +64,37 @@ pub struct RunControls {
 pub enum StopTrigger {
     WallDeadline,
     OutputBudget(Stream),
+    MemorySampleLimit { bytes: u64 },
     Cancelled,
+}
+
+/// Select simultaneous run triggers using the session's canonical fact order.
+pub fn select_trigger(triggers: &[StopTrigger]) -> Option<StopTrigger> {
+    use super::session::{Fact, OwnLimit, Role, StopCause};
+    triggers.iter().copied().min_by_key(|trigger| {
+        let fact = match trigger {
+            StopTrigger::Cancelled => Fact::CancelRequested,
+            StopTrigger::WallDeadline => Fact::StopRequested {
+                role: Role::S,
+                cause: StopCause::OwnLimit(OwnLimit::Wall),
+            },
+            StopTrigger::OutputBudget(_) => Fact::StopRequested {
+                role: Role::S,
+                cause: StopCause::OwnLimit(OwnLimit::DialogueOutput),
+            },
+            StopTrigger::MemorySampleLimit { .. } => Fact::StopRequested {
+                role: Role::S,
+                cause: StopCause::OwnLimit(OwnLimit::Memory),
+            },
+        };
+        (
+            fact.order_key(),
+            u8::from(matches!(
+                trigger,
+                StopTrigger::OutputBudget(super::Stream::Stderr)
+            )),
+        )
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -195,6 +225,10 @@ pub enum Note {
     DeadlineGrace,
     LimitLowered,
     LateTrigger(StopTrigger),
+    OomKillObserved { count: u64, oom: u64 },
+    MemoryNoCgroup,
+    MemoryEventsUnavailable,
+    MemoryEventsUnreadable,
 }
 
 impl Note {

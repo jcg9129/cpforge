@@ -663,6 +663,7 @@ fn preflight(
 /// build; `Unverified` does not, as for a test pass (execution §6.4).
 #[derive(Clone, Debug)]
 pub struct BuildExecutionOutcome {
+    pub memory_limit: bool,
     pub termination: Termination,
     pub violations: Vec<Violation>,
     pub stop_trigger: Option<StopTrigger>,
@@ -677,6 +678,7 @@ impl From<&RootOutcome> for BuildExecutionOutcome {
     fn from(outcome: &RootOutcome) -> Self {
         let record = RunInput::from_root(outcome, false, [supervisor::Exceed::Discard; 2]);
         Self {
+            memory_limit: record.memory_limit,
             termination: outcome.status,
             violations: outcome.violations.clone(),
             stop_trigger: outcome.stop_trigger,
@@ -699,6 +701,7 @@ impl BuildExecutionOutcome {
         stdout.kill_on_breach = policies[0] == crate::config::CapPolicy::Kill;
         stderr.kill_on_breach = policies[1] == crate::config::CapPolicy::Kill;
         RunInput {
+            memory_limit: self.memory_limit,
             execution: report::ExecutionEvidence::Started(self.termination),
             cleanup: self.cleanup,
             stop_trigger: self.stop_trigger,

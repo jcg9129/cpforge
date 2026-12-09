@@ -100,8 +100,28 @@ fn max_measurement() -> Value {
         ("scope", tok()),
         ("aggregation", tok()),
         ("completeness", tok()),
-        ("method", tok()),
+        ("method", s("x".repeat(34))),
         ("reason", tok()),
+        ("sampling", Value::Null),
+    ])
+}
+fn max_sampling() -> Value {
+    obj([
+        ("interval_us", u(u64::MAX)),
+        ("samples", u(u64::MAX)),
+        ("incomplete_samples", u(u64::MAX)),
+    ])
+}
+fn max_sampled_measurement() -> Value {
+    let mut measurement = max_measurement();
+    replace(&mut measurement, "sampling", max_sampling());
+    measurement
+}
+fn max_oom_note() -> Value {
+    obj([
+        ("kind", tok()),
+        ("count", u(u64::MAX)),
+        ("oom", u(u64::MAX)),
     ])
 }
 fn max_limit() -> Value {
@@ -110,6 +130,7 @@ fn max_limit() -> Value {
         ("configured", u(u64::MAX)),
         ("installed", u(u64::MAX)),
         ("mechanism", tok()),
+        ("swap", tok()),
         ("outer", obj([("kind", s("known")), ("bytes", u(u64::MAX))])),
         ("normalised", u(u64::MAX)),
         ("inherited_soft", u(u64::MAX)),
@@ -131,10 +152,24 @@ fn max_summary() -> Value {
         ("deadline_us", u(u64::MAX)),
         ("stdout", max_stream()),
         ("stderr", max_stream()),
-        ("measurements", repeated(&max_measurement(), 5)),
+        (
+            "measurements",
+            Value::Array(
+                std::iter::once(max_sampled_measurement())
+                    .chain(std::iter::repeat_with(max_measurement).take(5))
+                    .collect(),
+            ),
+        ),
         ("limits", repeated(&max_limit(), 2)),
         ("supervisor_errors", repeated(&tok(), 8)),
-        ("notes", repeated(&tok(), 16)),
+        (
+            "notes",
+            Value::Array(
+                std::iter::once(max_oom_note())
+                    .chain(std::iter::repeat_with(tok).take(15))
+                    .collect(),
+            ),
+        ),
         ("notes_dropped", n(u32::MAX)),
         ("cwd_overflow_bytes", u(u64::MAX)),
     ])
@@ -629,11 +664,14 @@ fn every_arithmetic_row_in_both_native_forms() {
         row("non-infrastructure class", &max_signal(), 169, 169);
         row("execution summary", &max_execution(), 804, 804);
         row("stream", &max_stream(), 608, 608);
-        row("Measurement", &max_measurement(), 346, 346);
-        row("InstalledLimit", &max_limit(), 360, 360);
-        row("RunSummary", &max_summary(), 6774, 7 * 1024);
+        row("Sampling", &max_sampling(), 115, 115);
+        row("Measurement", &max_sampled_measurement(), 475, 475);
+        row("Measurement null sampling", &max_measurement(), 364, 364);
+        row("OomKillObserved", &max_oom_note(), 103, 103);
+        row("InstalledLimit", &max_limit(), 402, 402);
+        row("RunSummary", &max_summary(), 7493, 8 * 1024);
         row("Ref", &max_reference(), 451, 451);
-        row("executions entry", &max_entry(binary), 8851, 9 * 1024);
+        row("executions entry", &max_entry(binary), 9570, 10 * 1024);
         row(
             "tests entry with diagnostic",
             &max_test(max_signal(), max_diag_check()),
@@ -651,7 +689,7 @@ fn every_arithmetic_row_in_both_native_forms() {
         row("hook", &max_hook(), 244, 244);
         row("capture", &max_capture(binary), 13311, 13311);
         row("build", &max_build(binary), 6664, 6664);
-        row("report header", &max_header(binary), 119638, 128 * 1024);
+        row("report header", &max_header(binary), 119774, 128 * 1024);
         // Every shape uses the same header allowance.
         assert!(encode(&max_header(binary)).len() <= REPORT_HEADER_BOUND);
         row("Diagnostic", &max_diagnostic(binary), 1237, 1237);
@@ -693,14 +731,14 @@ fn every_arithmetic_row_in_both_native_forms() {
                 ("diagnostics_dropped", n(u32::MAX)),
             ]),
         );
-        row("refusal", &refusal, 103966, 104 * 1024);
+        row("refusal", &refusal, 104018, 104 * 1024);
         let event = obj([
             ("event", s("run_finished")),
             ("seq", u(u64::MAX)),
             ("run", s("r99999")),
             ("summary", max_summary()),
         ]);
-        row("run_finished event", &event, 6873, 7 * 1024);
+        row("run_finished event", &event, 7592, 8 * 1024);
         let event = obj([
             ("event", s("output_chunk")),
             ("seq", u(u64::MAX)),
@@ -708,7 +746,7 @@ fn every_arithmetic_row_in_both_native_forms() {
             ("stream", tok()),
             ("bytes", native::raw(&[0xff; 4096])),
         ]);
-        row("output_chunk event", &event, 5621, 7 * 1024);
+        row("output_chunk event", &event, 5621, 8 * 1024);
     }
 }
 /// About 110 MB, so it runs once per CI job: in the default-feature pass, and
@@ -762,7 +800,7 @@ fn ten_thousand_full_structural_entries_fit_reserved_report() {
     }
     bytes.push(b'}');
     let len = bytes.len() - start;
-    let table = 119638 + 12093 * 10_000;
+    let table = 119774 + 12812 * 10_000;
     eprintln!("10000 executions: serialized={len}, table={table}, reserved={bound}");
     assert!(len <= table);
     assert!(len <= bound);
@@ -850,6 +888,7 @@ fn actual_engine_values_fill_every_available_cap() {
     root.timing.setup = Duration::from_micros(u64::MAX);
     root.timing.wall = Some(Duration::from_micros(u64::MAX));
     root.measurements = [
+        p::MetricKind::PeakMemory,
         p::MetricKind::PeakRss,
         p::MetricKind::PeakWorkingSet,
         p::MetricKind::PeakJobCommit,
@@ -858,14 +897,35 @@ fn actual_engine_values_fill_every_available_cap() {
     ]
     .into_iter()
     .map(|kind| p::Measurement {
+        sampling: (kind == p::MetricKind::PeakMemory).then_some(p::Sampling {
+            interval_us: 10_000,
+            samples: u64::MAX,
+            incomplete_samples: u64::MAX,
+        }),
         kind,
         value: Some(u64::MAX),
-        unit: p::Unit::Microseconds,
-        scope: p::Scope::RootAndWaitedDescendants,
+        unit: if kind == p::MetricKind::PeakMemory {
+            p::Unit::Bytes
+        } else {
+            p::Unit::Microseconds
+        },
+        scope: if kind == p::MetricKind::PeakMemory {
+            p::Scope::Root
+        } else {
+            p::Scope::RootAndWaitedDescendants
+        },
         aggregation: p::Aggregation::MaxOfProcesses,
-        completeness: p::Completeness::Partial,
-        method: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-        reason: Some("cleanup_not_confirmed".into()),
+        completeness: if kind == p::MetricKind::PeakMemory {
+            p::Completeness::Final
+        } else {
+            p::Completeness::Partial
+        },
+        method: if kind == p::MetricKind::PeakMemory {
+            "rusage_lifetime_max_phys_footprint"
+        } else {
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        reason: (kind != p::MetricKind::PeakMemory).then(|| "cleanup_not_confirmed".into()),
     })
     .collect();
     root.limits = [
@@ -874,6 +934,7 @@ fn actual_engine_values_fill_every_available_cap() {
     ]
     .into_iter()
     .map(|configured| p::InstalledLimit {
+        swap: None,
         configured,
         inherited: Some((u64::MAX, u64::MAX)),
         normalised: u64::MAX,
@@ -895,6 +956,10 @@ fn actual_engine_values_fill_every_available_cap() {
         p::Note::DeadlineGrace,
         p::Note::LimitLowered,
         p::Note::LateTrigger(p::StopTrigger::Cancelled),
+        p::Note::OomKillObserved {
+            count: u64::MAX,
+            oom: u64::MAX,
+        },
     ];
     summary.notes = vec![
         r::RunNote::CleanupUnverified,
@@ -907,11 +972,47 @@ fn actual_engine_values_fill_every_available_cap() {
         Some(PathBuf::from("r99999/out/stderr")),
     ];
     let encoded = encode_run_summary(&summary).unwrap();
-    assert!(encoded.len() <= 6774);
+    assert!(encoded.len() <= 7493);
     let parsed = read::read_json(&encoded).unwrap();
-    assert_eq!(parsed["measurements"].as_array().unwrap().len(), 5);
+    assert_eq!(parsed["measurements"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        parsed["measurements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| !m["sampling"].is_null())
+            .count(),
+        1
+    );
     assert_eq!(parsed["limits"].as_array().unwrap().len(), 2);
     assert_eq!(parsed["stdout"]["losses"].as_array().unwrap().len(), 6);
+    assert!(
+        parsed["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note["kind"] == "oom_kill_observed")
+    );
+    let mut execution = tests::passing().executions.remove(0);
+    execution.result.class = Some(summary.class.clone());
+    execution.evidence = Some(summary.record.clone());
+    execution.summary = Some(std::sync::Arc::new(summary.clone()));
+    assert!(encode(&run::execution(&execution).unwrap()).len() <= 9570);
+    let spec = e::ArtifactRef {
+        digest: Some([0xff; 32]),
+        path: Some("r00000/spec.json".into()),
+        error: None,
+    };
+    assert!(
+        encode_record(&Record {
+            platform: "unix",
+            spec: &spec,
+            execution: summary.record.as_ref(),
+        })
+        .unwrap()
+        .len()
+            <= 64 * 1024
+    );
     // Unmeasured reasons replace a successful overflow and keep schema 1's
     // token and summary bounds, including alongside all other policy notes.
     summary.cwd_overflow_bytes = None;
@@ -922,7 +1023,7 @@ fn actual_engine_values_fill_every_available_cap() {
     ] {
         summary.notes[1] = note;
         assert!(note.wire_token().len() <= 32);
-        assert!(encode_run_summary(&summary).unwrap().len() <= 6774);
+        assert!(encode_run_summary(&summary).unwrap().len() <= 7493);
     }
     // Both native representations are exercised through the actual build and
     // capture adapters, in addition to the conservative structural maxima.
@@ -1390,7 +1491,7 @@ fn serialized_session_rows_and_interactive_shapes_fit_bounds() {
     let parsed = read::read_json(&encode(&session)).unwrap();
     let fields =
         |key: &str| -> Value { Value::Verbatim(serde_json::to_vec(&parsed[key]).unwrap()) };
-    row("session facts", &fields("facts"), 13056, 16384);
+    row("session facts", &fields("facts"), 13074, 16384);
     row(
         "Direction",
         &judging::serialized(&session_tests::max_session().directions[0]).unwrap(),

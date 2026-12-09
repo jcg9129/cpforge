@@ -58,15 +58,23 @@ def stream():
 
 
 def measurement():
-    return dict(kind=TOKEN, value=U64, unit=TOKEN, scope=TOKEN, aggregation=TOKEN, completeness=TOKEN, method=TOKEN, reason=TOKEN)
+    return dict(kind=TOKEN, value=U64, unit=TOKEN, scope=TOKEN, aggregation=TOKEN, completeness=TOKEN, method="x" * 34, reason=TOKEN, sampling=None)
+
+
+def sampling():
+    return dict(interval_us=U64, samples=U64, incomplete_samples=U64)
+
+
+def oom_note():
+    return dict(kind=TOKEN, count=U64, oom=U64)
 
 
 def limit():
-    return dict(kind=TOKEN, configured=U64, installed=U64, mechanism=TOKEN, outer=dict(kind="known", bytes=U64), normalised=U64, inherited_soft=U64, inherited_hard=U64)
+    return dict(kind=TOKEN, configured=U64, installed=U64, mechanism=TOKEN, swap=TOKEN, outer=dict(kind="known", bytes=U64), normalised=U64, inherited_soft=U64, inherited_hard=U64)
 
 
 def summary():
-    return dict([("class", cls()), ("execution", execution()), ("timing", dict(setup_us=U64, wall_us=U64, observer=TOKEN)), ("deadline_us", U64), ("stdout", stream()), ("stderr", stream()), ("measurements", [measurement()] * 5), ("limits", [limit()] * 2), ("supervisor_errors", [TOKEN] * 8), ("notes", [TOKEN] * 16), ("notes_dropped", U32), ("cwd_overflow_bytes", U64)])
+    return dict([("class", cls()), ("execution", execution()), ("timing", dict(setup_us=U64, wall_us=U64, observer=TOKEN)), ("deadline_us", U64), ("stdout", stream()), ("stderr", stream()), ("measurements", [dict(measurement(), sampling=sampling())] + [measurement()] * 5), ("limits", [limit()] * 2), ("supervisor_errors", [TOKEN] * 8), ("notes", [oom_note()] + [TOKEN] * 15), ("notes_dropped", U32), ("cwd_overflow_bytes", U64)])
 
 
 def persist():
@@ -230,7 +238,7 @@ def shaped_bound(planned, tests, aggregates, validator=False, judges=0, interact
     if validator or judges or interactive:
         assert tests <= 1000
     per_test = 3072 + validator * 2560 + judges * 11264 + interactive * 19456 + output * 192
-    return 131072 + planned * 9216 + per_test * tests + aggregates * 256
+    return 131072 + planned * 10240 + per_test * tests + aggregates * 256
 
 
 def verify_file_io():
@@ -284,12 +292,12 @@ def verify_file_io():
         head["target"]["io"] = vectors["io"]
         actual = len(encode(head)) + 10_000 * sum(len(encode(v)) for v in [entry(binary), test_value, aggregate()]) + 3 * 9999
         bound = shaped_bound(10_000, 10_000, 10_000, output=True)
-        assert actual <= bound == 127_491_072
-        assert 2 * bound == 254_982_144
+        assert actual <= bound == 137_731_072
+        assert 2 * bound == 275_462_144
         print(f"file I/O {'base64' if binary else 'utf8'} 10000 full entries: {actual} <= bound {bound}; reservation {2 * bound}")
-    assert shaped_bound(4004, 1000, 0, validator=True, judges=2, interactive=True) == 84_647_936
-    assert 2 * shaped_bound(9382, 1000, 0, validator=True, judges=2, interactive=True) == 268_423_168
-    assert 2 * shaped_bound(9383, 1000, 0, validator=True, judges=2, interactive=True) > 256 * 1024**2
+    assert shaped_bound(4004, 1000, 0, validator=True, judges=2, interactive=True) == 88_748_032
+    assert 2 * shaped_bound(8444, 1000, 0, validator=True, judges=2, interactive=True) == 268_427_264
+    assert 2 * shaped_bound(8445, 1000, 0, validator=True, judges=2, interactive=True) > 256 * 1024**2
 
 
 def score(value):
@@ -356,7 +364,7 @@ def verify_judging():
     # Both caps are full simultaneously; quotes and backslashes force 2x escaping,
     # NUL forces base64. Every other member takes its longest value.
     classes = ["declared_fail", "protocol_unsupported", "report_invalid", "artefact_invalid", "crashed", "test_data_error"]
-    reasons = ["declared_fail", "exit_unsupported", "outcome_unsupported", "points_not_enabled", "outside_authority", "report_missing", "report_not_regular", "report_unreadable", "report_too_large", "report_undecodable", "report_malformed", "report_schema", "points_invalid", "disagreement", "tout_missing", "tout_not_regular", "tout_unreadable", "tout_too_large", "signal", "exit_code", "wall_deadline", "output_budget", "dialogue_output", "peer_allowance_expired", "invalid_input", "validation_failed"]
+    reasons = ["declared_fail", "exit_unsupported", "outcome_unsupported", "points_not_enabled", "outside_authority", "report_missing", "report_not_regular", "report_unreadable", "report_too_large", "report_undecodable", "report_malformed", "report_schema", "points_invalid", "disagreement", "tout_missing", "tout_not_regular", "tout_unreadable", "tout_too_large", "signal", "exit_code", "wall_deadline", "output_budget", "memory_limit", "dialogue_output", "peer_allowance_expired", "invalid_input", "validation_failed"]
     longest = lambda values: max(values, key=len)
     vectors = fixture("batch_size_vectors.json")
     assert len(vectors) == 6
@@ -379,7 +387,7 @@ def verify_judging():
 
 REPORT_MEMBERS = ["schema", "document", "platform", "outcome", "cpf_version", "command", "job", "workspace", "problem", "target", "capture", "fingerprints", "build", "roles", "executions", "tests", "aggregates", "result", "fact", "submission", "hooks", "hooks_dropped", "warnings", "warnings_dropped", "events", "timing", "refusal", "stress"]
 TEST_MEMBERS = ["id", "origin", "answer", "input_sha256", "answer_sha256", "executions", "class", "check", "diagnostic", "verdict", "score", "validation", "judges", "session", "rerun", "output_file"]
-BY_VERDICT = ["passed", "wrong_answer", "unchecked", "checker_failed", "wall_deadline", "output_budget", "signal", "nonzero_exit", "cancelled", "infrastructure", "not_run", "internal_error", "presentation_error", "scored", "session_limit", "idle"]
+BY_VERDICT = ["passed", "wrong_answer", "unchecked", "checker_failed", "wall_deadline", "output_budget", "memory_limit", "signal", "nonzero_exit", "cancelled", "infrastructure", "not_run", "internal_error", "presentation_error", "scored", "session_limit", "idle"]
 
 
 def verify_roles():
@@ -511,11 +519,11 @@ def verify_stress():
         iteration_files = dict(summary())
         for key in ["stdout", "stderr"]:
             iteration_files[key] = dict(stream(), file="iterations/" + IRID + "/out/" + key)
-        rows += [("iteration_run_finished event", dict(event="iteration_run_finished", seq=U64, run=IRID, summary=summary()), 6898, 7168),
+        rows += [("iteration_run_finished event", dict(event="iteration_run_finished", seq=U64, run=IRID, summary=summary()), 7617, 8192),
                  # The capture `file` of an iteration run is job-relative under
                  # `iterations/` (64 bytes at most); still one 7 KiB event line.
-                 ("iteration_run_finished, iteration capture files", dict(event="iteration_run_finished", seq=U64, run=IRID, summary=iteration_files), 7168, 7168),
-                 ("output_chunk event with irid", dict(event="output_chunk", seq=U64, run=IRID, stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5656, 7168),
+                 ("iteration_run_finished, iteration capture files", dict(event="iteration_run_finished", seq=U64, run=IRID, summary=iteration_files), 8192, 8192),
+                 ("output_chunk event with irid", dict(event="output_chunk", seq=U64, run=IRID, stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5656, 8192),
                  ("iteration_started event", dict(event="iteration_started", seq=U64, iteration=U64, seed=U64, seeds=dict(interactor=U64, solution=U64)), 400, 400),
                  ("iteration_run_started event", dict(event="iteration_run_started", seq=U64, run=IRID, stage=TOKEN, role=TOKEN, digest=HEX), 400, 400),
                  ("iteration_finished event", dict(event="iteration_finished", seq=U64, iteration=U64, **{"class": TOKEN}, role=TOKEN, reason=TOKEN, saved=FID), 400, 400)]
@@ -536,7 +544,7 @@ def verify_stress():
         report = len(encode(head)) + 24 * (756 - 741)
         assert report <= 824869 <= 1048576, report
         print(f"{'base64' if binary else 'utf8'} stress report: header {stress_header} <= 163840, report {report} <= B_S 1048576")
-    assert 163840 + 6 * (9216 + 1) + 605717 + 10 == 824869
+    assert 163840 + 6 * (10240 + 1) + 605717 + 10 == 831013
     events = json.loads((ROOT / "iteration_events.json").read_bytes(), object_pairs_hook=unique)
     order = dict(iteration_started=["event", "seq", "iteration", "seed", "seeds"],
                  iteration_run_started=["event", "seq", "run", "stage", "role", "digest"],
@@ -572,7 +580,7 @@ def verify_stress():
     # output. A stalled consumer's delivered sequence plus gaps is the attempt
     # count, independently of how the scheduler interleaves its later drain.
     attempts = 1 + 10005 * 17
-    capacity = (8 * 1024 * 1024) // (7 * 1024)
+    capacity = (8 * 1024 * 1024) // (8 * 1024)
     delivered = list(range(capacity)) + list(range(1 + 10003 * 17, attempts))
     gaps = delivered[0] + sum(b - a - 1 for a, b in zip(delivered, delivered[1:])) + attempts - delivered[-1] - 1
     assert gaps > 0 and len(delivered) + gaps == attempts
@@ -637,6 +645,51 @@ def verify_snapshot(value, archived):
     assert re.fullmatch(r"[pc]-[0-9]{8}T[0-9]{9}Z-[0-9a-f]{16}", value["id"])
     assert value["path"].endswith("/" + value["id"]) and "\\" not in value["path"]
     assert isinstance(value["complete"], bool)
+
+
+def memory_vectors():
+    vectors = []
+    for scope, aggregation, method, stats in [
+        ("cgroup", "cgroup_peak", "cgroup_memory_peak", None),
+        ("root", "max_of_processes", "rusage_lifetime_max_phys_footprint", dict(interval_us="10000", samples=U64, incomplete_samples=U64)),
+        ("root", "max_of_processes", "sampled_phys_footprint", dict(interval_us="10000", samples="1", incomplete_samples="0")),
+    ]:
+        sampled = method == "sampled_phys_footprint"
+        vectors.append(dict(kind="peak_memory", value=U64, unit="bytes", scope=scope, aggregation=aggregation, completeness="partial" if sampled else "final", method=method, reason="sampled" if sampled else None, sampling=stats))
+    for kind, mechanism, swap in [("cgroup_memory", "cgroup_memory_max", "zero"), ("cgroup_memory", "cgroup_memory_max", "not_limited"), ("sampled_memory", "sampled_phys_footprint", None)]:
+        vectors.append(dict(kind=kind, configured="4097", installed="8192", mechanism=mechanism, swap=swap, outer=dict(kind="none" if kind == "sampled_memory" else "unknown"), normalised="8192", inherited_soft=None, inherited_hard=None))
+    return vectors + [dict(kind="memory_sample_limit", bytes=U64), dict(kind="oom_kill_observed", count="1", oom="0"), "memory_no_cgroup", "memory_events_unavailable", "memory_events_unreadable"]
+
+
+def memory_measurement_read(value):
+    assert all(k in value for k in ["kind", "value", "unit", "scope", "aggregation", "completeness", "method", "reason", "sampling"])
+    assert value["kind"] in ["peak_memory", "peak_rss", "peak_working_set", "peak_job_commit", "cpu_time", "process_lifetime"]
+    assert value["unit"] in ["bytes", "microseconds"]
+    assert value["scope"] in ["root", "root_and_waited_descendants", "job", "cgroup"]
+    assert value["aggregation"] in ["max_of_processes", "sum", "job_peak", "cgroup_peak"]
+    assert value["completeness"] in ["partial", "final"]
+    if value["value"] is not None: decimal(value["value"])
+    method = value["method"]
+    assert method == "rusage_lifetime_max_phys_footprint" or re.fullmatch(r"[a-z0-9_]{1,32}", method)
+    if value["value"] is None or value["completeness"] == "partial": assert value["reason"] is not None
+    if value["reason"] is not None: assert value["reason"] in ["unsupported_platform", "not_validated", "cleanup_not_confirmed", "accounting_failed", "not_delegated", "interface_unavailable", "sampled"]
+    stats = value["sampling"]
+    if method in ["rusage_lifetime_max_phys_footprint", "sampled_phys_footprint"]: assert stats is not None
+    if stats is not None:
+        assert value["kind"] == "peak_memory" and value["scope"] == "root" and value["aggregation"] == "max_of_processes" and value["unit"] == "bytes"
+        assert method in ["rusage_lifetime_max_phys_footprint", "sampled_phys_footprint"]
+        for key in ["interval_us", "samples", "incomplete_samples"]: decimal(stats[key])
+        assert stats["interval_us"] == "10000" and int(stats["incomplete_samples"]) <= int(stats["samples"])
+    return value
+
+
+def verify_memory():
+    values = json.loads((ROOT / "memory_vectors.json").read_bytes(), object_pairs_hook=unique)
+    assert encode(values) == encode(memory_vectors())
+    for value in values[:3]: memory_measurement_read(value)
+    assert len(encode(values[0])) <= 364 and all(len(encode(v)) <= 475 for v in values[:3])
+    assert all(len(encode(v)) <= 402 for v in values[3:6])
+    print("memory: measurement/sampling, limits/swap, sample trigger and local OOM evidence vectors")
 
 
 def verify():
@@ -759,7 +812,7 @@ def verify():
         for key in ["job", "workspace", "problem", "result", "warnings", "warnings_dropped", "events", "timing", "persistence"]:
             refusal[key] = head[key]
         refusal["refusal"] = dict([("class", TOKEN), ("error", dict(kind=TOKEN, message=TEXT, path=native(256, binary))), ("diagnostics", [diagnostic(binary)] * 64), ("diagnostics_dropped", U32)])
-        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Measurement", measurement(), 346, 346), ("InstalledLimit", limit(), 360, 360), ("RunSummary", summary(), 6774, 7168), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 8851, 9216), ("tests entry with diagnostic", test(signal(), check()), 3015, 3072), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3015, 3072), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 6664, 6664), ("report header", head, 119638, 131072), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 103966, 106496), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 6873, 7168), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 7168)]
+        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 402, 402), ("RunSummary", summary(), 7493, 8192), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 9570, 10240), ("tests entry with diagnostic", test(signal(), check()), 3015, 3072), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3015, 3072), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 6664, 6664), ("report header", head, 119774, 131072), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104018, 106496), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 7592, 8192), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
         # Every shape uses the same header allowance.
         assert len(encode(head)) <= 131072
         for name, value, total, bound in rows:
@@ -777,7 +830,7 @@ def verify():
                value["cwd_overflow_bytes"] is None for value in cwd)
     # Exact length of a complete serialization, counting all list commas.
     actual = len(encode(header())) + 10_000 * sum(len(encode(v)) for v in [entry(), test(signal(), check()), aggregate()]) + 3 * 9999
-    table = 119638 + 12093 * 10_000
+    table = 119774 + 12812 * 10_000
     bound = shaped_bound(10_000, 10_000, 10_000)
     assert actual <= table <= bound
     print(f"10000 full entries: {actual} <= table {table} <= reservation {bound}")
@@ -787,6 +840,7 @@ def verify():
     verify_judge_fingerprints()
     verify_judged_summaries()
     verify_stress()
+    verify_memory()
     verify_sessions()
 
 
@@ -880,6 +934,7 @@ def session_base(verdict):
 
 
 def session_push(events, kind, **payload):
+    if kind == "root_exited": payload.setdefault("memory_limit", False)
     seq = len(events)
     decision = seq
     if kind == "validation_done":
@@ -896,7 +951,7 @@ def session_closed(verdict, signal_status=False, peer=False):
     session_push(events, "started", role="solution")
     session_push(events, "started", role="interactor")
     cause = dict(wall_deadline=dict(kind="peer_allowance_expired") if peer else dict(kind="own_limit", limit="wall"),
-                 output_budget=dict(kind="own_limit", limit="dialogue_output"), session_limit=dict(kind="session_limit"), idle=dict(kind="idle")).get(kind)
+                 output_budget=dict(kind="own_limit", limit="dialogue_output"), memory_limit=dict(kind="own_limit", limit="memory"), session_limit=dict(kind="session_limit"), idle=dict(kind="idle")).get(kind)
     decision = None
     if kind == "cancelled":
         decision = dict(kind="cancelled", fact=session_push(events, "cancel_requested"))
@@ -972,6 +1027,7 @@ def session_vectors():
     checker.update(checking="checker", verdict=dict(kind="cancelled"), decided_by=dict(kind="transferred", role="checker"))
     session_push(checker["facts"], "cancel_requested")
     values.append(checker)
+    values.append(session_closed(dict(kind="memory_limit")))
     return values
 
 
@@ -990,7 +1046,7 @@ def session_fact_vectors():
     facts += [dict(kind="checker_skipped", reason=r) for r in ["not_eligible", "cancelled"]]
     facts += [dict(kind="not_started", role="interactor", reason=dict(kind=k, code=I32, text=text)) for k in
               ["unsupported", "cancelled_before_start", "worker", "cleanup_capacity", "unsupported_limit", "invalid_limit", "limit", "create_failed", "setup", "retention_budget", "spec_too_large"]]
-    causes = [dict(kind="own_limit", limit=r) for r in ["wall", "dialogue_output"]]
+    causes = [dict(kind="own_limit", limit=r) for r in ["wall", "dialogue_output", "memory"]]
     causes += [dict(kind=r) for r in ["peer_allowance_expired", "session_limit", "idle"]]
     causes += [dict(kind="teardown", reason=r) for r in ["peer_decided", "cancel", "infrastructure"]]
     facts += [dict(kind="stop_requested", role="interactor", cause=c) for c in causes]
@@ -998,7 +1054,7 @@ def session_fact_vectors():
                 [(I32, None), (U32, None), (0xc0000005, "status_access_violation"), (0xc000001d, "status_illegal_instruction"),
                  (0xc0000094, "status_integer_divide_by_zero"), (0xc00000fd, "status_stack_overflow")]]
     statuses += [dict(kind="signalled", signal=I32, core_dumped=False), dict(kind="unknown")]
-    facts += [dict(kind="root_exited", role="interactor", status=s, provenance=p) for s in statuses for p in [dict(kind="natural"), dict(kind="stopped", by=U32)]]
+    facts += [dict(kind="root_exited", role="interactor", status=s, provenance=p, memory_limit=False) for s in statuses for p in [dict(kind="natural"), dict(kind="stopped", by=U32)]]
     cleanups = [dict(kind="released"), dict(kind="confirmed"), dict(kind="incomplete", survivors=U32)]
     cleanups += [dict(kind="unverified", reason=r) for r in ["namespace_unknown", "proc_filtered", "io", "root_not_observed", "observer_failed", "malformed", "scan_incomplete", "unsupported", "info_failed", "truncated"]]
     facts += [dict(kind="cleanup_result", role="interactor", cleanup=c) for c in cleanups]
@@ -1013,8 +1069,8 @@ def session_fact_vectors():
 
 
 SESSION_MEMBERS = ["policy", "checking", "mode", "verdict", "decided_by", "facts", "deadlines", "directions", "transcript", "seeds", "early_reader_close", "sigpipe_normalised", "timing", "idle"]
-SESSION_VERDICTS = dict(passed=[], rejected=["fail", "role"], scored=["raw", "scale", "role"], wall_deadline=[], output_budget=[], runtime_error=[], session_limit=[], idle=[], checker_failed=["class", "role", "reason"], unchecked=["reason"], cancelled=[], infrastructure=[], internal_policy_error=[])
-FACT_MEMBERS = dict(started=["role"], not_started=["role", "reason"], checker_skipped=["reason"], stop_requested=["role", "cause"], cancel_requested=[], root_exited=["role", "status", "provenance"], cleanup_result=["role", "cleanup"], validation_done=["role", "outcome"], authority_complete=["result"], infrastructure=["detail", "suppressed"])
+SESSION_VERDICTS = dict(passed=[], rejected=["fail", "role"], scored=["raw", "scale", "role"], wall_deadline=[], output_budget=[], memory_limit=[], runtime_error=[], session_limit=[], idle=[], checker_failed=["class", "role", "reason"], unchecked=["reason"], cancelled=[], infrastructure=[], internal_policy_error=[])
+FACT_MEMBERS = dict(started=["role"], not_started=["role", "reason"], checker_skipped=["reason"], stop_requested=["role", "cause"], cancel_requested=[], root_exited=["role", "status", "provenance", "memory_limit"], cleanup_result=["role", "cleanup"], validation_done=["role", "outcome"], authority_complete=["result"], infrastructure=["detail", "suppressed"])
 
 
 def object_string_vectors(value):
@@ -1072,7 +1128,7 @@ def session_fact(value):
         cause = value["cause"]
         assert cause["kind"] in ["own_limit", "peer_allowance_expired", "session_limit", "idle", "teardown"]
         if cause["kind"] == "own_limit":
-            assert cause["limit"] in ["wall", "dialogue_output"]
+            assert cause["limit"] in ["wall", "dialogue_output", "memory"]
         if cause["kind"] == "teardown":
             assert cause["reason"] in ["peer_decided", "cancel", "infrastructure"]
     text = None
@@ -1089,6 +1145,7 @@ def session_fact(value):
         assert isinstance(text["text"], str) and type(text["truncated"]) is bool
         assert len(encode(text["text"])) - 2 <= 256
     if kind == "root_exited":
+        assert type(value["memory_limit"]) is bool
         status = value["status"]
         assert status["kind"] in ["exited", "signalled", "unknown"]
         if status["kind"] == "exited":
@@ -1111,7 +1168,7 @@ def session_fact(value):
     assert len(encode(value)) <= 768
 
 
-JUDGE_REASONS = ["declared_fail", "exit_unsupported", "outcome_unsupported", "points_not_enabled", "outside_authority", "report_missing", "report_not_regular", "report_unreadable", "report_too_large", "report_undecodable", "report_malformed", "report_schema", "points_invalid", "disagreement", "tout_missing", "tout_not_regular", "tout_unreadable", "tout_too_large", "signal", "exit_code", "wall_deadline", "output_budget", "dialogue_output", "peer_allowance_expired", "invalid_input", "validation_failed"]
+JUDGE_REASONS = ["declared_fail", "exit_unsupported", "outcome_unsupported", "points_not_enabled", "outside_authority", "report_missing", "report_not_regular", "report_unreadable", "report_too_large", "report_undecodable", "report_malformed", "report_schema", "points_invalid", "disagreement", "tout_missing", "tout_not_regular", "tout_unreadable", "tout_too_large", "signal", "exit_code", "wall_deadline", "output_budget", "memory_limit", "dialogue_output", "peer_allowance_expired", "invalid_input", "validation_failed"]
 
 
 def session_authority(value):
@@ -1226,12 +1283,12 @@ def verify_sessions():
             assert len(encode(text["text"] + "\0")) - 2 > 256
         assert len(encode(value)) - escaped <= 512
     largest = max(map(lambda f: len(encode(f)), facts))
-    assert 17 * (largest + 1) + 1 <= 13056 <= 16384
+    assert 17 * (largest + 1) + 1 <= 13074 <= 16384
     sizes = json.loads((ROOT / "session_size_vectors.json").read_bytes(), object_pairs_hook=unique)
     assert sizes == session_size_vectors()
     for value in sizes:
         assert encode(session_read(json.loads(encode(value)))) == encode(value)
-        assert len(encode(value)) <= 18842 and len(encode(value["facts"])) <= 13056
+        assert len(encode(value)) <= 18842 and len(encode(value["facts"])) <= 13074
     report = json.loads((ROOT / "interactive_report.json").read_bytes(), object_pairs_hook=unique)
     assert report == interactive_report_vector()
     session_read(report["tests"][0]["session"])
@@ -1250,7 +1307,7 @@ def verify_sessions():
     rerun_size = max(len(encode(rerun)) for rerun in reruns)
     assert rerun_size == 165
     assert 18842 + rerun_size == 19007 <= 19456
-    for name, value, total, bound in [("session facts", maximum["facts"], 13056, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", maximum["transcript"], 347, 347), ("session", maximum, 19007, 19456)]:
+    for name, value, total, bound in [("session facts", maximum["facts"], 13074, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", maximum["transcript"], 347, 347), ("session", maximum, 19007, 19456)]:
         actual = len(encode(value)) + (rerun_size if name == "session" else 0)
         assert actual <= total <= bound
         print(f"{name}: {actual} <= table {total} <= bound {bound}")
@@ -1263,12 +1320,12 @@ def verify_sessions():
                 value.update(score=SCORE, session=maximum, rerun=dict(of_job="9" * 17 + "-" + "f" * 16, of_index=U32, of_test="x" * 64, reproduced=False), judges=[judge_sizes[index]] * judges, validation=judge_sizes[index + 1] if validator else None)
                 t = 3072 + validator * 2560 + judges * 11264 + 19456
                 assert len(encode(value)) < t
-                n = min(10000, (128 * 1024 * 1024 - 131072 - t * 1000) // 9216)
+                n = min(10000, (128 * 1024 * 1024 - 131072 - t * 1000) // 10240)
                 actual = len(encode(header(binary))) + n * (len(encode(entry(binary))) + 1) - 1 + 1000 * (len(encode(value)) + 1) - 1
                 bound = shaped_bound(n, 1000, 0, validator, judges, True)
                 assert actual <= bound and 2 * bound <= 268435456
-    assert 2 * shaped_bound(9382, 1000, 0, True, 2, True) == 268423168
-    assert 2 * shaped_bound(9383, 1000, 0, True, 2, True) == 268441600 > 268435456
+    assert 2 * shaped_bound(8444, 1000, 0, True, 2, True) == 268427264
+    assert 2 * shaped_bound(8445, 1000, 0, True, 2, True) == 268447744 > 268435456
     print("sessions: all verdicts, decisions, ten fact kinds, canonical scores and escaped text bounds")
 
 
@@ -1348,7 +1405,7 @@ def session_mapping(verdict, solution_status, scale=None, pair_skip=None, transf
             points = scale
         elif kind == "scored":
             points = verdict["raw"]
-        elif kind in ["wrong_answer", "presentation_error", "wall_deadline", "output_budget", "signal", "nonzero_exit", "session_limit", "idle"]:
+        elif kind in ["wrong_answer", "presentation_error", "wall_deadline", "output_budget", "memory_limit", "signal", "nonzero_exit", "session_limit", "idle"]:
             points = "0"
     return dict(verdict=mapped, score=points, check=None, diagnostic=False, internal=internal,
                 transferred=dict(kind="transferred", role=transferred) if transferred else None)

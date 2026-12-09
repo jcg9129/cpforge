@@ -531,3 +531,12 @@ fn failed_write_and_sync_before_commit_leave_previous_fact_byte_identical() {
         assert_eq!(fs::read(f.path()).unwrap(), old);
     }
 }
+
+#[test]
+fn memory_verdict_round_trips_as_an_ordinary_run_fact() {
+    let mut expected = fact(1);
+    expected.verdict = JobVerdict::MemoryLimit;
+    assert!(
+        matches!(classify_fact(&expected.encode()), Record::Valid(actual) if actual == expected)
+    );
+}

@@ -31,8 +31,8 @@ fn closed(facts: &[&Fact], role: Role) -> bool {
 fn decision_witness(fact: &Fact) -> bool {
     matches!(fact,
         Fact::StopRequested { cause, .. } if !matches!(cause, StopCause::Teardown(_)))
-        || matches!(fact, Fact::RootExited { provenance: Provenance::Natural, status, .. }
-            if !matches!(status, Termination::Exited { code: 0 }))
+        || matches!(fact, Fact::RootExited { provenance: Provenance::Natural, status, memory_limit, .. }
+            if *memory_limit || !matches!(status, Termination::Exited { code: 0 }))
         || matches!(
             fact,
             Fact::ValidationDone {
@@ -96,7 +96,7 @@ fn eligible(fact: &Fact, prefix: &[&Fact]) -> bool {
             InfrastructureKind::JudgeExtraction => prefix.iter().any(|f| {
                 let Fact::ValidationDone { role, outcome: ValidationResult::NotRead } = f else { return false; };
                 prefix.iter().any(|f| matches!(f, Fact::CleanupResult { role: r, cleanup: Cleanup::Confirmed } if r == role))
-                    && prefix.iter().any(|f| matches!(f, Fact::RootExited { role: r, provenance: Provenance::Natural, status: Termination::Exited { .. } } if r == role))
+                    && prefix.iter().any(|f| matches!(f, Fact::RootExited { role: r, provenance: Provenance::Natural, status: Termination::Exited { .. }, memory_limit: false } if r == role))
             }),
             InfrastructureKind::Transport | InfrastructureKind::Supervisor => true,
         },
@@ -167,7 +167,7 @@ pub(super) fn order_wakeup_with_diagnostics(
                 && prefix.iter().any(|f| {
                     matches!(f,
                     Fact::RootExited { role: r, provenance: Provenance::Natural,
-                        status: Termination::Exited { code } }
+                        status: Termination::Exited { code }, memory_limit: false }
                     if r == role && (*role == Role::I
                         || checker_profile == JudgeProfile::Testlib
                         || matches!(*code, 0 | 1)))
@@ -179,6 +179,10 @@ pub(super) fn order_wakeup_with_diagnostics(
                 if prefix
                     .iter()
                     .any(|f| matches!(f, Fact::StopRequested { role: r, .. } if r == role))
+                    || (!matches!(cause, StopCause::Teardown(_))
+                        && prefix.iter().any(|f| matches!(f, Fact::CancelRequested))
+                        && !prefix.iter().any(|f| matches!(f, Fact::RootExited { role: r, .. } if r == role))
+                        && delivered.iter().any(|f| matches!(f, Fact::StopRequested { role: r, cause: StopCause::Teardown(Teardown::Cancel) } if r == role)))
                     || (prefix
                         .iter()
                         .any(|f| matches!(f, Fact::RootExited { role: r, .. } if r == role))

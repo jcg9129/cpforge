@@ -149,6 +149,9 @@ fn role_build_results_round_trip() {
             cause: Box::new(C::Run(r::RunClass::WallDeadline)),
         },
         B::Failed {
+            cause: Box::new(C::Run(r::RunClass::MemoryLimit)),
+        },
+        B::Failed {
             cause: Box::new(C::Run(r::RunClass::OutputBudget {
                 streams: r::BudgetStreams {
                     stdout: true,
@@ -446,7 +449,7 @@ fn all_report_shapes_use_the_contract_reservation() {
                     for (n, nt, na) in
                         [(0, 0, 0), (1, 1, 0), (1000, 1000, 1000), (10000, 1000, 999)]
                     {
-                        let bound = 131072 + 9216 * n + t * nt + 256 * na;
+                        let bound = 131072 + 10240 * n + t * nt + 256 * na;
                         assert_eq!(shaped_report_bound(n, nt, na, shape).unwrap(), bound);
                         let reserved = report_reservation(n, nt, na, Some(shape));
                         if 2 * bound > 256 * 1024 * 1024 {
@@ -467,13 +470,13 @@ fn all_report_shapes_use_the_contract_reservation() {
     };
     assert_eq!(
         report_reservation(4004, 1000, 0, Some(shape)).unwrap(),
-        169295872
+        177496064
     );
     assert_eq!(
-        report_reservation(9382, 1000, 0, Some(shape)).unwrap(),
-        268423168
+        report_reservation(8444, 1000, 0, Some(shape)).unwrap(),
+        268427264
     );
-    assert!(report_reservation(9383, 1000, 0, Some(shape)).is_err());
+    assert!(report_reservation(8445, 1000, 0, Some(shape)).is_err());
     for populations in [(0, 0, 0), (1, 1, 0), (10000, 10000, 10000)] {
         let (n, nt, na) = populations;
         assert_eq!(
@@ -481,10 +484,7 @@ fn all_report_shapes_use_the_contract_reservation() {
             report_reservation(n, nt, na, Some(ReportShape::default()))
         );
     }
-    assert_eq!(
-        report_reservation(10000, 10000, 10000, None).unwrap(),
-        251142144
-    );
+    assert!(report_reservation(10000, 10000, 10000, None).is_err());
 }
 #[test]
 fn capture_manifest_has_complete_role_file_lists() {

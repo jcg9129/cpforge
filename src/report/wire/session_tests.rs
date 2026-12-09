@@ -69,6 +69,7 @@ fn closed(verdict: r::SessionVerdict, signal: bool, peer: bool) -> r::Session {
         } else {
             c::StopCause::OwnLimit(c::OwnLimit::Wall)
         }),
+        r::SessionVerdict::MemoryLimit => Some(c::StopCause::OwnLimit(c::OwnLimit::Memory)),
         r::SessionVerdict::OutputBudget => {
             Some(c::StopCause::OwnLimit(c::OwnLimit::DialogueOutput))
         }
@@ -122,6 +123,7 @@ fn closed(verdict: r::SessionVerdict, signal: bool, peer: bool) -> r::Session {
             provenance: stop.map_or(c::Provenance::Natural, |v| {
                 c::Provenance::Stopped(u64::from(v))
             }),
+            memory_limit: false,
         },
     );
     push(
@@ -150,6 +152,7 @@ fn closed(verdict: r::SessionVerdict, signal: bool, peer: bool) -> r::Session {
                 },
             },
             provenance: c::Provenance::Natural,
+            memory_limit: false,
         },
     );
     push(
@@ -314,6 +317,7 @@ pub(super) fn vectors() -> Vec<r::Session> {
     };
     push(&mut checker.facts, c::Fact::CancelRequested);
     values.push(checker);
+    values.push(closed(V::MemoryLimit, false, false));
     values
 }
 /// Replace each string leaf in turn with Serde's alternative unit-enum form.
@@ -470,6 +474,7 @@ pub(super) fn fact_vectors() -> Vec<c::Event> {
     for cause in [
         c::StopCause::OwnLimit(c::OwnLimit::Wall),
         c::StopCause::OwnLimit(c::OwnLimit::DialogueOutput),
+        c::StopCause::OwnLimit(c::OwnLimit::Memory),
         c::StopCause::PeerAllowanceExpired,
         c::StopCause::SessionLimit,
         c::StopCause::Idle,
@@ -507,6 +512,7 @@ pub(super) fn fact_vectors() -> Vec<c::Event> {
                 role: Role::I,
                 status,
                 provenance,
+                memory_limit: false,
             });
         }
     }
@@ -1084,7 +1090,7 @@ fn session_maxima_and_optional_variants_fit_the_contract_bounds() {
         let decoded = read::read_session(&read::read_json(&bytes).unwrap()).unwrap();
         assert_eq!(encode_session(&decoded).unwrap(), bytes);
         let facts = encode(&checked_array(&v.facts, 17, session::fact).unwrap());
-        assert!(facts.len() <= 13056 && facts.len() <= 16384);
+        assert!(facts.len() <= 13074 && facts.len() <= 16384);
         assert_eq!(v.facts.len(), 17);
         assert!(encode(&judging::serialized(&v.idle).unwrap()).len() <= 243);
         for direction in &v.directions {

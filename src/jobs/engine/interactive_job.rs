@@ -1240,8 +1240,26 @@ fn program(member: &Member, dir: &Path) -> s::ProgramSpec {
                     .as_ref()
                     .map(|v| s::LocalLimit::JobCommit { bytes: v.value }),
             )
+            .chain(
+                spec.resolved
+                    .limits
+                    .cgroup_memory
+                    .as_ref()
+                    .map(|v| s::LocalLimit::CgroupMemory { bytes: v.value }),
+            )
+            .chain(
+                spec.resolved
+                    .limits
+                    .sampled_memory
+                    .as_ref()
+                    .map(|v| s::LocalLimit::SampledMemory { bytes: v.value }),
+            )
             .collect(),
-        measure: vec![s::MetricKind::PeakRss, s::MetricKind::CpuTime],
+        measure: vec![
+            s::MetricKind::PeakMemory,
+            s::MetricKind::PeakRss,
+            s::MetricKind::CpuTime,
+        ],
     }
 }
 fn cpu(execution: &ExecutionReport) -> Option<u64> {
@@ -1622,6 +1640,9 @@ fn judge_result(
                 _ => None,
             });
             let reason = match cause {
+                Some(c::StopCause::OwnLimit(c::OwnLimit::Memory)) => {
+                    Some(r::JudgeReason::MemoryLimit)
+                }
                 Some(c::StopCause::OwnLimit(c::OwnLimit::Wall)) => {
                     Some(r::JudgeReason::WallDeadline)
                 }
@@ -1634,8 +1655,15 @@ fn judge_result(
                 _ => session.facts.iter().find_map(|e| match e.fact {
                     F::RootExited {
                         role: r,
+                        provenance: c::Provenance::Natural,
+                        memory_limit: true,
+                        ..
+                    } if r == role => Some(r::JudgeReason::MemoryLimit),
+                    F::RootExited {
+                        role: r,
                         status: s::Termination::Exited { code },
                         provenance: c::Provenance::Natural,
+                        ..
                     } if r == role
                         && profile == r::JudgeProfile::Simple
                         && !matches!(code, 0 | 1) =>
@@ -1646,6 +1674,7 @@ fn judge_result(
                         role: r,
                         status: s::Termination::Signalled { .. },
                         provenance: c::Provenance::Natural,
+                        memory_limit: false,
                     } if r == role => Some(r::JudgeReason::Signal),
                     _ => None,
                 }),

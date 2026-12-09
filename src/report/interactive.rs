@@ -81,7 +81,7 @@ fn normalised(events: &[Event], authority: InteractiveAuthority) -> bool {
         .find(|e| matches!(e.fact, Fact::RootExited { role: Role::S, .. }));
     matches!((interactor, solution), (Some(i), Some(s)) if i.obs_seq < s.obs_seq
     && matches!(s.fact, Fact::RootExited {
-        status: Termination::Signalled { signal: 13, .. }, ..
+        status: Termination::Signalled { signal: 13, .. }, memory_limit: false, ..
     }))
 }
 
@@ -111,11 +111,32 @@ fn decisive(
             role: Role::S,
             cause: StopCause::OwnLimit(OwnLimit::DialogueOutput),
         } => Some(V::OutputBudget),
+        Fact::StopRequested {
+            role: Role::S,
+            cause: StopCause::OwnLimit(OwnLimit::Memory),
+        }
+        | Fact::RootExited {
+            role: Role::S,
+            provenance: Provenance::Natural,
+            memory_limit: true,
+            ..
+        } => Some(V::MemoryLimit),
+        Fact::RootExited {
+            role: role @ (Role::I | Role::Checker),
+            provenance: Provenance::Natural,
+            memory_limit: true,
+            ..
+        } => Some(failed(
+            *role,
+            JudgeFailClass::Crashed,
+            JudgeReason::MemoryLimit,
+        )),
         // Row 4: S's natural crash, except §6.5 normalisation.
         Fact::RootExited {
             role: Role::S,
             status,
             provenance: Provenance::Natural,
+            ..
         } => match status {
             Termination::Exited { code: 0 } | Termination::Unknown => None,
             Termination::Signalled { signal: 13, .. } if normalised(events, authority) => None,
@@ -126,6 +147,11 @@ fn decisive(
             role: role @ (Role::I | Role::Checker),
             cause,
         } => match cause {
+            StopCause::OwnLimit(OwnLimit::Memory) => Some(failed(
+                *role,
+                JudgeFailClass::Crashed,
+                JudgeReason::MemoryLimit,
+            )),
             StopCause::OwnLimit(OwnLimit::Wall) => Some(failed(
                 *role,
                 JudgeFailClass::Crashed,
@@ -150,6 +176,7 @@ fn decisive(
             role: role @ (Role::I | Role::Checker),
             status,
             provenance: Provenance::Natural,
+            ..
         } if crash(*status, profile(*role, authority)) => Some(failed(
             *role,
             JudgeFailClass::Crashed,
@@ -300,7 +327,7 @@ fn extraction_condition(events: &[Event], event: &Event, authority: InteractiveA
         return false;
     };
     events.iter().any(|e| matches!(e.fact, Fact::CleanupResult { role: r, cleanup: Cleanup::Confirmed } if r == role))
-        && events.iter().any(|e| matches!(e.fact, Fact::RootExited { role: r, status, provenance: Provenance::Natural } if r == role && !crash(status, profile(role, authority))))
+        && events.iter().any(|e| matches!(e.fact, Fact::RootExited { role: r, status, provenance: Provenance::Natural, memory_limit: false } if r == role && !crash(status, profile(role, authority))))
 }
 
 // Step 0: §6.1 items 1–8, §6.2 domain invariants. The rule tokens are
@@ -394,6 +421,7 @@ fn validate(
                 role,
                 provenance,
                 status,
+                ..
             } => {
                 let facts = &mut roles[*role as usize];
                 if !matches!(facts.start.map(|e| &e.fact), Some(Fact::Started { .. })) {
@@ -404,6 +432,9 @@ fn validate(
                     if facts.stop.map(|e| e.obs_seq) != Some(*seq) {
                         return Err("stopped_reference");
                     }
+                }
+                if matches!(provenance, Provenance::Natural) && facts.stop.is_some() {
+                    return Err("natural_after_stop");
                 }
                 if *status == Termination::Unknown
                     && !events
@@ -441,7 +472,10 @@ fn validate(
                 let Some(Event {
                     fact:
                         Fact::RootExited {
-                            status, provenance, ..
+                            status,
+                            provenance,
+                            memory_limit,
+                            ..
                         },
                     obs_seq,
                     ..
@@ -459,7 +493,8 @@ fn validate(
                 if event.decision_pos != *obs_seq {
                     return Err("validation_position");
                 }
-                let valid = if matches!(provenance, Provenance::Stopped(_))
+                let valid = if *memory_limit
+                    || matches!(provenance, Provenance::Stopped(_))
                     || crash(*status, profile(*role, authority))
                 {
                     // Rule 5.1, before cleanup uncertainty.

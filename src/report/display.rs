@@ -149,8 +149,15 @@ pub fn render_label(display: &DisplayLabel) -> String {
                     )
                 },
             ),
+            Qualifier::MemoryEvidence(text) => text.clone(),
             Qualifier::InstalledLimit(LocalLimit::AddressSpace { bytes }) => {
                 format!("local address-space limit {bytes} bytes")
+            }
+            Qualifier::InstalledLimit(LocalLimit::CgroupMemory { bytes }) => {
+                format!("cgroup memory limit {}", memory_mib(*bytes))
+            }
+            Qualifier::InstalledLimit(LocalLimit::SampledMemory { bytes }) => {
+                format!("sampled memory limit {}", memory_mib(*bytes))
             }
             Qualifier::InstalledLimit(LocalLimit::JobCommit { bytes }) => {
                 format!("local job-commit limit {bytes} bytes")
@@ -311,6 +318,7 @@ pub enum LabelToken {
     CheckerFailed,
     TimeLimit,
     OutputLimit,
+    MemoryLimit,
     RuntimeError,
     Cancelled,
     Infrastructure,
@@ -331,6 +339,7 @@ impl LabelToken {
             Self::CheckerFailed => "CHECKER-FAILED",
             Self::TimeLimit => "TLE",
             Self::OutputLimit => "OLE",
+            Self::MemoryLimit => "MLE",
             Self::RuntimeError => "RE",
             Self::Cancelled => "CANCELLED",
             Self::Infrastructure => "INFRA",
@@ -374,6 +383,7 @@ pub enum Qualifier {
     NotRun(SkipReason),
     BuildCause(BuildCause),
     InstalledLimit(LocalLimit),
+    MemoryEvidence(String),
     OutputMatched,
     OutputFile {
         name: String,
@@ -425,6 +435,7 @@ impl Qualifier {
             Self::NotRun(_) => "not_run",
             Self::BuildCause(_) => "build_cause",
             Self::InstalledLimit(_) => "installed_limit",
+            Self::MemoryEvidence(_) => "memory_evidence",
             Self::OutputMatched => "output_matched",
             Self::OutputFile { .. } => "output_file",
             Self::OutputDiffers(_) => "output_differs",
@@ -504,6 +515,7 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
                 TestVerdict::CheckerFailed => (LabelToken::CheckerFailed, None, None),
                 TestVerdict::WallDeadline => (LabelToken::TimeLimit, None, None),
                 TestVerdict::OutputBudget => (LabelToken::OutputLimit, None, None),
+                TestVerdict::MemoryLimit => (LabelToken::MemoryLimit, None, None),
                 TestVerdict::Signal | TestVerdict::NonzeroExit => {
                     (LabelToken::RuntimeError, None, None)
                 }
@@ -633,6 +645,7 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
                 JobVerdict::BuildFailed => Some(LabelToken::CompileError),
                 JobVerdict::WallDeadline => Some(LabelToken::TimeLimit),
                 JobVerdict::OutputBudget => Some(LabelToken::OutputLimit),
+                JobVerdict::MemoryLimit => Some(LabelToken::MemoryLimit),
                 JobVerdict::Signal | JobVerdict::NonzeroExit => Some(LabelToken::RuntimeError),
                 JobVerdict::CheckerFailed
                 | JobVerdict::JudgeFailure
@@ -834,11 +847,69 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
     if let Some(cause) = cause {
         qualifiers.push(Qualifier::BuildCause(cause.clone()));
     }
+    if context.memory_oom_observed {
+        let limit = context
+            .installed_limits
+            .iter()
+            .find_map(|limit| match limit {
+                LocalLimit::CgroupMemory { bytes } => Some(*bytes),
+                _ => None,
+            });
+        let peak = context
+            .memory_peak
+            .as_ref()
+            .or_else(|| {
+                context.measurements.iter().find(|m| {
+                    m.kind == crate::supervisor::MetricKind::PeakMemory
+                        && m.scope == crate::supervisor::Scope::Cgroup
+                })
+            })
+            .map_or_else(
+                || "unavailable: not requested".to_owned(),
+                |m| {
+                    m.value.map_or_else(
+                        || {
+                            format!(
+                                "unavailable: {}",
+                                m.reason.as_deref().unwrap_or("accounting_failed")
+                            )
+                        },
+                        memory_mib,
+                    )
+                },
+            );
+        let source = limit.map_or_else(
+            || "cgroup memory".to_owned(),
+            |bytes| format!("cgroup memory limit {}", memory_mib(bytes)),
+        );
+        qualifiers.push(Qualifier::MemoryEvidence(format!(
+            "OOM kill observed ({source}, peak {peak})"
+        )));
+    }
+    if token == Some(LabelToken::MemoryLimit) {
+        if let Some(bytes) = context.memory_sample_bytes {
+            if let Some(limit) = context
+                .installed_limits
+                .iter()
+                .find_map(|limit| match limit {
+                    LocalLimit::SampledMemory { bytes } => Some(*bytes),
+                    _ => None,
+                })
+            {
+                qualifiers.push(Qualifier::MemoryEvidence(format!(
+                    "sampled memory limit {} exceeded (group footprint {}, target interval 10 ms)",
+                    memory_mib(limit),
+                    memory_mib(bytes)
+                )));
+            }
+        }
+    }
     qualifiers.extend(
         context
             .installed_limits
             .iter()
             .copied()
+            .filter(|limit| !matches!(limit, LocalLimit::CgroupMemory { .. } if context.memory_oom_observed) && !matches!(limit, LocalLimit::SampledMemory { .. } if token == Some(LabelToken::MemoryLimit) && context.memory_sample_bytes.is_some()))
             .map(Qualifier::InstalledLimit),
     );
     qualifiers.extend(
@@ -903,6 +974,7 @@ fn class_label(class: &RunClass) -> LabelToken {
         RunClass::NonzeroExit { .. } | RunClass::Signal { .. } => LabelToken::RuntimeError,
         RunClass::WallDeadline => LabelToken::TimeLimit,
         RunClass::OutputBudget { .. } => LabelToken::OutputLimit,
+        RunClass::MemoryLimit => LabelToken::MemoryLimit,
         RunClass::Cancelled => LabelToken::Cancelled,
         RunClass::Infrastructure { .. } => LabelToken::Infrastructure,
     }
@@ -1034,5 +1106,34 @@ pub fn summary(template: SummaryTemplate, completed: bool, recorded_intent: bool
         file_io: false,
         inputs_validated: false,
         interrupted_after_completion: completed && recorded_intent,
+    }
+}
+
+fn memory_mib(bytes: u64) -> String {
+    let q = (u128::from(bytes) * 1000 + 524288) / 1048576;
+    let fraction = format!("{:03}", q % 1000);
+    let fraction = fraction.trim_end_matches('0');
+    if fraction.is_empty() {
+        format!("{} MiB", q / 1000)
+    } else {
+        format!("{}.{fraction} MiB", q / 1000)
+    }
+}
+
+#[cfg(test)]
+mod memory_quantity_tests {
+    #[test]
+    fn mib_quantities_round_half_up_with_widened_arithmetic() {
+        for (bytes, expected) in [
+            (0, "0 MiB"),
+            (524, "0 MiB"),
+            (525, "0.001 MiB"),
+            (1_049_100, "1 MiB"),
+            (1_049_101, "1.001 MiB"),
+            (536_870_912, "512 MiB"),
+            (u64::MAX, "17592186044416 MiB"),
+        ] {
+            assert_eq!(super::memory_mib(bytes), expected);
+        }
     }
 }

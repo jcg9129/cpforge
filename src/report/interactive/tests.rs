@@ -6,6 +6,330 @@ use crate::supervisor::session::{BoundedText, InfrastructureKind, StartFailure};
 fn normal() -> RecordBuilder {
     RecordBuilder::new(InteractiveChecking::Interactor)
 }
+
+fn memory_exit(b: &mut RecordBuilder, role: Role, status: Termination) {
+    b.exit(role, status);
+    let index = exit_index(b, role);
+    if let Fact::RootExited { memory_limit, .. } = &mut b.events[index].fact {
+        *memory_limit = true;
+    }
+}
+
+#[test]
+fn j_im01_solution_memory_exit_in_every_checking_mode() {
+    for mode in [
+        InteractiveChecking::Interactor,
+        InteractiveChecking::Checker,
+        InteractiveChecking::InteractorChecker,
+    ] {
+        let mut b = RecordBuilder::new(mode);
+        b.points();
+        memory_exit(&mut b, Role::S, Termination::Exited { code: 0 });
+        let decisive = exit_index(&b, Role::S) as u32;
+        b.wakeup(vec![stopped(
+            Role::I,
+            StopCause::Teardown(Teardown::PeerDecided),
+        )]);
+        b.expect(SessionVerdict::MemoryLimit);
+        assert_eq!(
+            b.reduction().decided_by,
+            SessionDecision::Decisive { fact: decisive }
+        );
+        assert!(!b.has(|f| matches!(f, Fact::AuthorityComplete { .. })));
+        assert_eq!(
+            crate::report::test_score(b.scoring, &crate::report::TestVerdict::MemoryLimit, None)
+                .unwrap(),
+            Score::new(0)
+        );
+    }
+}
+
+#[test]
+fn j_im02_judge_memory_exit_precedes_status_cleanup_and_reading() {
+    for role in [Role::I, Role::Checker] {
+        for profile in [JudgeProfile::Testlib, JudgeProfile::Simple] {
+            for cleanup in [Cleanup::Confirmed, unverified()] {
+                for status in [
+                    Termination::Exited { code: 0 },
+                    Termination::Exited { code: 1 },
+                    signal(13),
+                ] {
+                    let mut b = checker();
+                    b.authority.checker_profile = profile;
+                    if role == Role::Checker {
+                        b.exit(Role::S, Termination::Exited { code: 0 });
+                        b.finish_role(Role::I, passed());
+                        b.decide_checker();
+                    }
+                    memory_exit(&mut b, role, status);
+                    if role == Role::I {
+                        b.wakeup(vec![stopped(
+                            Role::S,
+                            StopCause::Teardown(Teardown::PeerDecided),
+                        )]);
+                    }
+                    b.cleanup(role, cleanup);
+                    b.validate(role, passed());
+                    b.expect(failed(
+                        role,
+                        JudgeFailClass::Crashed,
+                        JudgeReason::MemoryLimit,
+                    ));
+                    assert!(matches!(
+                        validation(&b.events, role),
+                        Some(ValidationResult::NotRead)
+                    ));
+                    assert!(!b.has(|f| matches!(
+                        f,
+                        Fact::AuthorityComplete { .. } | Fact::Infrastructure { .. }
+                    )));
+                    if role == Role::I {
+                        assert!(b.has(|f| matches!(
+                            f,
+                            Fact::CheckerSkipped {
+                                reason: CheckerSkipReason::NotEligible
+                            }
+                        )));
+                    }
+                    let index = b
+                        .events
+                        .iter()
+                        .position(
+                            |e| matches!(e.fact, Fact::ValidationDone { role: r, .. } if r == role),
+                        )
+                        .unwrap();
+                    b.events[index].fact = Fact::ValidationDone {
+                        role,
+                        outcome: passed(),
+                    };
+                    assert_policy_error(&b);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn j_im03_memory_stop_is_decisive_for_solution_and_judges() {
+    for role in [Role::S, Role::I, Role::Checker] {
+        let mut b = checker();
+        if role == Role::Checker {
+            b.exit(Role::S, Termination::Exited { code: 0 });
+            b.finish_role(Role::I, passed());
+            b.decide_checker();
+        }
+        b.wakeup(vec![stopped(role, StopCause::OwnLimit(OwnLimit::Memory))]);
+        if role != Role::Checker {
+            let peer = if role == Role::S { Role::I } else { Role::S };
+            b.wakeup(vec![stopped(
+                peer,
+                StopCause::Teardown(Teardown::PeerDecided),
+            )]);
+        }
+        b.expect(if role == Role::S {
+            SessionVerdict::MemoryLimit
+        } else {
+            failed(role, JudgeFailClass::Crashed, JudgeReason::MemoryLimit)
+        });
+    }
+}
+
+#[test]
+fn j_im04_memory_obeys_decision_positions_cancellation_and_infrastructure() {
+    for prior in 0..3 {
+        let mut b = normal();
+        match prior {
+            0 => b.wakeup(vec![stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall))]),
+            1 => b.wakeup(vec![Fact::CancelRequested]),
+            _ => b.wakeup(vec![infrastructure(InfrastructureKind::Supervisor)]),
+        }
+        memory_exit(&mut b, Role::I, Termination::Exited { code: 0 });
+        b.expect(match prior {
+            0 => SessionVerdict::WallDeadline,
+            1 => SessionVerdict::Cancelled,
+            _ => SessionVerdict::Infrastructure,
+        });
+    }
+    let mut b = normal();
+    memory_exit(&mut b, Role::S, Termination::Exited { code: 0 });
+    b.wakeup(vec![Fact::CancelRequested]);
+    b.expect(SessionVerdict::MemoryLimit);
+}
+
+#[test]
+fn j_im05_stopped_memory_exit_does_not_replace_its_stop() {
+    for (limit, expected) in [
+        (OwnLimit::Wall, SessionVerdict::WallDeadline),
+        (OwnLimit::DialogueOutput, SessionVerdict::OutputBudget),
+        (OwnLimit::Memory, SessionVerdict::MemoryLimit),
+    ] {
+        let mut b = normal();
+        b.wakeup(vec![stopped(Role::S, StopCause::OwnLimit(limit))]);
+        memory_exit(&mut b, Role::S, Termination::Exited { code: 0 });
+        b.expect(expected);
+    }
+    let mut b = normal();
+    b.finish_role(Role::I, rejected());
+    b.wakeup(vec![stopped(
+        Role::S,
+        StopCause::Teardown(Teardown::PeerDecided),
+    )]);
+    memory_exit(&mut b, Role::S, Termination::Exited { code: 0 });
+    b.expect(wa());
+}
+
+#[test]
+fn j_im06_local_counter_policy_never_infers_evidence() {
+    use crate::supervisor::{MemoryEvidence as M, Note};
+    for evidence in [
+        M::LocalEvents {
+            oom: 0,
+            oom_kill: 1,
+        },
+        M::LocalEvents {
+            oom: 1,
+            oom_kill: 0,
+        },
+        M::LocalEvents {
+            oom: 0,
+            oom_kill: 0,
+        },
+        M::NoCgroup,
+        M::EventsUnavailable,
+        M::EventsUnreadable,
+    ] {
+        assert!(!evidence.memory_limit());
+        let mut b = normal();
+        b.expect(SessionVerdict::Passed);
+    }
+    assert_eq!(
+        M::LocalEvents {
+            oom: 0,
+            oom_kill: 1
+        }
+        .note(),
+        Some(Note::OomKillObserved { count: 1, oom: 0 })
+    );
+    assert!(
+        M::LocalEvents {
+            oom: 1,
+            oom_kill: 1
+        }
+        .memory_limit()
+    );
+    assert_eq!(
+        M::LocalEvents {
+            oom: 1,
+            oom_kill: 0
+        }
+        .note(),
+        None
+    );
+    assert_eq!(M::NoCgroup.note(), Some(Note::MemoryNoCgroup));
+    assert_eq!(
+        M::EventsUnavailable.note(),
+        Some(Note::MemoryEventsUnavailable)
+    );
+    assert_eq!(
+        M::EventsUnreadable.note(),
+        Some(Note::MemoryEventsUnreadable)
+    );
+}
+
+#[test]
+fn j_im07_first_memory_stop_survives_later_triggers() {
+    for role in [Role::S, Role::I] {
+        let mut b = normal();
+        b.wakeup(vec![stopped(role, StopCause::OwnLimit(OwnLimit::Memory))]);
+        b.wakeup(vec![stopped(role, StopCause::OwnLimit(OwnLimit::Wall))]);
+        memory_exit(&mut b, role, Termination::Exited { code: 0 });
+        b.expect(if role == Role::S {
+            SessionVerdict::MemoryLimit
+        } else {
+            failed(role, JudgeFailClass::Crashed, JudgeReason::MemoryLimit)
+        });
+    }
+}
+
+#[test]
+fn j_im08_simultaneous_memory_triggers_have_one_canonical_order() {
+    use crate::supervisor::{StopTrigger as T, select_trigger};
+    let memory = T::MemorySampleLimit { bytes: 8193 };
+    for (other, expected) in [
+        (T::WallDeadline, T::WallDeadline),
+        (
+            T::OutputBudget(crate::supervisor::Stream::Stdout),
+            T::OutputBudget(crate::supervisor::Stream::Stdout),
+        ),
+        (T::Cancelled, T::Cancelled),
+    ] {
+        assert_eq!(select_trigger(&[memory, other]), Some(expected));
+        assert_eq!(select_trigger(&[other, memory]), Some(expected));
+    }
+    for cause in [
+        StopCause::OwnLimit(OwnLimit::Wall),
+        StopCause::OwnLimit(OwnLimit::DialogueOutput),
+        StopCause::PeerAllowanceExpired,
+        StopCause::SessionLimit,
+        StopCause::Idle,
+    ] {
+        let delivery = [
+            stopped(Role::S, StopCause::OwnLimit(OwnLimit::Memory)),
+            stopped(Role::S, cause),
+        ];
+        for delivered in [delivery.to_vec(), delivery.iter().rev().cloned().collect()] {
+            let mut b = normal();
+            b.wakeup(delivered);
+            let first = b
+                .events
+                .iter()
+                .find_map(|e| match e.fact {
+                    Fact::StopRequested { cause, .. } => Some(cause),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(first, cause.min(StopCause::OwnLimit(OwnLimit::Memory)));
+            b.close();
+            assert_ne!(b.reduction().verdict, SessionVerdict::InternalPolicyError);
+        }
+    }
+    let delivery = [
+        stopped(Role::S, StopCause::OwnLimit(OwnLimit::Memory)),
+        Fact::CancelRequested,
+        stopped(Role::S, StopCause::Teardown(Teardown::Cancel)),
+    ];
+    for delivered in [delivery.to_vec(), delivery.iter().rev().cloned().collect()] {
+        let mut b = normal();
+        b.wakeup(delivered);
+        assert!(!b.has(|f| matches!(
+            f,
+            Fact::StopRequested {
+                cause: StopCause::OwnLimit(_),
+                ..
+            }
+        )));
+        assert!(b.has(|f| matches!(
+            f,
+            Fact::StopRequested {
+                role: Role::S,
+                cause: StopCause::Teardown(Teardown::Cancel)
+            }
+        )));
+        b.expect(SessionVerdict::Cancelled);
+    }
+    let mut b = normal();
+    b.wakeup(vec![
+        stopped(Role::S, StopCause::OwnLimit(OwnLimit::Memory)),
+        Fact::RootExited {
+            role: Role::S,
+            status: Termination::Exited { code: 0 },
+            provenance: Provenance::Natural,
+            memory_limit: false,
+        },
+    ]);
+    assert!(!b.has(|f| matches!(f, Fact::StopRequested { role: Role::S, .. })));
+    b.expect(SessionVerdict::Passed);
+}
 fn checker() -> RecordBuilder {
     RecordBuilder::new(InteractiveChecking::Checker)
 }
@@ -558,6 +882,7 @@ fn order_pair(row: u8) {
                     role: Role::S,
                     status: Termination::Exited { code: 0 },
                     provenance: Provenance::Natural,
+                    memory_limit: false,
                 },
             ]
         }
@@ -566,6 +891,7 @@ fn order_pair(row: u8) {
                 role: Role::S,
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
+                memory_limit: false,
             },
             Fact::CleanupResult {
                 role: Role::S,
@@ -649,8 +975,8 @@ fn order_pair(row: u8) {
         36 => {
             b.wakeup(vec![infrastructure(InfrastructureKind::Supervisor)]);
             [
-                stopped(Role::S, StopCause::Teardown(Teardown::Infrastructure)),
                 Fact::CancelRequested,
+                stopped(Role::S, StopCause::Teardown(Teardown::Infrastructure)),
             ]
         }
         37 => [
@@ -695,32 +1021,42 @@ fn j_r24() {
 fn j_r25() {
     order_pair(25);
 }
-// These pairs cannot coexist in a valid session (items 6–7); only
-// their ordering keys are required by the amended rows.
+// These pairs cannot coexist in a valid session (items 6–7), so exercise
+// the pure ordering function without recording the conflicting decisions.
 #[test]
 fn j_r26() {
-    assert!(
-        Fact::AuthorityComplete {
-            result: AuthorityResult::Passed
-        }
-        .order_key()
-            < Fact::CheckerSkipped {
-                reason: CheckerSkipReason::NotEligible
-            }
-            .order_key()
+    let mut b = checker();
+    memory_exit(&mut b, Role::S, Termination::Exited { code: 0 });
+    b.cleanup(Role::S, Cleanup::Confirmed);
+    b.finish_role(Role::I, passed());
+    assert_delivery_pair(
+        &b,
+        [
+            Fact::AuthorityComplete {
+                result: AuthorityResult::Passed,
+            },
+            Fact::CheckerSkipped {
+                reason: CheckerSkipReason::NotEligible,
+            },
+        ],
     );
 }
 #[test]
 fn j_r27() {
-    assert!(
-        Fact::CheckerSkipped {
-            reason: CheckerSkipReason::NotEligible
-        }
-        .order_key()
-            < Fact::Started {
-                role: Role::Checker
-            }
-            .order_key()
+    let mut b = checker();
+    memory_exit(&mut b, Role::S, Termination::Exited { code: 0 });
+    b.cleanup(Role::S, Cleanup::Confirmed);
+    b.finish_role(Role::I, passed());
+    assert_delivery_pair(
+        &b,
+        [
+            Fact::CheckerSkipped {
+                reason: CheckerSkipReason::NotEligible,
+            },
+            Fact::Started {
+                role: Role::Checker,
+            },
+        ],
     );
 }
 #[test]
@@ -834,6 +1170,7 @@ fn j_r39() {
             role: Role::S,
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Stopped(0),
+            memory_limit: false,
         },
         stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
     ]);
@@ -910,6 +1247,7 @@ fn j_r40() {
             role: Role::S,
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Natural,
+            memory_limit: false,
         },
     ]);
     assert!(!b.has(|f| matches!(f, Fact::StopRequested { role: Role::S, .. })));
@@ -2219,7 +2557,7 @@ fn j_r124() {
                 .unwrap()
                 .len();
         }
-        assert!(bytes <= 13_056);
+        assert!(bytes <= 13_074);
         assert!(bytes <= 16 * 1024);
     }
 }
@@ -2386,6 +2724,7 @@ fn ordering_checks_extraction_after_prerequisites_in_the_same_delivery() {
             role: Role::I,
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Natural,
+            memory_limit: false,
         },
         Fact::CleanupResult {
             role: Role::I,
@@ -2421,6 +2760,7 @@ fn same_wakeup_infrastructure_can_precede_a_stopped_judges_not_read() {
             role: Role::I,
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Stopped(0),
+            memory_limit: false,
         },
         Fact::CleanupResult {
             role: Role::I,
@@ -3145,6 +3485,55 @@ fn step_zero_rejects_invalid_scoring_scales_even_without_points_facts() {
             SessionDecision::Invariant {
                 rule: "scoring_scale".into()
             }
+        );
+    }
+}
+
+#[test]
+fn j_r127_and_amended_adjacent_pairs_use_order_wakeup() {
+    for pair in [
+        [Fact::Started { role: Role::S }, Fact::CancelRequested],
+        [
+            Fact::CancelRequested,
+            stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
+        ],
+        [
+            stopped(Role::S, StopCause::OwnLimit(OwnLimit::DialogueOutput)),
+            stopped(Role::I, StopCause::OwnLimit(OwnLimit::Memory)),
+        ],
+        [
+            stopped(Role::S, StopCause::OwnLimit(OwnLimit::Memory)),
+            stopped(Role::I, StopCause::PeerAllowanceExpired),
+        ],
+    ] {
+        let b = if matches!(pair[0], Fact::Started { .. }) {
+            RecordBuilder::empty(InteractiveChecking::Interactor)
+        } else {
+            normal()
+        };
+        assert_delivery_pair(&b, pair);
+    }
+    let mut b = normal();
+    b.wakeup(vec![infrastructure(InfrastructureKind::Supervisor)]);
+    assert_delivery_pair(
+        &b,
+        [
+            stopped(Role::S, StopCause::Teardown(Teardown::Infrastructure)),
+            infrastructure(InfrastructureKind::Transport),
+        ],
+    );
+}
+
+fn assert_delivery_pair(b: &RecordBuilder, pair: [Fact; 2]) {
+    for delivered in [pair.to_vec(), pair.iter().rev().cloned().collect()] {
+        assert_eq!(
+            crate::supervisor::session::order_wakeup(
+                &b.events,
+                delivered,
+                b.authority.checker_profile
+            )
+            .unwrap(),
+            pair
         );
     }
 }

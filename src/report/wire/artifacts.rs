@@ -128,7 +128,7 @@ pub fn encode_spec(v: &Spec) -> Result<Vec<u8>> {
                 ),
                 (
                     "measure",
-                    checked_array(&v.measure, 5, |v| Ok(s(metric(*v))))?,
+                    checked_array(&v.measure, 6, |v| Ok(s(metric(*v))))?,
                 ),
                 (
                     "stage_input",
@@ -212,6 +212,7 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
             Value::Array(vec![]),
         ),
         e::ExecutionRecord::Started(root) => {
+            validate_memory_notes(&root.notes)?;
             let mut execution = match started(root)? {
                 Value::Object(v) => v,
                 _ => unreachable!(),
@@ -263,7 +264,8 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
                         ("kind", s("late_trigger")),
                         ("trigger", trigger(trigger_value)),
                     ]),
-                    v => kind(note(v)),
+                    p::Note::OomKillObserved { .. } => note(*v),
+                    v => kind(note_token(v)),
                 })
                 .collect::<Vec<_>>();
             if note_values.len() > 16 {
@@ -283,7 +285,7 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
                         .as_ref()
                         .and_then(|stream| stream.sink.as_deref()),
                 )?,
-                checked_array(&root.measurements, 5, |v| measurement(v, true))?,
+                checked_array(&root.measurements, 6, |v| measurement(v, true))?,
                 checked_array(&root.limits, 2, |v| limit(v, true))?,
                 Value::Array(error_values),
                 Value::Array(note_values),

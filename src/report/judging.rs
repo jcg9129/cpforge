@@ -52,6 +52,7 @@ tokens!(JudgeReason {
     ExitCode,
     WallDeadline,
     OutputBudget,
+    MemoryLimit,
     DialogueOutput,
     PeerAllowanceExpired,
     InvalidInput,
@@ -294,6 +295,7 @@ impl JudgeReason {
         Some(match class {
             RunClass::WallDeadline => Self::WallDeadline,
             RunClass::OutputBudget { .. } => Self::OutputBudget,
+            RunClass::MemoryLimit => Self::MemoryLimit,
             RunClass::Signal { .. } => Self::Signal,
             RunClass::NonzeroExit { .. } => Self::ExitCode,
             _ => return None,

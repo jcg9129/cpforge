@@ -421,15 +421,33 @@ fn install(
 /// Phase-3 local-limit support and range checks, without starting a process.
 pub fn limit_errors(limits: &crate::config::Limits) -> Vec<String> {
     let mut errors = Vec::new();
-    for (name, value) in [
-        ("address_space", &limits.address_space),
-        ("job_commit", &limits.job_commit),
+    let capabilities = crate::supervisor::capabilities();
+    for (name, kind, value) in [
+        (
+            "address_space",
+            crate::supervisor::LimitKind::AddressSpace,
+            &limits.address_space,
+        ),
+        (
+            "job_commit",
+            crate::supervisor::LimitKind::JobCommit,
+            &limits.job_commit,
+        ),
+        (
+            "cgroup_memory",
+            crate::supervisor::LimitKind::CgroupMemory,
+            &limits.cgroup_memory,
+        ),
+        (
+            "sampled_memory",
+            crate::supervisor::LimitKind::SampledMemory,
+            &limits.sampled_memory,
+        ),
     ] {
         let Some(value) = value else { continue };
-        #[cfg(target_os = "linux")]
-        let supported = name == "address_space";
-        #[cfg(not(target_os = "linux"))]
-        let supported = false;
+        let supported = capabilities.limits.iter().any(|capability| {
+            capability.kind == kind && capability.compiled && capability.probe.is_ok()
+        });
         if !supported {
             errors.push(format!(
                 "{}: limits.{name} unsupported on this platform",
@@ -444,7 +462,7 @@ pub fn limit_errors(limits: &crate::config::Limits) -> Vec<String> {
             let normalised = u64::try_from(page)
                 .ok()
                 .filter(|p| *p > 0)
-                .and_then(|p| value.value.checked_add(p - 1).map(|bytes| bytes / p * p));
+                .and_then(|p| crate::supervisor::normalise_limit(value.value, p, u64::MAX).ok());
             // u128: RLIM_INFINITY is u64::MAX on Linux but smaller on macOS.
             #[allow(clippy::unnecessary_cast)]
             let infinity = u128::from(libc::RLIM_INFINITY as u64);

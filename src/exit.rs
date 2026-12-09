@@ -84,6 +84,7 @@ pub fn exit_status(input: &ExitInputs) -> ExitCode {
                     V::CandidateFailure
                     | V::WallDeadline
                     | V::OutputBudget
+                    | V::MemoryLimit
                     | V::Signal
                     | V::NonzeroExit
                     | V::WrongAnswer
@@ -209,6 +210,7 @@ mod tests {
             (None, Some(V::CheckerFailed), false, false, false, false, 5),
             (None, Some(V::WallDeadline), false, false, false, false, 1),
             (None, Some(V::OutputBudget), false, false, false, false, 1),
+            (None, Some(V::MemoryLimit), false, false, false, false, 1),
             (None, Some(V::Signal), false, false, false, false, 1),
             (None, Some(V::NonzeroExit), false, false, false, false, 1),
             (None, Some(V::WrongAnswer), false, false, false, false, 1),
@@ -259,6 +261,7 @@ mod tests {
             JobVerdict::WrongAnswer,
             JobVerdict::WallDeadline,
             JobVerdict::OutputBudget,
+            JobVerdict::MemoryLimit,
             JobVerdict::Signal,
             JobVerdict::NonzeroExit,
             JobVerdict::Unchecked,

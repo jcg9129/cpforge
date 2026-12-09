@@ -37,6 +37,65 @@ fn input(change: impl FnOnce(&mut RunInput)) -> RunInput {
     change(&mut record);
     record
 }
+
+#[test]
+fn memory_classification_preserves_first_commitment_and_infrastructure() {
+    for trigger in [
+        None,
+        Some(StopTrigger::MemorySampleLimit { bytes: 8193 }),
+        Some(StopTrigger::WallDeadline),
+        Some(StopTrigger::OutputBudget(supervisor::Stream::Stdout)),
+        Some(StopTrigger::Cancelled),
+    ] {
+        let record = input(|r| {
+            r.memory_limit = true;
+            r.stop_trigger = trigger;
+            r.wall_violation = true;
+            r.stdout.exceeded = true;
+        });
+        let expected = match trigger {
+            Some(StopTrigger::MemorySampleLimit { .. }) => RunClass::MemoryLimit,
+            Some(StopTrigger::OutputBudget(_)) => output_budget(true, false),
+            Some(StopTrigger::Cancelled) => RunClass::Cancelled,
+            _ => RunClass::WallDeadline,
+        };
+        assert_eq!(classify_run(&record), expected);
+        let mut failed = record;
+        failed.stdout.losses.push(CaptureLoss::PipeRead(5));
+        assert!(matches!(
+            classify_run(&failed),
+            RunClass::Infrastructure { .. }
+        ));
+    }
+    for termination in [
+        Termination::Exited { code: 0 },
+        Termination::Exited { code: 1 },
+        Termination::Signalled {
+            signal: 9,
+            core_dumped: false,
+        },
+    ] {
+        assert_eq!(
+            classify_run(&input(|r| {
+                r.execution = ExecutionEvidence::Started(termination);
+                r.memory_limit = true;
+            })),
+            RunClass::MemoryLimit
+        );
+    }
+    let memory = started(RunClass::MemoryLimit);
+    let counts = coverage_counts(&[memory], &[], &[TestVerdict::MemoryLimit]);
+    assert_eq!(counts.by_class.memory_limit, 1);
+    assert_eq!(counts.by_verdict.memory_limit, 1);
+    assert_eq!(
+        label(
+            LabelSubject::Job(JobVerdict::MemoryLimit),
+            &DisplayContext::default()
+        )
+        .token,
+        Some(LabelToken::MemoryLimit)
+    );
+}
 fn causes(values: impl IntoIterator<Item = InfrastructureCause>) -> RunClass {
     RunClass::Infrastructure {
         causes: InfrastructureCauses::new(values),
@@ -677,6 +736,7 @@ fn build_result_fixtures() {
     for class in [
         RunClass::WallDeadline,
         output_budget(true, false),
+        RunClass::MemoryLimit,
         RunClass::Signal {
             signal: 9,
             core_dumped: false,
@@ -945,6 +1005,7 @@ fn classes() -> Vec<RunClass> {
         RunClass::Cancelled,
         RunClass::WallDeadline,
         output_budget(true, false),
+        RunClass::MemoryLimit,
         RunClass::Signal {
             signal: 11,
             core_dumped: true,
@@ -1124,6 +1185,7 @@ fn verdict_rows() -> Vec<(&'static str, ExecutionResult, CheckOutcome, TestVerdi
         let verdict = match class {
             RunClass::WallDeadline => TestVerdict::WallDeadline,
             RunClass::OutputBudget { .. } => TestVerdict::OutputBudget,
+            RunClass::MemoryLimit => TestVerdict::MemoryLimit,
             RunClass::Signal { .. } => TestVerdict::Signal,
             RunClass::NonzeroExit { .. } => TestVerdict::NonzeroExit,
             _ => continue,
@@ -1712,7 +1774,10 @@ fn job_verdict_fixtures() {
         (TestVerdict::Infrastructure, JobVerdict::Infrastructure),
         (TestVerdict::Cancelled, JobVerdict::Cancelled),
         (TestVerdict::WallDeadline, JobVerdict::WallDeadline),
+        (TestVerdict::SessionLimit, JobVerdict::SessionLimit),
+        (TestVerdict::Idle, JobVerdict::Idle),
         (TestVerdict::OutputBudget, JobVerdict::OutputBudget),
+        (TestVerdict::MemoryLimit, JobVerdict::MemoryLimit),
         (TestVerdict::Signal, JobVerdict::Signal),
         (TestVerdict::NonzeroExit, JobVerdict::NonzeroExit),
         (TestVerdict::CheckerFailed, JobVerdict::CheckerFailed),
@@ -1753,6 +1818,7 @@ fn job_verdict_fixtures() {
                 RunClass::Cancelled => JobVerdict::Cancelled,
                 RunClass::WallDeadline => JobVerdict::WallDeadline,
                 RunClass::OutputBudget { .. } => JobVerdict::OutputBudget,
+                RunClass::MemoryLimit => JobVerdict::MemoryLimit,
                 RunClass::Signal { .. } => JobVerdict::Signal,
                 RunClass::NonzeroExit { .. } => JobVerdict::NonzeroExit,
                 RunClass::ExitedZero => JobVerdict::Succeeded,
@@ -1799,6 +1865,7 @@ fn job_verdict_fixtures() {
             RunClass::Cancelled => JobVerdict::Cancelled,
             RunClass::WallDeadline => JobVerdict::WallDeadline,
             RunClass::OutputBudget { .. } => JobVerdict::OutputBudget,
+            RunClass::MemoryLimit => JobVerdict::MemoryLimit,
             RunClass::Signal { .. } => JobVerdict::Signal,
             RunClass::NonzeroExit { .. } => JobVerdict::NonzeroExit,
             RunClass::ExitedZero => JobVerdict::Succeeded,
@@ -1902,10 +1969,12 @@ fn coverage_counts_fixtures() {
                 ..Cov::default()
             },
             by_class: ByClass {
+                memory_limit: 0,
                 exited_zero: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
+                memory_limit: 0,
                 passed: 1,
                 ..ByVerdict::default()
             },
@@ -1932,11 +2001,13 @@ fn coverage_counts_fixtures() {
             },
             hook_cov: Cov::default(),
             by_class: ByClass {
+                memory_limit: 0,
                 infrastructure: 1,
                 skipped: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
+                memory_limit: 0,
                 infrastructure: 1,
                 not_run: 1,
                 ..ByVerdict::default()
@@ -1955,10 +2026,12 @@ fn coverage_counts_fixtures() {
             },
             hook_cov: Cov::default(),
             by_class: ByClass {
+                memory_limit: 0,
                 infrastructure: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
+                memory_limit: 0,
                 infrastructure: 1,
                 ..ByVerdict::default()
             },
@@ -1983,10 +2056,12 @@ fn coverage_counts_fixtures() {
             },
             hook_cov: Cov::default(),
             by_class: ByClass {
+                memory_limit: 0,
                 unknown: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
+                memory_limit: 0,
                 internal_error: 1,
                 ..ByVerdict::default()
             },
@@ -2007,10 +2082,12 @@ fn coverage_counts_fixtures() {
             },
             hook_cov: Cov::default(),
             by_class: ByClass {
+                memory_limit: 0,
                 unknown: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
+                memory_limit: 0,
                 internal_error: 1,
                 ..ByVerdict::default()
             },
@@ -2029,6 +2106,7 @@ fn coverage_counts_fixtures() {
             },
             hook_cov: Cov::default(),
             by_class: ByClass {
+                memory_limit: 0,
                 exited_zero: 1,
                 ..ByClass::default()
             },
@@ -2054,6 +2132,7 @@ fn coverage_counts_fixtures() {
             },
             hook_cov: Cov::default(),
             by_class: ByClass {
+                memory_limit: 0,
                 exited_zero: 1,
                 ..ByClass::default()
             },
@@ -2081,10 +2160,12 @@ fn coverage_counts_fixtures() {
                 ..Cov::default()
             },
             by_class: ByClass {
+                memory_limit: 0,
                 exited_zero: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
+                memory_limit: 0,
                 passed: 1,
                 ..ByVerdict::default()
             },
@@ -2119,6 +2200,7 @@ fn coverage_counts_fixtures() {
         TestVerdict::CheckerFailed,
         TestVerdict::WallDeadline,
         TestVerdict::OutputBudget,
+        TestVerdict::MemoryLimit,
         TestVerdict::Signal,
         TestVerdict::NonzeroExit,
         TestVerdict::Cancelled,
@@ -2135,6 +2217,7 @@ fn coverage_counts_fixtures() {
     assert_eq!(
         actual.by_class,
         ByClass {
+            memory_limit: 1,
             exited_zero: 1,
             nonzero_exit: 1,
             signal: 1,
@@ -2149,6 +2232,7 @@ fn coverage_counts_fixtures() {
     assert_eq!(
         actual.by_verdict,
         ByVerdict {
+            memory_limit: 1,
             passed: 1,
             wrong_answer: 1,
             unchecked: 1,
@@ -2256,6 +2340,7 @@ fn label_fixtures() {
         (JobVerdict::BuildFailed, Some("CE")),
         (JobVerdict::WallDeadline, Some("TLE")),
         (JobVerdict::OutputBudget, Some("OLE")),
+        (JobVerdict::MemoryLimit, Some("MLE")),
         (JobVerdict::Signal, Some("RE")),
         (JobVerdict::NonzeroExit, Some("RE")),
         (JobVerdict::CheckerFailed, Some("CHECKER-FAILED")),
@@ -2281,6 +2366,7 @@ fn label_fixtures() {
             RunClass::NonzeroExit { .. } | RunClass::Signal { .. } => "RE",
             RunClass::WallDeadline => "TLE",
             RunClass::OutputBudget { .. } => "OLE",
+            RunClass::MemoryLimit => "MLE",
             RunClass::Cancelled => "CANCELLED",
             RunClass::Infrastructure { .. } => "INFRA",
         };
@@ -2599,6 +2685,7 @@ fn label_qualifier_fixtures() {
         }
     }
     let metric = supervisor::Measurement {
+        sampling: None,
         kind: supervisor::MetricKind::PeakRss,
         value: None,
         unit: supervisor::Unit::Bytes,
@@ -3031,6 +3118,7 @@ fn wire_token_fixtures() {
         "cancelled",
         "wall_deadline",
         "output_budget",
+        "memory_limit",
         "signal",
         "nonzero_exit",
         "exited_zero",

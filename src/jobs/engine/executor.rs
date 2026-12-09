@@ -554,6 +554,12 @@ impl Executor for SupervisorExecutor {
             if let Some(value) = &spec.resolved.limits.job_commit {
                 limits.push(supervisor::LocalLimit::JobCommit { bytes: value.value });
             }
+            if let Some(value) = &spec.resolved.limits.cgroup_memory {
+                limits.push(supervisor::LocalLimit::CgroupMemory { bytes: value.value });
+            }
+            if let Some(value) = &spec.resolved.limits.sampled_memory {
+                limits.push(supervisor::LocalLimit::SampledMemory { bytes: value.value });
+            }
             let program = ProgramSpec {
                 program: spec.command.program.clone(),
                 args: spec.command.args.clone(),
@@ -568,6 +574,7 @@ impl Executor for SupervisorExecutor {
                 stderr: capture("stderr", &spec.resolved.stderr),
                 limits,
                 measure: vec![
+                    supervisor::MetricKind::PeakMemory,
                     supervisor::MetricKind::PeakRss,
                     supervisor::MetricKind::CpuTime,
                 ],

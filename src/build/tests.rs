@@ -166,6 +166,7 @@ impl Probe for Tools {
 
 fn success() -> BuildExecutionOutcome {
     BuildExecutionOutcome {
+        memory_limit: false,
         termination: Termination::Exited { code: 0 },
         violations: Vec::new(),
         stop_trigger: None,

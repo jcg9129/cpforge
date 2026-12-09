@@ -887,6 +887,7 @@ async fn file_stall(point: &'static str, cancelling: bool) {
     assert_eq!(
         data.result.counts.by_class,
         report::ByClass {
+            memory_limit: 0,
             exited_zero: 1,
             ..report::ByClass::default()
         }
@@ -1425,6 +1426,7 @@ fn failed_io_scratch_unlinks_retain_only_the_copies_still_present() {
                 assert_eq!(
                     data.result.counts.by_class,
                     report::ByClass {
+                        memory_limit: 0,
                         exited_zero: 2,
                         infrastructure: 1,
                         skipped: 1,

@@ -54,9 +54,9 @@ use schema::*;
 use value::*;
 
 pub const REPORT_HEADER_BOUND: usize = 128 * 1024;
-pub const EXECUTION_ALLOWANCE: usize = 9 * 1024;
+pub const EXECUTION_ALLOWANCE: usize = 10 * 1024;
 pub const REFUSAL_BOUND: usize = 104 * 1024;
-pub const EVENT_BOUND: usize = 7 * 1024;
+pub const EVENT_BOUND: usize = 8 * 1024;
 pub const SUBMISSION_ALLOWANCE: usize = 17 * 1024;
 
 /// Configuration contribution to the judge fingerprint (config §9.1.3).
@@ -659,6 +659,8 @@ mod bounds;
 mod io_tests;
 #[cfg(test)]
 mod judging_tests;
+#[cfg(test)]
+mod memory_tests;
 #[cfg(test)]
 mod roles_tests;
 #[cfg(test)]

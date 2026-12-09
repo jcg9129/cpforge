@@ -432,6 +432,7 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
         &[
             "wall_deadline",
             "output_budget",
+            "memory_limit",
             "signal",
             "nonzero_exit",
             "validation_failed",
@@ -544,6 +545,7 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
                 "signal",
                 "wall_deadline",
                 "output_budget",
+                "memory_limit",
                 "infrastructure",
                 "cancelled",
                 "not_started",
@@ -742,12 +744,20 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
 }
 
 fn decision(class: &str, role: &str, reason: &str, shape: &str) -> Result<(), String> {
-    let runtime = ["wall_deadline", "output_budget", "signal", "nonzero_exit"].contains(&reason);
+    let runtime = [
+        "wall_deadline",
+        "output_budget",
+        "memory_limit",
+        "signal",
+        "nonzero_exit",
+    ]
+    .contains(&reason);
     let session = [
         "wrong_answer",
         "presentation_error",
         "wall_deadline",
         "output_budget",
+        "memory_limit",
         "runtime_error",
         "session_limit",
         "idle",
@@ -815,5 +825,26 @@ fn decision(class: &str, role: &str, reason: &str, shape: &str) -> Result<(), St
         Ok(())
     } else {
         Err("class, deciding role and reason disagree".into())
+    }
+}
+
+#[cfg(test)]
+mod memory_tests {
+    #[test]
+    fn saved_memory_failure_reasons_keep_their_deciding_roles() {
+        for (class, role, shape) in [
+            ("generator_failure", "generator", "batch"),
+            ("validator_failure", "validator", "batch"),
+            ("oracle_failure", "brute", "batch"),
+            ("candidate_failure", "candidate", "batch"),
+            ("judge_failure", "checker", "batch"),
+            ("oracle_failure", "brute", "interactive"),
+            ("candidate_failure", "candidate", "interactive"),
+            ("judge_failure", "brute_interactor", "interactive"),
+            ("judge_failure", "candidate_checker", "interactive"),
+        ] {
+            super::decision(class, role, "memory_limit", shape).unwrap();
+        }
+        assert!(super::decision("candidate_failure", "checker", "memory_limit", "batch").is_err());
     }
 }

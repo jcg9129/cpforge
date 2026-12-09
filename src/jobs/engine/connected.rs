@@ -445,6 +445,7 @@ async fn run_checker(
         let cause = match trigger {
             s::StopTrigger::WallDeadline => StopCause::OwnLimit(OwnLimit::Wall),
             s::StopTrigger::OutputBudget(_) => StopCause::OwnLimit(OwnLimit::DialogueOutput),
+            s::StopTrigger::MemorySampleLimit { .. } => StopCause::OwnLimit(OwnLimit::Memory),
             s::StopTrigger::Cancelled => StopCause::Teardown(Teardown::Cancel),
         };
         result.execution.record.wakeup(vec![Fact::StopRequested {
@@ -462,6 +463,8 @@ async fn run_checker(
             role: Role::Checker,
             status: root.status,
             provenance,
+            memory_limit: r::RunInput::from_root(&root, false, [s::Exceed::Discard; 2])
+                .memory_limit,
         },
         Fact::CleanupResult {
             role: Role::Checker,
@@ -719,7 +722,7 @@ fn before_read(
     profile: r::JudgeProfile,
     root: &s::RootOutcome,
 ) -> Option<ValidationResult> {
-    if record.events().iter().any(|e| matches!(e.fact, Fact::RootExited { role: r, provenance: Provenance::Stopped(_), .. } if r == role)) || crash(root.status, profile) {
+    if record.events().iter().any(|e| matches!(e.fact, Fact::RootExited { role: r, provenance: Provenance::Stopped(_), .. } | Fact::RootExited { role: r, memory_limit: true, .. } if r == role)) || crash(root.status, profile) {
         return Some(ValidationResult::NotRead);
     }
     match root.termination.cleanup {
@@ -888,11 +891,17 @@ fn checker_eligible(record: &SessionRecord, early_reader_close: bool) -> bool {
         && pair_closed(record)
         && !events.iter().any(|e| match e.fact {
             Fact::Infrastructure { .. } | Fact::CancelRequested => true,
+            Fact::RootExited {
+                provenance: Provenance::Natural,
+                memory_limit: true,
+                ..
+            } => true,
             Fact::StopRequested { cause, .. } => !matches!(cause, StopCause::Teardown(_)),
             Fact::RootExited {
                 role: Role::S,
                 status,
                 provenance: Provenance::Natural,
+                ..
             } => match status {
                 s::Termination::Exited { code: 0 } => false,
                 s::Termination::Signalled {

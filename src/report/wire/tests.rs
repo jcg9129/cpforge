@@ -132,10 +132,12 @@ pub(super) fn passing() -> e::ReportData {
         },
         tests: 1,
         by_verdict: r::ByVerdict {
+            memory_limit: 0,
             passed: 1,
             ..Default::default()
         },
         by_class: r::ByClass {
+            memory_limit: 0,
             exited_zero: 1,
             ..Default::default()
         },

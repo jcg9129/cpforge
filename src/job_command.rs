@@ -240,6 +240,7 @@ impl JobCommand for RunCommand {
                     .and_then(|e| e.summary.as_ref())
                     .map(|s| s.deadline),
                 ..DisplayContext::default()
+                    .with_execution(execution.and_then(|e| e.evidence.as_deref()))
             },
         );
         let mut line = crate::report::render_label(&display);
@@ -1833,7 +1834,12 @@ fn build_summary(report: &FinalizedReport) -> Vec<String> {
             .iter()
             .any(|w| matches!(w, crate::jobs::engine::Warning::CleanupUnverified { .. })),
         invariant: data.result.internal.as_ref().map(|i| i.invariant),
-        ..DisplayContext::default()
+        ..DisplayContext::default().with_execution(
+            data.build
+                .as_ref()
+                .and_then(|b| data.executions.get(b.execution as usize))
+                .and_then(|e| e.evidence.as_deref()),
+        )
     };
     let subject = if data.result.verdict != JobVerdict::InternalError {
         data.build
@@ -1864,6 +1870,7 @@ fn build_summary(report: &FinalizedReport) -> Vec<String> {
                 format!("compiler exited with code {code}")
             }
             Qualifier::BuildCause(cause) => cause.wire_token().replace('_', " "),
+            Qualifier::MemoryEvidence(text) => text,
             other => other
                 .fixed_text()
                 .map_or_else(|| format!("{other:?}"), str::to_owned),

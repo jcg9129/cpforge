@@ -152,6 +152,7 @@ const CLASS_TOKEN: Schema = Enum(&[
     "signal",
     "wall_deadline",
     "output_budget",
+    "memory_limit",
     "cancelled",
     "infrastructure",
 ]);
@@ -218,13 +219,29 @@ const OUTER: Schema = Variant(&[
     ("unknown", EMPTY),
     ("known", Object(&[("bytes", U64)])),
 ]);
-const LOCAL_LIMIT: Schema = Object(&[
-    ("kind", Enum(&["address_space", "job_commit"])),
-    ("configured", U64),
-    ("installed", Nullable(&U64)),
-    ("mechanism", TOKEN),
-    ("outer", OUTER),
-]);
+const LOCAL_LIMIT: Schema = Read(|v| {
+    Object(&[
+        (
+            "kind",
+            Enum(&[
+                "address_space",
+                "job_commit",
+                "cgroup_memory",
+                "sampled_memory",
+            ]),
+        ),
+        ("configured", U64),
+        ("installed", Nullable(&U64)),
+        ("mechanism", TOKEN),
+        ("swap", Nullable(&Enum(&["zero", "not_limited"]))),
+        ("outer", OUTER),
+    ])
+    .validate(v)?;
+    if !v["swap"].is_null() && v["kind"] != "cgroup_memory" {
+        return Err(Error("swap is only valid for cgroup memory"));
+    }
+    Ok(())
+});
 const INSTALLED_LIMIT: Schema = Read(|v| {
     LOCAL_LIMIT.validate(v)?;
     Object(&[
@@ -305,6 +322,7 @@ const CAUSE: Schema = Variant(&[
 const CLASS: Schema = Variant(&[
     ("exited_zero", EMPTY),
     ("wall_deadline", EMPTY),
+    ("memory_limit", EMPTY),
     ("cancelled", EMPTY),
     ("nonzero_exit", Object(&[("code", CODE)])),
     (
@@ -354,6 +372,7 @@ const STATUS: Schema = Variant(&[
     ("unknown", EMPTY),
 ]);
 const TRIGGER: Schema = Variant(&[
+    ("memory_sample_limit", Object(&[("bytes", U64)])),
     ("wall_deadline", EMPTY),
     ("cancelled", EMPTY),
     ("output_budget", Object(&[("stream", STREAM)])),
@@ -393,6 +412,7 @@ const MEASUREMENT: Schema = Read(|v| {
         (
             "kind",
             Enum(&[
+                "peak_memory",
                 "peak_rss",
                 "peak_working_set",
                 "peak_job_commit",
@@ -404,14 +424,23 @@ const MEASUREMENT: Schema = Read(|v| {
         ("unit", Enum(&["bytes", "microseconds"])),
         (
             "scope",
-            Enum(&["root", "root_and_waited_descendants", "job"]),
+            Enum(&["root", "root_and_waited_descendants", "job", "cgroup"]),
         ),
         (
             "aggregation",
-            Enum(&["max_of_processes", "sum", "job_peak"]),
+            Enum(&["max_of_processes", "sum", "job_peak", "cgroup_peak"]),
         ),
         ("completeness", Enum(&["final", "partial"])),
-        ("method", TOKEN),
+        (
+            "method",
+            Read(|v| {
+                if v.as_str() == Some("rusage_lifetime_max_phys_footprint") {
+                    Ok(())
+                } else {
+                    TOKEN.validate(v)
+                }
+            }),
+        ),
         (
             "reason",
             Nullable(&Enum(&[
@@ -419,59 +448,139 @@ const MEASUREMENT: Schema = Read(|v| {
                 "not_validated",
                 "cleanup_not_confirmed",
                 "accounting_failed",
+                "not_delegated",
+                "interface_unavailable",
+                "sampled",
             ])),
         ),
     ])
     .validate(v)?;
+    Nullable(&Object(&[
+        ("interval_us", U64),
+        ("samples", U64),
+        ("incomplete_samples", U64),
+    ]))
+    .validate(member(v, "sampling")?)?;
+    if v["sampling"].is_null()
+        && matches!(
+            v["method"].as_str(),
+            Some("rusage_lifetime_max_phys_footprint" | "sampled_phys_footprint")
+        )
+    {
+        return Err(Error("footprint measurement needs sampling counters"));
+    }
+    if !v["sampling"].is_null()
+        && (v["kind"] != "peak_memory"
+            || v["scope"] != "root"
+            || v["aggregation"] != "max_of_processes"
+            || v["unit"] != "bytes"
+            || !matches!(
+                v["method"].as_str(),
+                Some("rusage_lifetime_max_phys_footprint" | "sampled_phys_footprint")
+            )
+            || read_u64(&v["sampling"]["interval_us"])? != 10_000
+            || read_u64(&v["sampling"]["incomplete_samples"])?
+                > read_u64(&v["sampling"]["samples"])?)
+    {
+        return Err(Error("invalid measurement sampling"));
+    }
     if (v["value"].is_null() || v["completeness"] == "partial") && v["reason"].is_null() {
         return Err(Error("measurement needs reason"));
     }
     Ok(())
 });
-const SUMMARY: Schema = Object(&[
-    ("class", CLASS),
-    (
-        "execution",
-        Variant(&[
-            ("not_started", EMPTY),
-            ("transferred", EMPTY),
-            (
-                "started",
-                Object(&[
-                    ("status", STATUS),
-                    ("stop_trigger", Nullable(&TRIGGER)),
-                    ("enforced_at_us", Nullable(&U64)),
-                    ("violations", List(&VIOLATION, 3)),
-                    ("cleanup", CLEANUP),
-                    ("kill_attempts", U32),
-                ]),
-            ),
-        ]),
-    ),
-    (
-        "timing",
-        Object(&[
-            ("setup_us", U64),
-            ("wall_us", Nullable(&U64)),
-            (
-                "observer",
-                Nullable(&Enum(&["pidfd", "kqueue", "polling", "process_handle"])),
-            ),
-        ]),
-    ),
-    ("deadline_us", U64),
-    ("stdout", STREAM_CAPTURE),
-    ("stderr", STREAM_CAPTURE),
-    ("measurements", List(&MEASUREMENT, 5)),
-    ("limits", List(&INSTALLED_LIMIT, 2)),
-    (
-        "supervisor_errors",
-        List(&Read(token::<r::SupervisorErrorKind>), 8),
-    ),
-    ("notes", List(&TOKEN, 16)),
-    ("notes_dropped", U32),
-    ("cwd_overflow_bytes", Nullable(&U64)),
-]);
+const NOTE: Schema = Read(|v| {
+    if v.is_string() {
+        return TOKEN.validate(v);
+    }
+    Object(&[
+        ("kind", Enum(&["oom_kill_observed"])),
+        ("count", U64),
+        ("oom", U64),
+    ])
+    .validate(v)?;
+    if read_u64(&v["count"])? == 0 {
+        return Err(Error("OOM note needs a positive kill count"));
+    }
+    Ok(())
+});
+const SUMMARY: Schema = Read(|v| {
+    Object(&[
+        ("class", CLASS),
+        (
+            "execution",
+            Variant(&[
+                ("not_started", EMPTY),
+                ("transferred", EMPTY),
+                (
+                    "started",
+                    Object(&[
+                        ("status", STATUS),
+                        ("stop_trigger", Nullable(&TRIGGER)),
+                        ("enforced_at_us", Nullable(&U64)),
+                        ("violations", List(&VIOLATION, 3)),
+                        ("cleanup", CLEANUP),
+                        ("kill_attempts", U32),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "timing",
+            Object(&[
+                ("setup_us", U64),
+                ("wall_us", Nullable(&U64)),
+                (
+                    "observer",
+                    Nullable(&Enum(&["pidfd", "kqueue", "polling", "process_handle"])),
+                ),
+            ]),
+        ),
+        ("deadline_us", U64),
+        ("stdout", STREAM_CAPTURE),
+        ("stderr", STREAM_CAPTURE),
+        ("measurements", List(&MEASUREMENT, 6)),
+        ("limits", List(&INSTALLED_LIMIT, 2)),
+        (
+            "supervisor_errors",
+            List(&Read(token::<r::SupervisorErrorKind>), 8),
+        ),
+        ("notes", List(&NOTE, 16)),
+        ("notes_dropped", U32),
+        ("cwd_overflow_bytes", Nullable(&U64)),
+    ])
+    .validate(v)?;
+    for name in ["measurements", "limits"] {
+        let mut kinds = Vec::new();
+        for value in v[name].as_array().ok_or(Error("expected array"))? {
+            let kind = string(member(value, "kind")?)?;
+            if kinds.contains(&kind) {
+                return Err(Error("duplicate measurement or limit kind"));
+            }
+            kinds.push(kind);
+        }
+    }
+    let evidence = v["notes"]
+        .as_array()
+        .ok_or(Error("expected notes"))?
+        .iter()
+        .filter(|note| {
+            note.is_object()
+                || matches!(
+                    note.as_str(),
+                    Some(
+                        "memory_no_cgroup"
+                            | "memory_events_unavailable"
+                            | "memory_events_unreadable"
+                    )
+                )
+        })
+        .count();
+    if evidence > 1 {
+        return Err(Error("duplicate memory evidence notes"));
+    }
+    Ok(())
+});
 const NOT_STARTED: Schema = Read(|v| {
     token::<r::NotStartedReason>(member(v, "kind")?)?;
     match string(member(v, "kind")?)? {
@@ -635,6 +744,7 @@ const CHECK: Schema = Read(|v| match string(member(v, "kind")?)? {
     _ => super::read_judged_check(v).map(|_| ()),
 });
 const TEST_VERDICT: Schema = Variant(&[
+    ("memory_limit", EMPTY),
     ("passed", EMPTY),
     ("wrong_answer", EMPTY),
     ("unchecked", EMPTY),

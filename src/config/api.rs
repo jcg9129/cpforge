@@ -203,6 +203,8 @@ pub struct StreamCap {
 pub struct Limits {
     pub address_space: Option<Sourced<u64>>,
     pub job_commit: Option<Sourced<u64>>,
+    pub cgroup_memory: Option<Sourced<u64>>,
+    pub sampled_memory: Option<Sourced<u64>>,
 }
 
 /// Private proof that a plan was built by this module from a clean report;
@@ -328,6 +330,8 @@ impl StagePlan {
             limits: Limits {
                 address_space: node.at(&["limits", "address_space"]).map(quantity),
                 job_commit: node.at(&["limits", "job_commit"]).map(quantity),
+                cgroup_memory: node.at(&["limits", "cgroup_memory"]).map(quantity),
+                sampled_memory: node.at(&["limits", "sampled_memory"]).map(quantity),
             },
             context: stage.context,
             deferred: stage.deferred.clone(),

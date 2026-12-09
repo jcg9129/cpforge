@@ -23,6 +23,7 @@ impl Role {
 pub enum OwnLimit {
     Wall,
     DialogueOutput,
+    Memory,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Teardown {
@@ -213,6 +214,7 @@ pub enum Fact {
         role: Role,
         status: Termination,
         provenance: Provenance,
+        memory_limit: bool,
     },
     CleanupResult {
         role: Role,
@@ -233,8 +235,8 @@ impl Fact {
             Self::AuthorityComplete { .. } => (4, None, None),
             Self::CheckerSkipped { .. } => (5, None, None),
             Self::Started { role } => (6, None, Some(*role)),
-            Self::StopRequested { role, cause } => (7, Some(*cause), Some(*role)),
-            Self::CancelRequested => (8, None, None),
+            Self::StopRequested { role, cause } => (8, Some(*cause), Some(*role)),
+            Self::CancelRequested => (7, None, None),
             Self::Infrastructure { .. } => (9, None, None),
         }
     }
@@ -455,6 +457,7 @@ mod tests {
                 role: Role::I,
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
+                memory_limit: false,
             },
             Fact::CleanupResult {
                 role: Role::I,
@@ -512,6 +515,7 @@ mod tests {
                 role: Role::I,
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
+                memory_limit: false,
             },
             Fact::CleanupResult {
                 role: Role::I,
@@ -565,11 +569,13 @@ mod tests {
                 role: Role::S,
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
+                memory_limit: false,
             },
             Fact::RootExited {
                 role: Role::I,
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
+                memory_limit: false,
             },
             Fact::CleanupResult {
                 role: Role::S,
@@ -592,6 +598,7 @@ mod tests {
                 role: Role::Checker,
                 status: Termination::Exited { code: 2 },
                 provenance: Provenance::Natural,
+                memory_limit: false,
             },
             Fact::CleanupResult {
                 role: Role::Checker,
@@ -645,13 +652,13 @@ mod tests {
             Fact::Started { role: Role::I }
         ));
         assert!(matches!(
-            record.events[2].fact,
+            record.events[3].fact,
             Fact::StopRequested {
                 role: Role::S,
                 cause: StopCause::OwnLimit(OwnLimit::Wall)
             }
         ));
-        assert!(matches!(record.events[3].fact, Fact::CancelRequested));
+        assert!(matches!(record.events[2].fact, Fact::CancelRequested));
         assert!(matches!(
             record.events[4].fact,
             Fact::StopRequested {
@@ -695,6 +702,7 @@ mod tests {
                 role: Role::I,
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
+                memory_limit: false,
             },
         ]);
         assert!(matches!(
@@ -720,6 +728,7 @@ mod tests {
                 role: Role::S,
                 status: Termination::Unknown,
                 provenance: Provenance::Stopped(0),
+                memory_limit: false,
             },
             Fact::StopRequested {
                 role: Role::S,
@@ -765,6 +774,7 @@ mod tests {
             role: Role::I,
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Natural,
+            memory_limit: false,
         }]);
         record.wakeup(vec![Fact::CleanupResult {
             role: Role::I,
@@ -842,6 +852,7 @@ mod tests {
         for cause in [
             StopCause::OwnLimit(OwnLimit::Wall),
             StopCause::OwnLimit(OwnLimit::DialogueOutput),
+            StopCause::OwnLimit(OwnLimit::Memory),
             StopCause::PeerAllowanceExpired,
             StopCause::SessionLimit,
             StopCause::Idle,
@@ -866,6 +877,7 @@ mod tests {
                     role: Role::I,
                     status,
                     provenance,
+                    memory_limit: false,
                 });
             }
         }
@@ -932,7 +944,7 @@ mod tests {
                 })
                 .collect(),
         };
-        assert!(record.to_json().len() <= 13_056);
+        assert!(record.to_json().len() <= 13_074);
         assert!(record.to_json().len() <= 16 * 1024);
         let _: serde_json::Value = serde_json::from_str(&record.to_json()).unwrap();
         assert_eq!(SessionRecord::default().events.capacity(), 32);

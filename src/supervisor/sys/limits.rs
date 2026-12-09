@@ -23,11 +23,13 @@ fn inherited() -> io::Result<libc::rlimit> {
 pub(in crate::supervisor) fn prepare_limits(
     limits: &[LocalLimit],
 ) -> Result<Vec<InstalledLimit>, NotStarted> {
-    use LimitValidation::{Duplicate, OutOfRange, Zero};
+    use LimitValidation::{Duplicate, Zero};
     let mut bytes = None;
     for limit in limits {
         match *limit {
-            LocalLimit::JobCommit { .. } => return Err(NotStarted::UnsupportedLimit),
+            LocalLimit::JobCommit { .. }
+            | LocalLimit::CgroupMemory { .. }
+            | LocalLimit::SampledMemory { .. } => return Err(NotStarted::UnsupportedLimit),
             LocalLimit::AddressSpace { bytes: value } => {
                 if bytes.replace(value).is_some() {
                     return Err(NotStarted::InvalidLimit(Duplicate));
@@ -47,15 +49,12 @@ pub(in crate::supervisor) fn prepare_limits(
         .ok()
         .filter(|page| *page > 0)
         .ok_or_else(|| NotStarted::Setup(io::Error::other("invalid page size")))?;
-    let normalised = bytes
-        .checked_add(page - 1)
-        .map(|value| value / page * page)
-        // On Linux RLIM_INFINITY is also the maximum representable rlim_t.
-        .filter(|value| *value < libc::RLIM_INFINITY)
-        .ok_or(NotStarted::InvalidLimit(OutOfRange))?;
+    let normalised = crate::supervisor::normalise_limit(bytes, page, libc::RLIM_INFINITY)
+        .map_err(NotStarted::InvalidLimit)?;
     let inherited =
         inherited().map_err(|error| NotStarted::Limit(error.raw_os_error().unwrap_or(0)))?;
     Ok(vec![InstalledLimit {
+        swap: None,
         configured: LocalLimit::AddressSpace { bytes },
         inherited: Some((inherited.rlim_cur, inherited.rlim_max)),
         normalised,

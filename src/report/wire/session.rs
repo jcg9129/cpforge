@@ -186,6 +186,7 @@ pub(super) fn fact(v: &c::Event) -> Result<Value> {
             role,
             status,
             provenance,
+            memory_limit,
         } => (
             "root_exited",
             vec![
@@ -200,6 +201,7 @@ pub(super) fn fact(v: &c::Event) -> Result<Value> {
                         }
                     },
                 ),
+                ("memory_limit", b(*memory_limit)),
             ],
         ),
         F::CleanupResult { role, cleanup } => (
@@ -333,6 +335,7 @@ pub fn read_session_fact(v: &Json) -> Result<c::Event> {
                     )?)?)),
                     _ => return Err(Error("unknown exit provenance")),
                 },
+                memory_limit: parsed(member(v, "memory_limit")?)?,
             }
         }
         "cleanup_result" => F::CleanupResult {

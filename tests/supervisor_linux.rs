@@ -3320,7 +3320,7 @@ fn linux_capabilities_report_support_and_runtime_probes() {
     run_test(async {
         let fds = fd_count();
         let report = capabilities();
-        assert_eq!(report.metrics.len(), 5);
+        assert_eq!(report.metrics.len(), 6);
         for kind in [MetricKind::PeakRss, MetricKind::CpuTime] {
             let capability = report.metrics.iter().find(|c| c.kind == kind).unwrap();
             assert!(capability.compiled);
@@ -3347,7 +3347,7 @@ fn linux_capabilities_report_support_and_runtime_probes() {
         for capability in &report.observers {
             assert!(capability.compiled);
         }
-        assert_eq!(report.deferred.len(), 4);
+        assert_eq!(report.deferred.len(), 2);
         for capability in &report.deferred {
             assert!(!capability.compiled);
             assert_eq!(

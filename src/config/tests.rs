@@ -1047,7 +1047,12 @@ fn numeric_rounding_ranges_units_and_overflow() {
             assert_eq!(layer.diagnostics[0].origin.line, Some(2));
         }
     }
-    for key in ["address_space", "job_commit"] {
+    for key in [
+        "address_space",
+        "job_commit",
+        "cgroup_memory",
+        "sampled_memory",
+    ] {
         let layer = raw(
             &format!("[run.limits]\n{key} = '18014398509481983KiB'"),
             Platform::Linux,
@@ -1954,4 +1959,40 @@ fn windows_non_ascii_environment_duplicates_name_both_origins() {
     );
     assert!(error.origin.key_path.contains('ä'));
     assert!(error.second_origin.as_ref().unwrap().key_path.contains('Ä'));
+}
+
+#[test]
+fn memory_limit_overlays_are_structurally_checked_on_every_platform() {
+    for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        for overlay in ["linux", "macos", "windows"] {
+            for key in ["cgroup_memory", "sampled_memory"] {
+                valid(&raw(
+                    &format!("[run.{overlay}.limits]\n{key} = '512MiB'"),
+                    platform,
+                ));
+                for value in [
+                    "0",
+                    "-1",
+                    "true",
+                    "[]",
+                    "'1.5MiB'",
+                    "'18446744073709551616B'",
+                ] {
+                    let layer = raw(
+                        &format!("[run.{overlay}.limits]\n{key} = {value}"),
+                        platform,
+                    );
+                    assert_eq!(
+                        layer.diagnostics.len(),
+                        1,
+                        "{platform:?} {overlay} {key} {value}"
+                    );
+                    assert_eq!(
+                        layer.diagnostics[0].origin.key_path,
+                        format!("run.{overlay}.limits.{key}")
+                    );
+                }
+            }
+        }
+    }
 }

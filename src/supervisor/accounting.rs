@@ -2,6 +2,7 @@
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetricKind {
+    PeakMemory,
     PeakRss,
     PeakWorkingSet,
     PeakJobCommit,
@@ -20,6 +21,7 @@ pub enum Scope {
     Root,
     RootAndWaitedDescendants,
     Job,
+    Cgroup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +29,7 @@ pub enum Aggregation {
     MaxOfProcesses,
     Sum,
     JobPeak,
+    CgroupPeak,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,18 +48,36 @@ pub struct Measurement {
     pub completeness: Completeness,
     pub method: &'static str,
     pub reason: Option<String>,
+    pub sampling: Option<Sampling>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sampling {
+    pub interval_us: u64,
+    pub samples: u64,
+    pub incomplete_samples: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwapLimit {
+    Zero,
+    NotLimited,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalLimit {
     AddressSpace { bytes: u64 },
     JobCommit { bytes: u64 },
+    CgroupMemory { bytes: u64 },
+    SampledMemory { bytes: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LimitKind {
     AddressSpace,
     JobCommit,
+    CgroupMemory,
+    SampledMemory,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,8 +100,69 @@ pub struct InstalledLimit {
     pub inherited: Option<(u64, u64)>,
     pub normalised: u64,
     pub installed: Option<u64>,
+    pub swap: Option<SwapLimit>,
     pub mechanism: &'static str,
     pub outer: OuterRestriction,
+}
+
+/// Checked page rounding shared by planning and installation.
+pub fn normalise_limit(bytes: u64, page: u64, maximum: u64) -> Result<u64, LimitValidation> {
+    if bytes == 0 {
+        return Err(LimitValidation::Zero);
+    }
+    if page == 0 {
+        return Err(LimitValidation::OutOfRange);
+    }
+    ((bytes - 1) / page + 1)
+        .checked_mul(page)
+        .filter(|value| *value < maximum)
+        .ok_or(LimitValidation::OutOfRange)
+}
+
+/// Facts from the single local-counter read at root observation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryEvidence {
+    NoCgroup,
+    EventsUnavailable,
+    EventsUnreadable,
+    LocalEvents { oom: u64, oom_kill: u64 },
+}
+impl MemoryEvidence {
+    pub fn memory_limit(self) -> bool {
+        matches!(self, Self::LocalEvents { oom, oom_kill } if oom > 0 && oom_kill > 0)
+    }
+    pub fn note(self) -> Option<super::Note> {
+        match self {
+            Self::NoCgroup => Some(super::Note::MemoryNoCgroup),
+            Self::EventsUnavailable => Some(super::Note::MemoryEventsUnavailable),
+            Self::EventsUnreadable => Some(super::Note::MemoryEventsUnreadable),
+            Self::LocalEvents { oom, oom_kill } if oom_kill > 0 => {
+                Some(super::Note::OomKillObserved {
+                    count: oom_kill,
+                    oom,
+                })
+            }
+            Self::LocalEvents { .. } => None,
+        }
+    }
+}
+
+/// Resolve requested measurements in first occurrence order.
+pub fn requested_metrics(kinds: &[MetricKind], limits: &[LocalLimit]) -> Vec<MetricKind> {
+    let mut resolved = Vec::with_capacity(6);
+    for &kind in kinds {
+        if !resolved.contains(&kind) {
+            resolved.push(kind);
+        }
+    }
+    if limits
+        .iter()
+        .any(|limit| matches!(limit, LocalLimit::SampledMemory { .. }))
+        && !resolved.contains(&MetricKind::PeakMemory)
+    {
+        resolved.push(MetricKind::PeakMemory);
+    }
+    resolved
 }
 
 /// A probe is informative: every run still checks installation independently.
@@ -111,6 +193,7 @@ pub fn capabilities() -> Capabilities {
     let linux = cfg!(target_os = "linux");
     Capabilities {
         metrics: [
+            MetricKind::PeakMemory,
             MetricKind::PeakRss,
             MetricKind::PeakWorkingSet,
             MetricKind::PeakJobCommit,
@@ -125,6 +208,8 @@ pub fn capabilities() -> Capabilities {
                 compiled,
                 probe: if compiled {
                     accounting.clone()
+                } else if kind == MetricKind::PeakMemory {
+                    Err(memory_probe_reason(true).into())
                 } else {
                     unsupported()
                 },
@@ -132,6 +217,16 @@ pub fn capabilities() -> Capabilities {
         })
         .collect(),
         limits: vec![
+            Capability {
+                kind: LimitKind::CgroupMemory,
+                compiled: false,
+                probe: Err(memory_probe_reason(true).into()),
+            },
+            Capability {
+                kind: LimitKind::SampledMemory,
+                compiled: false,
+                probe: Err(memory_probe_reason(false).into()),
+            },
             Capability {
                 kind: LimitKind::AddressSpace,
                 compiled: linux,
@@ -160,19 +255,14 @@ pub fn capabilities() -> Capabilities {
             compiled: linux,
             probe: if linux { Ok(()) } else { unsupported() },
         },
-        deferred: [
-            "cgroup accounting",
-            "cgroup containment",
-            "--jobs",
-            "build cache",
-        ]
-        .into_iter()
-        .map(|kind| Capability {
-            kind,
-            compiled: false,
-            probe: Err("unavailable feature".into()),
-        })
-        .collect(),
+        deferred: ["--jobs", "build cache"]
+            .into_iter()
+            .map(|kind| Capability {
+                kind,
+                compiled: false,
+                probe: Err("unavailable feature".into()),
+            })
+            .collect(),
     }
 }
 
@@ -180,6 +270,7 @@ pub fn capabilities() -> Capabilities {
 pub fn capabilities() -> Capabilities {
     Capabilities {
         metrics: [
+            MetricKind::PeakMemory,
             MetricKind::PeakRss,
             MetricKind::PeakWorkingSet,
             MetricKind::PeakJobCommit,
@@ -192,18 +283,33 @@ pub fn capabilities() -> Capabilities {
             Capability {
                 kind,
                 compiled,
-                probe: if compiled { Ok(()) } else { unsupported() },
+                probe: if compiled {
+                    Ok(())
+                } else if kind == MetricKind::PeakMemory {
+                    Err(memory_probe_reason(false).into())
+                } else {
+                    unsupported()
+                },
             }
         })
         .collect(),
-        limits: [LimitKind::AddressSpace, LimitKind::JobCommit]
-            .into_iter()
-            .map(|kind| Capability {
-                kind,
-                compiled: false,
-                probe: unsupported(),
-            })
-            .collect(),
+        limits: [
+            LimitKind::AddressSpace,
+            LimitKind::JobCommit,
+            LimitKind::CgroupMemory,
+            LimitKind::SampledMemory,
+        ]
+        .into_iter()
+        .map(|kind| Capability {
+            kind,
+            compiled: false,
+            probe: match kind {
+                LimitKind::CgroupMemory => Err(memory_probe_reason(true).into()),
+                LimitKind::SampledMemory => Err(memory_probe_reason(false).into()),
+                _ => unsupported(),
+            },
+        })
+        .collect(),
         observers: vec![
             Capability {
                 kind: "kqueue",
@@ -221,19 +327,14 @@ pub fn capabilities() -> Capabilities {
             compiled: true,
             probe: Ok(()),
         },
-        deferred: [
-            "cgroup accounting",
-            "cgroup containment",
-            "--jobs",
-            "build cache",
-        ]
-        .into_iter()
-        .map(|kind| Capability {
-            kind,
-            compiled: false,
-            probe: Err("unavailable feature".into()),
-        })
-        .collect(),
+        deferred: ["--jobs", "build cache"]
+            .into_iter()
+            .map(|kind| Capability {
+                kind,
+                compiled: false,
+                probe: Err("unavailable feature".into()),
+            })
+            .collect(),
     }
 }
 
@@ -243,12 +344,30 @@ fn unsupported() -> Result<(), String> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn measurements(kinds: &[MetricKind]) -> Vec<Measurement> {
-    let mut result = Vec::with_capacity(5);
+    let mut result = Vec::with_capacity(6);
     for &kind in kinds {
         if result.iter().any(|m: &Measurement| m.kind == kind) {
             continue;
         }
         let (unit, scope, aggregation, method) = match kind {
+            MetricKind::PeakMemory => (
+                Unit::Bytes,
+                if cfg!(target_os = "linux") {
+                    Scope::Cgroup
+                } else {
+                    Scope::Root
+                },
+                if cfg!(target_os = "linux") {
+                    Aggregation::CgroupPeak
+                } else {
+                    Aggregation::MaxOfProcesses
+                },
+                if cfg!(target_os = "linux") {
+                    "cgroup_memory_peak"
+                } else {
+                    "sampled_phys_footprint"
+                },
+            ),
             MetricKind::PeakRss => (
                 Unit::Bytes,
                 Scope::RootAndWaitedDescendants,
@@ -278,6 +397,13 @@ pub(super) fn measurements(kinds: &[MetricKind]) -> Vec<Measurement> {
             ),
         };
         result.push(Measurement {
+            sampling: (kind == MetricKind::PeakMemory && cfg!(target_os = "macos")).then_some(
+                Sampling {
+                    interval_us: 10_000,
+                    samples: 0,
+                    incomplete_samples: 0,
+                },
+            ),
             kind,
             value: None,
             unit,
@@ -286,7 +412,13 @@ pub(super) fn measurements(kinds: &[MetricKind]) -> Vec<Measurement> {
             method,
             completeness: Completeness::Partial,
             reason: Some(
-                if matches!(kind, MetricKind::PeakRss | MetricKind::CpuTime) {
+                if kind == MetricKind::PeakMemory {
+                    if cfg!(target_os = "linux") {
+                        "not_delegated"
+                    } else {
+                        "accounting_failed"
+                    }
+                } else if matches!(kind, MetricKind::PeakRss | MetricKind::CpuTime) {
                     "root was not reaped"
                 } else {
                     "unsupported on this platform"
@@ -320,6 +452,17 @@ pub(super) fn record_usage(outcome: &mut super::RootOutcome, usage: super::sys::
     }
 }
 
+/// Placeholder probes until the platform mechanisms are installed.
+pub fn memory_probe_reason(cgroup: bool) -> &'static str {
+    if cgroup && cfg!(target_os = "linux") {
+        "not_delegated"
+    } else if !cgroup && cfg!(target_os = "macos") {
+        "interface_unavailable"
+    } else {
+        "unsupported_platform"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -329,5 +472,71 @@ mod tests {
         assert_eq!(connected.kind, "connected runs");
         assert_eq!(connected.compiled, supported);
         assert_eq!(connected.probe.is_ok(), supported);
+    }
+    #[test]
+    fn memory_limit_rounding_is_checked_at_all_boundaries() {
+        use super::{LimitValidation, normalise_limit};
+        assert_eq!(
+            normalise_limit(0, 4096, u64::MAX),
+            Err(LimitValidation::Zero)
+        );
+        for (bytes, rounded) in [(1, 4096), (4096, 4096), (4097, 8192)] {
+            assert_eq!(normalise_limit(bytes, 4096, u64::MAX), Ok(rounded));
+        }
+        for (bytes, page, maximum) in [
+            (1, 0, u64::MAX),
+            (u64::MAX, 4096, u64::MAX),
+            (u64::MAX, 1, u64::MAX),
+            (4097, 4096, 8192),
+        ] {
+            assert_eq!(
+                normalise_limit(bytes, page, maximum),
+                Err(LimitValidation::OutOfRange)
+            );
+        }
+        assert_eq!(normalise_limit(u64::MAX - 1, 1, u64::MAX), Ok(u64::MAX - 1));
+    }
+
+    #[test]
+    fn memory_metric_resolution_and_unavailable_probes_are_portable() {
+        use super::*;
+        assert_eq!(
+            requested_metrics(
+                &[
+                    MetricKind::CpuTime,
+                    MetricKind::CpuTime,
+                    MetricKind::PeakRss
+                ],
+                &[LocalLimit::SampledMemory { bytes: 1 }]
+            ),
+            vec![
+                MetricKind::CpuTime,
+                MetricKind::PeakRss,
+                MetricKind::PeakMemory
+            ]
+        );
+        assert_eq!(
+            requested_metrics(
+                &[
+                    MetricKind::PeakMemory,
+                    MetricKind::CpuTime,
+                    MetricKind::PeakMemory
+                ],
+                &[LocalLimit::SampledMemory { bytes: 1 }]
+            ),
+            vec![MetricKind::PeakMemory, MetricKind::CpuTime]
+        );
+        for kind in [LimitKind::CgroupMemory, LimitKind::SampledMemory] {
+            let capability = capabilities()
+                .limits
+                .into_iter()
+                .find(|c| c.kind == kind)
+                .unwrap();
+            assert!(!capability.compiled);
+            assert_eq!(
+                capability.probe,
+                Err(memory_probe_reason(kind == LimitKind::CgroupMemory).into())
+            );
+        }
     }
 }

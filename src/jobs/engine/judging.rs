@@ -163,7 +163,8 @@ pub(super) fn finish_test(
                 (
                     Coverage::Started,
                     Some(
-                        class @ (RunClass::Signal { .. }
+                        class @ (RunClass::MemoryLimit
+                        | RunClass::Signal { .. }
                         | RunClass::NonzeroExit { .. }
                         | RunClass::WallDeadline
                         | RunClass::OutputBudget { .. }),
@@ -368,6 +369,7 @@ pub(super) fn display(
                     _ => None,
                 }),
             ..r::DisplayContext::default()
+                .with_execution(solution.and_then(|s| s.evidence.as_deref()))
         },
     )
 }

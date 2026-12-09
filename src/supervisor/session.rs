@@ -776,6 +776,7 @@ mod unix {
                                 provenance: record
                                     .stop(role)
                                     .map_or(Provenance::Natural, Provenance::Stopped),
+                                memory_limit: false,
                             });
                             first_exit.get_or_insert_with(Instant::now);
                         }
@@ -1107,6 +1108,7 @@ mod unix {
                         provenance: record
                             .stop(role)
                             .map_or(Provenance::Natural, Provenance::Stopped),
+                        memory_limit: false,
                     });
                 }
                 pending.push(Fact::CleanupResult {

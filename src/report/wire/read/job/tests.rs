@@ -115,3 +115,43 @@ fn comparison_and_judged_unchecked_variants_keep_their_required_reasons() {
         assert!(CHECK.validate(&check).is_err());
     }
 }
+
+#[test]
+fn memory_sampling_and_swap_members_are_required_and_strict() {
+    let value = serde_json::json!({"kind":"peak_memory", "value":"18446744073709551615", "unit":"bytes", "scope":"root", "aggregation":"max_of_processes", "completeness":"partial", "method":"sampled_phys_footprint", "reason":"sampled", "sampling":{"interval_us":"10000", "samples":"18446744073709551615", "incomplete_samples":"18446744073709551615"}});
+    MEASUREMENT.validate(&value).unwrap();
+    for (pointer, bad) in [
+        ("/kind", serde_json::json!("peak_rss")),
+        ("/scope", serde_json::json!("cgroup")),
+        ("/sampling/interval_us", serde_json::json!(10000)),
+        ("/sampling/interval_us", serde_json::json!("10001")),
+        ("/sampling/samples", serde_json::json!("0")),
+        (
+            "/sampling/incomplete_samples",
+            serde_json::json!("18446744073709551616"),
+        ),
+        (
+            "/method",
+            serde_json::json!("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"),
+        ),
+        ("/reason", Json::Null),
+    ] {
+        let mut invalid = value.clone();
+        *invalid.pointer_mut(pointer).unwrap() = bad;
+        assert!(
+            MEASUREMENT.validate(&invalid).is_err(),
+            "{pointer}: {invalid}"
+        );
+    }
+    let mut missing = value;
+    missing.as_object_mut().unwrap().remove("sampling");
+    assert!(MEASUREMENT.validate(&missing).is_err());
+    let mut limit = serde_json::json!({"kind":"cgroup_memory", "configured":"4097", "normalised":"8192", "installed":"8192", "mechanism":"cgroup_memory_max", "swap":"not_limited", "outer":{"kind":"unknown"}, "inherited_soft":null, "inherited_hard":null});
+    INSTALLED_LIMIT.validate(&limit).unwrap();
+    limit["kind"] = serde_json::json!("sampled_memory");
+    assert!(INSTALLED_LIMIT.validate(&limit).is_err());
+    limit["swap"] = Json::Null;
+    INSTALLED_LIMIT.validate(&limit).unwrap();
+    limit.as_object_mut().unwrap().remove("swap");
+    assert!(INSTALLED_LIMIT.validate(&limit).is_err());
+}

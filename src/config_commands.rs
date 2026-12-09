@@ -1220,6 +1220,18 @@ pub(crate) fn doctor(
     );
     output.push_str("supervisor runtime launch probe: not performed (no child launched)\n");
     let capabilities = crate::supervisor::capabilities();
+    for (name, cgroup) in [
+        ("cgroup memory accounting", true),
+        ("cgroup memory limit", true),
+        ("root physical footprint", false),
+        ("sampled memory limit", false),
+    ] {
+        let _ = writeln!(
+            output,
+            "{name}: unavailable ({})",
+            crate::supervisor::memory_probe_reason(cgroup)
+        );
+    }
     for capability in capabilities.metrics {
         let method = match capability.kind {
             _ if !capability.compiled => "unavailable on this platform",

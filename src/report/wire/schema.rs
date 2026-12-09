@@ -534,11 +534,11 @@ pub(super) fn counts(v: r::Counts) -> Value {
         ("tests", n(v.tests)),
         (
             "by_verdict",
-            counts_object!(v.by_verdict;passed,wrong_answer,unchecked,checker_failed,wall_deadline,output_budget,signal,nonzero_exit,cancelled,infrastructure,not_run,internal_error,presentation_error,scored,session_limit,idle),
+            counts_object!(v.by_verdict;passed,wrong_answer,unchecked,checker_failed,wall_deadline,output_budget,memory_limit,signal,nonzero_exit,cancelled,infrastructure,not_run,internal_error,presentation_error,scored,session_limit,idle),
         ),
         (
             "by_class",
-            counts_object!(v.by_class;exited_zero,nonzero_exit,signal,wall_deadline,output_budget,cancelled,infrastructure,skipped,unknown),
+            counts_object!(v.by_class;exited_zero,nonzero_exit,signal,wall_deadline,output_budget,memory_limit,cancelled,infrastructure,skipped,unknown),
         ),
     ])
 }

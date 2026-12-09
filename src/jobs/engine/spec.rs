@@ -26,6 +26,12 @@ impl ExecutionSpec {
         if let Some(limit) = &self.resolved.limits.job_commit {
             limits.push(p::LocalLimit::JobCommit { bytes: limit.value });
         }
+        if let Some(limit) = &self.resolved.limits.cgroup_memory {
+            limits.push(p::LocalLimit::CgroupMemory { bytes: limit.value });
+        }
+        if let Some(limit) = &self.resolved.limits.sampled_memory {
+            limits.push(p::LocalLimit::SampledMemory { bytes: limit.value });
+        }
         wire::Spec {
             stage_input: self.stage_input.clone(),
             output_file: self.output_file.clone(),
@@ -55,7 +61,11 @@ impl ExecutionSpec {
             }),
             wall_deadline: Duration::from_millis(self.resolved.deadline.milliseconds.value),
             limits,
-            measure: vec![p::MetricKind::PeakRss, p::MetricKind::CpuTime],
+            measure: vec![
+                p::MetricKind::PeakMemory,
+                p::MetricKind::PeakRss,
+                p::MetricKind::CpuTime,
+            ],
         }
     }
 
@@ -175,6 +185,8 @@ impl ExecutionSpec {
             let (tag, value): (&[u8], _) = match limit {
                 p::LocalLimit::AddressSpace { bytes } => (b"address_space", bytes),
                 p::LocalLimit::JobCommit { bytes } => (b"job_commit", bytes),
+                p::LocalLimit::CgroupMemory { bytes } => (b"cgroup_memory", bytes),
+                p::LocalLimit::SampledMemory { bytes } => (b"sampled_memory", bytes),
             };
             bytes(&mut hash, tag);
             hash.update(value.to_le_bytes());
@@ -189,6 +201,7 @@ impl ExecutionSpec {
                     p::MetricKind::PeakWorkingSet => b"peak_working_set",
                     p::MetricKind::PeakJobCommit => b"peak_job_commit",
                     p::MetricKind::ProcessLifetime => b"process_lifetime",
+                    p::MetricKind::PeakMemory => b"peak_memory",
                 },
             );
         }

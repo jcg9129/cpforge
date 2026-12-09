@@ -231,6 +231,7 @@ pub enum RunClass {
     Cancelled,
     WallDeadline,
     OutputBudget { streams: BudgetStreams },
+    MemoryLimit,
     Signal { signal: i32, core_dumped: bool },
     NonzeroExit { code: i64 },
     ExitedZero,
@@ -242,6 +243,7 @@ impl RunClass {
             Self::Cancelled => "cancelled",
             Self::WallDeadline => "wall_deadline",
             Self::OutputBudget { .. } => "output_budget",
+            Self::MemoryLimit => "memory_limit",
             Self::Signal { .. } => "signal",
             Self::NonzeroExit { .. } => "nonzero_exit",
             Self::ExitedZero => "exited_zero",
@@ -251,6 +253,7 @@ impl RunClass {
         matches!(
             self,
             Self::WallDeadline
+                | Self::MemoryLimit
                 | Self::OutputBudget { .. }
                 | Self::Signal { .. }
                 | Self::NonzeroExit { .. }
@@ -300,6 +303,8 @@ pub struct RunInput {
     pub cleanup: Cleanup,
     pub stop_trigger: Option<StopTrigger>,
     pub wall_violation: bool,
+    /// Frozen local OOM counters: both must be positive.
+    pub memory_limit: bool,
     pub budget_violations: BudgetStreams,
     pub supervisor_errors: Vec<SupervisorErrorKind>,
     pub stdout: StreamEvidence,
@@ -314,6 +319,7 @@ impl RunInput {
             execution: ExecutionEvidence::Started(root.status),
             cleanup: root.termination.cleanup,
             stop_trigger: root.stop_trigger,
+            memory_limit: root.notes.iter().any(|note| matches!(note, supervisor::Note::OomKillObserved { count, oom } if *count > 0 && *oom > 0)),
             wall_violation: root
                 .violations
                 .iter()
@@ -377,6 +383,7 @@ impl RunInput {
             cleanup: Cleanup::Confirmed,
             stop_trigger: None,
             wall_violation: false,
+            memory_limit: false,
             budget_violations: BudgetStreams {
                 stdout: false,
                 stderr: false,
@@ -612,6 +619,7 @@ pub enum TestVerdict {
     CheckerFailed,
     WallDeadline,
     OutputBudget,
+    MemoryLimit,
     Signal,
     NonzeroExit,
     Cancelled,
@@ -632,6 +640,7 @@ impl TestVerdict {
             Self::CheckerFailed => "checker_failed",
             Self::WallDeadline => "wall_deadline",
             Self::OutputBudget => "output_budget",
+            Self::MemoryLimit => "memory_limit",
             Self::Signal => "signal",
             Self::NonzeroExit => "nonzero_exit",
             Self::Cancelled => "cancelled",
@@ -671,7 +680,7 @@ tokens! {
         JudgeFailure => "judge_failure", OracleFailure => "oracle_failure",
         ValidatorFailure => "validator_failure", GeneratorFailure => "generator_failure",
         NoIterations => "no_iterations",
-        BuildFailed => "build_failed", WallDeadline => "wall_deadline", OutputBudget => "output_budget", Signal => "signal",
+        BuildFailed => "build_failed", WallDeadline => "wall_deadline", OutputBudget => "output_budget", MemoryLimit => "memory_limit", Signal => "signal",
         NonzeroExit => "nonzero_exit", CheckerFailed => "checker_failed", WrongAnswer => "wrong_answer",
         PresentationError => "presentation_error", Scored => "scored",
         SessionLimit => "session_limit", Idle => "idle", Unchecked => "unchecked", NoTests => "no_tests", Passed => "passed", Succeeded => "succeeded"
@@ -725,6 +734,7 @@ pub struct ByClass {
     pub signal: u32,
     pub wall_deadline: u32,
     pub output_budget: u32,
+    pub memory_limit: u32,
     pub cancelled: u32,
     pub infrastructure: u32,
     pub skipped: u32,
@@ -742,6 +752,7 @@ pub struct ByVerdict {
     pub checker_failed: u32,
     pub wall_deadline: u32,
     pub output_budget: u32,
+    pub memory_limit: u32,
     pub signal: u32,
     pub nonzero_exit: u32,
     pub cancelled: u32,
@@ -770,6 +781,9 @@ pub struct DisplayContext {
     pub signal_name: Option<String>,
     pub ntstatus: Option<String>,
     pub installed_limits: Vec<supervisor::LocalLimit>,
+    pub memory_oom_observed: bool,
+    pub memory_peak: Option<supervisor::Measurement>,
+    pub memory_sample_bytes: Option<u64>,
     pub invariant: Option<Invariant>,
     pub measurements: Vec<supervisor::Measurement>,
     pub output_file: Option<(String, super::OutputFile)>,
@@ -779,6 +793,52 @@ pub struct DisplayContext {
     pub peer_allowance_expired: bool,
     pub session_deadline: Option<Duration>,
     pub idle_interval: Option<Duration>,
+}
+
+impl DisplayContext {
+    /// Preserve the frozen evidence used for classification in human labels.
+    pub fn with_execution(mut self, record: Option<&crate::jobs::engine::ExecutionRecord>) -> Self {
+        if let Some(crate::jobs::engine::ExecutionRecord::Started(root)) = record {
+            self.installed_limits = root
+                .limits
+                .iter()
+                .filter_map(|limit| {
+                    let bytes = limit.installed?;
+                    Some(match limit.configured {
+                        supervisor::LocalLimit::AddressSpace { .. } => {
+                            supervisor::LocalLimit::AddressSpace { bytes }
+                        }
+                        supervisor::LocalLimit::JobCommit { .. } => {
+                            supervisor::LocalLimit::JobCommit { bytes }
+                        }
+                        supervisor::LocalLimit::CgroupMemory { .. } => {
+                            supervisor::LocalLimit::CgroupMemory { bytes }
+                        }
+                        supervisor::LocalLimit::SampledMemory { .. } => {
+                            supervisor::LocalLimit::SampledMemory { bytes }
+                        }
+                    })
+                })
+                .collect();
+            self.memory_peak = root
+                .measurements
+                .iter()
+                .find(|m| {
+                    m.kind == supervisor::MetricKind::PeakMemory
+                        && m.scope == supervisor::Scope::Cgroup
+                })
+                .cloned();
+            self.memory_oom_observed = root
+                .notes
+                .iter()
+                .any(|note| matches!(note, supervisor::Note::OomKillObserved { .. }));
+            self.memory_sample_bytes = match root.stop_trigger {
+                Some(supervisor::StopTrigger::MemorySampleLimit { bytes }) => Some(bytes),
+                _ => None,
+            };
+        }
+        self
+    }
 }
 
 impl PostBuild {

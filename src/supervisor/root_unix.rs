@@ -411,7 +411,10 @@ pub(in crate::supervisor) fn prepare(
         state,
     )?;
     state.check()?;
-    let measurements = crate::supervisor::accounting::measurements(&spec.measure);
+    let measurements = crate::supervisor::accounting::measurements(&super::requested_metrics(
+        &spec.measure,
+        &spec.limits,
+    ));
     let command = sys::prepare_spawn(spec, &limits, state, opts.fail_limit_install)?;
     Ok(Prepared {
         command,
@@ -435,6 +438,13 @@ pub(in crate::supervisor) fn spawn_prepared(
         setup_start,
     } = prepared;
     let mut notes = Vec::with_capacity(16);
+    if cfg!(target_os = "linux")
+        && measurements
+            .iter()
+            .any(|m| m.kind == super::MetricKind::PeakMemory)
+    {
+        notes.push(Note::MemoryNoCgroup);
+    }
     if limits.iter().any(|limit| {
         limit
             .installed
@@ -612,9 +622,19 @@ pub(in crate::supervisor) async fn wait(mut root: Box<Root>, controls: RunContro
             root.outcome().timing.exit_observed.unwrap() + REAP_DEADLINE
         }
         Ok(false) => {
-            let trigger = trigger.expect("an unobserved exit has a stop trigger");
+            let mut ready = vec![trigger.expect("an unobserved exit has a stop trigger")];
+            if controls.cancel.is_cancelled() {
+                ready.push(StopTrigger::Cancelled);
+            }
+            if Instant::now() >= deadline {
+                ready.push(StopTrigger::WallDeadline);
+            }
+            if let Some(stream) = *budget.borrow() {
+                ready.push(StopTrigger::OutputBudget(stream));
+            }
+            let trigger = super::select_trigger(&ready).expect("ready trigger");
             // A session may already have committed this root's first trigger.
-            root.outcome().stop_trigger.get_or_insert(trigger);
+            let trigger = *root.outcome().stop_trigger.get_or_insert(trigger);
             if trigger == StopTrigger::WallDeadline && root.outcome().enforced_at.is_none() {
                 let committed = Instant::now();
                 root.outcome().enforced_at =
@@ -1053,7 +1073,7 @@ impl Root {
         dialogue_offset: u64,
     ) -> io::Result<()> {
         if let Some(trigger) = trigger {
-            self.outcome().stop_trigger = Some(trigger);
+            let trigger = *self.outcome().stop_trigger.get_or_insert(trigger);
             if trigger == StopTrigger::WallDeadline {
                 let now = Instant::now();
                 self.outcome().enforced_at =

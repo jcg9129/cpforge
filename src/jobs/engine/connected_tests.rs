@@ -564,6 +564,7 @@ fn never_started_pair_members_close_in_every_mode() {
                                         core_dumped: false,
                                     },
                                     provenance: Provenance::Stopped(stop),
+                                    memory_limit: false,
                                 },
                                 Fact::CleanupResult {
                                     role,
