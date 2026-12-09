@@ -488,12 +488,15 @@ pub(crate) fn read_job_report(
     path: &std::path::Path,
 ) -> std::result::Result<serde_json::Value, String> {
     use crate::storage::{RecordBytes, read_record_bytes_with_limit};
-    let bytes = match read_record_bytes_with_limit(path, 128 * 1024 * 1024) {
-        RecordBytes::Present(bytes) => bytes,
-        RecordBytes::Missing => return Err("missing report.json".into()),
-        RecordBytes::Unreadable(error) => return Err(format!("unreadable report.json: {error}")),
-        RecordBytes::TooLarge => return Err("report.json exceeds report cap".into()),
-    };
+    let bytes =
+        match read_record_bytes_with_limit(path, (super::REPORT_RESERVATION_CAP / 2) as usize) {
+            RecordBytes::Present(bytes) => bytes,
+            RecordBytes::Missing => return Err("missing report.json".into()),
+            RecordBytes::Unreadable(error) => {
+                return Err(format!("unreadable report.json: {error}"));
+            }
+            RecordBytes::TooLarge => return Err("report.json exceeds report cap".into()),
+        };
     let value = read_json(&bytes).map_err(|e| e.to_string())?;
     validate_job_source(&value, bytes.len()).map_err(|e| e.to_string())?;
     Ok(value)

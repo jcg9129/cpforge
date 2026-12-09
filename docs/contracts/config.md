@@ -1057,11 +1057,13 @@ repeat = 5
   than **1 000** judged tests is a plan error ("at most 1 000 tests per
   job on a problem with a checker, validator or interactor; select fewer
   with `--case`"), and so is a plan whose report reservation (report
-  contract §3.7: 2 × the report bound of the plan) exceeds 256 MiB. Both
-  are phase-3 errors (exit 7), checked after the run count, before
-  admission. The 256 MiB reservation cap applies to every job plan, including
-  comparison-only plans; the expanded memory summaries can make a plan
-  below 10 000 runs exceed it (report contract §3.7.2).
+  contract §3.7: 2 × the report bound of the plan) exceeds 272 MiB
+  (285 212 672 B). Both are phase-3 errors (exit 7), checked after the
+  run count, before admission. The 272 MiB reservation cap applies to
+  every job plan, including comparison-only plans; 10 000 comparison-only
+  executions still fit,
+  with or without `io.output`. A hook-heavy judged plan below 10 000 runs
+  can exceed it (report contract §3.7.2).
 
 ### 8.3 Hooks
 
@@ -1856,7 +1858,10 @@ Each fixture asserts exact effective values, provenance and the resolved spec.
     `interactor+checker` and a validator → 4 runs per test; 1 000 judged
     tests → valid, 1 001 → phase-3 error; a compare problem with 9 999
     tests and one build → valid (unchanged cap); a judged plan whose
-    report reservation exceeds 256 MiB (many hooks) → phase-3 error.
+    report reservation exceeds 272 MiB (1 000 interactive tests with a
+    validator, a follow-up checker, 4 builds and 5 260 hooks: 9 264 runs,
+    285 220 864 B reserved) → phase-3 error; 5 259 hooks: 9 263 runs,
+    285 200 384 B reserved → admitted.
   - Capture: a role source that is a link, a FIFO or missing → phase-3
     error; two role paths naming one file → phase-3 error; a prebuilt
     program copy is executable and run from `inputs/roles/`; an edit of a

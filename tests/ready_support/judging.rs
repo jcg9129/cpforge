@@ -170,6 +170,11 @@ fn caps_are_phase_three_exit_seven_in_required_precedence() {
             bounds.report_bytes,
             wire::report_reservation(bounds.planned, 1001, 0, None).unwrap()
         );
+        for (output_file, expected) in [(false, 266_502_144), (true, 270_342_144)] {
+            let bounds = plan::validate_test_plan(&target, check, 10_000, 0, output_file).unwrap();
+            assert_eq!(bounds.planned, 10_000);
+            assert_eq!(bounds.report_bytes, expected);
+        }
     }
     // Both batch profiles can be planned.
     for declaration in [
@@ -220,6 +225,16 @@ fn interactive_plans_include_the_connected_pair_and_follow_up_checker() {
     // Four runs per test once a validator is declared, plus the role build.
     let mut with_validator = check.clone();
     with_validator.validator = with_validator.checker.clone();
+    // This fixture has one build, so 5 262 hooks reach the same 9 263-run
+    // boundary as the contract's four-build fixture with 5 259 hooks.
+    let bounds =
+        plan::validate_test_plan(&target, Some(&with_validator), 1000, 5262, false).unwrap();
+    assert_eq!(bounds.planned, 9263);
+    assert_eq!(bounds.report_bytes, 285_200_384);
+    assert_eq!(
+        plan::validate_test_plan(&target, Some(&with_validator), 1000, 5263, false).unwrap_err(),
+        plan::PlanError::ReportCap
+    );
     assert_eq!(
         plan::plan_test_job(&target, Some(&with_validator), 1000, 5999, false, &job).unwrap_err(),
         plan::PlanError::ReportCap

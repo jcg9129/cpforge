@@ -452,7 +452,7 @@ fn all_report_shapes_use_the_contract_reservation() {
                         let bound = 131072 + 10240 * n + t * nt + 256 * na;
                         assert_eq!(shaped_report_bound(n, nt, na, shape).unwrap(), bound);
                         let reserved = report_reservation(n, nt, na, Some(shape));
-                        if 2 * bound > 256 * 1024 * 1024 {
+                        if 2 * bound > 272 * 1024 * 1024 {
                             assert!(reserved.is_err());
                         } else {
                             assert_eq!(reserved.unwrap(), 2 * bound as u64);
@@ -473,10 +473,10 @@ fn all_report_shapes_use_the_contract_reservation() {
         177496064
     );
     assert_eq!(
-        report_reservation(8444, 1000, 0, Some(shape)).unwrap(),
-        268427264
+        report_reservation(9263, 1000, 0, Some(shape)).unwrap(),
+        285200384
     );
-    assert!(report_reservation(8445, 1000, 0, Some(shape)).is_err());
+    assert!(report_reservation(9264, 1000, 0, Some(shape)).is_err());
     for populations in [(0, 0, 0), (1, 1, 0), (10000, 10000, 10000)] {
         let (n, nt, na) = populations;
         assert_eq!(
@@ -484,7 +484,10 @@ fn all_report_shapes_use_the_contract_reservation() {
             report_reservation(n, nt, na, Some(ReportShape::default()))
         );
     }
-    assert!(report_reservation(10000, 10000, 10000, None).is_err());
+    assert_eq!(
+        report_reservation(10000, 10000, 10000, None).unwrap(),
+        271_622_144
+    );
 }
 #[test]
 fn capture_manifest_has_complete_role_file_lists() {

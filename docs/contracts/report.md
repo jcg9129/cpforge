@@ -1172,26 +1172,26 @@ problem declares `io.output` and the job applies it (o and s are never
 both 1, C §6.2). The comparator value is budgeted at 8 `dec`-sized members
 (the float comparator has 6, compare spec §5.1).
 
-Worst cases (checked against the unchanged 256 MiB reservation cap):
+Worst cases (checked against the 272 MiB = 285 212 672 B reservation cap):
 
 - kind `compare`, 10 000 executions and aggregates:
   `B = 131072 + 10000 * (10240 + 3072 + 256) = 135811072` B;
-  `2 * B = 271622144 > 268435456`, refused. With 9 882 executions,
-  `2 * B = 268420096` B, admitted; 9 883 gives 268447232 B, refused.
+  `2 * B = 271622144 <= 285212672`, admitted at the execution cap.
 - kind `compare` with `io.output`, 10 000 executions and aggregates:
   `B = 131072 + 10000 * (10240 + 3264 + 256) = 137731072` B,
-  `2 * B = 275462144`, refused.
+  `2 * B = 275462144 <= 285212672`, admitted at the execution cap.
 - 1 000 interactive tests with a validator and a follow-up checker
   (`N = 4004`, `T = 3072 + 2560 + 2 * 11264 + 19456 = 47616`):
-  `B = 131072 + 4004 * 10240 + 1000 * 47616 = 88748032` B.
-  With 4 442 additional hooks (`N = 8446`), `2 * B = 268468224` B,
-  refused; with 4 441 (`N = 8445`), `2 * B = 268447744` B, also refused;
-  with 4 440 (`N = 8444`), `2 * B = 268427264` B, admitted.
+  `B = 131072 + 4004 * 10240 + 1000 * 47616 = 88748032` B;
+  `2 * B = 177496064 <= 285212672`, admitted.
+  With 5 259 additional hooks (`N = 9263`), `2 * B = 285200384` B,
+  admitted; with 5 260 (`N = 9264`), `2 * B = 285220864` B, refused.
 - a `submit` job, kind `compare` with `io.output`, 10 000 executions
   (probe, submit stage, artifact build, 9 997 tests):
   `B = 148480 + 10000 * 10240 + 9997 * 3264 = 135178688` B;
-  `2 * B = 270357376`, refused.
-- a `stress` job: `B_S = 1048576` B whatever its iteration count;
+  `2 * B = 270357376 <= 285212672`, admitted at the execution cap.
+- a `stress` job: `B_S = 1048576` B, `2 * B_S = 2097152 <= 285212672`
+  whatever its iteration count;
   iteration runs are never listed (§4.14), `tests[]` and `aggregates[]`
   are empty, and `executions[]` holds ≤ 6 builds. Header slack and the
   fixed stress reservation still cover the memory additions.
@@ -1209,10 +1209,10 @@ It is never taken lazily: a reservation made at finalization could find
 the job budget consumed by runs, captures and judge staging, and
 final-report headroom would no longer be guaranteed.
 
-A plan with 2 × B > 256 MiB is a plan error (C §8.2; for a `submit` job,
+A plan with 2 × B > 272 MiB is a plan error (C §8.2; for a `submit` job,
 submission contract §6.2); with the judged-test cap of 1 000 this is
 reachable only through planned hooks, and every admitted plan is
-≤ 256 MiB by the cap (worst cases above).
+≤ 272 MiB by the cap (worst cases above).
 
 The other job reservations are separate and additive: the capture manifest
 (its exact size plus its temporary, reserved before it is written during
@@ -2932,7 +2932,7 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
 - Worst cases serialised for every row of §3.7 (all caps full, every string
   at its maximum, `"`-heavy UTF-8 values, base64 values) stay within the
   stated bounds; 10 000 planned executions of kind
-  `compare` within computed B, refused when 2 × B exceeds 256 MiB.
+  `compare` within computed B, refused when 2 × B exceeds 272 MiB.
 - Worst-case vectors: a `judges[]` entry with a 4 096-byte
   message of `"` and `\` characters, a message of control characters (base64
   form) and a 4 097-byte message (truncated, digest of all bytes), each with
@@ -2943,12 +2943,12 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
   `score` of 14 integer and 9 fractional digits; each within its row. For
   every shape of the T formula, a full plan (the most tests the caps allow)
   serialised with every entry at its worst stays within B; the report
-  reservation equals 2 × B; a plan with 2 × B > 256 MiB is refused before
+  reservation equals 2 × B; a plan with 2 × B > 272 MiB is refused before
   admission. Near-cap vectors: 1 000 interactive tests with a validator
-  and a follow-up checker plus 4 440 hooks (2 × B = 268 427 264 B,
-  admitted) and plus 4 441 hooks (refused); kind `compare` at 9 882
-  executions/aggregates (268 420 096 B, admitted), 9 883 and 10 000
-  refused (§3.7.2).
+  and a follow-up checker plus 5 259 hooks (2 × B = 285 200 384 B,
+  admitted) and plus 5 260 hooks (285 220 864 B, refused); kind `compare`
+  at 10 000 executions/tests/aggregates (271 622 144 B, admitted), with
+  `io.output` (275 462 144 B, admitted) (§3.7.2).
 - Document-kind vectors (§3.7.2): a header of each job kind at its worst
   (a `test` job with every role, `target.check`, `target.io` and both
   `null` members at their maxima ≤ 128 KiB; a `submit` job with a
@@ -3221,7 +3221,7 @@ status (§5.2); the configuration rows are C §11.
 | F-24 | stdout `Kill` breach (`stdout_cap = 4096`, 8 KiB on stdout) with a correct `out.txt`; stdout with `on_exceed = "discard"` and the same | `output_budget{stream: stdout}` (`Kill` still stops); with `Discard`, note `truncated_stdout` and `passed` |
 | F-25 | `io = { input = "in.txt", output = "out.txt" }`; a program that renames `cwd/` to `old/` inside its run directory and creates a new `cwd/` holding a different `out.txt` before exiting | the `out.txt` of the directory it was started in (now `old/`) is judged (H, E §5.6); the staged `in.txt` is removed from `old/` through H and its charge released (accounting counters); measurement and clearing skipped with `io_scratch` `not_measured`; no H outstanding afterwards (descriptor count at quiescence) |
 | F-26 | raw `cpf run`, `cpf cmd` with `for_each_test` and `cpf build` on an `io` problem | nothing staged (an empty `cwd/`), stdin as for those commands, no collection, `target.io` `null` and no `output_file`; `cpf config show` still shows `config.io` |
-| F-27 | worst-case sizes: `target.io` with the distinct 255-byte names `é` × 127 + `a` and `é` × 127 + `b` and `io.input` (562 bytes with key and comma), every `output_file` variant at its maximum, `tests[].class` `output_budget` with 3 streams | each ≤ its §3.7 row; kind `compare` with `io.output` at the cap reserves 254 982 144 B |
+| F-27 | worst-case sizes: `target.io` with the distinct 255-byte names `é` × 127 + `a` and `é` × 127 + `b` and `io.input` (562 bytes with key and comma), every `output_file` variant at its maximum, `tests[].class` `output_budget` with 3 streams | each ≤ its §3.7 row; kind `compare` with `io.output` at the cap reserves 275 462 144 B |
 | F-28 | `io` on an interactive problem; `cpf stress` on an `io` problem; Windows `cpf test` on a valid `io` problem | 7 at `config.io`; 7 (stress contract); 10 before admission, no job directory |
 | F-29 | a barrier-controlled descendant (survives the root; cleanup `unverified` injected): (a) renames `out.txt` to `OUT.TXT` between the pathname observation and the confirming listing, and keeps it; (b) replaces `out.txt` by a new file (another inode) at the same point; (c) renames `out.txt` to `OUT.TXT` at the same point and back to `out.txt` right after the listing; (d) after extraction, puts a new file (another inode) at `out.txt` and appends to the accepted inode | (a) no byte-equal entry in the listing → `misnamed` on Linux and macOS alike; (b) inode mismatch → next attempt, then `collected` with the new file's bytes; (c) `misnamed`, decided by attempt 1's listing (a spelling outcome is never retried); (d) `out/output` and its `sha256` unchanged by both changes; the barrier points are recorded by the test-only operation log |
 | F-30 | (real, Linux and macOS) `cwd/` with 65 537 entries created by the program and no `out.txt`; (stub listing, all OSes) a listing order with `out.txt` at position 65 537, and at position 65 536 | real: `too_many_entries`, `output_rejected{output_dir_too_large}`, `wrong_answer` (deterministic: the name is absent, so the bounded read is cut off without finding it); stub: `too_many_entries` at 65 537, `collected` at 65 536 |
@@ -3339,8 +3339,8 @@ reconciliation (§3.6):
 
 - **J1** Judging extends schema 1 in place (§3.6), no schema 2.
 - **J2** At most 1 000 judged tests per job, and no plan with a report
-  reservation above 256 MiB (C §8.2): with 4 KiB messages, 1 KiB
-  diagnostics and 16 KiB sessions a judged test costs up to 83 KiB with
+  reservation above 272 MiB (C §8.2): with 4 KiB messages, 1 KiB
+  diagnostics and 19 KiB sessions a judged test costs up to 87 KiB with
   its executions; the test cap keeps ordinary judged plans far below the
   reservation cap, which bounds every plan, hook-heavy ones included.
 - **J3** Kind `compare` keeps `unchecked{no_answer}` for an answerless

@@ -879,7 +879,7 @@ stress; file-based I/O for batch solutions. Their contracts are the
 configuration contract §9, the execution contract §§2.1, 5.6, the report
 contract §§2.11–2.14 and the stress contract. Judged jobs are bounded (at
 most 1 000 judged tests per job, and no plan whose report reservation would
-exceed 256 MiB), so a report always fits the space reserved for it.
+exceed 272 MiB), so a report always fits the space reserved for it.
 
 Not in this release, each refused when requested: subtasks, output-only and
 multi-case kinds, run-twice tasks, byte-stream replay, shrinking, per-test

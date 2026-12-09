@@ -564,7 +564,10 @@ fn shape_formula_and_reservation_caps_match_contract_vectors() {
     };
     let bound = shaped_report_bound(10_000, 10_000, 10_000, shape).unwrap();
     assert_eq!(bound, 137_731_072);
-    assert!(report_reservation(10_000, 10_000, 10_000, Some(shape)).is_err());
+    assert_eq!(
+        report_reservation(10_000, 10_000, 10_000, Some(shape)).unwrap(),
+        275_462_144
+    );
     let interactive = ReportShape {
         validator: true,
         judges: 2,
@@ -577,10 +580,10 @@ fn shape_formula_and_reservation_caps_match_contract_vectors() {
         88_748_032
     );
     assert_eq!(
-        report_reservation(8444, 1000, 0, Some(interactive)).unwrap(),
-        268_427_264
+        report_reservation(9263, 1000, 0, Some(interactive)).unwrap(),
+        285_200_384
     );
-    assert!(report_reservation(8445, 1000, 0, Some(interactive)).is_err());
+    assert!(report_reservation(9264, 1000, 0, Some(interactive)).is_err());
     assert!(shaped_report_bound(4004, 1001, 0, interactive).is_err());
     assert!(shaped_report_bound(1, 2, 0, shape).is_err());
     assert!(shaped_report_bound(10_001, 0, 0, shape).is_err());

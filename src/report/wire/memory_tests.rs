@@ -202,12 +202,24 @@ fn root_memory_boolean_is_required_and_strict() {
 
 #[test]
 fn amended_report_reservation_thresholds() {
+    assert_eq!(REPORT_RESERVATION_CAP, 285_212_672);
     assert_eq!(
-        report_reservation(9882, 9882, 9882, None).unwrap(),
-        268_420_096
+        report_reservation(10_000, 10_000, 10_000, None).unwrap(),
+        271_622_144
     );
-    assert!(report_reservation(9883, 9883, 9883, None).is_err());
-    assert!(report_reservation(10_000, 10_000, 10_000, None).is_err());
+    assert!(report_reservation(10_001, 10_001, 10_001, None).is_err());
+    let shape = ReportShape {
+        validator: true,
+        judges: 2,
+        interactive: true,
+        output_file: false,
+    };
+    // Exercise equality at the cap as well as the first aggregate over it.
+    assert_eq!(
+        report_reservation(9263, 1000, 24, Some(shape)).unwrap(),
+        285_212_672
+    );
+    assert!(report_reservation(9263, 1000, 25, Some(shape)).is_err());
 }
 
 #[test]

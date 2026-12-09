@@ -480,7 +480,7 @@ fn missing_invalid_unreadable_and_ineligible_reports_refuse_before_admission() {
             "invalid" => fs::write(&path, b"{invalid").unwrap(),
             "oversized" => fs::File::create(&path)
                 .unwrap()
-                .set_len(128 * 1024 * 1024 + 1)
+                .set_len(136 * 1024 * 1024 + 1)
                 .unwrap(),
             "unreadable" => {
                 fs::remove_file(&path).unwrap();

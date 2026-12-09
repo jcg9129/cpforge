@@ -53,6 +53,8 @@ use crate::jobs::engine as e;
 use schema::*;
 use value::*;
 
+/// Config §8.2: the report and its replacement temporary must fit together.
+pub(crate) const REPORT_RESERVATION_CAP: u64 = 272 * 1024 * 1024;
 pub const REPORT_HEADER_BOUND: usize = 128 * 1024;
 pub const EXECUTION_ALLOWANCE: usize = 10 * 1024;
 pub const REFUSAL_BOUND: usize = 104 * 1024;
@@ -126,7 +128,7 @@ pub fn report_reservation(
         None => report_bound(planned, tests, aggregates)?,
     };
     let bytes = 2 * bound as u64;
-    if bytes > 256 * 1024 * 1024 {
+    if bytes > REPORT_RESERVATION_CAP {
         return Err(Error("report reservation exceeds plan cap"));
     }
     Ok(bytes)

@@ -1451,6 +1451,14 @@ fn document_kind_maxima_and_submit_reservation() {
         2 * super::report_data_bound(&data).unwrap() as u64
     );
     assert_eq!(reservation, 321_536);
+    let shape = ReportShape {
+        output_file: true,
+        ..ReportShape::default()
+    };
+    let reservation =
+        report_reservation(10_000, 9997, 0, Some(shape)).unwrap() + 2 * SUBMISSION_ALLOWANCE as u64;
+    assert_eq!(reservation, 270_357_376);
+    assert!(reservation <= REPORT_RESERVATION_CAP);
 }
 
 pub(super) fn maximal_interactive_test(shape: ReportShape, binary: bool) -> Value {
@@ -1529,7 +1537,7 @@ fn serialized_session_rows_and_interactive_shapes_fit_bounds() {
                 let mut sink = CountBytes(0);
                 use std::io::Write;
                 sink.write_all(b"{").unwrap();
-                let n = ((128 * 1024 * 1024
+                let n = ((136 * 1024 * 1024
                     - REPORT_HEADER_BOUND
                     - shape.test_bound().unwrap() * 1000)
                     / EXECUTION_ALLOWANCE)

@@ -66,7 +66,7 @@ impl Plan {
         crate::report::wire::report_reservation(count, entries.len(), 0, Some(bounds.shape))
             .and_then(|bytes| {
                 let bytes = bytes + 2 * crate::report::wire::SUBMISSION_ALLOWANCE as u64;
-                if bytes > 256 * 1024 * 1024 {
+                if bytes > crate::report::wire::REPORT_RESERVATION_CAP {
                     Err(crate::report::wire::Error(
                         "report reservation exceeds plan cap",
                     ))

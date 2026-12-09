@@ -293,11 +293,11 @@ def verify_file_io():
         actual = len(encode(head)) + 10_000 * sum(len(encode(v)) for v in [entry(binary), test_value, aggregate()]) + 3 * 9999
         bound = shaped_bound(10_000, 10_000, 10_000, output=True)
         assert actual <= bound == 137_731_072
-        assert 2 * bound == 275_462_144
+        assert 2 * bound == 275_462_144 <= 272 * 1024**2
         print(f"file I/O {'base64' if binary else 'utf8'} 10000 full entries: {actual} <= bound {bound}; reservation {2 * bound}")
     assert shaped_bound(4004, 1000, 0, validator=True, judges=2, interactive=True) == 88_748_032
-    assert 2 * shaped_bound(8444, 1000, 0, validator=True, judges=2, interactive=True) == 268_427_264
-    assert 2 * shaped_bound(8445, 1000, 0, validator=True, judges=2, interactive=True) > 256 * 1024**2
+    assert 2 * shaped_bound(9263, 1000, 0, validator=True, judges=2, interactive=True) == 285_200_384
+    assert 2 * shaped_bound(9264, 1000, 0, validator=True, judges=2, interactive=True) > 272 * 1024**2
 
 
 def score(value):
@@ -833,6 +833,7 @@ def verify():
     table = 119774 + 12812 * 10_000
     bound = shaped_bound(10_000, 10_000, 10_000)
     assert actual <= table <= bound
+    assert 2 * bound == 271_622_144 <= 272 * 1024**2
     print(f"10000 full entries: {actual} <= table {table} <= reservation {bound}")
     verify_file_io()
     verify_judging()
@@ -1320,12 +1321,14 @@ def verify_sessions():
                 value.update(score=SCORE, session=maximum, rerun=dict(of_job="9" * 17 + "-" + "f" * 16, of_index=U32, of_test="x" * 64, reproduced=False), judges=[judge_sizes[index]] * judges, validation=judge_sizes[index + 1] if validator else None)
                 t = 3072 + validator * 2560 + judges * 11264 + 19456
                 assert len(encode(value)) < t
-                n = min(10000, (128 * 1024 * 1024 - 131072 - t * 1000) // 10240)
+                n = min(10000, (136 * 1024 * 1024 - 131072 - t * 1000) // 10240)
                 actual = len(encode(header(binary))) + n * (len(encode(entry(binary))) + 1) - 1 + 1000 * (len(encode(value)) + 1) - 1
                 bound = shaped_bound(n, 1000, 0, validator, judges, True)
-                assert actual <= bound and 2 * bound <= 268435456
-    assert 2 * shaped_bound(8444, 1000, 0, True, 2, True) == 268427264
-    assert 2 * shaped_bound(8445, 1000, 0, True, 2, True) == 268447744 > 268435456
+                assert actual <= bound and 2 * bound <= 285212672
+    assert 2 * shaped_bound(9263, 1000, 0, True, 2, True) == 285200384
+    assert 2 * shaped_bound(9264, 1000, 0, True, 2, True) == 285220864 > 285212672
+    assert 2 * shaped_bound(9263, 1000, 24, True, 2, True) == 285212672
+    assert 2 * shaped_bound(9263, 1000, 25, True, 2, True) == 285213184 > 285212672
     print("sessions: all verdicts, decisions, ten fact kinds, canonical scores and escaped text bounds")
 
 

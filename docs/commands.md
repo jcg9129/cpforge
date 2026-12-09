@@ -61,7 +61,7 @@ creates nothing.
   1-based iteration number. Every iteration gets a fresh working directory.
 - At most 10 000 runs may be planned, counting the build; a larger plan is
   refused with status 7 before anything runs. The report reservation must
-  also fit 256 MiB (report contract §3.7); this can refuse a smaller plan.
+  also fit 272 MiB (report contract §3.7); this can refuse a smaller plan.
 - The first failed iteration (non-zero exit, signal, deadline, output or
   memory limit, or a run that could not start) skips all later iterations
   as `stop_policy`, unless `keep_going = true`.
