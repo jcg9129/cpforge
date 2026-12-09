@@ -1067,8 +1067,8 @@ stated sum keeps that slack.
 | **`judges[]` entry** | role, `u32`, profile, result 130 (`judge_failed`: kind, class, reason), message 8 341, stderr 2 197, report `{path, bytes, encoding}` 100, keys | 10 928 | **11 KiB** |
 | **`validation`** | `u32`, profile, outcome, stderr 2 197, keys | 2 321 | **2.5 KiB** |
 | session facts | ≤ 17 facts (32 reserved), each ≤ 512 bytes plus text ≤ 256 bytes after escaping (checkers design §6.1) | 13 056 | **16 KiB** (16 384) |
-| **`session`** | policy, checking, mode, verdict 172, `decided_by`, facts 16 384, deadlines, 2 × direction 353, transcript 347, seeds, 2 bool, timing, idle 243, rerun, keys | 18 842 | **19 KiB** |
-| `tests[]` entry base | the comparison-only entry 2 868, its class widened to 204 (+ 35), `score` set (13 + 22), `validation`, `judges`, `session`, `output_file` null or empty (18 + 12 + 15 + 19) | 3 002 | **3 KiB** |
+| **`session`** | policy, checking, mode, verdict 172, `decided_by`, facts 16 384, deadlines, 2 × direction 353, transcript 347, seeds, 2 bool, timing, idle 243, the entry's `rerun` (with `of_index`), keys | 18 842 | **19 KiB** |
+| `tests[]` entry base | the comparison-only entry 2 868, its class widened to 204 (+ 35), `score` set (13 + 22), `validation`, `judges`, `session`, `output_file` null or empty (18 + 12 + 15 + 19), `rerun` null (counted in the `session` row when set) | 3 002 | **3 KiB** |
 | **`tests[]` entry** of a shape | base 3 002 + v × `validation` + j × `judges[]` entry + s × `session` + o × (`output_file` 169 − 19) | | **T = 3 KiB + v × 2.5 KiB + j × 11 KiB + s × 19 KiB + o × 192** |
 | **`roles[]` entry** | role, profile, origin 709, build 6 664, capture 13 355 (§4.2 capture plus `content_sha256`), provenance 594, keys | 21 454 | **21 KiB** |
 | judging header | base header 53 645 + `roles` 3 × 21 454 + `target.check` 630 + `fingerprints.judge` + `result.score` 173 + 4 `by_verdict` members, keys | 119 044 | |
@@ -1442,6 +1442,7 @@ entry (`program`, `spec`), named by `build.execution`.
 | `validation` | object? | `null` without a validator; `{execution: u32, profile: token, outcome: token, stderr: nsum(1024)?}`, `outcome` `valid`, `invalid` (B6), `validation_failed` (B5), `validator_failed` (B7), `not_run` (B1–B4); `stderr`: the first 1 024 bytes of its stderr capture, `null` if none was stored |
 | `judges` | `[Judge; ≤2]` | the test's checker (batch), or interactor then follow-up checker (interactive), in plan order; empty for kind `compare` |
 | `session` | object? | `null` unless interactive, and `null` for an interactive test whose solution and interactor executions are `skipped` (never admitted: no session, no record; verdict `not_run`); below |
+| `rerun` | object? | `null` except in a seeded rerun (`cpf test --rerun <job>`, commands "Interactive tests"): `{of_job: jid, of_index: u32, of_test: ident, reproduced: bool?}`; `of_job` the original job, `of_index` the index of the original entry in its `tests[]`, `of_test` its test id; `reproduced` whether this entry's session verdict equals the original entry's session verdict, `null` when this entry has no session verdict (`session` null); the session's `seeds` equal the original's. Never a determinism, acceptance or timing claim (checkers design §7). Its bytes are counted in the `session` row of §3.7.1 (only interactive entries carry it) |
 | `output_file` | object? | `null` without `io.output` and for `cmd`; else the collection outcome of the solution run (E §5.6, §2.15): `{"kind":"collected","bytes":u64,"sha256":hex64,"path":rel}` (`path` `<run>/out/output`, ≤ 17), `{"kind":"missing"}`, `{"kind":"misnamed"}`, `{"kind":"too_many_entries"}`, `{"kind":"not_regular","type":token}` (`link`, `directory`, `other`), `{"kind":"unreadable","os_error":i32}`, `{"kind":"too_large","bytes":u64,"budget":u64}` (`bytes` the size observed, > `budget`; ≥ `budget` + 1 when it grew during the read), `{"kind":"not_collected","reason":token,"os_error":i32?}` (`io`, `timeout`, `unstable`; `os_error` `null` except for `io`), `{"kind":"not_attempted"}` |
 
 `judge_failed`: `class` `declared_fail`,
@@ -1496,7 +1497,6 @@ undecodable); `null` when not read.
 | `early_reader_close`, `sigpipe_normalised` | `bool` | declared; whether checkers design §6.5 normalisation applied |
 | `timing` | object | `{elapsed_us: dur, solution_cpu_us: dur?, interactor_cpu_us: dur?}`: the solution's deadline is not compensated for waiting on the interactor (checkers design §5.6) |
 | `idle` | object? | `{limit_us: dur, elapsed_us: dur, read: [u64; ≤2], forwarded: [u64; ≤2], queued: [u64; ≤2]}` when the watchdog fired |
-| `rerun` | object? | `{of_job: jid, of_test: ident, reproduced: bool}` for a seeded rerun (same seeds; `reproduced` iff the session verdict equals the original's; never a determinism, acceptance or timing claim, checkers design §7) |
 
 - `Direction`: `{direction: token, read: u64?, forwarded: u64?,
   discarded_over_cap: u64?, delivery_incomplete: u64?, unread: token,
@@ -1583,7 +1583,7 @@ Score?}`.
 
 ### 4.9 Fact and hooks
 
-- `fact`: `null` for jobs other than `test`; else `{outcome: FactOutcome,
+- `fact`: `null` for jobs other than `test`, and for `test` jobs that publish no run fact (the jobs of `cpf interactor-test`, a `cpf test --rerun`); else `{outcome: FactOutcome,
   warnings: [token; ≤2]}` (`durability_uncertain`, `cleanup_pending`, also
   reported as `durability` warnings). `FactOutcome`: `{"kind":"published"}`,
   `{"kind":"superseded"}`, `{"kind":"not_published","reason":token,
@@ -3004,7 +3004,7 @@ row allows it. Ids cite the design's normative statements one by one.
 | J-P08 | direct mode | dialogue counters `null`, `transcript.kind = "unavailable"`, `idle_s` refused by configuration |
 | J-P09 | seeds `env`, `argv`, `none`, and `solution_seed = "env"` | each value in that role's environment or last argument only, recorded in `session.seeds`; `none` recorded as not seed-controlled |
 | J-P10 | transcript of a passed test, of a failed test, with gaps | `removed`, `complete`, `gapped` with exact counts; reservation 35 684 864 B per session converted at release |
-| J-P11 | seeded rerun of a failing session, deterministic and nondeterministic | `rerun.reproduced` true / false |
+| J-P11 | seeded rerun (`cpf test --rerun <job>`): (a) a seed-controlled failing interactor (rejects iff its seed is odd, original seed odd) → rerun fails again; (b) a controlled external marker: the interactor rejects while a marker file says A, the marker is changed to B before the rerun → it passes; (c) the validator now rejects the input → no session; (d) duplicate entries of one test in the original (`--case a --case a`) → both rerun, distinct `of_index`; (e) `--case` narrowing; refusals: non-interactive problem, a changed seed declaration (7); a missing or invalid `report.json`, an `interactor-test` job, another problem's job, no eligible entry, `--case` selecting no eligible entry, a changed input or answer hash, a missing test (8); an id outside the grammar, a repeated `--case` id, `--rerun` with a subcommand (2) | (a) `rerun.reproduced` true, `seeds` equal to the original's, status 1; (b) `reproduced` false, status 0; (c) `reproduced` null, verdict `not_run`; (d) `of_index` of each original entry; always `fact` null and no `after_test` hook |
 | J-P12 | `cpf interactor-test`: a passing `good` list; a `bad` solution that passes | success; the command fails |
 | J-P13 | interactive, `cwd_bytes` configured small: an interactor writing a valid `accepted` report and a large `tout` (mode `interactor`), and the same with a follow-up checker (mode `checker`) | `tout` and report extracted to `judge/` before the interactor's `cwd/` is measured and cleared (`CwdOverflow` diagnostic); OK in mode `interactor`; in mode `checker` the checker receives the extracted `tout` and decides; injected extraction failures, each → verdict `infrastructure`, the closed record passes step 0, no `AuthorityComplete`, never `artefact_invalid` or `internal_policy_error`: (a) mode `interactor`, reservation refusal for the interactor's `tout` → `ValidationDone{interactor, NotRead}` reason `extraction_failed` + `Infrastructure{judge_extraction}`, no checker fact; (b) mode `checker`, write error for the interactor's report → the same, and the checker `CheckerSkipped{NotEligible}` (coverage `skipped{not_eligible}`); (c) mode `checker`, intent set before (b)'s checker decision → `CheckerSkipped{Cancelled}`, verdict still `infrastructure` (step 1); (d) mode `checker`, interactor accepted, the follow-up checker started and its report extraction fails → the checker keeps `Started`, `RootExited`, `CleanupResult`, gets `ValidationDone{checker, NotRead}`, no `CheckerSkipped`; (e) S's cleanup `Incomplete` already recorded `Infrastructure`, then the interactor's extraction fails → no second fact, `suppressed` = 1 |
 | J-P14 | wiring: the solution fixture records its argv, its environment and the types of its descriptors 0 and 1; the interactor records its argv | the solution's argv is the target run argv with nothing appended; no argument or environment value of the solution names the interactor's private directory or the test's input or answer path; its stdin and stdout are pipes; the interactor's argv ends with the absolute `input`, `tout`, `answer` and `report` paths of its private directory and `-appes` |
@@ -3366,7 +3366,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `imported`), `answer` (`absent`, `empty`, `present`), `input_sha256`,
   `answer_sha256`, `executions` {`first`, `count`}, `class`, `check`,
   `diagnostic`, `verdict`, `score`, `validation`, `judges`, `session`,
-  `output_file`. Check: `passed`, `failed{fail: wrong_answer, reason,
+  `rerun` {`of_job`, `of_index`, `of_test`, `reproduced?`}, `output_file`. Check: `passed`, `failed{fail: wrong_answer, reason,
   diag}`, `unchecked{reason}` (`no_answer`, `checking_unverified`,
   `checking_interrupted`), `checker_failed{class: test_data_error, reason:
   invalid_answer, diag}`, `check_error{os_error}`, `not_admitted{reason}`
@@ -3437,8 +3437,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   {`solution`, `interactor`: `none`, `env{value}`, `argv{value}`},
   `early_reader_close`, `sigpipe_normalised`, `timing` {`elapsed_us`,
   `solution_cpu_us`, `interactor_cpu_us`}, `idle` {`limit_us`,
-  `elapsed_us`, `read`, `forwarded`, `queued`}, `rerun` {`of_job`,
-  `of_test`, `reproduced`}. `Fact` (`obs_seq`, `decision_pos`, then):
+  `elapsed_us`, `read`, `forwarded`, `queued`}. `Fact` (`obs_seq`, `decision_pos`, then):
   `started{role}`, `not_started{role, reason {kind, code, text}}`,
   `checker_skipped{reason}` (`not_eligible`, `cancelled`),
   `stop_requested{role, cause}` (`own_limit{limit}`: `wall`,

@@ -1356,8 +1356,8 @@ otherwise.
   per direction), the report cap (64 KiB) and the `tout` cap (64 MiB) are
   *fixed* (checkers design §5.5).
 - **Seeds**: separate per role, drawn per session from the operating
-  system's random source unless a seeded rerun supplies the recorded
-  ones, and recorded in the report (report contract §4.6). Grammar: a
+  system's random source unless a seeded rerun (`cpf test --rerun`,
+  commands "Interactive tests") supplies the recorded ones, and recorded in the report (report contract §4.6). Grammar: a
   decimal `u64`, ASCII digits only, no sign, no leading zero except `"0"`,
   value ≤ `u64::MAX`. Delivery per declaration:
   - `seed = "env"` (interactor) and `solution_seed = "env"`: the variable

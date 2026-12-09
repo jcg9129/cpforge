@@ -129,7 +129,55 @@ signal is a runtime error.
 Seeds are opt-in: `solution_seed = "env"` and the interactor's `seed = "env"`
 set only that role's seed variable; an interactor wrapper may instead declare
 `seed = "argv"` to receive its seed last. The report records each value and
-marks undeclared seeds as `none`. Seeded rerun remains unavailable.
+marks undeclared seeds as `none`.
+
+`cpf test --rerun <job>` runs the failed sessions of an earlier `cpf test`
+job of the same problem again with their recorded seeds and says whether
+each failure reproduced. `<job>` is a job id (`.cpforge/runs/<job>/`); its
+`report.json` must be a finished job report of command `test` for this
+problem whose tests were run by `cpf test` (also with `--rerun`); reports of
+`cpf interactor-test` jobs are not eligible. A rerun refers to the named
+report only and never follows that report's own `rerun` links.
+
+An *eligible* entry is an entry of the original report's `tests[]` with a
+`session` whose verdict is not `passed`, not a full score, and not
+`cancelled`, `infrastructure` or `internal_policy_error` (those say nothing
+about the solution or the judges). Without `--case`, every eligible entry
+is rerun, in the original order, including tests disabled since. Each
+`--case <id>` selects every eligible entry of that id, in the original
+order; repeating an id in a rerun is a usage error (2). Each rerun entry's
+test must still exist with the input and answer hashes that the original
+entry recorded, and each role's seed declaration (`env`, `argv` or `none`)
+must be the one its session recorded; the recorded values are then
+supplied instead of fresh ones. Sources, roles, limits and `[check]` are
+the current ones (rebuilt as for `cpf test`; the report's fingerprints show
+what changed).
+
+Each rerun test entry carries `rerun: {of_job, of_index, of_test,
+reproduced}`: the original job, the index of the original entry in its
+`tests[]`, the test id, and whether the new session verdict equals the
+original session verdict. `reproduced` is `null` when no new session
+verdict exists (the pair did not start, for example because the validator
+now rejects the input, a build failed or the job was cancelled first). The
+human output adds `reproduced`, `not reproduced (was <verdict>)` or `not
+compared` to each test line. Reproduction does not change the status: it
+is that of the rerun tests as for `cpf test` (1 for solution failures and
+partial scores, 4 unchecked, 5 judge or validator failures, 10
+infrastructure, cancellation as usual). A rerun publishes no run fact
+(`fact` is `null`) and runs no `after_test` hook. It is not a determinism
+promise: a reproduced verdict does not mean the dialogue was the same, and
+a passing rerun does not prove a fix or equivalent timing.
+
+`--rerun` conflicts with every `cpf test` subcommand (2); it accepts
+`--case`, `--profile`, `--deadline`, `--json` and `--events` with their
+usual rules. Refusals: 2 for a `<job>` outside the job id grammar; 7 when
+the problem is not interactive or a role's seed declaration changed; 8 when
+`.cpforge/runs/<job>/report.json` is missing, unreadable or not a valid job
+report, when it is not an eligible report of this problem, when it has no
+eligible entry, when a `--case` id selects no eligible entry, or when a
+rerun test is missing, unhealthy or its input or answer hash differs (like
+any unknown or unhealthy test). Windows refuses with 10 as for every
+interactive test.
 
 `--json` includes the `interactive_v7` session facts, decision, deadlines,
 transport counters, seeds and transcript status. Status 0 means passed; 1
