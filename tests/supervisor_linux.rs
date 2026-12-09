@@ -3,6 +3,8 @@
 use cpf_fixture::harness::fixture_path;
 #[cfg(feature = "storage-test-hooks")]
 use cpforge::supervisor::CreationError;
+#[cfg(target_os = "macos")]
+use cpforge::supervisor::LimitKind;
 use cpforge::supervisor::{
     Aggregation, CancelToken, Cleanup, Completeness, DEADLINE_GRACE, LocalLimit, MetricKind,
     NotStarted, Note, ObserverKind, OutputSpec, ParentReader, ProgramSpec, ReadResult, RootOutcome,

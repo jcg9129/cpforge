@@ -1528,7 +1528,12 @@ fn configure_cli(root: &Path, role: &str, checking: &str, profile: &str) {
             }
             _ => "source\n",
         };
-        config.push_str(&format!("[languages.{language}]\nextensions = ['{language}']\nbuild = false\n[languages.{language}.run]\nargv = {argv}\ndeadline_s = 10\nlimits = {{ cgroup_memory = {LIMIT} }}\n"));
+        let sources = if member == "solution" {
+            "sources = ['main.sol']\n"
+        } else {
+            ""
+        };
+        config.push_str(&format!("[languages.{language}]\nextensions = ['{language}']\n{sources}build = false\n[languages.{language}.run]\nargv = {argv}\ndeadline_s = 10\nlimits = {{ cgroup_memory = {LIMIT} }}\n"));
         write_file(
             root,
             &["problems", "A", &format!("main.{language}")],
