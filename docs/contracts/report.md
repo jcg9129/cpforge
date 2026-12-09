@@ -197,19 +197,29 @@ For an execution with a record, first matching row:
 |---|---|---|
 | 1 | E §6.4 infrastructure evidence: `NotStarted` other than `CancelledBeforeStart`; any `SupervisorError`; cleanup `Incomplete`; status `Unknown`; any **stdout** loss of kind `WriteError`, `WriteStalled`, `PipeRead`, `NoEofBeforeDrainDeadline`, `ForwardIncomplete` | `infrastructure{causes}` |
 | 2 | `Transferred`, `NotStarted{CancelledBeforeStart}`, or `stop_trigger = Cancelled` | `cancelled` |
-| 3 | violation `WallDeadline` (E §6.3) | `wall_deadline` |
-| 4 | `stop_trigger = OutputBudget(_)` (a `Kill` breach), or a breach (`exceeded_at` set, or `BudgetDiscard`) on a **consumed stream** | `output_budget{stream, streams}` |
+| 3 | eligible violation `WallDeadline` (E §6.3; committed-trigger rule below) | `wall_deadline` |
+| 4 | `stop_trigger = OutputBudget(_)` (a `Kill` breach), or an eligible breach (`exceeded_at` set, or `BudgetDiscard`) on a **consumed stream** (committed-trigger rule below) | `output_budget{stream, streams}` |
+| 4a | `stop_trigger = MemorySampleLimit{bytes}`, or a run cgroup with frozen root-observation leaf `memory.events.local` counters `oom > 0` and `oom_kill > 0` | `memory_limit` |
 | 5 | `Signalled{signal, core_dumped}` | `signal{signal}` |
 | 6 | `Exited{code}`, `code ≠ 0` | `nonzero_exit{code}` |
 | 7 | `Exited{0}` | `exited_zero` |
 
+- **Committed-trigger rule** (E §§6.3–6.4): the first committed stop
+  trigger wins. In rows 3–4 a violation is eligible only if it does not
+  replace an earlier committed different trigger: in particular, a
+  sampled stop followed by wall reconciliation stays `memory_limit`, with
+  the wall violation diagnostic. Earlier wall, output-budget or
+  cancellation stops win over memory. Without a committed trigger, the
+  measured-violation rows retain their listed precedence. Infrastructure
+  and transferred/never-started handling remain rows 1–2.
 - **Consumed stream**: the stdout of a test run; for a
   problem with `io.output` (C §6.2) stdout is not consumed (its output is
   the output file, whose over-budget outcome raises the test class,
   §2.15), while a `Kill` breach of it is still row 4 and its row-1 losses
   are still infrastructure. A `Discard` breach on a
   stream that is not consumed changes no class (note `truncated_stdout` /
-  `truncated_stderr`, decision D8). A `Kill` breach is always row 4.
+  `truncated_stderr`, decision D8). A `Kill` breach participates in row 4
+  subject to the committed-trigger rule above.
 - `streams` lists every stream meeting row 4, stdout first; `stream` is its
   first element. The breach itself is evidence in `violations` and the
   stream's `exceeded_at`, never a cause.
@@ -233,8 +243,11 @@ For an execution with a record, first matching row:
   failure and panic. An unmeasured note is exclusive with `cwd_overflow`,
   and `cwd_overflow_bytes` is null for it; only a complete over-cap
   measurement and clearing sets those overflow fields. A program failing
-  under a local limit
-  gets its ordinary class; there is no memory class (§2.8).
+  under a local limit keeps its ordinary class except for row 4a.
+  Address-space allocation failures never imply `memory_limit`. A Linux
+  OOM kill alone is only the `oom_kill_observed` note (§4.5), not row 4a.
+  Failed reads, `oom = 0` or `oom_kill = 0` never qualify. The two-counter
+  rule is policy, not proof of causality.
 
 ### 2.3 Build result
 
@@ -243,7 +256,7 @@ For an execution with a record, first matching row:
 | `skipped{cancelled}` | – | `cancelled` |
 | `infrastructure` | – | `infrastructure{causes}` |
 | `cancelled` | – | `cancelled` |
-| `wall_deadline`, `output_budget`, `signal`, `nonzero_exit` | – | `failed{cause: <class>}` |
+| `wall_deadline`, `output_budget`, `memory_limit`, `signal`, `nonzero_exit` | – | `failed{cause: <class>}` |
 | `exited_zero` | declared outputs missing | `failed{cause: missing_output{names}}` |
 | `exited_zero` | generated program invalid (C §4.5) | `failed{cause: generated_program_invalid}` |
 | `exited_zero` | output beyond the build cap (S §6.4) | `failed{cause: output_too_large}` |
@@ -337,7 +350,7 @@ Over (coverage, class, check); first matching row. Every combination
 | `started` | `infrastructure` | `not_admitted{run_not_eligible}` | `infrastructure` |
 | `started` | `cancelled` | `not_admitted{run_not_eligible}` | `cancelled` |
 | `started` | any other | `not_admitted{cancelled}` | `cancelled` (E §6.4: comparison skipped by cancellation) |
-| `started` | `wall_deadline`, `output_budget`, `signal`, `nonzero_exit` | `unchecked`, `passed`, `failed`, `checker_failed`, `check_error`, `output_rejected` (all diagnostic) | the class |
+| `started` | `wall_deadline`, `output_budget`, `memory_limit`, `signal`, `nonzero_exit` | `unchecked`, `passed`, `failed`, `checker_failed`, `check_error`, `output_rejected` (all diagnostic) | the class |
 | `started` | `exited_zero` | `check_error` | `infrastructure` |
 | `started` | `exited_zero` | `checker_failed` | `checker_failed` |
 | `started` | `exited_zero` | `output_rejected` | `wrong_answer` |
@@ -389,7 +402,7 @@ only**, first matching value:
    3a. `submit_version_mismatch`: a `submit` job's
    version probe mismatched (submission contract §3.3). 3b.
    `submit_failed`: a `submit` job's probe or submit stage has class
-   `wall_deadline`, `output_budget`, `signal` or `nonzero_exit`, or its
+   `wall_deadline`, `output_budget`, `memory_limit`, `signal` or `nonzero_exit`, or its
    artifact failed the selection rule (submission contract §6.4). Rows 2
    and 3 already count the probe's and the submit stage's classes and
    coverage (they are primary executions of the `submit` job, read as the
@@ -399,7 +412,7 @@ only**, first matching value:
 4. `build_failed`: the build result, or any role build
    result, is `failed`.
 5. `wall_deadline`; 6. `session_limit`, 7. `idle`;
-   8. `output_budget`, 9. `signal`, 10. `nonzero_exit`: the first present
+   8. `output_budget`, 8a. `memory_limit`, 9. `signal`, 10. `nonzero_exit`: the first present
    among test verdicts (`test`) or classes (other kinds), in this order.
 11. `checker_failed`, 12. `wrong_answer`, 13.
     `presentation_error`, 14. `unchecked`: among test verdicts.
@@ -439,6 +452,7 @@ Human output uses these labels; the report stores tokens, never labels.
 | `checker_failed` | `CHECKER-FAILED` | "invalid answer" |
 | `wall_deadline` | `TLE` | "wall deadline <d>", measured wall if known |
 | `output_budget` | `OLE` | streams and budget |
+| `memory_limit` | `MLE` (both `cpf` and `judge-cf`) | memory evidence and installed limit, below |
 | `signal` | `RE` | signal name or number; "core dumped" |
 | `nonzero_exit` | `RE` | exit code; Windows NTSTATUS name when known |
 | `cancelled` | `CANCELLED` | |
@@ -494,8 +508,21 @@ and table-tested (§9.5):
 - `unchecked`: "<n> unchecked (no answer): not verified"; `no_tests`: "no
   tests: nothing verified"; a completed verdict with recorded intent adds
   "(interrupted after completion)".
-- A run under a local limit is labelled by its class; the qualifier may
-  name the installed limit (E §7.2).
+- A run under a local limit is labelled by its class. Linux with the note
+  says exactly "OOM kill observed (cgroup memory limit <limit>, peak
+  <peak>)" when a cgroup limit is installed; without one say "OOM kill
+  observed (cgroup memory, peak <peak>)". `<peak>` is the cgroup measurement,
+  or "unavailable: <reason>" ("unavailable: not requested" if absent);
+  never substitute RSS. The note is shown even
+  if a higher-precedence class wins. macOS MLE says "sampled memory limit
+  <limit> exceeded (group footprint <bytes>, target interval 10 ms)" using
+  the triggering sum, never the root peak. Memory quantities use MiB with
+  three fractional digits rounded half up:
+  `q = floor((1000 * bytes + 524288) / 1048576)`, rendered as `q / 1000`
+  with up to three fractional digits, omitting trailing zeroes and an
+  empty decimal point (checked widened arithmetic). Thus 536870912 bytes
+  displays as "512 MiB".
+  Other local-limit failures may name the installed limit (E §7.2).
 - `TLE` refers to the local wall deadline; a published judge limit is shown
   separately and never claimed as met or exceeded.
 - A diagnostic check is shown after the run's label as "(output matched)" or
@@ -626,7 +653,7 @@ committed (stderr says so whenever the status is not 0):
 | Hook job situation | `cpf switch` status |
 |---|---|
 | verdict `succeeded` | 0 |
-| ordinary hook failure: verdict `wall_deadline`, `output_budget`, `signal`, `nonzero_exit` or `infrastructure` | 0, `hook` warning on stderr (C §8.3) |
+| ordinary hook failure: verdict `wall_deadline`, `output_budget`, `memory_limit`, `signal`, `nonzero_exit` or `infrastructure` | 0, `hook` warning on stderr (C §8.3) |
 | admission failure of class `workspace` or `config` (e.g. `job-seq` unusable, lock `Busy`, retention) | 0, warning on stderr; no hook runs |
 | cancellation recorded (any phase, §2.9) or job verdict `cancelled` | cancellation status (§5.3) |
 | internal failure: verdict `internal_error`, a caught panic in admission or in the job (class `internal`) | 70 |
@@ -671,12 +698,12 @@ judge run's own §2.2 class.
 | B14 | s `exited_zero`; c `skipped{admission_closed}` | `not_admitted{run_not_eligible}` | `not_run{admission_closed}` |
 | B14a | s `exited_zero` (test class, §2.15); collection not `collected`; c `skipped{not_eligible}` | the collection check of §2.15: `output_rejected{reason}`, or `check_error{os_error}` for `not_collected` | `wrong_answer`, respectively `infrastructure` |
 | B15 | c `not_started{cancelled_before_start}`, `transferred`, or class `cancelled` | `unchecked{checking_interrupted}` | `cancelled` |
-| B16 | s class `wall_deadline`, `output_budget`, `signal` or `nonzero_exit` | c's outcome by B18–B37 with `diagnostic: true`, or `not_admitted{run_not_eligible}` when c is `skipped{admission_closed}`, `not_started` or `infrastructure`; when the output file was not collected (c `skipped{not_eligible}`), the §2.15 collection check with `diagnostic: true` | the s class (the test class) |
+| B16 | s class `wall_deadline`, `output_budget`, `memory_limit`, `signal` or `nonzero_exit` | c's outcome by B18–B37 with `diagnostic: true`, or `not_admitted{run_not_eligible}` when c is `skipped{admission_closed}`, `not_started` or `infrastructure`; when the output file was not collected (c `skipped{not_eligible}`), the §2.15 collection check with `diagnostic: true` | the s class (the test class) |
 | B17 | s `exited_zero`; c `not_started{≠ cancelled_before_start}` or class `infrastructure` | `not_admitted{run_not_eligible}` | `infrastructure` |
 | B18 | `simple` c, `exited_zero`, cleanup not `unverified` | `passed` | `passed` |
 | B19 | `simple` c, `nonzero_exit{1}`, cleanup not `unverified` | `rejected{wrong_answer, checker}` | `wrong_answer` |
 | B20 | `simple` c, any other class | `judge_failed{crashed, checker, <class reason>}` | `checker_failed` |
-| B21 | `testlib` c, stage 1: class `signal`, `wall_deadline` or `output_budget` | `judge_failed{crashed, checker, <class reason>}` | `checker_failed` |
+| B21 | `testlib` c, stage 1: class `signal`, `wall_deadline`, `output_budget` or `memory_limit` | `judge_failed{crashed, checker, <class reason>}` | `checker_failed` |
 | B22 | c of either profile, cleanup `unverified` (after B20–B21: a crash or own limit decides first) | `unchecked{checking_unverified}` | `unchecked` |
 | B23 | `testlib` c, the report read fails with an OS error E §2.1 does not classify as `ReportInvalid`, or its extraction fails (reservation refused, I/O error) | `check_error{os_error}` | `infrastructure` |
 | B24 | stage 2: report missing, a link, not a regular file, not readable (permission) | `judge_failed{report_invalid, checker, report_missing \| report_not_regular \| report_unreadable}` | `checker_failed` |
@@ -699,7 +726,7 @@ judge run's own §2.2 class.
   deliberately none under `answer = "none"` the judge received an empty
   file and the rows apply unchanged; `answer` stays `absent` in §4.6.
 - `<class reason>` is the judge run's class token (`signal`,
-  `wall_deadline`, `output_budget`) or `exit_code` for a `nonzero_exit`.
+  `wall_deadline`, `output_budget`, `memory_limit`) or `exit_code` for a `nonzero_exit`.
 - Every combination not listed (for example c `skipped{not_eligible}`
   after an s with class `exited_zero` whose output was collected or that
   has no `io.output`, or `skipped{input_not_validated}` after a valid
@@ -732,6 +759,7 @@ first. Then:
 | WA / PE (I's valid rejection, or `AuthorityComplete{Failed}`) | `wrong_answer` / `presentation_error` | 0 |
 | score (`AuthorityComplete{Scored}`) | `scored` | raw |
 | TLE (`StopRequested{S, OwnLimit(Wall)}` or `{S, PeerAllowanceExpired}`) | `wall_deadline` | 0 |
+| MLE (`StopRequested{S, OwnLimit(Memory)}` or `RootExited{S, Natural, memory_limit: true}`) | `memory_limit` | 0 |
 | OLE (`StopRequested{S, OwnLimit(DialogueOutput)}`) | `output_budget` | 0 |
 | RE (S's natural nonzero exit or signal, not normalised) | `signal` or `nonzero_exit`, by S's `RootExited` status | 0 |
 | `session_limit` | `session_limit` | 0 |
@@ -778,6 +806,22 @@ first. Then:
   for a judge, and for S follows E §6.4 (`Unverified` does not block, a
   note only).
 
+Memory evidence is part of the immutable closed input to I4 (checkers
+design §§6.1–6.2). A macOS sampled stop records
+`StopRequested{role, OwnLimit(Memory)}` before signalling; its wire limit
+is `memory`. A Linux root exit carries `memory_limit: bool`, frozen from
+the leaf's local counters after exit observation and before the fact is
+recorded (E §4.1). A natural true exit decides memory irrespective of its
+status, including exit 0 after a child OOM. S gives `memory_limit`; I or
+the checker gives `checker_failed{crashed, role, reason: memory_limit}`
+and `ValidationDone{NotRead}` under rule 5.1, before report extraction or
+checker eligibility. For a `Stopped` root, true is permitted but does not
+replace the earlier stop's decisiveness. Its peer gets the existing
+`Teardown(PeerDecided)` after the decisive memory fact. The decision uses
+`decided_by{kind: decisive, fact: obs_seq}`. I4 and interactive stress use
+only closed-record reduction; no finalized run summaries are consulted
+after it. A validator's memory failure uses B5/B7 before session admission.
+
 ### 2.13 Scores
 
 On a problem with a points `scoring` (C §9.1.5):
@@ -785,7 +829,7 @@ On a problem with a points `scoring` (C §9.1.5):
 - **Per-test score** (`tests[].score`), from the test verdict: `passed` →
   scale; `scored` → raw; `wrong_answer`, `presentation_error` → 0;
   `wall_deadline`, `session_limit`, `idle`, `output_budget`, `signal`,
-  `nonzero_exit` → 0; every other verdict (`checker_failed`, `unchecked`,
+  `nonzero_exit`, `memory_limit` → 0; every other verdict (`checker_failed`, `unchecked`,
   `cancelled`, `infrastructure`, `not_run`, `internal_error`) → no score
   (`null`). A diagnostic check never gives a score. Without a points
   `scoring` every `score` is `null`.
@@ -843,6 +887,15 @@ are folded into `stress` (§4.14) and never become `tests[]` entries.
   admitted because a stop held are not partial coverage.
 - `result.counts` counts the builds (primary population) and zero tests;
   `by_verdict` is all zero. Iteration counts are in `stress`.
+
+Stress contract §4 includes memory in its exhaustive rows in place:
+batch S3/S5/S7 map solution/program `memory_limit` to the existing
+`generator_failure` / `oracle_failure` / `candidate_failure` classes;
+S4/S6 retain the role-specific judge failure rules. Interactive T5/T6 map
+a solution's closed-record `memory_limit` to `oracle_failure` /
+`candidate_failure`, reason `memory_limit`; T4 handles a judging role's
+memory crash. Checkers design §8 uses those same outcomes. No stress
+aggregate class or job verdict is added.
 
 ### 2.15 File-based I/O
 
@@ -937,6 +990,7 @@ Serialized maxima include quotes; they feed §3.7.
 | `time` | `"YYYY-MM-DDTHH:MM:SS.mmmZ"`, UTC, system clock, informative | 26 |
 | `hex64` / `hex32` | lowercase hex SHA-256 / epoch | 66 / 34 |
 | `token` | snake_case `[a-z0-9_]`, 1–32 bytes | 34 |
+| memory measurement `method` | `token`, except `rusage_lifetime_max_phys_footprint` (34 ASCII bytes, 36 including quotes) | 36 |
 | `rid` | run id `r` + 5 digits (§3.4) | 8 |
 | `irid` | iteration run id `<iteration>.<role>`: the iteration a `u64` in decimal without leading zero, `.`, a stress contract §3.1 run-role token | 43 |
 | `fid` | saved-failure id (stress contract §7.1) | 78 |
@@ -1047,18 +1101,21 @@ stated sum keeps that slack.
 | test class `output_budget` with three streams (§2.15) | kind, stream, `streams` [3 × token] | 204 | |
 | `execution` (summary) | `started`: kind, status 108, trigger 87, `dur`, 3 × `Violation` 119, cleanup 87, `u32` | 804 | |
 | stream capture | 3 `u64` + `exceeded_at`, 2 bool, 6 × `Loss` 66, `file` 19 | 608 | |
-| `Measurement` | 7 tokens + `u64` | 346 | |
-| `InstalledLimit` | 2 tokens, 6 `u64`, `outer` 74 | 360 | |
-| **`RunSummary`** | class 1 122 + execution 804 + timing 114 + deadline 22 + 2 × 608 + 5 × 346 + 2 × 360 + 8 tokens + 16 tokens + dropped + `u64` + keys | 6 774 | **7 KiB** |
+| `Sampling` | 3 `u64`, keys and commas (interval fixed in production) | 115 | |
+| `Measurement` | prior 346 + method-width exception 2 + `sampling` key/comma 12 + max(115, null 4) | 475 | |
+| `Measurement` with null sampling | prior 346 + 2 + 12 + 4 | 364 | |
+| `OomKillObserved` | kind token, 2 `u64`, keys and commas | 103 | |
+| `InstalledLimit` | prior 360 + `swap` key/comma 8 + token 34 | 402 | |
+| **`RunSummary`** | memory boolean lives only in session facts; prior 6 774 + measurements (6 × 364 + one sampling upgrade 111 − 5 × 346 + one comma) + limits 2 × 42 + one note upgrade (103 − 34) | 7 493 | **8 KiB** |
 | `Ref` | digest 66, path 20, `PersistError` 337 (`io`: token, `i32`, text) | 451 | |
-| **`executions[]` entry** | index, stage, role 162, coverage 160, run 8, program `nsum(256)` 655, 2 × `Ref`, max(summary 6 774, class 1 122) (mutually exclusive), `class` key with `null` 13, invariant 47 | 8 851 | **9 KiB** |
+| **`executions[]` entry** | index, stage, role 162, coverage 160, run 8, program `nsum(256)` 655, 2 × `Ref`, max(summary 7 493, class 1 122) (mutually exclusive), `class` key with `null` 13, invariant 47 | 9 570 | **10 KiB** |
 | `tests[]` entry, comparison only | max of: non-infrastructure class 169 + check with `diag` ≤ 2 048 (2 868); infrastructure class 1 122 + small check (1 723) | 2 868 | |
 | **`aggregates[]` entry** | test 66, 2 × `u32`, three `dur` | 224 | **256** |
 | warning | max of: `recovery` (kind, `u32`, `nsum(128)` 399, text) 741; `persist` (kind, token, rid, `PersistError` 337, text) 721, with an `irid` instead of the rid (stress jobs) 756; every other kind smaller (`clipboard` 634, `retention` with an `irid` 416, `judge_scratch` with an `irid` 389, `io_scratch` 351) | 741; 756 in a `stress` job | **768** |
 | hook entry | name 66, trigger, `u32`, outcome (kind + one token) | 244 | |
 | capture (header) | check 195 + 2 × (16 × `nsum(128)` + dropped) + counts + `u64` + digest + manifest `rel` 28 | 13 311 | |
 | build (header) | max of: `succeeded` + 16 artifacts × 399 (6 574); `failed{missing_output}` with 16 names × 399 and no artifacts (6 664) | 6 664 | |
-| base header | job 225, workspace `nsum(1024)` 2 191, problem 509, target 1 587, capture 13 311, fingerprints, build 6 664, result 1 784, fact 453, 32 × hook 244, 24 × warning 741, events, timing, persistence 448, scalars, keys | 53 645 | |
+| base header | prior 53 645 + target limits 2 × 42 + result `by_class.memory_limit` and `by_verdict.memory_limit` 2 × 26 | 53 781 | |
 | `Diagnostic` | file `nsum(256)` 655, key text, 2 × `u32`, message text | 1 237 | |
 | `output_file` (`tests[]` member, key and comma) | `collected`: kind, `u64`, `hex64`, path 19 (`too_large` 83, others smaller); `null` 19 | 169 | |
 | `target.io` (key and comma) | two distinct names of ≤ 255 bytes (never escaped, C §6.2), `stdin` `null_device`, keys | 562 | |
@@ -1066,12 +1123,13 @@ stated sum keeps that slack.
 | diagnostic | `nsum(1024)` | 2 197 | |
 | **`judges[]` entry** | role, `u32`, profile, result 130 (`judge_failed`: kind, class, reason), message 8 341, stderr 2 197, report `{path, bytes, encoding}` 100, keys | 10 928 | **11 KiB** |
 | **`validation`** | `u32`, profile, outcome, stderr 2 197, keys | 2 321 | **2.5 KiB** |
-| session facts | ≤ 17 facts (32 reserved), each ≤ 512 bytes plus text ≤ 256 bytes after escaping (checkers design §6.1) | 13 056 | **16 KiB** (16 384) |
-| **`session`** | policy, checking, mode, verdict 172, `decided_by`, facts 16 384, deadlines, 2 × direction 353, transcript 347, seeds, 2 bool, timing, idle 243, keys (18 842), plus the entry's `rerun` (with `of_index`, 165) | 19 007 | **19 KiB** |
+| `RootExited` fact | maximum `u32` positions, longest role, status/code/NTSTATUS, stopped provenance, `memory_limit: false` | 250 | **512** (without text) |
+| session facts | ≤ 17 facts (32 reserved), each ≤ 512 bytes plus text ≤ 256 bytes after escaping, plus 2 brackets and 16 commas (checkers design §6.1) | 13 074 | **16 KiB** (16 384) |
+| **`session`** | policy, checking, mode, verdict 172, fact-based `decided_by`, facts 16 384 (including the memory boolean), deadlines, 2 × direction 353, transcript 347, seeds, 2 bool, timing, idle 243, keys (18 842), plus the entry's `rerun` (with `of_index`, 165) | 19 007 | **19 KiB** |
 | `tests[]` entry base | the comparison-only entry 2 868, its class widened to 204 (+ 35), `score` set (13 + 22), `validation`, `judges`, `session`, `output_file` null or empty (18 + 12 + 15 + 19), `rerun` null (13; counted in the `session` row when set) | 3 015 | **3 KiB** |
 | **`tests[]` entry** of a shape | base 3 015 + v × `validation` + j × `judges[]` entry + s × `session` + o × (`output_file` 169 − 19) | | **T = 3 KiB + v × 2.5 KiB + j × 11 KiB + s × 19 KiB + o × 192** |
 | **`roles[]` entry** | role, profile, origin 709, build 6 664, capture 13 355 (§4.2 capture plus `content_sha256`), provenance 594, keys | 21 454 | **21 KiB** |
-| judging header | base header 53 645 + `roles` 3 × 21 454 + `target.check` 630 + `fingerprints.judge` + `result.score` 173 + 4 `by_verdict` members, keys | 119 044 | |
+| judging header | base header 53 781 + `roles` 3 × 21 454 + `target.check` 630 + `fingerprints.judge` + `result.score` 173 + 4 `by_verdict` members, keys | 119 180 | |
 | **`Submission`** | submission contract §9.2 (16 file entries of 521 dominate) | 16 942 | **17 KiB** (17 408) |
 | `StressDiag` | iteration, seed, role, reason, source, text `nsum(1024)` | 2 401 | |
 | class aggregate | class, count, `first` 66, 16 × `StressDiag` + dropped | 38 631 | |
@@ -1080,16 +1138,24 @@ stated sum keeps that slack.
 | **`stress` member** | 2 tokens, seeds 62, budget 70, stop 80, iterations 144, 3 `u64`, 8 class aggregates 309 057, 20 failure refs 283 741, `failures_dropped`, 8 role timings 1 401, replay 192, `cleanup_failed` (16 × `nsum(256)` + dropped) 10 630, keys | 605 717 | **592 KiB** (606 208) |
 | **`stress_failures` entry** | name `nsum(256)`, state, detail text, `fid`, 4 tokens, iteration, seed, time, binaries | 1 391 | **1.5 KiB** |
 
+The memory boolean adds 21 bytes at its largest (`false`) to a root-exit
+fact, already inside the unchanged 512-byte allowance. No fact is added.
+Removing the execution-based decision variant does not enlarge
+`decided_by`; the remaining variants fit its existing allowance. The
+structured OOM note and unavailable-evidence tokens share one existing
+note slot, so `RunSummary`, event-line, session and enclosing document
+caps remain valid with the revised fact-array sum above.
+
 #### 3.7.2 Bound per document kind
 
 | Document kind | Derivation | Bound |
 |---|---|---|
-| `job_report`, kinds `build`, `test`, `run`, `cmd`, `hook` | header H: judging header 119 044 + `target.io` 562 + the `null` members `stress` (14) and `submission` (18) = 119 638 ≤ 131 072; then Σ per planned execution (entry + comma ≤ 9 KiB) + Σ per test (T + comma) + Σ per aggregate (≤ 256) | **B = 128 KiB + 9 KiB × N + T × N_t + 256 × N_a** |
-| `job_report`, kind `submit` | header H_submit: 119 638 − 4 (`submission` no longer `null`) + `Submission` 16 942 = 136 576 ≤ 148 480; the same per-execution, per-test and per-aggregate terms (N counts the probe and the submit stage) | **B = 145 KiB + 9 KiB × N + T × N_t + 256 × N_a** |
-| `job_report`, kind `stress` | header: judging header 119 044 + `target.io` `null` 10 + 2 further `roles[]` entries (generator, brute) 2 × (21 454 + 1) + 24 × (756 − 741) for `irid` warnings + `submission` `null` 18 = 162 342 ≤ 160 KiB = 163 840; report: 160 KiB + 6 builds × (9 KiB + 1) + `stress` member 605 717 + key 10 = 824 869 ≤ 1 048 576 | **B_S = 1 MiB** (fixed) |
-| `job_report`, refusal (§4.12) | header members a refusal can carry (job, workspace, problem, result, 24 warnings, events, timing, persistence) + refusal (class, error with `nsum(256)`, 64 × 1 237 + dropped) | 103 966 ≤ **104 KiB** |
+| `job_report`, kinds `build`, `test`, `run`, `cmd`, `hook` | header H: judging header 119 180 + `target.io` 562 + the `null` members `stress` (14) and `submission` (18) = 119 774 ≤ 131 072; then Σ per planned execution (entry + comma ≤ 10 KiB) + Σ per test (T + comma) + Σ per aggregate (≤ 256) | **B = 128 KiB + 10 KiB × N + T × N_t + 256 × N_a** |
+| `job_report`, kind `submit` | header H_submit: 119 774 − 4 (`submission` no longer `null`) + `Submission` 16 942 = 136 712 ≤ 148 480; the same per-execution, per-test and per-aggregate terms (N counts the probe and the submit stage) | **B = 145 KiB + 10 KiB × N + T × N_t + 256 × N_a** |
+| `job_report`, kind `stress` | header: judging header 119 180 + `target.io` `null` 10 + 2 further `roles[]` entries (generator, brute) 2 × (21 454 + 1) + 24 × (756 − 741) for `irid` warnings + `submission` `null` 18 = 162 478 ≤ 160 KiB = 163 840; report: 160 KiB + 6 builds × (10 KiB + 1) + `stress` member 605 717 + key 10 = 831 013 ≤ 1 048 576 | **B_S = 1 MiB** (fixed) |
+| `job_report`, refusal (§4.12) | header members a refusal can carry (job, workspace, problem, result, 24 warnings, events, timing, persistence) + refusal (class, error with `nsum(256)`, 64 × 1 237 + dropped) | prior 103 966 + 2 × 26 = 104 018 ≤ **104 KiB** |
 | `capture_manifest` (§4.2) | exact size computed before it is written | exact |
-| `event_stream` | header line: a few tokens and `cpf_version` (< 400); each event line: max of `run_finished` (summary + 99) 6 873, `iteration_run_finished` (summary + 124) 6 898, `output_chunk` (4 096 bytes → 5 464 base64 + 157) 5 621, with an `irid` 5 656, others ≤ 400; final envelope: the embedded document's bound + 28 (29 with the line feed) | **7 KiB** per line; final envelope B + 28 or B_S + 28 |
+| `event_stream` | header line: a few tokens and `cpf_version` (< 400); each event line: max of `run_finished` (summary + 99) 7 592, `iteration_run_finished` (summary + 124) 7 617, `output_chunk` (4 096 bytes → 5 464 base64 + 157) 5 621, with an `irid` 5 656, others ≤ 400; final envelope: the embedded document's bound + 28 (29 with the line feed) | **8 KiB** per line; final envelope B + 28 or B_S + 28 |
 | `error` (§4.12) | `schema`, `document`, `platform`, `command`, `class`, `exit`, error (kind, text, `nsum(256)`) 973, 64 × 1 237 + dropped, keys | 80 487 ≤ **80 KiB** (81 920) |
 | `submit` (§6.1) | `schema`, `document`, `platform`, `problem` 72, `Submission` 16 942, 24 × warning 741 + dropped, keys | 35 003 ≤ **35 KiB** (35 840) |
 | `stress_failures` (§4.15) | `schema`, `document`, `platform`, `problem` 72, 10 000 × 1 391 + 9 999 commas + brackets, `entries_dropped`, keys | 13 920 237 ≤ **14 MiB** (14 680 064) |
@@ -1106,26 +1172,29 @@ problem declares `io.output` and the job applies it (o and s are never
 both 1, C §6.2). The comparator value is budgeted at 8 `dec`-sized members
 (the float comparator has 6, compare spec §5.1).
 
-Worst cases, each with N at the cap:
+Worst cases (checked against the unchanged 256 MiB reservation cap):
 
-- kind `compare`: B = 131 072 + 10 000 × (9 216 + 3 072 + 256) =
-  125 571 072 B (119.8 MiB), 2 × B = 251 142 144 B (239.5 MiB);
-- kind `compare` with `io.output`: B = 131 072 + 10 000 × (9 216 + 3 264
-  + 256) = 127 491 072 B, 2 × B = 254 982 144 B, below 256 MiB =
-  268 435 456 B;
+- kind `compare`, 10 000 executions and aggregates:
+  `B = 131072 + 10000 * (10240 + 3072 + 256) = 135811072` B;
+  `2 * B = 271622144 > 268435456`, refused. With 9 882 executions,
+  `2 * B = 268420096` B, admitted; 9 883 gives 268447232 B, refused.
+- kind `compare` with `io.output`, 10 000 executions and aggregates:
+  `B = 131072 + 10000 * (10240 + 3264 + 256) = 137731072` B,
+  `2 * B = 275462144`, refused.
 - 1 000 interactive tests with a validator and a follow-up checker
-  (4 004 executions, T = 3 072 + 2 560 + 2 × 11 264 + 19 456 = 47 616):
-  B = 131 072 + 4 004 × 9 216 + 1 000 × 47 616 = 84 647 936 B (80.7 MiB);
-  the same plus 5 378 hooks (N = 9 382): 2 × B = 268 423 168 B, 12 288 B
-  below 256 MiB; plus 5 379 hooks: 268 441 600 B, refused;
+  (`N = 4004`, `T = 3072 + 2560 + 2 * 11264 + 19456 = 47616`):
+  `B = 131072 + 4004 * 10240 + 1000 * 47616 = 88748032` B.
+  With 4 442 additional hooks (`N = 8446`), `2 * B = 268468224` B,
+  refused; with 4 441 (`N = 8445`), `2 * B = 268447744` B, also refused;
+  with 4 440 (`N = 8444`), `2 * B = 268427264` B, admitted.
 - a `submit` job, kind `compare` with `io.output`, 10 000 executions
-  (probe, submit stage, artifact build, 9 997 tests): B = 148 480 +
-  10 000 × 9 216 + 9 997 × 3 264 = 124 938 688 B, 2 × B = 249 877 376 B;
-- a `stress` job: B_S = 1 048 576 B whatever its iteration count, since
-  iteration runs are never listed (§4.14 holds only fixed-size aggregates,
-  the first 20 failure refs and the first 16 diagnostics per class); its
-  `tests[]` and `aggregates[]` are empty and `executions[]` holds ≤ 6
-  builds.
+  (probe, submit stage, artifact build, 9 997 tests):
+  `B = 148480 + 10000 * 10240 + 9997 * 3264 = 135178688` B;
+  `2 * B = 270357376`, refused.
+- a `stress` job: `B_S = 1048576` B whatever its iteration count;
+  iteration runs are never listed (§4.14), `tests[]` and `aggregates[]`
+  are empty, and `executions[]` holds ≤ 6 builds. Header slack and the
+  fixed stress reservation still cover the memory additions.
 
 #### 3.7.3 Reservations
 
@@ -1262,8 +1331,16 @@ published_limits: {time_ms: u32?, memory_bytes: u64?}?, local_limits:
 - `published_limits`: informative, never enforced, separate from
   `local_limits` (design §6.1).
 - `LocalLimit`: `{kind: token, configured: u64, installed: u64?,
-  mechanism: token, outer: {"kind":"none"} | {"kind":"known","bytes":u64}
-  | {"kind":"unknown"}}`, kinds `address_space`, `job_commit` (E §7.2).
+  mechanism: token, swap: token?, outer: {"kind":"none"} | {"kind":"known","bytes":u64}
+  | {"kind":"unknown"}}`, kinds `address_space`, `job_commit`, `cgroup_memory`, `sampled_memory`
+  (E §7.2). New mechanisms: `cgroup_memory_max`, `sampled_phys_footprint`;
+  existing mechanism tokens are unchanged. `swap` is required and nullable:
+  `zero` when `memory.swap.max = 0` was installed and read back,
+  `not_limited` when swap accounting is absent; `null` for all other kinds
+  and a cgroup limit whose swap probe/installation has not completed.
+  `cgroup_memory` has `outer.kind = unknown`, others retain their rules;
+  `sampled_memory` has `outer.kind = none`. Missing installation leaves
+  `installed` null; no unsupported mechanism is silently substituted.
 
 ### 4.4 Build
 
@@ -1374,15 +1451,15 @@ entry (`program`, `spec`), named by `build.execution`.
 
 | Member | Type | Content |
 |---|---|---|
-| `class` | object | `{"kind":"exited_zero"}`, `{"kind":"nonzero_exit","code":code}`, `{"kind":"signal","signal":i32,"name":token?,"core_dumped":bool}`, `{"kind":"wall_deadline"}`, `{"kind":"output_budget","stream":token,"streams":[token; ≤2]}`, `{"kind":"cancelled"}`, `{"kind":"infrastructure","causes":[Cause; 8],"causes_dropped":u32}` |
+| `class` | object | `{"kind":"exited_zero"}`, `{"kind":"nonzero_exit","code":code}`, `{"kind":"signal","signal":i32,"name":token?,"core_dumped":bool}`, `{"kind":"wall_deadline"}`, `{"kind":"memory_limit"}`, `{"kind":"output_budget","stream":token,"streams":[token; ≤2]}`, `{"kind":"cancelled"}`, `{"kind":"infrastructure","causes":[Cause; 8],"causes_dropped":u32}` |
 | `execution` | object | `{"kind":"not_started"}`, `{"kind":"transferred"}` or `{"kind":"started","status":Status,"stop_trigger":Trigger?,"enforced_at_us":dur?,"violations":[Violation; ≤3],"cleanup":Cleanup,"kill_attempts":u32}` |
 | `timing` | object | `{setup_us: dur, wall_us: dur?, observer: token?}` (`pidfd`, `kqueue`, `polling`, `process_handle`; null for `transferred`) |
 | `deadline_us` | `dur` | |
 | `stdout`, `stderr` | object | `{observed: u64, stored: u64, forwarded: u64, eof: bool, complete: bool, exceeded_at: u64?, losses: [Loss; ≤6], file: rel? (≤ 17)}` |
-| `measurements` | `[Measurement; ≤5]` | one per requested kind |
+| `measurements` | `[Measurement; ≤6]` | one per requested kind |
 | `limits` | `[InstalledLimit; ≤2]` | `LocalLimit` plus `normalised: u64`, `inherited_soft: u64?`, `inherited_hard: u64?` |
 | `supervisor_errors` | `[token; ≤8]` | §2.2 order |
-| `notes` | `[token; 16]` | E §6.1 `Note` values and §2.2 notes, first-occurrence order; includes `cwd_unmeasured_timeout`, `cwd_unmeasured_io`, `cwd_unmeasured_cancelled` (at most one; exclusive with `cwd_overflow` and non-null `cwd_overflow_bytes`) |
+| `notes` | `[token or OomKillObserved; 16]` | E §6.1 `Note` values and §2.2 notes, first-occurrence order; includes `cwd_unmeasured_timeout`, `cwd_unmeasured_io`, `cwd_unmeasured_cancelled` (at most one; exclusive with `cwd_overflow` and non-null `cwd_overflow_bytes`) |
 | `cwd_overflow_bytes` | `u64?` | S §6.4 |
 
 - `Cause`: `{"kind":"not_started","reason":token}`,
@@ -1393,7 +1470,10 @@ entry (`program`, `spec`), named by `build.execution`.
 - `Status`: `{"kind":"exited","code":code,"ntstatus":token?}`,
   `{"kind":"signalled","signal":i32,"core_dumped":bool}`,
   `{"kind":"unknown"}`. `Trigger`: `{"kind":"wall_deadline"}`,
-  `{"kind":"output_budget","stream":token}`, `{"kind":"cancelled"}`.
+  `{"kind":"output_budget","stream":token}`,
+  `{"kind":"memory_sample_limit","bytes":u64}`, `{"kind":"cancelled"}`.
+  The memory trigger stores the complete group sum that committed the stop;
+  no memory trigger is emitted for a Linux kernel OOM. Arbitration: E §6.3.
   `Violation`: `{"kind":"wall_deadline"}`,
   `{"kind":"output_budget","stream":token,"offset":u64}`.
 - `Cleanup`: `{"kind":"confirmed"}`, `{"kind":"incomplete","survivors":u32}`,
@@ -1410,17 +1490,48 @@ entry (`program`, `spec`), named by `build.execution`.
   bytes were produced.
 - `file`: job-relative capture path (`<run>/out/stdout`), set only when the
   capture file was published.
+- `OomKillObserved`: `{"kind":"oom_kill_observed","count":u64,"oom":u64}`.
+  At most one such structured note; every existing note remains a token.
+  `count` is the run leaf's `memory.events.local` `oom_kill`, `oom` its
+  `oom` counter; emit only with `count > 0`, even without a configured
+  cgroup limit. Do not use hierarchical `memory.events` or infer counters
+  from status. Both counters are from the same frozen root-observation
+  read (after observing exit and before recording `RootExited`, E §4.1),
+  not a later cleanup read. No run cgroup, absent counters or a failed read
+  emits respectively the token `memory_no_cgroup`,
+  `memory_events_unavailable` or `memory_events_unreadable`, never a
+  structured OOM note or Linux memory verdict. Reserve one of the 16
+  note slots for the structured note or this unavailability token, so
+  truncation never loses the evidence or its absence reason; at most 15
+  ordinary notes remain and excess ones increment the existing dropped count.
 - `Measurement` (E §7.1): `{kind, value: u64?, unit, scope, aggregation,
-  completeness, method, reason: token?}`, all others `token`: kinds
+  completeness, method, reason: token?, sampling: Sampling?}`, all others
+  `token` except the scoped method-width exception (§3.2): kinds
   `peak_rss`, `peak_working_set`, `peak_job_commit`, `cpu_time`,
-  `process_lifetime`; units `bytes`, `microseconds`; scopes `root`,
-  `root_and_waited_descendants`, `job`; aggregations `max_of_processes`,
-  `sum`, `job_peak`; completeness `final`, `partial`; `method` a method
-  token (`wait4_ru_maxrss`, …); `reason` a code (`unsupported_platform`,
-  `not_validated`, `cleanup_not_confirmed`, `accounting_failed`), the full
-  text staying in `record.json`. `value = null` and `completeness =
-  partial` each require a non-null `reason`. Every metric in the spec's
-  `measure` appears; unrequested metrics are absent.
+  `process_lifetime`, `peak_memory`; units `bytes`, `microseconds`; scopes
+  `root`, `root_and_waited_descendants`, `job`, `cgroup`; aggregations
+  `max_of_processes`, `sum`, `job_peak`, `cgroup_peak`; completeness `final`,
+  `partial`; methods retain existing tokens (`wait4_ru_maxrss`, …) and add
+  `cgroup_memory_peak`,
+  `rusage_lifetime_max_phys_footprint`, `sampled_phys_footprint`.
+  Reasons retain `unsupported_platform`, `not_validated`,
+  `cleanup_not_confirmed`, `accounting_failed` and add `not_delegated`,
+  `interface_unavailable`, `sampled`. No kernel-version reason is inferred.
+  `Sampling`: `{interval_us: dur, samples: u64, incomplete_samples: u64}`;
+  interval is exactly `"10000"` (target only), attempted samples and
+  incomplete samples saturate at `u64::MAX`; incomplete ≤ attempted.
+  Required non-null for macOS `peak_memory` on a started run, including a
+  successful lifetime read and a zero-sample early exit; null otherwise.
+  Only one measurement per kind (≤ 6), hence at most one non-null sampling
+  object. `value = null` and `completeness = partial` each require a reason.
+  Full diagnostic text stays in `record.json`. Linux cgroup peaks are
+  `final` only after `populated 0`; a successful validated macOS zombie
+  read is `final` for the root. Failed/unavailable final macOS read uses
+  maximum identity-bracketed root sample (E §4.2), `partial`, reason
+  `sampled`; no identity-validated root sample
+  → null, `partial`, `accounting_failed`. Every requested kind appears;
+  unrequested kinds are absent; the resolved spec’s `measure` list is
+  authoritative (E §7.1).
 
 ### 4.6 Tests
 
@@ -1454,7 +1565,7 @@ entry (`program`, `spec`), named by `build.execution`.
 `report_too_large`, `report_undecodable`, `report_malformed`,
 `report_schema`, `points_invalid`, `disagreement`, `tout_missing`,
 `tout_not_regular`, `tout_unreadable`, `tout_too_large`, `signal`, `exit_code`,
-`wall_deadline`, `output_budget`, `dialogue_output`,
+`wall_deadline`, `output_budget`, `memory_limit`, `dialogue_output`,
 `peer_allowance_expired`, `invalid_input`, `validation_failed`.
 
 `Judge`: `{role: token, execution: u32, profile: token,
@@ -1487,7 +1598,7 @@ undecodable); `null` when not read.
 |---|---|---|
 | `policy` | `token` | `interactive_v7` |
 | `checking`, `mode` | `token` | as `target.check.interactive` |
-| `verdict` | object | `{"kind":"passed"}`, `{"kind":"rejected","fail":token,"role":token}`, `{"kind":"scored","raw":score,"scale":score,"role":token}`, `{"kind":"wall_deadline"}`, `{"kind":"output_budget"}`, `{"kind":"runtime_error"}`, `{"kind":"session_limit"}`, `{"kind":"idle"}`, `{"kind":"checker_failed","class":token,"role":token,"reason":token}`, `{"kind":"unchecked","reason":"checking_unverified"}`, `{"kind":"cancelled"}`, `{"kind":"infrastructure"}`, `{"kind":"internal_policy_error"}` |
+| `verdict` | object | `{"kind":"passed"}`, `{"kind":"rejected","fail":token,"role":token}`, `{"kind":"scored","raw":score,"scale":score,"role":token}`, `{"kind":"wall_deadline"}`, `{"kind":"output_budget"}`, `{"kind":"memory_limit"}`, `{"kind":"runtime_error"}`, `{"kind":"session_limit"}`, `{"kind":"idle"}`, `{"kind":"checker_failed","class":token,"role":token,"reason":token}`, `{"kind":"unchecked","reason":"checking_unverified"}`, `{"kind":"cancelled"}`, `{"kind":"infrastructure"}`, `{"kind":"internal_policy_error"}` |
 | `decided_by` | object | `{"kind":"infrastructure","fact":u32}`, `{"kind":"decisive","fact":u32}`, `{"kind":"cancelled","fact":u32}` (the `CancelRequested`), `{"kind":"authority","fact":u32}` (`AuthorityComplete`), `{"kind":"invariant","rule":token}`, `{"kind":"transferred","role":token}` (cancellation snapshot, §2.12 I3); `fact` is the deciding fact's `obs_seq` |
 | `facts` | `[Fact; ≤32]` | the closed record in `obs_seq` order (≤ 17 by construction), ≤ 16 384 bytes serialized |
 | `deadlines` | object | `{solution_us: dur, interactor_us: dur, session_us: dur, peer_allowance_us: dur, idle_us: dur?}` |
@@ -1509,20 +1620,23 @@ undecodable); `null` when not read.
   `not_started` (`role`, `reason: {kind: token, code: i32, text:
   BText}`), `checker_skipped` (`reason`: `not_eligible`, `cancelled`),
   `stop_requested` (`role`, `cause`: `{"kind":"own_limit","limit":token}`
-  with `wall` or `dialogue_output`, `{"kind":"peer_allowance_expired"}`,
+  with `wall`, `dialogue_output` or `memory`, `{"kind":"peer_allowance_expired"}`,
   `{"kind":"session_limit"}`, `{"kind":"idle"}`,
   `{"kind":"teardown","reason":token}` with `peer_decided`, `cancel`,
   `infrastructure`), `cancel_requested`, `root_exited` (`role`, `status:
   Status` (§4.5), `provenance`: `{"kind":"natural"}` or
-  `{"kind":"stopped","by":u32}`), `cleanup_result` (`role`, `cleanup:
-  Cleanup` (§4.5)), `validation_done` (`role`, `outcome`:
+  `{"kind":"stopped","by":u32}`, `memory_limit: bool`),
+  `cleanup_result` (`role`, `cleanup: Cleanup` (§4.5)), `validation_done` (`role`, `outcome`:
   `{"kind":"ok","result":JudgeResult}`, `{"kind":"failed","class":token,
   "reason":token}`, `{"kind":"unverified"}`, `{"kind":"not_read"}`),
   `authority_complete` (`result: JudgeResult`), `infrastructure`
   (`detail: {kind: token, text: BText}`, `suppressed: u32`). Roles are
   `solution`, `interactor`, `checker`. `BText`: `{text: string, truncated:
   bool}`, the text ≤ 256 bytes after escaping, cut at an escape boundary.
-  `Scored` values are canonical `score` strings.
+  `Scored` values are canonical `score` strings. `root_exited.memory_limit`
+  is required even when false; its frozen evidence and `Stopped` semantics
+  are checkers design §6.1 item 4. Ordering and trigger arbitration use
+  the single total order in that section.
 
 `Diag` reason tokens: `token_mismatch`, `line_mismatch`, `byte_mismatch`,
 `count_mismatch`, `class_mismatch`, `integer_mismatch`, `tolerance`,
@@ -1563,7 +1677,7 @@ Score?}`.
   admitted` counts observed coverage (§2.1), and `invalid` (not part of that sum) counts the
   executions of the population with a non-null `invariant`. `ByVerdict` has a `u32` member for every §2.5
   token (`passed`, `wrong_answer`, `unchecked`, `checker_failed`,
-  `wall_deadline`, `output_budget`, `signal`, `nonzero_exit`, `cancelled`,
+  `wall_deadline`, `output_budget`, `memory_limit`, `signal`, `nonzero_exit`, `cancelled`,
   `infrastructure`, `not_run`, `internal_error`, and
   `presentation_error`, `scored`, `session_limit`, `idle`), `0` when
   absent, all zero without tests. `ByClass` has a `u32` member for each §2.2 class token and
@@ -1745,7 +1859,7 @@ document (`command: "stress"`).
 | Code | Name | Meaning |
 |---|---|---|
 | 0 | `success` | the command did what was asked; jobs: `passed`, `succeeded`, `scored` with a full aggregate |
-| 1 | `failed` | the solution or a program failed: `wrong_answer`, `wall_deadline`, `output_budget`, `signal`, `nonzero_exit`; `presentation_error`, `session_limit`, `idle`, `scored` with an aggregate that is not full; `candidate_failure`; `interactor-test`: a `good` solution failed or a `bad` solution passed (§5.2) |
+| 1 | `failed` | the solution or a program failed: `wrong_answer`, `wall_deadline`, `output_budget`, `memory_limit`, `signal`, `nonzero_exit`; `presentation_error`, `session_limit`, `idle`, `scored` with an aggregate that is not full; `candidate_failure`; `interactor-test`: a `good` solution failed or a `bad` solution passed (§5.2) |
 | 2 | `usage` | invalid arguments (clap) or a rejected combination: `--json`/`--events` with raw `cpf run`, `--json` with `--events`, `--problem` with `switch`, both test sources on stdin; an organisation argument outside its grammar (tag, status name, filter value, search term), `--problem` with `tag`/`untag`/`mark`, `mark` or `notes` on `contest:<name>` (S §5.9); `--problem` with `fetch`, `archive`, `restore` or `quarantine`; for `fetch`, `--only` naming a label outside the enumeration or selecting more than 50 members (S §5.8.1, refused after the one enumeration request and before any member request), `--only` or `--all-in-section` with a selection they do not apply to, `--history` with `--json`; for `archive`, `--plan` without `--apply`, `--resume` or `--close` with a target or a plan option; `restore --into` with a contest snapshot (archive contract §7.4); `--json` or `--events` with `interactor-test` |
 | 3 | `build_failed` | the build failed; the submission tool failed (`submit_failed`) |
 | 4 | `not_verified` | nothing failed but not everything was checked: `unchecked` (no answer; a judge's cleanup not verified), `no_tests`; `no_iterations`; `interactor-test`: an expectation not decided (§5.2) |
@@ -1782,7 +1896,7 @@ condition:
 | 10 | job verdict `infrastructure`; `stress_cleanup_failed` | 10 |
 | 11 | job verdict `build_failed`; `submit_failed` | 3 |
 | 12 | job verdict `checker_failed`; `judge_failure`, `oracle_failure`, `validator_failure`, `generator_failure` | 5 |
-| 13 | job verdict `wall_deadline`, `output_budget`, `signal`, `nonzero_exit`, `wrong_answer`; `session_limit`, `idle`, `presentation_error`; `candidate_failure` | 1 |
+| 13 | job verdict `wall_deadline`, `output_budget`, `memory_limit`, `signal`, `nonzero_exit`, `wrong_answer`; `session_limit`, `idle`, `presentation_error`; `candidate_failure` | 1 |
 | 14 | job verdict `unchecked`, `no_tests`; `no_iterations` | 4 |
 | 15 | job verdict `scored` and `result.score.full = false` | 1 |
 | 16 | otherwise (including `scored` with a full aggregate) | 0 |
@@ -2281,7 +2395,7 @@ Each job event envelope starts with `"event"` (token) and `"seq"` (`u64`):
 | `job_finished` | `job: jid, verdict: token, report: {path: rel}?, dropped: u64` |
 | `iteration_started` | `iteration: u64, seed: u64, seeds: {interactor: u64?, solution: u64?}` |
 | `iteration_run_started` | `run: irid, stage: token, role: token, digest: hex64` (stages `generator`, `brute`, `run`, judges' stages; `role` the run role) |
-| `iteration_run_finished` | `run: irid, summary: RunSummary` (≤ 6 898 B, within the 7 KiB event-line bound) |
+| `iteration_run_finished` | `run: irid, summary: RunSummary` (≤ 7 617 B, within the 8 KiB event-line bound) |
 | `iteration_finished` | `iteration: u64, class: token, role: token, reason: token, saved: fid?` |
 
 In a `stress` job, builds emit `run_started` and
@@ -2458,8 +2572,8 @@ at start: as §6.3.
   switch`, `cpf test add`), diagnostics on stderr.
 - Raw `cpf run`: the child's streams are forwarded (E §8.1); on any outcome
   other than `exited_zero` one summary line follows on stderr after
-  forwarding finished, naming the child's actual termination (D2). Two
-  separate clocks apply, each with its own origin: the **console flush
+  forwarding finished, naming the child's actual termination (D2) and the memory evidence/label
+  of §2.8 when applicable. Two separate clocks apply, each with its own origin: the **console flush
   deadline** (2 s from the drain milestone, E §5.5) bounds the forwarding
   flush, unchanged; the **raw final-diagnostic wait** (2 s from the enqueue
   instant of the summary line, E §5.5) replaces the stderr final-drain
@@ -2533,6 +2647,17 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
 - `run_dir.create` finding an existing directory → that execution
   `not_started{setup}`, `infrastructure`, its run id not reused, nothing
   written into the directory.
+
+| Memory derivation fixture (pure; all platforms) | Expected |
+|---|---|
+| Linux root-observation local `oom = 1`, `oom_kill = 1`; clean capture and known status | class/test/job `memory_limit`, score 0 on points problems, exit 1; one structured note with both counters; observed status retained |
+| Linux `(oom, oom_kill)` = `(0,1)`, `(1,0)`, `(0,0)`, unavailable or failed read | ordinary class; structured OOM note only when successfully read `oom_kill > 0`, unavailable reason token otherwise as applicable; never infer from signal or hierarchical events |
+| macOS committed `memory_sample_limit{bytes}` vs discarded pending sample after exit or a higher simultaneous trigger | MLE only for committed sample; exact group sum retained; E §6.3 arbitration independent of polling order |
+| Linux counter evidence plus infrastructure, cancellation, eligible wall violation or output budget | each earlier §2.2 row wins; independent evidence retained |
+| Sampled stop committed, then wall reconciliation; earlier wall/output/cancellation stop then sample | first committed trigger wins (§2.2): sampled stop stays MLE despite later wall violation; inverse cases retain earlier trigger; all violations retained as evidence |
+| Across primary executions, memory plus wall/session/idle/output vs signal/nonzero/checker/WA/unchecked | §2.7 order: memory below output, above signal; `by_class.memory_limit` and `by_verdict.memory_limit` counted |
+| Memory-failed build, judge, submit stage or hook | build `failed` / job `build_failed`; judge `checker_failed`; stage `submit_failed`; ordinary hook warning as §§2.6/2.10; no solution MLE inferred from a judge |
+| Allocation failure under `AddressSpace` with no memory evidence | ordinary class, never MLE |
 
 ### 9.2 Finalization and cancellation (barriers)
 
@@ -2807,7 +2932,7 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
 - Worst cases serialised for every row of §3.7 (all caps full, every string
   at its maximum, `"`-heavy UTF-8 values, base64 values) stay within the
   stated bounds; 10 000 planned executions of kind
-  `compare` within B.
+  `compare` within computed B, refused when 2 × B exceeds 256 MiB.
 - Worst-case vectors: a `judges[]` entry with a 4 096-byte
   message of `"` and `\` characters, a message of control characters (base64
   form) and a 4 097-byte message (truncated, digest of all bytes), each with
@@ -2820,9 +2945,10 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
   serialised with every entry at its worst stays within B; the report
   reservation equals 2 × B; a plan with 2 × B > 256 MiB is refused before
   admission. Near-cap vectors: 1 000 interactive tests with a validator
-  and a follow-up checker plus 5 378 hooks (2 × B = 268 423 168 B,
-  admitted) and plus 5 379 hooks (refused); kind `compare` at 10 000
-  executions (251 142 144 B, admitted).
+  and a follow-up checker plus 4 440 hooks (2 × B = 268 427 264 B,
+  admitted) and plus 4 441 hooks (refused); kind `compare` at 9 882
+  executions/aggregates (268 420 096 B, admitted), 9 883 and 10 000
+  refused (§3.7.2).
 - Document-kind vectors (§3.7.2): a header of each job kind at its worst
   (a `test` job with every role, `target.check`, `target.io` and both
   `null` members at their maxima ≤ 128 KiB; a `submit` job with a
@@ -2838,6 +2964,16 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
 - A `report.json` with `schema` 2 is never pruned, identified from its
   prefix.
 
+| Memory encoding / bounds fixture | Expected |
+|---|---|
+| All six requested metric kinds, one non-null `sampling`, other sampling fields null, two limits and one structured OOM note (synthetic encoder vector) | summary ≤ 7 493 B, execution entry ≤ 9 570 B; 8 KiB summary/event and 10 KiB execution caps; record remains ≤ 64 KiB |
+| Long lifetime method and new tokens | exact `rusage_lifetime_max_phys_footprint` accepted only in measurement `method`; other token fields retain 32-byte maximum; all old tokens round trip unchanged |
+| Sampling zero attempts, incomplete attempts, saturated `u64` counters, successful final read and sampled fallback | `interval_us` exactly `"10000"`, counters decimal strings; `incomplete_samples <= samples`; no sample list; invalid inequalities/interval rejected |
+| Linux limit with/without swap interface, and all other limit kinds | `swap` `zero` / `not_limited` / null respectively (also null for an unfinished swap probe); configured, normalised and installed bytes kept distinct |
+| Positive OOM note plus 16 ordinary notes | one OOM note retained, at most 15 ordinary notes, excess counted as dropped; zero/negative/missing counter evidence never synthesised |
+| Session memory fact encoding | required `root_exited.memory_limit` round-trips true/false, missing/non-boolean rejected; `own_limit.limit` uses `memory`, teardown only existing reasons, `decided_by` names decisive fact; root-exit fact ≤ 250 B ≤ 512 B, fact array ≤ 13 074 B, session with rerun ≤ 19 007 B; summary remains ≤ 7 493 B |
+| Requested unavailable peak; failed zombie read with/without a successful root sample | null with explicit reason vs sampled root max `partial`/`sampled`; all requested kinds present |
+
 ### 9.5 Display
 
 - The label of every verdict and build result is exactly its §2.8 entry;
@@ -2850,6 +2986,11 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
   class and role; `SCORE` with a full and an incomplete aggregate; `CE`
   "checker build"; a judge message containing "accepted" is shown quoted
   and no template contains "accepted" or "correct".
+
+- `memory_limit` is `MLE` in both profiles; exact Linux OOM and macOS
+  sampled-limit wording of §2.8, including null peak and no configured
+  cgroup limit. Verify memory-unit rounding at half steps and `u64::MAX`,
+  the higher-precedence label with an OOM note, and the 512-byte line cap.
 
 ### 9.6 Judging
 
@@ -2917,6 +3058,8 @@ same records to show it is deterministic.
 | J-B50 | prebuilt roles: a `testlib` checker and a `simple` checker given by `program` (compiled beforehand), each accepting | `roles[0].origin` `prebuilt`, `build` `null`, `provenance` `{"kind":"declared"}` for both; the `testlib` one with exactly one `testlib_header` warning with `detail` `declared`, the `simple` one with none; verdicts `passed` |
 | J-B51 | pure, a points problem of scale 100 with tests scored 12.5, 100 (`passed`) and 0 (`wrong_answer`), under `sum` and under `min`; then every test `passed`; then one test `checker_failed` | `sum`: value `112.5`, max `300`, `full` false, status 1; `min`: value `0`, max `100`, status 1; all passed: `sum` `300`/`300` and `min` `100`/`100`, `full` true, status 0; with the `checker_failed` test: `incomplete`, `missing` 1, status 5 |
 | J-B52 | real `simple` checker writing 2 000 bytes to stderr, then exiting 1 | `judges[0].stderr` head the first 1 024 bytes, `len` 2 000, `truncated` true, `sha256` of all 2 000 bytes; `message` `null`; verdict `wrong_answer` |
+| J-BM01 | solution with definite Linux OOM or committed macOS sample; checker accepts | B16 diagnostic check, solution `memory_limit`, MLE, score 0, exit 1 |
+| J-BM02 | validator or checker with memory class (both profiles) | B5/B7 or B20/B21, `checker_failed`, never solution MLE; checker/B7 reason `memory_limit`, B5 `validation_failed` |
 
 #### 9.6.2 Interactive tests (§2.12)
 
@@ -2924,14 +3067,25 @@ same records to show it is deterministic.
 |---|---|---|
 | J-I01 | pair skipped by intent before admission | I1, `cancelled` |
 | J-I02 | pair `skipped{build_not_succeeded}`, `{admission_closed}`, `{input_not_validated}` | I2 (the last after B5–B7 decided) |
-| J-I03 … J-I15 | one closed record per session-verdict row of §2.12, in table order (OK, WA, PE, score, TLE by wall, TLE by peer allowance, OLE, RE by signal, RE by exit, `session_limit`, `idle`, `CheckerFailed`, `Unchecked`) | that row's test verdict and score; `check: null`; `class` the solution's class |
+| J-I03 … J-I15 | one closed record per non-memory session-verdict row of §2.12, in table order (OK, WA, PE, score, TLE by wall, TLE by peer allowance, OLE, RE by signal, RE by exit, `session_limit`, `idle`, `CheckerFailed`, `Unchecked`) | that row's test verdict and score; `check: null`; `class` the solution's class |
 | J-I16 | cancelled and infrastructure records | `cancelled`, `infrastructure`, no score |
 | J-I17 | a record violating an invariant | `internal_error{internal_policy_error}`, `session.verdict` `internal_policy_error`, `result.internal.locus` test, 70 |
 | J-I19 | cancel inside committed pair creation (injected gate): both runs `transferred` | I3: `cancelled`, `decided_by.kind = "transferred"`, facts `[cancel_requested]`, no step-0 error, follow-up checker `skipped{cancelled}`, cleanup reaps both later without changing the report |
 | J-I20 | cancel inside the committed creation of the follow-up checker after I accepted | I3: `cancelled`, `decided_by` `transferred` role `checker`, c coverage `transferred` |
 | J-I18 | follow-up checker `Started`, `NotStarted`, `CheckerSkipped{NotEligible}`, `CheckerSkipped{Cancelled}`; mode `interactor` | coverage `started`, `not_started`, `skipped{not_eligible}`, `skipped{cancelled}`; no checker execution planned |
+| J-IM01 | Linux S exits 0 after child OOM, both local counters positive; I stopped by peer teardown; all checking modes | `RootExited{S, Natural, memory_limit: true}` recorded before `Teardown(PeerDecided)`; reducer total without `AuthorityComplete`, MLE, `decided_by{decisive, fact}` names S's exit, score 0, exit 1 |
+| J-IM02 | Linux I or follow-up checker exits 0 after child OOM, both counters positive; confirmed or unverified cleanup, testlib/simple where allowed | natural memory exit is the decisive crash, `checker_failed{crashed, role, memory_limit}`; `NotRead`, no report/`tout` extraction or infrastructure fact required; I's memory exit skips checker as `NotEligible`, so checker admission cannot mask it; no authority completion from that judge |
+| J-IM03 | sampled memory stop on S or a judge and peer teardown | `own_limit{limit: memory}` before signalling; decisive MLE for S, crash with role/reason `memory_limit` and `NotRead` for judge; peer uses `teardown{reason: peer_decided}`; no synthetic Linux stop, counts/bounds maintained |
+| J-IM04 | earlier decisive fact or cancellation/infrastructure followed by memory fact; reverse observation order | ordinary reducer steps 1–3, earliest decisive fact/cancellation arbitration; no finalized-summary postpass |
+| J-IM05 | `RootExited{Stopped(n), memory_limit: true}` after wall, output, memory or teardown stop | true allowed, stop's decisiveness unchanged, exit adds no decisive fact; teardown still requires its prior cause |
+| J-IM06 | `(oom, oom_kill)` = `(0,1)`, `(1,0)`, `(0,0)`, no cgroup, missing/unreadable counters | exit boolean false; OOM note only for positive kill counter, otherwise unavailable reason as applicable; no memory decisive exit |
+| J-IM07 | sampled stop committed, then wall reconciliation; reverse with wall/output/cancellation committed first | sampled stop remains decisive MLE/crash, later wall diagnostic; reverse retains earlier stop; session and run class use first commitment |
+| J-IM08 | same-wakeup memory with wall, dialogue output/output budget, cancellation, peer allowance, session limit or idle; reversed delivery order | §6.1 canonical order picks the same winning stop; overdue live root gets wall even with timer callback delayed; exit-ready root drops pending sample |
 
 #### 9.6.3 Reducer `interactive_v7` (checkers design §§6.1–6.2)
+
+All reducer vectors use closed records only. J-IM01–J-IM08 additionally cover
+memory facts, validation, eligibility and first-committed-trigger semantics.
 
 Pure, over constructed closed records, in every checking mode where the
 row allows it. Ids cite the design's normative statements one by one.
@@ -2948,24 +3102,24 @@ row allows it. Ids cite the design's normative statements one by one.
 | J-R08 | §6.1 item 3 | each teardown stop is preceded by its decisive fact, `CancelRequested` or `Infrastructure` |
 | J-R09 | §6.1 item 4 | every started role has one `RootExited`, then one `CleanupResult` |
 | J-R10 | §6.1 item 5 | every started judge has exactly one `ValidationDone`, after its `CleanupResult` |
-| J-R11 | §6.1 rule 5.1 | judge `Stopped`, or `Natural` with a signal (and a `simple`-style exit outside 0/1) → `NotRead`; the stop or crash decides |
+| J-R11 | §6.1 rule 5.1 | judge `Stopped`, or `Natural` with `memory_limit: true` (any status), a signal or a `simple`-style exit outside 0/1 → `NotRead`; memory reason `memory_limit`; the stop or natural crash decides (teardown nondecisive) |
 | J-R12 | §6.1 rule 5.2 | cleanup `Incomplete` → `NotRead`, verdict `infrastructure` |
 | J-R13 | §6.1 rule 5.3 | cleanup `Unverified` → `Unverified`, nothing read, for the interactor and for a follow-up checker of either profile (a `simple` checker exiting 0 included); a crash with `Unverified` → `NotRead` (rule 5.1 first) |
-| J-R14 | §6.1 rule 5.4 | `Confirmed` → `Ok(result)` or `Failed(class)`; exit 3 + `fail` → `Failed(DeclaredFail)`; I's `Ok` outside its row → `Failed(ProtocolUnsupported)`, never for `DeclaredFail` |
+| J-R14 | §6.1 rule 5.4 | with rule 5.1 inapplicable, `Confirmed` → `Ok(result)` or `Failed(class)`; exit 3 + `fail` → `Failed(DeclaredFail)`; I's `Ok` outside its row → `Failed(ProtocolUnsupported)`, never for `DeclaredFail` |
 | J-R15 | §6.1 item 6 | the checker decision is taken once, after both `CleanupResult`s and I's `ValidationDone`: eligible → `Started`/`NotStarted`; `CheckerSkipped{Cancelled}` with a `CancelRequested`; else `CheckerSkipped{NotEligible}` |
 | J-R16 | §6.1 item 7, mode `interactor` | `AuthorityComplete` iff `ValidationDone{I, Ok(Passed \| Scored)}`, immediately after it, with its result |
 | J-R17 | §6.1 item 7, checker modes | `AuthorityComplete` iff I `Ok(Passed)` and checker `Ok(r)`, with r |
 | J-R18 | §6.1 item 8 | one `Infrastructure` fact; later conditions increment `suppressed` (saturating `u32`) |
-| J-R19 | §6.1 bound, per fact | the largest instance of every variant: ≤ 512 bytes without text; each text ≤ 256 bytes after escaping, `truncated: true`, cut at an escape boundary |
-| J-R20 | §6.1 bound, record | 17 maximal facts ≤ 13 056 bytes ≤ 16 KiB; ≤ 17 facts in every generated record |
+| J-R19 | §6.1 bound, per fact | the largest instance of every variant, including `root_exited.memory_limit: false` and all stop causes: ≤ 512 bytes without text; each text ≤ 256 bytes after escaping, `truncated: true`, cut at an escape boundary |
+| J-R20 | §6.1 bound, record | 17 maximal facts plus array framing ≤ 13 074 bytes ≤ 16 KiB; ≤ 17 facts in every generated record |
 | J-R21 | §6.1 canonical `Scored` | ≤ 20 characters, no leading or trailing zeroes |
-| J-R22 … J-R37 | §6.1 same-wakeup order: the 16 adjacent pairs of `NotStarted` < `RootExited` < `CleanupResult` < `ValidationDone` < `AuthorityComplete` < `CheckerSkipped` < `Started` < `StopRequested` (`OwnLimit(Wall)` < `OwnLimit(DialogueOutput)` < `PeerAllowanceExpired` < `SessionLimit` < `Idle` < `Teardown(PeerDecided)` < `Teardown(Cancel)` < `Teardown(Infrastructure)`) < `CancelRequested` < `Infrastructure` | each pair delivered in one wakeup in reverse order is recorded in the stated order, through the producer's pure same-wakeup ordering function (the reducer does not see wakeups); the pairs `AuthorityComplete`/`CheckerSkipped` and `CheckerSkipped`/`Started{checker}` never co-occur in a valid record (items 6–7), so those two are asserted on the ordering function alone |
+| J-R22 … J-R37, J-R127 | §6.1 single total same-wakeup/trigger order: all 17 adjacent pairs, including memory and the cancellation position | each pair delivered in one wakeup in reverse order is recorded by the producer's pure ordering function in the canonical order (the reducer sees no wakeups); pairs that cannot co-occur in a valid record are asserted on the ordering function alone; no duplicate priority list |
 | J-R38 | §6.1 role order | S < I < checker, two pairs |
 | J-R39 | §6.1 prerequisites | a fact delivered in the same wakeup as its prerequisite is recorded after it (including `NotStarted{CancelledBeforeStart}` after `CancelRequested`) |
 | J-R40 | §6.1 exits before timers | an exit available at a timer wakeup is ordered first |
 | J-R41 | §6.1 item 2 + order | wall and dialogue cap of one role in one wakeup → only `OwnLimit(Wall)` |
 | J-R42 | §6.1 closure, determinism | reduction only on a closed record; the same record, mode and scoring always give the same verdict |
-| J-R43 … J-R53 | §6.2 decisive table, one per row in table order | that row's verdict |
+| J-R43 … J-R53 | §6.2 original decisive rows (non-memory instances), with memory rows covered by J-IM01–J-IM03 | that row's verdict |
 | J-R54 | §6.2 not decisive: `Teardown` stops | no effect on the verdict |
 | J-R55 | §6.2 not decisive: `ValidationDone{_, NotRead}` | no effect |
 | J-R56 | §6.2 not decisive: `Ok(_)` other than I's rejection | no effect without `AuthorityComplete` |
@@ -2977,7 +3131,7 @@ row allows it. Ids cite the design's normative statements one by one.
 | J-R69 | §6.2 step 2 | of two decisive facts the smaller `decision_pos` decides |
 | J-R70 | §6.2 step 3 | `CancelRequested` before d → `cancelled`; after d → d's verdict |
 | J-R71 | §6.2 step 4 without cancellation | `AuthorityComplete{Passed}` → OK, `{Failed}` → WA/PE, `{Scored}` → score |
-| J-R72 … J-R96 | §6.2 coverage table, one per row in table order (25 rows) | that row's verdict |
+| J-R72 … J-R96 | §6.2 coverage table, one per row in table order (25 rows; memory variants also J-IM01–J-IM08) | that row's verdict |
 | J-R97 … J-R111 | §6.2 cancellation in every mode (`interactor`, `checker`, `interactor+checker`) × {before d, after d, no d and before execution completion, execution complete but before `AuthorityComplete`, after both} | `cancelled`, d's verdict, `cancelled`, the `AuthorityComplete` result, the `AuthorityComplete` result. The fourth case is a `CancelRequested` recorded after the completing judge's `RootExited` but before its `ValidationDone` and `AuthorityComplete` (its report still being read): positions are `decision_pos` (checkers design §6.2), and `AuthorityComplete` is attributed to that exit (J-R02, J-R03), so it precedes the cancellation |
 | J-R112 … J-R117 | §6.2 every `CheckerFailClass` | `DeclaredFail`, `ProtocolUnsupported`, `ReportInvalid`, `ArtefactInvalid`, `Crashed` through a session; `TestDataError` through the validator before a session (B5) |
 | J-R118 | §4, §6.3 points under `pass_fail` | I's points → `CheckerFailed{ProtocolUnsupported}`, `outcome_unsupported` |
@@ -2988,7 +3142,7 @@ row allows it. Ids cite the design's normative statements one by one.
 | J-R123 | property | no `passed` or score without `AuthorityComplete` |
 | J-R124 | property | fact count ≤ 17 and serialized size ≤ 16 KiB |
 | J-R125 | §6.2 completeness | `checking_interrupted` is never produced for a session |
-| J-R126 | §6.1 rule 5.4 as amended (§10) | `ValidationDone{_, NotRead}` after a `Confirmed` cleanup of a naturally exited judge with an `Infrastructure{judge_extraction}` fact in the same wakeup → valid, `infrastructure`; with an earlier `Infrastructure` fact (from S's cleanup) and that fact's `suppressed` incremented, no second fact → valid, `infrastructure`, fact count within 17; with no `Infrastructure` fact at or before it → step 0, `internal_policy_error`; a record with both `Started` and `CheckerSkipped` for the checker → step 0 |
+| J-R126 | §6.1 rule 5.4 as amended (§10) | `ValidationDone{_, NotRead}` after a `Confirmed` cleanup of a naturally exited judge with `memory_limit: false`, no crash status, and an `Infrastructure{judge_extraction}` fact in the same wakeup → valid, `infrastructure`; with an earlier `Infrastructure` fact (from S's cleanup) and that fact's `suppressed` incremented, no second fact → valid, `infrastructure`, fact count within 17; with no `Infrastructure` fact at or before it → step 0, `internal_policy_error`; a record with both `Started` and `CheckerSkipped` for the checker → step 0 |
 
 #### 9.6.4 Session producers (real, Linux and macOS)
 
@@ -3024,7 +3178,9 @@ row allows it. Ids cite the design's normative statements one by one.
 | R-S06 | `stress_failures` entry at its maximum; 10 001 entries | ≤ 1.5 KiB; 10 000 listed, `entries_dropped` 1 |
 | R-S07 | stalled-then-resumed stress case (portable, injected engine; §9.3): 10 000 iterations, `--keep-going`, 3 failing iterations, `stderr.write` blocked from the first iteration and released 1 s after t_q | stderr holds, in order, the start-up diagnostics, the stress result lines (each present exactly once, in the §8 order), the warnings with `progress_dropped.lines` > 0, the summary last; peak queued result bytes within the final allowance; Linux and macOS repeat it with real fixture programs |
 | R-S08 | `--events` on a stress job of 10 005 iterations with the consumer stalled, then released | `job_finished.seq` equals the number of earlier attempts; the gap equation holds; `iteration_run_*` events carry `irid`, none carries `rid` |
-| R-S09 | `--events=output` on a stress job past iteration 10 000; a `cwd_overflow` and a `judge_scratch` warning from iteration 10 003 | `output_chunk.run` = `"10003.candidate"` etc.; the warnings' `run` is that `irid`; each within its bound (event line ≤ 7 KiB, warning ≤ 768 B) |
+| R-S09 | `--events=output` on a stress job past iteration 10 000; a `cwd_overflow` and a `judge_scratch` warning from iteration 10 003 | `output_chunk.run` = `"10003.candidate"` etc.; the warnings' `run` is that `irid`; each within its bound (event line ≤ 8 KiB, warning ≤ 768 B) |
+| R-SM01 | batch generator, brute or candidate with memory class; checker/validator memory failure | amended S3/S5/S7 or S4/S6; existing role-specific aggregate, reason `memory_limit` (validator `validation_failed` under B5); never passed or orphaned |
+| R-SM02 | interactive brute/candidate session with definite memory evidence; judging role memory failure | amended T5/T6 → `oracle_failure`/`candidate_failure`, reason `memory_limit`; T4 → `judge_failure`; job mappings unchanged |
 
 ### 9.8 File-based I/O
 
@@ -3088,7 +3244,7 @@ no request is sent.
 | R-U03 | usage errors of §5.1 code 2: `--problem` with `fetch`, `archive`, `restore` and `quarantine`; `fetch --history --json`; `fetch --only A` and `--all-in-section` with a selection they do not apply to; `archive --plan <hash>` without `--apply`; `archive --resume` with a target; `archive --close <txn>` with `--keep-profile`; `restore --into x` with a contest snapshot; `interactor-test --json` and `--events` | each exit 2, nothing created; on Windows the job commands among them also exit 2 (usage before the platform refusal) |
 | R-U05 | `--jobs 2` with `cpf test`, `cpf stress` and `cpf build` | exit 2 (unknown argument naming `--jobs`), nothing created |
 | R-U06 | build cache: `cpf doctor` | exit 0; the build cache listed as an unavailable feature (execution contract §7.2) |
-| R-U07 | cgroup accounting and containment: `cpf doctor` | exit 0; listed as an unavailable feature (execution contract §7.2) |
+| R-U07 | `cpf doctor` with Linux delegation, without it, missing interfaces, and on macOS | exit 0; fixed capability lines and reasons of E §7.2; delegated cgroup accounting/limit available only when probed; macOS live footprint/sampled limit probed; no migration or controller mutation |
 | R-U08 | subtasks: `[check] subtasks = []` in `problem.toml` | `cpf config check` and `cpf test` exit 7, phase-1 unknown key naming `check.subtasks`, no job directory |
 | R-U09 | output-only kind: `[problem] kind = "output-only"` | `cpf build`, `cpf test` and `cpf run` exit 7 "unsupported in this version" (configuration contract §9), no job directory; `cpf config show` exit 0 |
 | R-U10 | multi-case kind: `[problem] kind = "multi-case"` | as R-U09 |
@@ -3229,7 +3385,7 @@ capped list followed by `<name>_dropped`, `[T; ≤n]` a bounded list.
 | `job_report` (`outcome` `finished`) | `cpf build`, `test`, `cmd`, `stress`, `submit-prep` (stage mode); `hook` jobs (report file only); raw `cpf run` (report file only, E §8.1) | `report.json` | §4 | B, H by kind; B_S |
 | `job_report` (`outcome` `refused`) | the same job commands in machine mode | never | §4.12 | 104 KiB |
 | `capture_manifest` | every job with a source-consuming stage | `inputs/capture.json` | §4.2 | exact |
-| `event_stream` (header line), then event envelopes and the final `report` envelope | job commands with `--events` | never | §7 | 7 KiB per line; final envelope bound + 28 |
+| `event_stream` (header line), then event envelopes and the final `report` envelope | job commands with `--events` | never | §7 | 8 KiB per line; final envelope bound + 28 |
 | `error` | non-job commands that fail in machine mode | never | §4.12 | 80 KiB |
 | `config_show` | `cpf config show --json` | never | C §10 | none |
 | `status` | `cpf status --json` | never | §6.1 | none |
@@ -3252,7 +3408,8 @@ Every document starts `{"schema":1,"document":"<kind>"` and has
 `hex64`, `hex32`, `token`, `rid`, `irid`, `fid`, `jid`, `ident`, `pident`
 (local and remote), `ver`, `rel`, `text`, `dec`, `ns` (`utf8` |
 `bytes_b64`), `nsum(P)` (`head`, `len`, `truncated`, `sha256`), `bytes`
-(`bytes_b64`), `score`; `dec` is {`text`, `bits`}. Reader rejections:
+(`bytes_b64`), `score`; measurement `method` has the scoped 34-byte
+exception of §3.2. `dec` is {`text`, `bits`}. Reader rejections:
 §3.5.
 
 ### A.3 `job_report` members
@@ -3287,8 +3444,10 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `early_reader_close`, `interactor_allowance_us`, `peer_allowance_us`,
   `solution_seed`, `interactor_seed` (`none`, `env`, `argv`)}. `io`
   {`input`, `output`, `stdin` (`null_device`, `test_input`)}.
-  `LocalLimit`: `kind` (`address_space`, `job_commit`), `configured`,
-  `installed`, `mechanism`, `outer` (`none`, `known{bytes}`, `unknown`).
+  `LocalLimit`: `kind` (`address_space`, `job_commit`, `cgroup_memory`,
+  `sampled_memory`), `configured`,
+  `installed`, `mechanism` (adds `cgroup_memory_max`,
+  `sampled_phys_footprint`), `swap` (`zero`, `not_limited`, null), `outer` (`none`, `known{bytes}`, `unknown`).
 - `fingerprints`: `source`, `tests`, `judge`.
 - `build` (§4.4): `execution`, `build_id`, `output_root`, `result`,
   `artifacts` + dropped. `BuildResult`: `skipped{reason}`
@@ -3330,7 +3489,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `file`}, `measurements`, `limits`, `supervisor_errors`, `notes` +
   dropped, `cwd_overflow_bytes`. Class: `exited_zero`,
   `nonzero_exit{code}`, `signal{signal, name, core_dumped}`,
-  `wall_deadline`, `output_budget{stream, streams}` (streams `stdout`,
+  `wall_deadline`, `memory_limit`, `output_budget{stream, streams}` (streams `stdout`,
   `stderr`, and in a test class `output_file`), `cancelled`,
   `infrastructure{causes, causes_dropped}`. `execution`: `not_started`,
   `transferred`, `started{status, stop_trigger, enforced_at_us,
@@ -3342,7 +3501,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `pipe_read`, `no_eof_before_drain_deadline`, `forward_incomplete`).
   `Status`: `exited{code, ntstatus}`, `signalled{signal, core_dumped}`,
   `unknown`. `Trigger`: `wall_deadline`, `output_budget{stream}`,
-  `cancelled`. `Violation`: `wall_deadline`, `output_budget{stream,
+  `memory_sample_limit{bytes}`, `cancelled`. `Violation`: `wall_deadline`, `output_budget{stream,
   offset}`. `Cleanup`: `confirmed`, `incomplete{survivors}`,
   `unverified{reason}` (`namespace_unknown`, `proc_filtered`,
   `malformed`, `io`, `scan_incomplete`, `truncated`, `info_failed`,
@@ -3351,13 +3510,21 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `no_eof_before_drain_deadline`, `pipe_read{os_error}`,
   `forward_incomplete`. `Measurement`: `kind` (`peak_rss`,
   `peak_working_set`, `peak_job_commit`, `cpu_time`,
-  `process_lifetime`), `value`, `unit` (`bytes`, `microseconds`), `scope`
-  (`root`, `root_and_waited_descendants`, `job`), `aggregation`
-  (`max_of_processes`, `sum`, `job_peak`), `completeness` (`final`,
-  `partial`), `method`, `reason` (`unsupported_platform`,
-  `not_validated`, `cleanup_not_confirmed`, `accounting_failed`).
+  `process_lifetime`, `peak_memory`), `value`, `unit` (`bytes`, `microseconds`), `scope`
+  (`root`, `root_and_waited_descendants`, `job`, `cgroup`), `aggregation`
+  (`max_of_processes`, `sum`, `job_peak`, `cgroup_peak`), `completeness` (`final`,
+  `partial`), `method` (adds `cgroup_memory_peak`,
+  `rusage_lifetime_max_phys_footprint`, `sampled_phys_footprint`), `reason` (`unsupported_platform`,
+  `not_validated`, `cleanup_not_confirmed`, `accounting_failed`,
+  `not_delegated`, `interface_unavailable`, `sampled`), `sampling`
+  {`interval_us`, `samples`, `incomplete_samples`} (nullable; §4.5).
+  Full-record kill attempt methods additionally include `cgroup_kill` and
+  `cgroup_recursive_kill` (E §4.1); summary `kill_attempts` remains a count.
   `InstalledLimit`: `LocalLimit` + `normalised`, `inherited_soft`,
-  `inherited_hard`. Notes: E §6.1 `Note` values, `truncated_stdout`,
+  `inherited_hard`. Notes: `oom_kill_observed{count, oom}` (one structured
+  note sharing a reserved slot with the unavailability tokens
+  `memory_no_cgroup`, `memory_events_unavailable`, `memory_events_unreadable`;
+  every other note is a token), E §6.1 `Note` values, `truncated_stdout`,
   `truncated_stderr`, `cleanup_unverified`, `cwd_overflow`,
   `cwd_unmeasured_timeout`, `cwd_unmeasured_io`, `cwd_unmeasured_cancelled`
   (S §6.4; diagnostic only; at most one unmeasured reason and no simultaneous
@@ -3393,7 +3560,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `truncated`}; `F` {`text`, `bits`}; `u64`/`u128` as decimal strings.
   Test verdicts (§2.5): `passed`,
   `wrong_answer`, `unchecked`, `checker_failed`, `wall_deadline`,
-  `output_budget`, `signal`, `nonzero_exit`, `cancelled`,
+  `output_budget`, `memory_limit`, `signal`, `nonzero_exit`, `cancelled`,
   `infrastructure`, `not_run{reason}`, `internal_error{invariant}` (with
   `internal_policy_error`), `presentation_error`, `scored`,
   `session_limit`, `idle`. `judge_failed.class`: `declared_fail`,
@@ -3405,7 +3572,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `report_too_large`, `report_undecodable`, `report_malformed`,
   `report_schema`, `points_invalid`, `disagreement`, `tout_missing`,
   `tout_not_regular`, `tout_unreadable`, `tout_too_large`, `signal`,
-  `exit_code`, `wall_deadline`, `output_budget`, `dialogue_output`,
+  `exit_code`, `wall_deadline`, `output_budget`, `memory_limit`, `dialogue_output`,
   `peer_allowance_expired`, `invalid_input`, `validation_failed`.
   `validation`: `execution`, `profile`, `outcome` (`valid`, `invalid`,
   `validation_failed`, `validator_failed`, `not_run`), `stderr`. `Judge`:
@@ -3421,7 +3588,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `not_attempted`.
 - `session` (§4.6): `policy` (`interactive_v7`), `checking`, `mode`,
   `verdict` (`passed`, `rejected{fail, role}`, `scored{raw, scale,
-  role}`, `wall_deadline`, `output_budget`, `runtime_error`,
+  role}`, `wall_deadline`, `output_budget`, `memory_limit`, `runtime_error`,
   `session_limit`, `idle`, `checker_failed{class, role, reason}`,
   `unchecked{reason: checking_unverified}`, `cancelled`,
   `infrastructure`, `internal_policy_error`), `decided_by`
@@ -3441,9 +3608,9 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `started{role}`, `not_started{role, reason {kind, code, text}}`,
   `checker_skipped{reason}` (`not_eligible`, `cancelled`),
   `stop_requested{role, cause}` (`own_limit{limit}`: `wall`,
-  `dialogue_output`; `peer_allowance_expired`, `session_limit`, `idle`,
+  `dialogue_output`, `memory`; `peer_allowance_expired`, `session_limit`, `idle`,
   `teardown{reason}`: `peer_decided`, `cancel`, `infrastructure`),
-  `cancel_requested`, `root_exited{role, status, provenance}`
+  `cancel_requested`, `root_exited{role, status, provenance, memory_limit: bool}`
   (`natural`, `stopped{by}`), `cleanup_result{role, cleanup}`,
   `validation_done{role, outcome}` (`ok{result}`, `failed{class,
   reason}`, `unverified`, `not_read`), `authority_complete{result}`,
@@ -3458,7 +3625,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `pre_delivery_exit` {`code`, `reraise` (`sigint`, `sigterm`, `null`)},
   `counts` {`primary`, `hooks` (`Cov`: `planned`, `started`,
   `not_started`, `transferred`, `skipped`, `admitted`, `invalid`),
-  `tests`, `by_verdict` (one `u32` per §2.5 token, 16 members),
+  `tests`, `by_verdict` (one `u32` per §2.5 token, 17 members),
   `by_class` (one per §2.2 class token, `skipped`, `unknown`)},
   `internal` {`invariant`, `locus` (`job`, `build`, `execution{index}`,
   `test{test}`, `phase{phase}`), `message`}, `score` (`points{aggregation,
@@ -3466,7 +3633,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   Job verdicts (§2.7, §2.14): `internal_error`, `infrastructure`,
   `cancelled`, `submit_version_mismatch`, `submit_failed`,
   `build_failed`, `wall_deadline`, `session_limit`, `idle`,
-  `output_budget`, `signal`, `nonzero_exit`, `checker_failed`,
+  `output_budget`, `memory_limit`, `signal`, `nonzero_exit`, `checker_failed`,
   `wrong_answer`, `presentation_error`, `unchecked`, `no_tests`,
   `scored`, `passed`, `succeeded`, `stress_cleanup_failed`,
   `candidate_failure`, `judge_failure`, `oracle_failure`,
@@ -3684,7 +3851,7 @@ final envelope `report` {`report`}.
   → 9; 9 site → 12; 10 `infrastructure`, `stress_cleanup_failed` → 10;
   11 `build_failed`, `submit_failed` → 3; 12 `checker_failed`,
   `judge_failure`, `oracle_failure`, `validator_failure`,
-  `generator_failure` → 5; 13 `wall_deadline`, `output_budget`,
+  `generator_failure` → 5; 13 `wall_deadline`, `output_budget`, `memory_limit`,
   `signal`, `nonzero_exit`, `wrong_answer`, `session_limit`, `idle`,
   `presentation_error`, `candidate_failure` → 1; 14 `unchecked`,
   `no_tests`, `no_iterations` → 4; 15 `scored` not full → 1; 16 → 0.

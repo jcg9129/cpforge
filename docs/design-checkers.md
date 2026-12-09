@@ -46,7 +46,7 @@ pub enum CheckerFailClass {
     ProtocolUnsupported,  // outcome, exit code or attribute outside the profile
     ReportInvalid,        // missing, malformed, oversized, undecodable, disagreeing report
     ArtefactInvalid,      // tout missing or oversized (§6.4)
-    Crashed,              // signal, own limit, peer-allowance expiry
+    Crashed,              // signal, own limit, Linux memory evidence, peer-allowance expiry
     TestDataError,        // answer/validator problems detected by cpf
 }
 ```
@@ -101,7 +101,8 @@ interactor <input> <tout>   <answer> <report> -appes
   diagnostics only. **No fallback to stderr.**
 - **Staged validation**; the first failing stage decides, and nothing
   is inferred from an invalid or partial document:
-  1. execution facts of the judge process (own limit, signal,
+  1. execution facts of the judge process (own limit, signal, Linux
+     `RootExited{Natural, memory_limit: true}` regardless of status, or
      peer-allowance expiry → `Crashed`; a judge that cannot start is
      infrastructure, E §6.4), decided before reading anything (§6.1 rule 5);
   2. report present, size ≤ 64 KiB, declared encoding decodable →
@@ -119,7 +120,8 @@ interactor <input> <tout>   <answer> <report> -appes
 ### 2.2 `simple` checkers
 
 `checker <input> <output> <answer>`. Exit 0 = OK, 1 = WA; other codes,
-signals, own limits → `Crashed`. Message: stderr (1 KiB kept). Exit status
+signals, own limits, or Linux memory evidence (§6.1 rule 5.1) → `Crashed`
+(memory evidence overrides exit 0/1). Message: stderr (1 KiB kept). Exit status
 cannot reveal intent (an unhandled exception with exit 1 looks like WA); the
 profile description says so, and authors who need the distinction use
 `testlib` or a wrapper. Not available for interactors.
@@ -134,6 +136,10 @@ verdict:
   are indistinguishable)", with stderr kept.
 - profile `simple` (in the validator role): `validator <input>` and stdin;
   exit 0 valid, 1 invalid, anything else validator error.
+
+Memory class evidence precedes the exit-code rules: even raw exit 0
+with `memory_limit` is `validation_failed` for `testlib`, or a validator
+crash for `simple` (report contract §2.11 B5/B7).
 
 The profile names are the checker's (C §9.1.2); what they mean depends on
 the role they are declared for.
@@ -346,18 +352,21 @@ positions:
 | `CheckerSkipped { reason }` | `NotEligible` \| `Cancelled` | initial feature release |
 | `StopRequested { role, cause }` | see below | supervisor |
 | `CancelRequested` | — (at most one: later requests are not facts) | supervisor |
-| `RootExited { role, status, provenance }` | E `Termination`; `Natural` \| `Stopped(obs_seq)` | supervisor |
+| `RootExited { role, status, provenance, memory_limit }` | E `Termination`; `Natural` \| `Stopped(obs_seq)`; `bool` (Linux evidence, item 4) | supervisor |
 | `CleanupResult { role, cleanup }` | E §4.4 `Cleanup` | supervisor |
 | `ValidationDone { role, outcome }` | see below | initial feature release |
 | `AuthorityComplete { result }` | `Passed` \| `Failed` \| `Scored` | initial feature release |
 | `Infrastructure { detail, suppressed }` | detail kind + text; count of later conditions (`u32`, saturating) | supervisor |
 
 `StopRequested` records a **policy trigger**, not proof that a kill occurred
-(§5.5: a late dialogue-cap breach has no kill). Stop causes: `OwnLimit(Wall | DialogueOutput)`, `PeerAllowanceExpired`,
+(§5.5: a late dialogue-cap breach has no kill). Stop causes: `OwnLimit(Wall | DialogueOutput | Memory)`, `PeerAllowanceExpired`,
 `SessionLimit`, `Idle` (**decisive** causes), and `Teardown(PeerDecided |
-Cancel | Infrastructure)` (never decisive). Memory limits are not stop causes:
-an address-space limit makes allocation fail inside the program, which then
-exits or dies like any other program (E §7).
+Cancel | Infrastructure)` (never decisive). A macOS sampled stop emits
+`OwnLimit(Memory)` before signalling. Its peer gets `Teardown(PeerDecided)`
+after that decisive fact; Linux memory evidence similarly permits peer
+teardown after its decisive natural exit (item 4). An address-space limit
+only makes allocation fail inside the program; that alone is no memory
+evidence (E §7).
 
 `ValidationDone` outcomes: `Ok(Passed | Failed | Scored)` (only these three
 `CheckResult` variants), `Failed(DeclaredFail | ReportInvalid |
@@ -379,14 +388,26 @@ judge's validated exit 3 / `fail` is `Failed(DeclaredFail)`.
    (`PeerDecided`), a `CancelRequested` (`Cancel`) or an `Infrastructure`
    fact (`Infrastructure`) already in the record.
 4. **Exit and cleanup.** Every started role gets one `RootExited`, then one
-   `CleanupResult`.
+   `CleanupResult`. After observing a Linux root exit, read the leaf
+   `memory.events.local` before recording `RootExited` (E §4.1). Its
+   `memory_limit` is true iff that read succeeds with both `oom > 0` and
+   `oom_kill > 0`; false without a run cgroup or when counters are
+   unavailable/unreadable, with the reason noted in the run. Freeze this
+   evidence before recording the fact, regardless of root status (exit 0
+   after a child OOM included). Other platforms set it false; macOS uses
+   the stop fact. `memory_limit: true` is allowed with `Stopped(n)`, but
+   adds no decisive fact: the stop came first and keeps its decisiveness.
 5. **Validation.** Every **started judge** (I, and the checker when
    started) gets exactly one `ValidationDone`, recorded after its
    `CleanupResult`, decided by the first rule that applies:
-   1. root `Stopped` (any cause), or `Natural` with a crash status (a signal
+   1. root `Stopped` (any cause), or `Natural` with `memory_limit: true`
+      (whatever its status), or `Natural` with a crash status (a signal
       or abnormal termination; for `simple`, also an exit code other than
-      0 and 1, §2.2) → `NotRead`; the stop or crash is the judge's decisive
-      fact (or, for `Teardown`, none);
+      0 and 1, §2.2) → `NotRead`; no report or `tout` is read. The stop
+      or natural crash is the judge's decisive fact (or, for `Teardown`,
+      none). `OwnLimit(Memory)` and a natural memory exit give
+      `CheckerFailed{Crashed, role, reason: memory_limit}`; the latter is
+      one crash fact even when its status also signals a crash;
    2. cleanup `Incomplete` → `NotRead` (step 1 decides: infrastructure);
    3. cleanup `Unverified` → `Unverified`; nothing is read (§6.4);
    4. cleanup `Confirmed`: read the report (and, for I, `tout`) and run
@@ -406,7 +427,9 @@ judge's validated exit 3 / `fail` is `Failed(DeclaredFail)`.
    closed: a role is closed by its `NotStarted`, or by its `CleanupResult`
    (for I, followed by its `ValidationDone`). Eligible iff the record so
    far has no `Infrastructure`, no decisive fact (§6.2 table), no
-   `CancelRequested`, and `ValidationDone{I, Ok(Passed)}`. Eligible → start
+   `CancelRequested`, and `ValidationDone{I, Ok(Passed)}`. Natural memory
+   exits of either S or I are decisive, so cannot admit a checker; a
+   memory-stopped I is `NotRead` and cannot admit one either. Eligible → start
    (`Started` or `NotStarted`); otherwise `CheckerSkipped{Cancelled}` if a
    `CancelRequested` exists, else `CheckerSkipped{NotEligible}`.
 7. **Authority.** `AuthorityComplete` is recorded **iff** its prerequisites
@@ -414,7 +437,11 @@ judge's validated exit 3 / `fail` is `Failed(DeclaredFail)`.
    - mode `interactor`: `ValidationDone{I, Ok(Passed | Scored)}`;
    - modes `checker`, `interactor+checker`: `ValidationDone{I, Ok(Passed)}`
      and `ValidationDone{checker, Ok(r)}` for any `r`.
-   Its result is the completing `ValidationDone`'s result.
+   Its result is the completing `ValidationDone`'s result. Rule 5.1
+   precludes an `Ok` validation or authority completion from a stopped
+   judge or a judge with a natural memory exit. If S's memory exit leads
+   to peer teardown and I is `NotRead`, no authority completion is required;
+   if I independently validates successfully, the iff rule still applies.
 8. **Infrastructure.** At most one fact: the first condition; later ones
    increment `suppressed`. E §6.4 infrastructure conditions visible in other
    facts (non-cancel `NotStarted`, cleanup `Incomplete`, status `Unknown`)
@@ -433,14 +460,18 @@ Every fixed field is bounded (integers ≤ 20 digits, enum tags from a fixed
 list; `Scored` values in **canonical** form, rendered from the fixed-point
 value of §4 without leading zeroes or trailing fractional zeroes, so
 ≤ 10 integer + 1 + 9 fractional = 20 characters), so a fact without text is
-≤ 512 bytes; the
-only text fields, the `NotStarted` reason text (e.g. an I/O error message)
+≤ 512 bytes (including the required `RootExited.memory_limit`: the
+root-exit encoding at maximum scalar widths is 250 bytes, including
+`memory_limit: false`); the only text fields, the `NotStarted` reason text (e.g. an I/O error message)
 and `Infrastructure.detail`, are ≤ 256
 bytes **after** JSON escaping (truncated at an escape boundary, with
-`truncated: true`). 17 × (512 + 256) = 13 056 bytes ≤ **16 KiB**. A test
+`truncated: true`). The fact payload sum is
+17 × (512 + 256) = 13 056 bytes; including array brackets and 16 commas
+gives **13 074 bytes ≤ 16 KiB**. A test
 serialises the largest instance of every variant and asserts both figures.
 
-**Same-wakeup order** (`obs_seq` of facts delivered by one wakeup):
+**Same-wakeup order and trigger arbitration** (the single total order,
+also used by E §6.3 for batch runs; `obs_seq` of facts delivered by one wakeup):
 **repeatedly record the smallest currently eligible fact** by kind, then stop
 subcause, then role; a fact is *eligible* once all its causal prerequisites
 are already recorded. Prerequisites: `RootExited` after the role's `Started`
@@ -451,11 +482,22 @@ contract items 3 and 5–8 (teardown after its cause, `ValidationDone` after
 condition it reports); `NotStarted{CancelledBeforeStart}` after
 `CancelRequested`. Kind order, exhaustive over the variants above:
 `NotStarted` < `RootExited` < `CleanupResult` < `ValidationDone` <
-`AuthorityComplete` < `CheckerSkipped` < `Started` < `StopRequested` by cause
-(`OwnLimit(Wall)` < `OwnLimit(DialogueOutput)` < `PeerAllowanceExpired` <
-`SessionLimit` < `Idle` < `Teardown(PeerDecided)` < `Teardown(Cancel)` <
-`Teardown(Infrastructure)`) < `CancelRequested` < `Infrastructure`; role
-order `S < I < checker`. The selection is a deterministic topological order,
+`AuthorityComplete` < `CheckerSkipped` < `Started` < `CancelRequested` <
+`StopRequested` by cause
+(`OwnLimit(Wall)` < `OwnLimit(DialogueOutput)` < `OwnLimit(Memory)` <
+`PeerAllowanceExpired` < `SessionLimit` < `Idle` < `Teardown(PeerDecided)` <
+`Teardown(Cancel)` < `Teardown(Infrastructure)`) < `Infrastructure`; role
+order `S < I < checker`, then stream `stdout < stderr` if applicable.
+For trigger arbitration, cancellation uses the `CancelRequested` position;
+E's `WallDeadline`, `OutputBudget(stream)` and `MemorySampleLimit` use
+the corresponding own-limit positions (output budget shares the dialogue
+output position). Batch runs use this order restricted to their triggers;
+interactive runs include all session triggers. A ready wall deadline
+participates even if its timer callback has not run: an already overdue
+live role gets its wall stop before a simultaneous memory sample. The first
+committed trigger for a role wins across wakeups (E §6.3). Cancellation
+precedes stops here so same-wakeup arbitration agrees with E's existing
+cancellation priority. The selection is a deterministic topological order,
 so it has no cycles. Exits before timers matches E §6.3: a timer that fires
 is preceded by the non-blocking exit check, so an exit already available is
 ordered first.
@@ -477,10 +519,13 @@ closed records. Positions are `decision_pos`.
 |---|---|
 | `StopRequested{S, OwnLimit(Wall)}` | TLE |
 | `StopRequested{S, OwnLimit(DialogueOutput)}` | OLE |
+| `StopRequested{S, OwnLimit(Memory)}` | `memory_limit` |
 | `StopRequested{S, PeerAllowanceExpired}` | TLE ("did not exit after the interactor finished") |
-| `RootExited{S, Natural}` with nonzero exit or a signal, not normalised (§6.5) | RE |
-| `StopRequested{I or checker, OwnLimit(_) or PeerAllowanceExpired}` | `CheckerFailed{Crashed}` |
-| judge `RootExited{Natural}` with a crash status (rule 5.1) | `CheckerFailed{Crashed}` |
+| `RootExited{S, Natural, memory_limit: true}` (any status) | `memory_limit` |
+| `RootExited{S, Natural, memory_limit: false}` with nonzero exit or a signal, not normalised (§6.5) | RE |
+| `StopRequested{I or checker, OwnLimit(_) or PeerAllowanceExpired}` | `CheckerFailed{Crashed}` (memory stop: role and reason `memory_limit`) |
+| judge `RootExited{Natural, memory_limit: true}` (any status) | `CheckerFailed{Crashed, role, reason: memory_limit}` |
+| judge `RootExited{Natural, memory_limit: false}` with a crash status (rule 5.1) | `CheckerFailed{Crashed}` |
 | `StopRequested{_, SessionLimit}` | `session_limit` (shown as TLE (session)) |
 | `StopRequested{_, Idle}` | `idle` |
 | `ValidationDone{_, Failed(class)}` | `CheckerFailed{class}` (incl. `DeclaredFail`) |
@@ -498,16 +543,20 @@ S fact is evidence only.
 role's `StopRequested`; a `NotStarted{_, CancelledBeforeStart}` has a
 `CancelRequested` before it; **decisive facts have pairwise distinct
 `decision_pos`** (rule 5.1 makes a judge's crash and its `ValidationDone`
-exclusive, and every other decisive fact has its own `obs_seq`), so no tie
+exclusive; the memory/non-memory exit rows are mutually exclusive, and
+every other decisive fact has its own `obs_seq`), so no tie
 order between decisive facts is needed; the §6.1 bound. A
 `ValidationDone{_, NotRead}` after a `Confirmed` cleanup of a judge that
-exited naturally **without** a crash status (so rule 5.1 does not apply) is
+exited naturally with `memory_limit: false` **without** a crash status
+(so rule 5.1 does not apply) is
 valid iff the record has an `Infrastructure` fact (rule 5.4 extraction
 failure). That the fact is recorded at or before that `ValidationDone`'s
 wakeup is a producer obligation like the same-wakeup order: the record
 carries no wakeup boundaries, and `Infrastructure` sorts last in a wakeup,
 so step 0 checks only its presence; a `NotRead` from
-rule 5.1, a crash deciding, needs no such fact. Items 1
+rule 5.1, a stop or natural crash (including memory) deciding, needs no such
+fact. `RootExited.memory_limit` must be a boolean on every exit; true on
+`Stopped(n)` is valid and does not replace that stop or decide again. Items 1
 and 6 are unchanged: only a planned follow-up checker that never started
 gets `CheckerSkipped` (`Cancelled` before `NotEligible`).
 
@@ -526,13 +575,17 @@ gets `CheckerSkipped` (`Cancelled` before `NotEligible`).
    - Else the `AuthorityComplete` result (`Passed` → OK; `Failed` → WA/PE;
      `Scored` → score).
 
+No finalized run summary is consulted or reconciled after reduction; all
+memory decisions are facts in this closed input.
+
 **Completeness** (why step 4 needs no catch-all): with no
 `Infrastructure`, no decisive fact and no `CancelRequested`, the record has
 no `Teardown` stop (contract item 3) and no other stop (all decisive), so
 every started root is `Natural`; no role is `NotStarted` (infrastructure or
-cancel); S exited 0 or normalised (else RE); each judge exited with a
-non-crash status (else decisive), so its `ValidationDone` came from rule 5.3
-or 5.4, and being non-decisive it is `Ok`, with I's result `Passed` or
+cancel); S has `memory_limit: false` and exited 0 or normalised (else
+memory/RE); each judge has `memory_limit: false` and exited with a
+non-crash status (else decisive), so its `ValidationDone` came from rule
+5.3 or 5.4, and being non-decisive it is `Ok`, with I's result `Passed` or
 `Scored` (I's rejection is decisive). Mode `interactor`: contract item 7
 requires `AuthorityComplete`. Checker modes: I's `Scored` would be
 `Failed(ProtocolUnsupported)` (§6.3), so I is `Ok(Passed)`; item 6 makes the
@@ -549,8 +602,8 @@ infrastructure, which decide instead.
 
 | Event record | Decided by | Verdict |
 |---|---|---|
-| I hits its own deadline or dialogue cap | step 2 | `CheckerFailed{Crashed}` |
-| S hits a limit; I subsequently accepts | step 2, S `OwnLimit` (earlier) | TLE/OLE |
+| I hits its own deadline, dialogue cap or memory limit | step 2 | `CheckerFailed{Crashed}` |
+| S hits a limit; I subsequently accepts | step 2, S `OwnLimit` (earlier) | TLE/OLE/MLE |
 | S hits wall and dialogue cap in one wakeup | contract item 2: `OwnLimit(Wall)` recorded | TLE |
 | S exits nonzero; I then stopped by teardown | step 2, S natural crash; I `NotRead` | RE |
 | S exits 0; I exceeds the peer allowance | step 2 | `CheckerFailed{Crashed}` |
@@ -608,7 +661,9 @@ modes reduce identically; they differ in the author's semantic contract
 
 - `tout` is a fresh empty file created by cpf per session.
 - Authoritative checking requires I's containment cleanup `Confirmed`
-  (E §4.4), so no surviving writer can change `tout` while it is read. With
+  (E §4.4), so no surviving writer can change `tout` while it is read.
+  Rule 5.1 applies first: a stopped judge or natural memory exit is
+  `NotRead`, with its stop/exit decisive as specified there. Otherwise with
   `Unverified` the verdict is `Unchecked{CheckingUnverified}` (§6.1 rule 5.3);
   an optional diagnostic checker run is evidence, never OK.
 - Missing `tout` (deleted by I) or larger than its cap →
@@ -625,8 +680,8 @@ modes reduce identically; they differ in the author's semantic contract
   is recognisable; an `EPIPE` turned into exit 1, or any Windows exit code,
   is not, and cpf does not pretend otherwise.
 - **Normalisation:** an S death by `SIGPIPE` whose `RootExited` comes after
-  I's `RootExited`, where I's result is `Passed`/`Scored` and the problem
-  declares `early_reader_close = true`, is treated as exit 0. In every other
+  I's `RootExited`, with S's `memory_limit: false`, where I's result is
+  `Passed`/`Scored` and the problem declares `early_reader_close = true`, is treated as exit 0. In every other
   case it is an ordinary signal (RE if decisive).
 - After a valid rejection, a later SIGPIPE is secondary (step 2 ordering).
 - cpf ignores `SIGPIPE` itself; children start with the default disposition
@@ -680,11 +735,13 @@ changes the stored result.
   2. *cancelled*: a generator or validator run cancelled, cancellation
      before the iteration's first admission, or either session `cancelled`;
   3. *generator / validator failure*: before any session;
-  4. *judge failure*: either session `CheckerFailed{…}` or `Unchecked{…}`;
+  4. *judge failure*: either session `CheckerFailed{…}` (including a
+     judging role's memory stop or natural memory exit) or `Unchecked{…}`;
   5. *oracle failure*: the reference fails the success predicate (any
-     S-side verdict);
+     S-side verdict, including `memory_limit`);
   6. *candidate failure*: the candidate verdict is WA, PE, RE, TLE, OLE,
-     `session_limit`, `idle`, or a score below the declared threshold;
+     `memory_limit`, `session_limit`, `idle`, or a score below the declared
+     threshold;
   7. *pass*: otherwise.
   Every terminal verdict maps to exactly one class. Only candidate failures
   are reported as bugs in the solution (exact rows: stress contract §4.2).
@@ -804,7 +861,11 @@ no Windows result is claimed.
 15. Cancellation during a blocked forward: bounded shutdown (E §10.1).
 16. Same-wakeup ordering: injected simultaneous exit and timer facts get
     `obs_seq` by the §6.1 selection rule; two triggers for one role in
-    one wakeup (wall and dialogue cap) record only `OwnLimit(Wall)`.
+    one wakeup use the single total order in §6.1, including memory,
+    cancellation and each interactive trigger; only the winning stop is
+    recorded. Inject PID reuse and incomplete samples as in E §10.4. A
+    Linux exit 0 after child OOM records memory evidence before peer
+    teardown, with no synthetic own-limit stop.
 17. Echo-interactor latency benchmark (10⁵ tiny exchanges), both modes;
     numbers recorded, no threshold.
 18. Leak checks over repeated sessions (E §10.2).

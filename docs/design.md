@@ -59,9 +59,9 @@ sandbox), redistributing statements, judge-equivalent timing.
    draft pre-release comes first, once fetching and batch checkers work on
    Linux and macOS; its report schema already holds every variant of the
    release, so later parts only fill them in. Not in this milestone, each
-   refused explicitly when asked for: `--jobs N`, a build cache, cgroup
-   accounting, subtasks, output-only and multi-case problem kinds, stress
-   shrinking, byte-stream replay and per-test checker overrides.
+   refused explicitly when asked for: `--jobs N`, a build cache, subtasks,
+   output-only and multi-case problem kinds, stress shrinking, byte-stream
+   replay and per-test checker overrides.
 3. **TUI** over the same job API: problem navigation, tests, bounded logs,
    diff, cancellation, stress status.
 4. **Incremental adapters**, each when its access and parser coverage are
@@ -260,12 +260,12 @@ judge limits and local enforcement limits are separate fields.
 
 ### 6.2 Supervisor
 
-- Wall-clock deadline always. Unix: process group (later also a cgroup
+- Wall-clock deadline always. Unix: process group (plus a Linux cgroup
   when delegated) killed on timeout/cancellation, with a bounded pipe-drain
   shutdown; descendants that leave the group (setsid, daemonise) are a
-  documented limitation. Windows: the process is created inside its Job
-  Object (no spawn-then-assign race), kill-on-close. Inherited pipe handles
-  cannot keep a run alive past the drain deadline.
+  documented limitation outside cgroup runs. Windows: the process is
+  created inside its Job Object (no spawn-then-assign race), kill-on-close.
+  Inherited pipe handles cannot keep a run alive past the drain deadline.
 - stdout/stderr drained concurrently and strictly capped (compiler and
   checker output too); retained run artifacts are capped; files a program
   writes itself are only monitored best-effort (no quota promise). The one
@@ -277,16 +277,22 @@ judge limits and local enforcement limits are separate fields.
   declared input is staged into the solution run's own directory and the
   output file collected from it; a shared working directory with file-based
   I/O is a configuration error).
-- Memory: Linux reports peak RSS (`wait4`) and enforces with `RLIMIT_AS` only
-  when asked (address space, documented as such); a later version uses
-  delegated cgroup v2 when available for tree accounting (`memory.peak`,
-  named as cgroup memory).
-  Windows reports peak working set and enforces Job Object commit limits,
-  named as such. macOS reports a named, validated metric; enforcement limited.
-  `cpf doctor` prints what this machine supports.
+- Memory: Linux keeps `wait4` peak RSS and optional `RLIMIT_AS` (address
+  space). When delegated, cgroup v2 adds simultaneous charged peak memory
+  (`memory.peak`) and optional `memory.max`; swap is disabled only when
+  available and read back, otherwise explicitly `not_limited`. Interface
+  probes select fallback and report why. Cgroup teardown covers descendants
+  still in the subtree even after process-group escape. macOS reports the
+  root lifetime peak physical footprint if the zombie read validates,
+  otherwise a partial sampled root peak; optional sampled memory limits
+  use the group footprint sum with a 10 ms target and unbounded overshoot.
+  Neither mechanism is a sandbox. Windows keeps peak working set and Job
+  Object commit limits. `memory_limit` (`MLE`) requires the evidence in
+  execution contract §6.4; address-space failures keep ordinary outcomes.
+  `cpf doctor` prints probed capabilities and reasons (execution §7.2).
 - Tests run sequentially (timing-sensitive). A later `--jobs N` would be an
-  explicit throughput mode; until then it is refused, as is cgroup
-  accounting. Sanitizer profiles are diagnostic.
+  explicit throughput mode; until then it is refused. Sanitizer profiles
+  are diagnostic.
 
 ### 6.3 Comparators
 

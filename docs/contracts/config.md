@@ -108,7 +108,7 @@ optional `build`, a stage table or `false`, and `run`),
 **Stage table** (build, run, global, profile and problem stages): `argv`,
 `shell = { interpreter, script, args }`, `cwd`, `env`, `env_remove`,
 `deadline_s`, `stdout_cap`, `stderr_cap`, `limits = { address_space,
-job_commit }` (§4.1, §7). **Command table**: the stage fields plus
+job_commit, cgroup_memory, sampled_memory }` (§4.1, §7). **Command table**: the stage fields plus
 `needs_build`, `for_each_test`, `repeat`, `keep_going` (booleans except
 `repeat`, §8) and `stdin`, plus platform overlays. `stdin` elsewhere is an
 error. `run = false` is an error.
@@ -820,7 +820,7 @@ configuration alone does not report it.
 | `deadline_s`, durations | number or `"500ms"`/`"2s"`/`"1m"` | s | 1 ms | 24 h | error | half up to ms |
 | `stdout_cap`, `stderr_cap` | integer or size string | bytes | 1 | 1 TiB | error | none (integers) |
 | `job_bytes`, `workspace_bytes`, `cwd_bytes`, `build_bytes` | integer or size string | bytes | 1 | 1 PiB | error | none |
-| `limits.address_space`, `limits.job_commit` | integer or size string | bytes | 1 page | platform max | error | up to page size (execution contract §7.2) |
+| `limits.address_space`, `limits.job_commit`, `limits.cgroup_memory`, `limits.sampled_memory` | integer or size string | bytes | 1 page | platform max | error | up to page size (execution contract §7.2) |
 | `keep_jobs` | integer | – | 1 | 100 000 | error | – |
 | `repeat` | integer | – | 1 | 1000 | error | – |
 
@@ -843,10 +843,43 @@ configuration alone does not report it.
 limits = { address_space = "1GiB" }     # explicit local mechanism (execution contract §7.2)
 ```
 
-`address_space` (Linux) and `job_commit` (Windows). Validated for the active
-platform only (phase 3): a limit that is active here but unsupported is an
-error; other platforms' overlay values are checked structurally. `limits =
-{}` clears. Published judge limits never become local limits implicitly.
+`address_space` and `cgroup_memory` (Linux), `sampled_memory` (macOS),
+and `job_commit` (Windows). `cgroup_memory = "512MiB"` requests
+`memory.max` in a delegated run cgroup; `memory.swap.max = 0` is installed
+and read back when swap accounting exists, else reported `swap:
+not_limited`. Missing delegation/controller/required interfaces is
+unsupported; no fallback limit is substituted. Missing `memory.peak` alone
+does not prevent enforcement. `sampled_memory = "512MiB"` limits the sum
+of current physical footprints of processes still in the group, with a
+10 ms target interval; it is sampled and can miss spikes or group escapes,
+with unbounded overshoot (execution contract §4.2).
+
+All accept positive integer bytes or §7.1 size strings, with no fractional
+sizes. For page size P, round up using checked integer arithmetic:
+`normalised = ((bytes - 1) / P + 1) * P`; reject overflow and values at or
+above the platform maximum. For the new kinds that maximum is `u64::MAX`
+(the cgroup textual value `max` is never accepted as a finite limit).
+At most one value per kind, at most two active limits (Linux address space
+plus cgroup memory; one on macOS or Windows).
+
+Validated for the active platform only (phase 3): a limit that is active here but unsupported is an
+error (`UnsupportedLimit`, exit 7, no run admitted); the same unsupported
+request at the supervisor boundary is `NotStarted{UnsupportedLimit}`
+(for cgroup support/delegation lost after successful planning, the
+post-admission rule below applies).
+For explicit `cgroup_memory`, unsupported capability or absent delegation
+found while planning is a phase-3 refusal (7), before admission. After
+admission, failed delegation setup (controller enabling, supervisor
+migration, leaf creation), installation/readback or child placement is that
+run's `NotStarted{Limit(errno)}`; retain partially created ownership
+resources for the cleanup service. Do not turn it into a planning refusal
+or silently fall back. Without a configured cgroup limit, any probe or
+parent-side setup failure selects the non-cgroup path with the `reason`
+recorded (execution contract §4.1); child placement failure reported through
+the phase pipe still gives `NotStarted{Limit(errno)}`. Other per-run limit
+installation failures also give `NotStarted{Limit(errno)}`.
+`doctor` is informative only. Other platforms' overlay values are checked
+structurally. `limits = {}` clears. Published judge limits never become local limits implicitly.
 
 ### 7.3 Retention
 
@@ -1026,7 +1059,9 @@ repeat = 5
   with `--case`"), and so is a plan whose report reservation (report
   contract §3.7: 2 × the report bound of the plan) exceeds 256 MiB. Both
   are phase-3 errors (exit 7), checked after the run count, before
-  admission.
+  admission. The 256 MiB reservation cap applies to every job plan, including
+  comparison-only plans; the expanded memory summaries can make a plan
+  below 10 000 runs exceed it (report contract §3.7.2).
 
 ### 8.3 Hooks
 
@@ -1080,7 +1115,7 @@ enabled = true                         # master switch, default true
   hook) is a warning in the triggering report; a hook internal error is an
   internal failure of the job (report contract §2.6, status 70).
   `on_switch` hooks run as a job of kind `hook` (report contract §2.10). Its
-  ordinary failures (verdicts `wall_deadline`, `output_budget`, `signal`,
+  ordinary failures (verdicts `wall_deadline`, `output_budget`, `memory_limit`, `signal`,
   `nonzero_exit`, `infrastructure`) and its admission failures of class
   `workspace` or `config` are warnings and leave the status of `cpf switch`
   at 0; a cancellation selects the cancellation status and an internal
@@ -1388,7 +1423,7 @@ tests and judging. It succeeds iff every `good` solution's job verdict is
 `passed` (or `scored` with a full aggregate) and every `bad` solution's job
 has at least one test whose verdict is a solution verdict (`wrong_answer`,
 `presentation_error`, `wall_deadline`, `session_limit`, `idle`,
-`output_budget`, `signal`, `nonzero_exit`) or a non-full score; a `bad`
+`output_budget`, `memory_limit`, `signal`, `nonzero_exit`) or a non-full score; a `bad`
 solution that passes fails the command. Passing it does not prove the
 adaptive invariant. Both lists empty → phase-2 error for `cpf
 interactor-test`. The command line and its document are specified with
@@ -1536,6 +1571,22 @@ Each fixture asserts exact effective values, provenance and the resolved spec.
     admission (report contract §5).
 - Validation: a stage completed across layers; a wrong type in an overridden
   layer still reported; an inactive Windows limit on Linux accepted.
+- Memory limits: active `cgroup_memory` on Linux with/without delegation,
+  active `sampled_memory` on macOS, and both on unsupported platforms →
+  phase-3 validation; inactive overlays stay structural. Test integer and
+  binary/decimal units, zero/fractional/overflow/max values, exact page and
+  page + 1 rounding, two Linux kinds together, replace-as-unit `limits`
+  and `limits = {}`. Missing peak interface alone permits cgroup enforcement;
+  missing required interfaces or delegation in planning refuses (7) before
+  admission. Separate injected post-admission controller-enable,
+  supervisor-migration, leaf-create and readback failures with an explicit
+  limit → run `NotStarted{Limit(errno)}`, ownership kept for cleanup; no
+  phase-pipe record required for these parent-side failures. Without a
+  configured cgroup limit, any probe/parent setup failure → non-cgroup
+  fallback with reason. Separate failed/short child placement writes →
+  phase-pipe `NotStarted{Limit(errno)}` with no user code run or fallback.
+  A sampled limit inserts `PeakMemory`
+  once so reporting always includes sampler counters.
 - `status.values`: user `["wa"]` alone → effective
   `["wa"]`; user `["wa"]`, workspace `["x"]` → `["x"]`; workspace `[]` →
   `[]`; `["solved"]`, `["wa", "wa"]`, `["Wa"]`, `["a-"]`, `[1]`, 33 elements,

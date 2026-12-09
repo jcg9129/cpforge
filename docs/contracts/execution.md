@@ -85,7 +85,7 @@ honest weak guarantee to an unproven strong one.
   counts of iterations and runs are unbounded `u64`s; what a job holds at
   once is bounded by one live iteration (§3.3, stress contract §6.6).
 - **Root:** the process `cpf` creates. **Containment unit:** Unix process
-  group, Windows Job Object. **Tree:** the live members of the unit.
+  group (plus a delegated run cgroup on Linux when usable), Windows Job Object. **Tree:** the live members of the unit.
 - **Supervisor:** the per-run state machine. **Cleanup service:** one
   process-wide component owning resources that outlive their supervisor
   (§3.3).
@@ -100,8 +100,8 @@ exited**, **cleanup result**, and four milestones:
 4. **resources released:** every pipe, handle, thread, reservation and
    process identity of the run is gone.
 
-Unix process-group escape (`setsid`, daemonising) and processes reaped by
-someone else are documented limitations; this is not a sandbox.
+Unix process-group escape (`setsid`, daemonising) outside cgroup runs and
+processes reaped by someone else are documented limitations; this is not a sandbox.
 
 ## 2. Input type
 
@@ -220,7 +220,13 @@ wiring, not isolation: a judge can read other paths.
   environment or is the last argument, as declared.
 
 **Reading judge artefacts.** After the judge's capture is frozen and its
-cleanup has a result:
+cleanup has a result, apply execution stage 1 below before opening or
+extracting anything. In sessions, a stopped judge or a natural
+`RootExited{memory_limit: true}` is `NotRead` under checkers design §6.1
+rule 5.1, even with exit 0 and confirmed cleanup. Its own memory stop or
+natural memory exit is decisive before follow-up checker admission; a
+teardown stop keeps its existing nondecisive meaning. For a judge eligible
+to be read:
 
 - `report` is opened without following links, its type is checked on the
   opened handle, and it is read with a bounded read of at most 64 KiB + 1
@@ -328,8 +334,11 @@ error. The first failing stage decides; nothing is
 inferred from an invalid or partial document:
 
 1. **Execution facts** of the judge run, before anything is read: an own
-   limit (wall deadline, a `Kill` output breach, for the interactor its
-   dialogue cap), a signal, or peer-allowance expiry → `Crashed`; a judge
+   limit (wall deadline, a committed sampled memory stop, a `Kill` output
+   breach, for the interactor its dialogue cap), a natural Linux exit with
+   memory evidence frozen at root observation (§4.1, any status including
+   exit 0), a signal, or peer-allowance expiry → `Crashed` (memory reason
+   `memory_limit`); a judge
    that cannot start (`NotStarted` other than `CancelledBeforeStart`) is
    infrastructure (§6.4). Then the cleanup rule above.
 2. **Presence and decoding**: the report read above; an XML declaration at
@@ -373,7 +382,9 @@ message. A prebuilt binary built with custom exit remaps or the
 unexpected-EOF option cannot be detected from its output: the profile is a
 declared default and the report states `provenance: declared`.
 
-**`simple` checker** (checkers design §2.2): exit 0 → `Passed`, exit 1 →
+**`simple` checker** (checkers design §2.2): apply execution stage 1
+first, including memory evidence at any status → `Crashed`. Otherwise,
+exit 0 → `Passed`, exit 1 →
 `Failed{WrongAnswer}`, any other exit code, a signal or an own limit →
 `Crashed`; the message is the stderr (first 1 024 bytes kept). An exit
 status cannot reveal intent (an unhandled exception that exits with 1
@@ -381,7 +392,10 @@ looks like a wrong answer); authors who need the distinction use `testlib`
 or a wrapper. Not available for interactors.
 
 **Validators** (checkers design §2.3) run once per test, before that test's
-solution run, and never yield a solution verdict:
+solution run, and never yield a solution verdict. A run class
+`memory_limit` is `validation_failed` for `testlib` (B5), or a validator
+crash with reason `memory_limit` for `simple` (B7), even at raw exit 0.
+Otherwise:
 
 - `testlib`: exit 0 → valid; any other termination (exit code, signal, own
   limit) → "validation failed (invalid input and validator error are
@@ -449,8 +463,14 @@ the removal is confirmed; a failed removal is a `judge_scratch` warning
    any error other than `EINTR` from a consuming wait) clears it at once,
    sets status `Unknown` and cleanup `Unverified{ObserverFailed}`.
    Windows: `TerminateJobObject` is allowed while the run owns the job
-   handle, regardless of root state. Force exit uses only this capability,
-   never the state name.
+   handle, regardless of root state. For a Linux cgroup run, the registry
+   also owns a directory handle for cgroup signalling until verified empty;
+   normal kill requests and transfer apply cgroup teardown in addition to
+   any still-valid process-group signal. Cgroup cleanup remains valid
+   independently of the pgid flag. Clearing that flag before reap never
+   authorises later numeric pgid use. Force exit uses only owned signalling
+   capabilities, never the state name; it does not wait for a recursive
+   cgroup walk (as with other physical cleanup at force exit).
 
 ### 3.2 Supervisor states
 
@@ -506,7 +526,7 @@ diagnose an absent `record.json`.
   stalled persistence thread to the cleanup service (§6.2), which holds it
   without a cleanup slot until the thread has exited. Per run, at admission: the
   Windows waiter, one sink worker per `File`/`Forward` stream, the stdin
-  forwarder in raw mode. Unix observers need no thread (pidfd / kqueue, or
+  forwarder in raw mode, and the macOS memory sampler (§4.2) when needed. Unix observers need no thread (pidfd / kqueue, or
   polling, §4.1).
   A solution run with `io.output` (§5.6) also gets,
   at admission, an **output-file worker**, credited and created like a
@@ -608,17 +628,100 @@ a non-blocking check of whichever observer the run actually has: pidfd
 
 ### 4.1 Linux (kernel ≥ 5.4)
 
+**Cgroup probe and process-wide initialisation.** Before the process's first
+spawn, resolve its actual cgroup v2 mount and own path from
+`/proc/self/cgroup` and `/proc/self/mountinfo`; probe interfaces, never
+`uname`. Recheck usability per job against the saved original mount/base,
+not a newly resolved `supervisor/` path. The sole-process check and migration
+apply only at initialisation; later jobs reuse that owner subtree.
+Usable delegation requires the `memory` controller in the parent's `cgroup.controllers`, writable own cgroup,
+no process there except cpf, permission to enable `+memory` in both
+`<own>/cgroup.subtree_control` and `<own>/cpf-<pid>/cgroup.subtree_control`,
+and writable `cpf-<pid>/cgroup.procs` (the common migration ancestor).
+A shared manager-owned cgroup is never rearranged. Supported examples:
+`systemd-run --user --scope -p Delegate=yes cpf …`, a container with a
+delegated writable subtree, or a CI-prepared directory.
+
+**Planning versus installation.** With an explicit `CgroupMemory` limit,
+unsupported capability, missing required interfaces or absent delegation
+found in phase-3 planning is a configuration refusal (`UnsupportedLimit`,
+exit 7), before admission. Planning probes do not enable controllers or
+move cpf. After admission, initialise once, serialised before any spawn:
+exclusively create `<own>/cpf-<pid>/supervisor`, move cpf there, then enable
+`+memory` in `<own>/` and `cpf-<pid>/`. This empties the internal nodes,
+satisfying cgroup v2's no-internal-processes rule. Controller enabling,
+supervisor migration, leaf creation and other installation failures after
+admission with a configured limit make that run `NotStarted{Limit(errno)}`,
+including capability/permission loss since planning; never fall back or
+reclassify that admitted run as a configuration refusal.
+
+Without a configured `CgroupMemory` limit, **any** probe or setup failure
+selects the non-cgroup process-group path (with optional `RLIMIT_AS`), with
+measurement `reason` recorded: `not_delegated` for unusable delegation,
+`interface_unavailable` for a required missing interface, `accounting_failed`
+for other setup errors. No partly configured leaf is used. Do not move
+other processes or leave partially enabled run admission. On every failed
+setup, retain the marker, lease and any created ownership resources for
+the cleanup service until safe release. If cpf was already moved, retain
+its supervisor directory until process exit; never move it back into an
+internal node with an enabled controller. Child placement is a separate
+child-side installation step during spawn: its phase-pipe failure is always
+`NotStarted{Limit(errno)}`, with no retry on the non-cgroup path.
+
+`ClipboardHelper` keeps its existing handoff/`Released` lifecycle and
+uses no run cgroup or memory sampler; its spec requests neither memory
+measurement nor local memory limit. If it is the process's first spawn
+and no leased job marker can be prepared, select the process-group
+fallback for that process before spawning; do not initialise cgroups later.
+
+Each ordinary run gets an exclusively created `cpf-<pid>/run-<n>` leaf (`n` a
+process-wide, monotonically increasing checked `u64`, never reused).
+Set and read back `memory.oom.group = 1` before placement, even without an
+explicit memory limit. Leaf setup follows the phase rules above:
+`NotStarted{Limit(errno)}` with a configured cgroup limit; otherwise fall
+back with the reason recorded and keep partial ownership for cleanup.
+
+**Ownership and recovery.** Cgroupfs cannot hold ordinary marker files.
+Keep the ownership marker in the job's existing leased run directory as
+`cgroup-owner.json` (≤ 4 KiB, within its metadata reservation), before
+moving cpf or creating any run leaf. Its JSON members, in order, are
+`version: 1`, `uid: u32`, `pid: u32`, `start_time_ticks: u64`
+(`/proc/<pid>/stat`), `boot_id` (the 36-byte boot UUID), `mount_id: u64`,
+`mount_root: ns`, `owner_path: ns` (absolute native paths, report contract
+§3.3). Integers use report wire types. Serialize and check the 4 KiB bound
+before mutation; failure follows the phase rules above (configured limit:
+post-admission `NotStarted{Limit(errno)}`; otherwise fallback with reason).
+Further jobs in this process refer to that first marker; keep its lease until all process-wide cgroup resources are
+released. Recovery, before initialisation, considers only markers under
+inactive job leases in this workspace. Open markers without following
+links; require a regular file owned by this uid, a supported version, and
+a matching mount/path and `cpf-<pid>` basename. Require a different boot
+id or proof that the recorded pid/start-time identity is gone; uncertainty
+means leave it alone. On the same boot, a live pid (including a reused pid
+with a different start time) is conservatively left alone. Require `cgroup.events populated 0` for the entire
+owner subtree. Only then remove empty descendants bottom-up and the stale
+owner, then its marker. Never kill stale members, adopt an unmarked
+name, or remove a live/reused-pid owner. Remove run leaves only after
+confirmed emptiness and final accounting reads; removal failure retains
+ownership for recovery, without changing a confirmed cleanup result.
+
 1. Admission (§3.3). Creation thread: open stdin source, create
-   stdout/stderr pipes (`O_CLOEXEC`, parent ends non-blocking).
-2. Commit, spawn with `Command`, `CommandExt::process_group(0)`. If an
-   address-space limit is requested, a `pre_exec` closure calls only
-   `setrlimit(RLIMIT_AS, …)` (async-signal-safe, no allocation). On failure it
-   writes a phase byte and `errno` to a CLOEXEC **phase pipe** created for
-   this spawn, then returns the error. When spawn returns `Err`, the creation
+   stdout/stderr pipes (`O_CLOEXEC`, parent ends non-blocking); for a cgroup
+   run pre-open the leaf's `cgroup.procs` CLOEXEC for writing.
+2. Commit, spawn with `Command`, `CommandExt::process_group(0)`. The
+   `pre_exec` closure writes exactly `0` to that pre-opened fd (self-placement,
+   kernel ≥ 5.4) before exec, and calls `setrlimit(RLIMIT_AS, …)` when
+   requested. Only async-signal-safe operations, no allocation; retry
+   `EINTR`, a short placement write is failure. This places the child before
+   any user code or descendants, without a spawn-then-move race.
+   On placement or limit failure write a phase byte and errno to a CLOEXEC
+   **phase pipe** created for this spawn, then return the error (short
+   write without errno uses `EIO`). When spawn returns `Err`, the creation
    thread reads the pipe without blocking: a phase record →
    `NotStarted{Limit(errno)}`; none → `NotStarted{CreateFailed{api: "spawn",
-   raw_error}}`. Inherited soft/hard limits are sampled at admission
-   and kept in `InstalledLimit`.
+   raw_error}}`. Inherited soft/hard address-space limits are sampled at
+   admission and kept in `InstalledLimit`. Close the placement fd on every
+   parent path; no descriptor survives exec except standard streams.
 3. Register the child (pid = pgid, signalling capability set). Close child
    ends.
 4. Observer: `pidfd_open(pid, 0)` (valid for an exited, unreaped child). On
@@ -630,20 +733,55 @@ a non-blocking check of whichever observer the run actually has: pidfd
    `EINTR` is retried; any other `waitid` error applies §3.1.6.
 5. Start stream readers (§5). Wait for: exit readiness, deadline timer,
    cancellation, budget-exceeded signal (§6.3 for simultaneous readiness).
-6. **Root exited** (RootObserved): `killpg(pgid, SIGKILL)`; `ESRCH` fine.
-   Cleanup verification (§4.4). Clear the signalling capability (§3.1.6),
+6. **Root exited** (RootObserved): after observing root exit and **before**
+   recording the session's `RootExited`, read the run leaf's
+   `memory.events.local` once, taking `oom` and `oom_kill` from that same
+   snapshot. Set `RootExited.memory_limit = (oom > 0 and oom_kill > 0)`
+   only on a successful read; otherwise false. With no run cgroup, missing
+   counters or a failed read, record respectively `memory_no_cgroup`,
+   `memory_events_unavailable` or `memory_events_unreadable` in run notes
+   (reserve the evidence-note slot, report contract §4.5). The frozen
+   snapshot also supplies batch memory evidence and the one structured
+   `oom_kill_observed{count: oom_kill, oom}` note when `oom_kill > 0`.
+   Counters are unsigned `u64` since exclusive leaf creation, with no
+   inherited baseline. Never use hierarchical `memory.events`. Both local
+   counters positive is the selected evidence rule, not proof of causality;
+   status 0 after a child OOM qualifies. A `Stopped` root may carry true,
+   but its earlier stop keeps its decisiveness. Use this frozen snapshot
+   when recording `RootExited`, before any peer `Teardown(PeerDecided)`
+   based on that natural memory exit; no Linux memory stop is invented.
+   Continue the run's own teardown with `killpg(pgid, SIGKILL)`; `ESRCH` fine.
+   For a cgroup run also write `1` to `cgroup.kill` when present (5.14+).
+   If absent, recursively enumerate descendant cgroups and their
+   `cgroup.procs`, SIGKILL every observed pid, and repeat the walk until
+   `populated 0` or the cleanup deadline. Do not restrict this walk to the
+   process group. Open a pidfd for each observed pid,
+   recheck its membership in this cgroup subtree while pinned, then use
+   `pidfd_send_signal`; never signal an unpinned or reused numeric pid.
+   A disappearing entry is retried; another kill failure is a supervisor
+   kill error. In full-record kill attempts, method tokens are
+   `cgroup_kill` or `cgroup_recursive_kill`; record one aggregated attempt
+   for the recursive operation (result at confirmation/deadline), within
+   the existing eight-attempt cap, rather than an unbounded per-pid log. Cleanup verification (§4.4).
+   Read final `memory.peak` before removing the empty leaf. Keep the
+   local-counter evidence frozen at root observation: later cleanup reads
+   cannot rewrite the fact, note or verdict. Unavailable accounting is
+   recorded as such, never inferred evidence.
+   Clear the signalling capability (§3.1.6),
    then `wait4(pid, WNOHANG)` (retry `EINTR`; `0` after readiness is
    `SupervisorError::Reap`, retried up to the reap deadline, then transfer
    with the root still owned; any other error applies §3.1.6) → status +
    rusage. State Reaped.
-7. **Deadline / cancellation / budget:** record trigger, `killpg(pgid,
+7. **Deadline / cancellation / budget:** record trigger, perform the cgroup
+   teardown of step 6 when applicable and `killpg(pgid,
    SIGKILL)`, wait for exit readiness up to the reap deadline, then step 6.
    No readiness → transfer with `ReapTimeout`; the cleanup service's polling
    thread reaps when the root exits.
 
 ### 4.2 macOS (13+)
 
-As Linux, with:
+Uses Linux’s process-group and phase-pipe lifecycle without cgroup setup,
+placement or teardown, with:
 
 - Step 4: one kqueue (CLOEXEC) per run; register `EVFILT_PROC`, `NOTE_EXIT`,
   `EV_ADD | EV_RECEIPT`. With `EV_RECEIPT` every change returns an `EV_ERROR`
@@ -652,9 +790,53 @@ As Linux, with:
   `SupervisorError::Register` and polling as on Linux.
   `EINTR` is retried. An exit event is accepted only with
   `filter == EVFILT_PROC`, `fflags & NOTE_EXIT`, `ident == pid`.
+- Exit observation MUST NOT reap: kqueue `NOTE_EXIT`, or
+  `waitid(P_PID, pid, WEXITED | WNOHANG | WNOWAIT)` on the polling path.
+  After observed exit, before any consuming `wait4`, attempt
+  `proc_pid_rusage(pid, RUSAGE_INFO_V4)` and read
+  `ri_lifetime_max_phys_footprint` for the zombie root. Bracket this
+  footprint read with the same `PROC_PIDTBSDINFO` identity/group checks
+  specified for samples below; failure makes the final read unavailable.
+  Accept only a zero return (success); never read fields after failure.
+  M2 must validate this sequence on macOS 13+ CI; an unavailable or failed zombie read uses the
+  sampled fallback (§7.1), never a fabricated final peak.
 - Step 6: `wait4(WNOHANG)` returning `0` right after `NOTE_EXIT`/`ESRCH` is
   retried with backoff up to the reap deadline; then transfer, and the cleanup
   service keeps polling (the root stays owned, §3.1.5).
+- With `PeakMemory` requested or `SampledMemory` configured, reserve one
+  sampler thread and its thread credit before creation (§3.3; failure is
+  `NotStarted{Worker}` or `CleanupCapacity`). Start sampling as soon as
+  creation returns, including an immediate first sample. A monotonic timer
+  targets **10 ms = 10 000 µs**, one sample at a time; after a delay skip
+  missed ticks (no catch-up burst). Stop new samples at exit observation or
+  a committed stop, join at a sample boundary before finalization; transfer
+  a still-running sampler and credit with the run at its existing deadline.
+  It never delays exit observation, cancellation or deadline enforcement.
+  Freeze its aggregate snapshot at logical-record finalization; a
+  transferred sampler cannot update the immutable record afterwards.
+- A sample enumerates `proc_listpids(PROC_PGRP_ONLY)` with §4.4's validated,
+  bounded enumeration, then reads each distinct listed pid once using
+  `proc_pid_rusage(RUSAGE_INFO_V4).ri_phys_footprint` (zero return required,
+  fields read only on success). **Bracket every footprint read** with
+  `proc_pidinfo(pid, PROC_PIDTBSDINFO, …)` before and after it; both calls
+  must return the complete structure, identify that pid with the same
+  start time (`pbi_start_tvsec`, `pbi_start_tvusec`), and have `pbi_pgid`
+  equal to this run's process group. A start-time/pid mismatch, departure
+  from the group, or failure of either identity check makes that process's
+  contribution missing and the whole sample incomplete, even if its
+  footprint read succeeded. Only a bracket-validated root read contributes
+  to its sampled peak. Sum validated current footprints with checked `u64`
+  addition. This is sequential, non-atomic, and not deduplicated for shared
+  pages. Vanished pids, failed footprint reads, enumeration errors/truncation
+  and overflow likewise make the sample incomplete;
+  an incomplete sample MUST NOT fire a limit. Retain a bracket-validated
+  root reading for its sampled peak even if another member makes the
+  group sample incomplete.
+- The first complete sample whose sum is **strictly greater than** the
+  installed `SampledMemory` value sends `MemorySampleLimit{bytes: sum}` to
+  the supervisor. After §6.3 arbitration it records the trigger and kills
+  the group with SIGKILL. Sampling never includes descendants that left
+  the group. Report aggregate counters, not a sample history (§7.1).
 - `RLIMIT_AS` is not offered; requests are rejected before spawn (§7.2).
 
 ### 4.3 Windows (10 1809+)
@@ -723,15 +905,25 @@ pub enum Cleanup {
 
 `Confirmed` means exactly: **the stated algorithm, run after the kill,
 observed no live (non-zombie) member of the containment unit other than the
-root.** It is no proof against escapes (§1) and implies nothing about I/O
+root.** For a Linux cgroup run it instead means a successful read of the
+run cgroup’s `cgroup.events` showing `populated 0` (the whole subtree,
+including the root). It is no proof against escapes (§1) and implies nothing about I/O
 completion. Each algorithm repeats with backoff (1, 2, 4 … ms) until
 `Confirmed` or the cleanup deadline; the result at the deadline is final.
 
-Only a **completed scan** of a **supported view** can confirm; anything else
+Only a **completed scan** of a **supported view**, or a validated cgroup
+events read showing `populated 0`, can confirm; anything else
 is `Unverified`. A scan observes current state per entry; it is not
 an atomic snapshot.
 
-- **Linux:** prerequisites: `/proc` mounted; **the scan uses procfs's own
+- **Linux cgroup run:** poll the leaf's `cgroup.events` after teardown;
+  only `populated 0` confirms. `populated 1` at the deadline is `Incomplete`;
+  `survivors` is a saturated `u32` count from a complete recursive pid walk,
+  or 1 when no complete count is available (a lower bound). Missing,
+  malformed or unreadable events give `Unverified{Io}` or
+  `Unverified{Malformed}`. No procfs/pidfd prerequisites apply to this
+  confirmation, and process-group emptiness cannot substitute for it.
+- **Linux fallback:** prerequisites: `/proc` mounted; **the scan uses procfs's own
   numbering**: the `Pid:` field of `/proc/self/fdinfo/<pidfd>`
   for the root's pidfd is the root's pid in the PID namespace of that procfs
   instance. Since the root is its group's leader, that number is also the
@@ -1255,7 +1447,7 @@ pub enum Termination {
     Signalled { signal: i32, core_dumped: bool },
     Unknown,                                 // ReapTimeout / reap failure
 }
-pub enum StopTrigger { WallDeadline, OutputBudget(Stream), Cancelled }
+pub enum StopTrigger { WallDeadline, OutputBudget(Stream), MemorySampleLimit { bytes: u64 }, Cancelled }
 pub struct Timing {
     pub setup: Duration,                     // §3.4
     pub wall: Option<Duration>,              // §6.3, monotonic, all OSes
@@ -1456,11 +1648,14 @@ grace** on one monotonic clock on every OS.
 - **Measured wall** = monotonic instant the exit was observed − `t_created`,
   on all OSes. Windows `GetProcessTimes` lifetime is kept only as a separate
   measurement (`ProcessLifetime`, §7.1), never used for the verdict.
-- **Enforcement:** when the timer fires, the supervisor does one exit check
-  (§4). Exit observed → it is an exit. Otherwise it **commits enforcement**
-  (`enforced_at`, `stop_trigger = WallDeadline`) and then requests the kill.
-  The same check runs whenever exit and timer are ready in one wakeup, so
-  selection order never decides.
+- **Enforcement:** when the timer is ready, the supervisor does one exit
+  check (§4). Exit observed → it is an exit. Otherwise submit wall to the
+  trigger arbitration below. If wall is selected and no earlier trigger
+  was committed, **commit enforcement** (`enforced_at`,
+  `stop_trigger = WallDeadline`) before requesting the kill. A timer ready
+  after another stop never replaces that trigger. The same exit check runs
+  whenever exit and timer are ready in one wakeup, so polling order never
+  decides.
 - **Violation** iff enforcement was committed before exit was observed, or
   measured wall > `wall_deadline + 50 ms`. An exit observed after the commit
   does not revoke it (whether the kill caused that exit is not knowable).
@@ -1474,16 +1669,41 @@ grace** on one monotonic clock on every OS.
 - Cancellation observed after the root exited does not change the run; it
   affects the job (§6.4).
 
+**Trigger arbitration.** Use the single total order in checkers design
+§6.1 (same-wakeup order and its trigger mapping), restricted to the run's
+applicable triggers. It covers cancellation, wall, output budget, sampled
+memory and every interactive trigger; no separate polling-order priority
+exists here. Before selecting a live stop, do the non-blocking exit check:
+an available exit is recorded first and drops a pending sample trigger.
+For a still-live role, a due wall deadline participates even if its timer
+callback has not run. Preserve all independently observed wall and output
+violations, but commit only the first selected trigger, before signalling.
+
+**First committed trigger wins**, including when a sampled stop commits
+and measured wall is later reconciled: a later wall violation remains
+diagnostic and cannot replace that memory stop's class or session verdict.
+The same rule applies to wall versus output budget and cancellation; a
+wall/output/cancellation trigger already committed before a sample wins.
+Later triggers are diagnostics, not replacement stops. Without a committed
+trigger, measured violations still classify under §6.4. Infrastructure is
+always handled first. Linux OOM counters are frozen root-exit evidence
+(§4.1), never a supervisor stop trigger. Sessions reduce only their closed
+facts (checkers design §6.2), without a run-summary postpass.
+
 ### 6.4 Test verdict and job cancellation
 
 Precedence (supersedes the list in design §6.3):
 
 `infrastructure` > `cancelled` > `wall deadline` >
-`session limit` > `idle` > `output budget` > `signal` > `nonzero exit` >
+`session limit` > `idle` > `output budget` > `memory limit` > `signal` > `nonzero exit` >
 `checker failure` > `wrong answer` > `presentation
 error` > `unchecked` > `pass`, where a judged or interactive test is
 derived by report contract §§2.11–2.12 and a job by §2.7 (a scored job
-after every other row).
+after every other row). This list does not override §6.3's first-committed
+trigger rule: later wall/output violations cannot replace an already
+committed sampled stop, and earlier committed wall, output or cancellation
+wins over memory. A session uses the earliest decisive closed-record fact
+and its cancellation arbitration, rather than this batch precedence list.
 
 - `infrastructure`: `NotStarted` other than `CancelledBeforeStart`, any
   `SupervisorError`, cleanup `Incomplete`, status `Unknown`, or any stdout
@@ -1493,6 +1713,12 @@ after every other row).
   output-budget verdict and never excuses another loss. A `Discard` breach
   on a stream that is not compared is a note, not an output-budget outcome
   (report contract §2.2).
+- `memory limit`: a committed `MemorySampleLimit`, or a
+  run cgroup and the frozen root-observation read of leaf
+  `memory.events.local` with both `oom > 0` and `oom_kill > 0`, subject to
+  the committed-trigger rule above. Missing/failed counters never qualify.
+  This is the user-selected evidence rule, not proof of kill causality.
+  Other local-limit failures (including `RLIMIT_AS`) keep ordinary outcomes.
 - Cleanup `Unverified` does not block a pass; the summary says "cleanup not
   verified".
 - A pass requires `Exited{0}`, no violation, stdout complete, no supervisor
@@ -1529,43 +1755,93 @@ after every other row).
 
 ```rust
 pub struct Measurement {
-    pub kind: MetricKind,           // PeakRss | PeakWorkingSet | PeakJobCommit | CpuTime | ProcessLifetime
+    pub kind: MetricKind,           // PeakMemory | PeakRss | PeakWorkingSet | PeakJobCommit | CpuTime | ProcessLifetime
     pub value: Option<u64>,
     pub unit: Unit,                 // Bytes | Microseconds
-    pub scope: Scope,               // Root | RootAndWaitedDescendants | Job
-    pub aggregation: Aggregation,   // MaxOfProcesses | Sum | JobPeak
-    pub completeness: Completeness, // Final | Partial (cleanup not Confirmed)
+    pub scope: Scope,               // Root | RootAndWaitedDescendants | Job | Cgroup
+    pub aggregation: Aggregation,   // MaxOfProcesses | Sum | JobPeak | CgroupPeak
+    pub completeness: Completeness, // Final | Partial (see rules below)
     pub method: &'static str,
     pub reason: Option<String>,     // why None / Partial, ≤ 256 bytes
+    pub sampling: Option<Sampling>, // macOS peak_memory only, report contract §4.5
 }
 ```
 
 | Metric | Linux | macOS | Windows |
 |---|---|---|---|
+| Peak memory | `memory.peak`, bytes, method `cgroup_memory_peak`, scope `cgroup`, aggregation `cgroup_peak` | root `ri_lifetime_max_phys_footprint`, bytes, method `rusage_lifetime_max_phys_footprint`, scope `root`, aggregation `max_of_processes` | unsupported |
 | Peak RSS | `wait4` `ru_maxrss` ×1024; root and its waited-for descendants; max over processes (kernel high-water mark, not a simultaneous tree peak) | same, bytes; offered only if Unix accounting validates it, else declared unsupported | — |
 | Peak working set | — | — | root process, `PeakWorkingSetSize` |
 | Peak job commit | — | — | job, `PeakJobMemoryUsed`, `Final` only after `Confirmed` |
 | CPU time | `ru_utime + ru_stime`, root + waited descendants, sum | same | job `TotalUserTime + TotalKernelTime`, sum |
 | Process lifetime | — | — | root, `GetProcessTimes` exit − creation (informative only, §6.3) |
 
+`peak_memory` is requested by default on Linux/macOS alongside existing
+platform metrics (except the helper exemption in §4.1); `peak_rss` from
+`wait4` remains separate. Cgroup scope includes all
+processes placed in the run cgroup and its descendant cgroups, including
+process-group escapees; `cgroup_peak` is the simultaneous charged peak,
+not a maximum of per-process peaks. `Final` requires cleanup `Confirmed`
+and a successful final read before leaf removal; otherwise `Partial` with
+reason `cleanup_not_confirmed` when a peak was read. No delegation → null,
+`Partial`, `not_delegated`; no `memory.peak` interface (including kernels
+before 5.19) → null, `Partial`, `interface_unavailable`; other read failure →
+null, `Partial`, `accounting_failed`. Optional cgroup setup fallback keeps
+its §4.1 `reason` for the unavailable peak. Never infer availability from
+kernel version. Missing `memory.events.local` is unavailable OOM evidence,
+not a memory-limit verdict; a failed read is diagnostic accounting failure, not
+an added `SupervisorError` that would mask ordinary termination.
+
+On macOS the primary memory number is root lifetime peak physical
+footprint, excluding descendants. A successful validated zombie read is
+`Final`, even if group cleanup is unverified (scope is the root only).
+Otherwise use the maximum successful sampled **root** footprint, method
+`sampled_phys_footprint`, scope `root`, aggregation `max_of_processes`,
+`Partial`, reason `sampled`. No successful root sample → null, `Partial`,
+`accounting_failed`. Retain sampling statistics even when the final read
+succeeds: `Sampling { interval_us: 10000, samples: u64,
+incomplete_samples: u64 }`. `samples` counts attempted group samples
+(including incomplete and immediate first sample),
+`0 <= incomplete_samples <= samples`; counters saturate at `u64::MAX`.
+There is no sample list. `sampling = None` for all other measurements.
+The resolved `measure` list has at most six kinds, deduplicated in first
+occurrence order during preparation.
+A `SampledMemory` limit requires `PeakMemory` in the resolved `measure`
+list (insert it once during preparation if absent), so interval and
+counters are always reported for sampled-limit runs. Its trigger records
+the complete group sum separately from the root peak. Every
+requested metric appears, including null/unavailable ones; null values and
+all `Partial` measurements require a reason. Existing metrics retain their
+existing completeness rules.
+
 ### 7.2 Local limits
 
 ```rust
-pub enum LocalLimit { AddressSpace { bytes: u64 }, JobCommit { bytes: u64 } }
+pub enum LocalLimit {
+    AddressSpace { bytes: u64 }, JobCommit { bytes: u64 },
+    CgroupMemory { bytes: u64 }, SampledMemory { bytes: u64 },
+}
 pub struct InstalledLimit {
     pub configured: LocalLimit,     // as requested
     pub inherited: Option<(u64, u64)>, // soft/hard sampled at admission (Unix)
     pub normalised: u64,            // after page rounding
     pub installed: Option<u64>,     // value set for this run, read back where possible
     pub mechanism: &'static str,
+    pub swap: Option<SwapLimit>,    // Zero | NotLimited for CgroupMemory; None otherwise or not established
     pub outer: OuterRestriction,    // None | Known(u64) | Unknown (e.g. ancestor Windows job)
 }
+pub enum SwapLimit { Zero, NotLimited }
 ```
 
 - Validation before spawn: at most one per kind; `bytes > 0`; rounded up to
-  the page size with checked arithmetic; `RLIM_INFINITY` and values ≥ the
-  platform maximum rejected. Unsupported on this platform →
-  `NotStarted{UnsupportedLimit}`; installation failing for this run →
+  the page size P with checked arithmetic: `normalised = P * ceil(bytes / P)`
+  (integer formula `((bytes - 1) / P + 1) * P`); `RLIM_INFINITY` rejected
+  for `AddressSpace`, and values ≥ the platform maximum rejected (for the new kinds, `u64::MAX`). Unsupported
+  on this platform →
+  `NotStarted{UnsupportedLimit}` at the supervisor boundary (phase-3
+  refusal (7) when found while planning); the cgroup-specific phase
+  rules below apply to post-admission capability loss. Installation
+  failing for this run →
   `NotStarted{Limit(errno)}`; never silently ignored. A `doctor` probe is
   informative only; installation is checked per run.
 - `AddressSpace`: soft = hard = min(normalised, inherited hard). This may
@@ -1575,12 +1851,61 @@ pub struct InstalledLimit {
 - `JobCommit`: set on the run's job and read back with
   `QueryInformationJobObject`; an ancestor job may impose a lower limit that
   cannot always be read → `outer = Unknown`.
-- Published judge limits are never converted into a local limit implicitly;
-  The configuration contract defines the explicit request. A program failing under a local limit gets
-  its ordinary outcome; the summary may name the limit but never says MLE.
-- `doctor` distinguishes compiled support, run-time probe result, and
-  deferred features (cgroup accounting/containment, `--jobs`, build cache:
-  *unavailable feature*).
+- `CgroupMemory` (Linux only): requires usable delegation, `memory.max`,
+  `memory.oom.group`, and readable leaf `memory.events.local`. No
+  `memory.peak` requirement for enforcement. Set `memory.max = normalised`
+  and read back the numeric value; mismatch is installation failure. Set
+  and read back `memory.swap.max = 0` only when that interface exists:
+  `swap = Zero`; absent → `swap = NotLimited`, still install the memory
+  limit. Until the swap probe/installation has completed, `swap = None`
+  (never a claim that swap is disabled). An existing interface that cannot
+  be set/read back is installation
+  failure, never a silent unlimited swap. `inherited = None`, `outer =
+  Unknown` (ancestor restrictions may be lower), mechanism
+  `cgroup_memory_max`. `installed` is the read-back value, not an ancestor's
+  effective limit. Unsupported capability, no delegation/controller or a
+  missing required interface found in phase 3 → configuration refusal
+  (7), before admission. Any delegation setup (including controller
+  enabling, supervisor migration or leaf creation), installation or
+  placement failure after admission → `NotStarted{Limit(errno)}`, keeping
+  partially created ownership resources for the cleanup service (§4.1).
+  No configured cgroup limit → any probe/setup failure falls back to the
+  non-cgroup path with `reason` recorded; child phase-pipe placement
+  failure remains `NotStarted{Limit(errno)}`. Never silently substitute
+  `AddressSpace` for a configured `CgroupMemory` limit.
+- `SampledMemory` (macOS only): mechanism `sampled_phys_footprint`, installed
+  threshold = normalised, `inherited = None`, `outer = None`, `swap = None`.
+  The sampler is required even without requested measurements; it limits
+  the complete group sum (§4.2), not the root peak. Unsupported sampling
+  interfaces → `NotStarted{UnsupportedLimit}`, phase 3 as above.
+- Existing mechanism tokens remain unchanged; `swap = None` for those
+  kinds. At most two limits on Linux
+  (`AddressSpace` plus `CgroupMemory`), one on macOS or Windows; each
+  independently installed. No changes to published judge limits: they
+  never become local limits implicitly. Only the evidence rule of §6.4
+  produces `memory_limit` / `MLE`; other failures keep ordinary outcomes.
+- `doctor` distinguishes compiled support, runtime probes and deferred
+  features (`--jobs`, build cache: *unavailable feature*). Probe the same
+  interfaces without moving cpf, enabling controllers or creating a run.
+  Print fixed lines `cgroup memory accounting: available` or
+  `cgroup memory accounting: unavailable (<reason>)`, and
+  `cgroup memory limit: available` or
+  `cgroup memory limit: unavailable (<reason>)`. Reasons: `not_delegated`,
+  `interface_unavailable`, `accounting_failed`, or `unsupported_platform`;
+  `unsupported_platform` applies outside Linux; on Linux no delegation
+  takes precedence. Accounting availability additionally requires readable
+  `memory.peak`; limit availability requires the §7.2 limit interfaces
+  but does not require peak accounting. Absence is `interface_unavailable`,
+  a failed read of an existing accounting interface is `accounting_failed`.
+  If permissions cannot be established
+  without mutation, report unavailable (`not_delegated`); availability is
+  informative, never a promise of later installation. On macOS print
+  `root physical footprint: available` and `sampled memory limit: available`
+  when the live-self footprint read succeeds (and, for the limit, group
+  enumeration also succeeds), otherwise
+  `unavailable (<reason>)` on each line. This does not validate zombie
+  accounting; `peak_memory` uses the sampled fallback until validated.
+  Other platforms use `unsupported_platform` for these macOS capabilities.
 
 ## 8. Console interaction
 
@@ -1636,7 +1961,7 @@ pub enum Event {
     JobStarted  { seq: u64, job: JobId, kind: JobKind },
     RunStarted  { seq: u64, run: RunId, stage: Stage, digest: String },
     OutputChunk { seq: u64, run: RunId, stream: Stream, bytes: Bytes },   // fresh ≤ 4 KiB buffer
-    RunFinished { seq: u64, run: RunId, summary: RunSummary },            // ≤ 7 KiB (report contract §3.7)
+    RunFinished { seq: u64, run: RunId, summary: RunSummary },            // ≤ 8 KiB (report contract §3.7)
     Progress    { seq: u64, done: u32, total: u32 },
     JobFinished { seq: u64, job: JobId, verdict: JobVerdict, report: Option<ReportId>, dropped: u64 }, // ≤ 4 KiB
 }
@@ -1849,8 +2174,56 @@ reservations; the `cwd/` step skipped), an output-file worker refused at
 admission, and cancellation during a blocked staged-input write (§5.6
 handoff).
 
+### 10.4 Memory accounting and limits
+
+| Platform / case | Required observation |
+|---|---|
+| Linux delegated CI (prepare directory with sudo, chown runner, enable `+memory`, move test process there) | real interface probe; one initialisation before first spawn, own node emptied, cpf in supervisor, distinct leaves for runs, `memory.oom.group = 1` read back |
+| Linux shared manager cgroup, no v2, read-only subtree or missing controller | no rearrangement; fallback `wait4`/optional `RLIMIT_AS`; `peak_memory` null `not_delegated`; explicit `cgroup_memory` refused in phase 3; ordinary CI always exercises fallback |
+| Linux unsupported capability or missing delegation/interface in planning, explicit limit | phase-3 refusal (7) before admission; no controller enabling, migration or leaf creation |
+| Linux controller enabling / supervisor migration / leaf creation or readback fails after admission, explicit limit | that run `NotStarted{Limit(errno)}`; no fallback; marker, lease and partial ownership retained for cleanup service; no child phase-pipe record required |
+| Linux probe or any parent-side setup failure, no configured cgroup limit | non-cgroup fallback, `reason` recorded; partial ownership retained for cleanup service, no partly configured leaf used |
+| Linux failed/short child placement write (with or without configured limit) | phase pipe records placement and errno (`EIO` for short write); `NotStarted{Limit(errno)}`, no user code runs and no fallback retry; ownership retained for cleanup service |
+| Linux touched allocation, successful cleanup | simultaneous charged `memory.peak` next to wait4 RSS, `final` only at `populated 0`; final reads before leaf removal |
+| Linux missing peak / missing local events / accounting read failure | `interface_unavailable` vs `accounting_failed`; limit may work without peak; missing required local events in planning refuses explicit limit (7), loss during post-admission installation → `NotStarted{Limit(errno)}`; absent/unreadable exit evidence never yields MLE |
+| Linux memory and swap limits | page rounding, readbacks, swap `zero` vs `not_limited`; existing-but-failing swap interface fails installation; ancestor lower limit recorded `outer unknown` |
+| Linux own OOM / global or ancestor OOM / no kills | exit observation → local-counter snapshot → `RootExited` → peer teardown; both local counters positive → memory evidence even at exit 0 after child OOM; kill alone → ordinary outcome plus note; oom alone → ordinary outcome |
+| Linux natural judge exit 0 after child OOM; either profile, confirmed/unverified cleanup | `RootExited{memory_limit: true}` is decisive crash, `NotRead`, no report/`tout` extraction, no checker admission or `AuthorityComplete`; no extraction infrastructure fact required |
+| Linux `Stopped` root, both counters positive | true on exit allowed; earlier stop keeps its decisiveness, no second decisive exit; batch class still follows §6.4 |
+| Linux escaped process group and nested child cgroups | `cgroup.kill` removes them; injected absence tests recursive fallback on the 5.4 path; `populated 1` never confirms cleanup |
+| Linux crash/recovery | empty owned stale subtree removed bottom-up; live/reused pid, wrong uid/mount/start identity, missing marker, nonempty subtree or uncertain ownership left alone; failed leaf removal recoverable |
+| macOS 13+ zombie fixture touching known N MiB | non-reaping observation → identity-bracketed footprint read → wait4 order; validate lifetime peak against N and same-test baseline; no descendant coverage claimed |
+| macOS unavailable/failed zombie read | root sampled max `partial`, `sampled`; no successful root read → null `accounting_failed`; sampling counters retained even with successful final read |
+| macOS steadily growing group and several processes individually below limit | complete sum above threshold → `memory_sample_limit{bytes}`, SIGKILL, MLE; equality does not kill |
+| macOS incomplete samples, disappearing pids, enumeration cap, read failure or sum overflow | incomplete count increases, no kill from that sample; bracket-validated root values still retained; no sample history |
+| macOS injected PID reuse between identity/footprint reads, group departure or identity-check failure | start-time/pid mismatch or wrong `pbi_pgid` drops that process contribution, sample incomplete, no limit trigger; invalid root read excluded from root peak |
+| macOS sampler lifecycle | credit reserved pre-spawn, immediate sample, target 10 ms, delayed ticks skipped; stop/join/transfer at existing deadlines, no thread/credit leak |
+| macOS spike shorter than interval / group escape | possibly missed, never asserted as a guaranteed kill |
+| Batch sampled stop committed, then wall reconciliation (also earlier wall/output/cancellation then sample) | first committed trigger keeps class; later wall violation diagnostic, MLE retained after sampled stop; inverse cases keep earlier trigger, no MLE |
+| All | simultaneous trigger arbitration (§6.3), verdict precedence (§6.4), unsupported configured limit vs per-run installation failure, doctor lines/probe reasons; caps and decimal counters per report contract |
+
 ## 11. Guarantee caveats and rationale
 
+- Linux cgroup accounting charges cache and kernel memory as well as
+  process memory; `memory.peak` is not RSS. `memory.max` is a kernel charge
+  limit, not a promise of an exact observed ceiling; ancestor/global
+  pressure can kill too. Swap is prevented only with recorded `swap: zero`.
+  `oom_kill_observed` is evidence, not causal attribution; the two-counter
+  MLE rule is policy.
+- Cgroups and process groups are not a sandbox: a same-UID program with
+  delegated write permissions may move itself outside the cgroup, change
+  controls or interfere with observation. Cgroup teardown covers group
+  escape only while descendants remain in the cgroup subtree.
+- macOS group sums are sequential and count shared physical pages more than
+  once. Sampling has a 10 ms target, no maximum delay or overshoot bound;
+  spikes between samples can be missed. Root lifetime peak excludes
+  descendants; a sampled root peak is only a lower bound. Group escape
+  escapes measurement and the sampled limit.
+- Linux's 5.4 floor uses pre-opened `cgroup.procs` writes, not
+  `clone3(CLONE_INTO_CGROUP)` (5.7+); absent `memory.peak` (5.19+) means
+  unavailable measurement, absent `cgroup.kill` (5.14+) uses recursive
+  teardown. Probe interfaces, including backports/restrictions, never
+  kernel version strings.
 - Cleanup confirmation is an observation by a stated algorithm, with
   `Unverified` where it cannot run; `Unverified` does not block a pass. It is
   not a proof against escape or reaping by third parties.

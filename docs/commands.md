@@ -60,10 +60,11 @@ creates nothing.
   all iterations of one test before the next test. `{iteration}` is the
   1-based iteration number. Every iteration gets a fresh working directory.
 - At most 10 000 runs may be planned, counting the build; a larger plan is
-  refused with status 7 before anything runs.
-- The first failed iteration (non-zero exit, signal, deadline, output limit, or
-  a run that could not start) skips all later iterations as `stop_policy`,
-  unless `keep_going = true`.
+  refused with status 7 before anything runs. The report reservation must
+  also fit 256 MiB (report contract §3.7); this can refuse a smaller plan.
+- The first failed iteration (non-zero exit, signal, deadline, output or
+  memory limit, or a run that could not start) skips all later iterations
+  as `stop_policy`, unless `keep_going = true`.
 - Ctrl-C stops before the next iteration; the remaining iterations are
   reported as `cancelled`, and on Unix `cpf` then exits by the same signal.
 
@@ -71,6 +72,55 @@ When a run leaves more than `retention.cwd_bytes` in its own working
 directory, the directory is cleared and a `CwdOverflow` warning is reported.
 This never turns a successful run into a failure. Working directories outside
 the job (such as `cwd.selector = "problem"`) are never measured or cleared.
+
+## Local memory limits and capabilities
+
+Stage `limits` are explicit local settings, separate from published judge
+limits. Linux supports `address_space = "1GiB"` (`RLIMIT_AS`) and
+`cgroup_memory = "512MiB"` (`memory.max`, when cgroup v2 is delegated).
+Use `systemd-run --user --scope -p Delegate=yes cpf …`, a container with a
+delegated writable cgroup, or a CI-prepared directory. A shared cgroup is
+never rearranged. Without delegation cpf keeps wait4 RSS accounting;
+an explicit unsupported cgroup limit is a phase-3 configuration error (7),
+before admission. After admission, setup or installation failure with that
+limit makes the run `NotStarted{Limit(errno)}`; without the limit, a probe
+or setup failure falls back with its reason recorded. Child placement
+failure always makes the run `NotStarted{Limit(errno)}`.
+Cgroup accounting includes cache and kernel charges. Swap is disabled
+when supported and read back; otherwise the report says `swap:
+not_limited`.
+
+macOS supports `sampled_memory = "512MiB"`, comparing the sum of current
+physical footprints of group members against the threshold with a 10 ms
+target interval. Every footprint read checks process start time and group
+membership before and after; an incomplete sample cannot trigger a limit.
+Samples are sequential, count shared pages more than once, can miss short
+spikes, and have unbounded overshoot. Descendants
+that leave the group escape sampling. The reported primary peak is the
+root's lifetime peak physical footprint (excluding descendants), or a
+partial sampled root peak if the final read is unavailable. Windows' local
+mechanism remains `job_commit`. All sizes accept integer bytes or binary/
+decimal size strings and round up to pages with checked arithmetic.
+
+`cpf doctor` reports cgroup memory accounting and limit availability with
+reasons (`not_delegated`, `interface_unavailable`, `accounting_failed`,
+`unsupported_platform`), and probes macOS root physical footprint and
+sampled memory limit support. Its probe changes no cgroup placement or
+controllers; every installation is checked again per run. Exact capability
+lines are execution contract §7.2.
+
+`memory_limit` displays as `MLE` in both display profiles: macOS requires
+a committed `memory_sample_limit` stop; Linux requires both `oom > 0` and
+`oom_kill > 0` in the run leaf's `memory.events.local`, read after root
+exit observation and before the session exit fact is recorded. A root
+exiting 0 after a child OOM qualifies. Linux also reports
+`oom_kill_observed{count, oom}` and the cgroup peak; a kill counter alone
+keeps the ordinary outcome. Address-space failures keep ordinary outcomes.
+Memory-limit solution/program failures exit 1, like `wall_deadline`;
+build or judge-role failures retain their stage-specific result. A
+committed earlier wall, output-budget or cancellation stop wins over memory;
+a committed sampled stop survives later wall reconciliation. Interactive
+verdicts use only the closed session facts (checkers design §6).
 
 ## Output and exit status
 
@@ -732,8 +782,8 @@ or `bad-<i>` (from 1). These jobs publish no run fact and run no
   the full scale).
 - A `bad` solution meets its expectation when at least one test gets a
   solution verdict (wrong answer, presentation error, time limit, idle,
-  session limit, output limit, runtime error) or a score below the full
-  scale.
+  session limit, output limit, memory limit, runtime error) or a score
+  below the full scale.
 
 A job that cannot judge (a build failure, a checker or interactor failure,
 a configuration, workspace or infrastructure error, cancellation) stops the
@@ -1314,7 +1364,7 @@ judging, solution failure, not verified, success.
 | Status | Name | Meaning | Returned by |
 |---|---|---|---|
 | 0 | success | the command did what was asked | every implemented command |
-| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, output limit, runtime error, a score below the full scale) | `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
+| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, output limit, memory limit, runtime error, a score below the full scale) | `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection, refused after its one listing request) | every command |
 | 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |
