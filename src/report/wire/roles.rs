@@ -454,6 +454,12 @@ fn read_build(v: &Json) -> Result<r::RoleBuild> {
         artifacts_dropped: super::read::read_u32(member(v, "artifacts_dropped")?)?,
     })
 }
+pub(super) fn validate_build(v: &Json) -> Result<()> {
+    let decoded = read_build(v)?;
+    let expected = super::read::read_json(&encode(&build(&decoded)?))?;
+    required(v, &expected)
+}
+
 pub fn read_role(v: &Json) -> Result<r::RoleReport> {
     let origin = member(v, "origin")?;
     let origin = match tag(origin)? {

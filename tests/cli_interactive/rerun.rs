@@ -460,6 +460,41 @@ fn missing_invalid_unreadable_and_ineligible_reports_refuse_before_admission() {
 }
 
 #[test]
+fn malformed_json_reports_refuse_before_admission_even_outside_case_selection() {
+    let f = Fixture::new();
+    second_case(&f);
+    let original = fail(&f);
+    let path = f
+        .path(original["job"]["dir"].as_str().unwrap())
+        .join("report.json");
+    let persisted: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for (pointer, replacement) in [
+        ("/cpf_version", Value::Null),
+        ("/timing", Value::Null),
+        ("/cpf_version", serde_json::json!(42)),
+        ("/workspace/head", Value::Null),
+        ("/timing/duration_us", serde_json::json!(0)),
+        ("/result/counts/primary/started", Value::Null),
+        ("/executions/0/summary/stdout/losses", Value::Null),
+        ("/tests/1/origin", serde_json::json!([])),
+        ("/schema", serde_json::json!(2)),
+    ] {
+        let mut invalid = persisted.clone();
+        *invalid.pointer_mut(pointer).unwrap() = replacement;
+        fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+        refuse(
+            &f,
+            &["test", "--rerun", id(&original), "--case", "a", "--json"],
+            8,
+        );
+    }
+    // A valid original with the same selection still runs successfully.
+    fs::write(&path, serde_json::to_vec(&persisted).unwrap()).unwrap();
+    let (report, _) = rerun(&f, &original, 1, &["--case", "a"]);
+    assert_eq!(report["tests"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn missing_unhealthy_changed_tests_and_nonmatching_cases_refuse_before_admission() {
     for scenario in [
         "missing",

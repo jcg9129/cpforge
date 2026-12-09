@@ -843,7 +843,7 @@ pub(super) fn run_id(v: &str) -> Result<Value> {
     Ok(s(v))
 }
 // Iteration identities are permitted only in warnings, never in ordinary runs.
-fn warning_run_id(v: &str) -> Result<Value> {
+pub(super) fn warning_run_id(v: &str) -> Result<Value> {
     if let Some((iteration, role)) = v.split_once('.') {
         let valid_number = !iteration.is_empty()
             && (iteration == "0" || !iteration.starts_with('0'))

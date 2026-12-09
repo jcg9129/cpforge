@@ -148,9 +148,6 @@ pub struct PlannedExecution {
     pub(super) test: Option<FrozenTest>,
 }
 impl PlannedExecution {
-    pub(crate) fn test_id(&self) -> Option<&crate::tests_store::TestId> {
-        self.test.as_ref().map(|test| &test.id)
-    }
     #[cfg(test)]
     pub(crate) fn set_test(&mut self, test: Option<FrozenTest>) {
         self.test = test;
