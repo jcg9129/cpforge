@@ -139,7 +139,11 @@ impl Fixture {
         paths
             .into_iter()
             .map(|path| {
-                serde_json::from_slice(&fs::read(path.join("report.json")).unwrap()).unwrap()
+                let bytes = fs::read(path.join("report.json")).unwrap();
+                wire::read::read_document_kind(&bytes).unwrap();
+                let report: Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(report["fact"].is_null(), "{report}");
+                report
             })
             .collect()
     }
@@ -1199,7 +1203,7 @@ fn declared_solutions_share_test_selection_profile_deadline_and_seeds() {
         assert_eq!(report["tests"].as_array().unwrap().len(), 1);
         assert_eq!(report["tests"][0]["id"], "b");
         assert_eq!(report["target"]["profile"], "p");
-        assert_eq!(report["target"]["check"]["display"], "judge-cf");
+        assert_eq!(report["target"]["check"]["display"], "judge_cf");
         let session = &report["tests"][0]["session"];
         assert_eq!(session["deadlines"]["solution_us"], "2000000");
         assert_eq!(session["deadlines"]["interactor_us"], "2200000");
@@ -1219,8 +1223,15 @@ fn declared_solutions_share_test_selection_profile_deadline_and_seeds() {
 #[cfg(feature = "storage-test-hooks")]
 #[test]
 fn undecided_cleanup_and_unobservable_sessions_use_command_status_precedence() {
-    for good in [true, false] {
+    // Cover a solution waiting for EOF and one exiting after its response.
+    for (solution, good) in [
+        ("echo", true),
+        ("echo", false),
+        ("exchange-exit", true),
+        ("exchange-exit", false),
+    ] {
         let f = Fixture::new();
+        f.language(solution, "accepted", "accepted", "");
         f.declare(
             if good { &["sol"] } else { &[] },
             if good { &[] } else { &["sol"] },
@@ -1230,10 +1241,26 @@ fn undecided_cleanup_and_unobservable_sessions_use_command_status_precedence() {
             &[],
             &[("CPF_STORAGE_SESSION_FAULT", "interactor_cleanup_unverified")],
         );
-        assert_eq!(f.reports()[0]["tests"][0]["verdict"]["kind"], "unchecked");
+        let reports = f.reports();
+        let test = &reports[0]["tests"][0];
+        assert_eq!(test["verdict"], serde_json::json!({"kind": "unchecked"}));
+        // The reason belongs to the session verdict, not the test projection (§4.6).
+        let session = &test["session"];
         assert_eq!(
-            f.reports()[0]["tests"][0]["verdict"]["reason"],
-            "checking_unverified"
+            session["verdict"],
+            serde_json::json!({"kind": "unchecked", "reason": "checking_unverified"})
+        );
+        let facts = session["facts"].as_array().unwrap();
+        assert!(facts.iter().any(|fact| fact["kind"] == "cleanup_result"
+            && fact["role"] == "interactor"
+            && fact["cleanup"]["kind"] == "unverified"));
+        assert!(facts.iter().any(|fact| fact["kind"] == "validation_done"
+            && fact["role"] == "interactor"
+            && fact["outcome"]["kind"] == "unverified"));
+        assert!(
+            !facts
+                .iter()
+                .any(|fact| fact["kind"] == "authority_complete")
         );
     }
     let f = Fixture::new();
@@ -1307,7 +1334,15 @@ fn cancellation_in_a_later_solution_lists_the_rest_and_reraises_the_signal() {
         let reports = f.reports();
         assert_eq!(reports.len(), 2);
         assert_eq!(reports[0]["result"]["verdict"], "passed");
-        assert_eq!(reports[1]["result"]["pre_delivery_exit"]["code"], 6);
+        let (code, reraise) = if signal == libc::SIGINT {
+            (130, "sigint")
+        } else {
+            (143, "sigterm")
+        };
+        assert_eq!(
+            reports[1]["result"]["pre_delivery_exit"],
+            serde_json::json!({"code": code, "reraise": reraise})
+        );
         let stderr = fs::read_to_string(f.path("stderr")).unwrap();
         assert!(stderr.contains("bad 1: not run"), "{stderr}");
         assert!(stderr.contains("interactor-test:"), "{stderr}");

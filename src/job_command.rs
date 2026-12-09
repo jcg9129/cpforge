@@ -863,7 +863,9 @@ fn run_job(
         .file_io(file_io)
         .map_err(|e| Error::Config(e.to_string()))?
         .output_events(mode.output_chunks());
-        if command.declared_solution().is_none() {
+        if command.declared_solution().is_some() {
+            engine = engine.without_run_fact();
+        } else {
             engine = engine.progress(progress.as_ref().expect("stderr writer").queue());
         }
         if kind == JobKind::Test {

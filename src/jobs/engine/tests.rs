@@ -325,6 +325,17 @@ fn plan_build_first_manifest_order_and_run_ids() {
     let mut fake = Fake::default();
     let report = runtime(run(engine, &mut fake));
     assert_eq!(report.data().result.verdict, JobVerdict::Passed);
+    assert!(matches!(
+        report
+            .data()
+            .details
+            .fact
+            .as_ref()
+            .map(|fact| &fact.outcome),
+        Some(FactOutcome::NotAttempted {
+            reason: "not_completed"
+        })
+    ));
     assert_eq!(
         fake.runs.iter().map(RunId::as_str).collect::<Vec<_>>(),
         ["r00000", "r00001", "r00002"]

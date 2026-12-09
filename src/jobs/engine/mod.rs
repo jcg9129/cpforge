@@ -200,6 +200,7 @@ pub struct Engine<'probe> {
     keep_going: bool,
     output_events: bool,
     capture_enabled: bool,
+    run_fact: bool,
     cancel: CancelState,
     events: Events,
     progress: Option<crate::progress::ProgressQueue>,
@@ -383,6 +384,7 @@ impl<'probe> Engine<'probe> {
             keep_going,
             output_events: false,
             capture_enabled: needs_build || kind == JobKind::Run,
+            run_fact: true,
             cancel,
             events: Events::new(),
             progress: None,
@@ -437,6 +439,12 @@ impl<'probe> Engine<'probe> {
         self.submission = Some(state);
         self.validate_report_reservation()?;
         Ok(self)
+    }
+
+    /// Test jobs for declared solutions publish no run fact (report §4.9).
+    pub(crate) fn without_run_fact(mut self) -> Self {
+        self.run_fact = false;
+        self
     }
 
     /// Attach already prepared hooks to phase H, sharing this job's resources.
@@ -618,6 +626,7 @@ impl<'probe> Engine<'probe> {
             keep_going,
             output_events,
             capture_enabled,
+            run_fact,
             cancel,
             events,
             progress,
@@ -627,6 +636,9 @@ impl<'probe> Engine<'probe> {
         let started_at = ready.started_at;
         let mut warnings = warnings::admission(&ready.prune_report);
         let mut details = report_details(&ready, capture_enabled, comparator.clone(), kind);
+        if !run_fact {
+            details.fact = None;
+        }
         details.shape = report_shape;
         if let Some(target) = &mut details.target {
             target.io = file_io.clone();
@@ -1517,7 +1529,7 @@ impl<'probe> Engine<'probe> {
                     InternalLocus::Phase { phase: "fact" },
                 );
             }
-            if eligible && cancel.lock().internal.is_none() {
+            if run_fact && eligible && cancel.lock().internal.is_none() {
                 let mut snapshot = None;
                 let mut cutoff = || *snapshot.get_or_insert_with(|| cancel.lock().intent.is_some());
                 if caught(async { hooks.fact(result.primary_verdict, &mut cutoff).await })
@@ -1532,7 +1544,7 @@ impl<'probe> Engine<'probe> {
                 }
             }
             if caught(async {
-                if let Some((fact, warnings)) = hooks.fact_evidence() {
+                if let Some((fact, warnings)) = run_fact.then(|| hooks.fact_evidence()).flatten() {
                     details.fact = Some(fact);
                     details.warnings.extend(warnings);
                 }

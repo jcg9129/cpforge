@@ -21,7 +21,7 @@ fn interactor_test_validates_configuration_before_the_platform_refusal() {
         ("good = 'invalid'", 7),
     ] {
         let f = Fixture::new();
-        f.write("problems/A/problem.toml", &format!("schema = 1\n[problem]\nid = 'local:A'\nkind = 'interactive'\n[check]\nkind = 'interactive'\n[check.interactive]\ninteractor = {{ program = 'missing-interactor', profile = 'testlib' }}\n[check.interactor_test]\n{declaration}\n"));
+        f.write("problems/A/problem.toml", &format!("schema = 1\n[problem]\nid = 'local:A'\nkind = 'interactive'\n[check]\nkind = 'interactive'\n[check.interactive]\nchecking = 'interactor'\ninteractor = {{ program = 'missing-interactor', profile = 'testlib' }}\n[check.interactor_test]\n{declaration}\n"));
         let sequence = fs::read(f.path(".cpforge/job-seq")).unwrap();
         let output = f.run(&["--problem", "A", "interactor-test"]);
         assert_eq!(output.status.code(), Some(code), "{output:?}");

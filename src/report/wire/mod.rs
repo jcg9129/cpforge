@@ -269,8 +269,9 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
         (None, None) => {}
         _ => return Err(Error("problem metadata does not match engine")),
     }
-    if (v.command == crate::report::JobKind::Test) != meta.fact.is_some() {
-        return Err(Error("test report needs fact outcome"));
+    // Some test jobs deliberately publish no run fact (report §4.9).
+    if v.command != crate::report::JobKind::Test && meta.fact.is_some() {
+        return Err(Error("only test reports have fact outcomes"));
     }
     if matches!(persist, Some(ReportPersistence::Refusal)) {
         return Err(Error("finished report cannot have refusal persistence"));

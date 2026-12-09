@@ -1193,6 +1193,21 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
         session
     );
     assert_eq!(value["tests"][0]["diagnostic"], false);
+    // Declared-solution jobs retain the test report shape but publish no fact.
+    let mut declared = Box::new(report.clone());
+    declared.details.target.as_mut().unwrap().name = Some("good-1".into());
+    declared.details.fact = None;
+    let declared_bytes = encode_report_data(&declared).unwrap();
+    let mut expected = value.clone();
+    expected["target"]["name"] = "good-1".into();
+    expected["fact"] = serde_json::Value::Null;
+    assert_eq!(read::read_json(&declared_bytes).unwrap(), expected);
+    assert_eq!(
+        read::read_document_kind(&declared_bytes).unwrap(),
+        r::DocumentKind::JobReport
+    );
+    // Null needs no additional reservation; the ordinary fact object is larger.
+    assert!(declared_bytes.len() < bytes.len());
     let mut diagnostic = value.clone();
     diagnostic["tests"][0]["diagnostic"] = true.into();
     assert!(read::read_document_kind(&serde_json::to_vec(&diagnostic).unwrap()).is_err());

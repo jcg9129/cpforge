@@ -144,6 +144,7 @@ pub struct ReportDetails {
     pub score: Option<crate::report::AggregateScore>,
     pub judge_fingerprint: Option<[u8; 32]>,
     pub fingerprints: Option<([u8; 32], [u8; 32])>,
+    /// None for jobs that publish no run fact; unfinished ordinary tests use NotAttempted.
     pub fact: Option<Fact>,
     pub hooks: Vec<Hook>,
     pub hooks_dropped: u32,
