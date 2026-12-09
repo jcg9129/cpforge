@@ -885,6 +885,21 @@ impl<'probe> Engine<'probe> {
             } else {
                 None
             };
+            // Both ordinary runs and connected sessions need the artifact in D.
+            if skip.is_none() && !matches!(planned.stage, Stage::SubmitProbe | Stage::Submit) {
+                if let Some(state) = submission.as_mut() {
+                    let setup_failed = state.prepare_external(&ready);
+                    context.external_setup_failed.set(setup_failed);
+                    // Preserve the first execution's Setup record; close later admission.
+                    admission_closed |= setup_failed.is_some();
+                    if matches!(planned.role, Role::Test { .. }) {
+                        artifact_runs += 1;
+                        crate::storage::crash::barrier(&format!(
+                            "submit.test_started#{artifact_runs}"
+                        ));
+                    }
+                }
+            }
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             if let Some(config) = interactive_config
                 .as_deref()
@@ -1016,22 +1031,6 @@ impl<'probe> Engine<'probe> {
             let mut execution = if let Some(reason) = skip {
                 skipped(planned, reason)
             } else {
-                if !matches!(planned.stage, Stage::SubmitProbe | Stage::Submit) {
-                    if let Some(state) = submission.as_mut() {
-                        let setup_failed = state.prepare_external(&ready);
-                        context.external_setup_failed.set(setup_failed);
-                        // The failed execution still gets its Setup record;
-                        // later executions use ordinary dependency/admission
-                        // skips rather than a fabricated submit failure.
-                        admission_closed |= setup_failed.is_some();
-                        if matches!(planned.role, Role::Test { .. }) {
-                            artifact_runs += 1;
-                            crate::storage::crash::barrier(&format!(
-                                "submit.test_started#{artifact_runs}"
-                            ));
-                        }
-                    }
-                }
                 Box::pin(context.execute(
                     planned,
                     active_target,

@@ -114,7 +114,7 @@ fn replay_seeds(f: &Fixture, id: &str, binaries: bool, code: i32, seeds: [&str; 
     final_event["report"].clone()
 }
 
-fn assert_seed_delivery(f: &Fixture, report: &Value, mode: &str, seeds: [&str; 2]) {
+fn assert_seed_delivery(f: &Fixture, report: &Value, interactor_mode: &str, seeds: [&str; 2]) {
     let job = f
         .path(".cpforge/runs")
         .join(report["job"]["id"].as_str().unwrap());
@@ -138,14 +138,17 @@ fn assert_seed_delivery(f: &Fixture, report: &Value, mode: &str, seeds: [&str; 2
             .unwrap()
             .iter()
             .find(|entry| entry["name"]["utf8"] == variable);
-        if mode == "env" {
+        let args = spec["args"].as_array().unwrap();
+        if variable == "CPF_SEED_SOLUTION" {
             assert_eq!(entry.unwrap()["value"]["utf8"], expected);
+            assert_eq!(args.len(), 2); // Python's -B and source, without an argv seed.
+        } else if interactor_mode == "env" {
+            assert_eq!(entry.unwrap()["value"]["utf8"], expected);
+            assert_eq!(args.len(), 7);
         } else {
             assert!(entry.is_none());
-            assert_eq!(
-                spec["args"].as_array().unwrap().last().unwrap()["utf8"],
-                expected
-            );
+            assert_eq!(args.len(), 8);
+            assert_eq!(args.last().unwrap()["utf8"], expected);
         }
     }
 }
@@ -196,7 +199,7 @@ fn interactive_replay_derives_seeds_enabled_after_saving() {
         "int.py",
         &INTERACTOR.replace(
             "os.environ['CPF_SEED_INTERACTOR']",
-            "os.environ.get('CPF_SEED_INTERACTOR', sys.argv[-1] if len(sys.argv) > 5 else '0')",
+            "os.environ.get('CPF_SEED_INTERACTOR', sys.argv[-1] if len(sys.argv) > 6 else '0')",
         ),
     );
     f.program("main.py", "input()\ninput()\nprint(-1,flush=True)\n");
@@ -211,7 +214,7 @@ fn interactive_replay_derives_seeds_enabled_after_saving() {
     for mode in ["env", "argv"] {
         f.write(
             "problems/A/problem.toml",
-            &seeded.replace("seed='env'", &format!("seed='{mode}'")),
+            &seeded.replace(",seed='env'", &format!(",seed='{mode}'")),
         );
         for binaries in [false, true] {
             let seeds = ["1070811988136109722", "1733034929431036035"];
@@ -230,7 +233,7 @@ fn interactive_replay_preserves_recorded_seeds_in_current_delivery_mode() {
         "int.py",
         &INTERACTOR.replace(
             "os.environ['CPF_SEED_INTERACTOR']",
-            "os.environ.get('CPF_SEED_INTERACTOR', sys.argv[-1] if len(sys.argv) > 5 else '0')",
+            "os.environ.get('CPF_SEED_INTERACTOR', sys.argv[-1] if len(sys.argv) > 6 else '0')",
         ),
     );
     f.program("main.py", "input()\ninput()\nprint(-1,flush=True)\n");
@@ -249,7 +252,7 @@ fn interactive_replay_preserves_recorded_seeds_in_current_delivery_mode() {
     for mode in ["env", "argv"] {
         f.write(
             "problems/A/problem.toml",
-            &seeded.replace("seed='env'", &format!("seed='{mode}'")),
+            &seeded.replace(",seed='env'", &format!(",seed='{mode}'")),
         );
         for binaries in [false, true] {
             let replay = replay_seeds(&f, id, binaries, 1, seeds);
@@ -355,7 +358,7 @@ fn st_i02_i05_seeded_sessions_save_replay_and_promote_without_answer() {
     for (mode, expression) in [("argv", "sys.argv[-1]"), ("none", "'1070811988136109722'")] {
         f.write(
             "problems/A/problem.toml",
-            &original_problem.replace("seed='env'", &format!("seed='{mode}'")),
+            &original_problem.replace(",seed='env'", &format!(",seed='{mode}'")),
         );
         f.program(
             "int.py",
@@ -482,15 +485,19 @@ fn st_i07_all_failing_classes_and_pass_share_the_eight_run_plan() {
 
 #[test]
 fn interactive_direct_and_relay_sessions_deliver_argv_or_no_seeds() {
-    for (mode, seed, checking) in [
-        ("relay", "argv", "interactor+checker"),
-        ("direct", "none", "checker"),
+    for (mode, seed, solution_seed, checking) in [
+        ("relay", "argv", "env", "interactor+checker"),
+        ("direct", "none", "none", "checker"),
     ] {
         let f = Fixture::new();
         configure(&f, true, true);
         let problem = fs::read_to_string(f.path("problems/A/problem.toml"))
             .unwrap()
-            .replace("seed='env'", &format!("seed='{seed}'"))
+            .replace(",seed='env'", &format!(",seed='{seed}'"))
+            .replace(
+                "solution_seed='env'",
+                &format!("solution_seed='{solution_seed}'"),
+            )
             .replace(
                 "checking='interactor+checker'",
                 &format!("checking='{checking}'\nmode='{mode}'\nidle_s=0"),
@@ -508,13 +515,13 @@ fn interactive_direct_and_relay_sessions_deliver_argv_or_no_seeds() {
             ),
         );
         let assertion = if seed == "argv" {
-            "assert sys.argv[-1] == '1733034929431036035'\n"
+            "assert os.environ['CPF_SEED_SOLUTION'] == '1733034929431036035'\n"
         } else {
-            "assert len(sys.argv) == 1\n"
+            "assert 'CPF_SEED_SOLUTION' not in os.environ\n"
         };
         let solution = SOLUTION.replace(
             "g = int(input())",
-            &format!("assert 'CPF_SEED_SOLUTION' not in os.environ\n{assertion}g = int(input())"),
+            &format!("assert len(sys.argv) == 1\n{assertion}g = int(input())"),
         );
         f.program("main.py", &solution);
         f.program("brute.py", &solution);

@@ -773,6 +773,12 @@ fn sb_s14_interactive_artifact_test_runs_passing_and_failing_sessions() {
         );
         t.f.write("problems/p/int.py", "import pathlib,sys\nx=int(pathlib.Path(sys.argv[1]).read_text())\npathlib.Path(sys.argv[2]).write_text(str(x))\nprint(x,flush=True)\nline=sys.stdin.readline()\nok=line.strip()==str(x*2)\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='\" + ('accepted' if ok else 'wrong-answer') + \"'/>\")\nsys.exit(0 if ok else 1)\n");
         let report = t.report(&[], if accepted { 0 } else { 1 });
+        assert_eq!(report["executions"][1]["stage"], "submit");
+        assert_eq!(
+            report["executions"][1]["summary"]["class"]["kind"],
+            "exited_zero"
+        );
+        assert_eq!(report["submission"]["preparation"]["kind"], "selected");
         assert_eq!(report["submission"]["tested"], accepted);
         assert_eq!(report["submission"]["id"].is_string(), accepted);
         assert_eq!(report["tests"].as_array().unwrap().len(), 3);
@@ -784,11 +790,10 @@ fn sb_s14_interactive_artifact_test_runs_passing_and_failing_sessions() {
             );
         }
         t.removed(&report);
-        if !accepted {
-            let untested = t.f.run(&["--json", "--no-test"], &[], 0);
-            let report: Value = serde_json::from_slice(&untested.stdout).unwrap();
-            assert_eq!(report["submission"]["tested"], false);
-            assert!(report["tests"].as_array().unwrap().is_empty());
-        }
+        let untested = t.f.run(&["--json", "--no-test"], &[], 0);
+        let report: Value = serde_json::from_slice(&untested.stdout).unwrap();
+        assert_eq!(report["submission"]["tested"], false);
+        assert!(report["submission"]["id"].is_string());
+        assert!(report["tests"].as_array().unwrap().is_empty());
     }
 }

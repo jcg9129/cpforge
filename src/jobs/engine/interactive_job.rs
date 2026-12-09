@@ -943,6 +943,14 @@ impl Context<'_> {
             Some(Arc::new(spec))
         });
         let mut failure = prepared.failure;
+        if let Some(os_error) = self.external_setup_failed.take() {
+            failure = Some(StartFailure {
+                reason: NotStartedReason::Setup,
+                api: None,
+                os_error: Some(os_error),
+                invalid_limit: None,
+            });
+        }
         if spec.is_none() && failure.is_none() {
             failure = Some(StartFailure {
                 reason: NotStartedReason::Setup,
