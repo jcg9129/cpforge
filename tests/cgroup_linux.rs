@@ -1455,7 +1455,7 @@ fn cli_cases(f: &Fixture, group: &Path) {
     let shared = group.join("supervisor");
     let before = fs::read_to_string(shared.join("cgroup.subtree_control")).unwrap();
     let mut command = cli(&root, &["test", "--json"]);
-    assert_eq!(bounded_status(&mut command, &group).code(), Some(7));
+    assert_eq!(bounded_status(&mut command, group).code(), Some(7));
     assert_eq!(
         before,
         fs::read_to_string(shared.join("cgroup.subtree_control")).unwrap()
@@ -1504,18 +1504,6 @@ fn configure_cli(root: &Path, role: &str, checking: &str, profile: &str) {
         "schema = 1\nepoch = '0123456789abcdef0123456789abcdef'\nnext = '0'\n",
     );
     let fixture = serde_json::to_string(&script().to_str().unwrap()).unwrap();
-    let good_s = root.join("good-s.py");
-    let good_i = root.join("good-i.py");
-    write_file(
-        root,
-        &["good-s.py"],
-        "import sys\ns=sys.stdin.readline()\nprint(s, end='', flush=True)\n",
-    );
-    write_file(
-        root,
-        &["good-i.py"],
-        "import sys,pathlib\nprint('hello',flush=True)\nassert sys.stdin.readline()=='hello\\n'\npathlib.Path(sys.argv[2]).write_text('session-output\\n')\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='accepted'/>\")\n",
-    );
     let mut config = String::from("schema = 1\n");
     for (language, member) in [
         ("sol", "solution"),
@@ -1525,23 +1513,26 @@ fn configure_cli(root: &Path, role: &str, checking: &str, profile: &str) {
         let argv = if member == role {
             format!("['/usr/bin/python3', {fixture}, 'child_oom']")
         } else if role == "checker" {
-            let path = if member == "solution" {
-                &good_s
-            } else {
-                &good_i
-            };
-            format!(
-                "['/usr/bin/python3', {}]",
-                serde_json::to_string(path.to_str().unwrap()).unwrap()
-            )
+            // Run the captured, declared source (storage §7), rather than a
+            // literal operand pointing back into the workspace.
+            "['/usr/bin/python3', '{source}']".to_owned()
         } else {
             format!("['/usr/bin/python3', {fixture}, 'hold']")
+        };
+        let source = match (role, member) {
+            ("checker", "solution") => {
+                "import sys\ns=sys.stdin.readline()\nprint(s, end='', flush=True)\n"
+            }
+            ("checker", "interactor") => {
+                "import sys,pathlib\nprint('hello',flush=True)\nassert sys.stdin.readline()=='hello\\n'\npathlib.Path(sys.argv[2]).write_text('session-output\\n')\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='accepted'/>\")\n"
+            }
+            _ => "source\n",
         };
         config.push_str(&format!("[languages.{language}]\nextensions = ['{language}']\nbuild = false\n[languages.{language}.run]\nargv = {argv}\ndeadline_s = 10\nlimits = {{ cgroup_memory = {LIMIT} }}\n"));
         write_file(
             root,
             &["problems", "A", &format!("main.{language}")],
-            "source\n",
+            source,
         );
     }
     write_file(root, &["cpforge.toml"], &config);

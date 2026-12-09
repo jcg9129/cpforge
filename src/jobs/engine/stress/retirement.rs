@@ -223,6 +223,11 @@ pub enum NotSavedReason {
 /// moved judge files must also be deducted with `staging_release.moved`.
 /// Cancellation never interrupts a promotion already in progress.
 pub trait RetirementHooks {
+    /// Inspect finalized evidence before R5 releases metadata and R9 evicts it.
+    /// Passing iterations never publish records to disk (stress §6.2).
+    #[cfg(test)]
+    fn inspect_records(&mut self, _runs: &[RetirementRun]) {}
+
     fn promote<'a>(&'a mut self, _runs: &'a [RetirementRun]) -> JobFuture<'a, SaveOutcome> {
         Box::pin(async { SaveOutcome::NotSaved(NotSavedReason::Io) })
     }
@@ -432,6 +437,8 @@ impl RetirementBatch {
         if self.runs.iter().any(|run| run.id.iteration != k) {
             return Err(AdmissionError::State);
         }
+        #[cfg(test)]
+        hooks.inspect_records(&self.runs);
         let disposition = lease.disposition();
         // Configure the fixed stress credit allowance and the shared intent.
         // The worker preserves cumulative credit waiting across retirements.

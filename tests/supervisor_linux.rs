@@ -3361,16 +3361,28 @@ fn linux_capabilities_report_support_and_runtime_probes() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_capabilities_advertise_kqueue_cleanup_accounting_and_no_local_limits() {
+fn macos_capabilities_advertise_kqueue_cleanup_accounting_and_sampled_memory_limit() {
     run_test(async {
         let before = fd_count();
         let capabilities = cpforge::supervisor::capabilities();
-        assert!(
-            capabilities
+        let sampled_memory = capabilities
+            .limits
+            .iter()
+            .find(|limit| limit.kind == LimitKind::SampledMemory)
+            .unwrap();
+        assert!(sampled_memory.compiled && sampled_memory.probe.is_ok());
+        for kind in [
+            LimitKind::AddressSpace,
+            LimitKind::JobCommit,
+            LimitKind::CgroupMemory,
+        ] {
+            let limit = capabilities
                 .limits
                 .iter()
-                .all(|limit| !limit.compiled && limit.probe.is_err())
-        );
+                .find(|limit| limit.kind == kind)
+                .unwrap();
+            assert!(!limit.compiled && limit.probe.is_err());
+        }
         for kind in [MetricKind::PeakRss, MetricKind::CpuTime] {
             let metric = capabilities
                 .metrics
