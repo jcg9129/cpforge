@@ -623,7 +623,7 @@ fn st_r15_time_budget_finishes_the_live_iteration() {
 }
 
 #[test]
-fn st_r18_file_io_and_interactive_refuse_before_admission() {
+fn st_r18_file_io_refuses_before_admission() {
     let f = Fixture::new();
     f.problem("io = { input = 'input.txt' }", "", "");
     let seq = fs::read(f.path(".cpforge/job-seq")).unwrap();
@@ -632,10 +632,6 @@ fn st_r18_file_io_and_interactive_refuse_before_admission() {
         String::from_utf8_lossy(&out.stderr)
             .contains("stress with file-based I/O is unsupported in this version")
     );
-    f.unchanged(&seq);
-    f.problem("", "[check]\nkind = 'interactive'\nanswer = 'none'\n[check.interactive]\nchecking = 'interactor'\ninteractor = { sources = ['int.py'], language = 'python', profile = 'testlib' }", "");
-    let out = f.run(&["stress"], 7);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("unsupported in this version"));
     f.unchanged(&seq);
 }
 
@@ -1560,7 +1556,7 @@ fn promotion_reports_native_refusals_and_post_commit_durability() {
 mod replay;
 
 #[test]
-fn interactive_stress_requires_brute_and_no_answer() {
+fn st_i06_interactive_stress_requires_brute_and_no_answer() {
     let f = Fixture::new();
     f.problem("", "[check]\nkind='interactive'\nanswer='none'\n[check.interactive]\nchecking='interactor'\ninteractor={sources=['int.py'],language='python',profile='testlib'}", "");
     let valid = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
@@ -1834,3 +1830,6 @@ fn saved_argv_and_build_identities_match_frozen_specs() {
         }
     }
 }
+
+#[path = "cli_stress/interactive.rs"]
+mod interactive;

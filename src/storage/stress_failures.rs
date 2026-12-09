@@ -41,6 +41,8 @@ pub(crate) struct Failure {
     pub reason: String,
     pub iteration: u64,
     pub seed: u64,
+    pub interactor_seed: Option<u64>,
+    pub solution_seed: Option<u64>,
     pub shape: String,
     pub created_at: String,
     pub binaries: &'static str,
@@ -703,6 +705,14 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
     {
         return Err("answer must name the listed batch brute output".into());
     }
+    let interactor_seed = seeds
+        .contains_key("interactor")
+        .then(|| number(seeds, "interactor"))
+        .transpose()?;
+    let solution_seed = seeds
+        .contains_key("solution")
+        .then(|| number(seeds, "solution"))
+        .transpose()?;
     Ok(Failure {
         os: string(root, "os")?.into(),
         arch: string(root, "arch")?.into(),
@@ -717,6 +727,8 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
         reason: reason.into(),
         iteration,
         seed,
+        interactor_seed,
+        solution_seed,
         shape: shape.into(),
         created_at: created_at.into(),
         binaries: if preserved == 0 {

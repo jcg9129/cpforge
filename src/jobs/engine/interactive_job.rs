@@ -7,7 +7,17 @@ use crate::tests_store::FrozenTest;
 const TRANSCRIPT_RESERVATION: u64 = 35_684_864;
 const STDERR_RESERVATION: u64 = 1024 * 1024;
 
+#[derive(Debug)]
+pub(super) struct StressSession {
+    pub iteration: u64,
+    pub roles: [super::stress::BatchRole; 3],
+    pub assets: [Vec<crate::jobs::roles::StagedFile>; 2],
+    pub runs: Vec<super::stress::RetirementRun>,
+}
+
 struct Member {
+    iteration: Option<super::stress::IterationRunId>,
+    encoded_spec: Option<Vec<u8>>,
     plan: PlannedExecution,
     spec: Option<Arc<ExecutionSpec>>,
     metadata: Option<Reservation>,
@@ -29,6 +39,8 @@ struct Publication<'a, 'ctx> {
     transcript_directory: std::path::PathBuf,
     transcript_bytes: Option<u64>,
     transcript_warning: bool,
+    transcript_release: Option<super::stress::RunRelease>,
+    transcript_worker_release: Option<super::stress::RunRelease>,
 }
 
 impl Publication<'_, '_> {
@@ -37,10 +49,20 @@ impl Publication<'_, '_> {
             return;
         }
         self.admitted[index] = true;
-        if index == 2 {
+        if index == 2 && self.members[index].iteration.is_none() {
             self.context.cancel.lock().next_run += 1;
         }
         let member = &mut self.members[index];
+        if let Some(run) = member.iteration {
+            self.context
+                .events
+                .offer(EventPayload::IterationRunStarted {
+                    run,
+                    stage: member.plan.stage,
+                    digest: member.spec.as_ref().and_then(|s| s.digest),
+                });
+            return;
+        }
         let metadata = member.metadata.as_mut().and_then(|m| m.split(512 * 1024));
         self.persistence
             .enqueue(PendingArtifacts {
@@ -72,6 +94,8 @@ impl connected::SessionObserver for Publication<'_, '_> {
                     self.context.owner.clone(),
                     reservation,
                     self.transcript_directory.clone(),
+                    self.transcript_release.clone(),
+                    self.transcript_worker_release.clone(),
                 )
                 .await;
                 self.transcript_bytes = bytes;
@@ -126,6 +150,10 @@ impl connected::SessionObserver for Publication<'_, '_> {
                 self.checker_admitted().await;
             }
             let member = &mut self.members[index];
+            if member.iteration.is_some() {
+                self.records[index] = Some(record);
+                return;
+            }
             self.persistence
                 .enqueue(PendingArtifacts {
                     finalized: true,
@@ -159,6 +187,7 @@ impl Context<'_> {
         admission_closed: &mut bool,
         report_refused: bool,
         recorded_seeds: Option<&r::SessionSeeds>,
+        mut stress: Option<&mut StressSession>,
     ) -> (
         Vec<ExecutionReport>,
         Option<Box<r::Session>>,
@@ -166,7 +195,9 @@ impl Context<'_> {
     ) {
         let settings = config.interactive.as_ref().expect("interactive settings");
         let test = solution.test.as_ref().expect("frozen test").clone();
-        let solution_run = {
+        let solution_run = if stress.is_some() {
+            0
+        } else {
             let mut state = self.cancel.lock();
             if state.intent.is_some() {
                 let mut executions = vec![
@@ -201,6 +232,15 @@ impl Context<'_> {
             solution: solution_seed.unwrap_or(r::SessionSeed::None),
             interactor: interactor_seed.unwrap_or(r::SessionSeed::None),
         };
+        let tracking = stress
+            .as_ref()
+            .map(|_| Arc::new(std::sync::Mutex::new(connected::SessionTracking::default())));
+        let iteration_id = |index: usize| {
+            stress.as_ref().map(|s| super::stress::IterationRunId {
+                iteration: s.iteration,
+                role: s.roles[index],
+            })
+        };
         let mut members = Vec::with_capacity(3);
         members.push(
             self.prepare_member(
@@ -210,6 +250,8 @@ impl Context<'_> {
                 seeds.solution,
                 config,
                 executor,
+                iteration_id(0),
+                tracking.as_ref(),
             )
             .await,
         );
@@ -221,6 +263,8 @@ impl Context<'_> {
                 seeds.interactor,
                 config,
                 executor,
+                iteration_id(1),
+                tracking.as_ref(),
             )
             .await,
         );
@@ -233,6 +277,8 @@ impl Context<'_> {
                     r::SessionSeed::None,
                     config,
                     executor,
+                    iteration_id(2),
+                    tracking.as_ref(),
                 )
                 .await,
             );
@@ -272,6 +318,12 @@ impl Context<'_> {
                 invalid_limit: None,
             });
         }
+        for member in members.iter_mut().take(2) {
+            member.encoded_spec = member
+                .spec
+                .as_ref()
+                .and_then(|spec| r::wire::encode_spec(&spec.wire_spec()).ok());
+        }
         let session_wall = interactor_wall
             .max(wall)
             .saturating_add(Duration::from_secs(1));
@@ -283,12 +335,20 @@ impl Context<'_> {
             idle_us: (settings.idle_ms.value != 0)
                 .then_some(settings.idle_ms.value.saturating_mul(1000)),
         };
-        let transcript_dir = self.dir.join(members[1].run.as_str()).join("transcript");
+        let transcript_dir = run_directory(self.dir, &members[1].run).join("transcript");
         let mut spec = c::SessionSpec::new(
             program(&members[0], self.dir),
             program(&members[1], self.dir),
             wall,
         );
+        #[cfg(test)]
+        {
+            for (index, options) in spec.spawn_options.iter_mut().enumerate() {
+                if let Some(member) = &members[index].spec {
+                    *options = executor.session_options(&member.run);
+                }
+            }
+        }
         spec.creator = executor.session_creator();
         spec.owner = Some(self.owner.clone());
         spec.resources = [members[0].resources.take(), members[1].resources.take()];
@@ -323,7 +383,21 @@ impl Context<'_> {
                 wall_deadline: member.spec.as_ref().map_or(Duration::ZERO, |s| {
                     Duration::from_millis(s.resolved.deadline.milliseconds.value)
                 }),
-                spawn_options: s::SpawnOptions::default(),
+                spawn_options: {
+                    #[cfg(test)]
+                    {
+                        member
+                            .spec
+                            .as_ref()
+                            .map_or_else(s::SpawnOptions::default, |s| {
+                                executor.session_options(&s.run)
+                            })
+                    }
+                    #[cfg(not(test))]
+                    {
+                        s::SpawnOptions::default()
+                    }
+                },
                 resources: member.resources.take(),
                 create_directory: true,
                 directory_prepared: Some(checker_directory_prepared.clone()),
@@ -339,6 +413,7 @@ impl Context<'_> {
                     }),
                     metadata: checker_metadata.clone(),
                     refused: checker_refused.clone(),
+                    tracking: tracking.clone(),
                 })),
                 prepared_failure: member.failure.as_ref().map(|failure| c::StartFailure {
                     kind: match failure.reason {
@@ -354,30 +429,51 @@ impl Context<'_> {
                 }),
             })
         });
-        let assets = [1, 2].map(|index| {
-            members.get(index).map_or_else(Vec::new, |member| {
-                let planned =
-                    crate::jobs::plan::RunLayout::new(self.dir, member.plan.index as usize).cwd;
-                self.staged
-                    .get(&member.plan.index)
-                    .into_iter()
-                    .flatten()
-                    .map(|file| {
-                        let mut file = file.clone();
+        let assets = if let Some(stress) = &stress {
+            [1, 2].map(|index| {
+                let Some(member) = members.get(index) else {
+                    return Vec::new();
+                };
+                let cwd = run_directory(self.dir, &member.run).join("cwd");
+                stress.assets[index - 1]
+                    .iter()
+                    .cloned()
+                    .map(|mut file| {
                         file.destination = file
                             .destination
-                            .strip_prefix(&planned)
-                            .expect("asset cwd")
                             .components()
-                            .fold(self.dir.join(member.run.as_str()).join("cwd"), |p, c| {
-                                p.join(c)
-                            });
+                            .fold(cwd.clone(), |p, c| p.join(c));
                         file
                     })
                     .collect()
             })
-        });
+        } else {
+            [1, 2].map(|index| {
+                members.get(index).map_or_else(Vec::new, |member| {
+                    let planned =
+                        crate::jobs::plan::RunLayout::new(self.dir, member.plan.index as usize).cwd;
+                    self.staged
+                        .get(&member.plan.index)
+                        .into_iter()
+                        .flatten()
+                        .map(|file| {
+                            let mut file = file.clone();
+                            file.destination = file
+                                .destination
+                                .strip_prefix(&planned)
+                                .expect("asset cwd")
+                                .components()
+                                .fold(run_directory(self.dir, &member.run).join("cwd"), |p, c| {
+                                    p.join(c)
+                                });
+                            file
+                        })
+                        .collect()
+                })
+            })
+        };
         let judging = Box::new(SessionJudging {
+            tracking: tracking.clone(),
             checking: settings.checking.value,
             scoring: config.report_config().scoring,
             input: test.input.path.clone(),
@@ -413,6 +509,10 @@ impl Context<'_> {
             checker_directory_prepared,
             records: std::array::from_fn(|_| None),
             admitted: [false; 3],
+            transcript_release: (stress.is_some() && transcript_reservation.is_some())
+                .then(super::stress::RunRelease::default),
+            transcript_worker_release: (stress.is_some() && transcript_reservation.is_some())
+                .then(super::stress::RunRelease::default),
             transcript: transcript_reservation,
             transcript_directory: transcript_dir.clone(),
             transcript_bytes: None,
@@ -500,6 +600,8 @@ impl Context<'_> {
         publication.pair_finalized().await;
         let transcript_bytes = publication.transcript_bytes;
         let transcript_warning = publication.transcript_warning;
+        let transcript_release = publication.transcript_release.clone();
+        let transcript_worker_release = publication.transcript_worker_release.clone();
         let records = std::mem::take(&mut publication.records);
         drop(publication);
         let mut records = records.into_iter();
@@ -532,8 +634,16 @@ impl Context<'_> {
                 c::Role::S => None,
             };
             executions.push(
-                self.finish_member(member, record, evidence, &judged, role)
-                    .await,
+                self.finish_member(
+                    member,
+                    record,
+                    evidence,
+                    &judged,
+                    role,
+                    stress.as_deref_mut(),
+                    tracking.as_ref(),
+                )
+                .await,
             );
         }
         let solution = &executions[0];
@@ -612,24 +722,45 @@ impl Context<'_> {
         });
         // Both transcript workers have joined. The credited post-run worker
         // owns the reservation and lease until measurement/removal really ends.
-        let passed = outcome.verdict == r::TestVerdict::Passed;
-        let cleanup = finish_evidence(
-            self.owner.clone(),
-            self.budget.clone(),
-            transcript_bytes,
-            transcript_dir,
-            passed.then_some(judged.tout).flatten(),
-            passed,
-        )
-        .await;
+        let passed = stress.is_none() && outcome.verdict == r::TestVerdict::Passed;
+        let cleanup = if stress.is_some() {
+            EvidenceCleanup::default()
+        } else {
+            finish_evidence(
+                self.owner.clone(),
+                self.budget.clone(),
+                transcript_bytes,
+                transcript_dir,
+                passed.then_some(judged.tout).flatten(),
+                passed,
+            )
+            .await
+        };
+        if let (Some(stress), Some(release)) = (stress, transcript_release) {
+            let interactor_role = stress.roles[1];
+            if let Some(run) = stress
+                .runs
+                .iter_mut()
+                .find(|run| run.id.role == interactor_role)
+            {
+                if let Some(worker) = transcript_worker_release {
+                    run.auxiliary.push(worker);
+                }
+                run.auxiliary.push(release);
+            }
+        }
         let mut warnings = Vec::new();
+        let interactor_run = interactor.run.as_ref().expect("I").as_str();
+        let warning_run = interactor_run
+            .strip_prefix("iterations/")
+            .unwrap_or(interactor_run);
         if cleanup.transcript_removed {
             session.transcript = r::SessionTranscript::Removed;
         }
         if cleanup.transcript_kept || transcript_warning {
             warnings.push(WireWarning {
                 kind: WarningKind::JudgeScratch {
-                    run: interactor.run.as_ref().expect("I").as_str().into(),
+                    run: warning_run.into(),
                     detail: r::JudgeScratchDetail::TranscriptKept,
                 },
                 message: "session transcript could not be removed or measured".into(),
@@ -638,7 +769,7 @@ impl Context<'_> {
         if cleanup.tout_kept {
             warnings.push(WireWarning {
                 kind: WarningKind::JudgeScratch {
-                    run: interactor.run.as_ref().expect("I").as_str().into(),
+                    run: warning_run.into(),
                     detail: r::JudgeScratchDetail::StagedCopyKept,
                 },
                 message: "extracted tout could not be removed".into(),
@@ -656,9 +787,13 @@ impl Context<'_> {
         seed: r::SessionSeed,
         config: &crate::config::CheckConfig,
         executor: &mut dyn Executor,
+        iteration: Option<super::stress::IterationRunId>,
+        tracking: Option<&Arc<std::sync::Mutex<connected::SessionTracking>>>,
     ) -> Member {
-        let run = RunId(format!("r{number:05}"));
-        let directory = self.dir.join(run.as_str());
+        let run = RunId(
+            iteration.map_or_else(|| format!("r{number:05}"), |id| format!("iterations/{id}")),
+        );
+        let directory = run_directory(self.dir, &run);
         let recipe = if matches!(plan.recipe, Recipe::TargetRun) {
             target
                 .validated
@@ -674,6 +809,15 @@ impl Context<'_> {
             Some(PreparationRecipe::Stage(plan.recipe.clone()))
         };
         let checker = matches!(plan.role, Role::Checker { .. });
+        let release = tracking.filter(|_| !checker).map(|tracking| {
+            let release = super::stress::RunRelease::default();
+            tracking
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .preparation[usize::from(!matches!(plan.role, Role::Test { .. }))] =
+                release.clone();
+            super::executor::PreparationRelease(release)
+        });
         let prepared = if checker {
             // Resolve the already preflighted recipe without touching paths.
             let cwd = directory.join("cwd");
@@ -710,6 +854,7 @@ impl Context<'_> {
             executor
                 .prepare_run(
                     RunPreparation {
+                        release,
                         directory: directory.clone(),
                         recipe,
                         staged: Vec::new(),
@@ -756,6 +901,20 @@ impl Context<'_> {
             let mut spec = ExecutionSpec {
                 connected_peer: if checker {
                     None
+                } else if let Some(id) = iteration {
+                    use super::stress::BatchRole as B;
+                    let peer = match id.role {
+                        B::Brute => B::BruteInteractor,
+                        B::Candidate => B::CandidateInteractor,
+                        B::BruteInteractor => B::Brute,
+                        B::CandidateInteractor => B::Candidate,
+                        _ => unreachable!("pair role"),
+                    };
+                    Some(RunId(format!(
+                        "{}.{peer}",
+                        id.iteration,
+                        peer = peer.token()
+                    )))
                 } else {
                     Some(RunId(format!(
                         "r{:05}",
@@ -766,7 +925,8 @@ impl Context<'_> {
                         }
                     )))
                 },
-                run: RunIdentity::Report(run.clone()),
+                run: iteration
+                    .map_or_else(|| RunIdentity::Report(run.clone()), RunIdentity::Iteration),
                 execution: plan.index,
                 role: plan.role.clone(),
                 stage: plan.stage,
@@ -791,10 +951,10 @@ impl Context<'_> {
                 invalid_limit: None,
             });
         }
-        if spec
+        let encoded_spec = spec
             .as_ref()
-            .is_some_and(|s| r::wire::encode_spec(&s.wire_spec()).is_err())
-        {
+            .and_then(|s| r::wire::encode_spec(&s.wire_spec()).ok());
+        if spec.is_some() && encoded_spec.is_none() {
             spec = None;
             failure = Some(StartFailure {
                 reason: NotStartedReason::SpecTooLarge,
@@ -820,7 +980,7 @@ impl Context<'_> {
             (None, None)
         } else {
             reserve(self.budget, streams).map_or((None, None), |(reservation, metadata)| {
-                let resources = RunResources {
+                let mut resources = RunResources {
                     reservation,
                     _owner: self.owner.clone(),
                     retained_bytes: Arc::default(),
@@ -828,13 +988,26 @@ impl Context<'_> {
                     file_io: None,
                 };
                 let counter = resources.retained_counter();
+                let release = tracking.map(|tracking| {
+                    let release = resources.track_release();
+                    tracking.lock().unwrap_or_else(|e| e.into_inner()).streams
+                        [usize::from(!matches!(plan.role, Role::Test { .. }))] =
+                        (release.clone(), counter.clone());
+                    release
+                });
+                let resources = c::SessionResources::new(resources, counter);
                 (
-                    Some(c::SessionResources::new(resources, counter)),
+                    Some(match release {
+                        Some(release) => resources.on_admission(move |ticket| release.bind(ticket)),
+                        None => resources,
+                    }),
                     Some(metadata),
                 )
             })
         };
         Member {
+            iteration,
+            encoded_spec,
             plan,
             spec,
             metadata,
@@ -845,6 +1018,7 @@ impl Context<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // Shared test/stress session finalization capabilities.
     async fn finish_member(
         &self,
         member: Member,
@@ -852,6 +1026,8 @@ impl Context<'_> {
         evidence: Option<Box<JudgeEvidence>>,
         judged: &JudgedSession,
         role: c::Role,
+        stress: Option<&mut StressSession>,
+        tracking: Option<&Arc<std::sync::Mutex<connected::SessionTracking>>>,
     ) -> ExecutionReport {
         let policies = member
             .spec
@@ -879,7 +1055,7 @@ impl Context<'_> {
             if let Some(limit) = self.cwd_bytes {
                 match cwd::finish(
                     self.owner.clone(),
-                    self.dir.join(member.run.as_str()).join("cwd"),
+                    run_directory(self.dir, &member.run).join("cwd"),
                     limit,
                     0,
                     self.cancel.token(),
@@ -918,10 +1094,37 @@ impl Context<'_> {
             notes: run_notes,
             cwd_overflow_bytes: input.cwd_overflow_bytes,
         });
-        self.events.offer(EventPayload::RunFinished {
-            run: member.run.clone(),
-            summary: summary.clone(),
-        });
+        if let Some(id) = member.iteration {
+            self.events.offer(EventPayload::IterationRunFinished {
+                run: id,
+                summary: summary.clone(),
+            });
+            let tracking = tracking
+                .expect("stress tracking")
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let (release, retained_bytes) = &tracking.streams[role as usize];
+            stress
+                .expect("stress session")
+                .runs
+                .push(super::stress::RetirementRun {
+                    id,
+                    encoded_spec: member.encoded_spec,
+                    digest: member.spec.as_ref().and_then(|s| s.digest),
+                    record: record.clone(),
+                    metadata: member.metadata,
+                    writable: member.writable,
+                    release: release.clone(),
+                    retained_bytes: retained_bytes.clone(),
+                    staging_release: tracking.scratch[role as usize].clone(),
+                    auxiliary: vec![tracking.preparation[role as usize].clone()],
+                });
+        } else {
+            self.events.offer(EventPayload::RunFinished {
+                run: member.run.clone(),
+                summary: summary.clone(),
+            });
+        }
         ExecutionReport {
             plan: member.plan,
             run: Some(member.run),
@@ -988,7 +1191,7 @@ fn program(member: &Member, dir: &Path) -> s::ProgramSpec {
         return s::ProgramSpec {
             program: dir.join("unavailable-program"),
             args: Vec::new(),
-            cwd: dir.join(member.run.as_str()).join("cwd"),
+            cwd: run_directory(dir, &member.run).join("cwd"),
             env: Vec::new(),
             stdin: s::StdinSpec::Null,
             stdout: s::OutputSpec::Null,
@@ -1126,12 +1329,20 @@ fn transcript(
 }
 /// Conservatively retains the full bound if a worker cannot measure the
 /// completed transcript, including when worker admission itself is refused.
-struct TranscriptRetention(Option<Reservation>);
+struct TranscriptRetention {
+    reservation: Option<Reservation>,
+    release: Option<super::stress::RunRelease>,
+    committed: Option<u64>,
+}
 impl Drop for TranscriptRetention {
     fn drop(&mut self) {
-        if let Some(reservation) = &mut self.0 {
-            let bytes = reservation.bytes();
+        if let Some(mut reservation) = self.reservation.take() {
+            let bytes = self.committed.unwrap_or_else(|| reservation.bytes());
             reservation.commit(bytes).expect("transcript headroom");
+            drop(reservation);
+            if let Some(release) = &self.release {
+                release.released(bytes);
+            }
         }
     }
 }
@@ -1139,22 +1350,43 @@ async fn settle_transcript(
     owner: crate::storage::job::JobOwner,
     reservation: Reservation,
     directory: std::path::PathBuf,
+    release: Option<super::stress::RunRelease>,
+    worker_release: Option<super::stress::RunRelease>,
 ) -> (Option<u64>, bool) {
-    let mut retention = TranscriptRetention(Some(reservation));
+    let mut retention = TranscriptRetention {
+        reservation: Some(reservation),
+        release,
+        committed: None,
+    };
     let cancel = s::CancelToken::new();
-    s::post_run(&cancel, tokio::time::Instant::now() + Duration::from_secs(5), move || {
+    let work = move || {
         let guard = crate::storage::WorkspaceGuard::leased(&owner);
         let measured = crate::storage::measure_tree(&guard, &directory);
-        let reservation = retention.0.as_mut().expect("transcript reservation");
+        let reservation = retention
+            .reservation
+            .as_ref()
+            .expect("transcript reservation");
         let (bytes, warning) = match measured {
-            Ok(measured) if measured.errors.is_empty() && measured.skipped.is_empty() => (measured.bytes, false),
-            Err(error) if matches!(error.kind, crate::storage::ErrorKind::Io { ref source, .. } if source.kind() == std::io::ErrorKind::NotFound) => (0, false),
+            Ok(measured) if measured.errors.is_empty() && measured.skipped.is_empty() => {
+                (measured.bytes, false)
+            }
+            Err(error) if matches!(error.kind, crate::storage::ErrorKind::Io { ref source, .. } if source.kind() == std::io::ErrorKind::NotFound) => {
+                (0, false)
+            }
             _ => (reservation.bytes(), true),
         };
-        reservation.commit(bytes).expect("bounded transcript");
-        drop(retention.0.take());
+        retention.committed = Some(bytes);
+        drop(retention);
         (Some(bytes), warning)
-    }).await.unwrap_or((None, true))
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    match worker_release {
+        Some(release) => {
+            s::post_run_observed(&cancel, deadline, work, move || release.released(0)).await
+        }
+        None => s::post_run(&cancel, deadline, work).await,
+    }
+    .unwrap_or((None, true))
 }
 #[derive(Default)]
 struct EvidenceCleanup {
@@ -1441,4 +1673,10 @@ fn session_fault(name: &str) -> bool {
         let _ = name;
         false
     }
+}
+
+fn run_directory(root: &Path, run: &RunId) -> std::path::PathBuf {
+    run.as_str()
+        .split('/')
+        .fold(root.to_owned(), |p, c| p.join(c))
 }

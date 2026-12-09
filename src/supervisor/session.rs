@@ -22,6 +22,7 @@ pub enum SessionMode {
 /// Job-owned reservations follow the physical root through transferred cleanup.
 pub struct SessionResources {
     held: Box<dyn Send>,
+    on_admission: Option<Box<dyn FnOnce(super::TransferTicket) + Send>>,
     retained: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 impl std::fmt::Debug for SessionResources {
@@ -29,6 +30,7 @@ impl std::fmt::Debug for SessionResources {
         let _ = &self.held;
         f.debug_struct("SessionResources")
             .field("retained", &self.retained)
+            .field("tracks_admission", &self.on_admission.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -39,11 +41,23 @@ impl SessionResources {
     ) -> Self {
         Self {
             held: Box::new(held),
+            on_admission: None,
             retained,
         }
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(crate) fn bind(self, admission: &mut super::Admission) {
+    pub(crate) fn on_admission(
+        mut self,
+        callback: impl FnOnce(super::TransferTicket) + Send + 'static,
+    ) -> Self {
+        self.on_admission = Some(Box::new(callback));
+        self
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn bind(mut self, admission: &mut super::Admission) {
+        if let Some(callback) = self.on_admission.take() {
+            callback(admission.ticket());
+        }
         admission.hold_resources(self.held, self.retained);
     }
 }

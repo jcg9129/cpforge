@@ -918,6 +918,7 @@ impl<'probe> Engine<'probe> {
                         &mut admission_closed,
                         report_refused,
                         original.map(|v| &v.seeds),
+                        None,
                     ))
                     .await;
                     details.warnings.extend(warnings);
@@ -2155,6 +2156,7 @@ impl Context<'_> {
             Some(PreparationRecipe::Stage(plan.recipe.clone()))
         };
         let preparation = RunPreparation {
+            release: None,
             staged,
             budget: self.budget.clone(),
             directory: directory.clone(),
@@ -2675,6 +2677,7 @@ impl Context<'_> {
                     release,
                     retained_bytes,
                     staging_release,
+                    auxiliary: Vec::new(),
                 });
             }
         }

@@ -777,7 +777,11 @@ generator seed. It never saves or promotes failures.
 - **Roles**: `--replay` builds and runs the **current** sources and
   configuration of every role (§3.1), exactly as a search job would, with
   the saved interactor and solution seeds delivered as the current
-  declaration allows (C §9.1.6).
+  declaration allows (C §9.1.6). A role seed that the current declaration
+  delivers but the failure did not record (the role was undeclared when it
+  was saved, or no session ran, as for a generator or validator failure)
+  is derived from the saved generator seed by §3.2, as the search would
+  have; it is recorded in the report like any delivered seed.
 - **`--replay-binaries`**: no build runs. Refused (exit 7, before
   admission, naming the reason) when the manifest's `os` or `arch` differ
   from the running cpf's, or when a role the current plan needs has no

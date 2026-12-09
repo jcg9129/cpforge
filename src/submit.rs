@@ -146,14 +146,6 @@ fn preflight(
             .map_err(config_error)?
             .expect("stage mode has a submit table");
         let test = submit.test.value && !args.no_test;
-        if test
-            && (kind == "interactive"
-                || !crate::jobs::plan::judging_supported(loaded.judging().map_err(config_error)?))
-        {
-            return Err(Error::Config(
-                "artifact test: unsupported in this version".into(),
-            ));
-        }
         if cfg!(windows) {
             return Err(Error::Infrastructure(
                 "submit-prep stage mode is unsupported on Windows".into(),

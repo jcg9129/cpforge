@@ -140,6 +140,7 @@ pub struct RetirementRun {
     pub retained_bytes: Arc<AtomicU64>,
     /// Staging uses independent reservations; the stream counter excludes it.
     pub staging_release: RunRelease,
+    pub auxiliary: Vec<RunRelease>,
 }
 
 /// Ownership handed to the job's one persistence worker in R5.
@@ -357,7 +358,7 @@ impl RetirementBatch {
         if runs.len() > MAX_RUNS
             || runs.windows(2).any(|pair| {
                 pair[0].id.iteration != pair[1].id.iteration
-                    || pair[0].id.role.index() >= pair[1].id.role.index()
+                    || pair[0].id.role.order_index() >= pair[1].id.role.order_index()
             })
             || runs.iter().any(|run| {
                 run.encoded_spec
@@ -471,6 +472,9 @@ impl RetirementBatch {
             if tokio::time::timeout_at(deadline, async {
                 run.release.wait().await;
                 run.staging_release.wait().await;
+                for release in &run.auxiliary {
+                    release.wait().await;
+                }
             })
             .await
             .is_err()
@@ -523,6 +527,7 @@ impl RetirementBatch {
                     r.retained_bytes.clone(),
                     r.release.clone(),
                     r.staging_release.clone(),
+                    r.auxiliary.clone(),
                 )
             })
             .collect();
@@ -540,7 +545,7 @@ impl RetirementBatch {
         self.point(k, RetirementStep::Remove);
         let mut confirmed_bytes = 0u64;
         if !resources_held && disposition != Disposition::Keep {
-            for (id, retained, release, staging) in scratch {
+            for (id, retained, release, staging, auxiliary) in scratch {
                 let directory = id.directory(owner.directory());
                 #[cfg(any(test, feature = "storage-test-hooks"))]
                 if let Some(observer) = &self.observer {
@@ -608,7 +613,12 @@ impl RetirementBatch {
                     let bytes = retained
                         .load(Ordering::Acquire)
                         .min(release.committed())
-                        .checked_add(staging.committed())
+                        .checked_add(
+                            auxiliary
+                                .iter()
+                                .try_fold(staging.committed(), |n, r| n.checked_add(r.committed()))
+                                .ok_or(AdmissionError::State)?,
+                        )
                         .ok_or(AdmissionError::State)?;
                     confirmed_bytes = confirmed_bytes
                         .checked_add(bytes)

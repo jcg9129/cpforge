@@ -72,6 +72,7 @@ pub(crate) struct FailureSaver {
 pub(super) struct SavingIteration {
     pub decision: BatchDecision,
     pub seed: u64,
+    pub seeds: Option<crate::report::SessionSeeds>,
     pub start: u64,
     pub answer: bool,
     pub evidence: Vec<BatchRunEvidence>,
@@ -166,7 +167,9 @@ impl FailureSaver {
             sequence: ready.sequence.clone(),
             source: judging.fingerprints.expect("stress fingerprints").0,
             judge: judging.judge_fingerprint,
-            check_kind: if judging.check.checker.is_some() {
+            check_kind: if judging.check.interactive.is_some() {
+                "interactive"
+            } else if judging.check.checker.is_some() {
                 "checker"
             } else {
                 "compare"
@@ -378,7 +381,15 @@ impl FailureSaver {
             ("cpf_version", env!("CARGO_PKG_VERSION").to_owned()),
             ("os", std::env::consts::OS.to_owned()),
             ("arch", std::env::consts::ARCH.to_owned()),
-            ("shape", "batch".to_owned()),
+            (
+                "shape",
+                if self.check_kind == "interactive" {
+                    "interactive"
+                } else {
+                    "batch"
+                }
+                .to_owned(),
+            ),
             ("class", iteration.decision.class.token().to_owned()),
             (
                 "role",
@@ -404,15 +415,23 @@ impl FailureSaver {
             doc["answer"] = value("out/brute");
         }
         doc["seeds"]["generator"] = value(iteration.seed.to_string());
+        if let Some(seeds) = &iteration.seeds {
+            for (key, seed) in [
+                ("interactor", seeds.interactor),
+                ("solution", seeds.solution),
+            ] {
+                if let crate::report::SessionSeed::Env { value: seed }
+                | crate::report::SessionSeed::Argv { value: seed } = seed
+                {
+                    doc["seeds"][key] = value(seed.to_string());
+                }
+            }
+        }
         let mut run_tables = ArrayOfTables::new();
         for run in runs {
             let mut table = Table::new();
             table["role"] = value(run.id.role.token());
-            table["stage"] = value(if run.id.role == BatchRole::Candidate {
-                "run"
-            } else {
-                run.id.role.token()
-            });
+            table["stage"] = value(run.id.role.stage_token());
             let mut argv = Array::new();
             if let Some(encoded) = &run.encoded_spec {
                 let spec: serde_json::Value =
@@ -449,7 +468,9 @@ impl FailureSaver {
                     root.stdout.as_ref(),
                     match run.id.role {
                         BatchRole::Generator => Some("input".to_owned()),
-                        BatchRole::Brute | BatchRole::Candidate => {
+                        BatchRole::Brute | BatchRole::Candidate
+                            if self.check_kind != "interactive" =>
+                        {
                             Some(format!("out/{}", run.id.role.token()))
                         }
                         _ => None,
@@ -468,19 +489,51 @@ impl FailureSaver {
                     files.push((name, None));
                 }
             }
-            let report = run
-                .id
-                .directory(self.owner.directory())
-                .join("judge")
-                .join("report");
-            if report.try_exists().map_err(|_| NotSavedReason::Io)? {
-                let name = format!("judge/{}/report", run.id.role.token());
-                let bytes = move_file(self.owner.directory(), &report, staged, &name)?;
-                *retained += bytes;
-                run.staging_release
-                    .moved(bytes)
-                    .map_err(|_| NotSavedReason::Io)?;
-                files.push((name, None));
+            for artifact in ["report", "tout"] {
+                let source = run
+                    .id
+                    .directory(self.owner.directory())
+                    .join("judge")
+                    .join(artifact);
+                if source.try_exists().map_err(|_| NotSavedReason::Io)? {
+                    let name = format!("judge/{}/{artifact}", run.id.role.token());
+                    let bytes = move_file(self.owner.directory(), &source, staged, &name)?;
+                    *retained += bytes;
+                    run.staging_release
+                        .moved(bytes)
+                        .map_err(|_| NotSavedReason::Io)?;
+                    files.push((name, None));
+                }
+            }
+            if matches!(
+                run.id.role,
+                BatchRole::BruteInteractor | BatchRole::CandidateInteractor
+            ) {
+                let source = run.id.directory(self.owner.directory()).join("transcript");
+                if source.try_exists().map_err(|_| NotSavedReason::Io)? {
+                    let side = if run.id.role == BatchRole::BruteInteractor {
+                        "brute"
+                    } else {
+                        "candidate"
+                    };
+                    for entry in fs::read_dir(source).map_err(|_| NotSavedReason::Io)? {
+                        let entry = entry.map_err(|_| NotSavedReason::Io)?;
+                        let name = entry
+                            .file_name()
+                            .into_string()
+                            .map_err(|_| NotSavedReason::Io)?;
+                        let name = format!("transcript/{side}/{name}");
+                        let bytes =
+                            move_file(self.owner.directory(), &entry.path(), staged, &name)?;
+                        *retained += bytes;
+                        run.auxiliary
+                            .last()
+                            .ok_or(NotSavedReason::Io)?
+                            .moved(bytes)
+                            .map_err(|_| NotSavedReason::Io)?;
+                        files.push((name, None));
+                    }
+                }
             }
         }
         let mut builds = ArrayOfTables::new();

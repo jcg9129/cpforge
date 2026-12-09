@@ -38,7 +38,7 @@ Windows, job commands (`build`, `test`, `interactor-test`, `run`, `cmd`, `stress
 archiving, `stress ls`, promotion of saved failures to tests, and source-copy
 `submit-prep` (including `--copy`) work on every OS.
 
-Batch stress searches reuse checkers and validators, build each role once,
+Batch and interactive stress searches reuse judges and validators, build each role once,
 and save up to 20 failures per job under the problem's `stress/failures/`
 directory, with evidence and preserved programs within fixed size caps.
 Replay uses current sources or verified preserved programs.
@@ -49,7 +49,10 @@ retain transcripts for failures; passing sessions remove them.
 `cpf interactor-test` checks declared good and bad solutions with the same
 judging and keeps a separate report for each solution.
 `cpf test --rerun <job>` repeats failed sessions with their recorded seeds.
-Interactive stress is not available yet.
+Interactive stress runs the brute and candidate in separate sessions with the
+same input and seeds. Saved failures include transcripts and extracted `tout`;
+`test add --from-stress` registers their input without an answer. Interactive
+submission artifacts are tested in sessions with the interactor.
 CSES contests are unsupported.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own

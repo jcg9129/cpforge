@@ -1,4 +1,4 @@
-//! The batch adapter lends one live iteration to the existing execution path.
+//! Stress lends one live iteration to the execution and session paths.
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,13 +14,15 @@ use crate::report::{self as r, Coverage, RunClass};
 /// argument (stress §§3.1-3.2), so a generator template carries no seed.
 #[derive(Debug)]
 pub struct StressRequest {
+    pub interactive: Option<Box<crate::config::CheckConfig>>,
+    pub seeds: Option<r::SessionSeeds>,
     pub replay: Option<ReplayReport>,
     pub role_reports: Vec<r::RoleReport>,
     pub check_config: Option<Box<r::CheckConfig>>,
     pub input: Option<(PathBuf, u64)>,
     pub(crate) saver: Option<Box<FailureSaver>>,
     pub templates: BatchTemplates<Recipe>,
-    pub assets: [Vec<crate::jobs::roles::StagedFile>; 5],
+    pub assets: [Vec<crate::jobs::roles::StagedFile>; ROLE_SLOTS],
     pub schedule: Schedule,
     pub clock: Box<dyn StressClock>,
     pub comparator: Comparator,
@@ -36,7 +38,7 @@ impl StressRequest {
     pub(crate) fn generated(
         &self,
     ) -> impl Iterator<Item = (Role, crate::exec::DeferredStage)> + '_ {
-        BatchRole::ALL.into_iter().filter_map(move |role| {
+        BatchRole::ORDER.into_iter().filter_map(move |role| {
             let template = self.templates.roles[role.index()].as_ref()?;
             let Recipe::Deferred(stage) = &template.value else {
                 return None;
@@ -49,7 +51,12 @@ impl StressRequest {
                         BatchRole::Generator => r::RoleName::Generator,
                         BatchRole::Brute => r::RoleName::Brute,
                         BatchRole::Validator => r::RoleName::Validator,
-                        BatchRole::Checker => r::RoleName::Checker,
+                        BatchRole::Checker
+                        | BatchRole::BruteChecker
+                        | BatchRole::CandidateChecker => r::RoleName::Checker,
+                        BatchRole::BruteInteractor | BatchRole::CandidateInteractor => {
+                            r::RoleName::Interactor
+                        }
                         BatchRole::Candidate => unreachable!(),
                     },
                 }
@@ -73,6 +80,8 @@ impl StressRequest {
     ) -> Self {
         Self {
             templates,
+            interactive: None,
+            seeds: None,
             replay: None,
             role_reports: Vec::new(),
             check_config: None,
@@ -125,7 +134,10 @@ impl<'probe> Engine<'probe> {
         if request.input.is_some() && !matches!(request.schedule, Schedule::Replay { .. }) {
             return Err(PlanError::InvalidIteration);
         }
-        for template in request.templates.roles.iter().flatten() {
+        for role in BatchRole::ORDER {
+            let Some(template) = &request.templates.roles[role.index()] else {
+                continue;
+            };
             let bound = match &template.value {
                 Recipe::Resolved(stage) => stage
                     .stdout
@@ -134,6 +146,18 @@ impl<'probe> Engine<'probe> {
                     .checked_add(stage.stderr.bytes.value),
                 Recipe::Deferred(stage) => stage.capture_bound(),
                 Recipe::TargetRun => None,
+            };
+            let bound = if request.interactive.is_some()
+                && matches!(
+                    role,
+                    BatchRole::Brute
+                        | BatchRole::Candidate
+                        | BatchRole::BruteInteractor
+                        | BatchRole::CandidateInteractor
+                ) {
+                bound.map(|n| n.max(1024 * 1024))
+            } else {
+                bound
             };
             if bound != Some(template.capture_bound) {
                 return Err(PlanError::InvalidIteration);
@@ -178,6 +202,8 @@ impl e::Context<'_> {
     ) -> Result<StressReport, AdmissionError> {
         let StressRequest {
             mut saver,
+            interactive,
+            seeds: recorded_seeds,
             replay,
             role_reports,
             check_config,
@@ -222,6 +248,7 @@ impl e::Context<'_> {
             }
         }
         let mut report = StressReport::new(schedule);
+        report.interactive = interactive.is_some();
         report.replay = replay;
         let mut progress_at = Instant::now();
         let mut unverified = 0u32;
@@ -238,16 +265,31 @@ impl e::Context<'_> {
             };
             let k = live.iteration();
             let seed = live.seed();
-            self.events
-                .offer(EventPayload::IterationStarted { iteration: k, seed });
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let session_seeds = interactive.as_ref().map(|config| {
+                recorded_seeds
+                    .clone()
+                    .unwrap_or_else(|| super::session::seeds(config, seed))
+            });
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let session_seeds = recorded_seeds.clone();
+            self.events.offer(EventPayload::IterationStarted {
+                iteration: k,
+                seed,
+                seeds: session_seeds.clone(),
+            });
             let mut finalized_at = tokio::time::Instant::now();
             let mut runs = Vec::with_capacity(5);
             let mut evidence = Vec::with_capacity(5);
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let mut sessions: [Option<Box<r::Session>>; 2] = [None, None];
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let sessions: [Option<Box<r::Session>>; 2] = [None, None];
             let mut validation = None;
             let mut check = None;
             let mut invalid_answer = false;
             let mut diagnostics = Vec::with_capacity(5);
-            let mut outputs: [Option<(PathBuf, u64)>; 5] = Default::default();
+            let mut outputs: [Option<(PathBuf, u64)>; ROLE_SLOTS] = Default::default();
             outputs[BatchRole::Generator.index()] = input.clone();
             let mut target = e::TargetState {
                 pending: None,
@@ -256,6 +298,107 @@ impl e::Context<'_> {
             };
             while let Some(run) = live.admit_run()? {
                 let role = run.id.role;
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if let Some(config) = interactive
+                    .as_ref()
+                    .filter(|_| matches!(role, BatchRole::Brute | BatchRole::Candidate))
+                {
+                    let completed = Box::pin(super::session::run(
+                        self,
+                        run,
+                        &live,
+                        config,
+                        session_seeds.as_ref().expect("session seeds"),
+                        outputs[BatchRole::Generator.index()]
+                            .as_ref()
+                            .ok_or(AdmissionError::State)?,
+                        &assets,
+                        executor,
+                        persistence,
+                        report_refused,
+                    ))
+                    .await?;
+                    let super::session::CompletedSession {
+                        executions,
+                        record: session,
+                        state,
+                        warnings,
+                    } = *completed;
+                    finalized_at = tokio::time::Instant::now();
+                    let gate = if role == BatchRole::Brute && reference_success(&session.verdict) {
+                        RunGate::Continue
+                    } else {
+                        RunGate::Decided
+                    };
+                    let mut completions = Vec::with_capacity(3);
+                    for (execution, retirement) in executions
+                        .iter()
+                        .filter(|e| e.evidence.is_some())
+                        .zip(state.runs)
+                    {
+                        let role = retirement.id.role;
+                        let class = execution
+                            .result
+                            .class
+                            .clone()
+                            .ok_or(AdmissionError::State)?;
+                        let captured_bytes = match retirement.record.as_ref() {
+                            ExecutionRecord::Started(root) => root
+                                .stdout
+                                .iter()
+                                .chain(root.stderr.iter())
+                                .try_fold(0u64, |n, c| n.checked_add(c.stored))
+                                .ok_or(AdmissionError::CaptureBound)?,
+                            _ => 0,
+                        };
+                        let retention_refused = matches!(
+                            execution.result.coverage,
+                            Coverage::NotStarted {
+                                reason: r::NotStartedReason::RetentionBudget
+                            }
+                        );
+                        completions.push((
+                            role,
+                            RunCompletion {
+                                started: execution.result.coverage == Coverage::Started,
+                                captured_bytes,
+                                gate: RunGate::Continue,
+                                retention_refused: false,
+                            },
+                        ));
+                        if retention_refused {
+                            live.retention_refused = true;
+                        }
+                        if matches!(retirement.record.as_ref(), ExecutionRecord::Started(root) if matches!(root.termination.cleanup, crate::supervisor::Cleanup::Unverified { .. }))
+                        {
+                            unverified = unverified.saturating_add(1);
+                        }
+                        report.fold_run(role, execution)?;
+                        super::report::run_warnings(details, retirement.id, execution);
+                        diagnostics.push((
+                            role,
+                            execution
+                                .judge_evidence
+                                .as_ref()
+                                .and_then(|e| e.message.clone())
+                                .map(|m| ("message", m))
+                                .or_else(|| execution.judge_stderr.clone().map(|m| ("stderr", m))),
+                        ));
+                        evidence.push(BatchRunEvidence {
+                            role,
+                            class,
+                            stdout_complete: true,
+                        });
+                        runs.push(retirement);
+                    }
+                    completions.last_mut().ok_or(AdmissionError::State)?.1.gate = gate;
+                    live.session_finalized(&completions)?;
+                    for warning in warnings {
+                        e::warnings::push(details, warning);
+                    }
+                    sessions[usize::from(role == BatchRole::Candidate)] = Some(session);
+                    continue;
+                }
                 let (stage, execution_role) = match role {
                     BatchRole::Generator => (
                         Stage::Generator,
@@ -281,12 +424,15 @@ impl e::Context<'_> {
                             test: String::new(),
                         },
                     ),
-                    BatchRole::Checker => (
+                    BatchRole::Checker | BatchRole::BruteChecker | BatchRole::CandidateChecker => (
                         Stage::Checker,
                         Role::Checker {
                             test: String::new(),
                         },
                     ),
+                    BatchRole::BruteInteractor | BatchRole::CandidateInteractor => {
+                        unreachable!("session member")
+                    }
                 };
                 let directory = run.id.directory(self.dir);
                 let mut staged: Vec<_> = assets[role.index()]
@@ -525,14 +671,47 @@ impl e::Context<'_> {
             for step in [RetirementStep::Finalize, RetirementStep::Classify] {
                 self.phase_point(Point::StressRetire { iteration: k, step });
             }
-            let decision = live.classify_batch(&BatchEvidence {
+            let classification = BatchEvidence {
                 from_input,
                 runs: &evidence,
                 check: check.as_ref(),
                 validation,
                 invalid_answer,
                 min_score,
-            });
+            };
+            let decision = if interactive.is_some() {
+                let session = |index: usize| {
+                    sessions[index].as_ref().map(|session| SessionEvidence {
+                        verdict: &session.verdict,
+                        infrastructure: session.facts.iter().find_map(|event| match &event.fact {
+                            crate::supervisor::session::Fact::Infrastructure { detail, .. } => {
+                                Some(detail.kind)
+                            }
+                            _ => None,
+                        }),
+                        unchecked_role: session
+                            .facts
+                            .iter()
+                            .rev()
+                            .find_map(|event| match event.fact {
+                                crate::supervisor::session::Fact::ValidationDone {
+                                    role,
+                                    outcome:
+                                        crate::supervisor::session::ValidationResult::Unverified,
+                                } => Some(if role == crate::supervisor::session::Role::Checker {
+                                    r::JudgeRole::Checker
+                                } else {
+                                    r::JudgeRole::Interactor
+                                }),
+                                _ => None,
+                            })
+                            .unwrap_or(r::JudgeRole::Interactor),
+                    })
+                };
+                live.classify_interactive(&classification, session(0), session(1))
+            } else {
+                live.classify_batch(&classification)
+            };
             // Stress §9: the deciding run's evidence text. A file sink keeps no
             // stderr in memory, so a non-judge's head is one read bounded by
             // its frozen length, outside the verdict lock and only for an
@@ -578,6 +757,26 @@ impl e::Context<'_> {
             if let Some(replay) = &mut report.replay {
                 replay.reproduced = decision.class.token() == replay.original_class;
             }
+            let delivered_seeds = session_seeds.as_ref().map(|seeds| {
+                let delivered = |roles: &[BatchRole], seed| {
+                    if runs.iter().any(|run| {
+                        roles.contains(&run.id.role)
+                            && matches!(run.record.as_ref(), ExecutionRecord::Started(_))
+                    }) {
+                        seed
+                    } else {
+                        r::SessionSeed::None
+                    }
+                };
+                r::SessionSeeds {
+                    solution: delivered(&[BatchRole::Brute, BatchRole::Candidate], seeds.solution),
+                    interactor: delivered(
+                        &[BatchRole::BruteInteractor, BatchRole::CandidateInteractor],
+                        seeds.interactor,
+                    ),
+                }
+            });
+            drop(sessions);
             let batch = RetirementBatch::new(runs, finalized_at)?;
             #[cfg(any(test, feature = "storage-test-hooks"))]
             let batch = if let Some(observer) = self.observer.cloned() {
@@ -598,7 +797,9 @@ impl e::Context<'_> {
                         Schedule::Search { start_seed, .. } => start_seed,
                         Schedule::Replay { seed, .. } => seed,
                     },
-                    answer: outputs[BatchRole::Brute.index()].is_some()
+                    seeds: delivered_seeds,
+                    answer: interactive.is_none()
+                        && outputs[BatchRole::Brute.index()].is_some()
                         && !invalid_answer
                         && evidence.iter().any(|e| {
                             e.role == BatchRole::Brute

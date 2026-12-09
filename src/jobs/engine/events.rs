@@ -17,6 +17,7 @@ pub enum EventPayload {
     IterationStarted {
         iteration: u64,
         seed: u64,
+        seeds: Option<crate::report::SessionSeeds>,
     },
     IterationRunStarted {
         run: super::stress::IterationRunId,

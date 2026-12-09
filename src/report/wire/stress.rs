@@ -58,7 +58,10 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
         ]));
     }
     let mut timing = Vec::new();
-    for (role, timing_row) in BatchRole::ALL.into_iter().zip(v.timing) {
+    for (role, timing_row) in BatchRole::ORDER
+        .into_iter()
+        .map(|role| (role, v.timing[role.index()]))
+    {
         if timing_row.runs == 0 {
             continue;
         }
@@ -138,7 +141,14 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
     })?;
     Ok(obj([
         ("mode", s(mode)),
-        ("shape", s("batch")),
+        (
+            "shape",
+            s(if v.interactive {
+                "interactive"
+            } else {
+                "batch"
+            }),
+        ),
         ("seeds", obj([("start", u(start)), ("last", opt(last, u))])),
         ("budget", budget),
         (

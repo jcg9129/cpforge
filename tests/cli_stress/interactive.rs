@@ -1,0 +1,386 @@
+//! Interactive search, replay, promotion and the eight-run iteration.
+use super::*;
+
+const SOLUTION: &str = r#"import os,sys
+g = int(input())
+hi = int(input())
+lo = 1
+while lo <= hi:
+    m = (lo + hi) // 2
+    print(m, flush=True)
+    reply = input()
+    if reply == 'ok': break
+    if reply == 'low': lo = m + 1
+    else: hi = m - 1
+"#;
+const INTERACTOR: &str = r#"import os,pathlib,sys
+seed = os.environ['CPF_SEED_INTERACTOR']
+g = int(pathlib.Path(sys.argv[1]).read_text())
+secret = int(seed) % 97 + 1
+pathlib.Path(sys.argv[2]).write_text(seed + '\n')
+print(g, flush=True)
+print(100, flush=True)
+code = 1
+for _ in range(10):
+    line = sys.stdin.readline()
+    if not line: break
+    guess = int(line)
+    if guess < 1 or guess > 100: break
+    if guess == secret:
+        print('ok', flush=True)
+        code = 0
+        break
+    print('low' if guess < secret else 'high', flush=True)
+pathlib.Path(sys.argv[4]).write_text("<result outcome='" + ('accepted' if code == 0 else 'wrong-answer') + "'/>")
+sys.exit(code)
+"#;
+fn configure(f: &Fixture, checker: bool, validator: bool) {
+    let check = format!(
+        "[check]\nkind='interactive'\nanswer='none'\n{}{}[check.interactive]\nchecking='{}'\nsolution_seed='env'\ninteractor={{sources=['int.py'],language='python',profile='testlib',seed='env'}}\n",
+        if checker {
+            "checker={sources=['checker.py'],language='python',profile='testlib'}\n"
+        } else {
+            ""
+        },
+        if validator {
+            "validator={sources=['val.py'],language='python',profile='simple'}\n"
+        } else {
+            ""
+        },
+        if checker {
+            "interactor+checker"
+        } else {
+            "interactor"
+        }
+    );
+    f.problem("", &check, "");
+    let problem = fs::read_to_string(f.path("problems/A/problem.toml"))
+        .unwrap()
+        .replace("id = 'local:A'", "id = 'local:A'\nkind='interactive'");
+    f.write("problems/A/problem.toml", &problem);
+    f.program("int.py", INTERACTOR);
+    f.program("brute.py", SOLUTION);
+    f.program("main.py", SOLUTION);
+    f.program("checker.py", "import pathlib,sys\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='accepted'/>\")\n");
+    f.program(
+        "val.py",
+        "import pathlib,sys\nassert pathlib.Path(sys.argv[1]).read_text().strip().isdigit()\n",
+    );
+}
+fn failure_id(report: &Value) -> &str {
+    report["stress"]["failures"][0]["id"].as_str().unwrap()
+}
+fn failure_dir(f: &Fixture, id: &str) -> PathBuf {
+    f.path("problems/A/stress/failures").join(id)
+}
+fn wrong(f: &Fixture, name: &str) {
+    let correct = SOLUTION.split_once("lo = 1\n").unwrap().1;
+    use std::fmt::Write;
+    let mut indented = String::new();
+    for line in correct.lines() {
+        writeln!(indented, "    {line}").unwrap();
+    }
+    f.program(name, &format!("import os\ng=int(input())\nhi=int(input())\nlo=1\nif int(os.environ['CPF_SEED_SOLUTION']) % 2: print(-1,flush=True)\nelse:\n{indented}"));
+}
+
+#[test]
+fn st_i02_i05_seeded_sessions_save_replay_and_promote_without_answer() {
+    let f = Fixture::new();
+    configure(&f, false, false);
+    wrong(&f, "main.py");
+    let Some(saved) = f.search(&["--seed", "0", "--iterations", "1"], 1) else {
+        return;
+    };
+    Fixture::class(&saved, "candidate_failure", "wrong_answer");
+    assert_eq!(saved["stress"]["shape"], "interactive");
+    let id = failure_id(&saved);
+    let path = failure_dir(&f, id);
+    let manifest = verify_failure(&path);
+    assert_eq!(
+        manifest["seeds"]["interactor"].as_str(),
+        Some("1070811988136109722")
+    );
+    assert_eq!(
+        manifest["seeds"]["solution"].as_str(),
+        Some("1733034929431036035")
+    );
+    assert!(manifest.get("answer").is_none());
+    for role in ["brute_interactor", "candidate_interactor"] {
+        assert_eq!(
+            fs::read_to_string(path.join("judge").join(role).join("tout")).unwrap(),
+            "1070811988136109722\n"
+        );
+    }
+    for side in ["brute", "candidate"] {
+        assert!(
+            fs::read_dir(path.join("transcript").join(side))
+                .unwrap()
+                .count()
+                >= 3
+        );
+    }
+    let job = f
+        .path(".cpforge/runs")
+        .join(saved["job"]["id"].as_str().unwrap());
+    for (role, variable, expected) in [
+        ("brute", "CPF_SEED_SOLUTION", "1733034929431036035"),
+        ("candidate", "CPF_SEED_SOLUTION", "1733034929431036035"),
+        (
+            "brute_interactor",
+            "CPF_SEED_INTERACTOR",
+            "1070811988136109722",
+        ),
+        (
+            "candidate_interactor",
+            "CPF_SEED_INTERACTOR",
+            "1070811988136109722",
+        ),
+    ] {
+        let spec: Value = serde_json::from_slice(
+            &fs::read(
+                job.join("iterations")
+                    .join(format!("0.{role}"))
+                    .join("spec.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let entry = spec["env"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"]["utf8"] == variable)
+            .unwrap();
+        assert_eq!(entry["value"]["utf8"], expected);
+    }
+    let list = f.run(&["stress", "ls", "--json"], 0);
+    let list: Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(list["entries"][0]["state"], "valid");
+    for binaries in [false, true] {
+        let out = f.run(
+            &[
+                "stress",
+                if binaries {
+                    "--replay-binaries"
+                } else {
+                    "--replay"
+                },
+                id,
+                "--json",
+            ],
+            1,
+        );
+        let replay = wire::read::read_json(&out.stdout).unwrap();
+        assert_eq!(replay["stress"]["replay"]["reproduced"], true);
+        assert_eq!(replay["stress"]["replay"]["from_input"], true);
+        assert_eq!(replay["stress"]["iterations"]["retired"], "1");
+        assert_eq!(replay["stress"]["iterations"]["saved"], 0);
+    }
+    let out = f.run(&["stress", "--replay", id, "--events"], 1);
+    let events: Vec<Value> = out
+        .stdout
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| wire::read::read_json(line).unwrap())
+        .collect();
+    let started = events
+        .iter()
+        .find(|e| e["event"] == "iteration_started")
+        .unwrap();
+    assert_eq!(started["seeds"]["interactor"], "1070811988136109722");
+    assert_eq!(started["seeds"]["solution"], "1733034929431036035");
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["event"] == "iteration_run_started")
+            .count(),
+        4
+    );
+    assert!(!events.iter().any(|e| e["event"] == "run_started"));
+    f.program("main.py", SOLUTION);
+    let out = f.run(&["stress", "--replay", id, "--json"], 0);
+    let replay = wire::read::read_json(&out.stdout).unwrap();
+    assert_eq!(replay["stress"]["replay"]["reproduced"], false);
+    // Preserved programs retain the failing candidate after its source changes.
+    f.run(&["stress", "--replay-binaries", id], 1);
+    let original_problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    for (mode, expression) in [("argv", "sys.argv[-1]"), ("none", "'1070811988136109722'")] {
+        f.write(
+            "problems/A/problem.toml",
+            &original_problem.replace("seed='env'", &format!("seed='{mode}'")),
+        );
+        f.program(
+            "int.py",
+            &INTERACTOR.replace("os.environ['CPF_SEED_INTERACTOR']", expression),
+        );
+        let out = f.run(&["stress", "--replay", id, "--json"], 0);
+        let replay = wire::read::read_json(&out.stdout).unwrap();
+        assert_eq!(replay["stress"]["replay"]["reproduced"], false);
+    }
+    f.write("problems/A/problem.toml", &original_problem);
+    f.program("int.py", INTERACTOR);
+    f.run(&["test", "add", "--from-stress", id], 0);
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-1.in")).unwrap(),
+        fs::read(path.join("input")).unwrap()
+    );
+    assert!(!f.path("problems/A/tests/stress-1.ans").exists());
+    let tests: toml_edit::DocumentMut = fs::read_to_string(f.path("problems/A/tests.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        tests["test"].as_array_of_tables().unwrap().get(0).unwrap()["origin"].as_str(),
+        Some("stress")
+    );
+    let problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    f.problem("", "", "");
+    let count = f.jobs().len();
+    f.run(&["stress", "--replay", id], 7);
+    assert_eq!(f.jobs().len(), count);
+    f.write("problems/A/problem.toml", &problem);
+}
+
+#[test]
+fn st_i03_i04_reference_rejection_and_judge_failure_stop_candidate_admission() {
+    for judge in [false, true] {
+        let f = Fixture::new();
+        configure(&f, false, false);
+        if judge {
+            f.program("int.py", "import pathlib,sys\npathlib.Path(sys.argv[2]).write_text('evidence')\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='fail'/>\")\nsys.exit(3)\n");
+        } else {
+            wrong(&f, "brute.py");
+        }
+        let Some(report) = f.search(&["--seed", "0", "--iterations", "1"], 5) else {
+            continue;
+        };
+        Fixture::class(
+            &report,
+            if judge {
+                "judge_failure"
+            } else {
+                "oracle_failure"
+            },
+            if judge {
+                "declared_fail"
+            } else {
+                "wrong_answer"
+            },
+        );
+        let manifest = verify_failure(&failure_dir(&f, failure_id(&report)));
+        let roles: Vec<_> = manifest["run"]
+            .as_array_of_tables()
+            .unwrap()
+            .iter()
+            .map(|r| r["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["generator", "brute", "brute_interactor"]);
+        if judge {
+            assert_eq!(manifest["role"].as_str(), Some("brute_interactor"));
+        }
+    }
+}
+
+#[test]
+fn st_i07_all_failing_classes_and_pass_share_the_eight_run_plan() {
+    let f = Fixture::new();
+    configure(&f, true, true);
+    f.program(
+        "gen.py",
+        "import sys\ng=int(sys.argv[-1])\nprint(g)\nsys.exit(1 if g == 0 else 0)\n",
+    );
+    f.program("val.py", "import pathlib,sys\nsys.exit(1 if pathlib.Path(sys.argv[1]).read_text().strip() == '1' else 0)\n");
+    f.program("checker.py", "import pathlib,sys\ng=int(pathlib.Path(sys.argv[1]).read_text())\nbad=g==2\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='\" + ('fail' if bad else 'accepted') + \"'/>\")\nsys.exit(3 if bad else 0)\n");
+    for (name, fail) in [("brute.py", 3), ("main.py", 4)] {
+        f.program(
+            name,
+            &SOLUTION.replace(
+                "hi = int(input())",
+                &format!(
+                    "hi = int(input())\nif g == {fail}:\n    print(-1,flush=True)\n    sys.exit(0)"
+                ),
+            ),
+        );
+    }
+    let Some(report) = f.search(&["--seed", "0", "--iterations", "6", "--keep-going"], 1) else {
+        return;
+    };
+    assert_eq!(report["stress"]["iterations"]["retired"], "6");
+    assert_eq!(report["stress"]["iterations"]["saved"], 5);
+    for class in report["stress"]["classes"].as_array().unwrap() {
+        assert_eq!(class["count"], "1");
+    }
+    assert_eq!(report["stress"]["classes"].as_array().unwrap().len(), 6);
+    assert!(
+        report["stress"]["runs"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            <= 6 * 8
+    );
+    for failure in report["stress"]["failures"].as_array().unwrap() {
+        let manifest = verify_failure(&failure_dir(&f, failure["id"].as_str().unwrap()));
+        if matches!(
+            failure["class"].as_str().unwrap(),
+            "generator_failure" | "validator_failure"
+        ) {
+            assert!(manifest["seeds"].get("interactor").is_none());
+            assert!(manifest["seeds"].get("solution").is_none());
+        }
+        assert!(manifest["run"].as_array_of_tables().unwrap().len() <= 8);
+    }
+}
+
+#[test]
+fn interactive_direct_and_relay_sessions_deliver_argv_or_no_seeds() {
+    for (mode, seed, checking) in [
+        ("relay", "argv", "interactor+checker"),
+        ("direct", "none", "checker"),
+    ] {
+        let f = Fixture::new();
+        configure(&f, true, true);
+        let problem = fs::read_to_string(f.path("problems/A/problem.toml"))
+            .unwrap()
+            .replace("seed='env'", &format!("seed='{seed}'"))
+            .replace(
+                "checking='interactor+checker'",
+                &format!("checking='{checking}'\nmode='{mode}'\nidle_s=0"),
+            );
+        f.write("problems/A/problem.toml", &problem);
+        f.program(
+            "int.py",
+            &INTERACTOR.replace(
+                "os.environ['CPF_SEED_INTERACTOR']",
+                if seed == "argv" {
+                    "sys.argv[-1]"
+                } else {
+                    "'0'"
+                },
+            ),
+        );
+        let assertion = if seed == "argv" {
+            "assert sys.argv[-1] == '1733034929431036035'\n"
+        } else {
+            "assert len(sys.argv) == 1\n"
+        };
+        let solution = SOLUTION.replace(
+            "g = int(input())",
+            &format!("assert 'CPF_SEED_SOLUTION' not in os.environ\n{assertion}g = int(input())"),
+        );
+        f.program("main.py", &solution);
+        f.program("brute.py", &solution);
+        let Some(report) = f.search(&["--seed", "0", "--iterations", "1"], 0) else {
+            continue;
+        };
+        assert_eq!(report["stress"]["runs"], "8");
+        assert_eq!(report["stress"]["classes"][0]["class"], "passed");
+        let directory = f
+            .path(".cpforge/runs")
+            .join(report["job"]["id"].as_str().unwrap());
+        assert_eq!(
+            fs::read_dir(directory.join("iterations")).unwrap().count(),
+            0
+        );
+    }
+}

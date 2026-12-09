@@ -2418,3 +2418,7 @@ fn retirement_orders_r1_through_r11_before_next_admission() {
         released_budget(&budget).await;
     });
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "interactive_engine_tests.rs"]
+mod interactive;

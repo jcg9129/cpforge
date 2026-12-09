@@ -1190,14 +1190,15 @@ fn plan_invocation(
     {
         if let Some(presentation) = presentation.as_ref().filter(|r| {
             r.problem_kind != "batch"
-                && !(command.kind() == JobKind::Test && r.problem_kind == "interactive")
+                && !(matches!(command.kind(), JobKind::Test | JobKind::Stress)
+                    && r.problem_kind == "interactive")
         }) {
             return Err(Error::Config(format!(
                 "problem kind {:?}: build/test/run unsupported in this version",
                 presentation.problem_kind
             )));
         }
-        if command.kind() != JobKind::Test
+        if !matches!(command.kind(), JobKind::Test | JobKind::Stress)
             && !crate::jobs::plan::judging_supported(
                 config.judging().map_err(|e| Error::Config(e.to_string()))?,
             )
@@ -1271,9 +1272,25 @@ fn plan_invocation(
     let replay = command
         .replay()
         .map(|(id, binaries)| {
-            stress::ReplaySource::load(selected.as_ref().expect("stress selection"), id, binaries)
+            stress::ReplaySource::load(
+                selected.as_ref().expect("stress selection"),
+                id,
+                binaries,
+                config
+                    .problem_kind()
+                    .map_err(|e| Error::Config(e.to_string()))?,
+            )
         })
         .transpose()?;
+    if let Some(replay) = &replay {
+        if let Some(check) = config
+            .judging()
+            .map_err(|e| Error::Config(e.to_string()))?
+            .filter(|c| c.interactive.is_some())
+        {
+            replay.seeds(check)?;
+        }
+    }
     if replay.is_none() {
         command.stress_schedule(&config)?;
     }

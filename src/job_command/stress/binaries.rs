@@ -187,8 +187,8 @@ pub(super) fn prepare(
     input: Option<crate::storage::inputs::FrozenFile>,
 ) -> Result<StressRequest, Error> {
     let candidate = ready.target.as_ref().expect("target");
-    let mut templates: [Option<RunTemplate<Recipe>>; 5] = Default::default();
-    let mut assets: [Vec<crate::jobs::roles::StagedFile>; 5] = Default::default();
+    let mut templates: [Option<RunTemplate<Recipe>>; 9] = Default::default();
+    let mut assets: [Vec<crate::jobs::roles::StagedFile>; 9] = Default::default();
     let mut reports = Vec::new();
     for role in needed(config, candidate)? {
         let index = match role.role {
@@ -197,7 +197,7 @@ pub(super) fn prepare(
             Some(RoleName::Validator) => 1,
             Some(RoleName::Brute) => 2,
             Some(RoleName::Checker) => 4,
-            Some(RoleName::Interactor) => unreachable!("batch only"),
+            Some(RoleName::Interactor) => 5,
         };
         let directory = root(&ready.dir, role.name);
         let target = &role.target;
@@ -367,7 +367,8 @@ pub(super) fn prepare(
             });
         }
     }
-    let templates = BatchTemplates::new(
+    let interactor = templates[5].take();
+    let mut templates = BatchTemplates::new(
         templates[0].take().expect("generator"),
         templates[1].take(),
         templates[2].take(),
@@ -375,11 +376,23 @@ pub(super) fn prepare(
         templates[4].take(),
     )
     .map_err(|e| Error::Config(e.to_string()))?;
+    if let Some(interactor) = interactor {
+        templates = templates
+            .interactive(interactor)
+            .map_err(|e| Error::Config(e.to_string()))?;
+    }
+    assets[6] = assets[4].clone();
+    assets[7] = assets[5].clone();
+    assets[8] = assets[4].clone();
     let mut request = StressRequest::planned(templates, schedule, candidate.compare.value.clone());
     let check = config
         .judging()
         .map_err(|e| Error::Config(e.to_string()))?
         .expect("check");
+    if check.interactive.is_some() {
+        request.interactive = Some(Box::new(check.clone()));
+        request.seeds = Some(replay.seeds(check)?);
+    }
     request.validator_profile = check
         .validator
         .as_ref()

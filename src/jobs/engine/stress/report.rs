@@ -115,11 +115,12 @@ pub struct ReplayReport {
 pub struct StressReport {
     pub replay: Option<ReplayReport>,
     pub schedule: Schedule,
+    pub interactive: bool,
     pub stop: Stop,
     pub counters: StressCounters,
     pub binaries_bytes: u64,
     pub classes: [Option<ClassAggregate>; 8],
-    pub timing: [RoleTiming; 5],
+    pub timing: [RoleTiming; ROLE_SLOTS],
     pub failures: Vec<FailureRef>,
     pub cleanup_failed: CleanupFailure,
 }
@@ -127,6 +128,7 @@ impl StressReport {
     pub(crate) fn new(schedule: Schedule) -> Self {
         Self {
             schedule,
+            interactive: false,
             replay: None,
             stop: Stop {
                 reason: StopReason::Infrastructure,
@@ -305,7 +307,10 @@ impl StressReport {
                 replay.original_class
             ));
         }
-        for (role, timing) in BatchRole::ALL.into_iter().zip(self.timing) {
+        for (role, timing) in BatchRole::ORDER
+            .into_iter()
+            .map(|role| (role, self.timing[role.index()]))
+        {
             if let Some([min, max, total]) = timing.wall {
                 lines.push(format!(
                     "{}: {} runs, wall min/max/total {min}/{max}/{total} us",

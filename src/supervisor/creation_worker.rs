@@ -2,10 +2,33 @@
 use std::io;
 use std::thread::{self, JoinHandle};
 
-#[derive(Debug)]
 pub(super) struct CreationWorker<C> {
     thread: Option<JoinHandle<()>>,
     credit: Option<C>,
+    released: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl<C: std::fmt::Debug> std::fmt::Debug for CreationWorker<C> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreationWorker")
+            .field("thread", &self.thread)
+            .field("credit", &self.credit)
+            .field("tracks_release", &self.released.is_some())
+            .finish()
+    }
+}
+
+impl<C> Drop for CreationWorker<C> {
+    fn drop(&mut self) {
+        // Transferred workers are removed after the service releases its
+        // pending count. Publish only after that removal and the thread join.
+        if self.thread.is_some() {
+            return;
+        }
+        if let Some(released) = self.released.take() {
+            released();
+        }
+    }
 }
 
 impl<C: Send + 'static> CreationWorker<C> {
@@ -35,7 +58,13 @@ impl<C: Send + 'static> CreationWorker<C> {
         Ok(Self {
             thread: Some(thread),
             credit: Some(credit),
+            released: None,
         })
+    }
+
+    pub(super) fn on_release(mut self, released: impl FnOnce() + Send + 'static) -> Self {
+        self.released = Some(Box::new(released));
+        self
     }
 
     pub(super) fn resources_released(&mut self) -> bool {
@@ -50,7 +79,7 @@ impl<C: Send + 'static> CreationWorker<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
@@ -96,12 +125,19 @@ mod tests {
     #[test]
     fn completed_creation_worker_returns_its_credit() {
         let used = Arc::new(AtomicUsize::new(1));
-        let mut worker = CreationWorker::spawn(Credit(used.clone()), || {}).unwrap();
+        let released = Arc::new(AtomicBool::new(false));
+        let observed = released.clone();
+        let mut worker = CreationWorker::spawn(Credit(used.clone()), || {})
+            .unwrap()
+            .on_release(move || observed.store(true, Ordering::Release));
         let until = Instant::now() + Duration::from_secs(5);
         while !worker.resources_released() {
             assert!(Instant::now() < until, "creation worker did not exit");
             thread::yield_now();
         }
         assert_eq!(used.load(Ordering::Acquire), 0);
+        assert!(!released.load(Ordering::Acquire));
+        drop(worker);
+        assert!(released.load(Ordering::Acquire));
     }
 }

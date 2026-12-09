@@ -414,22 +414,6 @@ fn testlib_works_and_full_scores_alone_are_publishable() {
         }
         t.removed(&report);
     }
-    let t = Tested::new();
-    let text = fs::read_to_string(t.f.path("problems/p/problem.toml")).unwrap()
-        .replace("kind='batch'", "kind='interactive'")
-        .replace("kind='checker'", "kind='interactive'\n[check.interactive]\nchecking='interactor'\ninteractor={sources=['checker.cpp'],language='cpp',profile='testlib'}");
-    // Use a complete interactive declaration; no role planning may occur.
-    t.f.write(
-        "problems/p/problem.toml",
-        text.replace(
-            "checker={sources=['checker.cpp'],language='cpp',profile='simple'}\n",
-            "",
-        ),
-    );
-    let output = t.f.run(&["--json"], &[], 7);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported in this version"));
-    assert!(!t.f.path(".cpforge/runs").exists());
-    t.f.run(&["--json", "--no-test"], &[], 0);
 }
 
 #[cfg(feature = "storage-test-hooks")]
@@ -766,5 +750,45 @@ fn publication_rechecks_the_complete_selected_file_set() {
         assert!(!t.f.path(".cpforge/submit/p/current").exists());
         assert!(!job.join("submit").join("version").exists());
         t.removed(&report);
+    }
+}
+
+#[test]
+fn sb_s14_interactive_artifact_test_runs_passing_and_failing_sessions() {
+    for accepted in [true, false] {
+        let t = Tested::new();
+        t.config("python", "");
+        t.problem("python", "sources=['main.py']\n", false);
+        let problem = fs::read_to_string(t.f.path("problems/p/problem.toml"))
+            .unwrap()
+            .replace("kind='batch'", "kind='interactive'");
+        t.f.write("problems/p/problem.toml", format!("{problem}\n[check]\nkind='interactive'\nanswer='none'\n[check.interactive]\nchecking='interactor'\ninteractor={{sources=['int.py'],language='python',profile='testlib'}}\n"));
+        t.f.write(
+            "problems/p/main.py",
+            if accepted {
+                "x=int(input())\nprint(x*2,flush=True)\n"
+            } else {
+                "input()\nprint(-1,flush=True)\n"
+            },
+        );
+        t.f.write("problems/p/int.py", "import pathlib,sys\nx=int(pathlib.Path(sys.argv[1]).read_text())\npathlib.Path(sys.argv[2]).write_text(str(x))\nprint(x,flush=True)\nline=sys.stdin.readline()\nok=line.strip()==str(x*2)\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='\" + ('accepted' if ok else 'wrong-answer') + \"'/>\")\nsys.exit(0 if ok else 1)\n");
+        let report = t.report(&[], if accepted { 0 } else { 1 });
+        assert_eq!(report["submission"]["tested"], accepted);
+        assert_eq!(report["submission"]["id"].is_string(), accepted);
+        assert_eq!(report["tests"].as_array().unwrap().len(), 3);
+        for test in report["tests"].as_array().unwrap() {
+            assert_eq!(test["session"]["policy"], "interactive_v7");
+            assert_eq!(
+                test["session"]["verdict"]["kind"],
+                if accepted { "passed" } else { "rejected" }
+            );
+        }
+        t.removed(&report);
+        if !accepted {
+            let untested = t.f.run(&["--json", "--no-test"], &[], 0);
+            let report: Value = serde_json::from_slice(&untested.stdout).unwrap();
+            assert_eq!(report["submission"]["tested"], false);
+            assert!(report["tests"].as_array().unwrap().is_empty());
+        }
     }
 }

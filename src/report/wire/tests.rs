@@ -550,6 +550,7 @@ fn iteration_event_envelopes_golden_bytes() {
         e::EventPayload::IterationStarted {
             iteration: u64::MAX,
             seed: 19,
+            seeds: None,
         },
         e::EventPayload::IterationRunStarted {
             run,

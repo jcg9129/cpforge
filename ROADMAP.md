@@ -24,7 +24,7 @@ Also implemented:
 - Judging with simple and testlib checkers and validators, answer files and
   scored problems.
 - File-based input and output for batch problems.
-- Seeded stress testing of batch problems with `cpf stress`, saved failures,
+- Seeded stress testing of batch and interactive problems with `cpf stress`, saved failures,
   `cpf stress ls`, replay with current sources or preserved programs, and
   promotion with `cpf test add --from-stress`.
 - Remote problem identities, tags, workflow status, notes, `cpf ls` with
@@ -50,11 +50,9 @@ Limits of this version:
 - On Windows, `build`, `test`, `interactor-test`, `run`, `cmd`, `stress` and
   `submit-prep` stage mode refuse with exit status 10 until a Windows supervisor exists.
   `stress ls`, saved-failure promotion and source-copy submission work.
-- Seeded reruns use `cpf test --rerun <job>`; interactive stress remains unavailable.
+- Seeded reruns use `cpf test --rerun <job>`; stress failures replay with saved seeds.
 
 ## Next
-
-- Interactive stress.
 
 Not planned for the first release, and refused when requested: parallel test
 execution, a build cache, cgroup accounting, subtasks, output-only and

@@ -1,4 +1,4 @@
-//! Pure batch retirement classification (stress §4.1). Judging and comparison
+//! Pure retirement classification (stress §§4.1–4.2). Judging and comparison
 //! supply finalized observations; admission and cleanup never invent verdicts.
 use super::{BatchRole, IterationClass, LiveIteration};
 use crate::report::{self, CheckKind, RunClass};
@@ -287,4 +287,249 @@ fn judge_reason(reason: report::JudgeReason) -> &'static str {
         R::InvalidInput => "invalid_input",
         R::ValidationFailed => "validation_failed",
     }
+}
+
+/// Reference sessions must receive full credit regardless of the candidate threshold.
+pub fn reference_success(verdict: &report::SessionVerdict) -> bool {
+    matches!(verdict, report::SessionVerdict::Passed)
+        || matches!(verdict, report::SessionVerdict::Scored { raw, scale, .. } if raw == scale)
+}
+
+#[derive(Debug)]
+pub struct SessionEvidence<'a> {
+    pub verdict: &'a report::SessionVerdict,
+    pub unchecked_role: report::JudgeRole,
+    pub infrastructure: Option<crate::supervisor::session::InfrastructureKind>,
+}
+
+pub fn classify_interactive(
+    evidence: &BatchEvidence<'_>,
+    brute: Option<SessionEvidence<'_>>,
+    candidate: Option<SessionEvidence<'_>>,
+    cancelled: Option<BatchRole>,
+) -> BatchDecision {
+    use BatchRole as R;
+    use IterationClass as C;
+    use report::SessionVerdict as V;
+    let mut prefix: Vec<_> = evidence
+        .runs
+        .iter()
+        .filter(|r| matches!(r.role, R::Generator | R::Validator))
+        .cloned()
+        .collect();
+    prefix.push(BatchRunEvidence {
+        role: R::Candidate,
+        class: RunClass::ExitedZero,
+        stdout_complete: true,
+    });
+    let passed = report::CheckOutcome {
+        kind: CheckKind::Passed,
+        diagnostic: false,
+    };
+    let first = classify_batch(
+        &BatchEvidence {
+            runs: &prefix,
+            check: Some(&passed),
+            ..*evidence
+        },
+        None,
+    );
+    if first.class == C::Infrastructure {
+        return first;
+    }
+    let sessions = [
+        (R::Brute, brute.as_ref()),
+        (R::Candidate, candidate.as_ref()),
+    ];
+    for (role, session) in sessions {
+        if let Some(s) = session {
+            if matches!(s.verdict, V::Infrastructure | V::InternalPolicyError) {
+                let mut result = decision(
+                    C::Infrastructure,
+                    Some(role),
+                    if *s.verdict == V::InternalPolicyError {
+                        "internal_policy_error"
+                    } else {
+                        evidence
+                            .runs
+                            .iter()
+                            .filter(|run| match role {
+                                R::Brute => matches!(
+                                    run.role,
+                                    R::Brute | R::BruteInteractor | R::BruteChecker
+                                ),
+                                _ => matches!(
+                                    run.role,
+                                    R::Candidate | R::CandidateInteractor | R::CandidateChecker
+                                ),
+                            })
+                            .find_map(|run| match &run.class {
+                                RunClass::Infrastructure { causes } => {
+                                    causes.primary().map(|cause| match cause {
+                                        report::InfrastructureCause::NotStarted {
+                                            reason: report::NotStartedReason::RetentionBudget,
+                                        } => "retention_budget",
+                                        cause => cause.wire_token(),
+                                    })
+                                }
+                                _ => None,
+                            })
+                            .or_else(|| s.infrastructure.map(session_infrastructure_reason))
+                            .unwrap_or("infrastructure")
+                    },
+                );
+                result.invariant = *s.verdict == V::InternalPolicyError;
+                return result;
+            }
+        }
+    }
+    if let Some(run) = evidence
+        .runs
+        .iter()
+        .find(|run| run.class == RunClass::Cancelled)
+    {
+        return decision(C::Cancelled, Some(run.role), "cancelled");
+    }
+    if first.class == C::Cancelled {
+        return first;
+    }
+    if let Some(role) = cancelled {
+        return decision(
+            C::Cancelled,
+            (!evidence.runs.is_empty()).then_some(role),
+            "cancelled",
+        );
+    }
+    for (role, session) in sessions {
+        if session.is_some_and(|s| *s.verdict == V::Cancelled) {
+            return decision(C::Cancelled, Some(role), "cancelled");
+        }
+    }
+    if first.class != C::Passed {
+        return first;
+    }
+    for (role, session) in sessions {
+        let Some(session) = session else {
+            continue;
+        };
+        let judge_role = |judge| match (role, judge) {
+            (R::Brute, report::JudgeRole::Interactor) => R::BruteInteractor,
+            (R::Brute, _) => R::BruteChecker,
+            (_, report::JudgeRole::Interactor) => R::CandidateInteractor,
+            _ => R::CandidateChecker,
+        };
+        match session.verdict {
+            V::CheckerFailed { role, reason, .. } => {
+                return decision(
+                    C::JudgeFailure,
+                    Some(judge_role(*role)),
+                    judge_reason(*reason),
+                );
+            }
+            V::Unchecked { .. } => {
+                return decision(
+                    C::JudgeFailure,
+                    Some(judge_role(session.unchecked_role)),
+                    "checking_unverified",
+                );
+            }
+            _ => {}
+        }
+    }
+    let Some(brute) = brute else {
+        return orphan();
+    };
+    if !reference_success(brute.verdict) {
+        return decision(
+            C::OracleFailure,
+            Some(R::Brute),
+            session_reason(brute.verdict, true),
+        );
+    }
+    let Some(candidate) = candidate else {
+        return orphan();
+    };
+    match candidate.verdict {
+        V::Passed => decision(C::Passed, None, "passed"),
+        V::Scored { raw, scale, .. } if *raw >= evidence.min_score.unwrap_or(*scale) => {
+            decision(C::Passed, None, "passed")
+        }
+        verdict => decision(
+            C::CandidateFailure,
+            Some(R::Candidate),
+            session_reason(verdict, false),
+        ),
+    }
+}
+
+fn session_infrastructure_reason(
+    kind: crate::supervisor::session::InfrastructureKind,
+) -> &'static str {
+    use crate::supervisor::session::InfrastructureKind as K;
+    match kind {
+        K::NotStarted => "not_started",
+        K::UnknownTermination => "unknown_termination",
+        K::CleanupIncomplete => "cleanup_incomplete",
+        K::Transport => "transport",
+        K::Supervisor => "supervisor",
+        K::JudgeExtraction => "judge_extraction",
+    }
+}
+
+fn session_reason(verdict: &report::SessionVerdict, brute: bool) -> &'static str {
+    use report::SessionVerdict as V;
+    match verdict {
+        V::Rejected {
+            fail: report::JudgeFail::WrongAnswer,
+            ..
+        } => "wrong_answer",
+        V::Rejected {
+            fail: report::JudgeFail::PresentationError,
+            ..
+        } => "presentation_error",
+        V::Scored { .. } => {
+            if brute {
+                "score_below_scale"
+            } else {
+                "score_below_threshold"
+            }
+        }
+        V::WallDeadline => "wall_deadline",
+        V::OutputBudget => "output_budget",
+        V::RuntimeError => "runtime_error",
+        V::SessionLimit => "session_limit",
+        V::Idle => "idle",
+        _ => "invariant",
+    }
+}
+
+impl<T: Clone> LiveIteration<'_, T> {
+    pub fn classify_interactive(
+        &self,
+        evidence: &BatchEvidence<'_>,
+        brute: Option<SessionEvidence<'_>>,
+        candidate: Option<SessionEvidence<'_>>,
+    ) -> BatchDecision {
+        let mut state = self.owner.cancel.lock();
+        let result = classify_interactive(evidence, brute, candidate, self.cancelled);
+        if result.invariant && state.internal.is_none() {
+            state.internal = Some(report::InternalFailure {
+                invariant: report::Invariant::JobEvidence,
+                locus: report::InternalLocus::Job,
+            });
+        }
+        result
+    }
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub(super) fn derived_seed(role: &str, generator: u64) -> u64 {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"cpf-stress-seed-v1\0");
+    hash.update(role.as_bytes());
+    hash.update([0]);
+    hash.update(generator.to_le_bytes());
+    let digest = hash.finalize();
+    u64::from_le_bytes(digest[..8].try_into().expect("eight bytes"))
 }

@@ -29,3 +29,18 @@ jobs:
       - name: Record the million iteration stress plateau
         timeout-minutes: 330
         run: cargo test --release --lib --all-features --locked st_l22_batch_plateau -- --ignored --test-threads=1 --nocapture
+
+  interactive-iterations:
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --lib --all-features --locked --no-run
+      - name: Record the interactive stress plateau
+        timeout-minutes: 160
+        run: cargo test --release --lib --all-features --locked st_l07_interactive_plateau -- --ignored --test-threads=1 --nocapture

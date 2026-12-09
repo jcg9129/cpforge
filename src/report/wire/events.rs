@@ -25,14 +25,24 @@ pub fn encode_event_header(
 }
 pub fn encode_event(v: &e::Event) -> Result<Vec<u8>> {
     let (name, mut fields) = match &v.payload {
-        e::EventPayload::IterationStarted { iteration, seed } => (
+        e::EventPayload::IterationStarted {
+            iteration,
+            seed,
+            seeds,
+        } => (
             "iteration_started",
             vec![
                 ("iteration", u(*iteration)),
                 ("seed", u(*seed)),
                 (
                     "seeds",
-                    obj([("interactor", Value::Null), ("solution", Value::Null)]),
+                    obj([
+                        (
+                            "interactor",
+                            stress_seed(seeds.as_ref().map(|s| s.interactor)),
+                        ),
+                        ("solution", stress_seed(seeds.as_ref().map(|s| s.solution))),
+                    ]),
                 ),
             ],
         ),
@@ -181,4 +191,13 @@ pub fn encode_final_refusal(v: &Refusal) -> Result<Vec<u8>> {
         &obj([("event", s("report")), ("report", super::refusal_value(v)?)]),
         super::REFUSAL_BOUND + 28,
     )
+}
+
+fn stress_seed(seed: Option<crate::report::SessionSeed>) -> Value {
+    match seed {
+        Some(
+            crate::report::SessionSeed::Env { value } | crate::report::SessionSeed::Argv { value },
+        ) => u(value),
+        _ => Value::Null,
+    }
 }

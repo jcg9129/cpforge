@@ -55,9 +55,20 @@ impl Drop for RunResources {
     }
 }
 
+/// A retirement barrier held until the preparation worker stops using paths.
+#[derive(Debug)]
+pub(super) struct PreparationRelease(pub(super) super::stress::RunRelease);
+
+impl Drop for PreparationRelease {
+    fn drop(&mut self) {
+        self.0.released(0);
+    }
+}
+
 /// Owned inputs for directory creation and per-run recipe resolution.
 #[derive(Debug)]
 pub struct RunPreparation {
+    pub(super) release: Option<PreparationRelease>,
     pub(super) directory: PathBuf,
     pub(super) staged: Vec<crate::jobs::roles::StagedFile>,
     pub(super) budget: Arc<crate::storage::budget::JobBudget>,
@@ -112,6 +123,7 @@ impl RunPreparation {
     /// its result, so the engine's own intent check decides as it does after
     /// inline setup.
     pub(super) fn prepare(self, cancel: Option<&CancelToken>) -> PreparedRun {
+        let _release = self.release;
         let owner = self.owner;
         let stop = || cancel.is_some_and(CancelToken::is_cancelled);
         let mut result = PreparedRun {
@@ -315,6 +327,10 @@ pub trait Executor {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn session_creator(&self) -> Option<Arc<crate::supervisor::Creator>> {
         None
+    }
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    fn session_options(&self, _run: &super::RunIdentity) -> crate::supervisor::SpawnOptions {
+        crate::supervisor::SpawnOptions::default()
     }
     /// Process-free fixtures may finish judge scratch on their calling task.
     #[cfg(test)]

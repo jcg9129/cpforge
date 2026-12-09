@@ -269,7 +269,36 @@ mod unix {
         deadline: tokio::time::Instant,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, crate::report::RunNote> {
+        post_run_impl(cancel, deadline, work, None).await
+    }
+
+    /// Signals physical thread and credit release, even after a transferred wait.
+    pub(crate) async fn post_run_observed<T: Send + 'static>(
+        cancel: &CancelToken,
+        deadline: tokio::time::Instant,
+        work: impl FnOnce() -> T + Send + 'static,
+        released: impl FnOnce() + Send + 'static,
+    ) -> Result<T, crate::report::RunNote> {
+        post_run_impl(cancel, deadline, work, Some(Box::new(released))).await
+    }
+
+    async fn post_run_impl<T: Send + 'static>(
+        cancel: &CancelToken,
+        deadline: tokio::time::Instant,
+        work: impl FnOnce() -> T + Send + 'static,
+        released: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<T, crate::report::RunNote> {
         use crate::report::RunNote;
+
+        struct Completion(Option<Box<dyn FnOnce() + Send>>);
+        impl Drop for Completion {
+            fn drop(&mut self) {
+                if let Some(released) = self.0.take() {
+                    released();
+                }
+            }
+        }
+        let completion = Completion(released);
 
         // The guard also transfers ownership if the caller's future is dropped.
         struct TransferOnDrop(Option<CreationWorker<cleanup::Credits>>);
@@ -295,6 +324,11 @@ mod unix {
             let _ = reply.send(result.map_err(|_| RunNote::CwdUnmeasuredIo));
         })
         .map_err(|_| RunNote::CwdUnmeasuredIo)?;
+        let worker = if completion.0.is_some() {
+            worker.on_release(move || drop(completion))
+        } else {
+            worker
+        };
         let _worker = TransferOnDrop(Some(worker));
         wait_post_run(receiver, cancel, deadline).await
     }
@@ -384,11 +418,11 @@ mod unix {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use unix::post_run;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(in crate::supervisor) use unix::{CreationState, Request, receive};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use unix::{Creator, create_root};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use unix::{post_run, post_run_observed};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[derive(Debug)]

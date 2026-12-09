@@ -154,6 +154,7 @@ async fn records(
             release,
             retained_bytes,
             staging_release: RunRelease::not_held(),
+            auxiliary: Vec::new(),
         });
     }
     records

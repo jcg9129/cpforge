@@ -1,4 +1,4 @@
-//! Search command policy and frozen batch templates.
+//! Search command policy and frozen role templates.
 use super::*;
 use crate::jobs::engine::Recipe;
 use crate::jobs::engine::stress::{
@@ -243,7 +243,7 @@ pub(super) fn prepare_request(
             })
             .transpose()
     };
-    let templates = BatchTemplates::new(
+    let mut templates = BatchTemplates::new(
         role(RoleName::Generator)?.expect("generator"),
         role(RoleName::Validator)?,
         role(RoleName::Brute)?,
@@ -251,7 +251,17 @@ pub(super) fn prepare_request(
         role(RoleName::Checker)?,
     )
     .map_err(|e| Error::Config(e.to_string()))?;
+    if judging.check.interactive.is_some() {
+        templates = templates
+            .interactive(role(RoleName::Interactor)?.expect("interactor"))
+            .map_err(|e| Error::Config(e.to_string()))?;
+    }
     let mut request = StressRequest::planned(templates, schedule, target.compare.value.clone());
+    if judging.check.interactive.is_some() {
+        request.interactive = Some(judging.check.clone());
+        request.seeds = replay.map(|r| r.seeds(&judging.check)).transpose()?;
+    }
+
     if let Some(replay) = replay {
         request.replay = Some(replay.report());
         request.input = replay_input.map(|f| (f.path, f.len));
@@ -283,6 +293,10 @@ pub(super) fn prepare_request(
         Some(RoleName::Brute),
         None,
         Some(RoleName::Checker),
+        Some(RoleName::Interactor),
+        Some(RoleName::Checker),
+        Some(RoleName::Interactor),
+        Some(RoleName::Checker),
     ]
     .into_iter()
     .enumerate()
@@ -312,14 +326,19 @@ pub(super) struct ReplaySource {
     pub(super) binaries: bool,
 }
 impl ReplaySource {
-    pub(super) fn load(selected: &Selected, id: &str, binaries: bool) -> Result<Box<Self>, Error> {
+    pub(super) fn load(
+        selected: &Selected,
+        id: &str,
+        binaries: bool,
+        kind: &str,
+    ) -> Result<Box<Self>, Error> {
         let (directory, failure) = crate::storage::stress_failures::load(
             &selected.dir,
             &selected.identity.to_string(),
             id,
         )
         .map_err(Error::Workspace)?;
-        if failure.shape != "batch" {
+        if failure.shape != kind {
             return Err(Error::Config(format!(
                 "the failure was saved for an {} problem",
                 failure.shape
@@ -342,6 +361,36 @@ impl ReplaySource {
             binaries,
         }))
     }
+    pub(super) fn seeds(
+        &self,
+        check: &crate::config::CheckConfig,
+    ) -> Result<crate::report::SessionSeeds, Error> {
+        let settings = check.interactive.as_ref().expect("interactive");
+        let seed = |mode, value| match (mode, value) {
+            (crate::report::SeedMode::None, _) => Ok(crate::report::SessionSeed::None),
+            (crate::report::SeedMode::Env, Some(value)) => {
+                Ok(crate::report::SessionSeed::Env { value })
+            }
+            (crate::report::SeedMode::Argv, Some(value)) => {
+                Ok(crate::report::SessionSeed::Argv { value })
+            }
+            _ => Err(Error::Config(
+                "saved seeds differ from current seed declarations".into(),
+            )),
+        };
+        Ok(crate::report::SessionSeeds {
+            solution: seed(settings.solution_seed.value, self.failure.solution_seed)?,
+            interactor: seed(
+                settings
+                    .interactor
+                    .seed
+                    .as_ref()
+                    .map_or(crate::report::SeedMode::None, |v| v.value),
+                self.failure.interactor_seed,
+            )?,
+        })
+    }
+
     pub(super) fn schedule(&self) -> Schedule {
         Schedule::Replay {
             iteration: self.failure.iteration,

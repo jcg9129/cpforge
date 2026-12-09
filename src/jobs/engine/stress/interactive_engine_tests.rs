@@ -1,0 +1,326 @@
+//! Full session retirement, with controlled cancellation and creation holds.
+use super::*;
+
+fn interactive_request(ready: &ReadyJob<'_>, f: &Fixture, iterations: u64) -> StressRequest {
+    f.write("problem/problem.toml", "schema=1\n[problem]\nid='local:p'\nkind='interactive'\n[config]\nlanguage='python'\n[check]\nkind='interactive'\nanswer='none'\nchecker={sources=['checker.py'],language='python',profile='testlib'}\nvalidator={sources=['val.py'],language='python',profile='simple'}\n[check.interactive]\nchecking='interactor+checker'\ninteractor={sources=['int.py'],language='python',profile='testlib'}\n");
+    let config = crate::config::load_config(&crate::config::ConfigRequest {
+        environment: crate::config::Environment::default(),
+        platform: crate::config::Platform::host(),
+        current_dir: f.0.clone(),
+        config_path: Some(f.path("user.toml")),
+        workspace_root: Some(f.0.clone()),
+        problem_file: Some(f.path("problem/problem.toml")),
+        ..crate::config::ConfigRequest::default()
+    });
+    let check = config.judging().unwrap().unwrap();
+    let PlannedTarget::BuildFree(free) = &ready.planned_target else {
+        panic!("build-free fixture");
+    };
+    let base = free.run(ready.dir.join("template").join("cwd")).unwrap();
+    let template = |body: &str| {
+        let mut stage = base.clone();
+        let crate::exec::ResolvedCommand::Argv { program, args } = &mut stage.command else {
+            panic!("argv");
+        };
+        program.path = PathBuf::from("/bin/sh");
+        program.record.chosen_path = program.path.clone();
+        program.record.request = crate::exec::ProgramRequest::Path(program.path.clone());
+        *args = vec!["-c".into(), body.into(), "fixture".into()];
+        stage.stdout.bytes.value = 1024;
+        stage.stderr.bytes.value = 1024 * 1024;
+        stage.stdout.policy = CapPolicy::Kill;
+        RunTemplate::new(Box::new(stage), 1024, 1024 * 1024).unwrap()
+    };
+    let solution = r#"read -r x; printf '%s\n' "$x""#;
+    let interactor = r#"printf 'hello\n'; read -r x; printf '%s\n' "$x" > "$2"; printf '<result outcome="accepted"/>' > "$4""#;
+    let checker = r#"printf '<result outcome="accepted"/>' > "$4""#;
+    let templates = BatchTemplates::new(
+        template("printf '0\\n'"),
+        Some(template("exit 0")),
+        Some(template(solution)),
+        template(solution),
+        Some(template(checker)),
+    )
+    .unwrap()
+    .interactive(template(interactor))
+    .unwrap();
+    let mut request = StressRequest::new(
+        templates,
+        Schedule::Search {
+            start_seed: 0,
+            budget: SearchBudget {
+                iterations,
+                time: Duration::from_secs(60),
+            },
+            keep_going: true,
+        },
+        Comparator::Exact,
+    );
+    request.interactive = Some(Box::new(check.clone()));
+    request.check_config = Some(Box::new(check.report_config()));
+    request.checker_profile = report::JudgeProfile::Testlib;
+    request.clock = Box::<Clock>::default();
+    request
+}
+
+async fn passing(iterations: u64) {
+    supervisor::init_process().unwrap();
+    let f = Fixture::new();
+    let ready = ready(&f, "python", 0, &Tools);
+    let request = interactive_request(&ready, &f, iterations);
+    let budget = ready.budget.clone();
+    let directory = ready.dir.clone();
+    type Sample = (
+        (u64, u64),
+        crate::storage::budget::BudgetUsage,
+        supervisor::ProcessSample,
+    );
+    let samples = Arc::new(Mutex::new(None::<Sample>));
+    let observed = samples.clone();
+    let retired = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let observed_retired = retired.clone();
+    let accounting = budget.clone();
+    let engine = Engine::stress(ready, request)
+        .unwrap()
+        .observe(move |point| {
+            match point {
+                Point::StressIterationAdmit(k) => {
+                    assert_eq!(observed_retired.load(Ordering::Acquire), k);
+                    assert_eq!(supervisor::debug_counters().slots_in_use, 0);
+                }
+                Point::StressRunAdmit(run) => {
+                    assert_eq!(observed_retired.load(Ordering::Acquire), run.iteration);
+                    assert!(
+                        !id(run.iteration + 1, BatchRole::Generator)
+                            .directory(&directory)
+                            .exists()
+                    );
+                    assert!(supervisor::debug_counters().slots_in_use <= 2);
+                }
+                _ => {}
+            }
+            if let Point::StressRetired { iteration, debug } = point {
+                observed_retired.store(iteration + 1, Ordering::Release);
+                assert_eq!(debug, RetirementDebug::default());
+                let resources = supervisor::debug_counters();
+                assert_eq!(resources.slots_in_use, 0);
+                assert_eq!(resources.credits_in_use, 3); // job 2 + cleanup 1
+                assert_eq!(resources.service_pending, 0);
+                assert_eq!(resources.transferred_workers, 0);
+                assert_eq!(
+                    fs::read_dir(directory.join("iterations")).unwrap().count(),
+                    0
+                );
+                if (iteration + 1) % (iterations / 10) == 0 {
+                    let measured = (
+                        tree_size(&directory),
+                        accounting.usage(),
+                        supervisor::process_sample(),
+                    );
+                    assert_eq!(measured.1.reserved, 2 * STRESS_REPORT_BOUND as u64);
+                    let mut samples = observed.lock().unwrap();
+                    if let Some((files, usage, process)) = samples.as_ref() {
+                        assert_eq!(measured.0, *files);
+                        assert_eq!(measured.1, *usage);
+                        assert_eq!(measured.2.threads, process.threads);
+                        assert_eq!(measured.2.descriptors, process.descriptors);
+                        assert!(measured.2.resident <= process.resident + (16 << 20));
+                    } else {
+                        *samples = Some(measured);
+                    }
+                }
+            }
+        });
+    let mut executor = SupervisorExecutor::start().unwrap();
+    let mut persistence = JobPersistence::for_execution(&engine.ready, None).unwrap();
+    let report = engine
+        .run(&mut executor, &mut persistence, &mut NoHooks)
+        .await;
+    assert_eq!(stress(&report).counters.retired, iterations);
+    assert_eq!(retired.load(Ordering::Acquire), iterations);
+    assert_eq!(stress(&report).counters.runs_started, iterations * 8);
+    assert_eq!(stress(&report).counters.classes[0], iterations);
+    assert_eq!(report.data().result.verdict, report::JobVerdict::Passed);
+    assert!(
+        report::wire::encode_report_data(report.data())
+            .unwrap()
+            .len()
+            <= STRESS_REPORT_BOUND
+    );
+    drop((report, executor, persistence));
+    released_budget(&budget).await;
+}
+
+#[test]
+fn st_l01_interactive_engine_one_hundred_iterations() {
+    if !isolated(
+        "interactive::st_l01_interactive_engine_one_hundred_iterations",
+        false,
+    ) {
+        return;
+    }
+    run_test(move || async move {
+        passing(100).await;
+    });
+}
+
+#[test]
+#[ignore = "ten thousand full interactive iterations; weekly plateau workflow"]
+fn st_l07_interactive_plateau_ten_thousand_iterations() {
+    if !isolated(
+        "interactive::st_l07_interactive_plateau_ten_thousand_iterations",
+        true,
+    ) {
+        return;
+    }
+    run_test(move || async move {
+        passing(10_000).await;
+    });
+}
+
+#[test]
+fn st_l03_intent_before_candidate_pair_keeps_the_eighth_iteration() {
+    if !isolated(
+        "interactive::st_l03_intent_before_candidate_pair_keeps_the_eighth_iteration",
+        false,
+    ) {
+        return;
+    }
+    run_test(move || async move {
+        let f = Fixture::new();
+        let ready = ready(&f, "python", 0, &Tools);
+        let request = interactive_request(&ready, &f, 10);
+        let budget = ready.budget.clone();
+        let directory = ready.dir.clone();
+        let cancel = CancelState::new();
+        let observed = cancel.clone();
+        let engine = Engine::stress_with_cancellation(ready, request, cancel)
+            .unwrap()
+            .observe(move |point| {
+                if point == Point::StressRunAdmit(id(7, BatchRole::Candidate)) {
+                    observed.request_cancel(CancelSource::Api);
+                }
+            });
+        let mut executor = SupervisorExecutor::start().unwrap();
+        let mut persistence = JobPersistence::for_execution(&engine.ready, None).unwrap();
+        let report = engine
+            .run(&mut executor, &mut persistence, &mut NoHooks)
+            .await;
+        assert_eq!(stress(&report).counters.retired, 8);
+        assert_eq!(stress(&report).counters.classes[7], 1);
+        assert_eq!(report.data().result.verdict, report::JobVerdict::Cancelled);
+        assert!(!id(7, BatchRole::Candidate).directory(&directory).exists());
+        for role in [
+            BatchRole::Generator,
+            BatchRole::Validator,
+            BatchRole::Brute,
+            BatchRole::BruteInteractor,
+            BatchRole::BruteChecker,
+        ] {
+            for name in ["spec.json", "record.json", "cleanup.log"] {
+                assert!(id(7, role).directory(&directory).join(name).is_file());
+            }
+        }
+        drop((report, executor, persistence));
+        released_budget(&budget).await;
+    });
+}
+
+#[cfg(feature = "storage-test-hooks")]
+struct Blocked {
+    inner: SupervisorExecutor,
+    role: BatchRole,
+    gate: Arc<supervisor::CreationGate>,
+}
+#[cfg(feature = "storage-test-hooks")]
+impl Executor for Blocked {
+    fn session_creator(&self) -> Option<Arc<supervisor::Creator>> {
+        Some(self.inner.creator())
+    }
+    fn session_options(&self, run: &RunIdentity) -> supervisor::SpawnOptions {
+        let mut options = supervisor::SpawnOptions::default();
+        if matches!(run, RunIdentity::Iteration(id) if id.role == self.role) {
+            options.creation_gate = Some(self.gate.clone());
+        }
+        options
+    }
+    fn prepare_run(
+        &mut self,
+        preparation: RunPreparation,
+        cancel: CancelToken,
+    ) -> JobFuture<'_, PreparedRun> {
+        self.inner.prepare_run(preparation, cancel)
+    }
+    fn execute(
+        &mut self,
+        spec: Arc<ExecutionSpec>,
+        cancel: CancelToken,
+        events: RunEvents,
+        resources: RunResources,
+    ) -> JobFuture<'_, ExecutionRecord> {
+        self.inner.execute(spec, cancel, events, resources)
+    }
+}
+
+#[cfg(feature = "storage-test-hooks")]
+#[test]
+fn st_l19_transferred_pair_and_checker_finalize_before_the_creation_returns() {
+    if !isolated(
+        "interactive::st_l19_transferred_pair_and_checker_finalize_before_the_creation_returns",
+        false,
+    ) {
+        return;
+    }
+    run_test(move || async move {
+        for role in [BatchRole::Candidate, BatchRole::CandidateChecker] {
+            let f = Fixture::new();
+            let ready = ready(&f, "python", 0, &Tools);
+            let request = interactive_request(&ready, &f, 1);
+            let budget = ready.budget.clone();
+            let cancel = CancelState::new();
+            let intent = cancel.clone();
+            let finalized = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let observed = finalized.clone();
+            let engine = Engine::stress_with_cancellation(ready, request, cancel)
+                .unwrap()
+                .observe(move |point| {
+                    if matches!(
+                        point,
+                        Point::StressRetire {
+                            step: RetirementStep::Finalize,
+                            ..
+                        }
+                    ) {
+                        observed.store(true, Ordering::Release);
+                    }
+                });
+            let gate = Arc::new(supervisor::CreationGate::after_commit());
+            let mut executor = Blocked {
+                inner: SupervisorExecutor::start().unwrap(),
+                role,
+                gate: gate.clone(),
+            };
+            let mut persistence = JobPersistence::for_execution(&engine.ready, None).unwrap();
+            let mut hooks = NoHooks;
+            let run = engine.run(&mut executor, &mut persistence, &mut hooks);
+            let driver = async {
+                gate.entered().await;
+                intent.request_cancel(CancelSource::Api);
+                yield_until("interactive cancellation snapshot", || {
+                    finalized.load(Ordering::Acquire)
+                })
+                .await;
+                assert!(supervisor::debug_counters().slots_in_use > 0);
+                // Leave the physical creation blocked beyond the R6 bound.
+                tokio::time::sleep(Duration::from_millis(5200)).await;
+            };
+            let (report, ()) = tokio::join!(run, driver);
+            assert_eq!(report.data().result.verdict, report::JobVerdict::Cancelled);
+            assert!(!stress(&report).cleanup_failed.paths.is_empty());
+            assert_eq!(stress(&report).counters.classes[7], 1);
+            gate.release();
+            drop((report, executor, persistence));
+            released_budget(&budget).await;
+        }
+    });
+}

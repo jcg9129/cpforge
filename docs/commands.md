@@ -186,7 +186,7 @@ or validator failure; 10 means infrastructure failure. Build failure is 3,
 configuration refusal is 7, and output delivery failure is 11. Cancellation
 uses the normal job cancellation status. Windows refuses before admission
 with status 10 and `unsupported platform: build/test/run/cmd execution
-requires Linux or macOS`. Interactive stress remains unavailable.
+requires Linux or macOS`. Interactive stress also runs on these platforms.
 
 # Interrupting jobs
 
@@ -613,8 +613,7 @@ on Unix (status 6 otherwise).
 
 # Stress testing
 
-Interactive stress testing is not available yet; interactive problems refuse
-with exit status 7.
+Stress supports batch and interactive problems on Linux and macOS.
 
 ```
 cpf [--problem <ref>] stress [--profile <p>] [--deadline <d>] [--seed <u64>]
@@ -630,8 +629,7 @@ cpf [--problem <ref>] test add --from-stress <id>
 until a budget is used up or an iteration fails. The generator and
 brute-force reference come from `[stress]` in `problem.toml` (configuration
 contract §9.2); the optional validator and judging come from `[check]` (§9.1).
-A batch problem is required in the current implementation; the contract also
-specifies interactive problems. Each iteration `k` uses seed `start + k`:
+Each iteration `k` uses seed `start + k`:
 `--seed` sets the start, otherwise a random start is printed and recorded,
 so the run can be repeated (stress contract §3.2). The budgets are
 `--iterations` (default `[stress] iterations`, 10 000) and `--time`
@@ -641,6 +639,15 @@ job; an infrastructure failure always does (§5). The job is a managed job
 like `cpf test`: `--json` prints its report, `--events` streams iteration
 events (report contract §§6, 7), and its working files are released after
 every iteration, so any number of iterations runs in bounded space (§6).
+
+For an interactive problem, each iteration runs the generator, optional
+validator, a brute session and then a candidate session. Each session uses
+its own interactor and optional follow-up checker, with the same generated
+input and derived interactor and solution seeds. The brute must pass or
+receive full credit before the candidate runs. Interactive stress requires
+a brute and `answer = "none"`; transcripts are evidence, never compared.
+An iteration starts at most eight runs. Judge failures and reference failures
+are reported separately from candidate failures.
 
 A failing iteration is saved under `problems/<p>/stress/failures/<id>/`
 with its input, outputs, seeds and, when available, the brute answer
@@ -660,7 +667,8 @@ iteration and seed; `--json` writes the `stress_failures` document
 (report contract §4.15). It never verifies hashes: they are checked when a
 failure is used. `cpf test add --from-stress <id>` registers a saved
 failure's input, and its answer when the brute answer was validated, as
-a test `stress-<n>` (§2.4).
+a test `stress-<n>` (§2.4). Interactive failures preserve transcripts and
+extracted `tout` files; promotion registers their input without an answer.
 
 `--seed`, `--iterations`, `--time` or `--keep-going` with `--replay` or
 `--replay-binaries`, both replay options together, `--iterations 0` and an
@@ -784,7 +792,9 @@ anything.
   `--source-copy` overrides it. The job captures the sources, probes the
   tool version when configured, runs the submit stage and validates its
   output. By default it builds and judges the artifact on every enabled
-  test, using the selected checker (including testlib). Only a passing
+  test, using the selected checker (including testlib). Interactive artifacts
+  run solution/interactor sessions exactly as `cpf test` does, including
+  follow-up checking and the report's `session` member. Only a passing
   artifact, or a full aggregate score, is published as `tested`. With
   `--no-test` or `test = false`, it publishes as `untested`; build and run
   stages are then not needed. A missing version probe produces a

@@ -1,6 +1,6 @@
 //! Streaming stress admission and bounded per-iteration retirement.
 //!
-//! A planner supplies a fixed set of frozen batch templates. The caller lends
+//! A planner supplies a fixed set of frozen role templates. The caller lends
 //! this controller to one live iteration, finalizes each admitted run before
 //! requesting the next, and acknowledges retirement only after settlement,
 //! eviction and confirmed scratch removal. Dropping either lease early closes
@@ -10,8 +10,8 @@
 //! The admission controller delegates retirement I/O and judging outcomes. In
 //! particular, `complete` is an acknowledgment of retirement, not a substitute
 //! for waiting for resources released or removing and accounting for files.
-//! `RetirementBatch` owns those steps; batch classification consumes finalized
-//! judging observations under the controller's verdict lock.
+//! `RetirementBatch` owns those steps; classification consumes finalized
+//! judging observations and sessions under the controller's verdict lock.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,8 @@ mod classification;
 mod engine;
 mod promotion;
 mod report;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod session;
 pub(crate) use engine::IterationExecution;
 pub use engine::StressRequest;
 pub use promotion::Binaries;
@@ -34,6 +36,7 @@ use super::CancelState;
 use crate::report::{InternalFailure, InternalLocus, Invariant};
 
 const BATCH_RUNS: usize = 5;
+const ROLE_SLOTS: usize = 9;
 const CLASSES: usize = 8;
 const SAVE_ATTEMPTS: u64 = 20;
 
@@ -45,6 +48,10 @@ pub enum BatchRole {
     Brute,
     Candidate,
     Checker,
+    BruteInteractor,
+    BruteChecker,
+    CandidateInteractor,
+    CandidateChecker,
 }
 
 impl BatchRole {
@@ -56,6 +63,27 @@ impl BatchRole {
         Self::Checker,
     ];
 
+    pub const ORDER: [Self; ROLE_SLOTS] = [
+        Self::Generator,
+        Self::Validator,
+        Self::Brute,
+        Self::BruteInteractor,
+        Self::BruteChecker,
+        Self::Candidate,
+        Self::CandidateInteractor,
+        Self::CandidateChecker,
+        Self::Checker,
+    ];
+
+    pub fn stage_token(self) -> &'static str {
+        match self {
+            Self::Candidate => "run",
+            Self::BruteInteractor | Self::CandidateInteractor => "interactor",
+            Self::BruteChecker | Self::CandidateChecker => "checker",
+            role => role.token(),
+        }
+    }
+
     pub fn token(self) -> &'static str {
         match self {
             Self::Generator => "generator",
@@ -63,16 +91,31 @@ impl BatchRole {
             Self::Brute => "brute",
             Self::Candidate => "candidate",
             Self::Checker => "checker",
+            Self::BruteInteractor => "brute_interactor",
+            Self::BruteChecker => "brute_checker",
+            Self::CandidateInteractor => "candidate_interactor",
+            Self::CandidateChecker => "candidate_checker",
         }
     }
 
-    fn index(self) -> usize {
+    fn order_index(self) -> usize {
+        Self::ORDER
+            .iter()
+            .position(|role| *role == self)
+            .expect("run role")
+    }
+
+    pub(crate) fn index(self) -> usize {
         match self {
             Self::Generator => 0,
             Self::Validator => 1,
             Self::Brute => 2,
             Self::Candidate => 3,
             Self::Checker => 4,
+            Self::BruteInteractor => 5,
+            Self::BruteChecker => 6,
+            Self::CandidateInteractor => 7,
+            Self::CandidateChecker => 8,
         }
     }
 }
@@ -118,7 +161,7 @@ impl<T> RunTemplate<T> {
 /// finalized evidence has been judged, including validation and answer checks.
 #[derive(Debug)]
 pub struct BatchTemplates<T> {
-    roles: [Option<RunTemplate<T>>; BATCH_RUNS],
+    roles: [Option<RunTemplate<T>>; ROLE_SLOTS],
     runs: u64,
     captured_bytes: u64,
 }
@@ -137,6 +180,37 @@ impl<T> BatchTemplates<T> {
         }
     }
 
+    pub fn interactive(mut self, interactor: RunTemplate<T>) -> Result<Self, AdmissionError>
+    where
+        T: Clone,
+    {
+        let checker = self.roles[BatchRole::Checker.index()].take();
+        for role in [BatchRole::BruteInteractor, BatchRole::CandidateInteractor] {
+            self.roles[role.index()] = Some(interactor.clone());
+        }
+        for role in [BatchRole::BruteChecker, BatchRole::CandidateChecker] {
+            self.roles[role.index()] = checker.clone();
+        }
+        for role in [
+            BatchRole::Brute,
+            BatchRole::Candidate,
+            BatchRole::BruteInteractor,
+            BatchRole::CandidateInteractor,
+        ] {
+            if let Some(template) = &mut self.roles[role.index()] {
+                template.capture_bound = template.capture_bound.max(1024 * 1024);
+            }
+        }
+        self.runs = self.roles.iter().flatten().count() as u64;
+        self.captured_bytes = self
+            .roles
+            .iter()
+            .flatten()
+            .try_fold(0u64, |n, r| n.checked_add(r.capture_bound))
+            .ok_or(AdmissionError::CaptureBound)?;
+        Ok(self)
+    }
+
     pub fn new(
         generator: RunTemplate<T>,
         validator: Option<RunTemplate<T>>,
@@ -144,7 +218,17 @@ impl<T> BatchTemplates<T> {
         candidate: RunTemplate<T>,
         checker: Option<RunTemplate<T>>,
     ) -> Result<Self, AdmissionError> {
-        let roles = [Some(generator), validator, brute, Some(candidate), checker];
+        let roles = [
+            Some(generator),
+            validator,
+            brute,
+            Some(candidate),
+            checker,
+            None,
+            None,
+            None,
+            None,
+        ];
         let mut captured_bytes = 0u64;
         let mut runs = 0;
         for role in roles.iter().flatten() {
@@ -529,6 +613,7 @@ impl<T: Clone> StressAdmission<T> {
             seed,
             next: 0,
             pending: None,
+            pair: None,
             cancelled: None,
             retention_refused: false,
         })
@@ -568,6 +653,8 @@ pub struct LiveIteration<'a, T> {
     seed: u64,
     next: usize,
     pending: Option<BatchRole>,
+    #[allow(dead_code)] // Read by the Unix session adapter and portable admission tests.
+    pair: Option<BatchRole>,
     cancelled: Option<BatchRole>,
     retention_refused: bool,
 }
@@ -589,9 +676,9 @@ impl<'a, T: Clone> LiveIteration<'a, T> {
         if self.pending.is_some() {
             return Err(AdmissionError::RunPending);
         }
-        while self.next < BATCH_RUNS {
-            let role = BatchRole::ALL[self.next];
-            let Some(template) = &self.owner.templates.roles[self.next] else {
+        while self.next < ROLE_SLOTS {
+            let role = BatchRole::ORDER[self.next];
+            let Some(template) = &self.owner.templates.roles[role.index()] else {
                 self.next += 1;
                 continue;
             };
@@ -603,19 +690,33 @@ impl<'a, T: Clone> LiveIteration<'a, T> {
             if let Some(observer) = &self.owner.observer {
                 observer(AdmissionPoint::RunAdmit(id));
             }
+            let peer = match role {
+                BatchRole::Brute => Some(BatchRole::BruteInteractor),
+                BatchRole::Candidate => Some(BatchRole::CandidateInteractor),
+                _ => None,
+            }
+            .filter(|peer| self.owner.templates.roles[peer.index()].is_some());
+            #[cfg(any(test, feature = "storage-test-hooks"))]
+            if let (Some(peer), Some(observer)) = (peer, &self.owner.observer) {
+                observer(AdmissionPoint::RunAdmit(IterationRunId {
+                    iteration: self.iteration,
+                    role: peer,
+                }));
+            }
             let state = self.owner.cancel.lock();
             if state.intent.is_some() {
                 // `skipped{cancelled}`: never admitted, so no spec or directory.
                 self.cancelled = Some(role);
-                self.next = BATCH_RUNS;
+                self.next = ROLE_SLOTS;
                 return Ok(None);
             }
             self.owner.counters.runs_admitted = self
                 .owner
                 .counters
                 .runs_admitted
-                .checked_add(1)
+                .checked_add(if peer.is_some() { 2 } else { 1 })
                 .expect("iteration headroom");
+            self.pair = peer;
             self.pending = Some(role);
             self.next += 1;
             drop(state);
@@ -627,6 +728,50 @@ impl<'a, T: Clone> LiveIteration<'a, T> {
             }));
         }
         Ok(None)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn session_template(&self, role: BatchRole) -> Option<T> {
+        self.owner.templates.roles[role.index()]
+            .as_ref()
+            .map(|t| t.value.clone())
+    }
+
+    /// The session coordinator owns atomic pair creation and follow-up admission.
+    /// Fold its admitted records once, before lending the iteration again.
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    pub(super) fn session_finalized(
+        &mut self,
+        completions: &[(BatchRole, RunCompletion)],
+    ) -> Result<(), AdmissionError> {
+        let solution = self.pending.ok_or(AdmissionError::NoRunPending)?;
+        for (index, (role, completion)) in completions.iter().enumerate() {
+            if index != 0 {
+                if self.pair != Some(*role) {
+                    self.owner.counters.runs_admitted = self
+                        .owner
+                        .counters
+                        .runs_admitted
+                        .checked_add(1)
+                        .ok_or(AdmissionError::State)?;
+                }
+                self.pending = Some(*role);
+            } else if *role != solution {
+                return Err(AdmissionError::State);
+            }
+            self.record_finalized(*completion)?;
+        }
+        if self.next < ROLE_SLOTS {
+            while self.next < ROLE_SLOTS
+                && !matches!(
+                    BatchRole::ORDER[self.next],
+                    BatchRole::Candidate | BatchRole::Checker
+                )
+            {
+                self.next += 1;
+            }
+        }
+        Ok(())
     }
 
     /// Call after record finalization; resources may still be held. There is
@@ -656,7 +801,7 @@ impl<'a, T: Clone> LiveIteration<'a, T> {
         self.retention_refused |= completion.retention_refused;
         self.pending = None;
         if completion.gate == RunGate::Decided {
-            self.next = BATCH_RUNS;
+            self.next = ROLE_SLOTS;
         }
         Ok(())
     }
@@ -677,7 +822,7 @@ impl<'a, T: Clone> LiveIteration<'a, T> {
         self,
         class: IterationClass,
     ) -> Result<RetiringIteration<'a, T>, AdmissionError> {
-        if self.pending.is_some() || self.next != BATCH_RUNS {
+        if self.pending.is_some() || self.next != ROLE_SLOTS {
             return Err(AdmissionError::RunPending);
         }
         if self.retention_refused && class != IterationClass::Infrastructure {
@@ -863,11 +1008,10 @@ impl fmt::Display for AdmissionError {
 
 impl std::error::Error for AdmissionError {}
 
-// Stress §6.6 permits eight runs in a future interactive iteration. The
-// lending iteration/retirement boundary does not depend on the batch array's
-// length; an interactive adapter must preserve atomic pair admission and the
-// same single-live-iteration boundary.
-
 #[cfg(test)]
 #[path = "stress/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "stress/interactive_tests.rs"]
+mod interactive_tests;

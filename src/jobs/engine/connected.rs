@@ -24,7 +24,25 @@ pub struct SessionChecker {
     pub prepared_failure: Option<StartFailure>,
 }
 
-/// Deferred checker reservation: no future checker consumes pair headroom.
+/// Retirement barriers published before session workers receive their resources.
+#[derive(Debug)]
+pub(super) struct SessionTracking {
+    pub streams: [(super::stress::RunRelease, Arc<std::sync::atomic::AtomicU64>); 3],
+    pub scratch: [super::stress::RunRelease; 3],
+    pub preparation: [super::stress::RunRelease; 3],
+}
+impl Default for SessionTracking {
+    fn default() -> Self {
+        Self {
+            streams: std::array::from_fn(|_| {
+                (super::stress::RunRelease::not_held(), Arc::default())
+            }),
+            scratch: std::array::from_fn(|_| super::stress::RunRelease::not_held()),
+            preparation: std::array::from_fn(|_| super::stress::RunRelease::not_held()),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct CheckerRetention {
     pub budget: Arc<JobBudget>,
@@ -32,10 +50,12 @@ pub struct CheckerRetention {
     pub streams: u64,
     pub metadata: Arc<std::sync::Mutex<Option<crate::storage::budget::Reservation>>>,
     pub refused: Arc<AtomicBool>,
+    pub(super) tracking: Option<Arc<std::sync::Mutex<SessionTracking>>>,
 }
 
 #[derive(Debug)]
 pub struct SessionJudging {
+    pub(super) tracking: Option<Arc<std::sync::Mutex<SessionTracking>>>,
     pub checking: Checking,
     pub scoring: r::Scoring,
     /// Frozen input and answer. None means an intentionally empty answer.
@@ -279,7 +299,7 @@ async fn run_checker(
             return;
         };
         *retention.metadata.lock().unwrap_or_else(|e| e.into_inner()) = Some(metadata);
-        let resources = super::RunResources {
+        let mut resources = super::RunResources {
             file_io: None,
             release: None,
             reservation,
@@ -287,7 +307,17 @@ async fn run_checker(
             retained_bytes: Arc::default(),
         };
         let counter = resources.retained_counter();
-        checker.resources = Some(SessionResources::new(resources, counter));
+        let release = retention.tracking.as_ref().map(|tracking| {
+            let release = resources.track_release();
+            tracking.lock().unwrap_or_else(|e| e.into_inner()).streams[2] =
+                (release.clone(), counter.clone());
+            release
+        });
+        let resources = SessionResources::new(resources, counter);
+        checker.resources = Some(match release {
+            Some(release) => resources.on_admission(move |ticket| release.bind(ticket)),
+            None => resources,
+        });
     }
     let c_directory = checker
         .program
@@ -302,8 +332,17 @@ async fn run_checker(
         let directory_cancel = judging_spec.directory_cancel.clone();
         #[cfg(test)]
         let worker_cancel = cancel.clone();
+        let completion = judging_spec.tracking.as_ref().map(|tracking| {
+            let release = super::stress::RunRelease::default();
+            tracking
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .preparation[2] = release.clone();
+            super::executor::PreparationRelease(release)
+        });
         let preparation = creator
             .prepare(cancel, move || {
+                let _completion = completion;
                 let _owner = owner;
                 std::fs::create_dir(&directory)?;
                 #[cfg(test)]
@@ -555,6 +594,15 @@ async fn prepare(
             })
         .then(|| gate.clone())
     });
+    let mut scratch = judge_files::Scratch::new(owner);
+    if let Some(tracking) = &config.tracking {
+        tracking.lock().unwrap_or_else(|e| e.into_inner()).scratch
+            [if output.is_some() { 2 } else { 1 }] = scratch.release();
+    }
+    #[cfg(test)]
+    {
+        scratch.staging_cancel = staging_cancel;
+    }
     creator
         .prepare(cancel, move || {
             std::fs::create_dir_all(&cwd).map_err(s::NotStarted::Setup)?;
@@ -564,11 +612,6 @@ async fn prepare(
                     io::ErrorKind::AlreadyExists,
                     "judge report already exists",
                 )));
-            }
-            let mut scratch = judge_files::Scratch::new(owner);
-            #[cfg(test)]
-            {
-                scratch.staging_cancel = staging_cancel;
             }
             scratch
                 .stage(&files, &budget, Some(&worker_cancel))
