@@ -411,10 +411,9 @@ pub(in crate::supervisor) fn prepare(
         state,
     )?;
     state.check()?;
-    let measurements = crate::supervisor::accounting::measurements(&super::requested_metrics(
-        &spec.measure,
-        &spec.limits,
-    ));
+    let measurements = crate::supervisor::accounting::measurements(
+        &crate::supervisor::requested_metrics(&spec.measure, &spec.limits),
+    );
     let command = sys::prepare_spawn(spec, &limits, state, opts.fail_limit_install)?;
     Ok(Prepared {
         command,

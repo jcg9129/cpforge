@@ -1450,7 +1450,8 @@ fn document_kind_maxima_and_submit_reservation() {
         reservation,
         2 * super::report_data_bound(&data).unwrap() as u64
     );
-    assert_eq!(reservation, 321_536);
+    // §3.7.2: 2 × (145 KiB submit header + 10 KiB execution + 3 KiB test).
+    assert_eq!(reservation, 323_584);
     let shape = ReportShape {
         output_file: true,
         ..ReportShape::default()

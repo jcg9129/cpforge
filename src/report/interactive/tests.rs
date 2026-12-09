@@ -57,7 +57,8 @@ fn j_im02_judge_memory_exit_precedes_status_cleanup_and_reading() {
                     let mut b = checker();
                     b.authority.checker_profile = profile;
                     if role == Role::Checker {
-                        b.exit(Role::S, Termination::Exited { code: 0 });
+                        // §6.1 item 6 requires both roles closed before checker admission.
+                        b.finish_role(Role::S, passed());
                         b.finish_role(Role::I, passed());
                         b.decide_checker();
                     }
@@ -114,7 +115,8 @@ fn j_im03_memory_stop_is_decisive_for_solution_and_judges() {
     for role in [Role::S, Role::I, Role::Checker] {
         let mut b = checker();
         if role == Role::Checker {
-            b.exit(Role::S, Termination::Exited { code: 0 });
+            // §6.1 item 6 requires both roles closed before checker admission.
+            b.finish_role(Role::S, passed());
             b.finish_role(Role::I, passed());
             b.decide_checker();
         }
