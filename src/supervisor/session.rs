@@ -849,6 +849,24 @@ mod unix {
                     {
                         continue;
                     }
+                    // Local OOM evidence is frozen by session_observe. Deliver
+                    // the natural exit and its peer teardown together so the
+                    // recorder puts the decisive fact before any signalling.
+                    if pending.iter().any(|fact| {
+                        matches!(fact,
+                            Fact::RootExited {
+                                role: exited,
+                                provenance: Provenance::Natural,
+                                memory_limit: true,
+                                ..
+                            } if *exited != role
+                        )
+                    }) {
+                        pending.push(Fact::StopRequested {
+                            role,
+                            cause: StopCause::Teardown(Teardown::PeerDecided),
+                        });
+                    }
                     if now >= origins[index] + walls[index] {
                         pending.push(Fact::StopRequested {
                             role,

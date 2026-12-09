@@ -386,7 +386,7 @@ fn record_kill_attempt(outcome: &mut RootOutcome, method: &'static str, result: 
     outcome.kill_attempts = outcome.kill_attempts.saturating_add(1);
     let result = result
         .as_ref()
-        .map(|()| ())
+        .copied()
         .map_err(|error| error.raw_os_error().unwrap_or(libc::EIO));
     if outcome.termination.attempts.len() < 8 {
         outcome.termination.attempts.push(super::KillAttempt {

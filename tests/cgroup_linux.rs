@@ -140,7 +140,7 @@ fn peak(outcome: &s::RootOutcome) -> &s::Measurement {
         .measurements
         .iter()
         .find(|m| m.kind == s::MetricKind::PeakMemory)
-        .unwrap()
+        .unwrap_or_else(|| panic!("missing peak-memory measurement: {outcome:?}"))
 }
 fn class(outcome: &s::RootOutcome) -> RunClass {
     r::classify_run(&RunInput::from_root(
@@ -151,7 +151,11 @@ fn class(outcome: &s::RootOutcome) -> RunClass {
 }
 fn clean(outcome: &s::RootOutcome) {
     assert!(outcome.errors.is_empty(), "{outcome:?}");
-    assert_eq!(outcome.termination.cleanup, s::Cleanup::Confirmed);
+    assert_eq!(
+        outcome.termination.cleanup,
+        s::Cleanup::Confirmed,
+        "{outcome:?}"
+    );
 }
 fn owner_path(owner: &JobOwner) -> PathBuf {
     let marker: serde_json::Value =
@@ -313,6 +317,8 @@ fn delegated_cgroup_suite() {
             ("cancel_escape", "no_kill"),
             ("session_solution", ""),
             ("session_judge", ""),
+            ("session_solution_direct", ""),
+            ("session_judge_direct", ""),
             ("session_evidence", "events_kill_only"),
             ("session_evidence", "events_oom_only"),
             ("session_evidence", "events_zero"),
@@ -350,9 +356,10 @@ fn delegated_cgroup_suite() {
                 node.clone()
             };
             place(&mut command, &launcher);
+            let status = bounded_status(&mut command, &node);
             assert!(
-                bounded_status(&mut command, &node).success(),
-                "case {case}, fault {fault}"
+                status.success(),
+                "case {case}, fault {fault:?}, observed status {status}"
             );
             remove_tree(&node);
         }
@@ -398,6 +405,9 @@ fn place(command: &mut Command, node: &Path) {
     }
 }
 fn bounded_status(command: &mut Command, node: &Path) -> ExitStatus {
+    // Shared and recovery probes can pass an ancestor of the driver. A
+    // watchdog must never kill that whole subtree, including its own process.
+    let kill_subtree = !own_path().starts_with(node);
     let mut child = command.spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(45);
     loop {
@@ -405,7 +415,9 @@ fn bounded_status(command: &mut Command, node: &Path) -> ExitStatus {
             return status;
         }
         if Instant::now() >= deadline {
-            let _ = fs::write(node.join("cgroup.kill"), "1");
+            if kill_subtree {
+                let _ = fs::write(node.join("cgroup.kill"), "1");
+            }
             let _ = child.kill();
             let _ = child.wait();
             panic!("cgroup subprocess watchdog: {command:?}");
@@ -698,15 +710,28 @@ fn isolated_cgroup_case() {
                 until(|| f.path(&["signal"]).exists()).await;
                 cancel.cancel();
                 let outcome = running.await.unwrap();
-                assert!(outcome.record.events().iter().any(|e| matches!(
-                    e.fact,
-                    c::Fact::RootExited {
-                        role: c::Role::S,
-                        provenance: c::Provenance::Stopped(_),
-                        memory_limit: true,
-                        ..
-                    }
-                )));
+                assert!(
+                    outcome.record.events().iter().any(|e| matches!(
+                        e.fact,
+                        c::Fact::RootExited {
+                            role: c::Role::S,
+                            provenance: c::Provenance::Stopped(_),
+                            memory_limit: true,
+                            ..
+                        }
+                    )),
+                    "{outcome:?}"
+                );
+                assert!(
+                    !outcome.record.events().iter().any(|event| matches!(
+                        event.fact,
+                        c::Fact::StopRequested {
+                            cause: c::StopCause::Teardown(c::Teardown::PeerDecided),
+                            ..
+                        }
+                    )),
+                    "stopped memory evidence is not decisive: {outcome:?}"
+                );
             }
             "oom" => {
                 let outcome = run(program(&f, "child_oom"), &opts).await;
@@ -823,15 +848,28 @@ fn isolated_cgroup_case() {
                 spec.creator = Some(Arc::new(s::Creator::start().unwrap()));
                 spec.owner = (fault != "no_owner").then(|| owner.clone());
                 let outcome = Box::new(c::run_session(spec).await);
-                assert!(outcome.record.events().iter().any(|event| matches!(
-                    event.fact,
-                    c::Fact::RootExited {
-                        role: c::Role::S,
-                        memory_limit: false,
-                        provenance: c::Provenance::Natural,
-                        status: s::Termination::Exited { code: 0 }
-                    }
-                )));
+                assert!(
+                    outcome.record.events().iter().any(|event| matches!(
+                        event.fact,
+                        c::Fact::RootExited {
+                            role: c::Role::S,
+                            memory_limit: false,
+                            provenance: c::Provenance::Natural,
+                            status: s::Termination::Exited { code: 0 }
+                        }
+                    )),
+                    "{outcome:?}"
+                );
+                assert!(
+                    !outcome.record.events().iter().any(|event| matches!(
+                        event.fact,
+                        c::Fact::StopRequested {
+                            cause: c::StopCause::Teardown(c::Teardown::PeerDecided),
+                            ..
+                        }
+                    )),
+                    "missing memory evidence must not decide peer teardown: {outcome:?}"
+                );
                 let c::RunRecord::Started(root) = &outcome.solution else {
                     panic!("solution did not start: {outcome:?}");
                 };
@@ -857,8 +895,17 @@ fn isolated_cgroup_case() {
                     ),
                 }
             }
-            "session_solution" | "session_judge" => {
-                session_case(&f, &owner, case == "session_judge").await
+            "session_solution"
+            | "session_judge"
+            | "session_solution_direct"
+            | "session_judge_direct" => {
+                session_case(
+                    &f,
+                    &owner,
+                    case.starts_with("session_judge"),
+                    case.ends_with("_direct"),
+                )
+                .await
             }
             "shared" | "read_only" | "missing_memory" => {
                 let base = own_path();
@@ -938,18 +985,46 @@ fn isolated_cgroup_case() {
     });
 }
 
-async fn session_case(f: &Fixture, owner: &JobOwner, judge: bool) {
+async fn session_case(f: &Fixture, owner: &JobOwner, judge: bool, direct: bool) {
     let creator = Arc::new(s::Creator::start().unwrap());
     let mut spec = c::SessionSpec::new(
-        program(f, if judge { "hold" } else { "child_oom" }),
-        program(f, if judge { "child_oom" } else { "hold" }),
+        program(f, if judge { "session_hold" } else { "session_oom" }),
+        program(f, if judge { "session_oom" } else { "session_hold" }),
         Duration::from_secs(10),
     );
     spec.creator = Some(creator);
     spec.owner = Some(owner.clone());
+    if direct {
+        spec.mode = c::SessionMode::Direct;
+    }
+    let identities = [f.path(&["solution-leaf"]), f.path(&["interactor-leaf"])];
+    spec.solution
+        .args
+        .extend(identities.iter().map(|path| path.as_os_str().to_owned()));
+    spec.interactor.args.extend(
+        identities
+            .iter()
+            .rev()
+            .map(|path| path.as_os_str().to_owned()),
+    );
     let outcome = Box::new(c::run_session(spec).await);
     let role = if judge { c::Role::I } else { c::Role::S };
-    let index = outcome.record.events().iter().position(|e| matches!(e.fact, c::Fact::RootExited { role: r, provenance: c::Provenance::Natural, memory_limit: true, status: s::Termination::Exited { code: 0 } } if r == role)).expect("natural OOM exit fact");
+    let peer = if judge { c::Role::S } else { c::Role::I };
+    let index = outcome
+        .record
+        .events()
+        .iter()
+        .position(|event| {
+            matches!(event.fact,
+                c::Fact::RootExited {
+                    role: exited,
+                    provenance: c::Provenance::Natural,
+                    memory_limit: true,
+                    status: s::Termination::Exited { code: 0 },
+                } if exited == role
+            )
+        })
+        .unwrap_or_else(|| panic!("missing natural OOM exit for {role:?}: {outcome:?}"));
     let teardown = outcome
         .record
         .events()
@@ -958,20 +1033,67 @@ async fn session_case(f: &Fixture, owner: &JobOwner, judge: bool) {
             matches!(
                 e.fact,
                 c::Fact::StopRequested {
+                    role: stopped,
                     cause: c::StopCause::Teardown(c::Teardown::PeerDecided),
-                    ..
-                }
+                } if stopped == peer
             )
         })
-        .unwrap();
-    assert!(index < teardown);
+        .unwrap_or_else(|| panic!("missing peer teardown for {peer:?}: {outcome:?}"));
+    assert!(index < teardown, "{outcome:?}");
+    assert!(
+        outcome
+            .record
+            .events()
+            .iter()
+            .any(|event| matches!(event.fact,
+                c::Fact::RootExited {
+                    role: exited,
+                    provenance: c::Provenance::Stopped(seq),
+                    memory_limit: false,
+                    ..
+                } if exited == peer && seq == outcome.record.events()[teardown].obs_seq
+            )),
+        "{outcome:?}"
+    );
     assert!(
         !outcome
             .record
             .events()
             .iter()
-            .any(|e| matches!(e.fact, c::Fact::AuthorityComplete { .. }))
+            .any(|e| matches!(e.fact, c::Fact::AuthorityComplete { .. })),
+        "{outcome:?}"
     );
+    let group = owner_path(owner);
+    let leaves = identities.map(|path| {
+        PathBuf::from(fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!("missing session placement trace at {path:?}: {error}; {outcome:?}")
+        }))
+    });
+    assert_ne!(
+        leaves[0], leaves[1],
+        "session roles shared a leaf: {outcome:?}"
+    );
+    for (run, leaf) in [&outcome.solution, &outcome.interactor]
+        .into_iter()
+        .zip(&leaves)
+    {
+        let c::RunRecord::Started(root) = run else {
+            panic!("session role did not start: {outcome:?}");
+        };
+        clean(root);
+        assert_eq!(
+            root.limits.first().and_then(|limit| limit.installed),
+            Some(LIMIT),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            peak(root).completeness,
+            s::Completeness::Final,
+            "{outcome:?}"
+        );
+        assert_eq!(leaf.parent(), Some(group.as_path()), "{outcome:?}");
+    }
+    until(|| leaves.iter().all(|leaf| !leaf.exists())).await;
 }
 
 async fn recovery_case(f: &Fixture, owner: &JobOwner) {

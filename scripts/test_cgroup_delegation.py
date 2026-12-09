@@ -36,7 +36,9 @@ class DelegationTests(unittest.TestCase):
             patch.object(delegation.os, 'getpid', return_value=123),
             patch.object(delegation.os, 'chown') as chown,
             patch.object(delegation.pwd, 'getpwnam', return_value=runner),
-            patch.object(delegation, 'hierarchy', return_value=(Path('/cg'), Path('runner'))),
+            patch.object(delegation, 'hierarchy', return_value=(
+                Path('/cg'), Path('system.slice') / 'hosted-compute-agent.service',
+            )),
             patch.object(delegation, 'remove_empty') as remove,
             patch.object(delegation.sys, 'argv', ['launcher', '/suite']),
             patch.object(Path, 'resolve', return_value=Path('/suite')),

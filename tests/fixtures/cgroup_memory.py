@@ -59,6 +59,13 @@ def escaped_child():
 
 
 mode = sys.argv[1]
+if mode in ('session_oom', 'session_hold'):
+    Path(sys.argv[3]).write_text(str(own_group()))
+    deadline = time.monotonic() + 5
+    while not Path(sys.argv[4]).exists():
+        assert time.monotonic() < deadline, 'session peer did not enter its leaf'
+        time.sleep(0.005)
+    mode = 'child_oom' if mode == 'session_oom' else 'hold'
 if mode == 'child_oom':
     child_oom()
 elif mode == 'oom_then_hold':
