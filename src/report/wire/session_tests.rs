@@ -1151,11 +1151,14 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
     report.comparator = None;
     report.tests[0].execution_count = 2;
     report.tests[0].judges[0].execution = 1;
+    // Pair admission is associated with the frozen test, including skipped runs.
+    report.executions[0].plan.test = Some(report.tests[0].frozen.clone());
     let mut interactor = report.executions[0].clone();
     interactor.plan = crate::jobs::engine::wire_fixture_plan(
         1,
         crate::jobs::engine::Role::Interactor { test: "a".into() },
     );
+    interactor.plan.test = Some(report.tests[0].frozen.clone());
     interactor.plan.stage = crate::jobs::engine::Stage::Interactor;
     interactor.run = Some(crate::jobs::engine::wire_fixture_run(1));
     interactor.spec.as_mut().unwrap().path =
@@ -1200,6 +1203,7 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
 
     // Even an unadmitted interactive pair cannot carry comparison evidence.
     report.tests[0].session = None;
+    assert!(encode_report_data(&report).is_err());
     report.tests[0].class = None;
     report.tests[0].verdict = Some(r::TestVerdict::Cancelled);
     report.tests[0].judges[0].result = None;

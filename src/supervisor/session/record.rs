@@ -316,6 +316,7 @@ impl SessionRecord {
             matches!(e.fact, Fact::StopRequested { role: r, .. } if r == role).then_some(e.obs_seq)
         })
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn exited(&self, role: Role) -> bool {
         self.events
             .iter()

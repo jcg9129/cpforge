@@ -49,7 +49,7 @@ impl Fixture {
     }
     fn language(&self, solution: &str, interactor: &str, checker: &str, extra: &str) {
         let executable = serde_json::to_string(&fixture_path().to_string_lossy()).unwrap();
-        self.write("cpforge.toml", &format!("schema = 1\n{extra}\n[languages.sol]\nextensions = ['sol']\nsources = ['main.sol']\nbuild = false\n[languages.sol.run]\nargv = [{executable}, 'session-solution', '{solution}']\ndeadline_s = '5s'\n[languages.int]\nextensions = ['int']\nbuild = false\n[languages.int.run]\nargv = [{executable}, 'judge', 'interactor', '{interactor}']\n[languages.chk]\nextensions = ['chk']\nbuild = false\n[languages.chk.run]\nargv = [{executable}, 'judge', 'simple', '{checker}']\n[languages.val]\nextensions = ['val']\nbuild = false\n[languages.val.run]\nargv = [{executable}, 'exit:0']\n"));
+        self.write("cpforge.toml", &format!("schema = 1\n{extra}\n[languages.sol]\nextensions = ['sol']\nsources = ['main.sol']\nbuild = false\n[languages.sol.run]\nargv = [{executable}, 'session-solution', '{solution}']\ndeadline_s = '5s'\n[languages.int]\nextensions = ['int']\nbuild = false\n[languages.int.run]\nargv = [{executable}, 'judge', 'interactor', '{interactor}']\n[languages.chk]\nextensions = ['chk']\nbuild = false\n[languages.chk.run]\nargv = [{executable}, 'judge', 'simple', '{checker}']\n[languages.val]\nextensions = ['val']\nbuild = false\n[languages.val.run]\nargv = [{executable}, 'judge', 'validator', 'accepted']\n"));
     }
     fn problem(&self, checking: &str, check_extra: &str, settings: &str) {
         let checker = if checking == "interactor" {
@@ -141,7 +141,23 @@ impl Fixture {
         }
         let job = report["job"]["dir"].as_str().unwrap();
         let persisted = fs::read(self.path(job).join("report.json")).unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&persisted).unwrap(), report);
+        let mut document = report.clone();
+        let persistence = document
+            .as_object_mut()
+            .unwrap()
+            .remove("persistence")
+            .unwrap();
+        assert_eq!(
+            persistence,
+            serde_json::json!({
+                "durability": "ok",
+                "report": {"kind": "published", "path": format!("{job}/report.json")}
+            })
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&persisted).unwrap(),
+            document
+        );
         report
     }
     fn run_path(&self, report: &Value, index: usize) -> PathBuf {
@@ -552,7 +568,10 @@ fn extraction_precedes_cwd_clear_and_validation_precedes_pair_admission() {
         "",
     );
     let config = fs::read_to_string(f.path("cpforge.toml")).unwrap();
-    f.write("cpforge.toml", &config.replace("'exit:0'", "'exit:1'"));
+    f.write(
+        "cpforge.toml",
+        &config.replace("'validator', 'accepted'", "'validator', 'invalid'"),
+    );
     let report = f.report(5, &[]);
     assert_eq!(report["tests"][0]["validation"]["outcome"], "invalid");
     for index in [1, 2] {
@@ -657,6 +676,26 @@ fn each_test_gets_a_fresh_pair_and_a_private_answer_copy() {
         assert_eq!(test["validation"]["outcome"], "valid");
         assert_eq!(test["session"]["transcript"]["kind"], "removed");
         assert_eq!(test["executions"]["count"], 4);
+        for judge in test["judges"].as_array().unwrap() {
+            assert_eq!(judge["result"]["kind"], "passed");
+        }
+        let first = usize::try_from(test["executions"]["first"].as_u64().unwrap()).unwrap();
+        for execution in &report["executions"].as_array().unwrap()[first..first + 4] {
+            assert_eq!(execution["coverage"]["kind"], "started");
+        }
+        let checker = f.run_path(&report, first + 3);
+        let spec: Value =
+            serde_json::from_slice(&fs::read(checker.join("spec.json")).unwrap()).unwrap();
+        let args = spec["args"].as_array().unwrap();
+        for (arg, name) in args[args.len() - 3..]
+            .iter()
+            .zip(["input", "output", "answer"])
+        {
+            assert_eq!(
+                Path::new(arg["utf8"].as_str().unwrap()),
+                checker.join("cwd").join(name)
+            );
+        }
     }
     let ids: std::collections::BTreeSet<_> = report["executions"]
         .as_array()

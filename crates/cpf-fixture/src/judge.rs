@@ -31,6 +31,25 @@ fn judge(args: &[String]) -> io::Result<i32> {
         "environment.txt",
         format!("{:?}", std::env::vars_os().collect::<Vec<_>>()),
     )?;
+    // A simple validator receives only its private input path, including when
+    // its outcome is invalid. Step scripts parse every argument as a command.
+    if args.first().is_some_and(|s| s == "validator") {
+        if args.len() != 3 {
+            return Err(io::Error::other("validator profile arguments"));
+        }
+        let input = Path::new(&args[2]);
+        if !input.is_absolute()
+            || input.file_name() != Some(std::ffi::OsStr::new("input"))
+            || fs::read(input)? != b"input\n"
+        {
+            return Err(io::Error::other("private validator input"));
+        }
+        return match args[1].as_str() {
+            "accepted" => Ok(0),
+            "invalid" => Ok(1),
+            _ => Err(io::Error::other("validator scenario")),
+        };
+    }
     let simple = args.first().is_some_and(|s| s == "simple");
     if args.len() != if simple { 5 } else { 7 } || (!simple && args[6] != "-appes") {
         return Err(io::Error::other("profile arguments"));
