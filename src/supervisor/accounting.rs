@@ -282,6 +282,7 @@ pub fn capabilities() -> Capabilities {
 
 #[cfg(target_os = "macos")]
 pub fn capabilities() -> Capabilities {
+    let (footprint, sampled_limit) = super::sys::macos::memory::probe();
     Capabilities {
         metrics: [
             MetricKind::PeakMemory,
@@ -293,14 +294,17 @@ pub fn capabilities() -> Capabilities {
         ]
         .into_iter()
         .map(|kind| {
-            let compiled = matches!(kind, MetricKind::PeakRss | MetricKind::CpuTime);
+            let compiled = matches!(
+                kind,
+                MetricKind::PeakMemory | MetricKind::PeakRss | MetricKind::CpuTime
+            );
             Capability {
                 kind,
                 compiled,
-                probe: if compiled {
+                probe: if kind == MetricKind::PeakMemory {
+                    footprint.clone()
+                } else if compiled {
                     Ok(())
-                } else if kind == MetricKind::PeakMemory {
-                    Err(memory_probe_reason(false).into())
                 } else {
                     unsupported()
                 },
@@ -316,10 +320,10 @@ pub fn capabilities() -> Capabilities {
         .into_iter()
         .map(|kind| Capability {
             kind,
-            compiled: false,
+            compiled: kind == LimitKind::SampledMemory,
             probe: match kind {
                 LimitKind::CgroupMemory => Err(memory_probe_reason(true).into()),
-                LimitKind::SampledMemory => Err(memory_probe_reason(false).into()),
+                LimitKind::SampledMemory => sampled_limit.clone(),
                 _ => unsupported(),
             },
         })
@@ -546,7 +550,9 @@ mod tests {
                 .into_iter()
                 .find(|c| c.kind == kind)
                 .unwrap();
-            if cfg!(target_os = "linux") && kind == LimitKind::CgroupMemory {
+            if (cfg!(target_os = "linux") && kind == LimitKind::CgroupMemory)
+                || (cfg!(target_os = "macos") && kind == LimitKind::SampledMemory)
+            {
                 assert!(capability.compiled);
             } else {
                 assert!(!capability.compiled);

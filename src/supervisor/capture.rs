@@ -93,7 +93,7 @@ impl SinkGate {
         self.entered.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    fn wait(&self) {
+    pub(in crate::supervisor) fn wait(&self) {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         self.entered
             .store(true, std::sync::atomic::Ordering::Release);

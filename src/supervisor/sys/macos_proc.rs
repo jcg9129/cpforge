@@ -91,7 +91,7 @@ fn api_error(errno: i32, otherwise: UnverifiedReason) -> UnverifiedReason {
     }
 }
 
-fn list_pids(pgid: u32, buffer: &mut [libc::pid_t]) -> (i32, i32) {
+pub(super) fn list_pids(pgid: u32, buffer: &mut [libc::pid_t]) -> (i32, i32) {
     let bytes = size_of_val(buffer);
     // The bounded buffer is at most 256 KiB; retain checked conversion at the FFI.
     let Ok(bytes) = i32::try_from(bytes) else {
@@ -106,7 +106,7 @@ fn list_pids(pgid: u32, buffer: &mut [libc::pid_t]) -> (i32, i32) {
     }
 }
 
-fn pid_info(pid: libc::pid_t) -> Result<Option<libc::proc_bsdinfo>, UnverifiedReason> {
+pub(super) fn pid_info(pid: libc::pid_t) -> Result<Option<libc::proc_bsdinfo>, UnverifiedReason> {
     let mut info = MaybeUninit::<libc::proc_bsdinfo>::uninit();
     let size = i32::try_from(size_of::<libc::proc_bsdinfo>())
         .map_err(|_| UnverifiedReason::Unsupported)?;
@@ -161,7 +161,11 @@ pub(in crate::supervisor) fn probe_cleanup() -> Result<(), UnverifiedReason> {
     Ok(())
 }
 
-fn validate_list(count: i32, errno: i32, capacity: usize) -> Result<usize, UnverifiedReason> {
+pub(super) fn validate_list(
+    count: i32,
+    errno: i32,
+    capacity: usize,
+) -> Result<usize, UnverifiedReason> {
     if errno != 0 {
         return Err(api_error(errno, UnverifiedReason::Io));
     }

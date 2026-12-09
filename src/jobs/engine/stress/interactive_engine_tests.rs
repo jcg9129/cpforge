@@ -80,9 +80,42 @@ async fn passing(iterations: u64) {
     let retired = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let observed_retired = retired.clone();
     let accounting = budget.clone();
+    #[cfg(target_os = "macos")]
+    let memory_records = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    #[cfg(target_os = "macos")]
+    let observed_memory = memory_records.clone();
     let engine = Engine::stress(ready, request)
         .unwrap()
         .observe(move |point| {
+            #[cfg(target_os = "macos")]
+            if let Point::StressRemove(run) = point {
+                // Every role uses a fresh sampler. Inspect settled records before
+                // retirement removes them, including very short zero-sample runs.
+                let record: serde_json::Value = serde_json::from_slice(
+                    &fs::read(run.directory(&directory).join("record.json")).unwrap(),
+                )
+                .unwrap();
+                let peak = record["measurements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|m| m["kind"] == "peak_memory")
+                    .unwrap();
+                assert_eq!(peak["scope"], "root");
+                assert_eq!(peak["sampling"]["interval_us"], "10000");
+                let attempted = peak["sampling"]["samples"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap();
+                let incomplete = peak["sampling"]["incomplete_samples"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap();
+                assert!(incomplete <= attempted);
+                observed_memory.fetch_add(1, Ordering::Relaxed);
+            }
             match point {
                 Point::StressIterationAdmit(k) => {
                     assert_eq!(observed_retired.load(Ordering::Acquire), k);
@@ -139,6 +172,8 @@ async fn passing(iterations: u64) {
     assert_eq!(stress(&report).counters.retired, iterations);
     assert_eq!(retired.load(Ordering::Acquire), iterations);
     assert_eq!(stress(&report).counters.runs_started, iterations * 8);
+    #[cfg(target_os = "macos")]
+    assert_eq!(memory_records.load(Ordering::Relaxed), iterations * 8);
     assert_eq!(stress(&report).counters.classes[0], iterations);
     assert_eq!(report.data().result.verdict, report::JobVerdict::Passed);
     assert!(

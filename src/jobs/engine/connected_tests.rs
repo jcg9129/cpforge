@@ -69,6 +69,8 @@ fn program(cwd: PathBuf, args: &[&str]) -> s::ProgramSpec {
 }
 #[derive(Default)]
 struct Case {
+    #[cfg(target_os = "macos")]
+    memory_role: Option<Role>,
     checker: Option<(JudgeProfile, &'static str)>,
     cleanup: [Option<s::Cleanup>; 2],
     checker_cleanup: Option<s::Cleanup>,
@@ -137,6 +139,14 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
         program(i_dir.join("cwd"), &["judge", "interactor", interactor]),
         Duration::from_secs(3),
     );
+    #[cfg(target_os = "macos")]
+    if let Some(role @ (Role::S | Role::I)) = case.memory_role {
+        sampled_memory_program(if role == Role::S {
+            &mut spec.solution
+        } else {
+            &mut spec.interactor
+        });
+    }
     if case.short_wall {
         spec.wall_deadline = Duration::from_millis(100);
         spec.interactor_allowance = Duration::ZERO;
@@ -185,6 +195,10 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
         if let Some((_, checker)) = &case.native {
             program.program = checker.clone();
             program.args.clear();
+        }
+        #[cfg(target_os = "macos")]
+        if case.memory_role == Some(Role::Checker) {
+            sampled_memory_program(&mut program);
         }
         if case.checker_spawn_failure {
             program.program = job.dir.join("absent-checker");
@@ -1242,3 +1256,116 @@ fn pinned_testlib_interactor_and_followup() {
 #[cfg(feature = "storage-test-hooks")]
 #[path = "interactive_creation_tests.rs"]
 mod interactive_creation_tests;
+
+#[cfg(target_os = "macos")]
+fn sampled_memory_program(program: &mut s::ProgramSpec) {
+    let fixture = fixture_path().to_string_lossy().replace('\'', "'\\''");
+    program.program = "/bin/sh".into();
+    program.args = vec![
+        "-c".into(),
+        format!("exec '{fixture}' sleep:50 touch-mem:48 hold").into(),
+    ];
+    program.limits = vec![s::LocalLimit::SampledMemory { bytes: 32 << 20 }];
+    program.measure = vec![s::MetricKind::PeakMemory];
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn real_sampled_memory_closes_solution_interactor_and_checker_records() {
+    isolated(
+        "real_sampled_memory_closes_solution_interactor_and_checker_records",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                for mode in [
+                    Checking::Interactor,
+                    Checking::Checker,
+                    Checking::InteractorChecker,
+                ] {
+                    for role in [Role::S, Role::I, Role::Checker] {
+                        if role == Role::Checker && mode == Checking::Interactor {
+                            continue;
+                        }
+                        for profile in [JudgeProfile::Simple, JudgeProfile::Testlib] {
+                            let case = Case {
+                                memory_role: Some(role),
+                                checker: (mode != Checking::Interactor)
+                                    .then_some((profile, "accepted")),
+                                ..Case::default()
+                            };
+                            let outcome = run(
+                                &f,
+                                mode,
+                                if role == Role::S { "hold" } else { "accepted" },
+                                case,
+                            )
+                            .await;
+                            let events = outcome.execution.record.events();
+                            let stop = events.iter().find(|e| matches!(e.fact, Fact::StopRequested { role: r, cause: StopCause::OwnLimit(s::session::OwnLimit::Memory) } if r == role)).expect("real memory stop");
+                            let exit = events.iter().find(|e| matches!(e.fact, Fact::RootExited { role: r, provenance: Provenance::Stopped(_), memory_limit: false, .. } if r == role)).unwrap();
+                            assert!(stop.obs_seq < exit.obs_seq);
+                            if role != Role::Checker {
+                                let peer = events
+                                    .iter()
+                                    .find(|e| {
+                                        matches!(
+                                            e.fact,
+                                            Fact::StopRequested {
+                                                cause: StopCause::Teardown(Teardown::PeerDecided),
+                                                ..
+                                            }
+                                        )
+                                    })
+                                    .unwrap();
+                                assert!(stop.obs_seq < peer.obs_seq);
+                            }
+                            if role != Role::S {
+                                assert_eq!(validation(&outcome, role), &ValidationResult::NotRead);
+                            }
+                            let reduced = r::interactive::reduce(
+                                events,
+                                r::interactive::InteractiveAuthority {
+                                    checking: mode,
+                                    checker_profile: profile,
+                                    early_reader_close: false,
+                                },
+                                r::Scoring::PassFail,
+                            );
+                            if role == Role::S {
+                                assert_eq!(reduced.verdict, r::SessionVerdict::MemoryLimit);
+                            } else {
+                                assert!(matches!(
+                                    reduced.verdict,
+                                    r::SessionVerdict::CheckerFailed {
+                                        reason: Reason::MemoryLimit,
+                                        class: r::JudgeFailClass::Crashed,
+                                        ..
+                                    }
+                                ));
+                            }
+                            let run = if role == Role::S {
+                                &outcome.execution.solution
+                            } else if role == Role::I {
+                                &outcome.execution.interactor
+                            } else {
+                                outcome.checker.as_ref().unwrap()
+                            };
+                            let RunRecord::Started(run) = run else {
+                                panic!("{run:?}");
+                            };
+                            assert!(
+                                matches!(run.stop_trigger, Some(s::StopTrigger::MemorySampleLimit { bytes }) if bytes > 32 << 20)
+                            );
+                            assert!(
+                                run.measurements
+                                    .iter()
+                                    .any(|m| m.kind == s::MetricKind::PeakMemory
+                                        && m.sampling.is_some_and(|s| s.samples > 0))
+                            );
+                        }
+                    }
+                }
+            });
+        },
+    );
+}

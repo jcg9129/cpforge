@@ -418,7 +418,8 @@ fn install(
     }
 }
 
-/// Phase-3 local-limit support and range checks, without starting a process.
+/// Phase-3 local-limit support and range checks. On macOS, the informative
+/// footprint capability probe reads a temporary child, never the user program.
 pub fn limit_errors(limits: &crate::config::Limits) -> Vec<String> {
     let mut errors = Vec::new();
     let capabilities = crate::supervisor::capabilities();
@@ -455,18 +456,21 @@ pub fn limit_errors(limits: &crate::config::Limits) -> Vec<String> {
             ));
             continue;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             // SAFETY: sysconf takes no pointer arguments and only reads the page size.
             let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+            #[allow(clippy::unnecessary_cast)] // rlim_t varies across Unix targets.
+            let maximum = if kind == crate::supervisor::LimitKind::AddressSpace {
+                libc::RLIM_INFINITY as u64
+            } else {
+                u64::MAX
+            };
             let normalised = u64::try_from(page)
                 .ok()
                 .filter(|p| *p > 0)
-                .and_then(|p| crate::supervisor::normalise_limit(value.value, p, u64::MAX).ok());
-            // u128: RLIM_INFINITY is u64::MAX on Linux but smaller on macOS.
-            #[allow(clippy::unnecessary_cast)]
-            let infinity = u128::from(libc::RLIM_INFINITY as u64);
-            if normalised.is_none_or(|bytes| bytes == 0 || u128::from(bytes) >= infinity) {
+                .and_then(|p| crate::supervisor::normalise_limit(value.value, p, maximum).ok());
+            if normalised.is_none() {
                 errors.push(format!(
                     "{}: limits.{name} outside the platform range after page rounding",
                     value.origin

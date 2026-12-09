@@ -1507,8 +1507,13 @@ fn memory_limits_keep_phase_two_values_and_refuse_unsupported_phase_three() {
         536_870_912
     );
     let errors = crate::exec::limit_errors(&plan.run.limits);
-    assert_eq!(errors.len(), 2);
-    for (error, key) in errors.iter().zip(["cgroup_memory", "sampled_memory"]) {
+    let unsupported: &[&str] = if cfg!(target_os = "macos") {
+        &["cgroup_memory"]
+    } else {
+        &["cgroup_memory", "sampled_memory"]
+    };
+    assert_eq!(errors.len(), unsupported.len());
+    for (error, key) in errors.iter().zip(unsupported) {
         assert!(
             error.ends_with(&format!("limits.{key} unsupported on this platform")),
             "{error}"
@@ -1549,4 +1554,24 @@ fn memory_limits_replace_as_a_unit_and_inactive_overlays_stay_structural() {
     let limits = loaded.target().unwrap().run.limits;
     assert!(limits.sampled_memory.is_none());
     assert_eq!(limits.cgroup_memory.unwrap().value, 536_870_912);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sampled_memory_phase_three_uses_the_u64_maximum_and_checked_page_rounding() {
+    let dir = Directory::new();
+    dir.user("default_language = 'cpp'\n[run.limits]\nsampled_memory = 1\n");
+    let loaded = load_config(&dir.request(false));
+    clean(&loaded);
+    let mut limits = loaded.target().unwrap().run.limits;
+    for bytes in [1, 4097, 1_u64 << 63] {
+        limits.sampled_memory.as_mut().unwrap().value = bytes;
+        assert!(crate::exec::limit_errors(&limits).is_empty());
+    }
+    limits.sampled_memory.as_mut().unwrap().value = u64::MAX;
+    let errors = crate::exec::limit_errors(&limits);
+    assert_eq!(errors.len(), 1);
+    assert!(
+        errors[0].ends_with("limits.sampled_memory outside the platform range after page rounding")
+    );
 }

@@ -357,8 +357,16 @@ fn doctor_is_informative_on_every_platform_and_reports_capture_plans() {
         "collision key Unicode version: 16.0.0",
         "cgroup memory accounting: unavailable",
         "cgroup memory limit: unavailable",
-        "root physical footprint: unavailable",
-        "sampled memory limit: unavailable",
+        if cfg!(target_os = "macos") {
+            "root physical footprint: available"
+        } else {
+            "root physical footprint: unavailable"
+        },
+        if cfg!(target_os = "macos") {
+            "sampled memory limit: available"
+        } else {
+            "sampled memory limit: unavailable"
+        },
         "build cache: unavailable feature",
         "capture check unchecked{shell_stage}",
         "informative only",

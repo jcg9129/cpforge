@@ -164,6 +164,31 @@ impl Root {
         #[cfg(target_os = "linux")]
         freeze_memory(self.cgroup.as_deref(), self.outcome.as_mut().unwrap());
         record_exit(self.outcome(), deadline);
+        #[cfg(target_os = "macos")]
+        if let Some(memory) = self.captures.as_mut().and_then(|c| c.memory.as_mut()) {
+            memory.observed(self.lease.as_ref().expect("owned root").pid);
+        }
+    }
+
+    fn stop_sampling(&self) {
+        #[cfg(target_os = "macos")]
+        if let Some(memory) = self.captures.as_ref().and_then(|c| c.memory.as_ref()) {
+            memory.stop();
+        }
+    }
+
+    pub(in crate::supervisor) fn session_memory_sample(&self) -> Option<u64> {
+        #[cfg(target_os = "macos")]
+        {
+            self.captures
+                .as_ref()
+                .and_then(|c| c.memory.as_ref())
+                .and_then(|m| m.pending())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
     }
 
     pub(in crate::supervisor) fn session_memory_limit(&self) -> bool {
@@ -171,6 +196,7 @@ impl Root {
     }
 
     fn wait_failed(&mut self, error: io::Error) {
+        self.stop_sampling();
         #[cfg(target_os = "linux")]
         if let Some(group) = &self.cgroup {
             request_cgroup_kill(group, self.outcome.as_mut().unwrap());
@@ -223,6 +249,12 @@ impl Drop for Root {
                                     &mut outcome,
                                     self.controls.as_ref().map(|c| c.wall_deadline),
                                 );
+                                #[cfg(target_os = "macos")]
+                                if let Some(memory) =
+                                    self.captures.as_mut().and_then(|c| c.memory.as_mut())
+                                {
+                                    memory.observed(lease.pid);
+                                }
                                 true
                             }
                             Ok(false) => true,
@@ -501,12 +533,23 @@ pub(in crate::supervisor) fn prepare(
     let mut limits = sys::prepare_limits(&spec.limits)?;
     #[cfg(target_os = "linux")]
     let cgroup_marker = admission.cgroup_marker.take();
+    #[cfg(target_os = "macos")]
+    let memory = crate::supervisor::sys::macos::memory::requested(&spec).map(|limit| {
+        limit.map(|_| {
+            limits
+                .iter()
+                .find_map(|l| l.installed)
+                .expect("prepared sampled limit")
+        })
+    });
     let captures = Captures::prepare(
         &mut spec.stdin,
         &mut spec.stdout,
         &mut spec.stderr,
         opts,
         admission,
+        #[cfg(target_os = "macos")]
+        memory,
         state,
     )?;
     state.check()?;
@@ -589,6 +632,10 @@ pub(in crate::supervisor) fn spawn_prepared(
         #[cfg(feature = "storage-test-hooks")]
         opts.creation_gate.as_deref(),
     )?;
+    #[cfg(target_os = "macos")]
+    if let Some(memory) = &captures.memory {
+        memory.activate(pid);
+    }
     {
         let mut leases = SIGNAL_LEASES.lock().unwrap_or_else(|e| e.into_inner());
         leases.retain(|entry| entry.capable.strong_count() != 0);
@@ -688,6 +735,37 @@ pub(in crate::supervisor) fn spawn_prepared(
     Ok(root)
 }
 
+fn memory_receiver(root: &Root) -> Option<tokio::sync::watch::Receiver<Option<u64>>> {
+    if root.session_reap_deadline().is_some() {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        root.captures
+            .as_ref()
+            .and_then(|c| c.memory.as_ref())
+            .map(|m| m.receiver())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+async fn memory_ready(receiver: &mut Option<tokio::sync::watch::Receiver<Option<u64>>>) -> u64 {
+    if let Some(receiver) = receiver {
+        loop {
+            if let Some(bytes) = *receiver.borrow_and_update() {
+                return bytes;
+            }
+            if receiver.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+    std::future::pending().await
+}
+
 pub(in crate::supervisor) async fn wait(mut root: Box<Root>, controls: RunControls) -> RootOutcome {
     let pid = root.pid() as i32;
     #[cfg(feature = "storage-test-hooks")]
@@ -704,8 +782,10 @@ pub(in crate::supervisor) async fn wait(mut root: Box<Root>, controls: RunContro
     }
     // Both selection orders feed the same nonblocking reconciliation. The
     // hidden option exercises both orders with exit and timer already ready.
+    let mut memory = memory_receiver(&root);
     let event = if root.opts.timer_first {
         tokio::select! { biased;
+            bytes = memory_ready(&mut memory) => Ok(Some(StopTrigger::MemorySampleLimit { bytes })),
             _ = tokio::time::sleep_until(deadline.into()) => Ok(Some(StopTrigger::WallDeadline)),
             result = observe(&mut root, pid) => result.map(|()| None),
             _ = controls.cancel.cancelled() => Ok(Some(StopTrigger::Cancelled)),
@@ -713,6 +793,7 @@ pub(in crate::supervisor) async fn wait(mut root: Box<Root>, controls: RunContro
         }
     } else {
         tokio::select! { biased;
+            bytes = memory_ready(&mut memory) => Ok(Some(StopTrigger::MemorySampleLimit { bytes })),
             result = observe(&mut root, pid) => result.map(|()| None),
             _ = tokio::time::sleep_until(deadline.into()) => Ok(Some(StopTrigger::WallDeadline)),
             _ = controls.cancel.cancelled() => Ok(Some(StopTrigger::Cancelled)),
@@ -740,7 +821,9 @@ pub(in crate::supervisor) async fn wait(mut root: Box<Root>, controls: RunContro
         }
         Ok(true) => {
             root.record_exit(Some(controls.wall_deadline));
-            if let Some(trigger) = trigger {
+            if let Some(trigger) =
+                trigger.filter(|trigger| !matches!(trigger, StopTrigger::MemorySampleLimit { .. }))
+            {
                 push_note(root.outcome(), Note::LateTrigger(trigger));
             }
             root.outcome().timing.exit_observed.unwrap() + REAP_DEADLINE
@@ -756,6 +839,9 @@ pub(in crate::supervisor) async fn wait(mut root: Box<Root>, controls: RunContro
             if let Some(stream) = *budget.borrow() {
                 ready.push(StopTrigger::OutputBudget(stream));
             }
+            if let Some(bytes) = root.session_memory_sample() {
+                ready.push(StopTrigger::MemorySampleLimit { bytes });
+            }
             let trigger = super::select_trigger(&ready).expect("ready trigger");
             // A session may already have committed this root's first trigger.
             let trigger = *root.outcome().stop_trigger.get_or_insert(trigger);
@@ -767,6 +853,7 @@ pub(in crate::supervisor) async fn wait(mut root: Box<Root>, controls: RunContro
                     observed_by: committed,
                 });
             }
+            root.stop_sampling();
             request_kill(root.lease.as_ref().unwrap(), root.outcome.as_mut().unwrap());
             let reap_deadline = root.outcome().termination.requested_at.unwrap() + REAP_DEADLINE;
             match tokio::time::timeout_at(reap_deadline.into(), observe(&mut root, pid)).await {
@@ -856,6 +943,20 @@ async fn finish_observed(
     #[cfg(target_os = "linux")]
     if let Some(group) = root.cgroup.as_ref() {
         group.finish(root.outcome.as_mut().unwrap());
+    }
+    #[cfg(target_os = "macos")]
+    while !root
+        .captures
+        .as_mut()
+        .unwrap()
+        .memory
+        .as_mut()
+        .is_none_or(crate::supervisor::sys::macos::memory::Sampler::joined)
+    {
+        if Instant::now() >= reap_deadline {
+            return reap_timeout(root).await;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
     root.lease.as_mut().unwrap().revoke();
     let mut backoff = 1;
@@ -1110,6 +1211,10 @@ impl Transfer {
                     #[cfg(target_os = "linux")]
                     freeze_memory(self.cgroup.as_deref(), &mut self.outcome);
                     record_exit(&mut self.outcome, self.deadline);
+                    #[cfg(target_os = "macos")]
+                    if let Some(memory) = self.captures.as_mut().and_then(|c| c.memory.as_mut()) {
+                        memory.observed(lease.pid);
+                    }
                 }
                 Err(error) => {
                     lease.revoke();
@@ -1145,6 +1250,15 @@ impl Transfer {
         if let Some(group) = &self.cgroup {
             group.finish(&mut self.outcome);
         }
+        #[cfg(target_os = "macos")]
+        if !self
+            .captures
+            .as_mut()
+            .and_then(|c| c.memory.as_mut())
+            .is_none_or(crate::supervisor::sys::macos::memory::Sampler::joined)
+        {
+            return false;
+        }
         lease.revoke();
         match sys::reap(lease.pid) {
             Ok(Some((status, usage))) => {
@@ -1169,8 +1283,10 @@ impl Transfer {
 impl Root {
     pub(in crate::supervisor) async fn session_ready(&mut self) {
         let pid = self.pid() as i32;
-        if let Err(error) = observe(self, pid).await {
-            self.wait_failed(error);
+        let mut memory = memory_receiver(self);
+        tokio::select! {
+            result = observe(self, pid) => if let Err(error) = result { self.wait_failed(error); },
+            _ = memory_ready(&mut memory) => {},
         }
     }
 
@@ -1195,7 +1311,13 @@ impl Root {
         if self.lease.is_none() || self.outcome().timing.exit_observed.is_some() {
             return Ok(Some(self.outcome().status));
         }
-        let ready = if self.opts.observer_never_ready {
+        let ready = if self.opts.observer_never_ready
+            || self
+                .opts
+                .exit_observation_gate
+                .as_ref()
+                .is_some_and(|gate| !gate.is_cancelled())
+        {
             Ok(false)
         } else {
             sys::exit_check(self.observer.as_ref(), self.pid() as i32)
@@ -1224,6 +1346,7 @@ impl Root {
         trigger: Option<StopTrigger>,
         dialogue_offset: u64,
     ) -> io::Result<()> {
+        self.stop_sampling();
         if let Some(trigger) = trigger {
             let trigger = *self.outcome().stop_trigger.get_or_insert(trigger);
             if trigger == StopTrigger::WallDeadline {
@@ -1240,6 +1363,13 @@ impl Root {
                     offset: dialogue_offset,
                 });
             }
+        }
+        if matches!(
+            self.outcome().stop_trigger,
+            Some(StopTrigger::MemorySampleLimit { .. })
+        ) {
+            request_kill(self.lease.as_ref().unwrap(), self.outcome.as_mut().unwrap());
+            return Ok(());
         }
         // A root-only kill preserves descendant writers until final drain.
         // Numeric signalling is allowed only while this lease retains authority.

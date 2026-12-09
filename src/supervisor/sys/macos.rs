@@ -23,20 +23,49 @@ pub(in crate::supervisor) fn creation_lock() -> MutexGuard<'static, ()> {
 pub(in crate::supervisor) fn prepare_limits(
     limits: &[LocalLimit],
 ) -> Result<Vec<InstalledLimit>, NotStarted> {
-    if limits.is_empty() {
-        Ok(Vec::new())
-    } else {
-        Err(NotStarted::UnsupportedLimit)
+    use crate::supervisor::{LimitValidation, OuterRestriction};
+    let mut requested = None;
+    for limit in limits {
+        let LocalLimit::SampledMemory { bytes } = *limit else {
+            return Err(NotStarted::UnsupportedLimit);
+        };
+        if requested.replace(bytes).is_some() {
+            return Err(NotStarted::InvalidLimit(LimitValidation::Duplicate));
+        }
     }
+    let Some(bytes) = requested else {
+        return Ok(Vec::new());
+    };
+    // SAFETY: sysconf reads the host page size and takes no pointer arguments.
+    let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+        .ok()
+        .filter(|page| *page > 0)
+        .ok_or(NotStarted::UnsupportedLimit)?;
+    let normalised = crate::supervisor::normalise_limit(bytes, page, u64::MAX)
+        .map_err(NotStarted::InvalidLimit)?;
+    if memory::probe().1.is_err() {
+        return Err(NotStarted::UnsupportedLimit);
+    }
+    Ok(vec![InstalledLimit {
+        configured: LocalLimit::SampledMemory { bytes },
+        inherited: None,
+        normalised,
+        installed: Some(normalised),
+        swap: None,
+        mechanism: "sampled_phys_footprint",
+        outer: OuterRestriction::None,
+    }])
 }
 
 pub(in crate::supervisor) fn prepare_spawn(
     spec: ProgramSpec,
     limits: &[InstalledLimit],
     state: &crate::supervisor::creation::CreationState,
-    _fail_limit_install: bool,
+    fail_limit_install: bool,
 ) -> Result<PreparedSpawn, NotStarted> {
-    debug_assert!(limits.is_empty());
+    if fail_limit_install && !limits.is_empty() {
+        return Err(NotStarted::Limit(libc::EINVAL));
+    }
     state.check()?;
     let stdin = match spec.stdin {
         StdinSpec::Null => Stdio::null(),
@@ -455,6 +484,9 @@ mod cleanup;
 #[cfg(test)]
 pub(in crate::supervisor) use cleanup::test_members;
 pub(in crate::supervisor) use cleanup::{CleanupScan, cleanup_scan, probe_cleanup};
+
+#[path = "macos_memory.rs"]
+pub(in crate::supervisor) mod memory;
 
 /// Run before worker startup, like Linux's procfs fallback. Enumeration is never
 /// performed in pre_exec and never closes std's private spawn-error descriptor.

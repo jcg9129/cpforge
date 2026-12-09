@@ -90,6 +90,10 @@ pub(super) async fn observe_root(root: &mut Root, pid: i32) -> io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "root_macos_memory_tests.rs"]
+mod memory_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::supervisor::root::unix;

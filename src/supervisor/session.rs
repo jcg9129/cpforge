@@ -411,14 +411,14 @@ mod unix {
     }
 
     pub(in crate::supervisor) struct PreparedSession {
-        spec: SessionSpec,
+        pub(super) spec: SessionSpec,
         started: Instant,
-        owned: [Option<Box<roots::Root>>; 2],
+        pub(super) owned: [Option<Box<roots::Root>>; 2],
         records: [Option<RunRecord>; 2],
         record: SessionRecord,
         relays: [Option<relay::Relay>; 2],
         transcript_writer: Option<transcript::Writer>,
-        counters: [std::sync::Arc<relay::Counters>; 2],
+        pub(super) counters: [std::sync::Arc<relay::Counters>; 2],
     }
 
     pub(in crate::supervisor) fn prepare(
@@ -548,13 +548,19 @@ mod unix {
             return SessionStart::Failed(Box::new(failed(&spec, NotStarted::CancelledBeforeStart)));
         }
         let counts = [&spec.solution, &spec.interactor].map(|run| {
-            usize::from(matches!(
-                run.stderr,
-                OutputSpec::Capture(StreamPolicy {
-                    sink: Sink::File(_),
-                    ..
-                })
-            ))
+            #[cfg(not(target_os = "macos"))]
+            let sampler = 0;
+            #[cfg(target_os = "macos")]
+            let sampler =
+                usize::from(crate::supervisor::sys::macos::memory::requested(run).is_some());
+            sampler
+                + usize::from(matches!(
+                    run.stderr,
+                    OutputSpec::Capture(StreamPolicy {
+                        sink: Sink::File(_),
+                        ..
+                    })
+                ))
         });
         if let Err(error) =
             crate::supervisor::cleanup::reserve_pair_workers(&mut admissions, counts)
@@ -733,6 +739,10 @@ mod unix {
             SessionStart::Ready(start) => start,
             SessionStart::Failed(outcome) => return *outcome,
         };
+        coordinate(start).await
+    }
+
+    pub(super) async fn coordinate(start: Box<PreparedSession>) -> SessionOutcome {
         let PreparedSession {
             spec,
             started,
@@ -767,6 +777,13 @@ mod unix {
         let mut idle_observation = None;
         let mut drain_deadline = started;
         let coordinate = async {
+            // The existing per-run supervision gates also bound session tests;
+            // relays and sampler threads remain live while reconciliation waits.
+            for options in &spec.spawn_options {
+                if let Some(gate) = &options.supervisor_gate {
+                    gate.cancelled().await;
+                }
+            }
             let mut applied = [false, false];
             loop {
                 let relays = [
@@ -867,6 +884,18 @@ mod unix {
                             cause: StopCause::Teardown(Teardown::PeerDecided),
                         });
                     }
+                    if record.stop(role).is_none()
+                        && owned[index]
+                            .as_ref()
+                            .unwrap()
+                            .session_memory_sample()
+                            .is_some()
+                    {
+                        pending.push(Fact::StopRequested {
+                            role,
+                            cause: StopCause::OwnLimit(OwnLimit::Memory),
+                        });
+                    }
                     if now >= origins[index] + walls[index] {
                         pending.push(Fact::StopRequested {
                             role,
@@ -926,6 +955,37 @@ mod unix {
                     }
                 }
                 record.wakeup_with_diagnostics(pending, spec.diagnostics.as_ref());
+                // Memory is decisive without judge extraction. Record its witness
+                // first, then stop an otherwise undecided live peer through the
+                // same coordinator (never a finalized-summary verdict postpass).
+                let memory_decided = record.events().iter().any(|event| {
+                    matches!(
+                        event.fact,
+                        Fact::StopRequested {
+                            cause: StopCause::OwnLimit(OwnLimit::Memory),
+                            ..
+                        } | Fact::RootExited {
+                            provenance: Provenance::Natural,
+                            memory_limit: true,
+                            ..
+                        }
+                    )
+                });
+                if memory_decided {
+                    let peers = [Role::S, Role::I]
+                        .into_iter()
+                        .filter(|role| {
+                            owned[role.index()].is_some()
+                                && !record.exited(*role)
+                                && record.stop(*role).is_none()
+                        })
+                        .map(|role| Fact::StopRequested {
+                            role,
+                            cause: StopCause::Teardown(Teardown::PeerDecided),
+                        })
+                        .collect();
+                    record.wakeup_with_diagnostics(peers, spec.diagnostics.as_ref());
+                }
                 emit_events(&mut transcript_writer, &record);
                 for role in [Role::S, Role::I] {
                     if record.exited(role) {
@@ -947,6 +1007,11 @@ mod unix {
                             })
                             .unwrap();
                         let trigger = match cause {
+                            StopCause::OwnLimit(OwnLimit::Memory) => owned[index]
+                                .as_ref()
+                                .unwrap()
+                                .session_memory_sample()
+                                .map(|bytes| StopTrigger::MemorySampleLimit { bytes }),
                             StopCause::OwnLimit(OwnLimit::Wall) => Some(StopTrigger::WallDeadline),
                             StopCause::OwnLimit(OwnLimit::DialogueOutput) => {
                                 Some(StopTrigger::OutputBudget(crate::supervisor::Stream::Stdout))
@@ -1255,3 +1320,7 @@ mod unix {
         Some(roots::session_finish(root?, wall, cancel).await)
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "session/memory_tests.rs"]
+mod memory_tests;

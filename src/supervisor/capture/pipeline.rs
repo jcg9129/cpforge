@@ -106,6 +106,8 @@ struct Capture {
 
 #[derive(Debug)]
 pub(in crate::supervisor) struct Captures {
+    #[cfg(target_os = "macos")]
+    pub(in crate::supervisor) memory: Option<sys::macos::memory::Sampler>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     file_io: Option<Box<crate::supervisor::file_io::FileCapture>>,
     streams: Vec<Capture>,
@@ -127,6 +129,7 @@ impl Captures {
         stderr: &mut OutputSpec,
         opts: &SpawnOptions,
         mut admission: Admission,
+        #[cfg(target_os = "macos")] memory: Option<Option<u64>>,
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         creation: &crate::supervisor::creation::CreationState,
     ) -> Result<Self, NotStarted> {
@@ -155,6 +158,10 @@ impl Captures {
         {
             workers += file_workers;
         }
+        #[cfg(target_os = "macos")]
+        {
+            workers += usize::from(memory.is_some());
+        }
         let mut credits = admission.worker_credits(workers)?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let file_io = admission
@@ -175,6 +182,8 @@ impl Captures {
         let (budget_tx, budget) = watch::channel(None);
         let (activate, _) = watch::channel(false);
         let mut captures = Self {
+            #[cfg(target_os = "macos")]
+            memory: None,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             file_io,
             streams: Vec::with_capacity(2),
@@ -187,6 +196,13 @@ impl Captures {
             activate,
             input: Input::default(),
         };
+        #[cfg(target_os = "macos")]
+        if let Some(limit) = memory {
+            captures.memory = Some(sys::macos::memory::Sampler::prepare(
+                credits.pop().expect("sampler credit"),
+                limit,
+            )?);
+        }
         if matches!(stdin, StdinSpec::Forward) {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
@@ -336,6 +352,10 @@ impl Captures {
     }
 
     pub(in crate::supervisor) fn is_empty(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.memory.is_some() {
+            return false;
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self.input.is_some() {
             return false;
@@ -371,6 +391,10 @@ impl Captures {
     }
 
     pub(in crate::supervisor) fn start_drain(&mut self, transfer_cutoff: Option<Instant>) {
+        #[cfg(target_os = "macos")]
+        if let Some(memory) = &self.memory {
+            memory.stop();
+        }
         self.activate.send_replace(true);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(input) = &mut self.input {
@@ -408,6 +432,10 @@ impl Captures {
 
     /// Nonblocking; the same freeze operation is used by supervisor and service.
     pub(in crate::supervisor) fn poll_freeze(&mut self, outcome: &mut RootOutcome) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some(memory) = &self.memory {
+            memory.record(outcome);
+        }
         let Some(start) = self.drain_start else {
             return false;
         };
@@ -530,7 +558,14 @@ impl Captures {
     }
 
     pub(in crate::supervisor) fn resources_released(&mut self) -> bool {
+        #[cfg(target_os = "macos")]
+        let memory_done = self
+            .memory
+            .as_mut()
+            .is_none_or(sys::macos::memory::Sampler::joined);
         let output = resources_released(&mut self.streams);
+        #[cfg(target_os = "macos")]
+        let output = output && memory_done;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let output = self.file_io.as_mut().is_none_or(|file| file.released()) && output;
         input_released(&mut self.input) && output
@@ -563,11 +598,19 @@ impl Captures {
         {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
+        #[cfg(target_os = "macos")]
+        if let Some(memory) = &self.memory {
+            memory.record(outcome);
+        }
     }
 }
 
 impl Drop for Captures {
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(memory) = &self.memory {
+            memory.stop();
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(input) = &mut self.input {
             input.stop();
@@ -588,8 +631,12 @@ impl Drop for Captures {
             let pending = self.streams.iter().any(|capture| capture.worker.is_some());
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             let pending = pending || self.input.is_some() || self.file_io.is_some();
+            #[cfg(target_os = "macos")]
+            let pending = pending || self.memory.is_some();
             if pending {
                 admission.transfer_failed_captures(FailedCaptures {
+                    #[cfg(target_os = "macos")]
+                    memory: self.memory.take(),
                     #[cfg(any(target_os = "linux", target_os = "macos"))]
                     file_io: self.file_io.take(),
                     streams: std::mem::take(&mut self.streams),
@@ -603,6 +650,8 @@ impl Drop for Captures {
 /// Failed setup retains its slot, worker credits and files until workers return.
 #[derive(Debug)]
 pub(in crate::supervisor) struct FailedCaptures {
+    #[cfg(target_os = "macos")]
+    memory: Option<sys::macos::memory::Sampler>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     file_io: Option<Box<crate::supervisor::file_io::FileCapture>>,
     streams: Vec<Capture>,
@@ -611,7 +660,14 @@ pub(in crate::supervisor) struct FailedCaptures {
 
 impl FailedCaptures {
     pub(in crate::supervisor) fn resources_released(&mut self) -> bool {
+        #[cfg(target_os = "macos")]
+        let memory_done = self
+            .memory
+            .as_mut()
+            .is_none_or(sys::macos::memory::Sampler::joined);
         let output = resources_released(&mut self.streams);
+        #[cfg(target_os = "macos")]
+        let output = output && memory_done;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let output = self.file_io.as_mut().is_none_or(|file| file.released()) && output;
         input_released(&mut self.input) && output

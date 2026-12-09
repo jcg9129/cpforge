@@ -136,9 +136,45 @@ multiplication by 1024. CPU uses ru_utime plus ru_stime. Both measurements retai
 the shared RootAndWaitedDescendants scope, MaxOfProcesses/Sum aggregation and
 method strings. Signed values are clamped at zero. Measurements become Final
 only when cleanup is Confirmed under execution contract §7.1; otherwise they
-remain Partial. Unverified does not block a pass. Both LocalLimit kinds return
-UnsupportedLimit before capture setup, workers or process creation. This is a support policy,
-not a claim that Darwin has no traditional resource limits.
+remain Partial. Unverified does not block a pass.
+
+`PeakMemory` uses the root's `proc_pid_rusage(RUSAGE_INFO_V4)` lifetime maximum
+physical footprint after non-consuming exit observation and before `wait4`.
+Both surrounding `PROC_PIDTBSDINFO` reads must identify the same pid, start time
+and run group. A successful read is final for root scope even when descendant
+cleanup is unverified. If it fails, the sampled root maximum is partial with
+reason `sampled`; no validated root sample means null with `accounting_failed`.
+The hosted-Darwin test reads an unreaped fixture after touching 64 MiB and
+compares it against a baseline from the same test. The probe does not establish
+that zombie reads work on a release or architecture.
+
+Accounting or `SampledMemory` reserves a parked sampler and its worker credit
+with all other workers before creation. Activation immediately after spawn
+starts the first sample; subsequent monotonic deadlines target 10 ms and skip
+delayed ticks. Group enumeration interprets libproc's result as bytes, grows a
+bounded buffer and rejects saturation. Distinct processes get identity checks
+around each current footprint read. Only complete, non-overflowing sums strictly
+above the page-rounded threshold can request a stop. Root samples remain useful
+when another member makes a sample incomplete. Spikes between samples can be
+missed; overshoot is unbounded, shared pages can be counted more than once, and
+group escape escapes enforcement.
+
+Stops and exit observation stop new samples. The observer never joins a worker
+inside a native call: it polls completion at the existing reap deadline and
+transfers a delayed worker with its credit, buffers and root ownership. The
+cleanup service retains the unreaped root until the sample boundary. Logical
+records copy aggregate counters and never share mutable sampler state.
+Sessions record `OwnLimit(Memory)` through canonical coordinator ordering before
+killing the group; a decisive memory fact precedes peer teardown. Stress roles
+use the same per-run sampler and retirement path.
+
+`SampledMemory` is installed as `sampled_phys_footprint`; address-space, cgroup
+and job-commit limits remain unsupported on Darwin. Phase 3 checks capability
+and checked page rounding against `u64::MAX`. Doctor reads an actual temporary
+live child, also checking group enumeration for the sampled-limit line. It
+always reaps that probe and explicitly does not claim zombie-read validity.
+libc 0.2.191 supplies the V4 layout, constants and functions; no extra FFI or
+dependency is required.
 
 The five existing lifecycle/execution/build/job suites also run on macOS. Tests
 use libproc to observe fixture identities, including zombies (pidinfo arg=1).
