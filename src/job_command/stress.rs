@@ -259,7 +259,7 @@ pub(super) fn prepare_request(
     let mut request = StressRequest::planned(templates, schedule, target.compare.value.clone());
     if judging.check.interactive.is_some() {
         request.interactive = Some(judging.check.clone());
-        request.seeds = replay.map(|r| r.seeds(&judging.check)).transpose()?;
+        request.seeds = replay.map(|r| r.seeds(&judging.check));
     }
 
     if let Some(replay) = replay {
@@ -361,34 +361,35 @@ impl ReplaySource {
             binaries,
         }))
     }
-    pub(super) fn seeds(
-        &self,
-        check: &crate::config::CheckConfig,
-    ) -> Result<crate::report::SessionSeeds, Error> {
+    pub(super) fn seeds(&self, check: &crate::config::CheckConfig) -> crate::report::SessionSeeds {
         let settings = check.interactive.as_ref().expect("interactive");
-        let seed = |mode, value| match (mode, value) {
-            (crate::report::SeedMode::None, _) => Ok(crate::report::SessionSeed::None),
-            (crate::report::SeedMode::Env, Some(value)) => {
-                Ok(crate::report::SessionSeed::Env { value })
+        let seed = |role, mode, recorded: Option<u64>| {
+            // Stress §8: a role may be newly seeded, or no saved session ran.
+            let value = recorded.unwrap_or_else(|| {
+                crate::jobs::engine::stress::derived_seed(role, self.failure.seed)
+            });
+            match mode {
+                crate::report::SeedMode::None => crate::report::SessionSeed::None,
+                crate::report::SeedMode::Env => crate::report::SessionSeed::Env { value },
+                crate::report::SeedMode::Argv => crate::report::SessionSeed::Argv { value },
             }
-            (crate::report::SeedMode::Argv, Some(value)) => {
-                Ok(crate::report::SessionSeed::Argv { value })
-            }
-            _ => Err(Error::Config(
-                "saved seeds differ from current seed declarations".into(),
-            )),
         };
-        Ok(crate::report::SessionSeeds {
-            solution: seed(settings.solution_seed.value, self.failure.solution_seed)?,
+        crate::report::SessionSeeds {
+            solution: seed(
+                "solution",
+                settings.solution_seed.value,
+                self.failure.solution_seed,
+            ),
             interactor: seed(
+                "interactor",
                 settings
                     .interactor
                     .seed
                     .as_ref()
                     .map_or(crate::report::SeedMode::None, |v| v.value),
                 self.failure.interactor_seed,
-            )?,
-        })
+            ),
+        }
     }
 
     pub(super) fn schedule(&self) -> Schedule {

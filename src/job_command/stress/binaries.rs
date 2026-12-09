@@ -391,7 +391,7 @@ pub(super) fn prepare(
         .expect("check");
     if check.interactive.is_some() {
         request.interactive = Some(Box::new(check.clone()));
-        request.seeds = Some(replay.seeds(check)?);
+        request.seeds = Some(replay.seeds(check));
     }
     request.validator_profile = check
         .validator

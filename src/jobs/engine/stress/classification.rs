@@ -522,8 +522,8 @@ impl<T: Clone> LiveIteration<'_, T> {
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-pub(super) fn derived_seed(role: &str, generator: u64) -> u64 {
+/// Stress §3.2: derive a role seed from the iteration's generator seed.
+pub fn derived_seed(role: &str, generator: u64) -> u64 {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     hash.update(b"cpf-stress-seed-v1\0");

@@ -83,6 +83,182 @@ fn wrong(f: &Fixture, name: &str) {
     f.program(name, &format!("import os\ng=int(input())\nhi=int(input())\nlo=1\nif int(os.environ['CPF_SEED_SOLUTION']) % 2: print(-1,flush=True)\nelse:\n{indented}"));
 }
 
+fn replay_seeds(f: &Fixture, id: &str, binaries: bool, code: i32, seeds: [&str; 2]) -> Value {
+    let out = f.run(
+        &[
+            "stress",
+            if binaries {
+                "--replay-binaries"
+            } else {
+                "--replay"
+            },
+            id,
+            "--events",
+        ],
+        code,
+    );
+    let events: Vec<Value> = out
+        .stdout
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| wire::read::read_json(line).unwrap())
+        .collect();
+    let started = events
+        .iter()
+        .find(|event| event["event"] == "iteration_started")
+        .unwrap();
+    assert_eq!(started["seeds"]["interactor"], seeds[0]);
+    assert_eq!(started["seeds"]["solution"], seeds[1]);
+    let final_event = events.last().unwrap();
+    assert_eq!(final_event["event"], "report");
+    final_event["report"].clone()
+}
+
+fn assert_seed_delivery(f: &Fixture, report: &Value, mode: &str, seeds: [&str; 2]) {
+    let job = f
+        .path(".cpforge/runs")
+        .join(report["job"]["id"].as_str().unwrap());
+    for (role, variable, expected) in [
+        ("brute", "CPF_SEED_SOLUTION", seeds[1]),
+        ("candidate", "CPF_SEED_SOLUTION", seeds[1]),
+        ("brute_interactor", "CPF_SEED_INTERACTOR", seeds[0]),
+        ("candidate_interactor", "CPF_SEED_INTERACTOR", seeds[0]),
+    ] {
+        let spec: Value = serde_json::from_slice(
+            &fs::read(
+                job.join("iterations")
+                    .join(format!("0.{role}"))
+                    .join("spec.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let entry = spec["env"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"]["utf8"] == variable);
+        if mode == "env" {
+            assert_eq!(entry.unwrap()["value"]["utf8"], expected);
+        } else {
+            assert!(entry.is_none());
+            assert_eq!(
+                spec["args"].as_array().unwrap().last().unwrap()["utf8"],
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn interactive_replay_derives_missing_seeds_after_generator_or_validator_failure() {
+    let seeds = ["1070811988136109722", "1733034929431036035"];
+    for role in ["gen.py", "val.py"] {
+        let f = Fixture::new();
+        configure(&f, false, true);
+        f.program(role, "import sys\nprint(0)\nsys.exit(1)\n");
+        let Some(saved) = f.search(&["--seed", "0", "--iterations", "1"], 5) else {
+            continue;
+        };
+        let id = failure_id(&saved);
+        let manifest = verify_failure(&failure_dir(&f, id));
+        assert!(manifest["seeds"].get("interactor").is_none());
+        assert!(manifest["seeds"].get("solution").is_none());
+        for binaries in [false, true] {
+            let replay = replay_seeds(&f, id, binaries, 5, seeds);
+            assert_eq!(replay["stress"]["replay"]["reproduced"], true);
+            assert_eq!(replay["stress"]["replay"]["from_input"], role == "val.py");
+            assert_eq!(replay["stress"]["seeds"]["start"], "0");
+            assert_eq!(replay["stress"]["runs"], "1");
+        }
+        // Fix the early failure so replay actually delivers and records the seeds.
+        f.program(role, "print(0)\n");
+        wrong(&f, "main.py");
+        let replay = replay_seeds(&f, id, false, 1, seeds);
+        assert_eq!(replay["stress"]["replay"]["reproduced"], false);
+        Fixture::class(&replay, "candidate_failure", "wrong_answer");
+        assert_seed_delivery(&f, &replay, "env", seeds);
+    }
+}
+
+#[test]
+fn interactive_replay_derives_seeds_enabled_after_saving() {
+    let f = Fixture::new();
+    configure(&f, false, false);
+    let seeded = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    f.write(
+        "problems/A/problem.toml",
+        &seeded
+            .replace("solution_seed='env'\n", "")
+            .replace(",seed='env'", ""),
+    );
+    f.program(
+        "int.py",
+        &INTERACTOR.replace(
+            "os.environ['CPF_SEED_INTERACTOR']",
+            "os.environ.get('CPF_SEED_INTERACTOR', sys.argv[-1] if len(sys.argv) > 5 else '0')",
+        ),
+    );
+    f.program("main.py", "input()\ninput()\nprint(-1,flush=True)\n");
+    let Some(saved) = f.search(&["--seed", "0", "--iterations", "1"], 1) else {
+        return;
+    };
+    let id = failure_id(&saved);
+    let manifest = verify_failure(&failure_dir(&f, id));
+    assert!(manifest["seeds"].get("interactor").is_none());
+    assert!(manifest["seeds"].get("solution").is_none());
+    assert_eq!(manifest["run"].as_array_of_tables().unwrap().len(), 5);
+    for mode in ["env", "argv"] {
+        f.write(
+            "problems/A/problem.toml",
+            &seeded.replace("seed='env'", &format!("seed='{mode}'")),
+        );
+        for binaries in [false, true] {
+            let seeds = ["1070811988136109722", "1733034929431036035"];
+            let replay = replay_seeds(&f, id, binaries, 1, seeds);
+            assert_eq!(replay["stress"]["replay"]["reproduced"], true);
+            assert_seed_delivery(&f, &replay, mode, seeds);
+        }
+    }
+}
+
+#[test]
+fn interactive_replay_preserves_recorded_seeds_in_current_delivery_mode() {
+    let f = Fixture::new();
+    configure(&f, false, false);
+    f.program(
+        "int.py",
+        &INTERACTOR.replace(
+            "os.environ['CPF_SEED_INTERACTOR']",
+            "os.environ.get('CPF_SEED_INTERACTOR', sys.argv[-1] if len(sys.argv) > 5 else '0')",
+        ),
+    );
+    f.program("main.py", "input()\ninput()\nprint(-1,flush=True)\n");
+    let Some(saved) = f.search(&["--seed", "0", "--iterations", "1"], 1) else {
+        return;
+    };
+    let id = failure_id(&saved);
+    let directory = failure_dir(&f, id);
+    let mut manifest = verify_failure(&directory);
+    // Saved seeds are authoritative, even when they differ from today's derivation.
+    let seeds = ["9348864240263994029", "2190445126481607525"];
+    manifest["seeds"]["interactor"] = toml_edit::value(seeds[0]);
+    manifest["seeds"]["solution"] = toml_edit::value(seeds[1]);
+    fs::write(directory.join("failure.toml"), manifest.to_string()).unwrap();
+    let seeded = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    for mode in ["env", "argv"] {
+        f.write(
+            "problems/A/problem.toml",
+            &seeded.replace("seed='env'", &format!("seed='{mode}'")),
+        );
+        for binaries in [false, true] {
+            let replay = replay_seeds(&f, id, binaries, 1, seeds);
+            assert_eq!(replay["stress"]["replay"]["reproduced"], true);
+            assert_seed_delivery(&f, &replay, mode, seeds);
+        }
+    }
+}
+
 #[test]
 fn st_i02_i05_seeded_sessions_save_replay_and_promote_without_answer() {
     let f = Fixture::new();
@@ -119,40 +295,12 @@ fn st_i02_i05_seeded_sessions_save_replay_and_promote_without_answer() {
                 >= 3
         );
     }
-    let job = f
-        .path(".cpforge/runs")
-        .join(saved["job"]["id"].as_str().unwrap());
-    for (role, variable, expected) in [
-        ("brute", "CPF_SEED_SOLUTION", "1733034929431036035"),
-        ("candidate", "CPF_SEED_SOLUTION", "1733034929431036035"),
-        (
-            "brute_interactor",
-            "CPF_SEED_INTERACTOR",
-            "1070811988136109722",
-        ),
-        (
-            "candidate_interactor",
-            "CPF_SEED_INTERACTOR",
-            "1070811988136109722",
-        ),
-    ] {
-        let spec: Value = serde_json::from_slice(
-            &fs::read(
-                job.join("iterations")
-                    .join(format!("0.{role}"))
-                    .join("spec.json"),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let entry = spec["env"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["name"]["utf8"] == variable)
-            .unwrap();
-        assert_eq!(entry["value"]["utf8"], expected);
-    }
+    assert_seed_delivery(
+        &f,
+        &saved,
+        "env",
+        ["1070811988136109722", "1733034929431036035"],
+    );
     let list = f.run(&["stress", "ls", "--json"], 0);
     let list: Value = serde_json::from_slice(&list.stdout).unwrap();
     assert_eq!(list["entries"][0]["state"], "valid");

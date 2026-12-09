@@ -41,6 +41,15 @@ fn verdicts() -> Vec<(V, IterationClass, &'static str)> {
             C::Passed,
             "passed",
         ),
+        (
+            V::Scored {
+                raw: score("100"),
+                scale: score("100"),
+                role: r::JudgeRole::Checker,
+            },
+            C::Passed,
+            "passed",
+        ),
         (V::WallDeadline, C::CandidateFailure, "wall_deadline"),
         (V::OutputBudget, C::CandidateFailure, "output_budget"),
         (V::RuntimeError, C::CandidateFailure, "runtime_error"),
@@ -74,6 +83,55 @@ fn verdicts() -> Vec<(V, IterationClass, &'static str)> {
 
 #[test]
 fn st_i01_every_terminal_session_verdict_on_both_sides() {
+    use IterationClass::{
+        Cancelled as X, CandidateFailure as F, Infrastructure as I, JudgeFailure as J,
+        OracleFailure as O, Passed as P,
+    };
+    // Each row is a brute verdict; columns are candidate verdicts in verdicts() order:
+    // OK, WA, PE, partial, full(1), full(100), wall, output, runtime, limit,
+    // idle, judge failure, unchecked, cancelled, infrastructure, internal policy.
+    // T1/T2/T4 override solution failures. Only OK and full-scale scores
+    // satisfy reference success (§3.4); the remaining solution rows hit T5.
+    let expected_classes = [
+        [P, F, F, F, P, P, F, F, F, F, F, J, J, X, I, I], // OK
+        [O, O, O, O, O, O, O, O, O, O, O, J, J, X, I, I], // WA
+        [O, O, O, O, O, O, O, O, O, O, O, J, J, X, I, I], // PE
+        [O, O, O, O, O, O, O, O, O, O, O, J, J, X, I, I], // partial
+        [P, F, F, F, P, P, F, F, F, F, F, J, J, X, I, I], // full(1)
+        [P, F, F, F, P, P, F, F, F, F, F, J, J, X, I, I], // full(100)
+        [O, O, O, O, O, O, O, O, O, O, O, J, J, X, I, I], // wall
+        [O, O, O, O, O, O, O, O, O, O, O, J, J, X, I, I], // output
+        [O, O, O, O, O, O, O, O, O, O, O, J, J, X, I, I], // runtime
+        [O, O, O, O, O, O, O, O, O, O, O, J, J, X, I, I], // limit
+        [O, O, O, O, O, O, O, O, O, O, O, J, J, X, I, I], // idle
+        [J, J, J, J, J, J, J, J, J, J, J, J, J, X, I, I], // judge failure
+        [J, J, J, J, J, J, J, J, J, J, J, J, J, X, I, I], // unchecked
+        [X, X, X, X, X, X, X, X, X, X, X, X, X, X, I, I], // cancelled
+        [I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I], // infrastructure
+        [I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I], // internal policy
+    ];
+    // Without a candidate, a successful reference is incomplete evidence.
+    let brute_only = [
+        (I, "invariant", true),
+        (O, "wrong_answer", false),
+        (O, "presentation_error", false),
+        (O, "score_below_scale", false),
+        (I, "invariant", true),
+        (I, "invariant", true),
+        (O, "wall_deadline", false),
+        (O, "output_budget", false),
+        (O, "runtime_error", false),
+        (O, "session_limit", false),
+        (O, "idle", false),
+        (J, "declared_fail", false),
+        (J, "checking_unverified", false),
+        (X, "cancelled", false),
+        (I, "infrastructure", false),
+        (I, "internal_policy_error", true),
+    ];
+    let cases = verdicts();
+    assert_eq!(cases.len(), expected_classes.len());
+    assert_eq!(cases.len(), brute_only.len());
     let runs = [BatchRunEvidence {
         role: BatchRole::Generator,
         class: r::RunClass::ExitedZero,
@@ -88,34 +146,21 @@ fn st_i01_every_terminal_session_verdict_on_both_sides() {
         min_score: None,
     };
     for checker in [false, true] {
-        for (verdict, candidate_class, reason) in verdicts() {
+        for ((verdict, candidate_class, reason), expected) in cases.iter().zip(brute_only) {
             let candidate = classify_interactive(
                 &evidence,
                 Some(session(&V::Passed, checker)),
-                Some(session(&verdict, checker)),
+                Some(session(verdict, checker)),
                 None,
             );
-            assert_eq!(candidate.class, candidate_class, "{verdict:?}");
-            assert_eq!(candidate.reason, reason);
+            assert_eq!(candidate.class, *candidate_class, "{verdict:?}");
+            assert_eq!(candidate.reason, *reason);
             let brute =
-                classify_interactive(&evidence, Some(session(&verdict, checker)), None, None);
-            if reference_success(&verdict) {
-                assert!(brute.invariant); // A candidate must follow a successful reference.
-                continue;
-            }
-            let expected = if candidate_class == IterationClass::CandidateFailure {
-                IterationClass::OracleFailure
-            } else {
-                candidate_class
-            };
-            assert_eq!(brute.class, expected, "{verdict:?}");
+                classify_interactive(&evidence, Some(session(verdict, checker)), None, None);
             assert_eq!(
-                brute.reason,
-                if matches!(verdict, V::Scored { .. }) {
-                    "score_below_scale"
-                } else {
-                    reason
-                }
+                (brute.class, brute.reason, brute.invariant),
+                expected,
+                "brute={verdict:?}, checker={checker}"
             );
             if matches!(verdict, V::Unchecked { .. }) {
                 assert_eq!(
@@ -128,34 +173,18 @@ fn st_i01_every_terminal_session_verdict_on_both_sides() {
                 );
             }
         }
-        // Cross-session precedence: T1, T2 and T4 precede any solution failure.
-        for (brute_verdict, _, _) in verdicts() {
-            for (candidate_verdict, _, _) in verdicts() {
+        for ((brute_verdict, _, _), row) in cases.iter().zip(expected_classes) {
+            for ((candidate_verdict, _, _), expected) in cases.iter().zip(row) {
                 let result = classify_interactive(
                     &evidence,
-                    Some(session(&brute_verdict, checker)),
-                    Some(session(&candidate_verdict, checker)),
+                    Some(session(brute_verdict, checker)),
+                    Some(session(candidate_verdict, checker)),
                     None,
                 );
-                let pair = [&brute_verdict, &candidate_verdict];
-                let expected = if pair
-                    .iter()
-                    .any(|v| matches!(v, V::Infrastructure | V::InternalPolicyError))
-                {
-                    Some(IterationClass::Infrastructure)
-                } else if pair.contains(&&V::Cancelled) {
-                    Some(IterationClass::Cancelled)
-                } else if pair
-                    .iter()
-                    .any(|v| matches!(v, V::CheckerFailed { .. } | V::Unchecked { .. }))
-                {
-                    Some(IterationClass::JudgeFailure)
-                } else {
-                    None
-                };
-                if let Some(expected) = expected {
-                    assert_eq!(result.class, expected);
-                }
+                assert_eq!(
+                    result.class, expected,
+                    "brute={brute_verdict:?}, candidate={candidate_verdict:?}, checker={checker}"
+                );
             }
         }
     }

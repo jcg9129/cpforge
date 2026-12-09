@@ -5,7 +5,8 @@ use std::thread::{self, JoinHandle};
 pub(super) struct CreationWorker<C> {
     thread: Option<JoinHandle<()>>,
     credit: Option<C>,
-    released: Option<Box<dyn FnOnce() + Send>>,
+    // Behind a mutex so the worker stays `Sync` (the creator is shared).
+    released: Option<std::sync::Mutex<Box<dyn FnOnce() + Send>>>,
 }
 
 impl<C: std::fmt::Debug> std::fmt::Debug for CreationWorker<C> {
@@ -26,6 +27,9 @@ impl<C> Drop for CreationWorker<C> {
             return;
         }
         if let Some(released) = self.released.take() {
+            let released = released
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             released();
         }
     }
@@ -63,7 +67,7 @@ impl<C: Send + 'static> CreationWorker<C> {
     }
 
     pub(super) fn on_release(mut self, released: impl FnOnce() + Send + 'static) -> Self {
-        self.released = Some(Box::new(released));
+        self.released = Some(std::sync::Mutex::new(Box::new(released)));
         self
     }
 
