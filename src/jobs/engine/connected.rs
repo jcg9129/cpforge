@@ -1,4 +1,4 @@
-//! Judge producers for connected sessions. The CLI still refuses interactive jobs.
+//! Judge producers for connected sessions.
 use super::{JudgeEvidence, cwd, judge_files, judging};
 use crate::jobs::roles::StagedFile;
 use crate::report::{self as r, InteractiveChecking as Checking};
@@ -16,6 +16,22 @@ pub struct SessionChecker {
     pub profile: r::JudgeProfile,
     pub wall_deadline: Duration,
     pub spawn_options: s::SpawnOptions,
+    pub resources: Option<SessionResources>,
+    /// CLI defers checker directory creation until its start decision.
+    pub create_directory: bool,
+    pub directory_prepared: Option<Arc<AtomicBool>>,
+    pub retention: Option<Box<CheckerRetention>>,
+    pub prepared_failure: Option<StartFailure>,
+}
+
+/// Deferred checker reservation: no future checker consumes pair headroom.
+#[derive(Debug)]
+pub struct CheckerRetention {
+    pub budget: Arc<JobBudget>,
+    pub owner: JobOwner,
+    pub streams: u64,
+    pub metadata: Arc<std::sync::Mutex<Option<crate::storage::budget::Reservation>>>,
+    pub refused: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -30,9 +46,12 @@ pub struct SessionJudging {
     pub budget: Arc<JobBudget>,
     pub cwd_bytes: u64,
     pub early_reader_close: bool,
-    #[cfg(test)]
+    /// Captured assets, rebased into each judge's private cwd.
+    pub assets: [Vec<StagedFile>; 2],
+    pub arguments_prepared: bool,
+    #[cfg(any(test, feature = "storage-test-hooks"))]
     pub(super) checker_cleanup: Option<s::Cleanup>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "storage-test-hooks"))]
     pub(super) before_checker: Option<s::CancelToken>,
 }
 
@@ -44,6 +63,16 @@ pub struct JudgedSession {
     pub checker_evidence: Option<Box<JudgeEvidence>>,
     pub tout: Option<PathBuf>,
     pub notes: Vec<(Role, r::RunNote)>,
+    pub cwd_overflow: Vec<(Role, u64)>,
+    pub scratch_kept: Vec<Role>,
+}
+
+/// Job publication at the supervisor's finalization and checker admission
+/// boundaries. Engine-only; the standalone session API needs no persistence.
+pub(super) trait SessionObserver {
+    fn checker_admitted(&mut self) -> super::JobFuture<'_, ()>;
+    fn pair_finalized(&mut self) -> super::JobFuture<'_, ()>;
+    fn finalized(&mut self, role: Role, record: &RunRecord) -> super::JobFuture<'_, ()>;
 }
 
 /// Execute and close a judged session. Configuration errors are refused before
@@ -51,8 +80,16 @@ pub struct JudgedSession {
 /// Pair creation transfers leave a cancellation snapshot; never-started members
 /// close their roles and participate in the checker decision (emission item 6).
 pub async fn run_judged_session(
+    spec: SessionSpec,
+    judging_spec: Box<SessionJudging>,
+) -> io::Result<Box<JudgedSession>> {
+    run_observed_session(spec, judging_spec, None).await
+}
+
+pub(super) async fn run_observed_session(
     mut spec: SessionSpec,
     mut judging_spec: Box<SessionJudging>,
+    mut observer: Option<&mut dyn SessionObserver>,
 ) -> io::Result<Box<JudgedSession>> {
     if (judging_spec.checking == Checking::Interactor) != judging_spec.checker.is_none() {
         return Err(io::Error::new(
@@ -72,6 +109,7 @@ pub async fn run_judged_session(
     }
     let Some(creator) = spec.creator.clone() else {
         let mut result = Box::new(empty(s::session::failed(&spec, s::NotStarted::Worker)));
+        publish_pair(&mut observer, &result.execution).await;
         observe_cancel(&mut result.execution.record, &spec.cancel);
         if judging_spec.checking != Checking::Interactor {
             skip(&mut result.execution.record);
@@ -106,7 +144,10 @@ pub async fn run_judged_session(
         checker_evidence: None,
         tout: None,
         notes: Vec::new(),
+        cwd_overflow: Vec::new(),
+        scratch_kept: Vec::new(),
     });
+    publish_pair(&mut observer, &result.execution).await;
     let walking = Arc::new(AtomicBool::new(false));
     if let RunRecord::Started(root) = &result.execution.interactor {
         let initial = before_read(
@@ -125,12 +166,6 @@ pub async fn run_judged_session(
             Role::I,
         )
         .await;
-        if finished.extraction_failed {
-            extraction_infrastructure(
-                &mut result.execution.record,
-                InfrastructureKind::JudgeExtraction,
-            );
-        }
         result.tout = finished.tout.clone();
         result.interactor_evidence = finished.evidence.clone();
         let validation = initial.unwrap_or_else(|| {
@@ -158,6 +193,7 @@ pub async fn run_judged_session(
             Role::I,
             validation,
             judging_spec.checking,
+            finished.extraction_failed,
         );
         finish_cwd(
             &judging_spec,
@@ -165,10 +201,12 @@ pub async fn run_judged_session(
             Role::I,
             finished,
             &mut result.notes,
+            &mut result.cwd_overflow,
+            &mut result.scratch_kept,
         )
         .await;
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "storage-test-hooks"))]
     if let Some(cancel) = judging_spec.before_checker.take() {
         cancel.cancel();
     }
@@ -185,18 +223,110 @@ pub async fn run_judged_session(
         skip(&mut result.execution.record);
         return Ok(result);
     }
-    let mut checker = judging_spec.checker.take().expect("validated checker mode");
+    let checker = judging_spec.checker.take().expect("validated checker mode");
+    run_checker(
+        &mut result,
+        checker,
+        &judging_spec,
+        &creator,
+        &cancel,
+        &walking,
+        &mut observer,
+    )
+    .await;
+    if let (Some(observer), Some(record)) = (&mut observer, &result.checker) {
+        observer.finalized(Role::Checker, record).await;
+    }
+    Ok(result)
+}
+
+async fn publish_pair(observer: &mut Option<&mut dyn SessionObserver>, execution: &SessionOutcome) {
+    if let Some(observer) = observer {
+        observer.finalized(Role::S, &execution.solution).await;
+        observer.finalized(Role::I, &execution.interactor).await;
+        observer.pair_finalized().await;
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // The coordinator lends its existing session capabilities.
+async fn run_checker(
+    result: &mut JudgedSession,
+    mut checker: Box<SessionChecker>,
+    judging_spec: &SessionJudging,
+    creator: &s::Creator,
+    cancel: &s::CancelToken,
+    walking: &Arc<AtomicBool>,
+    observer: &mut Option<&mut dyn SessionObserver>,
+) {
+    if let Some(retention) = checker.retention.take() {
+        let Some((reservation, metadata)) = super::reserve(&retention.budget, retention.streams)
+        else {
+            retention
+                .refused
+                .store(true, std::sync::atomic::Ordering::Release);
+            checker_failure(
+                result,
+                StartFailure {
+                    kind: StartFailureKind::RetentionBudget,
+                    code: 0,
+                    text: BoundedText::new("checker retention budget exceeded"),
+                },
+            );
+            return;
+        };
+        *retention.metadata.lock().unwrap_or_else(|e| e.into_inner()) = Some(metadata);
+        let resources = super::RunResources {
+            file_io: None,
+            release: None,
+            reservation,
+            _owner: retention.owner,
+            retained_bytes: Arc::default(),
+        };
+        let counter = resources.retained_counter();
+        checker.resources = Some(SessionResources::new(resources, counter));
+    }
     let c_directory = checker
         .program
         .cwd
         .parent()
         .expect("run directory")
         .to_owned();
+    if checker.create_directory {
+        let directory = c_directory.clone();
+        let owner = judging_spec.owner.clone();
+        if !matches!(
+            creator
+                .prepare(cancel, move || {
+                    let _owner = owner;
+                    std::fs::create_dir(&directory)?;
+                    std::fs::create_dir(directory.join("cwd"))?;
+                    std::fs::create_dir(directory.join("out"))
+                })
+                .await,
+            Ok(Ok(()))
+        ) {
+            checker_not_started(
+                result,
+                s::NotStarted::Setup(io::Error::other("checker directory preparation failed")),
+            );
+            return;
+        }
+        if let Some(prepared) = &checker.directory_prepared {
+            prepared.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+    if let Some(observer) = observer {
+        observer.checker_admitted().await;
+    }
+    if let Some(failure) = checker.prepared_failure.take() {
+        checker_failure(result, failure);
+        return;
+    }
     let preparation = prepare(
-        &creator,
-        &cancel,
+        creator,
+        cancel,
         &mut checker.program,
-        &judging_spec,
+        judging_spec,
         result.tout.as_deref(),
         checker.profile,
     )
@@ -204,19 +334,23 @@ pub async fn run_judged_session(
     let scratch = match preparation {
         Ok(scratch) => scratch,
         Err(reason) => {
-            checker_not_started(&mut result, reason);
-            return Ok(result);
+            checker_not_started(result, reason);
+            return;
         }
     };
     let spawned = match s::admit() {
         Ok(mut admission) => {
-            admission.hold_resources(judging_spec.owner.clone(), Arc::default());
+            if let Some(resources) = checker.resources.take() {
+                resources.bind(&mut admission);
+            } else {
+                admission.hold_resources(judging_spec.owner.clone(), Arc::default());
+            }
             s::create_root(
-                &creator,
+                creator,
                 checker.program,
                 admission,
                 &checker.spawn_options,
-                &cancel,
+                cancel,
             )
             .await
         }
@@ -225,16 +359,17 @@ pub async fn run_judged_session(
     let spawned = match spawned {
         Ok(spawned) => spawned,
         Err(s::CreationError::NotStarted(reason)) => {
-            checker_not_started(&mut result, reason);
-            return Ok(result);
+            checker_not_started(result, reason);
+            return;
         }
         Err(s::CreationError::Transferred) => {
             // Physical ownership remains with cleanup, just as for the pair.
-            observe_cancel(&mut result.execution.record, &cancel);
+            observe_cancel(&mut result.execution.record, cancel);
             result.checker = Some(RunRecord::Transferred);
-            return Ok(result);
+            return;
         }
     };
+    result.execution.record.checker_profile(checker.profile);
     result.execution.record.wakeup(vec![Fact::Started {
         role: Role::Checker,
     }]);
@@ -249,7 +384,7 @@ pub async fn run_judged_session(
         )
         .await,
     );
-    #[cfg(test)]
+    #[cfg(any(test, feature = "storage-test-hooks"))]
     let root = {
         let mut root = root;
         if let Some(cleanup) = judging_spec.checker_cleanup {
@@ -257,7 +392,7 @@ pub async fn run_judged_session(
         }
         root
     };
-    observe_cancel(&mut result.execution.record, &cancel);
+    observe_cancel(&mut result.execution.record, cancel);
     if let Some(trigger) = root.stop_trigger {
         let cause = match trigger {
             s::StopTrigger::WallDeadline => StopCause::OwnLimit(OwnLimit::Wall),
@@ -297,6 +432,11 @@ pub async fn run_judged_session(
     {
         extraction_infrastructure(&mut result.execution.record, InfrastructureKind::Supervisor);
     }
+    if let Some(observer) = observer {
+        observer
+            .finalized(Role::Checker, &RunRecord::Started(root.clone()))
+            .await;
+    }
     let initial = before_read(
         &result.execution.record,
         Role::Checker,
@@ -304,8 +444,8 @@ pub async fn run_judged_session(
         &root,
     );
     let finished = read_judge(
-        &creator,
-        &judging_spec,
+        creator,
+        judging_spec,
         c_directory,
         Some(scratch),
         initial.is_none(),
@@ -313,12 +453,6 @@ pub async fn run_judged_session(
         Role::Checker,
     )
     .await;
-    if finished.extraction_failed {
-        extraction_infrastructure(
-            &mut result.execution.record,
-            InfrastructureKind::JudgeExtraction,
-        );
-    }
     result.checker_evidence = finished.evidence.clone();
     let validation = initial
         .unwrap_or_else(|| validation(&root, checker.profile, &finished, judging_spec.scoring));
@@ -327,18 +461,20 @@ pub async fn run_judged_session(
         Role::Checker,
         validation,
         judging_spec.checking,
+        finished.extraction_failed,
     );
     finish_cwd(
-        &judging_spec,
-        &walking,
+        judging_spec,
+        walking,
         Role::Checker,
         finished,
         &mut result.notes,
+        &mut result.cwd_overflow,
+        &mut result.scratch_kept,
     )
     .await;
     result.checker = Some(RunRecord::Started(root));
-    observe_cancel(&mut result.execution.record, &cancel);
-    Ok(result)
+    observe_cancel(&mut result.execution.record, cancel);
 }
 
 fn empty(execution: SessionOutcome) -> JudgedSession {
@@ -349,6 +485,8 @@ fn empty(execution: SessionOutcome) -> JudgedSession {
         checker_evidence: None,
         tout: None,
         notes: Vec::new(),
+        cwd_overflow: Vec::new(),
+        scratch_kept: Vec::new(),
     }
 }
 
@@ -361,7 +499,8 @@ async fn prepare(
     profile: r::JudgeProfile,
 ) -> Result<judge_files::Scratch, s::NotStarted> {
     let cwd = program.cwd.clone();
-    let files = vec![
+    let mut files = config.assets[usize::from(output.is_some())].clone();
+    files.extend([
         StagedFile {
             source: Some(config.input.clone()),
             destination: cwd.join("input"),
@@ -377,17 +516,19 @@ async fn prepare(
             destination: cwd.join(if output.is_some() { "output" } else { "tout" }),
             bytes: None,
         },
-    ];
-    program.args.extend([
-        cwd.join("input").into_os_string(),
-        cwd.join(if output.is_some() { "output" } else { "tout" })
-            .into_os_string(),
-        cwd.join("answer").into_os_string(),
     ]);
-    if profile == r::JudgeProfile::Testlib {
-        program
-            .args
-            .extend([cwd.join("report").into_os_string(), "-appes".into()]);
+    if !config.arguments_prepared {
+        program.args.extend([
+            cwd.join("input").into_os_string(),
+            cwd.join(if output.is_some() { "output" } else { "tout" })
+                .into_os_string(),
+            cwd.join("answer").into_os_string(),
+        ]);
+        if profile == r::JudgeProfile::Testlib {
+            program
+                .args
+                .extend([cwd.join("report").into_os_string(), "-appes".into()]);
+        }
     }
     if output.is_some() {
         program.stdin = s::StdinSpec::Null;
@@ -471,6 +612,12 @@ async fn read_judge(
                     Err(judge_files::ToutError::Invalid(reason)) => result.invalid = Some(reason),
                     Err(judge_files::ToutError::Extraction) => result.extraction_failed = true,
                 }
+            }
+            #[cfg(feature = "storage-test-hooks")]
+            if role == Role::Checker
+                && crate::storage::crash::judge_fault("checker_report_write").is_err()
+            {
+                result.extraction_failed = true;
             }
             if profile == r::JudgeProfile::Testlib
                 && result.invalid.is_none()
@@ -567,6 +714,7 @@ fn emit_validation(
     role: Role,
     validation: ValidationResult,
     checking: Checking,
+    extraction_failed: bool,
 ) {
     let authority = match &validation {
         ValidationResult::Ok(result)
@@ -577,10 +725,20 @@ fn emit_validation(
         }
         _ => None,
     };
-    record.wakeup(vec![Fact::ValidationDone {
+    let mut facts = vec![Fact::ValidationDone {
         role,
         outcome: validation,
-    }]);
+    }];
+    if extraction_failed {
+        facts.push(Fact::Infrastructure {
+            detail: InfrastructureDetail::new(
+                InfrastructureKind::JudgeExtraction,
+                "judge artefact extraction failed",
+            ),
+            suppressed: 0,
+        });
+    }
+    record.wakeup(facts);
     if let Some(result) = authority {
         record.wakeup(vec![Fact::AuthorityComplete { result }]);
     }
@@ -612,7 +770,9 @@ fn checker_not_started(result: &mut JudgedSession, reason: s::NotStarted) {
     if matches!(reason, s::NotStarted::CancelledBeforeStart) {
         result.execution.record.wakeup(vec![Fact::CancelRequested]);
     }
-    let reason = StartFailure::from_reason(&reason);
+    checker_failure(result, StartFailure::from_reason(&reason));
+}
+fn checker_failure(result: &mut JudgedSession, reason: StartFailure) {
     result.execution.record.wakeup(vec![Fact::NotStarted {
         role: Role::Checker,
         reason: reason.clone(),
@@ -675,7 +835,12 @@ async fn finish_cwd(
     role: Role,
     read: ReadJudge,
     notes: &mut Vec<(Role, r::RunNote)>,
+    overflow: &mut Vec<(Role, u64)>,
+    scratch_kept: &mut Vec<Role>,
 ) {
+    if read.kept != 0 {
+        scratch_kept.push(role);
+    }
     if !read.cwd {
         notes.push((role, r::RunNote::CwdUnmeasuredTimeout));
         return;
@@ -695,7 +860,10 @@ async fn finish_cwd(
     )
     .await
     {
-        Ok(Some(_)) => notes.push((role, r::RunNote::CwdOverflow)),
+        Ok(Some(bytes)) => {
+            overflow.push((role, bytes));
+            notes.push((role, r::RunNote::CwdOverflow));
+        }
         Err(note) => notes.push((role, note)),
         _ => {}
     }

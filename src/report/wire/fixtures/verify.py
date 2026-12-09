@@ -594,10 +594,14 @@ def job_report_members(report, path):
         assert list(value) == TEST_MEMBERS, path
         interactive = report.get("target", {}).get("check") if report.get("target") else None
         interactive = interactive.get("interactive") if interactive else None
-        assert (value["session"] is not None) == (interactive is not None), path
+        first, count = value["executions"]["first"], value["executions"]["count"]
+        pair = [e for e in report["executions"] if first <= e["index"] < first + count and e["stage"] in ["run", "interactor"]]
+        pair_skipped = len(pair) == 2 and all(e["coverage"]["kind"] == "skipped" for e in pair)
+        assert (value["session"] is not None) == (interactive is not None) or (interactive is not None and pair_skipped), path
+        if interactive is not None:
+            assert value["check"] is None and value["diagnostic"] is False
         if value["session"] is not None:
             session_read(value["session"])
-            assert value["check"] is None and value["diagnostic"] is False
             assert all(value["session"][k] == interactive[k] for k in ["checking", "mode"])
     assert list(report["result"])[-1] == "score", path
     assert list(report["result"]["counts"]["by_verdict"]) == BY_VERDICT, path
@@ -964,7 +968,7 @@ def session_fact_vectors():
     facts = [dict(kind="started", role=r) for r in ["solution", "interactor", "checker"]] + [dict(kind="cancel_requested")]
     facts += [dict(kind="checker_skipped", reason=r) for r in ["not_eligible", "cancelled"]]
     facts += [dict(kind="not_started", role="interactor", reason=dict(kind=k, code=I32, text=text)) for k in
-              ["unsupported", "cancelled_before_start", "worker", "cleanup_capacity", "unsupported_limit", "invalid_limit", "limit", "create_failed", "setup"]]
+              ["unsupported", "cancelled_before_start", "worker", "cleanup_capacity", "unsupported_limit", "invalid_limit", "limit", "create_failed", "setup", "retention_budget", "spec_too_large"]]
     causes = [dict(kind="own_limit", limit=r) for r in ["wall", "dialogue_output"]]
     causes += [dict(kind=r) for r in ["peer_allowance_expired", "session_limit", "idle"]]
     causes += [dict(kind="teardown", reason=r) for r in ["peer_decided", "cancel", "infrastructure"]]
@@ -1053,7 +1057,7 @@ def session_fact(value):
     text = None
     if kind == "not_started":
         reason = value["reason"]
-        assert reason["kind"] in ["unsupported", "cancelled_before_start", "worker", "cleanup_capacity", "unsupported_limit", "invalid_limit", "limit", "create_failed", "setup"]
+        assert reason["kind"] in ["unsupported", "cancelled_before_start", "worker", "cleanup_capacity", "unsupported_limit", "invalid_limit", "limit", "create_failed", "setup", "retention_budget", "spec_too_large"]
         i32(reason["code"])
         text = reason["text"]
     if kind == "infrastructure":

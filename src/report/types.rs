@@ -66,6 +66,8 @@ impl TryFrom<supervisor::session::StartFailureKind> for NotStartedReason {
             S::Limit => Self::Limit,
             S::CreateFailed => Self::CreateFailed,
             S::Setup => Self::Setup,
+            S::RetentionBudget => Self::RetentionBudget,
+            S::SpecTooLarge => Self::SpecTooLarge,
         })
     }
 }

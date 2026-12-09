@@ -228,51 +228,57 @@ pub(super) fn prepare_roles<'probe>(
                         .fold(cwd.clone(), |p, c| p.join(c)),
                 })
                 .collect();
-            staged.push(StagedFile {
-                source: Some(test.input.path.clone()),
-                bytes: None,
-                destination: cwd.join("input"),
-            });
-            let mut extra: Vec<OsString> = Vec::new();
-            let stdin = if captured.role == RoleName::Validator {
-                if captured.spec.profile.value == JudgeProfile::Simple {
-                    extra.push(cwd.join("input").into());
-                }
-                Some(cwd.join("input"))
-            } else {
-                let solution = plan
-                    .executions
-                    .iter()
-                    .find(|e| e.test == Some(test_index) && e.role == ExecutionRole::Solution)
-                    .expect("solution run");
+            let connected = plan.shape.interactive && captured.role != RoleName::Validator;
+            let (stdin, extra) = if !connected {
                 staged.push(StagedFile {
-                    source: Some(if plan.shape.output_file {
-                        solution.layout.output.clone()
-                    } else {
-                        solution.layout.stdout.clone()
-                    }),
-                    destination: cwd.join("output"),
+                    source: Some(test.input.path.clone()),
                     bytes: None,
+                    destination: cwd.join("input"),
                 });
-                // Absent is reachable only under `answer = "none"` (checked above).
-                let answer = match &test.answer {
-                    FrozenAnswer::Present { path, .. } => Some(path.clone()),
-                    FrozenAnswer::Absent => None,
+                let mut extra: Vec<OsString> = Vec::new();
+                let stdin = if captured.role == RoleName::Validator {
+                    if captured.spec.profile.value == JudgeProfile::Simple {
+                        extra.push(cwd.join("input").into());
+                    }
+                    Some(cwd.join("input"))
+                } else {
+                    let solution = plan
+                        .executions
+                        .iter()
+                        .find(|e| e.test == Some(test_index) && e.role == ExecutionRole::Solution)
+                        .expect("solution run");
+                    staged.push(StagedFile {
+                        source: Some(if plan.shape.output_file {
+                            solution.layout.output.clone()
+                        } else {
+                            solution.layout.stdout.clone()
+                        }),
+                        destination: cwd.join("output"),
+                        bytes: None,
+                    });
+                    // Absent is reachable only under `answer = "none"` (checked above).
+                    let answer = match &test.answer {
+                        FrozenAnswer::Present { path, .. } => Some(path.clone()),
+                        FrozenAnswer::Absent => None,
+                    };
+                    staged.push(StagedFile {
+                        source: answer,
+                        bytes: None,
+                        destination: cwd.join("answer"),
+                    });
+                    extra.extend([
+                        cwd.join("input").into(),
+                        cwd.join("output").into(),
+                        cwd.join("answer").into(),
+                    ]);
+                    if captured.spec.profile.value == JudgeProfile::Testlib {
+                        extra.extend([cwd.join("report").into(), OsString::from("-appes")]);
+                    }
+                    None
                 };
-                staged.push(StagedFile {
-                    source: answer,
-                    bytes: None,
-                    destination: cwd.join("answer"),
-                });
-                extra.extend([
-                    cwd.join("input").into(),
-                    cwd.join("output").into(),
-                    cwd.join("answer").into(),
-                ]);
-                if captured.spec.profile.value == JudgeProfile::Testlib {
-                    extra.extend([cwd.join("report").into(), OsString::from("-appes")]);
-                }
-                None
+                (stdin, extra)
+            } else {
+                (None, Vec::new())
             };
             let ctx = Context::target_run(
                 &role_target,

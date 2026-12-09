@@ -152,6 +152,8 @@ pub struct PlannedExecution {
 /// separately from a supervisor's physical resources.
 #[derive(Clone, Debug)]
 pub struct ExecutionSpec {
+    /// Other member of a connected test pair; ordinary executions have none.
+    pub connected_peer: Option<RunId>,
     pub run: RunIdentity,
     pub execution: u32,
     pub role: Role,

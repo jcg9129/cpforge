@@ -370,6 +370,18 @@ impl JobCommand for TestRunCommand {
             &data.details.score
         {
             crate::report::SummaryTemplate::IncompleteScore { missing: *missing }
+        } else if let Some(interactive) = data
+            .details
+            .target
+            .as_ref()
+            .and_then(|t| t.check.as_ref())
+            .and_then(|c| c.interactive.as_ref())
+        {
+            crate::report::SummaryTemplate::Interactive {
+                passed,
+                selected: data.tests.len() as u32,
+                checking: interactive.checking,
+            }
         } else if let Some(profile) = data
             .details
             .roles
@@ -1069,15 +1081,20 @@ fn plan_invocation(
         .as_ref()
         .is_none_or(|p| p.needs_build.value || p.for_each_test.value)
     {
-        if let Some(presentation) = presentation.as_ref().filter(|r| r.problem_kind != "batch") {
+        if let Some(presentation) = presentation.as_ref().filter(|r| {
+            r.problem_kind != "batch"
+                && !(command.kind() == JobKind::Test && r.problem_kind == "interactive")
+        }) {
             return Err(Error::Config(format!(
                 "problem kind {:?}: build/test/run unsupported in this version",
                 presentation.problem_kind
             )));
         }
-        if !crate::jobs::plan::judging_supported(
-            config.judging().map_err(|e| Error::Config(e.to_string()))?,
-        ) {
+        if command.kind() != JobKind::Test
+            && !crate::jobs::plan::judging_supported(
+                config.judging().map_err(|e| Error::Config(e.to_string()))?,
+            )
+        {
             let key = metadata
                 .as_ref()
                 .and_then(|m| m.judging_key)

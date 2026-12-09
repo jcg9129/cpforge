@@ -169,6 +169,11 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
             profile,
             wall_deadline: Duration::from_millis(if scenario == "hold" { 100 } else { 3000 }),
             spawn_options: s::SpawnOptions::default(),
+            resources: None,
+            create_directory: false,
+            directory_prepared: None,
+            retention: None,
+            prepared_failure: None,
         })
     });
     let judging = Box::new(SessionJudging {
@@ -188,6 +193,8 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
         budget: budget.clone(),
         cwd_bytes: 1,
         early_reader_close: false,
+        assets: [Vec::new(), Vec::new()],
+        arguments_prepared: false,
         checker_cleanup: case.checker_cleanup,
         before_checker: case.cancel_decision.then_some(cancel),
     });

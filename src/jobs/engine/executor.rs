@@ -312,6 +312,10 @@ fn complete_build(
 /// resources to cleanup before returning when physical work remains. Futures
 /// need not be Send: a ready job's planning probe is thread-bound.
 pub trait Executor {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn session_creator(&self) -> Option<Arc<crate::supervisor::Creator>> {
+        None
+    }
     /// Process-free fixtures may finish judge scratch on their calling task.
     #[cfg(test)]
     fn inline_judge(&self) -> bool {
@@ -414,6 +418,9 @@ impl SupervisorExecutor {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Executor for SupervisorExecutor {
+    fn session_creator(&self) -> Option<Arc<crate::supervisor::Creator>> {
+        Some(self.creator())
+    }
     fn prepare_run(
         &mut self,
         preparation: RunPreparation,

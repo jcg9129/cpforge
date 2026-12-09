@@ -93,6 +93,7 @@ async fn records(
         let resolved = free.run(directory.join("cwd")).unwrap();
         let command = resolved.launch_command(Platform::host()).unwrap();
         let mut spec = Box::new(ExecutionSpec {
+            connected_peer: None,
             // Retirement uses the typed iteration identity. This execution
             // adapter offers no run events and allocates no report run ids.
             run: RunIdentity::Iteration(run.id),

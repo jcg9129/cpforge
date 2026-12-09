@@ -330,17 +330,34 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
             read_judge(judge)?;
         }
         let session = optional(member(test, "session")?, super::session::read_session)?;
+        let pair_skipped = member(v, "executions")?
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| {
+                let index = e["index"].as_u64();
+                let first = test["executions"]["first"].as_u64();
+                let count = test["executions"]["count"].as_u64();
+                matches!((index, first, count), (Some(i), Some(f), Some(n)) if i >= f && i - f < n)
+                    && matches!(e["stage"].as_str(), Some("run" | "interactor"))
+            })
+            .collect::<Vec<_>>();
+        let pair_skipped = pair_skipped.len() == 2
+            && pair_skipped
+                .iter()
+                .all(|e| e["coverage"]["kind"] == "skipped");
         match (interactive.as_ref(), session.as_ref()) {
             (Some(config), Some(session))
                 if config.checking == session.checking && config.mode == session.mode => {}
             (None, None) => {}
+            (Some(_), None) if pair_skipped => {}
             _ => {
                 return Err(Error(
                     "session does not match target interactive configuration",
                 ));
             }
         }
-        if session.is_some() {
+        if interactive.is_some() {
             super::schema::interactive_test_fields(
                 true,
                 !member(test, "check")?.is_null(),

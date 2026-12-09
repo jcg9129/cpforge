@@ -13,6 +13,24 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
 }
 fn judge(args: &[String]) -> io::Result<i32> {
+    fs::write("argv.txt", format!("{args:?}"))?;
+    let argv_seed = args.get(1).is_some_and(|s| s == "seed-argv");
+    if argv_seed {
+        let seed = args
+            .last()
+            .ok_or_else(|| io::Error::other("argv seed missing"))?;
+        seed.parse::<u64>().map_err(io::Error::other)?;
+        fs::write("seed.txt", seed)?;
+    }
+    let args = if argv_seed {
+        &args[..args.len() - 1]
+    } else {
+        args
+    };
+    fs::write(
+        "environment.txt",
+        format!("{:?}", std::env::vars_os().collect::<Vec<_>>()),
+    )?;
     let simple = args.first().is_some_and(|s| s == "simple");
     if args.len() != if simple { 5 } else { 7 } || (!simple && args[6] != "-appes") {
         return Err(io::Error::other("profile arguments"));
@@ -36,12 +54,32 @@ fn judge(args: &[String]) -> io::Result<i32> {
             std::thread::sleep(std::time::Duration::from_secs(30));
         }
         // Exchange bytes with a real solution before producing judge evidence.
-        io::stdout().write_all(b"hello\n")?;
-        io::stdout().flush()?;
-        let mut response = [0; 6];
-        io::stdin().read_exact(&mut response)?;
-        if response != *b"hello\n" {
-            return Err(io::Error::other("dialogue"));
+        if scenario != "immediate" {
+            io::stdout().write_all(b"hello\n")?;
+            io::stdout().flush()?;
+            let mut response = [0; 6];
+            if let Err(error) = io::stdin().read_exact(&mut response) {
+                if scenario == "eof-wa" && error.kind() == io::ErrorKind::UnexpectedEof {
+                    fs::write(&args[5], "<result outcome='wrong-answer'/>")?;
+                    return Ok(1);
+                }
+                return Err(error);
+            }
+            if response != *b"hello\n" {
+                return Err(io::Error::other("dialogue"));
+            }
+            if scenario == "chatty-wa" {
+                let bytes = [b'x'; 4096];
+                for _ in 0..512 {
+                    io::stdout().write_all(&bytes)?;
+                    io::stdout().flush()?;
+                    let mut response = [0; 4096];
+                    io::stdin().read_exact(&mut response)?;
+                    if response != bytes {
+                        return Err(io::Error::other("chatty dialogue"));
+                    }
+                }
+            }
         }
         fs::write(output, b"session-output\n")?;
         match scenario.as_str() {
@@ -90,7 +128,7 @@ fn judge(args: &[String]) -> io::Result<i32> {
         }
     }
     let (outcome, code) = match scenario.as_str() {
-        "wa" => ("wrong-answer", 1),
+        "wa" | "chatty-wa" => ("wrong-answer", 1),
         "pe" => ("presentation-error", 2),
         "fail" => ("fail", 3),
         "points" => ("points", 7),

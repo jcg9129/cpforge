@@ -444,7 +444,11 @@ pub(crate) fn judge_fault(point: &str) -> std::io::Result<()> {
             let code = 1117; // Windows ERROR_IO_DEVICE.
             Err(std::io::Error::from_raw_os_error(code))
         }
-        "output_write" | "report_write" | "tout_write" | "tout_reserve" => {
+        "output_write"
+        | "report_write"
+        | "tout_write"
+        | "tout_reserve"
+        | "checker_report_write" => {
             #[cfg(unix)]
             let code = libc::ENOSPC;
             #[cfg(not(unix))]

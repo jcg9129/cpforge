@@ -456,6 +456,8 @@ pub(super) fn fact_vectors() -> Vec<c::Event> {
         c::StartFailureKind::Limit,
         c::StartFailureKind::CreateFailed,
         c::StartFailureKind::Setup,
+        c::StartFailureKind::RetentionBudget,
+        c::StartFailureKind::SpecTooLarge,
     ] {
         facts.push(F::NotStarted {
             role: Role::I,
@@ -1195,6 +1197,59 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
     assert!(read::read_document_kind(&serde_json::to_vec(&wrong_mode).unwrap()).is_err());
     value["tests"][0]["session"]["facts"][0]["kind"] = "unknown".into();
     assert!(read::read_document_kind(&serde_json::to_vec(&value).unwrap()).is_err());
+
+    // Even an unadmitted interactive pair cannot carry comparison evidence.
+    report.tests[0].session = None;
+    report.tests[0].class = None;
+    report.tests[0].verdict = Some(r::TestVerdict::Cancelled);
+    report.tests[0].judges[0].result = None;
+    for execution in &mut report.executions {
+        execution.run = None;
+        execution.program = None;
+        execution.spec = None;
+        execution.record = None;
+        execution.summary = None;
+        execution.evidence = None;
+        execution.result = r::ExecutionResult {
+            coverage: r::Coverage::Skipped {
+                reason: r::SkipReason::Cancelled,
+            },
+            class: None,
+            invariant: None,
+        };
+    }
+    report.result.verdict = r::JobVerdict::Cancelled;
+    report.result.primary_verdict = r::JobVerdict::Cancelled;
+    report.result.cancellation = Some(crate::jobs::engine::Cancellation {
+        requested_at: std::time::Duration::ZERO,
+        source: crate::jobs::engine::CancelSource::Api,
+        phase: crate::jobs::engine::CancelPhase::Primary,
+    });
+    report.result.counts = r::coverage_counts(
+        &report
+            .executions
+            .iter()
+            .map(|e| e.result.clone())
+            .collect::<Vec<_>>(),
+        &[],
+        &[r::TestVerdict::Cancelled],
+    );
+    report.result.partial = report.result.counts.partial;
+    report.details.pre_delivery_exit.code = 6;
+    report.details.fact.as_mut().unwrap().outcome =
+        crate::jobs::engine::FactOutcome::NotAttempted {
+            reason: "not_completed",
+        };
+    let skipped = encode_report_data(&report).unwrap();
+    assert!(read::read_document_kind(&skipped).is_ok());
+    let mut skipped = read::read_json(&skipped).unwrap();
+    skipped["tests"][0]["diagnostic"] = true.into();
+    assert!(read::read_document_kind(&serde_json::to_vec(&skipped).unwrap()).is_err());
+    report.tests[0].check = Some(r::CheckOutcome {
+        kind: r::CheckKind::Passed,
+        diagnostic: false,
+    });
+    assert!(encode_report_data(&report).is_err());
 }
 
 #[test]

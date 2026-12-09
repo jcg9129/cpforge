@@ -43,8 +43,10 @@ and save up to 20 failures per job under the problem's `stress/failures/`
 directory, with evidence and preserved programs within fixed size caps.
 Replay uses current sources or verified preserved programs.
 
-`interactor-test` is not available yet. Interactive judging is on hold;
-interactive problems refuse before job admission with exit status 7.
+`cpf test` judges interactive problems on Linux and macOS using connected
+solution/interactor sessions and optional follow-up checkers. Relay sessions
+retain transcripts for failures; passing sessions remove them.
+`interactor-test`, seeded reruns and interactive stress are not available yet.
 CSES contests are unsupported.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own

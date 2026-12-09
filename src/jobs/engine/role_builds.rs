@@ -47,6 +47,7 @@ pub(super) fn plan(
                     let role = match name {
                         report::RoleName::Checker => Role::Checker { test: id },
                         report::RoleName::Validator => Role::Validator { test: id },
+                        report::RoleName::Interactor => Role::Interactor { test: id },
                         _ => return Err(PlanError::InvalidIteration),
                     };
                     let recipe = match run.stage.as_ref() {

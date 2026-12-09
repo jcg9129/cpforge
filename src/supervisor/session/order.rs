@@ -121,8 +121,17 @@ fn eligible(fact: &Fact, prefix: &[&Fact]) -> bool {
 /// bounded by the session contract.
 pub fn order_wakeup(
     recorded: &[Event],
+    delivered: Vec<Fact>,
+    checker_profile: JudgeProfile,
+) -> Result<Vec<Fact>, &'static str> {
+    order_wakeup_with_diagnostics(recorded, delivered, checker_profile, &mut |_| {})
+}
+
+pub(super) fn order_wakeup_with_diagnostics(
+    recorded: &[Event],
     mut delivered: Vec<Fact>,
     checker_profile: JudgeProfile,
+    diagnostic: &mut dyn FnMut(super::TransportDiagnostic),
 ) -> Result<Vec<Fact>, &'static str> {
     // Rule 5.4 permits evidence anywhere in this delivery, including after
     // validation in the topological order, but never in a future wakeup.
@@ -178,6 +187,10 @@ pub fn order_wakeup(
                             StopCause::OwnLimit(OwnLimit::DialogueOutput) | StopCause::Teardown(_)
                         )) =>
             {
+                diagnostic(super::TransportDiagnostic {
+                    role: *role,
+                    cause: *cause,
+                });
                 continue;
             }
             _ => {}

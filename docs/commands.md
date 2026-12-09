@@ -1,8 +1,8 @@
 # Configured commands
 
-Interactive judging is on hold. `interactor-test` is parsed but refuses
-before doing work; its section keeps the planned specification. The other
-commands below are implemented.
+`cpf test` supports interactive judging on Linux and macOS.
+`interactor-test` is parsed but refuses before doing work; its section
+keeps the planned specification.
 
 ```
 cpf [--problem <ref>] cmd <name> [--profile <p>] [--json | --events[=output]] [-- <extra>...]
@@ -96,6 +96,51 @@ answer comparison.
 | 11 | `--json` or `--events` output could not be written |
 
 Cancellation exits by the signal on Unix (status 6 otherwise).
+
+# Interactive tests
+
+`cpf test` runs each selected test of an interactive problem as one connected
+solution/interactor session. Declare `kind = "interactive"` in `[check]` and
+an interactor with `profile = "testlib"` in `[check.interactive]`. The required
+`checking` setting chooses the authority:
+
+- `interactor`: the interactor accepts, rejects or scores; no checker is allowed.
+- `checker`: the interactor collects `tout`; the required `[check] checker`
+  judges a private copy with its own `simple` or `testlib` profile.
+- `interactor+checker`: the interactor must accept before the checker runs.
+
+A configured validator runs first. Invalid input prevents the pair from
+starting. Each judge gets private copies of input and answer; `answer = "none"`
+supplies an empty answer file. The solution receives its configured arguments
+and connected pipes, without the judge's private paths.
+
+Relay mode is the default. Failed tests retain bounded dialogue transcripts
+under the interactor run; the report describes any gaps or write failures.
+Passing tests remove the transcript and extracted `tout`, keeping the judge
+reports. `mode = "direct"` connects the children directly: counters are `null`
+and the transcript is `unavailable`. A nonzero `idle_s` watchdog is allowed
+only in relay mode and measures time without successful forwarding.
+
+`interactor_allowance_s` extends the interactor's deadline beyond the
+solution's; `peer_allowance_s` bounds how long either root may keep running
+after its peer exits. `early_reader_close = true` permits normalising a
+solution's SIGPIPE only after an accepting interactor exits. Otherwise that
+signal is a runtime error.
+
+Seeds are opt-in: `solution_seed = "env"` and the interactor's `seed = "env"`
+set only that role's seed variable; an interactor wrapper may instead declare
+`seed = "argv"` to receive its seed last. The report records each value and
+marks undeclared seeds as `none`. Seeded rerun remains unavailable.
+
+`--json` includes the `interactive_v7` session facts, decision, deadlines,
+transport counters, seeds and transcript status. Status 0 means passed; 1
+means a solution failure or partial score; 4 means unchecked; 5 means a judge
+or validator failure; 10 means infrastructure failure. Build failure is 3,
+configuration refusal is 7, and output delivery failure is 11. Cancellation
+uses the normal job cancellation status. Windows refuses before admission
+with status 10 and `unsupported platform: build/test/run/cmd execution
+requires Linux or macOS`. Interactive stress and `cpf interactor-test`
+remain unavailable.
 
 # Interrupting jobs
 
@@ -615,11 +660,9 @@ cpf test add --from-stress f-0123456789abcdef0123456789abcdef-12-417
 cpf [--problem <ref>] interactor-test [--case <id>]... [--profile <p>] [--deadline <d>]
 ```
 
-**Not available yet.** Interactive judging is on hold: the command
-refuses with status 2 and the message `cpf interactor-test: not available
-yet`, before reading configuration or creating a job, and interactive
-problems refuse before job admission with status 7. The rest of this
-section describes the planned command.
+**Not available yet.** The command refuses with status 2 and the message
+`cpf interactor-test: not available yet`, before reading configuration or
+creating a job. The rest of this section describes the planned command.
 
 `cpf interactor-test` checks an interactive problem's interactor against
 the known solutions declared in `[check.interactor_test]` of

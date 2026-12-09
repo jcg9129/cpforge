@@ -13,6 +13,7 @@ pub enum SpecStdin {
     Null,
     File(PathBuf),
     Forward,
+    Connected(String),
 }
 #[derive(Clone, Debug)]
 pub struct Spec {
@@ -28,6 +29,7 @@ pub struct Spec {
     pub stdout: p::StreamPolicy,
     pub stderr: p::StreamPolicy,
     pub wall_deadline: Duration,
+    pub deadline_group: Option<String>,
     pub limits: Vec<p::LocalLimit>,
     pub measure: Vec<p::MetricKind>,
 }
@@ -94,12 +96,29 @@ pub fn encode_spec(v: &Spec) -> Result<Vec<u8>> {
                             ("path", ns(&native_bytes(path.as_os_str()))),
                         ]),
                         SpecStdin::Forward => kind("forward"),
+                        SpecStdin::Connected(peer) => {
+                            obj([("kind", s("connected")), ("peer", s(peer))])
+                        }
                     },
                 ),
-                ("stdout", policy(&v.stdout)?),
+                (
+                    "stdout",
+                    match &v.stdin {
+                        SpecStdin::Connected(peer) => obj([
+                            ("sink", obj([("kind", s("connected")), ("peer", s(peer))])),
+                            ("budget", u(v.stdout.budget)),
+                            ("on_exceed", s("kill")),
+                            ("events", b(false)),
+                        ]),
+                        _ => policy(&v.stdout)?,
+                    },
+                ),
                 ("stderr", policy(&v.stderr)?),
                 ("wall_deadline_us", dur(v.wall_deadline)?),
-                ("deadline_group", Value::Null),
+                (
+                    "deadline_group",
+                    v.deadline_group.as_deref().map(s).unwrap_or(Value::Null),
+                ),
                 (
                     "limits",
                     checked_array(&v.limits, 2, |v| {

@@ -98,6 +98,8 @@ pub enum StartFailureKind {
     Limit,
     CreateFailed,
     Setup,
+    RetentionBudget,
+    SpecTooLarge,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct StartFailure {
@@ -270,12 +272,15 @@ pub struct SessionRecord {
     events: Vec<Event>,
     #[serde(skip)]
     observed: Vec<std::time::Instant>,
+    #[serde(skip)]
+    checker_profile: crate::report::JudgeProfile,
 }
 impl Default for SessionRecord {
     fn default() -> Self {
         Self {
             events: Vec::with_capacity(32),
             observed: Vec::with_capacity(32),
+            checker_profile: crate::report::JudgeProfile::Testlib,
         }
     }
 }
@@ -316,11 +321,6 @@ impl SessionRecord {
             .iter()
             .any(|e| matches!(e.fact, Fact::RootExited { role: r, .. } if r == role))
     }
-    fn started(&self, role: Role) -> bool {
-        self.events
-            .iter()
-            .any(|e| matches!(e.fact, Fact::Started { role: r } if r == role))
-    }
     pub(super) fn cancelled(&self) -> bool {
         self.events
             .iter()
@@ -331,38 +331,9 @@ impl SessionRecord {
             .iter()
             .any(|e| matches!(e.fact, Fact::Infrastructure { .. }))
     }
-    fn eligible(&self, fact: &Fact) -> bool {
-        match fact {
-            Fact::StopRequested { role, cause } => {
-                self.started(*role)
-                    && match cause {
-                        StopCause::Teardown(Teardown::Cancel) => self.cancelled(),
-                        StopCause::Teardown(Teardown::Infrastructure) => self.infrastructure(),
-                        _ => true,
-                    }
-            }
-            Fact::RootExited {
-                role, provenance, ..
-            } => {
-                self.started(*role)
-                    && (matches!(provenance, Provenance::Natural) || self.stop(*role).is_some())
-            }
-            Fact::CleanupResult { role, .. } => self.exited(*role),
-            Fact::ValidationDone { role, .. } => self
-                .events
-                .iter()
-                .any(|e| matches!(e.fact, Fact::CleanupResult { role: r, .. } if r == *role)),
-            Fact::AuthorityComplete { .. } => self
-                .events
-                .last()
-                .is_some_and(|e| matches!(e.fact, Fact::ValidationDone { .. })),
-            Fact::NotStarted { reason, .. }
-                if reason.kind == StartFailureKind::CancelledBeforeStart =>
-            {
-                self.cancelled()
-            }
-            _ => true,
-        }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn checker_profile(&mut self, profile: crate::report::JudgeProfile) {
+        self.checker_profile = profile;
     }
     /// Re-evaluate eligibility after *each* append, rather than sorting a batch.
     /// Pending facts are coordinator-owned; callers cannot mutate the record.
@@ -374,29 +345,39 @@ impl SessionRecord {
         mut pending: Vec<Fact>,
         diagnostics: Option<&tokio::sync::mpsc::Sender<TransportDiagnostic>>,
     ) {
-        while !pending.is_empty() {
-            let index = pending
-                .iter()
-                .enumerate()
-                .filter(|(_, fact)| self.eligible(fact))
-                .min_by_key(|(_, fact)| fact.order_key())
-                .map(|(index, _)| index)
-                .expect("acyclic fact prerequisites");
-            let mut fact = pending.remove(index);
-            match &mut fact {
-                Fact::StopRequested { role, cause }
-                    if self.stop(*role).is_some()
-                        || (self.exited(*role)
-                            && *cause != StopCause::OwnLimit(OwnLimit::DialogueOutput)) =>
-                {
-                    if let Some(sender) = diagnostics {
-                        let _ = sender.try_send(TransportDiagnostic {
-                            role: *role,
-                            cause: *cause,
-                        });
-                    }
-                    continue;
+        // Visible infrastructure conditions are recorder duties. Supply them
+        // before ordering so all prerequisites, including extraction NotRead,
+        // are checked against this delivery, never a future wakeup.
+        let infrastructure: Vec<_> = pending
+            .iter()
+            .filter(|f| f.infrastructure())
+            .map(|fact| {
+                let kind = match fact {
+                    Fact::NotStarted { .. } => InfrastructureKind::NotStarted,
+                    Fact::RootExited { .. } => InfrastructureKind::UnknownTermination,
+                    Fact::CleanupResult { .. } => InfrastructureKind::CleanupIncomplete,
+                    _ => unreachable!(),
+                };
+                Fact::Infrastructure {
+                    detail: InfrastructureDetail::new(kind, &format!("{fact:?}")),
+                    suppressed: 0,
                 }
+            })
+            .collect();
+        pending.extend(infrastructure);
+        let ordered = super::order::order_wakeup_with_diagnostics(
+            &self.events,
+            pending,
+            self.checker_profile,
+            &mut |diagnostic| {
+                if let Some(sender) = diagnostics {
+                    let _ = sender.try_send(diagnostic);
+                }
+            },
+        )
+        .expect("valid session delivery prerequisites");
+        for mut fact in ordered {
+            match &mut fact {
                 Fact::CancelRequested if self.cancelled() => continue,
                 Fact::Infrastructure { suppressed, .. } if self.infrastructure() => {
                     if let Some(Event {
@@ -418,20 +399,10 @@ impl SessionRecord {
                     role,
                     provenance: Provenance::Stopped(seq),
                     ..
-                } => *seq = self.stop(*role).expect("eligible stop"),
+                } => {
+                    *seq = self.stop(*role).expect("eligible stop");
+                }
                 _ => {}
-            }
-            if fact.infrastructure() {
-                let kind = match &fact {
-                    Fact::NotStarted { .. } => InfrastructureKind::NotStarted,
-                    Fact::RootExited { .. } => InfrastructureKind::UnknownTermination,
-                    Fact::CleanupResult { .. } => InfrastructureKind::CleanupIncomplete,
-                    _ => unreachable!(),
-                };
-                pending.push(Fact::Infrastructure {
-                    detail: InfrastructureDetail::new(kind, &format!("{fact:?}")),
-                    suppressed: 0,
-                });
             }
             assert!(
                 self.events.len() < 17,
@@ -473,6 +444,162 @@ mod tests {
             detail: InfrastructureDetail::new(InfrastructureKind::Supervisor, "failure"),
             suppressed: 0,
         }
+    }
+    #[test]
+    fn extraction_requires_infrastructure_in_this_or_an_earlier_delivery() {
+        let mut record = SessionRecord::default();
+        record.wakeup(vec![Fact::Started { role: Role::I }]);
+        record.wakeup(vec![
+            Fact::RootExited {
+                role: Role::I,
+                status: Termination::Exited { code: 0 },
+                provenance: Provenance::Natural,
+            },
+            Fact::CleanupResult {
+                role: Role::I,
+                cleanup: Cleanup::Confirmed,
+            },
+        ]);
+        let before = record.events.clone();
+        let validation = Fact::ValidationDone {
+            role: Role::I,
+            outcome: ValidationResult::NotRead,
+        };
+        assert_eq!(
+            super::super::order_wakeup(
+                &before,
+                vec![validation.clone()],
+                crate::report::JudgeProfile::Testlib
+            ),
+            Err("infrastructure_required")
+        );
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            record.wakeup(vec![validation.clone()])
+        }));
+        assert!(refused.is_err());
+        assert_eq!(record.events, before, "refusal must be atomic");
+        record.wakeup(vec![infrastructure()]);
+        record.wakeup(vec![validation]);
+        assert!(matches!(
+            record.events.last().unwrap().fact,
+            Fact::ValidationDone {
+                outcome: ValidationResult::NotRead,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn extraction_delivery_permutations_use_the_pure_order() {
+        fn permutations(facts: Vec<Fact>) -> Vec<Vec<Fact>> {
+            if facts.is_empty() {
+                return vec![Vec::new()];
+            }
+            let mut result = Vec::new();
+            for index in 0..facts.len() {
+                let mut rest = facts.clone();
+                let first = rest.remove(index);
+                for mut tail in permutations(rest) {
+                    tail.insert(0, first.clone());
+                    result.push(tail);
+                }
+            }
+            result
+        }
+        let delivery = vec![
+            Fact::RootExited {
+                role: Role::I,
+                status: Termination::Exited { code: 0 },
+                provenance: Provenance::Natural,
+            },
+            Fact::CleanupResult {
+                role: Role::I,
+                cleanup: Cleanup::Confirmed,
+            },
+            Fact::ValidationDone {
+                role: Role::I,
+                outcome: ValidationResult::NotRead,
+            },
+            Fact::Infrastructure {
+                detail: InfrastructureDetail::new(
+                    InfrastructureKind::JudgeExtraction,
+                    "extraction",
+                ),
+                suppressed: 0,
+            },
+        ];
+        for delivery in permutations(delivery) {
+            let mut record = SessionRecord::default();
+            record.wakeup(vec![Fact::Started { role: Role::I }]);
+            let ordered = super::super::order_wakeup(
+                record.events(),
+                delivery.clone(),
+                crate::report::JudgeProfile::Testlib,
+            )
+            .unwrap();
+            record.wakeup(delivery);
+            assert_eq!(
+                record.events()[1..]
+                    .iter()
+                    .map(|e| e.fact.clone())
+                    .collect::<Vec<_>>(),
+                ordered
+            );
+            assert_eq!(record.events()[3].decision_pos, 1);
+        }
+    }
+
+    #[test]
+    fn simple_checker_crash_is_not_an_extraction_failure() {
+        let mut record = SessionRecord::default();
+        record.checker_profile = crate::report::JudgeProfile::Simple;
+        record.wakeup(vec![
+            Fact::Started { role: Role::S },
+            Fact::Started { role: Role::I },
+        ]);
+        record.wakeup(vec![
+            Fact::RootExited {
+                role: Role::S,
+                status: Termination::Exited { code: 0 },
+                provenance: Provenance::Natural,
+            },
+            Fact::RootExited {
+                role: Role::I,
+                status: Termination::Exited { code: 0 },
+                provenance: Provenance::Natural,
+            },
+            Fact::CleanupResult {
+                role: Role::S,
+                cleanup: Cleanup::Confirmed,
+            },
+            Fact::CleanupResult {
+                role: Role::I,
+                cleanup: Cleanup::Confirmed,
+            },
+            Fact::ValidationDone {
+                role: Role::I,
+                outcome: ValidationResult::Ok(AuthorityResult::Passed),
+            },
+        ]);
+        record.wakeup(vec![Fact::Started {
+            role: Role::Checker,
+        }]);
+        record.wakeup(vec![
+            Fact::RootExited {
+                role: Role::Checker,
+                status: Termination::Exited { code: 2 },
+                provenance: Provenance::Natural,
+            },
+            Fact::CleanupResult {
+                role: Role::Checker,
+                cleanup: Cleanup::Confirmed,
+            },
+            Fact::ValidationDone {
+                role: Role::Checker,
+                outcome: ValidationResult::NotRead,
+            },
+        ]);
+        assert!(!record.infrastructure());
     }
     #[test]
     fn selection_rechecks_prerequisites_and_coalesces_stops() {
@@ -697,6 +824,8 @@ mod tests {
             StartFailureKind::Limit,
             StartFailureKind::CreateFailed,
             StartFailureKind::Setup,
+            StartFailureKind::RetentionBudget,
+            StartFailureKind::SpecTooLarge,
         ] {
             facts.push(Fact::NotStarted {
                 role: Role::I,
@@ -785,6 +914,7 @@ mod tests {
         assert!(17 * (largest + 1) + 2 <= 16 * 1024);
         let record = SessionRecord {
             observed: Vec::new(),
+            checker_profile: crate::report::JudgeProfile::Testlib,
             events: (0..17)
                 .map(|seq| Event {
                     obs_seq: seq,

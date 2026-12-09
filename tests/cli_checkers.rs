@@ -140,6 +140,11 @@ impl Fixture {
             vec!["--problem", "A", "cmd", "building", "--json"],
             vec!["--problem", "A", "cmd", "testing", "--json"],
         ] {
+            if args[2] == "test"
+                && String::from_utf8_lossy(&original).contains("kind = 'interactive'")
+            {
+                continue;
+            }
             let output = self.run(&args);
             // Report §5.2: config (7) precedes platform infrastructure (10),
             // including on Windows, before any tools or test data are read.
@@ -255,7 +260,7 @@ fn batch_checker_is_inspectable_and_other_problem_kinds_refuse() {
         assert!(stderr.contains("unsupported in this version"), "{stderr}");
         fixture.no_admission(&sequence);
     }
-    // Interactive declarations are inspectable while their execution stays gated.
+    // Interactive declarations are inspectable; other job commands stay gated.
     fixture.problem("[check]\nkind = 'interactive'\n[check.interactive]\nchecking = 'interactor'\ninteractor = { program = 'interactor', profile = 'testlib' }\n");
     fixture.inspectable();
     fixture.refuses("check.kind");
@@ -1253,4 +1258,23 @@ fn cancellation_after_checker_completion_preserves_test_and_suppresses_fact() {
             assert_eq!(execution["summary"]["class"]["kind"], "exited_zero");
         }
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn interactive_test_refuses_the_platform_before_admission() {
+    let fixture = Fixture::new();
+    fixture.write("problems/A/problem.toml", "schema = 1\n[problem]\nid = 'local:A'\nkind = 'interactive'\n[config]\nlanguage = 'python'\n[check]\nkind = 'interactive'\n[check.interactive]\nchecking = 'interactor'\ninteractor = { sources = ['main.py'], language = 'python', profile = 'testlib' }\n");
+    let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
+    let output = fixture.run(&["--problem", "A", "test", "--json"]);
+    assert_eq!(output.status.code(), Some(10), "{output:?}");
+    let report = document(&output);
+    assert_eq!(report["outcome"], "refused");
+    assert_eq!(report["refusal"]["class"], "infrastructure");
+    let message = "unsupported platform: build/test/run/cmd execution requires Linux or macOS";
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(message),
+        "{output:?}"
+    );
+    fixture.no_admission(&sequence);
 }

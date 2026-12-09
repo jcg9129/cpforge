@@ -45,6 +45,8 @@ mod connected;
 mod cwd;
 mod events;
 mod executor;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod interactive_job;
 mod judge_files;
 mod judging;
 mod persistence;
@@ -677,6 +679,11 @@ impl<'probe> Engine<'probe> {
             None => {}
         }
         let mut judging = ready.judging.take();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let interactive_config = judging
+            .as_ref()
+            .filter(|j| j.plan.shape.interactive)
+            .map(|j| j.check.clone());
         let mut role_targets: Vec<_> = judging.as_mut().map_or_else(Vec::new, |judging| {
             judging
                 .roles
@@ -857,6 +864,121 @@ impl<'probe> Engine<'probe> {
             } else {
                 None
             };
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if let Some(config) = interactive_config
+                .as_deref()
+                .filter(|_| matches!(planned.role, Role::Test { .. }))
+            {
+                let test = planned.test.as_ref().expect("interactive test").clone();
+                let interactor = plan.next().expect("planned interactor");
+                assert!(matches!(interactor.role, Role::Interactor { .. }));
+                let checker = config.checker.as_ref().map(|_| {
+                    let checker = plan.next().expect("planned checker");
+                    assert!(matches!(checker.role, Role::Checker { .. }));
+                    checker
+                });
+                let session = if let Some(reason) = skip {
+                    executions.push(skipped(planned, reason));
+                    executions.push(skipped(interactor, reason));
+                    if let Some(checker) = checker {
+                        executions.push(skipped(checker, reason));
+                    }
+                    None
+                } else {
+                    let (members, session, warnings) = Box::pin(context.connected_test(
+                        planned,
+                        interactor,
+                        checker,
+                        active_target,
+                        config,
+                        executor,
+                        persistence,
+                        &mut admission_closed,
+                        report_refused,
+                    ))
+                    .await;
+                    details.warnings.extend(warnings);
+                    executions.extend(members);
+                    session
+                };
+                for execution in executions
+                    .iter_mut()
+                    .filter(|e| e.plan.test.as_ref().is_some_and(|t| t.id == test.id))
+                {
+                    let not_eligible = matches!(execution.plan.role, Role::Checker { .. })
+                        && matches!(
+                            execution.result.coverage,
+                            Coverage::Skipped {
+                                reason: SkipReason::NotEligible
+                            }
+                        );
+                    execution.result = report::validate_execution(
+                        execution.result.clone(),
+                        &report::SkipConditions {
+                            job: kind,
+                            depends_on_unsucceeded_build: execution.plan.depends_on_build
+                                && !builds_succeeded,
+                            earlier_retention_refusal,
+                            submit_not_succeeded: false,
+                            input_not_validated,
+                            not_eligible,
+                            keep_going,
+                            earlier_primary_failed: stopped,
+                            intent_before_admission: cancel.lock().intent.is_some(),
+                            after_test_hook: false,
+                            hooks_eligible: false,
+                        },
+                    );
+                    if let Some(invariant) = report::execution_invariant(&execution.result) {
+                        record_internal(
+                            &cancel,
+                            invariant,
+                            InternalLocus::Execution {
+                                index: execution.plan.index,
+                            },
+                        );
+                    }
+                }
+                let test_report = interactive_job::finish_test(
+                    &context,
+                    test,
+                    &executions,
+                    comparator.as_ref().expect("test comparator"),
+                    &config.report_config(),
+                    &details.roles,
+                    session,
+                );
+                if let Some(report::TestVerdict::InternalError { invariant }) = test_report.verdict
+                {
+                    record_internal(
+                        &cancel,
+                        invariant,
+                        InternalLocus::Test {
+                            test: test_report.frozen.id.to_string(),
+                        },
+                    );
+                }
+                if let Some(progress) = &progress {
+                    progress.result(&format!(
+                        "{}  {}",
+                        test_report.frozen.id,
+                        report::render_label(&judging::display(
+                            &test_report,
+                            &executions,
+                            comparator.as_ref().expect("test comparator"),
+                            ready.target.as_ref().expect("test target"),
+                            &config.report_config(),
+                            None
+                        ))
+                    ));
+                }
+                tests.push(test_report);
+                events.offer(EventPayload::Progress {
+                    done: executions.len() as u32,
+                    total: planned_count,
+                });
+                continue;
+            }
             let mut execution = if let Some(reason) = skip {
                 skipped(planned, reason)
             } else {
@@ -974,6 +1096,9 @@ impl<'probe> Engine<'probe> {
                             }
                             (Role::RoleBuild { role: name }, Role::Validator { .. }) => {
                                 *name == report::RoleName::Validator
+                            }
+                            (Role::RoleBuild { role: name }, Role::Interactor { .. }) => {
+                                *name == report::RoleName::Interactor
                             }
                             // A stress role's run template waits for its own
                             // role build, never for the candidate's build.
@@ -2185,6 +2310,7 @@ impl Context<'_> {
         }
         let spec = stage.zip(command).map(|(resolved, command)| {
             let mut spec = ExecutionSpec {
+                connected_peer: None,
                 run: run.clone(),
                 execution: plan.index,
                 stage: plan.stage,

@@ -12,12 +12,14 @@ fn same_test(a: &PlannedExecution, b: &PlannedExecution) -> bool {
 }
 
 pub(super) fn input_not_validated(plan: &PlannedExecution, earlier: &[ExecutionReport]) -> bool {
-    matches!(plan.role, Role::Test { .. } | Role::Checker { .. })
-        && earlier
-            .iter()
-            .rev()
-            .find(|e| same_test(plan, &e.plan) && matches!(e.plan.role, Role::Validator { .. }))
-            .is_some_and(|v| v.result.class != Some(RunClass::ExitedZero))
+    matches!(
+        plan.role,
+        Role::Test { .. } | Role::Checker { .. } | Role::Interactor { .. }
+    ) && earlier
+        .iter()
+        .rev()
+        .find(|e| same_test(plan, &e.plan) && matches!(e.plan.role, Role::Validator { .. }))
+        .is_some_and(|v| v.result.class != Some(RunClass::ExitedZero))
 }
 
 pub(super) fn checker_not_eligible(
@@ -270,9 +272,32 @@ pub(super) fn display(
         e.plan.test.as_ref().is_some_and(|t| t.id == test.frozen.id)
             && matches!(e.plan.role, Role::Test { .. })
     });
+    let deciding_role = test.session.as_ref().map(|session| match session.verdict {
+        r::SessionVerdict::Rejected { role, .. }
+        | r::SessionVerdict::Scored { role, .. }
+        | r::SessionVerdict::CheckerFailed { role, .. } => role,
+        r::SessionVerdict::Unchecked { .. } => session
+            .facts
+            .iter()
+            .find_map(|event| match event.fact {
+                crate::supervisor::session::Fact::ValidationDone {
+                    role,
+                    outcome: crate::supervisor::session::ValidationResult::Unverified,
+                } => Some(if role == crate::supervisor::session::Role::I {
+                    r::JudgeRole::Interactor
+                } else {
+                    r::JudgeRole::Checker
+                }),
+                _ => None,
+            })
+            .unwrap_or(r::JudgeRole::Interactor),
+        _ if session.checking != r::InteractiveChecking::Interactor => r::JudgeRole::Checker,
+        _ => r::JudgeRole::Interactor,
+    });
     let judged = test
         .judges
-        .first()
+        .iter()
+        .find(|j| deciding_role.is_none_or(|role| j.role == role))
         .and_then(|judge| {
             r::JudgedDisplayEvidence::from_judge(
                 judge,
@@ -290,6 +315,25 @@ pub(super) fn display(
             check: test.check.as_ref(),
         },
         &r::DisplayContext {
+            peer_allowance_expired: test.session.as_ref().is_some_and(|session| {
+                session.facts.iter().any(|e| {
+                    matches!(
+                        e.fact,
+                        crate::supervisor::session::Fact::StopRequested {
+                            role: crate::supervisor::session::Role::S,
+                            cause: crate::supervisor::session::StopCause::PeerAllowanceExpired
+                        }
+                    )
+                })
+            }),
+            session_deadline: test
+                .session
+                .as_ref()
+                .map(|s| std::time::Duration::from_micros(s.deadlines.session_us)),
+            idle_interval: test
+                .session
+                .as_ref()
+                .and_then(|s| s.deadlines.idle_us.map(std::time::Duration::from_micros)),
             output_file: io
                 .and_then(|io| io.output.as_ref())
                 .zip(test.output_file.as_ref())
@@ -301,10 +345,17 @@ pub(super) fn display(
                 (Some(raw), r::Scoring::Points { scale, .. }) => Some((raw, scale)),
                 _ => None,
             },
-            budgets: vec![
-                (r::Stream::Stdout, target.run.stdout.bytes.value),
-                (r::Stream::Stderr, target.run.stderr.bytes.value),
-            ],
+            budgets: if config.kind == r::CheckMode::Interactive {
+                vec![
+                    (r::Stream::Stdout, 64 * 1024 * 1024),
+                    (r::Stream::Stderr, 1024 * 1024),
+                ]
+            } else {
+                vec![
+                    (r::Stream::Stdout, target.run.stdout.bytes.value),
+                    (r::Stream::Stderr, target.run.stderr.bytes.value),
+                ]
+            },
             cleanup_unverified: solution
                 .and_then(|s| s.summary.as_ref())
                 .is_some_and(|s| s.notes.contains(&r::RunNote::CleanupUnverified)),

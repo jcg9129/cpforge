@@ -151,10 +151,31 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
         .and_then(|v| v.check.as_ref())
         .and_then(|v| v.interactive.as_ref());
     for test in &v.tests {
+        schema::interactive_test_fields(
+            interactive.is_some(),
+            test.check.is_some(),
+            test.check.as_ref().is_some_and(|check| check.diagnostic),
+        )?;
+        let pair_skipped = v
+            .executions
+            .iter()
+            .filter(|e| {
+                e.plan.test.as_ref().is_some_and(|t| t.id == test.frozen.id)
+                    && matches!(
+                        e.plan.role,
+                        e::Role::Test { .. } | e::Role::Interactor { .. }
+                    )
+            })
+            .collect::<Vec<_>>();
+        let pair_skipped = pair_skipped.len() == 2
+            && pair_skipped
+                .iter()
+                .all(|e| matches!(e.result.coverage, crate::report::Coverage::Skipped { .. }));
         match (interactive, test.session.as_deref()) {
             (Some(config), Some(session))
                 if config.checking == session.checking && config.mode == session.mode => {}
             (None, None) => {}
+            (Some(_), None) if pair_skipped => {}
             _ => {
                 return Err(Error(
                     "session does not match target interactive configuration",
@@ -164,7 +185,7 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
         if let Some(shape) = v.details.shape {
             if test.validation.is_some() != shape.validator
                 || test.judges.len() != usize::from(shape.judges)
-                || test.session.is_some() != shape.interactive
+                || (test.session.is_some() != shape.interactive && !pair_skipped)
             {
                 return Err(Error("judge evidence does not match planned shape"));
             }

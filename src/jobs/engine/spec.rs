@@ -35,7 +35,9 @@ impl ExecutionSpec {
             args: self.command.args.clone(),
             cwd: self.resolved.cwd.clone(),
             env: self.resolved.environment.clone(),
-            stdin: if matches!(self.role, super::Role::Raw) {
+            stdin: if let Some(peer) = &self.connected_peer {
+                wire::SpecStdin::Connected(peer.as_str().into())
+            } else if matches!(self.role, super::Role::Raw) {
                 wire::SpecStdin::Forward
             } else {
                 self.stdin
@@ -44,6 +46,13 @@ impl ExecutionSpec {
             },
             stdout: capture("stdout", &self.resolved.stdout),
             stderr: capture("stderr", &self.resolved.stderr),
+            deadline_group: self.connected_peer.as_ref().map(|peer| {
+                if matches!(self.role, super::Role::Test { .. }) {
+                    self.run.as_str().into_owned()
+                } else {
+                    peer.as_str().to_owned()
+                }
+            }),
             wall_deadline: Duration::from_millis(self.resolved.deadline.milliseconds.value),
             limits,
             measure: vec![p::MetricKind::PeakRss, p::MetricKind::CpuTime],
@@ -103,29 +112,38 @@ impl ExecutionSpec {
         match &spec.stdin {
             wire::SpecStdin::Null => bytes(&mut hash, b"null"),
             wire::SpecStdin::Forward => bytes(&mut hash, b"forward"),
+            wire::SpecStdin::Connected(peer) => {
+                bytes(&mut hash, b"connected");
+                bytes(&mut hash, peer.as_bytes());
+            }
             wire::SpecStdin::File(path) => {
                 bytes(&mut hash, b"file");
                 native(&mut hash, path.as_os_str());
             }
         }
-        for stream in [&spec.stdout, &spec.stderr] {
-            match &stream.sink {
-                p::Sink::File(path) => {
-                    bytes(&mut hash, b"file");
-                    native(&mut hash, path.as_os_str());
+        for (index, stream) in [&spec.stdout, &spec.stderr].into_iter().enumerate() {
+            if let Some(peer) = self.connected_peer.as_ref().filter(|_| index == 0) {
+                bytes(&mut hash, b"connected");
+                bytes(&mut hash, peer.as_str().as_bytes());
+            } else {
+                match &stream.sink {
+                    p::Sink::File(path) => {
+                        bytes(&mut hash, b"file");
+                        native(&mut hash, path.as_os_str());
+                    }
+                    p::Sink::Forward(stream) => {
+                        bytes(&mut hash, b"forward");
+                        bytes(
+                            &mut hash,
+                            match stream {
+                                p::Stream::Stdout => b"stdout",
+                                p::Stream::Stderr => b"stderr",
+                            },
+                        );
+                    }
+                    p::Sink::Discard => bytes(&mut hash, b"discard"),
+                    p::Sink::Memory => bytes(&mut hash, b"memory"),
                 }
-                p::Sink::Forward(stream) => {
-                    bytes(&mut hash, b"forward");
-                    bytes(
-                        &mut hash,
-                        match stream {
-                            p::Stream::Stdout => b"stdout",
-                            p::Stream::Stderr => b"stderr",
-                        },
-                    );
-                }
-                p::Sink::Discard => bytes(&mut hash, b"discard"),
-                p::Sink::Memory => bytes(&mut hash, b"memory"),
             }
             hash.update(stream.budget.to_le_bytes());
             bytes(
@@ -145,7 +163,13 @@ impl ExecutionSpec {
                 .saturating_mul(1000)
                 .to_le_bytes(),
         );
-        bytes(&mut hash, b"none"); // deadline_group
+        match &spec.deadline_group {
+            Some(group) => {
+                bytes(&mut hash, b"some");
+                bytes(&mut hash, group.as_bytes());
+            }
+            None => bytes(&mut hash, b"none"),
+        }
         hash.update((spec.limits.len() as u64).to_le_bytes());
         for limit in spec.limits {
             let (tag, value): (&[u8], _) = match limit {

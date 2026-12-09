@@ -81,7 +81,6 @@ pub enum PlanError {
     ExecutionCap,
     JudgedTestCap,
     ReportCap,
-    InteractorUnsupported,
 }
 impl PlanError {
     pub fn exit_code(&self) -> u8 {
@@ -94,14 +93,13 @@ impl fmt::Display for PlanError {
             Self::ExecutionCap => "planned runs exceed the 10 000 execution cap",
             Self::JudgedTestCap => "at most 1 000 tests per job on a problem with a checker, validator or interactor; select fewer with --case",
             Self::ReportCap => "report reservation exceeds plan cap",
-            Self::InteractorUnsupported => "interactor planning unsupported in this version",
         })
     }
 }
 impl std::error::Error for PlanError {}
 
-/// The single CLI execution gate for parsed judging, before admission.
-/// Prepared plans remain usable through the engine API for role producers.
+/// Interactive execution remains unavailable outside `cpf test`.
+/// Test plans use the connected session path instead of this batch-only gate.
 pub fn judging_supported(check: Option<&CheckConfig>) -> bool {
     check.is_none_or(|c| c.kind.value != CheckMode::Interactive)
 }
@@ -202,9 +200,6 @@ pub fn plan_test_job(
         shape,
         report_bytes,
     } = validate_test_plan(target, check, tests, hooks, output_file)?;
-    if shape.interactive {
-        return Err(PlanError::InteractorUnsupported);
-    }
     let mut executions = Vec::with_capacity(planned);
     let mut push = |stage, role, test| {
         let index = executions.len();
@@ -235,7 +230,14 @@ pub fn plan_test_job(
             );
         }
         push(Stage::Run, ExecutionRole::Solution, Some(test));
-        if shape.judges != 0 {
+        if shape.interactive {
+            push(
+                Stage::Interactor,
+                ExecutionRole::Judge(RoleName::Interactor),
+                Some(test),
+            );
+        }
+        if check.is_some_and(|c| c.checker.is_some()) {
             push(
                 Stage::Checker,
                 ExecutionRole::Judge(RoleName::Checker),

@@ -192,7 +192,7 @@ fn caps_are_phase_three_exit_seven_in_required_precedence() {
 }
 
 #[test]
-fn interactors_are_declared_but_planning_remains_refused() {
+fn interactive_plans_include_the_connected_pair_and_follow_up_checker() {
     let f = fixture();
     let (target, check) = config(
         &f,
@@ -201,9 +201,21 @@ fn interactors_are_declared_but_planning_remains_refused() {
     );
     let job = f.path("never-allocated");
     assert!(!plan::judging_supported(Some(&check)));
+    let planned = plan::plan_test_job(&target, Some(&check), 1, 0, false, &job).unwrap();
+    assert!(planned.shape.interactive);
+    assert_eq!(planned.shape.judges, 2);
     assert_eq!(
-        plan::plan_test_job(&target, Some(&check), 1, 0, false, &job).unwrap_err(),
-        plan::PlanError::InteractorUnsupported
+        planned
+            .executions
+            .iter()
+            .filter(|e| e.test == Some(0))
+            .map(|e| e.role)
+            .collect::<Vec<_>>(),
+        vec![
+            plan::ExecutionRole::Solution,
+            plan::ExecutionRole::Judge(cpforge::report::RoleName::Interactor),
+            plan::ExecutionRole::Judge(cpforge::report::RoleName::Checker)
+        ]
     );
     // Four runs per test once a validator is declared, plus the role build.
     let mut with_validator = check.clone();

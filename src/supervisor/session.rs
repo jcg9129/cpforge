@@ -19,19 +19,51 @@ pub enum SessionMode {
     Relay,
     Direct,
 }
+/// Job-owned reservations follow the physical root through transferred cleanup.
+pub struct SessionResources {
+    held: Box<dyn Send>,
+    retained: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+impl std::fmt::Debug for SessionResources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let _ = &self.held;
+        f.debug_struct("SessionResources")
+            .field("retained", &self.retained)
+            .finish_non_exhaustive()
+    }
+}
+impl SessionResources {
+    pub fn new(
+        held: impl Send + 'static,
+        retained: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) -> Self {
+        Self {
+            held: Box::new(held),
+            retained,
+        }
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn bind(self, admission: &mut super::Admission) {
+        admission.hold_resources(self.held, self.retained);
+    }
+}
 #[derive(Debug)]
 pub struct SessionSpec {
     /// The owning job supplies its one creation thread before running a session.
     pub creator: Option<std::sync::Arc<super::Creator>>,
     /// Held by each physical root, including transferred cleanup.
     pub owner: Option<crate::storage::job::JobOwner>,
+    pub resources: [Option<SessionResources>; 2],
     #[cfg(all(
         feature = "storage-test-hooks",
         any(target_os = "linux", target_os = "macos")
     ))]
     #[doc(hidden)]
     pub fail_pipe_at: Option<usize>,
-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    #[cfg(all(
+        any(test, feature = "storage-test-hooks"),
+        any(target_os = "linux", target_os = "macos")
+    ))]
     pub(crate) cleanup_override: [Option<super::Cleanup>; 2],
     pub solution: ProgramSpec,
     pub interactor: ProgramSpec,
@@ -84,12 +116,16 @@ impl SessionSpec {
         Self {
             creator: None,
             owner: None,
+            resources: [None, None],
             #[cfg(all(
                 feature = "storage-test-hooks",
                 any(target_os = "linux", target_os = "macos")
             ))]
             fail_pipe_at: None,
-            #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+            #[cfg(all(
+                any(test, feature = "storage-test-hooks"),
+                any(target_os = "linux", target_os = "macos")
+            ))]
             cleanup_override: [None; 2],
             solution,
             interactor,
@@ -288,8 +324,11 @@ pub async fn run_session(spec: SessionSpec) -> SessionOutcome {
 }
 
 pub(crate) fn failed(spec: &SessionSpec, reason: NotStarted) -> SessionOutcome {
+    failed_start(spec, StartFailure::from_reason(&reason))
+}
+
+pub(crate) fn failed_start(spec: &SessionSpec, reason: StartFailure) -> SessionOutcome {
     let mut record = SessionRecord::default();
-    let reason = StartFailure::from_reason(&reason);
     let mut facts = Vec::new();
     if reason.kind == StartFailureKind::CancelledBeforeStart {
         facts.push(Fact::CancelRequested);
@@ -409,8 +448,10 @@ mod unix {
             Ok(pair) => pair,
             Err(error) => return SessionStart::Failed(Box::new(failed(&spec, error))),
         };
-        if let Some(owner) = &spec.owner {
-            for admission in &mut admissions {
+        for (admission, resources) in admissions.iter_mut().zip(&mut spec.resources) {
+            if let Some(resources) = resources.take() {
+                resources.bind(admission);
+            } else if let Some(owner) = &spec.owner {
                 admission.hold_resources(owner.clone(), std::sync::Arc::default());
             }
         }
@@ -1037,7 +1078,7 @@ mod unix {
         let mut pending = Vec::new();
         for (role, outcome) in [(Role::S, s_outcome), (Role::I, i_outcome)] {
             if let Some(outcome) = outcome {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "storage-test-hooks"))]
                 let outcome = {
                     let mut outcome = outcome;
                     if let Some(cleanup) = spec.cleanup_override[role.index()] {
