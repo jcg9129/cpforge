@@ -98,12 +98,6 @@ impl fmt::Display for PlanError {
 }
 impl std::error::Error for PlanError {}
 
-/// Interactive execution remains unavailable outside `cpf test`.
-/// Test plans use the connected session path instead of this batch-only gate.
-pub fn judging_supported(check: Option<&CheckConfig>) -> bool {
-    check.is_none_or(|c| c.kind.value != CheckMode::Interactive)
-}
-
 /// Phase-3 answer policy check, before CLI admission and again on frozen data.
 pub fn validate_answer_presence(
     check: &CheckConfig,

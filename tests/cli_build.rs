@@ -368,7 +368,7 @@ mod execution {
 
     #[test]
     fn unsupported_problem_kinds_refuse_before_admission() {
-        for kind in ["answer", "interactive", "multi-file", "unknown"] {
+        for kind in ["answer", "multi-file", "unknown"] {
             let w = Workspace::new(Some("cpp"));
             w.write("problems/A/problem.toml", &format!("schema = 1\n[problem]\nid = 'local:A'\nkind = '{kind}'\n[config]\nlanguage = 'cpp'\n"));
             let before = w.sequence();

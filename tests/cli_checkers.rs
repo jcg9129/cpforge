@@ -46,7 +46,7 @@ impl Fixture {
         fixture.write(
             "cpforge.toml",
             "schema = 1\n\
-             [commands.building]\nneeds_build = true\nargv = ['unused']\n\
+             [commands.building]\nneeds_build = true\nargv = ['sh', '-c', 'printf ok']\n\
              [commands.testing]\nfor_each_test = true\nargv = ['unused']\n\
              [commands.independent]\nargv = ['sh', '-c', 'printf ok']\n\
              [commands.problem]\nargv = ['sh', '-c', 'printf ok', '{problem_id}']\n",
@@ -161,11 +161,6 @@ impl Fixture {
             vec!["--problem", "A", "cmd", "building", "--json"],
             vec!["--problem", "A", "cmd", "testing", "--json"],
         ] {
-            if args[2] == "test"
-                && String::from_utf8_lossy(&original).contains("kind = 'interactive'")
-            {
-                continue;
-            }
             let output = self.run(&args);
             // Report §5.2: config (7) precedes platform infrastructure (10),
             // including on Windows, before any tools or test data are read.
@@ -254,47 +249,67 @@ fn batch_checker_is_inspectable_and_other_problem_kinds_refuse() {
         fixture.no_admission(&sequence);
         fixture.refuses("problem kind");
     }
-    // An interactive problem kind without `[check] kind = "interactive"`: a
-    // phase-2 error for `cpf test` (config §9), the kind refusal otherwise.
-    fixture.write(
-        "problems/A/problem.toml",
-        "schema = 1\n[problem]\nid = 'local:A'\nkind = 'interactive'\n[config]\nlanguage = 'python'\n",
-    );
-    let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
-    let output = fixture.run(&["--problem", "A", "test", "--json"]);
-    assert_eq!(output.status.code(), Some(7), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("interactive problem needs"),
-        "{output:?}"
-    );
-    fixture.no_admission(&sequence);
-    for args in [
-        vec!["--problem", "A", "build", "--json"],
-        vec!["--problem", "A", "run"],
-        vec!["--problem", "A", "cmd", "building", "--json"],
-        vec!["--problem", "A", "cmd", "testing", "--json"],
-    ] {
-        let output = fixture.run(&args);
-        assert_eq!(output.status.code(), Some(7), "{args:?}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("problem kind"), "{stderr}");
-        assert!(stderr.contains("unsupported in this version"), "{stderr}");
-        fixture.no_admission(&sequence);
-    }
-    // Interactive declarations are inspectable; other job commands stay gated.
-    fixture.problem("[check]\nkind = 'interactive'\n[check.interactive]\nchecking = 'interactor'\ninteractor = { program = 'interactor', profile = 'testlib' }\n");
-    fixture.inspectable();
-    fixture.refuses("check.kind");
-    let document = fs::read_to_string(fixture.path("problems/A/problem.toml")).unwrap();
-    fixture.write(
-        "problems/A/problem.toml",
-        &document.replace("[problem]", "[problem]\nkind = 'interactive'"),
-    );
-    fixture.refuses("problem kind");
 }
 
 #[test]
-fn fetched_interactive_problem_refuses_by_identity_and_contest_label() {
+fn interactive_targets_allow_build_raw_run_and_building_commands() {
+    for declaration in [
+        "",
+        "[check]\nkind = 'interactive'\n[check.interactive]\nchecking = 'interactor'\ninteractor = { program = 'missing-interactor', profile = 'testlib' }\n",
+    ] {
+        for record_kind in [false, true] {
+            if declaration.is_empty() && !record_kind {
+                continue;
+            }
+            let fixture = Fixture::new();
+            fixture.problem(declaration);
+            if record_kind {
+                let problem = fs::read_to_string(fixture.path("problems/A/problem.toml")).unwrap();
+                fixture.write(
+                    "problems/A/problem.toml",
+                    &problem.replace("[problem]", "[problem]\nkind = 'interactive'"),
+                );
+            }
+            let workspace = fs::read_to_string(fixture.path("cpforge.toml")).unwrap();
+            fixture.write("cpforge.toml", &format!("{workspace}\n[commands.both]\nneeds_build = true\nfor_each_test = true\nargv = ['unused']\n"));
+            let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
+            for name in ["testing", "both"] {
+                let refused = fixture.run(&["--problem", "A", "cmd", name, "--json"]);
+                assert_eq!(refused.status.code(), Some(7), "{refused:?}");
+                let doc = document(&refused);
+                let message = doc["refusal"]["error"]["message"].as_str().unwrap();
+                assert!(
+                    message.contains("for_each_test") && message.contains("interactive"),
+                    "{doc}"
+                );
+                fixture.no_admission(&sequence);
+            }
+            for args in [
+                vec!["--problem", "A", "build", "--json"],
+                vec!["--problem", "A", "run"],
+                vec!["--problem", "A", "cmd", "building", "--json"],
+            ] {
+                let output = fixture.run(&args);
+                let expected = if cfg!(any(target_os = "linux", target_os = "macos")) {
+                    0
+                } else {
+                    10
+                };
+                assert_eq!(output.status.code(), Some(expected), "{args:?}: {output:?}");
+                if expected == 10 {
+                    fixture.no_admission(&sequence);
+                } else if args[2] == "run" {
+                    assert_eq!(output.stdout, b"ok");
+                } else {
+                    assert_eq!(document(&output)["outcome"], "finished");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fetched_interactive_problem_uses_effective_kind_by_identity_and_contest_label() {
     let fixture = Fixture::new();
     // A contest fetch publishes metadata and an empty fetched catalog for an
     // interactive task, then registers the committed identity (storage §5.8.13).
@@ -319,7 +334,6 @@ fn fetched_interactive_problem_refuses_by_identity_and_contest_label() {
     fixture.write("problems/atcoder-abc999_a/tests.toml", "schema = 1\n[fetch]\ntxn = '20261205101500123-0123456789abcdef'\nupstream_samples = 0\nmax_ordinal = 0\n");
     fixture.write("problems/atcoder-abc999_a/main.py", "# local solution\n");
     fixture.write("contests/atcoder-abc999/contest.toml", "schema = 1\n[contest]\nid = 'atcoder:abc999'\nurl = 'https://atcoder.jp/contests/abc999'\ntitle = 'Example contest'\n[[problem]]\nid = 'atcoder:abc999_a'\nlabel = 'A'\n");
-    let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
     for selector in ["atcoder:abc999_a", "atcoder-abc999/A"] {
         for command in [
             vec!["test", "--json"],
@@ -330,36 +344,43 @@ fn fetched_interactive_problem_refuses_by_identity_and_contest_label() {
         ] {
             let mut args = vec!["--problem", selector];
             args.extend_from_slice(&command);
+            let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
             let output = fixture.run(&args);
-            // The phase-2/kind gate precedes Windows' platform refusal as well.
-            assert_eq!(output.status.code(), Some(7), "{args:?}: {output:?}");
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if command[0] == "test" {
-                assert!(
-                    stderr.contains(
-                        "interactive problem needs [check] kind = \"interactive\" and an interactor"
-                    ),
-                    "{args:?}: {stderr}"
-                );
+            let refused = command[0] == "test" || command.get(1) == Some(&"testing");
+            let expected = if refused {
+                7
+            } else if cfg!(any(target_os = "linux", target_os = "macos")) {
+                0
             } else {
-                assert!(stderr.contains("problem kind"), "{args:?}: {stderr}");
-                assert!(stderr.contains("interactive"), "{args:?}: {stderr}");
-                assert!(
-                    stderr.contains("unsupported in this version"),
-                    "{args:?}: {stderr}"
-                );
+                10
+            };
+            assert_eq!(output.status.code(), Some(expected), "{args:?}: {output:?}");
+            if refused {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let message = if command[0] == "test" {
+                    "interactive problem needs [check] kind = \"interactive\" and an interactor"
+                } else {
+                    "cmd with for_each_test on an interactive problem is unsupported in this version"
+                };
+                assert!(stderr.contains(message), "{args:?}: {stderr}");
             }
             if command.last() == Some(&"--json") {
                 let doc = document(&output);
                 assert_eq!(doc["problem"]["identity"], "atcoder:abc999_a");
-                assert_eq!(doc["outcome"], "refused");
-                assert_eq!(doc["refusal"]["class"], "config");
-                assert!(doc["job"].is_null());
-            } else {
-                assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+                assert_eq!(
+                    doc["outcome"],
+                    if expected == 0 { "finished" } else { "refused" }
+                );
             }
-            fixture.no_admission(&sequence);
-            assert!(!fixture.path(".cpforge/lock").exists());
+            if expected != 0 {
+                assert_eq!(
+                    fs::read(fixture.path(".cpforge/job-seq")).unwrap(),
+                    sequence
+                );
+                if cfg!(windows) {
+                    fixture.no_admission(&sequence);
+                }
+            }
         }
     }
 }
@@ -507,7 +528,7 @@ fn testlib_validator_spec_is_inspectable() {
 }
 
 #[test]
-fn interactor_settings_refuse_before_admission() {
+fn interactor_settings_are_inspectable_and_for_each_test_refuses() {
     let fixture = Fixture::new();
     for checking in ["interactor", "checker", "interactor+checker"] {
         let checker = if checking == "interactor" {
@@ -517,7 +538,11 @@ fn interactor_settings_refuse_before_admission() {
         };
         fixture.problem(&format!("[check]\nkind = 'interactive'\n{checker}answer = 'none'\n[check.interactive]\nchecking = '{checking}'\ninteractor = {{ program = 'interactor', profile = 'testlib', seed = 'env' }}\nmode = 'direct'\nidle_s = 0\nearly_reader_close = false\ninteractor_allowance_s = 1.0\npeer_allowance_s = 1.0\nsolution_seed = 'env'\n[check.interactor_test]\ngood = [{{ sources = ['ok.cpp'], language = 'cpp' }}]\nbad = []\n"));
         fixture.inspectable();
-        fixture.refuses("check.kind");
+        let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
+        let output = fixture.run(&["--problem", "A", "cmd", "testing", "--json"]);
+        assert_eq!(output.status.code(), Some(7), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("for_each_test"));
+        fixture.no_admission(&sequence);
     }
 }
 
@@ -578,6 +603,47 @@ fn invalid_judging_is_a_schema_error_for_inspection_and_execution() {
                 "{output:?}"
             );
             fixture.no_admission(&sequence);
+        }
+    }
+}
+
+#[test]
+fn interactive_checker_presence_errors_are_phase_two_refusals() {
+    for (checking, checker, message) in [
+        (
+            "interactor",
+            "checker = { program = 'missing-checker', profile = 'simple' }\n",
+            "checker is not allowed for this judging kind/checking",
+        ),
+        ("checker", "", "required field checker"),
+        ("interactor+checker", "", "required field checker"),
+    ] {
+        let fixture = Fixture::new();
+        fixture.problem(&format!("[check]\nkind = 'interactive'\n{checker}[check.interactive]\nchecking = '{checking}'\ninteractor = {{ program = 'missing-interactor', profile = 'testlib' }}\n"));
+        let sequence = fs::read(fixture.path(".cpforge/job-seq")).unwrap();
+        for args in [
+            vec!["--problem", "A", "config", "check"],
+            vec!["--problem", "A", "test", "--json"],
+        ] {
+            let output = fixture.run(&args);
+            assert_eq!(output.status.code(), Some(7), "{args:?}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(message), "{checking}: {stderr}");
+            assert!(stderr.contains("check.checker"), "{stderr}");
+            assert!(stderr.contains("problem.toml"), "{stderr}");
+            if args[2] == "test" {
+                let doc = document(&output);
+                assert_eq!(doc["refusal"]["class"], "config");
+                let diagnostic = doc["refusal"]["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|d| d["message"] == message)
+                    .unwrap();
+                assert_eq!(diagnostic["key"], "check.checker");
+            }
+            fixture.no_admission(&sequence);
+            assert!(!fixture.path(".cpforge/lock").exists());
         }
     }
 }

@@ -59,6 +59,35 @@ impl Fixture {
         };
         self.write("problems/A/problem.toml", &format!("schema = 1\n[problem]\nid = 'local:A'\nkind = 'interactive'\n[config]\nlanguage = 'sol'\n[check]\nkind = 'interactive'\n{checker}{check_extra}\n[check.interactive]\nchecking = '{checking}'\ninteractor = {{ sources = ['interactor.int'], language = 'int', profile = 'testlib' }}\n{settings}\n"));
     }
+    fn testlib_interactor(&self, scenario: &str) {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("testlib");
+        let compiled = Command::new(if cfg!(target_os = "macos") {
+            "c++"
+        } else {
+            "g++"
+        })
+        .args(["-std=gnu++17", "-O0"])
+        .arg(format!("-DCPF_SCENARIO=\"{scenario}\""))
+        .arg("-I")
+        .arg(&fixtures)
+        .arg(fixtures.join("lifecycle.cpp"))
+        .arg("-o")
+        .arg(self.path("problems/A/interactor.int"))
+        .output()
+        .unwrap();
+        assert!(compiled.status.success(), "{compiled:?}");
+        let problem = fs::read_to_string(self.path("problems/A/problem.toml")).unwrap();
+        self.write(
+            "problems/A/problem.toml",
+            &problem.replace(
+                "sources = ['interactor.int'], language = 'int', profile = 'testlib'",
+                "program = 'interactor.int', profile = 'testlib'",
+            ),
+        );
+    }
     fn command(&self, args: &[&str], settings: &[(&str, &str)]) -> Command {
         self.command_for("A", args, settings)
     }
@@ -235,6 +264,44 @@ fn verdict(report: &Value) -> &Value {
 }
 
 #[test]
+fn interactive_build_and_building_commands_build_the_solution_target() {
+    let f = Fixture::new();
+    let executable = serde_json::to_string(&fixture_path().to_string_lossy()).unwrap();
+    let workspace = fs::read_to_string(f.path("cpforge.toml"))
+        .unwrap()
+        .replacen("build = false", "artifacts = { file = 'solution' }", 1)
+        .replacen(
+            &format!("argv = [{executable}, 'session-solution'"),
+            "argv = ['{artifact}', 'session-solution'",
+            1,
+        );
+    f.write("cpforge.toml", &workspace);
+    f.append("cpforge.toml", "\n[languages.sol.build]\nargv = ['sh', '-c', 'cp \"$1\" \"$2\" && chmod +x \"$2\"', 'sh', '{source}', '{artifact}']\n[commands.building]\nneeds_build = true\nargv = ['sh', '-c', 'printf built']\n");
+    let problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    f.write(
+        "problems/A/problem.toml",
+        &problem.replace(
+            "sources = ['interactor.int'], language = 'int', profile = 'testlib'",
+            "program = 'missing-interactor', profile = 'testlib'",
+        ),
+    );
+    f.declare(&["sol"], &[]);
+    for args in [vec!["build", "--json"], vec!["cmd", "building", "--json"]] {
+        let output = f.run(&args, &[]);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        wire::read::read_document_kind(&output.stdout).unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["outcome"], "finished");
+        assert_eq!(report["build"]["result"]["kind"], "succeeded");
+        assert!(report["tests"].as_array().unwrap().is_empty());
+        assert!(report["roles"].as_array().unwrap().is_empty());
+    }
+    let output = f.run(&["run"], &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+}
+
+#[test]
 fn real_testlib_adaptive_accept_reject_and_score() {
     // Compile the committed testlib fixtures with the platform's C++ compiler;
     // execution and role capture still go through cpf test.
@@ -290,86 +357,99 @@ fn real_testlib_adaptive_accept_reject_and_score() {
 
 #[test]
 fn solution_tle_wins_over_the_interactors_later_eof_rejection() {
-    let f = Fixture::new();
-    f.language("hold", "eof-wa", "accepted", "");
-    let output = f.run(&["test", "--deadline", "150ms", "--json"], &[]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(verdict(&report), "wall_deadline");
-    let facts = report["tests"][0]["session"]["facts"].as_array().unwrap();
-    assert!(
-        facts
-            .iter()
-            .any(|f| f["kind"] == "validation_done"
+    for testlib in [false, true] {
+        let f = Fixture::new();
+        f.language("hold", "eof-wa", "accepted", "");
+        if testlib {
+            f.testlib_interactor("eof-wa");
+        }
+        let output = f.run(&["test", "--deadline", "150ms", "--json"], &[]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(verdict(&report), "wall_deadline");
+        let facts = report["tests"][0]["session"]["facts"].as_array().unwrap();
+        assert!(
+            facts.iter().any(|f| f["kind"] == "validation_done"
                 && f["outcome"]["result"]["fail"] == "wrong_answer"),
-        "{report}"
-    );
+            "{report}"
+        );
+    }
 }
 
 #[test]
 fn sigpipe_requires_the_early_reader_close_declaration() {
-    for (enabled, code, expected) in [(true, 0, "passed"), (false, 1, "signal")] {
-        let f = Fixture::new();
-        f.language("sigpipe", "accepted", "accepted", "");
-        f.problem("interactor", "", &format!("early_reader_close = {enabled}"));
-        let report = f.report(code, &[]);
-        assert_eq!(verdict(&report), expected);
-        assert_eq!(report["tests"][0]["session"]["sigpipe_normalised"], enabled);
+    for testlib in [false, true] {
+        for (enabled, code, expected) in [(true, 0, "passed"), (false, 1, "signal")] {
+            let f = Fixture::new();
+            f.language("sigpipe", "accepted", "accepted", "");
+            f.problem("interactor", "", &format!("early_reader_close = {enabled}"));
+            if testlib {
+                f.testlib_interactor("accepted");
+            }
+            let report = f.report(code, &[]);
+            assert_eq!(verdict(&report), expected);
+            assert_eq!(report["tests"][0]["session"]["sigpipe_normalised"], enabled);
+        }
     }
 }
 
 #[test]
 fn peer_allowance_each_way_and_idle_have_their_own_results() {
-    for (solution, interactor, code, expected, reason) in [
-        (
-            "hold",
-            "immediate",
-            1,
-            "wall_deadline",
-            "peer_allowance_expired",
-        ),
-        (
-            "exchange-exit",
-            "hold",
-            5,
-            "checker_failed",
-            "peer_allowance_expired",
-        ),
-        ("hold", "hold-before-dialogue", 1, "idle", "idle"),
-    ] {
-        let f = Fixture::new();
-        f.language(solution, interactor, "accepted", "");
-        f.problem(
-            "interactor",
-            "",
-            if reason == "idle" {
-                "idle_s = '1s'"
-            } else {
-                "peer_allowance_s = '150ms'"
-            },
-        );
-        let report = f.report(code, &[]);
-        assert_eq!(verdict(&report), expected);
-        assert!(
-            report["tests"][0]["session"]["facts"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|f| f["cause"]["kind"] == reason)
-        );
-        if reason == "idle" {
-            assert_eq!(report["tests"][0]["session"]["idle"]["limit_us"], "1000000");
-        }
-        let human = f.run(&["test"], &[]);
-        let stderr = String::from_utf8_lossy(&human.stderr);
-        if solution == "hold" && reason != "idle" {
-            assert!(
-                stderr.contains("did not exit after the interactor finished"),
-                "{stderr}"
+    for testlib in [false, true] {
+        for (solution, interactor, code, expected, reason) in [
+            (
+                "hold",
+                "immediate",
+                1,
+                "wall_deadline",
+                "peer_allowance_expired",
+            ),
+            (
+                "exchange-exit",
+                "hold",
+                5,
+                "checker_failed",
+                "peer_allowance_expired",
+            ),
+            ("hold", "hold-before-dialogue", 1, "idle", "idle"),
+        ] {
+            let f = Fixture::new();
+            f.language(solution, interactor, "accepted", "");
+            f.problem(
+                "interactor",
+                "",
+                if reason == "idle" {
+                    "idle_s = '1s'"
+                } else {
+                    "peer_allowance_s = '150ms'"
+                },
             );
-        }
-        if reason == "idle" {
-            assert!(stderr.contains("no successful forwarding"), "{stderr}");
+            if testlib {
+                f.testlib_interactor(interactor);
+            }
+            let report = f.report(code, &[]);
+            assert_eq!(verdict(&report), expected);
+            assert!(
+                report["tests"][0]["session"]["facts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["cause"]["kind"] == reason)
+            );
+            if reason == "idle" {
+                assert_eq!(report["tests"][0]["session"]["idle"]["limit_us"], "1000000");
+            }
+            let human = f.run(&["test"], &[]);
+            let stderr = String::from_utf8_lossy(&human.stderr);
+            if solution == "hold" && reason != "idle" {
+                assert!(
+                    stderr.contains("did not exit after the interactor finished"),
+                    "{stderr}"
+                );
+            }
+            if reason == "idle" {
+                assert!(stderr.contains("no successful forwarding"), "{stderr}");
+            }
         }
     }
 }
@@ -397,6 +477,103 @@ fn direct_mode_has_unavailable_counters_and_refuses_an_idle_watchdog() {
     let refused = f.run(&["test", "--json"], &[]);
     assert_eq!(refused.status.code(), Some(7), "{refused:?}");
     assert_eq!(fs::read(f.path(".cpforge/job-seq")).unwrap(), sequence);
+}
+
+#[test]
+fn solution_descriptors_are_not_terminals_and_waiting_consumes_its_deadline() {
+    for mode in ["relay", "direct"] {
+        let f = Fixture::new();
+        f.problem("interactor", "", &format!("mode = '{mode}'"));
+        let report = f.report(0, &[]);
+        assert_eq!(
+            fs::read_to_string(f.run_path(&report, 0).join("cwd").join("terminals.txt")).unwrap(),
+            "[false, false, false]"
+        );
+
+        // S is blocked reading from I throughout its wall deadline. No relay
+        // overhead or time spent waiting for I may be subtracted from it.
+        f.language("echo", "hold-before-dialogue", "accepted", "");
+        let output = f.run(&["test", "--deadline", "1s", "--json"], &[]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        wire::read::read_document_kind(&output.stdout).unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(verdict(&report), "wall_deadline");
+        let session = &report["tests"][0]["session"];
+        assert_eq!(session["deadlines"]["solution_us"], "1000000");
+        let elapsed = session["timing"]["elapsed_us"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!(elapsed >= 1_000_000, "{session}");
+        for execution in report["executions"].as_array().unwrap() {
+            let wall = execution["summary"]["timing"]["wall_us"]
+                .as_str()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap();
+            assert!(wall >= 1_000_000, "{execution}");
+            // The session spans both processes and includes relay/wait time;
+            // subtracting either role's wait would under-report its wall time.
+            assert!(elapsed >= wall, "{session}: {execution}");
+        }
+        assert_eq!(report["executions"][0]["summary"]["deadline_us"], "1000000");
+        assert!(
+            session["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|fact| fact["kind"] == "stop_requested"
+                    && fact["role"] == "solution"
+                    && fact["cause"]["kind"] == "own_limit"
+                    && fact["cause"]["limit"] == "wall"),
+            "{session}"
+        );
+        assert_eq!(
+            fs::read_to_string(f.run_path(&report, 0).join("cwd").join("terminals.txt")).unwrap(),
+            "[false, false, false]"
+        );
+    }
+}
+
+#[test]
+fn ordinary_sessions_draw_independent_seeds_for_every_test_and_role() {
+    let f = Fixture::new();
+    f.append("problems/A/tests.toml", "\n[[test]]\nid = 'b'\ninput = 'tests/b.in'\nanswer = 'tests/b.ans'\norigin = 'custom'\nenabled = true\n");
+    f.write("problems/A/tests/b.in", "input\n");
+    f.write("problems/A/tests/b.ans", "answer\n");
+    f.problem("interactor", "", "solution_seed = 'env'");
+    let problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    f.write(
+        "problems/A/problem.toml",
+        &problem.replace("profile = 'testlib'", "profile = 'testlib', seed = 'env'"),
+    );
+    let mut draws = std::collections::BTreeSet::new();
+    // Two jobs, each with two ordinary sessions and two independently seeded roles.
+    for _ in 0..2 {
+        let report = f.report(0, &[]);
+        assert_eq!(report["tests"].as_array().unwrap().len(), 2);
+        for test in report["tests"].as_array().unwrap() {
+            let first = usize::try_from(test["executions"]["first"].as_u64().unwrap()).unwrap();
+            for (offset, role) in ["solution", "interactor"].iter().enumerate() {
+                let recorded = &test["session"]["seeds"][*role];
+                assert_eq!(recorded["kind"], "env");
+                let value = recorded["value"].as_str().unwrap();
+                value.parse::<u64>().unwrap();
+                assert!(draws.insert(value.to_owned()), "reused seed: {report}");
+                assert_eq!(
+                    fs::read_to_string(
+                        f.run_path(&report, first + offset)
+                            .join("cwd")
+                            .join("received-seed.txt")
+                    )
+                    .unwrap(),
+                    value
+                );
+            }
+        }
+    }
+    assert_eq!(draws.len(), 8);
 }
 
 #[test]
@@ -751,31 +928,37 @@ fn transcripts_are_removed_for_success_and_kept_for_failure_and_gaps() {
 
 #[test]
 fn tout_is_validated_and_the_follow_up_checker_gets_its_private_copy() {
-    for (scenario, reason) in [
-        ("deleted", "tout_missing"),
-        ("overflow", "tout_too_large"),
-        ("symlink", "tout_not_regular"),
-        ("unreadable", "tout_unreadable"),
-    ] {
-        let f = Fixture::new();
-        f.language("echo", scenario, "accepted", "");
-        f.problem("checker", "", "");
-        let report = f.report(5, &[]);
-        let session = &report["tests"][0]["session"];
-        assert_eq!(session["verdict"]["class"], "artefact_invalid");
-        assert_eq!(session["verdict"]["reason"], reason);
-        assert_eq!(session["verdict"]["role"], "interactor");
-        assert!(
-            !session["facts"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|f| f["kind"] == "infrastructure")
-        );
-        assert_eq!(
-            report["executions"][2]["coverage"]["reason"],
-            "not_eligible"
-        );
+    for checking in ["interactor", "checker", "interactor+checker"] {
+        for (scenario, reason) in [
+            ("deleted", "tout_missing"),
+            ("overflow", "tout_too_large"),
+            ("symlink", "tout_not_regular"),
+            ("unreadable", "tout_unreadable"),
+        ] {
+            let f = Fixture::new();
+            f.language("echo", scenario, "accepted", "");
+            f.problem(checking, "", "");
+            let report = f.report(5, &[]);
+            let session = &report["tests"][0]["session"];
+            assert_eq!(session["verdict"]["class"], "artefact_invalid");
+            assert_eq!(session["verdict"]["reason"], reason);
+            assert_eq!(session["verdict"]["role"], "interactor");
+            assert!(
+                !session["facts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["kind"] == "infrastructure")
+            );
+            if checking != "interactor" {
+                assert_eq!(
+                    report["executions"][2]["coverage"]["reason"],
+                    "not_eligible"
+                );
+            } else {
+                assert_eq!(report["executions"].as_array().unwrap().len(), 2);
+            }
+        }
     }
     for checking in ["checker", "interactor+checker"] {
         let f = Fixture::new();

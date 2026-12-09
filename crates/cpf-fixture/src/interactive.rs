@@ -1,6 +1,6 @@
 //! Solutions for real connected CLI tests.
 use std::fs;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::time::Duration;
 
 pub(crate) fn run(args: &[String]) -> i32 {
@@ -21,6 +21,20 @@ fn solution(args: &[String]) -> io::Result<()> {
     let mut environment: Vec<_> = std::env::vars_os().collect();
     environment.sort();
     fs::write("environment.txt", format!("{environment:?}"))?;
+    fs::write(
+        "terminals.txt",
+        format!(
+            "{:?}",
+            [
+                io::stdin().is_terminal(),
+                io::stdout().is_terminal(),
+                io::stderr().is_terminal()
+            ]
+        ),
+    )?;
+    if let Ok(seed) = std::env::var("CPF_SEED_SOLUTION") {
+        fs::write("received-seed.txt", seed)?;
+    }
     #[cfg(unix)]
     {
         let mut kinds = Vec::new();

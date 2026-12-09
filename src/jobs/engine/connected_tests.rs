@@ -1237,3 +1237,7 @@ fn pinned_testlib_interactor_and_followup() {
         })
     });
 }
+
+#[cfg(feature = "storage-test-hooks")]
+#[path = "interactive_creation_tests.rs"]
+mod interactive_creation_tests;

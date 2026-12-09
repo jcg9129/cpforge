@@ -33,6 +33,9 @@ fn judge(args: &[String]) -> io::Result<i32> {
         "environment.txt",
         format!("{:?}", std::env::vars_os().collect::<Vec<_>>()),
     )?;
+    if let Ok(seed) = std::env::var("CPF_SEED_INTERACTOR") {
+        fs::write("received-seed.txt", seed)?;
+    }
     // A simple validator receives only its private input path, including when
     // its outcome is invalid. Step scripts parse every argument as a command.
     if args.first().is_some_and(|s| s == "validator") {

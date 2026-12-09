@@ -171,16 +171,17 @@ fn caps_are_phase_three_exit_seven_in_required_precedence() {
             wire::report_reservation(bounds.planned, 1001, 0, None).unwrap()
         );
     }
-    assert!(plan::judging_supported(Some(&compare)));
-    assert!(plan::judging_supported(Some(&check)));
-    // Both batch profiles are open; interactors remain refused.
+    // Both batch profiles can be planned.
     for declaration in [
         "[check]\nkind = 'checker'\nchecker = { program = 'validator.exe', profile = 'testlib' }",
         "[check]\nvalidator = { program = 'validator.exe', profile = 'testlib' }",
         "[check]\nkind = 'checker'\nchecker = { sources = ['checker.py'], language = 'python', profile = 'simple' }\nvalidator = { program = 'validator.exe', profile = 'testlib' }",
     ] {
-        let (_, supported) = config(&f, "python", declaration);
-        assert!(plan::judging_supported(Some(&supported)), "{declaration}");
+        let (target, supported) = config(&f, "python", declaration);
+        assert!(
+            plan::plan_test_job(&target, Some(&supported), 1, 0, false, &job).is_ok(),
+            "{declaration}"
+        );
     }
     assert!(!job.exists());
     assert!(!f.path(".cpforge/runs").exists());
@@ -200,7 +201,6 @@ fn interactive_plans_include_the_connected_pair_and_follow_up_checker() {
         "[check]\nkind = 'interactive'\nchecker = { program = 'validator.exe', profile = 'simple' }\n[check.interactive]\nchecking = 'checker'\ninteractor = { sources = ['checker.cpp'], language = 'cpp', profile = 'testlib' }",
     );
     let job = f.path("never-allocated");
-    assert!(!plan::judging_supported(Some(&check)));
     let planned = plan::plan_test_job(&target, Some(&check), 1, 0, false, &job).unwrap();
     assert!(planned.shape.interactive);
     assert_eq!(planned.shape.judges, 2);

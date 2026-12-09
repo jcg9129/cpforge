@@ -1,9 +1,8 @@
 # Configuring judging
 
-`cpf test` builds the selected batch solution and judges its registered tests
+`cpf test` builds the selected solution and judges its registered tests
 on Linux and macOS. Windows refuses process execution with exit status 10.
-Interactive judging is not available yet: interactive problems refuse with
-exit status 7.
+Interactive problems run the solution and interactor as a connected pair.
 
 The examples below are separate edits to an existing `problem.toml`.
 `[check]` lives beside `[problem]` and `[config]`; merge keys into existing
@@ -118,6 +117,43 @@ takes the minimum. A test without a score makes the aggregate incomplete,
 and no tests gives `no_tests`. Checker failures have no score.
 The default `scoring = "pass_fail"` rejects a points outcome as an
 unsupported protocol. Points tables are invalid with `kind = "compare"`.
+
+## Interactive tests and adaptive correctness
+
+An interactive problem declares `[check] kind = "interactive"` and an
+interactor in `[check.interactive]`. `checking` selects `interactor`,
+`checker`, or `interactor+checker`; the latter two require `[check] checker`.
+`cpf test` runs each test in a fresh session. `cpf interactor-test` checks
+only the known-good and known-bad solutions declared in
+`[check.interactor_test]`.
+
+Adaptive correctness is the problem author's contract. Document it in the
+problem's `interactor.md`; cpf does not verify it. Passing
+`cpf interactor-test` does not prove the contract. Copy this template and
+replace the bracketed text:
+
+```markdown
+# Interactor contract
+
+## Allowed response space
+[Define legal queries, responses, query limits, and how each adaptive
+response preserves at least one valid answer consistent with the dialogue.]
+
+## Acceptance rule
+[Define when the solution is accepted or scored, including termination and
+any follow-up checker. Where required, the dialogue uniquely determines
+the answer; state how that condition is established.]
+
+## Seeds used
+- Interactor: [none, seed = "env" using CPF_SEED_INTERACTOR, or seed = "argv"
+  through a wrapper that removes the seed before testlib registration; explain its use].
+- Solution: [none, or solution_seed = "env" using CPF_SEED_SOLUTION; explain its use].
+- Generator (if used): [argv seed; explain its use].
+- [List other randomness and external state, if any.]
+
+cpf does not verify this contract. cpf interactor-test only checks declared
+solutions; passing those checks does not prove adaptive correctness.
+```
 
 ## File-based input and output
 

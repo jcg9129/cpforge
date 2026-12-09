@@ -1150,8 +1150,7 @@ fn plan_invocation(
     } else {
         None
     };
-    let metadata = selected.as_ref().map(problem_metadata).transpose()?;
-    let presentation = metadata.as_ref().map(|m| m.presentation.clone());
+    let presentation = selected.as_ref().map(problem_metadata).transpose()?;
     refusal.problem =
         selected
             .as_ref()
@@ -1188,36 +1187,31 @@ fn plan_invocation(
         .as_ref()
         .is_none_or(|p| p.needs_build.value || p.for_each_test.value)
     {
-        if let Some(presentation) = presentation.as_ref().filter(|r| {
-            r.problem_kind != "batch"
-                && !(matches!(command.kind(), JobKind::Test | JobKind::Stress)
-                    && r.problem_kind == "interactive")
-        }) {
+        if let Some(presentation) = presentation
+            .as_ref()
+            .filter(|r| !matches!(r.problem_kind.as_str(), "batch" | "interactive"))
+        {
             return Err(Error::Config(format!(
                 "problem kind {:?}: build/test/run unsupported in this version",
                 presentation.problem_kind
             )));
         }
-        if !matches!(command.kind(), JobKind::Test | JobKind::Stress)
-            && !crate::jobs::plan::judging_supported(
-                config.judging().map_err(|e| Error::Config(e.to_string()))?,
-            )
-        {
-            let key = metadata
+        if named.as_ref().is_some_and(|p| p.for_each_test.value)
+            && (presentation
                 .as_ref()
-                .and_then(|m| m.judging_key)
-                .unwrap_or("check");
-            return Err(Error::Config(format!(
-                "{}: {key}: build/test/run unsupported in this version",
-                selected
-                    .as_ref()
-                    .expect("problem metadata")
-                    .dir
-                    .join("problem.toml")
-                    .display()
-            )));
+                .is_some_and(|r| r.problem_kind == "interactive")
+                || config
+                    .judging()
+                    .map_err(|e| Error::Config(e.to_string()))?
+                    .is_some_and(|c| c.kind.value == crate::report::CheckMode::Interactive))
+        {
+            return Err(Error::Config(
+                "cmd with for_each_test on an interactive problem is unsupported in this version"
+                    .into(),
+            ));
         }
     }
+
     let needs_target = named.as_ref().is_none_or(|p| {
         p.needs_build.value
             || p.stage
@@ -1592,12 +1586,7 @@ fn command_request(
     })
 }
 
-struct ProblemMetadata {
-    presentation: ReportPresentation,
-    judging_key: Option<&'static str>,
-}
-
-fn problem_metadata(selected: &Selected) -> Result<ProblemMetadata, Error> {
+fn problem_metadata(selected: &Selected) -> Result<ReportPresentation, Error> {
     let path = selected.dir.join("problem.toml");
     let record = crate::storage::read_user_record(&path, 1, |document| {
         let kind = document.get("problem").and_then(|p| p.get("kind"));
@@ -1605,35 +1594,11 @@ fn problem_metadata(selected: &Selected) -> Result<ProblemMetadata, Error> {
             .map(|v| v.as_str().ok_or("problem.kind must be a string"))
             .transpose()?
             .unwrap_or("batch");
-        // Diagnostic location only; jobs::plan::judging_supported owns the gate.
-        let judging_key = document.get("check").and_then(|check| {
-            if !check.is_table_like() {
-                return Some("check");
-            }
-            if check
-                .get("kind")
-                .is_some_and(|v| v.as_str() != Some("compare"))
-            {
-                return Some("check.kind");
-            }
-            [
-                ("checker", "check.checker"),
-                ("validator", "check.validator"),
-                ("interactor", "check.interactor"),
-                ("interactive", "check.interactive"),
-                ("interactor_test", "check.interactor_test"),
-            ]
-            .into_iter()
-            .find_map(|(key, path)| check.get(key).map(|_| path))
-        });
-        Ok::<_, String>(ProblemMetadata {
-            presentation: ReportPresentation {
-                problem_name: selected.identity.name().as_str().into(),
-                problem_kind: kind.into(),
-                target_name: None,
-                published_limits: None,
-            },
-            judging_key,
+        Ok::<_, String>(ReportPresentation {
+            problem_name: selected.identity.name().as_str().into(),
+            problem_kind: kind.into(),
+            target_name: None,
+            published_limits: None,
         })
     });
     selection::record_result(record)
