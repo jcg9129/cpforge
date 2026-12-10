@@ -405,7 +405,12 @@ async fn removal_rows() {
     let (tests, aggregates) = report_populations(probe.kind, &probe.plan, 4);
     let report_bytes =
         report::wire::report_reservation(4, tests, aggregates, probe.report_shape).unwrap();
-    let limit = baseline.retained + report_bytes + 3 * METADATA + 3 * 4096 + 2 * (6 + 4);
+    let limit = baseline.retained
+        + report_bytes
+        + METADATA
+        + 2 * PERSISTENCE_METADATA
+        + 3 * 4096
+        + 2 * (6 + 4);
     drop(probe);
     let f = Fixture::new();
     let job = engine(&f, 4, true, limit);

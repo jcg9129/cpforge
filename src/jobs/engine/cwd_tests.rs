@@ -1330,8 +1330,12 @@ fn failed_io_scratch_unlinks_retain_only_the_copies_still_present() {
                 // MemoryPersistence owns each completed run's metadata allowance
                 // until W. Leave room for the third allowance, all its streams,
                 // and exactly two kept staged inputs plus their extracted outputs.
-                let limit =
-                    baseline.retained + report_bytes + 3 * METADATA + 3 * 4096 + 2 * (input + 4);
+                let limit = baseline.retained
+                    + report_bytes
+                    + METADATA
+                    + 2 * PERSISTENCE_METADATA
+                    + 3 * 4096
+                    + 2 * (input + 4);
                 drop(probe);
                 let f = Fixture::new();
                 let mut engine =
