@@ -14,6 +14,10 @@ use tokio::sync::oneshot;
 mod ready_support;
 use ready_support::{Fixture, Tools};
 
+// Linux gives 4 KiB of each admission's metadata to the cgroup resource
+// guard. Once that guard drops, persistence owns only the remaining bytes.
+const PERSISTENCE_METADATA: u64 = METADATA - if cfg!(target_os = "linux") { 4096 } else { 0 };
+
 fn runtime<T>(future: impl Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1170,7 +1174,7 @@ fn late_internal_failure_preserves_primary_and_disables_hook_starts() {
 fn settlement_waits_outside_verdict_lock_and_keeps_reservations() {
     struct PersistenceGate {
         memory: MemoryPersistence,
-        entered: Option<oneshot::Sender<()>>,
+        entered: Option<oneshot::Sender<(usize, u64)>>,
         resume: Option<oneshot::Receiver<()>>,
     }
     impl Persistence for PersistenceGate {
@@ -1182,7 +1186,6 @@ fn settlement_waits_outside_verdict_lock_and_keeps_reservations() {
             executions: &'a mut [ExecutionReport],
         ) -> JobFuture<'a, Vec<Warning>> {
             Box::pin(async move {
-                assert_eq!(self.memory.pending.len(), 2);
                 let total: u64 = self
                     .memory
                     .pending
@@ -1190,14 +1193,19 @@ fn settlement_waits_outside_verdict_lock_and_keeps_reservations() {
                     .filter_map(|p| p.metadata.as_ref())
                     .map(Reservation::bytes)
                     .sum();
-                assert_eq!(total, METADATA);
-                self.entered.take().unwrap().send(()).unwrap();
+                // Engine catches settlement panics. Assert in the driver so a
+                // failed expectation cannot strand it waiting for this signal.
+                self.entered
+                    .take()
+                    .unwrap()
+                    .send((self.memory.pending.len(), total))
+                    .unwrap();
                 self.resume.take().unwrap().await.unwrap();
                 self.memory.settle(executions).await
             })
         }
     }
-    runtime(async {
+    run_test(move || async move {
         let f = Fixture::new();
         let engine = test_engine(&f, "python", 1);
         let cancel = engine.cancellation();
@@ -1212,7 +1220,9 @@ fn settlement_waits_outside_verdict_lock_and_keeps_reservations() {
         let mut hooks = NoHooks;
         let (report, ()) =
             tokio::join!(engine.run(&mut fake, &mut persistence, &mut hooks), async {
-                wait.await.unwrap();
+                let (pending, reserved) = wait.await.unwrap();
+                assert_eq!(pending, 2);
+                assert_eq!(reserved, PERSISTENCE_METADATA);
                 cancel.request_cancel(CancelSource::Api);
                 resume.send(()).unwrap();
             });

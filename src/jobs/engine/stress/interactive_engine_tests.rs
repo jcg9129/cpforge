@@ -81,7 +81,7 @@ impl RetirementHooks for MemoryRecords {
                 error: None,
             };
             let bytes = report::wire::encode_record(&report::wire::Record {
-                platform: "macos",
+                platform: "unix",
                 spec: &spec,
                 execution: run.record.as_ref(),
             })

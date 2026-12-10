@@ -1457,8 +1457,8 @@ fn st_l23_engine_saved_iterations_preserve_one_persistence_tail() {
         let signal = enqueued.clone();
         let done = Arc::new(tokio::sync::Notify::new());
         let retired = done.clone();
-        let tail = Arc::new(Mutex::new(None));
-        let samples = tail.clone();
+        let observations = Arc::new(Mutex::new(Vec::new()));
+        let samples = observations.clone();
         let accounting = budget.clone();
         let engine = Engine::stress(ready, req).unwrap().observe(move |point| {
             if point
@@ -1470,35 +1470,12 @@ fn st_l23_engine_saved_iterations_preserve_one_persistence_tail() {
                 signal.notify_one();
             }
             if let Point::StressRetired { iteration, debug } = point {
-                assert_eq!(
-                    (
-                        debug.live_iterations,
-                        debug.records,
-                        debug.specs,
-                        debug.metadata_reserved
-                    ),
-                    (0, 0, 0, 0)
-                );
-                let state = debug.persistence;
-                if iteration >= 2 {
-                    assert_eq!(
-                        (
-                            state.pending_cells,
-                            state.queued_artifacts,
-                            state.tail_artifacts
-                        ),
-                        (0, 0, 15)
-                    );
-                    assert_eq!(state.tail_reserved, 5 << 20);
-                    assert!(state.tail_charges <= 2 << 20);
-                    assert_eq!(accounting.usage().reserved, (2 + 5) << 20);
-                    let mut first = samples.lock().unwrap();
-                    if let Some(first) = *first {
-                        assert_eq!(state, first);
-                    } else {
-                        *first = Some(state);
-                    }
-                }
+                // Observer panics become engine evidence. Collect here and
+                // assert after the driver has released the controlled writer.
+                samples
+                    .lock()
+                    .unwrap()
+                    .push((iteration, debug, accounting.usage().reserved));
                 if iteration == 12 {
                     retired.notify_one();
                 }
@@ -1535,6 +1512,42 @@ fn st_l23_engine_saved_iterations_preserve_one_persistence_tail() {
             engine.run_stress(&mut fake, &mut persistence, &mut hooks),
             driver
         );
+        let tail = {
+            let mut tail = None;
+            let observations = observations.lock().unwrap();
+            assert_eq!(observations.len(), 13);
+            for (iteration, debug, reserved) in observations.iter() {
+                assert_eq!(
+                    (
+                        debug.live_iterations,
+                        debug.records,
+                        debug.specs,
+                        debug.metadata_reserved
+                    ),
+                    (0, 0, 0, 0)
+                );
+                if *iteration >= 2 {
+                    let state = debug.persistence;
+                    assert_eq!(
+                        (
+                            state.pending_cells,
+                            state.queued_artifacts,
+                            state.tail_artifacts
+                        ),
+                        (0, 0, 15)
+                    );
+                    assert_eq!(state.tail_reserved, 5 * PERSISTENCE_METADATA);
+                    assert!(state.tail_charges <= 2 << 20);
+                    assert_eq!(*reserved, (2 << 20) + 5 * PERSISTENCE_METADATA);
+                    if let Some(first) = tail {
+                        assert_eq!(state, first);
+                    } else {
+                        tail = Some(state);
+                    }
+                }
+            }
+            tail.unwrap()
+        };
         assert_eq!(hooks.0, 13);
         let summary = stress(&report);
         assert_eq!(summary.counters.retired, 13);
@@ -1569,7 +1582,7 @@ fn st_l23_engine_saved_iterations_preserve_one_persistence_tail() {
             + 5 * (3 * 8192
                 + 64 * 1024
                 + b"record finalized\ncleanup: Confirmed\nkill attempts: 0\n".len());
-        assert_eq!(tail.lock().unwrap().unwrap().tail_charges, expected_charges);
+        assert_eq!(tail.tail_charges, expected_charges);
         let retained = budget.usage().retained;
         tokio::time::timeout(Duration::from_secs(5), async {
             while !persistence.join_finished_writer() {
