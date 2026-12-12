@@ -150,9 +150,6 @@ pub fn cpu_limit_evidence(
     let super::Termination::Signalled { signal, .. } = status else {
         return None;
     };
-    if !matches!(signal, SIGXCPU | SIGKILL) {
-        return None;
-    }
     let soft = limits.iter().find_map(|limit| {
         matches!(limit.configured, LocalLimit::CpuTime { .. })
             .then_some(limit.installed.zip(limit.effective_soft))
@@ -161,7 +158,18 @@ pub fn cpu_limit_evidence(
             .map(|(_, soft)| soft)
     })?;
     let cpu_us = cpu_us?;
-    (cpu_us >= soft.checked_mul(1_000_000)?).then_some(CpuLimitEvidence { signal, cpu_us })
+    (cpu_us >= cpu_limit_threshold(soft, signal)?).then_some(CpuLimitEvidence { signal, cpu_us })
+}
+
+/// SIGXCPU accounting can precede the soft limit by a scheduler tick.
+/// SIGKILL is delivered at the hard limit and retains the full soft threshold.
+pub(crate) fn cpu_limit_threshold(soft_seconds: u64, signal: i32) -> Option<u64> {
+    let soft_us = soft_seconds.checked_mul(1_000_000)?;
+    match signal {
+        SIGXCPU => Some(soft_us.saturating_sub(100_000)),
+        SIGKILL => Some(soft_us),
+        _ => None,
+    }
 }
 
 /// Checked page rounding shared by planning and installation.
@@ -606,12 +614,24 @@ mod tests {
                 signal,
                 core_dumped: false,
             };
-            for usage in [None, Some(1_999_999), Some(2_000_000)] {
+            for (usage, soft_qualifies, hard_qualifies) in [
+                (None, false, false),
+                (Some(1_899_999), false, false),
+                (Some(1_900_000), true, false),
+                (Some(1_999_749), true, false),
+                (Some(1_999_999), true, false),
+                (Some(2_000_000), true, true),
+            ] {
                 for requested in [false, true] {
                     assert_eq!(
                         cpu_limit_evidence(std::slice::from_ref(&limit), status, requested, usage)
                             .is_some(),
-                        !requested && usage == Some(2_000_000)
+                        !requested
+                            && if signal == SIGXCPU {
+                                soft_qualifies
+                            } else {
+                                hard_qualifies
+                            }
                     );
                 }
             }
@@ -629,6 +649,27 @@ mod tests {
                     .is_none()
             );
         }
+        let one_second = InstalledLimit {
+            configured: LocalLimit::CpuTime { seconds: 1 },
+            normalised: 1,
+            installed: Some(1),
+            effective_soft: Some(1),
+            effective_hard: Some(2),
+            ..limit
+        };
+        let status = crate::supervisor::Termination::Signalled {
+            signal: SIGXCPU,
+            core_dumped: false,
+        };
+        assert_eq!(
+            cpu_limit_evidence(&[one_second], status, false, Some(999_749)),
+            Some(CpuLimitEvidence {
+                signal: SIGXCPU,
+                cpu_us: 999_749
+            })
+        );
+        assert_eq!(cpu_limit_threshold(u64::MAX, SIGXCPU), None);
+        assert_eq!(cpu_limit_threshold(u64::MAX, SIGKILL), None);
         assert_eq!(
             requested_metrics(&[], &[LocalLimit::CpuTime { seconds: 2 }]),
             [MetricKind::CpuTime]

@@ -1187,6 +1187,7 @@ fn verdict_rows() -> Vec<(&'static str, ExecutionResult, CheckOutcome, TestVerdi
             RunClass::WallDeadline => TestVerdict::WallDeadline,
             RunClass::OutputBudget { .. } => TestVerdict::OutputBudget,
             RunClass::MemoryLimit => TestVerdict::MemoryLimit,
+            RunClass::CpuTimeLimit => TestVerdict::CpuTimeLimit,
             RunClass::Signal { .. } => TestVerdict::Signal,
             RunClass::NonzeroExit { .. } => TestVerdict::NonzeroExit,
             _ => continue,
@@ -2218,6 +2219,7 @@ fn coverage_counts_fixtures() {
         TestVerdict::WallDeadline,
         TestVerdict::OutputBudget,
         TestVerdict::MemoryLimit,
+        TestVerdict::CpuTimeLimit,
         TestVerdict::Signal,
         TestVerdict::NonzeroExit,
         TestVerdict::Cancelled,
@@ -2235,7 +2237,7 @@ fn coverage_counts_fixtures() {
         actual.by_class,
         ByClass {
             memory_limit: 1,
-            cpu_time_limit: 0,
+            cpu_time_limit: 1,
             exited_zero: 1,
             nonzero_exit: 1,
             signal: 1,
@@ -2251,7 +2253,7 @@ fn coverage_counts_fixtures() {
         actual.by_verdict,
         ByVerdict {
             memory_limit: 1,
-            cpu_time_limit: 0,
+            cpu_time_limit: 1,
             passed: 1,
             wrong_answer: 1,
             unchecked: 1,
@@ -3135,16 +3137,19 @@ fn wire_token_fixtures() {
         assert_eq!(value.wire_token(), expected);
     }
     let classes = classes();
-    for (value, expected) in classes.iter().zip([
+    let tokens = [
         "infrastructure",
         "cancelled",
         "wall_deadline",
         "output_budget",
         "memory_limit",
+        "cpu_time_limit",
         "signal",
         "nonzero_exit",
         "exited_zero",
-    ]) {
+    ];
+    assert_eq!(classes.len(), tokens.len());
+    for (value, expected) in classes.iter().zip(tokens) {
         assert_eq!(value.wire_token(), expected);
     }
     for (value, expected) in check_kinds().iter().take(9).zip([

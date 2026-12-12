@@ -1672,6 +1672,12 @@ pub(crate) fn preflight(
     build_bytes: u64,
     iteration_role: Option<&str>,
 ) -> Result<TargetBindings, Error> {
+    for stage in target.build.iter().chain(std::iter::once(&target.run)) {
+        let errors = exec::limit_errors(&stage.limits);
+        if !errors.is_empty() {
+            return Err(Error::Config(errors.join("\n")));
+        }
+    }
     // Same depth and spelling as a real job, without creating any storage.
     // The actual plan is checked again after capture; this is not a capability.
     let job = selected

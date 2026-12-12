@@ -2007,10 +2007,11 @@ pub struct CpuLimitEvidence { pub signal: i32, pub cpu_us: u64 }
   limit was installed, the waited root status is `SIGXCPU` or `SIGKILL`,
   no cpf termination request was committed for that root, and successful
   waited CPU usage (root + waited descendants, user + system) is ≥
-  `effective_soft * 1_000_000` µs. Record `{signal, cpu_us}` using the actual
-  signal number and that exact sum (wire `cpu_us: dur`). This threshold
-  applies to both signals. External signals and waited-child accounting
-  can satisfy this policy without proving RLIMIT causality; no other
+  `effective_soft * 1_000_000 - 100_000` µs for `SIGXCPU`, allowing 100 ms
+  for accounting granularity, or ≥ `effective_soft * 1_000_000` µs for
+  `SIGKILL` (sent at the hard limit). Record `{signal, cpu_us}` using the
+  actual signal number and that exact sum (wire `cpu_us: dur`). External
+  signals and waited-child accounting can satisfy this policy without proving RLIMIT causality; no other
   status, missing accounting or child-only signal qualifies. This is
   `RootExited.cpu_limit` (required nullable), and the run record/summary's
   `cpu_limit`; not a `StopRequested` fact. Natural S evidence decides
@@ -2360,7 +2361,7 @@ handoff).
 | Missing pids delegation/controller/interface, macOS | phase-3 refusal 7 without mutation; post-admission loss instead NotStarted Limit, no fallback |
 | Local events present/absent/unreadable; populated 0/1/unknown at root exit | local preferred; only absence permits hierarchical fallback; count > 0 note with scope and provisional; failed reads no inferred hit; later cleanup cannot rewrite snapshot or verdict |
 | CPU integer boundary and inherited hard restrictions | soft=request, hard=request+1, readbacks and InstalledLimit; inadequate inherited hard phase-3 refusal or phase-pipe installation failure |
-| Linux and macOS 13+ CI: CPU burner, handler ignores SIGXCPU then hard kill | SIGXCPU and SIGKILL evidence only with waited CPU ≥ soft; exact signal/cpu_us recorded; macOS unsupported until validated |
+| Linux and macOS 13+ CI: CPU burner, handler ignores SIGXCPU then hard kill | SIGXCPU evidence with waited CPU ≥ soft − 100 ms (accounting granularity); non-cpf SIGKILL needs ≥ soft; exact signal/cpu_us recorded; macOS unsupported until validated |
 | External SIGXCPU/SIGKILL below threshold; cpf SIGKILL; missing/overflow usage | no CPU evidence, ordinary outcome; policy may qualify an external signal above threshold, explicitly not causal proof |
 | Child burners, threads, waited vs unwaited descendants | per-process inheritance, no shared tree CPU budget; evidence sum scope root + waited descendants documented |
 | CPU exit versus wall/sample/output/cancellation, same wakeup and earlier commits; measured wall beyond deadline + 50 ms with timer callback uncommitted | exit observation first; qualifying natural CPU exit cannot be replaced by pending wall or later wall reconciliation, wall violation diagnostic only; existing committed stop preserved; other eligible measured violations retain precedence; memory over CPU when both natural evidence policies qualify; no synthetic CPU stop |

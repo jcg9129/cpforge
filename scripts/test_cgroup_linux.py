@@ -42,6 +42,17 @@ def remove_empty(node):
     node.rmdir()
 
 
+def enable_controllers(path):
+    required = {'memory', 'pids'}
+    available = set((path / 'cgroup.controllers').read_text().split())
+    if not required <= available:
+        raise RuntimeError(f'memory/pids controllers unavailable at {path}')
+    (path / 'cgroup.subtree_control').write_text('+memory +pids')
+    enabled = set((path / 'cgroup.subtree_control').read_text().split())
+    if not required <= enabled:
+        raise RuntimeError(f'memory/pids controllers not enabled at {path}')
+
+
 def main():
     if os.geteuid() != 0:
         raise RuntimeError('delegation setup needs sudo')
@@ -51,12 +62,16 @@ def main():
     # A direct child needs only this visible ancestor enabled. Never move any
     # process from a manager-owned node, especially Runner.Worker itself.
     path = mount
-    controllers = (path / 'cgroup.controllers').read_text().split()
-    if not all(controller in controllers for controller in ('memory', 'pids')):
-        raise RuntimeError('memory/pids controllers unavailable at the visible mount')
-    (path / 'cgroup.subtree_control').write_text('+memory +pids')
+    enable_controllers(path)
     node = path / f'cpf-ci-{os.getpid()}'
     node.mkdir()
+    # The launcher must enter this node before cpf moves itself to supervisor/.
+    # Enabling domain controllers here while it still contains the launcher
+    # would violate the no-internal-process rule; cpf enables its own path.
+    # Verify that both controllers are available for that later step.
+    if not {'memory', 'pids'} <= set((node / 'cgroup.controllers').read_text().split()):
+        node.rmdir()
+        raise RuntimeError('memory/pids controllers not propagated to delegation')
     runner = pwd.getpwnam('runner')
     for entry in [node, *(node / name for name in ('cgroup.procs', 'cgroup.threads', 'cgroup.subtree_control'))]:
         os.chown(entry, runner.pw_uid, runner.pw_gid)

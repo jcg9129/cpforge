@@ -134,7 +134,33 @@ fn effective_cpu_fields_and_run_evidence_cannot_contradict_installation() {
     assert!(run::started(root).is_err());
     root.limits = vec![cpu_limit(true)];
     run::started(root).unwrap();
-    root.cpu_limit.as_mut().unwrap().cpu_us = 1_999_999;
+    for (signal, usage, valid) in [
+        (24, 1_899_999, false),
+        (24, 1_900_000, true),
+        (24, 1_999_749, true),
+        (9, 1_999_999, false),
+        (9, 2_000_000, true),
+    ] {
+        root.status = p::Termination::Signalled {
+            signal,
+            core_dumped: false,
+        };
+        root.cpu_limit = Some(p::CpuLimitEvidence {
+            signal,
+            cpu_us: usage,
+        });
+        assert_eq!(
+            run::started(root).is_ok(),
+            valid,
+            "signal={signal}, usage={usage}"
+        );
+    }
+    root.status = p::Termination::Signalled {
+        signal: 24,
+        core_dumped: false,
+    };
+    root.cpu_limit.as_mut().unwrap().signal = 24;
+    root.cpu_limit.as_mut().unwrap().cpu_us = 1_899_999;
     assert!(run::started(root).is_err());
     root.cpu_limit.as_mut().unwrap().cpu_us = 2_000_000;
     root.stop_trigger = Some(p::StopTrigger::WallDeadline);

@@ -27,6 +27,8 @@ class DelegationTests(unittest.TestCase):
         def read(path):
             if path.name == 'cgroup.controllers':
                 return 'cpu memory pids\n'
+            if path.name == 'cgroup.subtree_control':
+                return 'memory pids\n'
             if path.name == 'cgroup.events':
                 return 'populated 0\nfrozen 0\n'
             raise AssertionError(path)
@@ -60,6 +62,23 @@ class DelegationTests(unittest.TestCase):
         self.assertIn('--reuid runner --regid runner', command[2])
         self.assertEqual(command[-2:], [str(node), '/suite'])
         remove.assert_called_once_with(node)
+
+    def test_both_controllers_must_be_available_and_enabled(self):
+        for available, enabled, expected_writes in [
+            ('memory', 'memory', 0),
+            ('memory pids', 'memory', 1),
+            ('memory pids', 'pids', 1),
+        ]:
+            with self.subTest(available=available, enabled=enabled):
+                def read(path):
+                    return available if path.name == 'cgroup.controllers' else enabled
+
+                with patch.object(Path, 'read_text', read), patch.object(Path, 'write_text') as write:
+                    with self.assertRaisesRegex(RuntimeError, 'memory/pids'):
+                        delegation.enable_controllers(Path('/cg'))
+                self.assertEqual(write.call_count, expected_writes)
+                if expected_writes:
+                    write.assert_called_once_with('+memory +pids')
 
     def test_populated_tree_is_never_removed(self):
         with patch.object(Path, 'read_text', return_value='populated 1\n'), patch.object(Path, 'rmdir') as remove:

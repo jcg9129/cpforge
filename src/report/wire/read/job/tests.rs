@@ -55,6 +55,22 @@ fn cpu_and_pids_values_require_exact_installation_and_consistent_evidence() {
     summary["class"] = serde_json::json!({"kind":"cpu_time_limit"});
     summary["notes"] = serde_json::json!([vectors[6].clone()]);
     SUMMARY.validate(&summary).unwrap();
+    for (signal, usage, valid) in [
+        (24, "1899999", false),
+        (24, "1900000", true),
+        (24, "1999749", true),
+        (9, "1999999", false),
+        (9, "2000000", true),
+    ] {
+        let mut boundary = summary.clone();
+        boundary["execution"]["status"]["signal"] = serde_json::json!(signal);
+        boundary["cpu_limit"] = serde_json::json!({"signal":signal,"cpu_us":usage});
+        assert_eq!(
+            SUMMARY.validate(&boundary).is_ok(),
+            valid,
+            "signal={signal}, usage={usage}"
+        );
+    }
     let mut missing = summary.clone();
     missing.as_object_mut().unwrap().remove("cpu_limit");
     assert!(SUMMARY.validate(&missing).is_err());
@@ -62,7 +78,7 @@ fn cpu_and_pids_values_require_exact_installation_and_consistent_evidence() {
         ("/cpu_limit", serde_json::json!(true)),
         ("/cpu_limit/cpu_us", serde_json::json!(2_000_000)),
         ("/cpu_limit/signal", serde_json::json!("24")),
-        ("/cpu_limit/cpu_us", serde_json::json!("1999999")),
+        ("/cpu_limit/cpu_us", serde_json::json!("1899999")),
         ("/cpu_limit/signal", serde_json::json!(9)),
         (
             "/execution/stop_trigger",

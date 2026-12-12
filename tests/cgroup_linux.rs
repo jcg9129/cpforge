@@ -214,6 +214,12 @@ fn delegated_cgroup_suite() {
         );
         assert!(
             capabilities
+                .limits
+                .iter()
+                .any(|c| c.kind == s::LimitKind::CgroupPids && c.probe.is_ok())
+        );
+        assert!(
+            capabilities
                 .metrics
                 .iter()
                 .any(|c| c.kind == s::MetricKind::PeakMemory && c.probe.is_ok())
@@ -268,6 +274,19 @@ fn delegated_cgroup_suite() {
                 .iter()
                 .any(|c| c.kind == s::LimitKind::CgroupMemory && c.probe.is_ok())
         );
+        // The driver's memory-only run enabled only memory. Its child cases
+        // need pids propagated through both empty internal nodes as well.
+        for node in [&base, &group] {
+            fs::write(node.join("cgroup.subtree_control"), "+memory +pids").unwrap();
+            let controllers = fs::read_to_string(node.join("cgroup.subtree_control")).unwrap();
+            for required in ["memory", "pids"] {
+                assert!(
+                    controllers
+                        .split_whitespace()
+                        .any(|value| value == required)
+                );
+            }
+        }
         for (index, (case, fault)) in [
             ("pids_forks", ""),
             ("pids_threads", ""),

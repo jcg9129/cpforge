@@ -257,7 +257,9 @@ For an execution with a record, first matching row:
   rule is policy, not proof of causality. CPU row 4b is likewise a
   classification policy, not proof: installed RLIMIT_CPU, root SIGXCPU or
   SIGKILL not requested by cpf, and waited user+system CPU ≥ effective soft
-  seconds × 1 000 000 (both signals require the threshold). Its usage scope
+  seconds × 1 000 000 − 100 000 µs for SIGXCPU (100 ms accounting granularity
+  slack), or ≥ effective soft seconds × 1 000 000 µs for SIGKILL, sent at
+  the hard limit. Its usage scope
   is root plus waited descendants. Missing/overflowing usage does not qualify.
   First committed stops win; wall eligibility above prevents a pending
   wall trigger or later wall reconciliation from replacing a qualifying
@@ -852,7 +854,9 @@ after it. A validator's memory failure uses B5/B7 before session admission.
 CPU evidence follows the same reduction: `root_exited.cpu_limit` is required
 nullable `{signal: i32, cpu_us: dur}` from E §7.2, never a stop fact. It is
 non-null only with configured/installed CPU limit, SIGXCPU or non-cpf SIGKILL,
-and waited root+waited-descendants CPU ≥ soft seconds × 1 000 000. A natural
+and waited root+waited-descendants CPU ≥ soft seconds × 1 000 000 − 100 000 µs
+for SIGXCPU (100 ms accounting granularity slack), or ≥ soft seconds ×
+1 000 000 µs for SIGKILL, sent at the hard limit. A natural
 S exit gives `cpu_time_limit`; a judge gives
 `checker_failed{crashed, role, reason: cpu_time_limit}` and rule-5.1 `NotRead`,
 before extraction or checker admission. No authority completion is required
@@ -2848,9 +2852,9 @@ clock), `events.enqueue`, `delivery.write`, `stderr.write`,
 
 | Id | Fixture | Expected |
 |---|---|---|
-| N0-R01 | root SIGXCPU or non-cpf SIGKILL, installed soft 2 s; waited CPU 1 999 999 / 2 000 000 µs | below: ordinary signal; at: cpu_time_limit, evidence {signal,cpu_us}, exit 1; display TLE "time limit (cpu)"; both signals require threshold |
+| N0-R01 | root SIGXCPU, installed soft 2 s, waited CPU 1 899 999 / 1 900 000 / 1 999 749 µs; non-cpf SIGKILL with 1 999 999 / 2 000 000 µs; also soft 1 s with SIGXCPU at 999 749 µs | SIGXCPU below soft − 100 ms: ordinary signal; at/above: cpu_time_limit (100 ms accounting granularity slack); SIGKILL requires ≥ soft; qualifying exits retain exact evidence {signal,cpu_us}, exit 1, display TLE "time limit (cpu)" |
 | N0-R02 | cpf kill after wall/output/sample/cancellation, or CPU accounting absent/overflowing | cpu_limit null; first stop unchanged, no CPU verdict invented |
-| N0-R03 | exit-ready root SIGXCPU with installed soft 2 s and waited CPU ≥ 2 000 000 µs, measured wall > deadline + 50 ms, timer callback uncommitted; repeat separately with earlier wall commitment, with CPU evidence absent, and with natural memory evidence | qualifying natural CPU exit stays cpu_time_limit through pending wall handling and later wall reconciliation, wall violation diagnostic/ineligible for row 3; earlier wall commitment stays wall_deadline (cpu_limit null); absent CPU evidence keeps eligible wall_deadline; memory wins when both natural evidence policies qualify; CPU counted in by_class/by_verdict |
+| N0-R03 | exit-ready root SIGXCPU with installed soft 2 s and waited CPU ≥ 1 900 000 µs (100 ms accounting granularity slack), measured wall > deadline + 50 ms, timer callback uncommitted; repeat separately with earlier wall commitment, with CPU evidence absent, and with natural memory evidence | qualifying natural CPU exit stays cpu_time_limit through pending wall handling and later wall reconciliation, wall violation diagnostic/ineligible for row 3; earlier wall commitment stays wall_deadline (cpu_limit null); absent CPU evidence keeps eligible wall_deadline; memory wins when both natural evidence policies qualify; CPU counted in by_class/by_verdict |
 | N0-R04 | pids events max positive with local/hierarchical scope, populated 0/1/unknown; failed local read | one pids_limit_hit with provisional false/true/true; no fallback on read failure, no hit invented; ordinary program verdict unchanged |
 
 ### 9.2 Finalization and cancellation (barriers)

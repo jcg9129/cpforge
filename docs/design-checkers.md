@@ -428,8 +428,10 @@ judge's validated exit 3 / `fail` is `Failed(DeclaredFail)`.
    adds no decisive fact: the stop came first and keeps its decisiveness.
    `cpu_limit` is required nullable evidence under E §7.2: installed
    RLIMIT_CPU, root SIGXCPU or SIGKILL not requested by cpf, and waited
-   user+system CPU (root plus waited descendants) ≥ soft seconds × 1 000 000.
-   Both signals require the threshold. Freeze `{signal, cpu_us}` before
+   user+system CPU (root plus waited descendants) ≥ soft seconds × 1 000 000
+   − 100 000 µs for SIGXCPU (100 ms accounting granularity slack), or ≥ soft
+   seconds × 1 000 000 µs for SIGKILL, sent at the hard limit.
+   Freeze `{signal, cpu_us}` before
    recording the exit and before any peer teardown based on it; this is
    policy, not proof of causality. Waited accounting/identity ordering is
    E §4.1's crash path; preserve the observed exit order while completing

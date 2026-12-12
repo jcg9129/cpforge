@@ -655,9 +655,11 @@ const SUMMARY: Schema = Read(|v| {
             .iter()
             .find(|limit| limit["kind"] == "cpu_time" && !limit["installed"].is_null())
             .ok_or(Error("CPU evidence without installed limit"))?;
-        let threshold = read_u64(&installed["effective_soft"])?
-            .checked_mul(1_000_000)
-            .ok_or(Error("CPU threshold overflow"))?;
+        let threshold = crate::supervisor::cpu_limit_threshold(
+            read_u64(&installed["effective_soft"])?,
+            cpu.signal,
+        )
+        .ok_or(Error("invalid CPU threshold"))?;
         if cpu.cpu_us < threshold {
             return Err(Error("CPU evidence below threshold"));
         }

@@ -52,6 +52,8 @@ async fn run(mode: &str, wall: Duration, options: &s::SpawnOptions) -> s::RootOu
 #[test]
 fn cpu_soft_hard_self_signal_child_allowances_and_wall_arbitration() {
     run_test(move || async move {
+        // macOS refuses configured CPU limits until validation, so supervised
+        // classification and pre-peer-teardown evidence apply only to Linux.
         #[cfg(target_os = "linux")]
         {
             use cpforge::report::{self as r, RunClass};
@@ -81,7 +83,8 @@ fn cpu_soft_hard_self_signal_child_allowances_and_wall_arbitration() {
                                 libc::SIGKILL
                             }
                         );
-                        assert!(evidence.cpu_us >= 1_000_000);
+                        let threshold = if mode == "hard" { 1_000_000 } else { 900_000 };
+                        assert!(evidence.cpu_us >= threshold, "{result:?}");
                         assert_eq!(result.limits[0].effective_soft, Some(1));
                         assert_eq!(result.limits[0].effective_hard, Some(2));
                     }
@@ -94,6 +97,16 @@ fn cpu_soft_hard_self_signal_child_allowances_and_wall_arbitration() {
                             }
                         ));
                         assert!(result.cpu_limit.is_none());
+                        let cpu_us = result
+                            .measurements
+                            .iter()
+                            .find(|measurement| measurement.kind == s::MetricKind::CpuTime)
+                            .and_then(|measurement| measurement.value)
+                            .expect("waited CPU usage");
+                        assert!(
+                            cpu_us < 500_000,
+                            "self-signal must be clearly below 900 ms: {result:?}"
+                        );
                     }
                     _ => {
                         assert_eq!(class, RunClass::ExitedZero);
@@ -241,6 +254,7 @@ fn cpu_soft_hard_self_signal_child_allowances_and_wall_arbitration() {
             // Observe both kernel signals on the actual runner without claiming
             // supervisor support until the platform policy has been validated.
             use std::os::unix::process::ExitStatusExt;
+            let mut observations = Vec::new();
             for (mode, expected) in [("probe-soft", libc::SIGXCPU), ("probe-hard", libc::SIGKILL)] {
                 let mut child = std::process::Command::new(cpf_fixture::harness::fixture_path())
                     .args(["limits", mode])
@@ -263,6 +277,13 @@ fn cpu_soft_hard_self_signal_child_allowances_and_wall_arbitration() {
                     "macOS CPU probe {mode}: expected {expected}, observed {:?}, timed_out={timed_out}; support remains not_validated",
                     status.signal()
                 );
+                observations.push((mode, expected, status, timed_out));
+            }
+            // Collect both probes before asserting so CI reports both signals
+            // even when one platform behavior differs from the policy.
+            for (mode, expected, status, timed_out) in observations {
+                assert!(!timed_out, "macOS CPU probe {mode} timed out");
+                assert_eq!(status.signal(), Some(expected), "macOS CPU probe {mode}");
             }
         }
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -349,6 +370,12 @@ fn batch_cpu_and_wall_failures_reach_the_cli_report_and_exit_one() {
         let user = fixture.0.join("user");
         std::fs::create_dir_all(problem.join("tests")).unwrap();
         std::fs::create_dir_all(user.join("cpforge")).unwrap();
+        std::fs::create_dir_all(fixture.0.join(".cpforge")).unwrap();
+        std::fs::write(
+            fixture.0.join(".cpforge").join("job-seq"),
+            "schema = 1\nepoch = '0123456789abcdef0123456789abcdef'\nnext = '0'\n",
+        )
+        .unwrap();
         std::fs::write(fixture.0.join("cpforge.toml"), "schema=1\n").unwrap();
         std::fs::write(user.join("cpforge").join("config.toml"), "schema=1\n").unwrap();
         std::fs::write(problem.join("main.py"), "pass\n").unwrap();

@@ -170,10 +170,20 @@ fn caps_are_phase_three_exit_seven_in_required_precedence() {
             bounds.report_bytes,
             wire::report_reservation(bounds.planned, 1001, 0, None).unwrap()
         );
-        for (output_file, expected) in [(false, 266_502_144), (true, 270_342_144)] {
-            let bounds = plan::validate_test_plan(&target, check, 10_000, 0, output_file).unwrap();
-            assert_eq!(bounds.planned, 10_000);
+        // No aggregates in this plan: 2 * (128 KiB + N * (11 KiB + T)).
+        // The 272 MiB report cap now binds before the execution cap.
+        for (output_file, count, expected) in
+            [(false, 9_938, 285_204_480), (true, 9_806, 285_185_280)]
+        {
+            let bounds = plan::validate_test_plan(&target, check, count, 0, output_file).unwrap();
+            assert_eq!(bounds.planned, count);
             assert_eq!(bounds.report_bytes, expected);
+            for refused in [count + 1, 10_000] {
+                let error =
+                    plan::validate_test_plan(&target, check, refused, 0, output_file).unwrap_err();
+                assert_eq!(error, plan::PlanError::ReportCap);
+                assert_eq!(error.exit_code(), 7);
+            }
         }
     }
     // Both batch profiles can be planned.

@@ -300,21 +300,21 @@ fn fixed(summary: &RunSummary) -> RunSummary {
     }
 }
 
-/// Legacy expected bytes: the golden summary, which predates this step, and
-/// its overflow form as the synchronous step produced it.
+/// Expected bytes: the golden summary and its overflow form.
 fn legacy(overflow: bool) -> Vec<u8> {
     let event: &[u8] = include_bytes!("../../report/wire/fixtures/run_finished.json");
     let key = b"\"summary\":";
     let start = event.windows(key.len()).position(|w| w == key).unwrap() + key.len();
     let summary = &event[start..event.len() - 1];
-    let healthy: &[u8] = br#""notes":[],"notes_dropped":0,"cwd_overflow_bytes":null}"#;
+    let healthy: &[u8] =
+        br#""notes":[],"notes_dropped":0,"cwd_overflow_bytes":null,"cpu_limit":null}"#;
     assert!(summary.ends_with(healthy));
     if !overflow {
         return summary.to_vec();
     }
     let mut bytes = summary[..summary.len() - healthy.len()].to_vec();
     bytes.extend_from_slice(
-        br#""notes":["cwd_overflow"],"notes_dropped":0,"cwd_overflow_bytes":"9"}"#,
+        br#""notes":["cwd_overflow"],"notes_dropped":0,"cwd_overflow_bytes":"9","cpu_limit":null}"#,
     );
     bytes
 }
