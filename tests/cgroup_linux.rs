@@ -538,7 +538,7 @@ fn isolated_cgroup_case() {
                             &s::CancelToken::new()
                         )
                         .await,
-                        Err(s::NotStarted::Limit(_))
+                        Err(s::CreationError::NotStarted(s::NotStarted::Limit(_)))
                     ));
                 } else {
                     let outcome = run(spec, &opts).await;

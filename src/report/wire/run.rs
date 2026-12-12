@@ -361,15 +361,14 @@ pub(super) fn limit(v: &p::InstalledLimit, installed: bool) -> Result<Value> {
                 return Err(Error("invalid installed CPU limit"));
             }
         }
-        p::LocalLimit::CgroupPids { tasks } => {
+        p::LocalLimit::CgroupPids { tasks }
             if !(1..=4_194_304).contains(&tasks)
                 || v.outer != p::OuterRestriction::Unknown
                 || v.mechanism != "cgroup_pids_max"
                 || v.installed.is_some_and(|value| value != tasks)
-                || (installed && v.normalised != tasks)
-            {
-                return Err(Error("invalid installed pids limit"));
-            }
+                || (installed && v.normalised != tasks) =>
+        {
+            return Err(Error("invalid installed pids limit"));
         }
         _ => {}
     }
