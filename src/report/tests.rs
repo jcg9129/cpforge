@@ -1006,6 +1006,7 @@ fn classes() -> Vec<RunClass> {
         RunClass::WallDeadline,
         output_budget(true, false),
         RunClass::MemoryLimit,
+        RunClass::CpuTimeLimit,
         RunClass::Signal {
             signal: 11,
             core_dumped: true,
@@ -1819,6 +1820,7 @@ fn job_verdict_fixtures() {
                 RunClass::WallDeadline => JobVerdict::WallDeadline,
                 RunClass::OutputBudget { .. } => JobVerdict::OutputBudget,
                 RunClass::MemoryLimit => JobVerdict::MemoryLimit,
+                RunClass::CpuTimeLimit => JobVerdict::CpuTimeLimit,
                 RunClass::Signal { .. } => JobVerdict::Signal,
                 RunClass::NonzeroExit { .. } => JobVerdict::NonzeroExit,
                 RunClass::ExitedZero => JobVerdict::Succeeded,
@@ -1866,6 +1868,7 @@ fn job_verdict_fixtures() {
             RunClass::WallDeadline => JobVerdict::WallDeadline,
             RunClass::OutputBudget { .. } => JobVerdict::OutputBudget,
             RunClass::MemoryLimit => JobVerdict::MemoryLimit,
+            RunClass::CpuTimeLimit => JobVerdict::CpuTimeLimit,
             RunClass::Signal { .. } => JobVerdict::Signal,
             RunClass::NonzeroExit { .. } => JobVerdict::NonzeroExit,
             RunClass::ExitedZero => JobVerdict::Succeeded,
@@ -2383,6 +2386,7 @@ fn label_fixtures() {
             RunClass::WallDeadline => "TLE",
             RunClass::OutputBudget { .. } => "OLE",
             RunClass::MemoryLimit => "MLE",
+            RunClass::CpuTimeLimit => "TLE",
             RunClass::Cancelled => "CANCELLED",
             RunClass::Infrastructure { .. } => "INFRA",
         };

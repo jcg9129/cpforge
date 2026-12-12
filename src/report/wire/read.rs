@@ -100,7 +100,7 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
     Ok(kind)
 }
 
-fn member<'a>(value: &'a serde_json::Value, key: &str) -> Result<&'a serde_json::Value> {
+pub(super) fn member<'a>(value: &'a serde_json::Value, key: &str) -> Result<&'a serde_json::Value> {
     value.get(key).ok_or(Error("missing required member"))
 }
 fn string(value: &serde_json::Value) -> Result<&str> {
