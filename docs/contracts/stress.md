@@ -34,7 +34,7 @@ equivalence.
 ## 1. Terms
 
 - **Stress job**: a job of kind `stress` (report contract §1). It builds
-  every role once, then runs **iterations** until a stop condition (§5)
+  every used problem/stress role once (no named override checkers), then runs **iterations** until a stop condition (§5)
   holds. Its plan (C §8.2) is its builds only; iterations are not planned
   executions.
 - **Iteration** *k* (a `u64`, from 0): one generated input and every run
@@ -150,6 +150,19 @@ The lifecycle of §6 is tested on all three OSes through the job engine with
 an injected executor (§10.1).
 
 ## 3. Roles and the iteration plan
+
+An iteration has no `tests.toml` entry. Per-test `check` overrides and
+per-test `group` assignments are ignored, not refused or applied. No named
+checker is captured/built; the problem's own `[check]` comparator/checker
+and scoring scale judge every iteration. Groups/dependencies/weighted totals
+are not applicable; `min_score` applies only to the iteration test's raw
+score. Catalog-dependent group assignment and override validation is not
+part of a stress plan; the declared `[check]` tables are still structurally
+validated. This also holds for replay. The report's
+`stress.effective_judge` explicitly records `overrides_ignored = true`,
+`groups_applicable = false` and the problem's judge kind; `target.check` /
+`target.compare` supply its profile/scoring scale/comparator. Stress judge
+fingerprints omit ignored overrides, named checkers and group definitions.
 
 ### 3.1 Roles, builds and run roles
 
@@ -313,11 +326,11 @@ cancellation before any run) and one **reason** token.
 |---|---|---|---|
 | S1 | any run of the iteration has class `infrastructure` (incl. `not_started` other than `cancelled_before_start`), or a judge's check is `check_error` (report contract §2.11 B23, comparator I/O failure §2.4) | `infrastructure` | that run; `retention_budget` for `not_started{retention_budget}`, else the primary cause's variant (report contract §2.2) or `check_error` |
 | S2 | any run has class `cancelled`, coverage `transferred` or `not_started{cancelled_before_start}`, a run or check was not admitted because intent was set (E §6.4), or intent was set before the iteration's first admission | `cancelled` | that run, or `none`; `cancelled` |
-| S3 | the generator's class is not `exited_zero` | `generator_failure` | `generator`; the class token (`wall_deadline`, `output_budget`, `memory_limit`, `signal`, `nonzero_exit`) |
+| S3 | the generator's class is not `exited_zero` | `generator_failure` | `generator`; the class token (`wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`, `signal`, `nonzero_exit`) |
 | S4 | the validator did not report the input valid (report contract §2.11 B5–B7) | `validator_failure` | `validator`; `validation_failed` (B5), `invalid_input` (B6), the B7 class reason |
-| S5 | the brute answer rule failed (§3.5) | `oracle_failure` | `brute`; the class token (including `memory_limit`), or `invalid_answer` |
-| S6 | the checker's check is `judge_failed{…}` (B20, B21, B24–B32, B36) or `unchecked{checking_unverified}` (B22) | `judge_failure` | `checker`; the B-row reason (`exit_code`, `memory_limit`, `report_invalid` reasons, `declared_fail`, …) or `checking_unverified` |
-| S7 | the candidate's class is `wall_deadline`, `output_budget`, `memory_limit`, `signal` or `nonzero_exit`; or the check is `rejected{wrong_answer \| presentation_error}` (B34, B35), a comparator mismatch (§2.4 `failed`), or `scored` with raw < `min_score` (C §9.2) | `candidate_failure` | `candidate` (class) or `checker` (check), or `candidate` for a comparator mismatch; the class token, `wrong_answer`, `presentation_error`, the comparator's `Diag` reason, or `score_below_threshold` |
+| S5 | the brute answer rule failed (§3.5) | `oracle_failure` | `brute`; the class token (including `memory_limit` and `cpu_time_limit`), or `invalid_answer` |
+| S6 | the checker's check is `judge_failed{…}` (B20, B21, B24–B32, B36) or `unchecked{checking_unverified}` (B22) | `judge_failure` | `checker`; the B-row reason (`exit_code`, `memory_limit`, `cpu_time_limit`, `report_invalid` reasons, `declared_fail`, …) or `checking_unverified` |
+| S7 | the candidate's class is `wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`, `signal` or `nonzero_exit`; or the check is `rejected{wrong_answer \| presentation_error}` (B34, B35), a comparator mismatch (§2.4 `failed`), or `scored` with raw < `min_score` (C §9.2) | `candidate_failure` | `candidate` (class) or `checker` (check), or `candidate` for a comparator mismatch; the class token, `wrong_answer`, `presentation_error`, the comparator's `Diag` reason, or `score_below_threshold` |
 | S8 | otherwise: the candidate `exited_zero` and the check `passed`, a comparator match with a complete capture, or `scored` with raw ≥ `min_score` | `passed` | `none`; `passed` |
 
 - A comparator match on an incomplete candidate capture without a class
@@ -338,9 +351,9 @@ Checkers design §8, as rows (the first match):
 | T1 | a run of the generator or validator has class `infrastructure`, or either session's verdict is `infrastructure` or `internal_policy_error` | `infrastructure` | that run or session's solution role; the cause, or `internal_policy_error` (also an internal failure, report contract §2.12: job verdict `internal_error`, exit 70) |
 | T2 | as S2, or either session's verdict is `cancelled` (including a cancellation snapshot, report contract §2.12 I3) | `cancelled` | as S2 |
 | T3 | as S3, S4 (before any session) | `generator_failure`, `validator_failure` | as S3, S4 |
-| T4 | either session's verdict is `checker_failed{…}` (including a judge's memory stop or natural memory exit) or `unchecked{checking_unverified}` | `judge_failure` | the session's judging role (`brute_interactor`, `brute_checker`, `candidate_interactor`, `candidate_checker`); the `judge_failed` reason (`memory_limit` for memory) or `checking_unverified` |
-| T5 | the brute session fails the reference success predicate (any other brute-side verdict) | `oracle_failure` | `brute`; the session verdict token (`wrong_answer`, `presentation_error`, `wall_deadline`, `output_budget`, `memory_limit`, `runtime_error`, `session_limit`, `idle`, `score_below_scale`) |
-| T6 | the candidate session's verdict is WA, PE, TLE, OLE, RE, `memory_limit`, `session_limit`, `idle`, or `scored` with raw < `min_score` | `candidate_failure` | `candidate`; the session verdict token or `score_below_threshold` |
+| T4 | either session's verdict is `checker_failed{…}` (including a judge's memory stop, natural memory exit or natural CPU-limit exit) or `unchecked{checking_unverified}` | `judge_failure` | the session's judging role (`brute_interactor`, `brute_checker`, `candidate_interactor`, `candidate_checker`); the `judge_failed` reason (`memory_limit` for memory, `cpu_time_limit` for CPU) or `checking_unverified` |
+| T5 | the brute session fails the reference success predicate (any other brute-side verdict) | `oracle_failure` | `brute`; the session verdict token (`wrong_answer`, `presentation_error`, `wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`, `runtime_error`, `session_limit`, `idle`, `score_below_scale`) |
+| T6 | the candidate session's verdict is WA, PE, TLE, OLE, RE, `memory_limit`, `cpu_time_limit`, `session_limit`, `idle`, or `scored` with raw < `min_score` | `candidate_failure` | `candidate`; the session verdict token or `score_below_threshold` |
 | T7 | otherwise (the candidate session OK, or `scored` with raw ≥ `min_score`) | `passed` | `none`; `passed` |
 
 Since the candidate session is admitted only after the brute session
@@ -349,7 +362,11 @@ session alone when the candidate session did not run. Every terminal
 verdict maps to exactly one class (§10.6 ST-I01). Memory decisions are
 reduced from the closed session facts (checkers design §§6.1–6.2), with
 solution `memory_limit` in T5/T6 and a judging role's memory crash in T4;
-no finalized-run reconciliation follows reduction.
+no finalized-run reconciliation follows reduction. CPU evidence is equally
+closed-record evidence (`RootExited.cpu_limit`, E §7.2): T4 maps a judge's
+natural CPU crash to `judge_failure`, reason `cpu_time_limit`; T5/T6 map S's
+`cpu_time_limit` to `oracle_failure` / `candidate_failure`. It is never a
+stop fact and no summary postpass can change the first decisive fact.
 
 ## 5. Budgets and stop policy
 
@@ -974,6 +991,8 @@ Each kill asserts the recovered content, not only the status.
 | ST-I07 | each of the classes generator, validator, judge (checker side), oracle, candidate, pass in one job with `--keep-going` | class counts exact; runs per iteration ≤ 8 |
 | ST-IM01 | Linux brute/candidate exits 0 after child OOM, both local counters positive; peer torn down; each checking mode | closed-record reduction yields `memory_limit` without requiring authority completion; T5 → `oracle_failure` / T6 → `candidate_failure`, deciding solution role, reason `memory_limit`; failed brute prevents candidate admission |
 | ST-IM02 | memory-stopped or natural memory-exited I/checker in brute/candidate session | judge `NotRead`, decisive crash with role/reason `memory_limit`; T4 → `judge_failure`; no report read, no checker admitted after I's decisive memory fact |
+| ST-IN01 | CPU evidence in brute/candidate S or I/checker, every checking mode | T5 oracle_failure / T6 candidate_failure for S, T4 judge_failure for judge; reason cpu_time_limit, judge NotRead, no summary reconciliation |
+| ST-IN02 | catalog overrides (compare and named checker), groups with dependencies, stress search/replay | own problem judge only, no named checker builds or group total; effective_judge overrides_ignored true/groups_applicable false; min_score per test |
 | ST-IM03 | injected sampled stop simultaneous with each other trigger, plus sampled stop committed before later wall reconciliation | canonical ordering in checkers design §6.1; first committed stop survives reconciliation, no run-summary postpass; T1–T7 still total |
 
 ## 11. Amendments to other documents

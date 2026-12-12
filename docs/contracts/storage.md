@@ -101,7 +101,7 @@ exclusively (§4.3), and a native refusal or collision is reported with the
 native error, never treated as success.
 
 - **Identifier**: problem names, contest ids, solution-target names, custom
-  command names. 1–64 ASCII characters from `[A-Za-z0-9._-]`; first a
+  command names; scoring-group and named-checker names. 1–64 ASCII characters from `[A-Za-z0-9._-]`; first a
   letter or digit; last not `.`; no `..` substring; not a reserved device
   name (below). Used verbatim as a path component (`problems/<name>`); there
   is no sanitising step, an invalid name is an error naming the rule.
@@ -573,7 +573,7 @@ record, with the effective source path in place of `main.cpp`.
 
 The problem is resolved per §5.7. The catalog is §8.1.
 
-**`cpf test add --input <file> [--answer <file>]`.** `-` reads one of the
+**`cpf test add --input <file> [--answer <file>] [--group <name>]`.** `-` reads one of the
 two from stdin (both from stdin is a usage error); omitting `--answer`
 registers a test without a reference answer. Bytes are copied exactly, never
 linked or converted; test data has no size cap and is streamed. Explicitly
@@ -598,7 +598,7 @@ bytes are published from them with the §4.3 primitive. Then:
 2. `publish_file_noclobber` the `.in`, then the `.ans` if any.
 3. Edit transaction on `tests.toml` (created no-clobber with `schema = 1`
    when missing) appending the entry `{ id = "custom-<n>", input, answer?,
-   origin = "custom", enabled = true }`. A replay revalidates the fresh
+   origin = "custom", enabled = true, group? }`. A replay revalidates the fresh
    document and reapplies only this insertion; it never republishes files
    or chooses another `n`. The id and path availability is checked again
    inside the insertion on every replay; if a concurrent edit took the id or
@@ -613,6 +613,14 @@ bytes are published from them with the §4.3 primitive. Then:
    registered as it is (no hash pins its content). `Durability::Uncertain`
    after a publish means it happened: the sequence continues with a warning
    and does not by itself make the result partial.
+
+`--group <name>` writes `group = "<name>"` in the new entry (also with
+`--from-stress`). Validate Identifier grammar as usage before reading input;
+under the lock, validate that group scoring is enabled and the name exists
+(configuration error 7 before publication). It cannot also match a group
+pattern; validate the proposed id's assignment before publication. A replay
+revalidates these conditions before registration, following the existing
+partial-publication rule if they changed. No implicit group is chosen.
 
 Output: the new id on stdout.
 
@@ -639,7 +647,7 @@ ignores it. The id defaults to the input's stem when that is a valid
 Identifier (§2.1) not taken in the catalog, else `--id` is required. Under
 the lock: classify the catalog, check the files (§8.1 health rules), refuse
 paths already named by an entry, then one edit transaction appending `{ id,
-input, answer?, origin = "custom", enabled = true }`. As for `add`, the id
+input, answer?, origin = "custom", enabled = true, group? }`. As for `add`, the id
 and path availability is checked again **inside** the insertion on every
 replay, against the fresh document; if an editor took either meanwhile, the
 command fails with a conflict and the catalog is unchanged.
@@ -2182,7 +2190,7 @@ It never touches anything else.
   summary, `source` and `tests` fingerprints, workspace design §3.2 encoding,
   the job's capture check, §7, and `judge`: the judge fingerprint, 64
   lowercase hex characters, configuration contract §9.1.3, absent for a
-  problem without a role; an absent field is valid and means none). The
+  problem without roles, group scoring or selected overrides; an absent field is valid and means none). The
   verdict summary takes every job-verdict token of report contract §2.7.
 - An existing fact and `job-seq` are classified by §9's **record
   classification** (`missing`, `unreadable`, `malformed`, `too_new`,
@@ -2223,7 +2231,7 @@ It never touches anything else.
 ## 7. Frozen inputs and execution directories
 
 A stress job freezes no tests (its frozen manifest is
-empty) and captures the solution target and every role as below and in
+empty) and captures the solution target and every used role as below and in
 C §9.1.3. Its iteration inputs are generated during the job (the
 generator's stdout capture, stress contract §3.3) and are tool-created
 run files, not frozen copies; nothing in `problems/<p>/tests/` is read. A
@@ -2260,8 +2268,8 @@ capture failure (class `workspace`, exit 8).
   (`create_new`); an existing destination (a filesystem alias the plan's
   same-file check missed, e.g. after a rename between plan and capture) →
   capture error `SourceCollision{path}`, nothing overwritten. Then each
-  declared role's captured files are copied into `inputs/roles/<role>/`
-  with the same rules (configuration contract §9.1.3); the judge
+  used role's captured files are copied into `inputs/roles/<role>/`
+  (named checkers: `inputs/roles/checkers/<name>/`) with the same rules (configuration contract §9.1.3); the judge
   fingerprint is streamed from the copied bytes. No build or run starts
   before the freeze is complete; a capture failure starts none.
 - **Fingerprint**: the `source` fingerprint is computed with the
@@ -2354,6 +2362,8 @@ input = "tests/custom-1.in"
 answer = "tests/custom-1.ans"   # omitted: the test has no reference answer
 origin = "custom"               # "sample" | "custom" | "stress" | "imported"
 enabled = true
+# group = "1"
+# check = { checker = "geometry" }   # or { compare = { kind = "tokens" } }
 ```
 
 - `id`, `input`, `origin`, `enabled` are required; `answer` is optional.
@@ -2403,17 +2413,18 @@ enabled = true
   entry whose files differ is *edited* and is still run as it is now.
   Fetched answers are always present; a zero-byte fetched answer is
   present-empty.
-- Per-test checker overrides are a later design. The key `check` of a
-  `[[test]]` entry is reserved for them and is the recognised
-  execution-affecting key: an entry holding it (any value) is preserved by
-  every edit and is not a catalog error, and a judged job (`cpf test`,
-  `cpf interactor-test`, `cpf submit-prep` stage mode) that selects such
-  an entry is refused with a configuration planning error, "unsupported in
-  this version", exit 7, before admission; it is never ignored. Every
-  other unknown key of an entry stays preserved and inert. This refusal
-  is a gate-2 addition: the gate-1 catalog reader drops unknown entry
-  keys, so until it lands a selected entry with `check` is judged by the
-  problem-level settings.
+- Optional `group = "<name>"` assigns this test to a scoring group
+  (configuration contract §9.1.5). Identifier type/grammar violations are
+  catalog errors; group existence, enabled assignment and scoring are
+  phase-2 configuration checks. Edits preserve it; fetch never supplies it.
+- Optional `check` is an execution-affecting override, decoded by the
+  configuration contract §9.1.5: exactly `{ compare = <comparator> }` or
+  `{ checker = "<name>" }`. Every edit preserves its value. Invalid override
+  grammar/references/kind are configuration diagnostics (exit 7), not a
+  malformed storage record; the problem remains listable. Judged jobs apply
+  it per selected batch test; interactive overrides are phase-2 errors,
+  including disabled entries. Stress ignores overrides and uses `[check]`.
+  Other unknown entry keys remain preserved and inert.
 - **Classification** (§9 user-editable): `missing` (no file: an empty
   catalog; `add` and `register` create it), `unreadable`, `malformed`
   (including any invalid known field or duplicate), `too_new` (raw display
@@ -2811,7 +2822,8 @@ contest fetch completes its membership.
   "unchanged"; one byte of the checker source changed → `judge` `changed`
   with `comparison` `unchanged`, human "judge changed"; the `[check]`
   `scoring` scale changed → `changed`; only `display` changed →
-  `unchanged`; a problem without roles → a fact without `judge` and
+  `unchanged`; a problem without roles, group scoring or selected overrides
+  → a fact without `judge` and
   `judge` `none`; a fact with `judge` against a problem whose roles were
   removed, and a fact without it against a problem that gained a checker →
   `changed`; a `malformed` fact → `unknown`. Golden vectors: the fact of a

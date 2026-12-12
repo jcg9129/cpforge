@@ -137,9 +137,10 @@ verdict:
 - profile `simple` (in the validator role): `validator <input>` and stdin;
   exit 0 valid, 1 invalid, anything else validator error.
 
-Memory class evidence precedes the exit-code rules: even raw exit 0
+Memory/CPU-limit class evidence precedes the exit-code rules: even raw exit 0
 with `memory_limit` is `validation_failed` for `testlib`, or a validator
-crash for `simple` (report contract §2.11 B5/B7).
+crash for `simple` (report contract §2.11 B5/B7). A CPU-limit class uses
+the same B5/B7 failure rules, with B7 reason `cpu_time_limit`.
 
 The profile names are the checker's (C §9.1.2); what they mean depends on
 the role they are declared for.
@@ -171,7 +172,7 @@ declared assets are copied in. This is wiring, not isolation.
 ## 4. Scores
 
 - `scoring = "pass_fail"` (default) or `{ points = true, scale = S,
-  aggregation = "sum" | "min" }`; `S` is an integer, `1 ≤ S ≤ 10^9`.
+  aggregation = "sum" | "min" | "groups" }`; `S` is an integer, `1 ≤ S ≤ 10^9`.
 - `raw` is the report's `points` attribute: grammar `[0-9]+(\.[0-9]+)?`, at
   most 18 significant digits, no exponent, no sign; it must satisfy
   `0 ≤ raw ≤ S`; anything else fails **stage 4** of §2.1 →
@@ -179,15 +180,42 @@ declared assets are copied in. This is wiring, not isolation.
 - Per-test score on a points problem: `Passed` → `S`; `Scored` → `raw`;
   `Failed` (WA/PE) → `0`, because the judge said so; an S execution failure
   decided by §6 (TLE, RE, OLE, session limit, idle) → `0`.
+  CPU-limit solution failures also give `0`.
   `CheckerFailed`, `Unchecked`, cancelled and
   infrastructure results have **no** score.
 - Aggregation in fixed point: values are `i128` in units of 10^-9 (exact for
   the grammar above up to 9 fractional digits; more fractional digits fail
-  stage 4). `sum` = Σ per-test scores; `min` = the minimum. Any enabled test
-  without a score makes the aggregate **`incomplete`** (with how many tests
-  are missing), never a number; zero enabled tests gives **`no_tests`**, not
+  stage 4). `sum` = Σ per-test scores; `min` = the minimum. Any selected test
+  without a score makes the non-group aggregate **`incomplete`** (with how many tests
+  are missing), never a number; zero selected tests gives **`no_tests`**, not
   a number. A scored result is final only after authority completion (§6.1).
 - With `scoring = "pass_fail"`, a points result is `ProtocolUnsupported`.
+- Groups (C §9.1.5) use points `aggregation = "groups"`, or compare
+  `scoring = { groups = true }`. At most 64 groups; every enabled test has
+  exactly one assignment (patterns or per-test `group`, dual assignment
+  errors), and `requires` is an acyclic graph. Policies are `min` (default)
+  and `mean`; the old test aggregation token `sum` is unchanged and is not
+  a group policy. Test fraction is score/scale, or 1/0 for pass/fail;
+  compare overrides on points problems give scale/0.
+- Report contract §2.13 is the exact arithmetic and state definition:
+  `floor(10^9 * points * aggregate(f))` with checked i128, one division per
+  group. `incomplete` (including incomplete requirements) precedes `blocked`
+  (non-full requirements), `full` (all fractions 1), `partial` (positive policy aggregate,
+  not full), `zero` (zero policy aggregate). Value equality never proves full for zero-point
+  groups or values rounded to zero. Min compare groups are all-or-nothing;
+  mean compare groups can earn partial credit.
+- Only groups with all tests selected contribute total/max. Cut or untouched
+  groups are reported incomplete and excluded; counted incomplete groups
+  make the total incomplete. Selection `complete` means all enabled tests
+  selected, otherwise `partial`; total full requires complete selection and
+  every counted group full. `scored` exits 0 iff full. Compare group scores
+  leave the ordinary job verdict/exit unchanged. `interactor-test` good
+  solutions must give each selected test full credit, independent of groups.
+- Batch overrides use named checker roles (≤ 16, checker profiles, same
+  scoring mode/scale) or a comparator; only used checkers build once.
+  Effective-judge answer policy, declarations and report names/overrides are
+  C §9.1.5 and report §§2.11, 4.4, 4.6. Stress ignores overrides and groups;
+  its score threshold applies to the single iteration test.
 
 ## 5. Connected runs (supervisor)
 
@@ -352,7 +380,7 @@ positions:
 | `CheckerSkipped { reason }` | `NotEligible` \| `Cancelled` | initial feature release |
 | `StopRequested { role, cause }` | see below | supervisor |
 | `CancelRequested` | — (at most one: later requests are not facts) | supervisor |
-| `RootExited { role, status, provenance, memory_limit }` | E `Termination`; `Natural` \| `Stopped(obs_seq)`; `bool` (Linux evidence, item 4) | supervisor |
+| `RootExited { role, status, provenance, memory_limit, cpu_limit }` | E `Termination`; `Natural` \| `Stopped(obs_seq)`; `bool` (Linux memory); nullable `{signal, cpu_us}` (CPU evidence, item 4) | supervisor |
 | `CleanupResult { role, cleanup }` | E §4.4 `Cleanup` | supervisor |
 | `ValidationDone { role, outcome }` | see below | initial feature release |
 | `AuthorityComplete { result }` | `Passed` \| `Failed` \| `Scored` | initial feature release |
@@ -389,25 +417,43 @@ judge's validated exit 3 / `fail` is `Failed(DeclaredFail)`.
    fact (`Infrastructure`) already in the record.
 4. **Exit and cleanup.** Every started role gets one `RootExited`, then one
    `CleanupResult`. After observing a Linux root exit, read the leaf
-   `memory.events.local` before recording `RootExited` (E §4.1). Its
-   `memory_limit` is true iff that read succeeds with both `oom > 0` and
-   `oom_kill > 0`; false without a run cgroup or when counters are
+   `memory.events.local` for a memory-enabled leaf before recording
+   `RootExited` (E §4.1). Its `memory_limit` is true iff that read succeeds
+   with both `oom > 0` and `oom_kill > 0`; false without a memory-enabled
+   leaf or when counters are
    unavailable/unreadable, with the reason noted in the run. Freeze this
    evidence before recording the fact, regardless of root status (exit 0
    after a child OOM included). Other platforms set it false; macOS uses
    the stop fact. `memory_limit: true` is allowed with `Stopped(n)`, but
    adds no decisive fact: the stop came first and keeps its decisiveness.
+   `cpu_limit` is required nullable evidence under E §7.2: installed
+   RLIMIT_CPU, root SIGXCPU or SIGKILL not requested by cpf, and waited
+   user+system CPU (root plus waited descendants) ≥ soft seconds × 1 000 000.
+   Both signals require the threshold. Freeze `{signal, cpu_us}` before
+   recording the exit and before any peer teardown based on it; this is
+   policy, not proof of causality. Waited accounting/identity ordering is
+   E §4.1's crash path; preserve the observed exit order while completing
+   the bounded wait. Missing/overflow usage gives null, never a stop fact.
+   After observation of a qualifying natural CPU exit, an uncommitted wall
+   trigger and later wall reconciliation cannot replace it; an earlier
+   committed stop remains decisive (E §6.3). A stopped root has null CPU
+   evidence under this policy (cpf requested termination), and no second
+   decisive exit. Memory wins if both natural evidence policies qualify.
 5. **Validation.** Every **started judge** (I, and the checker when
    started) gets exactly one `ValidationDone`, recorded after its
    `CleanupResult`, decided by the first rule that applies:
    1. root `Stopped` (any cause), or `Natural` with `memory_limit: true`
-      (whatever its status), or `Natural` with a crash status (a signal
+      (whatever its status), or `Natural` with non-null `cpu_limit`,
+      or `Natural` with a crash status (a signal
       or abnormal termination; for `simple`, also an exit code other than
       0 and 1, §2.2) → `NotRead`; no report or `tout` is read. The stop
       or natural crash is the judge's decisive fact (or, for `Teardown`,
       none). `OwnLimit(Memory)` and a natural memory exit give
       `CheckerFailed{Crashed, role, reason: memory_limit}`; the latter is
-      one crash fact even when its status also signals a crash;
+      one crash fact even when its status also signals a crash. A natural
+      CPU exit gives `CheckerFailed{Crashed, role, reason: cpu_time_limit}`
+      (memory reason wins if both); one decisive exit, never a report read,
+      extraction, or authority completion from that judge;
    2. cleanup `Incomplete` → `NotRead` (step 1 decides: infrastructure);
    3. cleanup `Unverified` → `Unverified`; nothing is read (§6.4);
    4. cleanup `Confirmed`: read the report (and, for I, `tout`) and run
@@ -429,7 +475,8 @@ judge's validated exit 3 / `fail` is `Failed(DeclaredFail)`.
    far has no `Infrastructure`, no decisive fact (§6.2 table), no
    `CancelRequested`, and `ValidationDone{I, Ok(Passed)}`. Natural memory
    exits of either S or I are decisive, so cannot admit a checker; a
-   memory-stopped I is `NotRead` and cannot admit one either. Eligible → start
+   memory-stopped I is `NotRead` and cannot admit one either. Natural CPU
+   exits are equally decisive and preclude checker admission. Eligible → start
    (`Started` or `NotStarted`); otherwise `CheckerSkipped{Cancelled}` if a
    `CancelRequested` exists, else `CheckerSkipped{NotEligible}`.
 7. **Authority.** `AuthorityComplete` is recorded **iff** its prerequisites
@@ -439,7 +486,7 @@ judge's validated exit 3 / `fail` is `Failed(DeclaredFail)`.
      and `ValidationDone{checker, Ok(r)}` for any `r`.
    Its result is the completing `ValidationDone`'s result. Rule 5.1
    precludes an `Ok` validation or authority completion from a stopped
-   judge or a judge with a natural memory exit. If S's memory exit leads
+   judge or a judge with a natural memory/CPU-limit exit. If S's memory exit leads
    to peer teardown and I is `NotRead`, no authority completion is required;
    if I independently validates successfully, the iff rule still applies.
 8. **Infrastructure.** At most one fact: the first condition; later ones
@@ -461,8 +508,8 @@ list; `Scored` values in **canonical** form, rendered from the fixed-point
 value of §4 without leading zeroes or trailing fractional zeroes, so
 ≤ 10 integer + 1 + 9 fractional = 20 characters), so a fact without text is
 ≤ 512 bytes (including the required `RootExited.memory_limit`: the
-root-exit encoding at maximum scalar widths is 250 bytes, including
-`memory_limit: false`); the only text fields, the `NotStarted` reason text (e.g. an I/O error message)
+root-exit encoding at maximum scalar widths is 317 bytes, including
+`memory_limit: false` and non-null CPU evidence); the only text fields, the `NotStarted` reason text (e.g. an I/O error message)
 and `Infrastructure.detail`, are ≤ 256
 bytes **after** JSON escaping (truncated at an escape boundary, with
 `truncated: true`). The fact payload sum is
@@ -522,10 +569,12 @@ closed records. Positions are `decision_pos`.
 | `StopRequested{S, OwnLimit(Memory)}` | `memory_limit` |
 | `StopRequested{S, PeerAllowanceExpired}` | TLE ("did not exit after the interactor finished") |
 | `RootExited{S, Natural, memory_limit: true}` (any status) | `memory_limit` |
-| `RootExited{S, Natural, memory_limit: false}` with nonzero exit or a signal, not normalised (§6.5) | RE |
+| `RootExited{S, Natural, memory_limit: false, cpu_limit: evidence}` | `cpu_time_limit` (TLE, "time limit (cpu)") |
+| `RootExited{S, Natural, memory_limit: false, cpu_limit: null}` with nonzero exit or a signal, not normalised (§6.5) | RE |
 | `StopRequested{I or checker, OwnLimit(_) or PeerAllowanceExpired}` | `CheckerFailed{Crashed}` (memory stop: role and reason `memory_limit`) |
 | judge `RootExited{Natural, memory_limit: true}` (any status) | `CheckerFailed{Crashed, role, reason: memory_limit}` |
-| judge `RootExited{Natural, memory_limit: false}` with a crash status (rule 5.1) | `CheckerFailed{Crashed}` |
+| judge `RootExited{Natural, memory_limit: false, cpu_limit: evidence}` | `CheckerFailed{Crashed, role, reason: cpu_time_limit}` |
+| judge `RootExited{Natural, memory_limit: false, cpu_limit: null}` with a crash status (rule 5.1) | `CheckerFailed{Crashed}` |
 | `StopRequested{_, SessionLimit}` | `session_limit` (shown as TLE (session)) |
 | `StopRequested{_, Idle}` | `idle` |
 | `ValidationDone{_, Failed(class)}` | `CheckerFailed{class}` (incl. `DeclaredFail`) |
@@ -543,21 +592,24 @@ S fact is evidence only.
 role's `StopRequested`; a `NotStarted{_, CancelledBeforeStart}` has a
 `CancelRequested` before it; **decisive facts have pairwise distinct
 `decision_pos`** (rule 5.1 makes a judge's crash and its `ValidationDone`
-exclusive; the memory/non-memory exit rows are mutually exclusive, and
+exclusive; the memory/CPU/ordinary exit rows are mutually exclusive, and
 every other decisive fact has its own `obs_seq`), so no tie
 order between decisive facts is needed; the §6.1 bound. A
 `ValidationDone{_, NotRead}` after a `Confirmed` cleanup of a judge that
-exited naturally with `memory_limit: false` **without** a crash status
+exited naturally with `memory_limit: false`, `cpu_limit: null` **without** a crash status
 (so rule 5.1 does not apply) is
 valid iff the record has an `Infrastructure` fact (rule 5.4 extraction
 failure). That the fact is recorded at or before that `ValidationDone`'s
 wakeup is a producer obligation like the same-wakeup order: the record
 carries no wakeup boundaries, and `Infrastructure` sorts last in a wakeup,
 so step 0 checks only its presence; a `NotRead` from
-rule 5.1, a stop or natural crash (including memory) deciding, needs no such
+rule 5.1, a stop or natural crash (including memory/CPU evidence) deciding, needs no such
 fact. `RootExited.memory_limit` must be a boolean on every exit; true on
 `Stopped(n)` is valid and does not replace that stop or decide again. Items 1
-and 6 are unchanged: only a planned follow-up checker that never started
+and 6 are unchanged: `cpu_limit` is required nullable, its signal must
+match the root's signalled status and it must be null for stopped/exited
+roots; the producer enforces installation/threshold under E §7.2. Only a
+planned follow-up checker that never started
 gets `CheckerSkipped` (`Cancelled` before `NotEligible`).
 
 0. **Validate.** Any invariant violated → `internal_policy_error` (reported
@@ -576,14 +628,15 @@ gets `CheckerSkipped` (`Cancelled` before `NotEligible`).
      `Scored` → score).
 
 No finalized run summary is consulted or reconciled after reduction; all
-memory decisions are facts in this closed input.
+memory and CPU decisions are facts in this closed input.
 
 **Completeness** (why step 4 needs no catch-all): with no
 `Infrastructure`, no decisive fact and no `CancelRequested`, the record has
 no `Teardown` stop (contract item 3) and no other stop (all decisive), so
 every started root is `Natural`; no role is `NotStarted` (infrastructure or
-cancel); S has `memory_limit: false` and exited 0 or normalised (else
-memory/RE); each judge has `memory_limit: false` and exited with a
+cancel); S has `memory_limit: false`, `cpu_limit: null` and exited 0 or
+normalised (else memory/CPU/RE); each judge has `memory_limit: false`,
+`cpu_limit: null` and exited with a
 non-crash status (else decisive), so its `ValidationDone` came from rule
 5.3 or 5.4, and being non-decisive it is `Ok`, with I's result `Passed` or
 `Scored` (I's rejection is decisive). Mode `interactor`: contract item 7
@@ -662,7 +715,7 @@ modes reduce identically; they differ in the author's semantic contract
 - `tout` is a fresh empty file created by cpf per session.
 - Authoritative checking requires I's containment cleanup `Confirmed`
   (E §4.4), so no surviving writer can change `tout` while it is read.
-  Rule 5.1 applies first: a stopped judge or natural memory exit is
+  Rule 5.1 applies first: a stopped judge or natural memory/CPU-limit exit is
   `NotRead`, with its stop/exit decisive as specified there. Otherwise with
   `Unverified` the verdict is `Unchecked{CheckingUnverified}` (§6.1 rule 5.3);
   an optional diagnostic checker run is evidence, never OK.
@@ -736,11 +789,11 @@ changes the stored result.
      before the iteration's first admission, or either session `cancelled`;
   3. *generator / validator failure*: before any session;
   4. *judge failure*: either session `CheckerFailed{…}` (including a
-     judging role's memory stop or natural memory exit) or `Unchecked{…}`;
+     judging role's memory stop, natural memory exit or CPU-limit exit) or `Unchecked{…}`;
   5. *oracle failure*: the reference fails the success predicate (any
-     S-side verdict, including `memory_limit`);
+     S-side verdict, including `memory_limit` and `cpu_time_limit`);
   6. *candidate failure*: the candidate verdict is WA, PE, RE, TLE, OLE,
-     `memory_limit`, `session_limit`, `idle`, or a score below the declared
+     `memory_limit`, `cpu_time_limit`, `session_limit`, `idle`, or a score below the declared
      threshold;
   7. *pass*: otherwise.
   Every terminal verdict maps to exactly one class. Only candidate failures
@@ -762,7 +815,8 @@ changes the stored result.
 | Shape | Initial feature release | Later | Refused |
 |---|---|---|---|
 | Batch, checker (`testlib`, `simple`) | ✓ | | |
-| Batch, scored | ✓ (`sum`, `min`) | subtasks | |
+| Batch, scored | ✓ (`sum`, `min`, `groups` with dependencies) | | |
+| Batch, per-test comparator/named checker | ✓ (C §9.1.5) | | |
 | Interactive, one session per test | ✓ | | |
 | Interactive, scored | ✓ (§6.3) | | |
 | File-based I/O, batch S (declared names in the run's own directory; `cpf test` only, not stress) | ✓ | stress | |
@@ -881,9 +935,12 @@ contract §§2.11–2.14 and the stress contract. Judged jobs are bounded (at
 most 1 000 judged tests per job, and no plan whose report reservation would
 exceed 272 MiB), so a report always fits the space reserved for it.
 
-Not in this release, each refused when requested: subtasks, output-only and
-multi-case kinds, run-twice tasks, byte-stream replay, shrinking, per-test
-checker overrides, and stress of file-based I/O problems.
+Subtasks with dependencies, per-test batch checker overrides, pids and CPU
+limits are in this release (C §§7, 9.1.5; report §§2.12–2.13). Output-only,
+multi-case kinds, run-twice tasks, byte-stream replay and shrinking are also
+approved first-release scope, pending their separate contracts; until those
+contracts land their current refusals remain. Stress of file-based I/O
+problems is not in this release and is refused.
 
 ## 13. Design caveats and rationale
 

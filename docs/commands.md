@@ -62,7 +62,7 @@ creates nothing.
 - At most 10 000 runs may be planned, counting the build; a larger plan is
   refused with status 7 before anything runs. The report reservation must
   also fit 272 MiB (report contract §3.7); this can refuse a smaller plan.
-- The first failed iteration (non-zero exit, signal, deadline, output or
+- The first failed iteration (non-zero exit, signal, wall/CPU deadline, output or
   memory limit, or a run that could not start) skips all later iterations
   as `stop_policy`, unless `keep_going = true`.
 - Ctrl-C stops before the next iteration; the remaining iterations are
@@ -73,7 +73,7 @@ directory, the directory is cleared and a `CwdOverflow` warning is reported.
 This never turns a successful run into a failure. Working directories outside
 the job (such as `cwd.selector = "problem"`) are never measured or cleared.
 
-## Local memory limits and capabilities
+## Local limits and capabilities
 
 Stage `limits` are explicit local settings, separate from published judge
 limits. Linux supports `address_space = "1GiB"` (`RLIMIT_AS`) and
@@ -122,7 +122,80 @@ committed earlier wall, output-budget or cancellation stop wins over memory;
 a committed sampled stop survives later wall reconciliation. Interactive
 verdicts use only the closed session facts (checkers design §6).
 
+Linux also supports `limits.cgroup_pids = 256` (integer 1..=4 194 304,
+cpf policy). It installs/readbacks `pids.max` on the run leaf, with `pids`
+delegated and enabled along the memory-style owner path. It counts tasks,
+including threads. A hit makes fork/clone fail with `EAGAIN`; the ordinary
+program outcome decides. `pids_limit_hit{count, scope, provisional}` explains
+hits from the root-exit snapshot: local events preferred, hierarchical only
+if local events are absent, provisional unless the leaf was observed empty.
+Missing support is a phase-3 refusal; macOS refuses (RLIMIT_NPROC is per user).
+Memory support is optional for a pids-only request: optional memory setup
+failure disables memory accounting and continues with the pids-enabled leaf.
+Required ownership, containment and pids installation failures remain
+`NotStarted{Limit(errno)}`; explicit memory requests retain strict failures.
+
+`limits.cpu_time = 2` is integer seconds 1..=86 400, installed as
+`RLIMIT_CPU` soft=request and hard=request+1. Duration strings/floats are
+invalid. Linux supports it; macOS 13+ support is claimed only after CI
+validates signals/accounting, otherwise the limit is refused in phase 3.
+Doctor reports pids/CPU capability and reasons. Each child inherits limits
+but gets its own per-process CPU allowance, not a shared tree budget.
+The report keeps requested and effective soft/hard values. `cpu_time_limit`
+is `TLE`, "time limit (cpu)", exit 1 for solution/program failures. It is a
+classification policy, not proof: root SIGXCPU or non-cpf SIGKILL **and**
+waited user+system CPU (root plus waited descendants) ≥ soft. Evidence is
+`cpu_limit{signal, cpu_us}`, never a stop fact. Earlier committed wall or
+other stops win. After observation of a qualifying natural CPU exit, an
+uncommitted wall trigger and later wall reconciliation cannot replace it;
+the wall violation stays diagnostic. Memory wins over CPU when both natural
+policies qualify; other eligible measured violations retain precedence.
+Judges retain checker-failure and builds build-failure semantics.
+
+## Test groups and checker overrides
+
+Points scoring accepts `aggregation = "groups"`; comparison problems use
+`scoring = { groups = true }`. Declare ≤ 64 `[[check.groups]]` with `name`,
+integer `points` (0..=10⁹), `tests` id patterns (`*` only), `policy` (`min`
+default or `mean`) and `requires` (any acyclic dependency graph). Tests may
+instead declare `group = "<name>"` in `tests.toml`:
+`cpf test add --input <file> [--answer <file>] --group <name>` records it
+(also supported with `--from-stress`). Every enabled test must have exactly one assignment;
+patterns within one group deduplicate, but assigning by both forms is an
+error even for the same group. Empty groups/unmatched patterns, disabled
+literal tests, unknown requirements and cycles refuse in phase 2.
+
+Group fractions are score/scale, or 1/0 for pass/fail. Group value is exactly
+`floor(10^9 * points * aggregate(fractions))` fixed-point units (one division,
+checked i128). A requirement must be `full` by fractions, including zero-point
+groups. Missing tests/scores or incomplete dependencies → `incomplete`;
+otherwise unmet requirements → `blocked`, then `full`, `partial`, `zero`.
+Only groups with all tests selected count toward total/max; selection is
+`complete` or `partial`. Total full requires complete selection and every
+counted group full. `scored` exits 0 iff full; compare problems keep ordinary
+verdicts/exits while reporting the score. Group lines precede the total.
+Blocked lines list complete requirement names in declaration order within
+512 encoded bytes including the line feed, reserving space for
+`… (+N more)` to count omitted non-full requirements (report §2.13).
+See configuration §9.1.5 and report §2.13 for exact selection/state rules.
+
+Batch `tests.toml` entries accept `check = { compare = <comparator> }` or
+`check = { checker = "geometry" }`. Declare named checkers in
+`[check.checkers.geometry]` using the ordinary checker role spec. At most 16;
+only selected tests' used checkers build, once each. They inherit scoring
+mode/scale; a compare override on a points problem gives scale/0. Answer
+policy follows each effective judge; interactive overrides refuse in phase 2.
+Human output marks overrides; reports include `tests[].check_override` and
+nullable checker `name` in roles/judges. Stress ignores overrides and groups,
+uses the problem's own judge, and reports that effective judge explicitly.
+
 ## Output and exit status
+
+Solution verdict tokens are `passed`, `wrong_answer`, `presentation_error`,
+`scored`, `wall_deadline`, `cpu_time_limit`, `session_limit`, `idle`,
+`output_budget`, `memory_limit`, `signal`, `nonzero_exit`; unchecked tests,
+judge failures, cancellation and infrastructure keep their separate report
+outcomes. CPU and wall TLE use distinct stored tokens (report §§2.5–2.8).
 
 Machine output (`--json` and `--events`) is provisional until the first release.
 
@@ -672,7 +745,7 @@ cpf [--problem <ref>] stress [--profile <p>] [--deadline <d>] [--seed <u64>]
 cpf [--problem <ref>] stress --replay <id> [--profile <p>] [--deadline <d>] [--json | --events[=output]]
 cpf [--problem <ref>] stress --replay-binaries <id> [--json | --events[=output]]
 cpf [--problem <ref>] stress ls [--json]
-cpf [--problem <ref>] test add --from-stress <id>
+cpf [--problem <ref>] test add --from-stress <id> [--group <name>]
 ```
 
 `cpf stress` runs the selected problem's solution against generated inputs
@@ -778,8 +851,9 @@ settings, interactor, seeds and display profile. `--profile` and
 or `bad-<i>` (from 1). These jobs publish no run fact and run no
 `after_test` hook: the declared solutions are not your solution.
 
-- A `good` solution meets its expectation when its job passes (or scores
-  the full scale).
+- A `good` solution meets its expectation when every selected test passes
+  or scores the full per-test scale, with at least one test, independent of
+  group totals and selection.
 - A `bad` solution meets its expectation when at least one test gets a
   solution verdict (wrong answer, presentation error, time limit, idle,
   session limit, output limit, memory limit, runtime error) or a score
@@ -1364,7 +1438,7 @@ judging, solution failure, not verified, success.
 | Status | Name | Meaning | Returned by |
 |---|---|---|---|
 | 0 | success | the command did what was asked | every implemented command |
-| 1 | failed | the solution or a program failed (wrong answer, presentation error, time limit, output limit, memory limit, runtime error, a score below the full scale) | `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
+| 1 | failed | the solution or a program failed (wrong answer, presentation error, wall/CPU time limit, output limit, memory limit, runtime error, a score below the full scale) | `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection, refused after its one listing request) | every command |
 | 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |

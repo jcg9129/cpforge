@@ -108,7 +108,7 @@ optional `build`, a stage table or `false`, and `run`),
 **Stage table** (build, run, global, profile and problem stages): `argv`,
 `shell = { interpreter, script, args }`, `cwd`, `env`, `env_remove`,
 `deadline_s`, `stdout_cap`, `stderr_cap`, `limits = { address_space,
-job_commit, cgroup_memory, sampled_memory }` (§4.1, §7). **Command table**: the stage fields plus
+job_commit, cgroup_memory, sampled_memory, cgroup_pids, cpu_time }` (§4.1, §7). **Command table**: the stage fields plus
 `needs_build`, `for_each_test`, `repeat`, `keep_going` (booleans except
 `repeat`, §8) and `stdin`, plus platform overlays. `stdin` elsewhere is an
 error. `run = false` is an error.
@@ -821,6 +821,8 @@ configuration alone does not report it.
 | `stdout_cap`, `stderr_cap` | integer or size string | bytes | 1 | 1 TiB | error | none (integers) |
 | `job_bytes`, `workspace_bytes`, `cwd_bytes`, `build_bytes` | integer or size string | bytes | 1 | 1 PiB | error | none |
 | `limits.address_space`, `limits.job_commit`, `limits.cgroup_memory`, `limits.sampled_memory` | integer or size string | bytes | 1 page | platform max | error | up to page size (execution contract §7.2) |
+| `limits.cgroup_pids` | integer | tasks (threads included) | 1 | 4 194 304 | error | none |
+| `limits.cpu_time` | integer | seconds | 1 | 86 400 | error | none |
 | `keep_jobs` | integer | – | 1 | 100 000 | error | – |
 | `repeat` | integer | – | 1 | 1000 | error | – |
 
@@ -854,27 +856,52 @@ of current physical footprints of processes still in the group, with a
 10 ms target interval; it is sampled and can miss spikes or group escapes,
 with unbounded overshoot (execution contract §4.2).
 
-All accept positive integer bytes or §7.1 size strings, with no fractional
-sizes. For page size P, round up using checked integer arithmetic:
+The four memory kinds accept positive integer bytes or §7.1 size strings,
+with no fractional sizes. For page size P, round up using checked integer arithmetic:
 `normalised = ((bytes - 1) / P + 1) * P`; reject overflow and values at or
-above the platform maximum. For the new kinds that maximum is `u64::MAX`
+above the platform maximum. For `cgroup_memory` and `sampled_memory` that maximum is `u64::MAX`
 (the cgroup textual value `max` is never accepted as a finite limit).
-At most one value per kind, at most two active limits (Linux address space
-plus cgroup memory; one on macOS or Windows).
+`cgroup_pids = 256` requests Linux leaf `pids.max`; its upper bound
+4 194 304 is cpf policy. It counts tasks, including threads. The `pids`
+controller must be delegated and enabled along the same path as memory;
+memory support is optional for a pids-only request. Pids write and numeric
+readback are required. Missing required delegation/controller or
+interfaces, and macOS (where `RLIMIT_NPROC` is per user), refuse in phase 3.
+A hit makes `fork`/`clone` fail with `EAGAIN`; the program's outcome decides,
+with diagnostic `pids_limit_hit{count, scope, provisional}` (execution contract §4.1).
+
+`cpu_time = 2` is an integer number of seconds, never a duration string or
+float. `RLIMIT_CPU` soft = request, hard = request + 1 s (checked; at most
+86 401). Linux supports it; macOS 13+ claims support only after CI validates
+the signal/accounting policy, otherwise phase 3 refuses. It is inherited
+but per process: each child has its own allowance, not a shared tree budget.
+Installation must preserve these exact values; a lower inherited hard
+limit that prevents this is refused in phase 3, or `NotStarted{Limit(errno)}`
+if found after admission. No lowering or fallback is substituted.
+
+At most one value per kind: four active limits on Linux (address space,
+cgroup memory, pids, CPU), two on macOS (sampled memory, CPU), one on Windows.
+CPU/pids values are not page-rounded. See execution contract §7.2 for
+`InstalledLimit`, effective soft/hard and readback.
 
 Validated for the active platform only (phase 3): a limit that is active here but unsupported is an
 error (`UnsupportedLimit`, exit 7, no run admitted); the same unsupported
 request at the supervisor boundary is `NotStarted{UnsupportedLimit}`
 (for cgroup support/delegation lost after successful planning, the
 post-admission rule below applies).
-For explicit `cgroup_memory`, unsupported capability or absent delegation
+For explicit `cgroup_memory` or `cgroup_pids`, unsupported capability or absent delegation
 found while planning is a phase-3 refusal (7), before admission. After
-admission, failed delegation setup (controller enabling, supervisor
-migration, leaf creation), installation/readback or child placement is that
-run's `NotStarted{Limit(errno)}`; retain partially created ownership
+admission, failed required delegation setup (controller enabling, supervisor
+migration, leaf creation), required installation/readback or child placement
+is that run's `NotStarted{Limit(errno)}`; retain partially created ownership
 resources for the cleanup service. Do not turn it into a planning refusal
-or silently fall back. Without a configured cgroup limit, any probe or
-parent-side setup failure selects the non-cgroup path with the `reason`
+or silently fall back. For a pids-only request, failure of optional memory
+setup disables memory accounting and continues with the pids-enabled leaf.
+Required ownership, containment and pids installation failures remain
+`NotStarted{Limit(errno)}`. This includes optional memory setup failing after
+a successful probe; explicit memory requests retain their strict failure
+rule (execution contract §4.1). Without a configured cgroup limit, any probe
+or parent-side setup failure selects the non-cgroup path with the `reason`
 recorded (execution contract §4.1); child placement failure reported through
 the phase pipe still gives `NotStarted{Limit(errno)}`. Other per-run limit
 installation failures also give `NotStarted{Limit(errno)}`.
@@ -1043,27 +1070,28 @@ repeat = 5
   and counts towards the 10 000:
   - builds: the solution build (if the target has one) and one **role
     build** per built role whose language has a build stage (§9.1.2), in
-    the order solution, checker, validator, interactor;
+    the order solution, main checker, used named checkers (ascending name),
+    validator, interactor;
   - per selected test, in test-major order: the validator run (if a
     validator is declared), then the solution run, then the checker run
-    (kind `checker`); for kind `interactive`: the validator run (if
+    (effective judge is a checker, main or named; none for a compare override); for kind `interactive`: the validator run (if
     any), the solution run and the interactor run (one session), then the
     follow-up checker run (checking `checker` or `interactor+checker`).
     A test therefore plans 1–3 runs (batch) or 2–4 runs (interactive);
   - hooks as above.
 
   A **judged test** is a selected test of a problem whose `[check]`
-  declares a checker, a validator or kind `interactive`. A job with more
+  declares a checker, a validator or kind `interactive`, or whose selected
+  tests use a named checker. A job with more
   than **1 000** judged tests is a plan error ("at most 1 000 tests per
   job on a problem with a checker, validator or interactor; select fewer
   with `--case`"), and so is a plan whose report reservation (report
   contract §3.7: 2 × the report bound of the plan) exceeds 272 MiB
   (285 212 672 B). Both are phase-3 errors (exit 7), checked after the
   run count, before admission. The 272 MiB reservation cap applies to
-  every job plan, including comparison-only plans; 10 000 comparison-only
-  executions still fit,
-  with or without `io.output`. A hook-heavy judged plan below 10 000 runs
-  can exceed it (report contract §3.7.2).
+  every job plan, including comparison-only plans; use the amended
+  shape-dependent bounds of report contract §3.7.2. A hook-heavy judged plan
+  below 10 000 runs can exceed it (report contract §3.7.2).
 
 ### 8.3 Hooks
 
@@ -1117,7 +1145,7 @@ enabled = true                         # master switch, default true
   hook) is a warning in the triggering report; a hook internal error is an
   internal failure of the job (report contract §2.6, status 70).
   `on_switch` hooks run as a job of kind `hook` (report contract §2.10). Its
-  ordinary failures (verdicts `wall_deadline`, `output_budget`, `memory_limit`, `signal`,
+  ordinary failures (verdicts `wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`, `signal`,
   `nonzero_exit`, `infrastructure`) and its admission failures of class
   `workspace` or `config` are warnings and leave the status of `cpf switch`
   at 0; a cancellation selects the cancellation status and an internal
@@ -1162,10 +1190,10 @@ absent or `batch` is interactive; `[problem] kind = "interactive"` with a
 ("interactive problem needs `[check] kind = \"interactive\"` and an
 interactor"). A `[check]` on a problem of kind `answer`, `multi-file` or an
 unknown kind changes nothing: their refused operations stay refused.
-A per-test `check` key in a `tests.toml` entry (storage contract §8.1)
-is refused the same way when a judged job (`cpf test`, `cpf
-interactor-test`, `cpf submit-prep` stage mode) selects an entry that
-holds it; other jobs leave it inert.
+A per-test `check` key in `tests.toml` (storage contract §8.1) selects the
+batch test's effective judge (§9.1.5). Interactive overrides are phase-2
+errors. Raw runs and custom commands leave this key inert; stress ignores
+it and uses the problem's own judge (§9.2).
 A version that does not implement a part of §9.1 rejects its keys on
 presence (even with default values) for `build`, `run`, `test` and `cmd`
 with `needs_build` / `for_each_test`, as a configuration planning error
@@ -1232,11 +1260,13 @@ Every key not listed is a phase-1 error naming it; `check.interactor`
 
 | Key | Type | Default | Rules |
 |---|---|---|---|
-| `kind` | string | `"compare"` | `compare`: the built-in comparator of `compare` (§1.1, compare spec); `checker`: the `checker` judges every test; `interactive`: one session per test (checkers design §§5–6) |
+| `kind` | string | `"compare"` | `compare`: the built-in comparator of `compare` (§1.1, compare spec); `checker`: the main `checker` judges tests without overrides; `interactive`: one session per test (checkers design §§5–6) |
 | `checker` | role spec | – | required iff `kind = "checker"`, or `kind = "interactive"` with `checking` `checker` or `interactor+checker`; present otherwise → phase-2 error |
 | `validator` | role spec | – | optional with every kind |
 | `answer` | string | `"file"` | `"file"` or `"none"` (§9.1.4); `"none"` with kind `compare` → phase-2 error |
-| `scoring` | `"pass_fail"` or table | `"pass_fail"` | table `{ points, scale, aggregation }`: `points = true` required (`false` is an error: write `"pass_fail"`), `scale` an integer 1–10⁹, `aggregation` `"sum"` (default) or `"min"`; a table with kind `compare` → phase-2 error |
+| `scoring` | `"pass_fail"` or table | `"pass_fail"` | points table `{ points = true, scale, aggregation? }`, `scale` integer 1–10⁹, aggregation `"sum"` (default), `"min"` or `"groups"`; with compare, the only table form is `{ groups = true }`; §9.1.5 |
+| `groups` | array of group tables | `[]` | ≤ 64; required non-empty iff group scoring; §9.1.5 |
+| `checkers` | table of named role specs | `{}` | ≤ 16; identifier names, checker-role profiles; §9.1.5 |
 | `display` | string | `"cpf"` | `"cpf"` or `"judge-cf"` (report contract §2.8); display only, never a stored result |
 | `interactive` | table | – | required iff `kind = "interactive"`; present otherwise → phase-2 error |
 | `interactive.interactor` | role spec | required | profile `testlib` only |
@@ -1324,8 +1354,8 @@ contract §7):
   length-prefixed byte strings, problem-relative paths): the byte string
   `"cpf-fp-judge-v1"`; the report member `target.check` (report contract
   §4.3) in the report contract's §3.1 encoding with its `display` member
-  removed (display never changes a result); then for each declared role in
-  the order checker, validator, interactor: a tag byte `0` = absent or `1`
+  removed (display never changes a result); then for each used role in
+  the order main checker, validator, interactor: a tag byte `0` = absent or `1`
   = present, and when present the role token, the profile token, a tag
   byte `0` = built or `1` = prebuilt, and:
   - the captured files (count, each path and content, ascending path
@@ -1345,9 +1375,38 @@ contract §7):
 
   Program resolution and toolchains are not covered, as for `source`. It is
   computed from the copied bytes during freezing and is `null` for a
-  problem without a role. `cpf status`
-  computes the same value over the current `[check]` and files (no tool
-  is probed).
+  problem without a role, group scoring or selected override. `cpf status`
+  computes the same value over the current `[check]` and files with the
+  selection rule below (no tool is probed).
+
+For test/submit jobs, the judge fingerprint additionally covers used named
+checkers (ascending byte-exact name, name then the same role encoding above),
+each selected test in catalog order (id then its override or null in report
+§3.1 encoding, comparators fully expanded), and all group definitions in
+declaration order (`name`, integer `points`, `policy`, configured `tests`
+patterns in order, `requires` in order, defaults expanded), plus resolved
+assignments (enabled test id and group name, catalog order). Encode each
+list with its little-endian `u64` count, each string length-prefixed as
+above and group points as little-endian `u64`; override values are
+length-prefixed canonical JSON bytes (null included). Append these
+lists after the existing role sequence: used named roles, selected overrides,
+groups, then the resolved-assignment list. Absent lists encode count zero. Group
+definitions use the canonical config form, not the report's selected group
+rows. Main/named checker role presence means used by a selected test;
+unused checkers' files are not read. Before the appended lists, include the
+length-prefixed canonical `target.compare` bytes so the problem default
+comparator also participates when groups/overrides create a fingerprint.
+A comparison-only job with groups or overrides also has a judge fingerprint (not null). With no selection,
+`cpf status` reads selected ids from the fact's associated valid job report,
+if available, against the current catalog; a missing report/id or unusable
+selection makes the current selection-dependent fingerprint uncomputable
+(`unknown`), never an assumed all-tests fingerprint. Facts gain no new fields.
+Stress fingerprints
+omit overrides, named checkers and group definitions and use the problem's
+own judge with per-test scoring (stress contract §3): in the fingerprint
+and report's effective target.check, compare groups normalise to pass_fail,
+points aggregation groups normalises to sum; group-dependent lists encode
+zero counts. No iteration aggregate is computed.
 
 #### 9.1.4 Answers
 
@@ -1376,13 +1435,99 @@ contract §8.1):
 
 #### 9.1.5 Scoring
 
-`scoring = "pass_fail"` judges pass/fail only; a judge that reports
-points is then `ProtocolUnsupported` (checkers design §4). A points table
-enables scores: per-test scores, fixed-point aggregation, `incomplete`
-and `no_tests` follow checkers design §4 and report contract §2.13. With
-kind `interactive`, the authority that scores is `checking`'s (checkers
-design §6.3): the interactor under `interactor`, the follow-up checker
-otherwise.
+`scoring = "pass_fail"` judges pass/fail only; points from a judge are
+`ProtocolUnsupported`. Existing points tables keep `sum` / `min` and their
+defaults. Group scoring is either a points table with
+`aggregation = "groups"` (checker or interactive), or exactly
+`scoring = { groups = true }` for kind `compare` (pass/fail tests, weighted
+by group points). `points = false`, `groups = false`, mixed forms, unknown
+keys and a points table on kind `compare` remain errors. The authority on
+an interactive problem remains `checking`'s (checkers design §6.3).
+
+```toml
+[check]
+kind = "checker"
+checker = { sources = ["checker.cpp"], language = "cpp", profile = "testlib" }
+scoring = { points = true, scale = 100, aggregation = "groups" }
+
+[[check.groups]]
+name = "samples"
+points = 0
+tests = ["sample-*"]
+
+[[check.groups]]
+name = "1"
+points = 20
+tests = ["01", "02"]
+policy = "min"                  # default; or "mean"
+requires = ["samples"]          # default []: any acyclic dependency graph
+```
+
+Each group has required `name` (storage Identifier, unique by collision key) and
+`points` (integer 0..=1 000 000 000), optional `tests` (default `[]`),
+`policy` (`min` default, or `mean`) and `requires` (default `[]`, distinct
+names). Unknown fields are phase-1 errors. Group and named-checker names
+use the storage Identifier grammar, uniqueness by collision key (portable
+across filesystems), and exact, case-sensitive references.
+The only pattern metacharacter in `tests` is `*`, matching zero or more
+identifier bytes, anchored to the entire test id; no escaping, `?` or
+character classes. A literal id must exist and be enabled. Patterns match
+enabled catalog tests only, each pattern must match ≥ 1, and every resolved
+group must be non-empty. A test matched by multiple patterns within one
+group counts once. Per-test `group = "<name>"` in `tests.toml` is the other
+assignment form; assigning by both forms (even to the same group), or
+across groups, is an error. Every enabled test must belong to exactly one
+group. A disabled test explicitly named by a group, an unknown assignment
+or requirement, duplicate requirement, self-dependency or cycle is a phase-2
+error. Dependencies may refer forward; declaration order is report order.
+Assignment is resolved against the whole catalog before `--case`; a disabled
+test explicitly selected with `--case` on a grouped problem is a phase-2
+error. A per-test `group` without group scoring is a phase-2 error.
+
+Fractions, exact arithmetic, dependency states, selection, totals and
+`full` are report contract §2.13. `min` compare groups are all-or-nothing;
+`mean` permits partial credit. Zero-point groups still require every test
+fraction to be 1 to be `full`. Compare groups report a score while keeping
+the ordinary test/job verdict and exit. Stress has one generated test and
+uses only its score and `min_score`; groups do not apply.
+
+**Per-test checker overrides.** A `tests.toml` entry may have exactly
+`check = { compare = <comparator> }` or `check = { checker = "<name>" }`,
+never both, empty or extra keys. `<comparator>` uses the same value grammar
+as the problem comparator (`config.compare`, compare spec §5.1), including
+its shorthand and defaults. The problem's effective comparator remains
+the default when no override is present. `<name>` is a named extra checker:
+
+```toml
+[check.checkers.geometry]
+sources = ["geometry_chk.cpp"]
+language = "cpp"
+profile = "testlib"
+```
+
+`[check.checkers.<name>]` is a §9.1.2 role spec (built or prebuilt), with a
+checker-role profile (`testlib` or `simple`). All inherit the problem's
+pass/fail scoring or the same points scale; they cannot declare their own
+scale. Overrides are allowed only on batch `compare` / `checker` problems;
+any override on an interactive problem is a phase-2 error. Unknown checker
+references are phase-2 errors, including on disabled entries. An unused
+named declaration is structurally validated but not captured, resolved or
+built. The main checker is used/built only if a selected test uses it;
+each used named checker is captured and built once per job. In build order,
+the main checker precedes used named checkers sorted by name, then validator
+and interactor. Captures for a named checker use
+`inputs/roles/checkers/<name>/`; unnamed paths stay unchanged. Report roles
+and judges use `role = "checker"`, `name = <name>`; all unnamed roles have
+`name = null`. Run identities and stage tokens remain unchanged.
+
+Answer validation is per test against its effective judge: comparisons
+require an actual answer to compare, and deliberately absent answers remain
+`unchecked{no_answer}` under the existing comparison rule; the problem's
+`answer = "none"` does not fabricate comparison answers. Effective checkers
+retain the `file` / `none` policy (§9.1.4). A compare override on a points
+problem maps pass/fail to scale/0, hence fraction 1/0; a diagnostic comparison
+never gives credit. Report contract §§2.11, 4.6 define effective routing.
+Human output marks each overridden test and names its effective judge.
 
 #### 9.1.6 Interactive settings and seeds
 
@@ -1422,10 +1567,12 @@ interactor-test` (checkers design §7): `good` and `bad` are arrays of
 built-role field rules of §9.1.2. The command judges each declared
 solution like `cpf test` judges the target, with the problem's selected
 tests and judging. It succeeds iff every `good` solution's job verdict is
-`passed` (or `scored` with a full aggregate) and every `bad` solution's job
+`passed` (or `scored`), with at least one selected test and every selected
+test receiving full credit (per-test scale or pass/fail success), independent
+of groups; every `bad` solution's job
 has at least one test whose verdict is a solution verdict (`wrong_answer`,
 `presentation_error`, `wall_deadline`, `session_limit`, `idle`,
-`output_budget`, `memory_limit`, `signal`, `nonzero_exit`) or a non-full score; a `bad`
+`output_budget`, `memory_limit`, `cpu_time_limit`, `signal`, `nonzero_exit`) or a non-full score; a `bad`
 solution that passes fails the command. Passing it does not prove the
 adaptive invariant. Both lists empty → phase-2 error for `cpf
 interactor-test`. The command line and its document are specified with
@@ -1435,14 +1582,20 @@ the other commands (`../commands.md`).
 
 | Phase | `[check]` checks |
 |---|---|
-| 1 raw | key set, types, string values, path rules of `sources`, `support_files`, `program`, durations and sizes (§7.1), `scale` range, field exclusivity inside a role spec |
-| 2 effective | kind ↔ `checker` / `interactive` / `interactor_test` presence; `checking` ↔ `checker`; `answer = "none"` and points tables against kind `compare`; profile allowed for the role; `idle_s` with `direct`; role `language` defined, with a complete run stage; composed role stage `cwd` and placeholders (§9.1.2); `assets` names and overlaps; `io` with an interactive problem; the effective-kind rule of §9 |
-| 3 selected plan (`cpf test`) | role captured files present (§9.1.3); role program resolution (§4.4); role local limits (§7.2); the answer policy against the selected tests (§9.1.4); the run count, the judged-test cap and the report reservation cap (§8.2) |
+| 1 raw | key set, types, string values, path rules of `sources`, `support_files`, `program`, durations/sizes and integer CPU/pids bounds (§7.1), `scale` and group points ranges, group policy/pattern grammar, group/name Identifier grammar, field exclusivity inside a role spec |
+| 2 effective | kind ↔ `checker` / `interactive` / `interactor_test` presence; `checking` ↔ `checker`; `answer = "none"` and scoring forms against kind `compare`; group count, whole-catalog assignment, nonempty resolution, enabled literals, requirement references and DAG; override grammar, batch kind and named-checker references (including disabled entries); named-checker count and scoring inheritance; profile allowed for the role; `idle_s` with `direct`; role `language` defined, with a complete run stage; composed role stage `cwd` and placeholders (§9.1.2); `assets` names and overlaps; `io` with an interactive problem; the effective-kind rule of §9 |
+| 3 selected plan (`cpf test`) | role captured files present (§9.1.3); role program resolution (§4.4); role local limits (§7.2); the answer policy per selected test against its effective judge (§9.1.5); used-role selection (main checker and named checkers only when used); the run count, the judged-test cap and the report reservation cap (§8.2) |
 | 4 post-build | each role build's declared outputs (§6.3), after the role build's exit 0 |
 
 On Windows a judged `cpf test` with a valid configuration is refused with
 exit 10 before admission, after phases 1–2 and the early refusals and
 before phase 3 (report contract §5.2).
+
+Catalog-dependent phase-2 group/override checks apply to judged jobs and
+`cpf config check` / `show` with the problem selected. Raw run/build/custom
+commands do not resolve catalog overrides/groups; stress validates group
+schema, names/dependency DAG and role declarations but skips catalog
+assignment/override checks because it has no test entries (§9.2).
 
 ### 9.2 Stress: `[stress]`
 
@@ -1455,7 +1608,8 @@ with defaults, in the §10 mapping); other commands do not read it, so an
 invalid `[stress]` never blocks `build`, `test`, `run` or `cmd`. Fetch
 never writes it, and no part of it is taken from fetched data (design §7).
 Judging (`[check]`: comparator or checker, validator, interactor, answer
-policy, scoring) is reused as declared; `[stress]` adds only the stress
+policy, per-test scoring) is reused as declared; catalog overrides are
+ignored and group scoring is not applicable (stress contract §3); `[stress]` adds only the stress
 roles and budgets.
 
 ```toml
@@ -1498,7 +1652,7 @@ roles; they are not covered by the judge fingerprint.
 | Phase | `[stress]` checks |
 |---|---|
 | 1 raw | key set, types, role spec fields and their path rules, `iterations` range, `time_s` (§7.1), the `min_score` grammar |
-| 2 effective | the effective kind (§9) `batch` or `interactive`, else "unsupported in this version"; the brute rule; an interactive problem with `[check] answer` other than `"none"` ("interactive stress needs `answer = \"none\"`: a generator writes no answer"); `min_score` against `scoring` and the scale; `[config] io` declared → "stress with file-based I/O is unsupported in this version"; role `language` defined with a complete run stage; composed stage `cwd` and placeholders; the `[check]` checks of §9.1.8 phase 2 |
+| 2 effective | the effective kind (§9) `batch` or `interactive`, else "unsupported in this version"; the brute rule; an interactive problem with `[check] answer` other than `"none"` ("interactive stress needs `answer = \"none\"`: a generator writes no answer"); `min_score` against `scoring` and the scale; `[config] io` declared → "stress with file-based I/O is unsupported in this version"; role `language` defined with a complete run stage; composed stage `cwd` and placeholders; the `[check]` checks of §9.1.8 phase 2 except catalog-dependent group/override checks |
 | 3 selected plan | captured files present (§9.1.3); program resolution (§4.4); local limits (§7.2); the CLI budgets and `start + iterations − 1 ≤ u64::MAX` (stress contract §2.1); for `--replay` / `--replay-binaries` the failure checks of stress contract §8 |
 | 4 post-build | each role build's declared outputs (§6.3) |
 
@@ -1536,6 +1690,31 @@ after phases 1–2 and the early refusals, before phase 3 (stress contract
 - No `set` / `edit` in the CLI foundation.
 
 ## 11. Conformance fixtures
+
+- N0 limits: `cgroup_pids` boundaries 1 / 4 194 304 and adjacent errors,
+  thread counting, `+pids` delegation/readback, no mutation during planning,
+  required post-admission failures; pids-only continuation without memory
+  accounting after optional controller/oom-group setup failure despite a
+  successful probe, versus strict failure for explicit memory requests;
+  local/hierarchical event snapshot and provisional
+  note; macOS refusal. `cpu_time` integers 1 / 86 400 valid, 0 / 86 401,
+  floats and duration strings invalid; exact soft/hard, inherited hard
+  refusal, validated macOS support vs phase-3 refusal.
+- Groups: both scoring forms; 64/65 groups; zero points; min/mean; forward
+  dependency, cycle/unknown/duplicate requirements; unmatched pattern, empty
+  group, disabled literal, repeated same-group patterns (deduplicate), dual
+  assignment (error even same group), across-group overlap and unassigned
+  enabled test. Whole-catalog validation precedes `--case`; disabled explicit
+  selection refused on grouped problems. A partial dependency is blocked,
+  an incomplete dependency propagates incomplete; zero-point full is based
+  on fractions. Exact values/selection fixtures are report contract §9.6.
+- Overrides: compare/checker forms and comparator defaults; neither/both/extra
+  key errors, unknown checker and interactive override errors even disabled;
+  16/17 named checkers; checker profile/scale inheritance; only used roles
+  captured/built once, main unused; compare override on points maps scale/0;
+  effective answer policy with absent/empty/missing answers; changed override,
+  group or used checker changes judge fingerprint; unused checker bytes do
+  not. Stress ignores overrides and group definitions in judging/fingerprint.
 
 Each fixture asserts exact effective values, provenance and the resolved spec.
 
@@ -1582,7 +1761,7 @@ Each fixture asserts exact effective values, provenance and the resolved spec.
   missing required interfaces or delegation in planning refuses (7) before
   admission. Separate injected post-admission controller-enable,
   supervisor-migration, leaf-create and readback failures with an explicit
-  limit → run `NotStarted{Limit(errno)}`, ownership kept for cleanup; no
+  memory limit → run `NotStarted{Limit(errno)}`, ownership kept for cleanup; no
   phase-pipe record required for these parent-side failures. Without a
   configured cgroup limit, any probe/parent setup failure → non-cgroup
   fallback with reason. Separate failed/short child placement writes →
@@ -1841,12 +2020,12 @@ Each fixture asserts exact effective values, provenance and the resolved spec.
     address_space = "1GiB" }` → valid on Linux and a phase-3 error on
     macOS; the same `job_commit` value in the Windows overlay of that run
     stage (`[languages.python.windows.run]`) → valid on both.
-  - Per-test `check`: a `tests.toml` entry with `check = { kind =
-    "checker" }`, and one with `check = "x"`, selected by `cpf test` (and
-    by `--case`) → exit 7 "unsupported in this version" before admission,
-    no job directory, `job-seq` unchanged; the same entry unselected →
-    the job runs; `cpf test ls` and `cpf test disable` keep the key
-    byte-identical (Linux and macOS).
+  - Per-test `check`: invalid `{ kind = "checker" }` and `"x"` → phase-2
+    grammar errors (7), not an unsupported-feature refusal. Valid compare
+    and named-checker forms run with their effective judge; unknown names
+    and interactive overrides refuse even when disabled. `test ls` and
+    edits preserve all values, with configuration diagnostics separate from
+    catalog classification. No job directory/sequence on refusal.
   - Unimplemented parts: while a part of §9.1 is not implemented, each of
     its keys present in `[check]`, also with its default value → `cpf
     build`, `run`, `test` and `cmd` with `needs_build` or `for_each_test`
@@ -1857,11 +2036,11 @@ Each fixture asserts exact effective values, provenance and the resolved spec.
     validator → 3 builds + 3 runs; an interactive test with checking
     `interactor+checker` and a validator → 4 runs per test; 1 000 judged
     tests → valid, 1 001 → phase-3 error; a compare problem with 9 999
-    tests and one build → valid (unchanged cap); a judged plan whose
+    tests and one build → report reservation refusal (run count itself valid); a judged plan whose
     report reservation exceeds 272 MiB (1 000 interactive tests with a
-    validator, a follow-up checker, 4 builds and 5 260 hooks: 9 264 runs,
-    285 220 864 B reserved) → phase-3 error; 5 259 hooks: 9 263 runs,
-    285 200 384 B reserved → admitted.
+    validator, a follow-up checker, 4 builds and 4 418 hooks: 8 422 runs,
+    285 224 960 B reserved) → phase-3 error; 4 417 hooks: 8 421 runs,
+    285 202 432 B reserved → admitted.
   - Capture: a role source that is a link, a FIFO or missing → phase-3
     error; two role paths naming one file → phase-3 error; a prebuilt
     program copy is executable and run from `inputs/roles/`; an edit of a
@@ -1876,10 +2055,56 @@ Each fixture asserts exact effective values, provenance and the resolved spec.
     `support_files` with the same concatenated bytes, changing the role's
     `entry`, its language's run-stage argv, its `deadline_s` or `seed`
     each change it; reordering `support_files` changes it; a problem
-    without roles has `null`.
+    without roles, group scoring or selected overrides has `null`.
   - Windows: a valid judged `cpf test` → exit 10 before admission; a
     `[check]` phase-1 error → exit 7 first.
 - Submit table: submission contract §14.1 (SB-C1–SB-C9):
   placeholders per stage, the probe's brace and pattern errors, overlay-only
   tables, `config.submit` unknown, `{submit_file}`/`{judge}` availability,
   the test-directory base inside the workspace; `config show` reports the mode.
+
+### Choices made (N0)
+
+- Retain the existing `config.compare` grammar; the proposal's phrase
+  "[check] compare" denotes that comparator, not a new problem-level key.
+  Group/checker names use storage Identifier/collision rules and exact
+  references. Duplicate requirements are refused; `tests = []` permits
+  assignment entirely by per-test `group`. A group key without group
+  scoring, and disabled explicit selection on a grouped job, refuse in
+  phase 2 rather than silently dropping tests from scoring.
+- Report all groups; member indices refer only to selected `tests[]` rows.
+  Untouched/cut groups are incomplete but excluded from total/max. A counted
+  group depending on an incomplete group makes the total incomplete even
+  when `missing = 0`; `full` is false. Partial/zero states use the policy
+  fraction, before multiplying by points or truncating. Report §2.13 is
+  authoritative for that choice and for pass/fail missing fractions.
+- Refuse a CPU request that cannot install the exact requested soft/hard
+  pair under an inherited hard limit. Both SIGXCPU and non-cpf SIGKILL
+  require waited CPU ≥ soft. Retain existing reaping/identity safety: on
+  a candidate CPU crash, freeze counters, own teardown, reap/account, then
+  publish the exit before peer teardown; preserve the observed exit order.
+  An uncommitted wall trigger or later wall reconciliation cannot replace
+  a qualifying natural CPU exit; earlier committed stops remain decisive.
+  This reconciles M0's exit-evidence ordering with CPU's waited accounting.
+- Pids-only requests continue with the pids-enabled leaf if optional memory
+  setup fails; memory accounting is disabled. Required ownership, containment
+  and pids setup remain strict, as does an explicit memory request.
+- Pids hits gain required `provisional` (true unless observed empty) within
+  the existing note, and reserve their own bounded note slot. Missing pids
+  event evidence never implies a hit or an infrastructure verdict.
+- Named captures use `inputs/roles/checkers/<name>/` to avoid collisions with
+  main-checker source subdirectories. Names are on capture-manifest roles
+  as well as report roles/judges. Selection-dependent status fingerprints
+  use the associated report or return unknown; no fact schema is invented.
+- Bounds grow to cover four installed limits, CPU evidence, names, overrides
+  and group rows; the 272 MiB reservation cap remains fixed. Some formerly
+  admitted near-cap plans now refuse (report §3.7.2).
+
+N0 reconciles the old all-declared-checkers/zero-test build rule with the
+approved used-checkers-only rule, and the old incomplete-score/exit invariant
+with partial group selection. The revision's DAG, `mean`, integer seconds,
+CPU evidence object and pids scope supersede the base proposal's earlier-only
+dependencies, group policy `sum`, duration CPU grammar, bool evidence and
+unscoped pids note. No unresolved text conflict is left between these amended
+contracts. macOS CPU support remains a CI validation condition, not a
+pre-asserted capability.

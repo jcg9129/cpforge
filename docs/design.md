@@ -48,7 +48,8 @@ sandbox), redistributing statements, judge-equivalent timing.
    enumeration; the CSES problemset only, CSES contests are refused), simple
    and testlib checkers and validators, scores, **interactive problems with
    adaptive interactors** (protocol in `design-checkers.md`), file-based
-   I/O for batch problems, seeded stress with saved failures and replay,
+   I/O for batch problems, subtask scoring with dependencies, per-test batch
+   checker overrides, local pids/CPU limits, seeded stress with saved failures and replay,
    submission artifacts (source copy; an optional generic `submit` stage
    such as `distill`), tags/status/notes with search, and conservative
    archive snapshots with quarantine and restore (§7a), if their crash and
@@ -58,10 +59,11 @@ sandbox), redistributing statements, judge-equivalent timing.
    submission and archiving need no process and work on all three. A
    draft pre-release comes first, once fetching and batch checkers work on
    Linux and macOS; its report schema already holds every variant of the
-   release, so later parts only fill them in. Not in this milestone, each
-   refused explicitly when asked for: `--jobs N`, a build cache, subtasks,
-   output-only and multi-case problem kinds, stress shrinking, byte-stream
-   replay and per-test checker overrides.
+   release, so later parts only fill them in. Build cache, stress shrinking,
+   output-only, byte-stream replay, multi-case persistent sessions and
+   run-twice/communication are approved first-release scope, pending separate
+   contract amendments; existing refusals remain until those land. `--jobs N`
+   remains outside this milestone and is refused explicitly.
 3. **TUI** over the same job API: problem navigation, tests, bounded logs,
    diff, cancellation, stress status.
 4. **Incremental adapters**, each when its access and parser coverage are
@@ -122,9 +124,10 @@ in `design-workspace.md` §2.1.
 (`sample`, `custom`, `stress`, `imported`), enabled flag, and for
 downloaded tests a `download` record (the input and answer hashes at
 download time, the upstream ordinal and the fetch transaction that
-published them; storage contract §8.1). Per-test checker overrides are not
-supported: judging is a problem-level setting, and an override is refused
-rather than ignored.
+published them; storage contract §8.1). Optional `group` assigns a subtask;
+optional `check` overrides the batch test's comparator or selects a named
+checker (configuration contract §9.1.5). Interactive overrides are refused;
+stress ignores overrides/groups and uses the problem's own judge.
 Filename discovery (`*.in` with sibling `*.ans`) is read-only: such files
 are listed as unregistered and become tests only through `cpf test register`
 (storage contract §8.1), so a half-finished `test add` never turns into a
@@ -290,6 +293,17 @@ judge limits and local enforcement limits are separate fields.
   Object commit limits. `memory_limit` (`MLE`) requires the evidence in
   execution contract §6.4; address-space failures keep ordinary outcomes.
   `cpf doctor` prints probed capabilities and reasons (execution §7.2).
+- Linux `cgroup_pids` installs leaf `pids.max` in the same delegated owner
+  lifecycle, counts threads too and records root-exit hits without a new
+  verdict. A pids-only request continues with memory accounting disabled if
+  optional memory setup fails; required ownership, containment and pids
+  setup remain strict. `cpu_time` is integer seconds (RLIMIT_CPU soft=request,
+  hard=request+1), per process, Linux and CI-validated macOS only. CPU-limit
+  classification requires root SIGXCPU or non-cpf SIGKILL plus waited CPU ≥
+  soft, recorded in RootExited; memory precedes CPU, then ordinary runtime
+  errors, subject to first committed stops. An uncommitted wall trigger or
+  later wall reconciliation cannot replace a qualifying natural CPU exit
+  (execution contract §§6–7).
 - Tests run sequentially (timing-sensitive). A later `--jobs N` would be an
   explicit throughput mode; until then it is refused. Sanitizer profiles
   are diagnostic.
