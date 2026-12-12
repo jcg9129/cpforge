@@ -52,7 +52,7 @@ async fn run(mode: &str, wall: Duration, options: &s::SpawnOptions) -> s::RootOu
 #[test]
 fn cpu_soft_hard_self_signal_child_allowances_and_wall_arbitration() {
     run_test(move || async move {
-        // macOS refuses configured CPU limits until validation, so supervised
+        // macOS refuses CPU limits because the hard-limit probe survives, so supervised
         // classification and pre-peer-teardown evidence apply only to Linux.
         #[cfg(target_os = "linux")]
         {
@@ -155,16 +155,59 @@ fn cpu_soft_hard_self_signal_child_allowances_and_wall_arbitration() {
                     };
                     peer.args = vec!["sleep:30000".into()];
                     peer.limits.clear();
-                    let session = s::session::run_session(s::session::SessionSpec::new(
-                        solution,
-                        judge,
-                        Duration::from_secs(20),
-                    ))
-                    .await;
+                    let credits_before = s::debug_counters().credits_in_use;
+                    let mut spec =
+                        s::session::SessionSpec::new(solution, judge, Duration::from_secs(20));
+                    // Like production jobs, each session needs a creation worker.
+                    spec.creator = Some(std::sync::Arc::new(s::Creator::start().unwrap()));
+                    let session = s::session::run_session(spec).await;
                     let events = session.record.events();
-                    let exit = events.iter().position(|e| matches!(e.fact, s::session::Fact::RootExited { role, cpu_limit: Some(_), provenance: s::session::Provenance::Natural, .. } if role == limited)).expect("CPU evidence was frozen before peer teardown");
-                    let teardown = events.iter().position(|e| matches!(e.fact, s::session::Fact::StopRequested { role, cause: s::session::StopCause::Teardown(s::session::Teardown::PeerDecided) } if role != limited)).expect("peer teardown");
-                    assert!(exit < teardown);
+                    for started in [s::session::Role::S, s::session::Role::I] {
+                        assert!(
+                            events.iter().any(|e| matches!(e.fact, s::session::Fact::Started { role } if role == started)),
+                            "CPU session role={limited:?}, mode={mode}: {started:?} did not start; events={events:#?}"
+                        );
+                    }
+                    let exit = events.iter().position(|e| matches!(e.fact, s::session::Fact::RootExited { role, cpu_limit: Some(_), provenance: s::session::Provenance::Natural, .. } if role == limited)).unwrap_or_else(|| panic!("CPU session role={limited:?}, mode={mode}: CPU evidence was not frozen before peer teardown; events={events:#?}; session={session:#?}"));
+                    let teardown = events.iter().position(|e| matches!(e.fact, s::session::Fact::StopRequested { role, cause: s::session::StopCause::Teardown(s::session::Teardown::PeerDecided) } if role != limited)).unwrap_or_else(|| panic!("CPU session role={limited:?}, mode={mode}: missing peer teardown; events={events:#?}"));
+                    assert!(
+                        exit < teardown,
+                        "CPU session role={limited:?}, mode={mode}: exit followed peer teardown; events={events:#?}"
+                    );
+                    if let s::session::Fact::RootExited {
+                        status,
+                        cpu_limit: Some(evidence),
+                        ..
+                    } = events[exit].fact
+                    {
+                        let signal = if mode == "hard" {
+                            libc::SIGKILL
+                        } else {
+                            libc::SIGXCPU
+                        };
+                        assert!(
+                            matches!(status, s::Termination::Signalled { signal: observed, .. } if observed == signal),
+                            "CPU session role={limited:?}, mode={mode}: events={events:#?}"
+                        );
+                        assert_eq!(
+                            evidence.signal, signal,
+                            "CPU session role={limited:?}, mode={mode}: events={events:#?}"
+                        );
+                        let threshold = if mode == "hard" { 1_000_000 } else { 900_000 };
+                        assert!(
+                            evidence.cpu_us >= threshold,
+                            "CPU session role={limited:?}, mode={mode}: events={events:#?}"
+                        );
+                    }
+                    // The creation worker releases its credit asynchronously.
+                    let deadline = Instant::now() + Duration::from_secs(10);
+                    while s::debug_counters().credits_in_use > credits_before {
+                        assert!(
+                            Instant::now() < deadline,
+                            "CPU session role={limited:?}, mode={mode}: worker credit not released"
+                        );
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
                 }
             }
             let wall = run(
@@ -243,6 +286,29 @@ fn cpu_soft_hard_self_signal_child_allowances_and_wall_arbitration() {
                 .find(|c| c.kind == s::LimitKind::CpuTime)
                 .unwrap();
             assert_eq!(capability.probe, Err("not_validated".into()));
+            assert!(!capability.compiled);
+            let configured = cpforge::config::Limits {
+                cpu_time: Some(cpforge::config::Sourced {
+                    value: 1,
+                    origin: cpforge::config::Origin {
+                        file: "cpu.toml".into(),
+                        line: Some(1),
+                        col: None,
+                        key_path: "run.limits.cpu_time".into(),
+                        span: None,
+                    },
+                    provenance: cpforge::config::Provenance::BuiltIn,
+                    overlay: None,
+                }),
+                ..Default::default()
+            };
+            let errors = cpforge::exec::limit_errors(&configured);
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.contains("limits.cpu_time unsupported on this platform")),
+                "macOS CPU phase-3 refusal (capability reason not_validated): {errors:?}"
+            );
             assert!(matches!(
                 s::spawn_root(
                     program("soft"),
@@ -251,11 +317,11 @@ fn cpu_soft_hard_self_signal_child_allowances_and_wall_arbitration() {
                 ),
                 Err(s::NotStarted::UnsupportedLimit)
             ));
-            // Observe both kernel signals on the actual runner without claiming
-            // supervisor support until the platform policy has been validated.
+            // CI observes soft SIGXCPU, but a process ignoring it survives the
+            // hard limit. Keep refusing CPU limits and flag any kernel change.
             use std::os::unix::process::ExitStatusExt;
             let mut observations = Vec::new();
-            for (mode, expected) in [("probe-soft", libc::SIGXCPU), ("probe-hard", libc::SIGKILL)] {
+            for mode in ["probe-soft", "probe-hard"] {
                 let mut child = std::process::Command::new(cpf_fixture::harness::fixture_path())
                     .args(["limits", mode])
                     .spawn()
@@ -274,16 +340,30 @@ fn cpu_soft_hard_self_signal_child_allowances_and_wall_arbitration() {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 };
                 eprintln!(
-                    "macOS CPU probe {mode}: expected {expected}, observed {:?}, timed_out={timed_out}; support remains not_validated",
+                    "macOS CPU probe {mode}: observed {:?}, test_killed_at_timeout={timed_out}; hard-limit enforcement unavailable, capability reason not_validated",
                     status.signal()
                 );
-                observations.push((mode, expected, status, timed_out));
+                observations.push((mode, status, timed_out));
             }
-            // Collect both probes before asserting so CI reports both signals
-            // even when one platform behavior differs from the policy.
-            for (mode, expected, status, timed_out) in observations {
-                assert!(!timed_out, "macOS CPU probe {mode} timed out");
-                assert_eq!(status.signal(), Some(expected), "macOS CPU probe {mode}");
+            // Collect and reap both probes before asserting, including failures.
+            for (mode, status, timed_out) in observations {
+                if mode == "probe-soft" {
+                    assert!(
+                        !timed_out,
+                        "macOS soft CPU probe needed test cleanup: {status:?}"
+                    );
+                    assert_eq!(status.signal(), Some(libc::SIGXCPU), "macOS soft CPU probe");
+                } else {
+                    assert!(
+                        timed_out,
+                        "macOS hard CPU probe exited before the 30 s bound: {status:?}; re-evaluate CPU capability policy"
+                    );
+                    assert_eq!(
+                        status.signal(),
+                        Some(libc::SIGKILL),
+                        "macOS hard CPU probe test cleanup"
+                    );
+                }
             }
         }
         let deadline = Instant::now() + Duration::from_secs(10);

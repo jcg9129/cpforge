@@ -859,6 +859,9 @@ placement or teardown, with:
   once macOS 13+ CI validates soft `SIGXCPU`, hard `SIGKILL`, inherited
   per-process allowances and waited accounting. Until validated, or if CI
   disproves the policy, explicit `cpu_time` refuses in phase 3 (7).
+  macOS CI observed soft `SIGXCPU` (24), but a process ignoring it survived
+  the hard limit until test cleanup at the 30 s bound; this fails the hard-kill
+  policy, so the capability and doctor retain `not_validated`.
   `cgroup_pids` is always unsupported on macOS.
 - Step 4: one kqueue (CLOEXEC) per run; register `EVFILT_PROC`, `NOTE_EXIT`,
   `EV_ADD | EV_RECEIPT`. With `EV_RECEIPT` every change returns an `EV_ERROR`
