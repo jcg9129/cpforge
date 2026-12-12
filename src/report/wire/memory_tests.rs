@@ -78,6 +78,8 @@ fn memory_measurements_limits_triggers_and_notes_use_final_wire_forms() {
         let limit = p::InstalledLimit {
             configured,
             inherited: None,
+            effective_soft: None,
+            effective_hard: None,
             normalised: 8192,
             installed: Some(8192),
             mechanism,
@@ -188,6 +190,7 @@ fn root_memory_boolean_is_required_and_strict() {
             status: p::Termination::Exited { code: 0 },
             provenance: Provenance::Natural,
             memory_limit: true,
+            cpu_limit: None,
         },
     };
     let bytes = encode_session_fact(&event).unwrap();
@@ -213,8 +216,8 @@ fn root_memory_boolean_is_required_and_strict() {
 fn amended_report_reservation_thresholds() {
     assert_eq!(REPORT_RESERVATION_CAP, 285_212_672);
     assert_eq!(
-        report_reservation(10_000, 10_000, 10_000, None).unwrap(),
-        271_622_144
+        report_reservation(9_763, 9_763, 9_763, None).unwrap(),
+        285_185_536
     );
     assert!(report_reservation(10_001, 10_001, 10_001, None).is_err());
     let shape = ReportShape {
@@ -225,10 +228,10 @@ fn amended_report_reservation_thresholds() {
     };
     // Exercise equality at the cap as well as the first aggregate over it.
     assert_eq!(
-        report_reservation(9263, 1000, 24, Some(shape)).unwrap(),
+        report_reservation(8421, 1000, 20, Some(shape)).unwrap(),
         285_212_672
     );
-    assert!(report_reservation(9263, 1000, 25, Some(shape)).is_err());
+    assert!(report_reservation(8421, 1000, 21, Some(shape)).is_err());
 }
 
 #[test]
@@ -242,9 +245,10 @@ fn root_exit_with_memory_boolean_fits_the_amended_maximum() {
             status: p::Termination::Exited { code: 0xc0000094 },
             provenance: Provenance::Stopped(u64::from(u32::MAX)),
             memory_limit: false,
+            cpu_limit: None,
         },
     };
-    assert!(encode_session_fact(&event).unwrap().len() <= 250);
+    assert!(encode_session_fact(&event).unwrap().len() <= 317);
 }
 
 #[test]

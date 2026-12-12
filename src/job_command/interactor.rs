@@ -91,6 +91,7 @@ fn evaluate(good: bool, report: &FinalizedReport) -> Expectation {
                     | T::SessionLimit
                     | T::Idle
                     | T::MemoryLimit
+                    | T::CpuTimeLimit
                     | T::OutputBudget
                     | T::Signal
                     | T::NonzeroExit

@@ -1260,6 +1260,27 @@ pub(crate) fn doctor(
             None => unreachable!("fixed capabilities"),
         }
     }
+    for (name, kind) in [
+        (
+            "cgroup pids limit",
+            crate::supervisor::LimitKind::CgroupPids,
+        ),
+        ("cpu time limit", crate::supervisor::LimitKind::CpuTime),
+    ] {
+        let capability = capabilities
+            .limits
+            .iter()
+            .find(|c| c.kind == kind)
+            .expect("fixed capabilities");
+        match &capability.probe {
+            Ok(()) => {
+                let _ = writeln!(output, "{name}: available");
+            }
+            Err(reason) => {
+                let _ = writeln!(output, "{name}: unavailable ({reason})");
+            }
+        }
+    }
     for (name, probe) in [
         (
             "root physical footprint",

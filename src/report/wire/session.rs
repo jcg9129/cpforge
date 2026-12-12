@@ -160,6 +160,20 @@ fn read_cause(v: &Json) -> Result<c::StopCause> {
 }
 pub(super) fn fact(v: &c::Event) -> Result<Value> {
     use c::Fact as F;
+    if let F::RootExited {
+        status,
+        provenance,
+        cpu_limit: Some(cpu),
+        ..
+    } = &v.fact
+    {
+        if !matches!(cpu.signal, 9 | 24)
+            || !matches!(status, p::Termination::Signalled { signal, .. } if *signal == cpu.signal)
+            || !matches!(provenance, c::Provenance::Natural)
+        {
+            return Err(Error("inconsistent CPU exit fact"));
+        }
+    }
     let (name, payload) = match &v.fact {
         F::Started { role } => ("started", vec![("role", serialized(role)?)]),
         F::NotStarted { role, reason } => (
@@ -187,6 +201,7 @@ pub(super) fn fact(v: &c::Event) -> Result<Value> {
             status,
             provenance,
             memory_limit,
+            cpu_limit,
         } => (
             "root_exited",
             vec![
@@ -202,6 +217,7 @@ pub(super) fn fact(v: &c::Event) -> Result<Value> {
                     },
                 ),
                 ("memory_limit", b(*memory_limit)),
+                ("cpu_limit", opt(*cpu_limit, super::run::cpu_evidence)),
             ],
         ),
         F::CleanupResult { role, cleanup } => (
@@ -336,6 +352,7 @@ pub fn read_session_fact(v: &Json) -> Result<c::Event> {
                     _ => return Err(Error("unknown exit provenance")),
                 },
                 memory_limit: parsed(member(v, "memory_limit")?)?,
+                cpu_limit: super::run::read_cpu_evidence(member(v, "cpu_limit")?)?,
             }
         }
         "cleanup_result" => F::CleanupResult {

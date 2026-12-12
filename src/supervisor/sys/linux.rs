@@ -301,16 +301,11 @@ pub(in crate::supervisor) fn reap(pid: i32) -> io::Result<Option<(Termination, R
         } else {
             Termination::Unknown
         };
-        fn duration(time: libc::timeval) -> Duration {
-            Duration::from_secs(time.tv_sec.max(0) as u64)
-                + Duration::from_micros(time.tv_usec.max(0) as u64)
-        }
         return Ok(Some((
             termination,
             RawRusage {
                 maxrss_bytes: (usage.ru_maxrss.max(0) as u64).saturating_mul(1024),
-                user: duration(usage.ru_utime),
-                system: duration(usage.ru_stime),
+                cpu_us: super::checked_cpu_us(usage.ru_utime, usage.ru_stime),
             },
         )));
     }

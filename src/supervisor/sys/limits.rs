@@ -26,10 +26,22 @@ pub(in crate::supervisor) fn prepare_limits(
     use LimitValidation::{Duplicate, Zero};
     let mut bytes = None;
     let mut cgroup = None;
+    let mut pids = None;
+    let mut cpu = None;
     for limit in limits {
         match *limit {
             LocalLimit::JobCommit { .. } | LocalLimit::SampledMemory { .. } => {
                 return Err(NotStarted::UnsupportedLimit);
+            }
+            LocalLimit::CpuTime { seconds } => {
+                if cpu.replace(seconds).is_some() {
+                    return Err(NotStarted::InvalidLimit(Duplicate));
+                }
+            }
+            LocalLimit::CgroupPids { tasks } => {
+                if pids.replace(tasks).is_some() {
+                    return Err(NotStarted::InvalidLimit(Duplicate));
+                }
             }
             LocalLimit::CgroupMemory { bytes: value } => {
                 if cgroup.replace(value).is_some() {
@@ -43,9 +55,28 @@ pub(in crate::supervisor) fn prepare_limits(
             }
         }
     }
-    let mut result = Vec::with_capacity(2);
+    let mut result = Vec::with_capacity(4);
     if bytes == Some(0) || cgroup == Some(0) {
         return Err(NotStarted::InvalidLimit(Zero));
+    }
+    if let Some(tasks) = pids {
+        if !(1..=4_194_304).contains(&tasks) {
+            return Err(NotStarted::InvalidLimit(LimitValidation::OutOfRange));
+        }
+        result.push(InstalledLimit {
+            configured: LocalLimit::CgroupPids { tasks },
+            inherited: None,
+            normalised: tasks,
+            installed: None,
+            effective_soft: None,
+            effective_hard: None,
+            swap: None,
+            mechanism: "cgroup_pids_max",
+            outer: OuterRestriction::Unknown,
+        });
+    }
+    if let Some(seconds) = cpu {
+        result.push(super::cpu::prepare(seconds)?);
     }
     // SAFETY: sysconf has no pointer arguments and does not mutate limits.
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
@@ -57,6 +88,8 @@ pub(in crate::supervisor) fn prepare_limits(
         result.push(InstalledLimit {
             configured: LocalLimit::CgroupMemory { bytes },
             inherited: None,
+            effective_soft: None,
+            effective_hard: None,
             normalised: crate::supervisor::normalise_limit(bytes, page, u64::MAX)
                 .map_err(NotStarted::InvalidLimit)?,
             installed: None,
@@ -76,6 +109,8 @@ pub(in crate::supervisor) fn prepare_limits(
         swap: None,
         configured: LocalLimit::AddressSpace { bytes },
         inherited: Some((inherited.rlim_cur, inherited.rlim_max)),
+        effective_soft: None,
+        effective_hard: None,
         normalised,
         installed: Some(normalised.min(inherited.rlim_max)),
         mechanism: "setrlimit RLIMIT_AS",
@@ -142,7 +177,11 @@ pub(super) fn install_on_spawn(
                 }
             }
         });
-    if limit.is_none() && placement.is_none() {
+    let cpu = limits.iter().find_map(|limit| match limit.configured {
+        LocalLimit::CpuTime { seconds } => Some(seconds),
+        _ => None,
+    });
+    if limit.is_none() && cpu.is_none() && placement.is_none() {
         return Ok(None);
     }
     let mut fds = [-1; 2];
@@ -202,6 +241,10 @@ pub(super) fn install_on_spawn(
                         return Some((LIMIT_PHASE, errno));
                     }
                 }
+            });
+            let failure = failure.or_else(|| {
+                cpu.and_then(|seconds| super::cpu::install(seconds, fail).err())
+                    .map(|errno| (LIMIT_PHASE, errno))
             });
             let Some((phase, errno)) = failure else {
                 return Ok(());

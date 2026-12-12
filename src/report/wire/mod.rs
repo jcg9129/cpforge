@@ -56,9 +56,9 @@ use value::*;
 /// Config §8.2: the report and its replacement temporary must fit together.
 pub(crate) const REPORT_RESERVATION_CAP: u64 = 272 * 1024 * 1024;
 pub const REPORT_HEADER_BOUND: usize = 128 * 1024;
-pub const EXECUTION_ALLOWANCE: usize = 10 * 1024;
+pub const EXECUTION_ALLOWANCE: usize = 11 * 1024;
 pub const REFUSAL_BOUND: usize = 104 * 1024;
-pub const EVENT_BOUND: usize = 8 * 1024;
+pub const EVENT_BOUND: usize = 9 * 1024;
 pub const SUBMISSION_ALLOWANCE: usize = 17 * 1024;
 
 /// Configuration contribution to the judge fingerprint (config §9.1.3).
@@ -663,6 +663,8 @@ mod io_tests;
 mod judging_tests;
 #[cfg(test)]
 mod memory_tests;
+#[cfg(test)]
+mod resource_tests;
 #[cfg(test)]
 mod roles_tests;
 #[cfg(test)]

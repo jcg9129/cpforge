@@ -1996,3 +1996,39 @@ fn memory_limit_overlays_are_structurally_checked_on_every_platform() {
         }
     }
 }
+
+#[test]
+fn cpu_and_pids_are_bounded_integers_on_every_overlay() {
+    for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        for overlay in ["linux", "macos", "windows"] {
+            for (key, max) in [("cpu_time", 86_400), ("cgroup_pids", 4_194_304)] {
+                for value in [1, max] {
+                    valid(&raw(
+                        &format!("[run.{overlay}.limits]\n{key} = {value}"),
+                        platform,
+                    ));
+                }
+                for value in [
+                    "0".to_owned(),
+                    "-1".into(),
+                    "1.0".into(),
+                    "'1'".into(),
+                    "'2s'".into(),
+                    "true".into(),
+                    "[]".into(),
+                    (max + 1).to_string(),
+                ] {
+                    let layer = raw(
+                        &format!("[run.{overlay}.limits]\n{key} = {value}"),
+                        platform,
+                    );
+                    assert_eq!(layer.diagnostics.len(), 1, "{key}: {value}");
+                    assert_eq!(
+                        layer.diagnostics[0].origin.key_path,
+                        format!("run.{overlay}.limits.{key}")
+                    );
+                }
+            }
+        }
+    }
+}

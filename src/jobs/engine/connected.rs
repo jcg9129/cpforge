@@ -471,6 +471,7 @@ async fn run_checker(
             role: Role::Checker,
             status: root.status,
             provenance,
+            cpu_limit: root.cpu_limit,
             memory_limit: r::RunInput::from_root(&root, false, [s::Exceed::Discard; 2])
                 .memory_limit,
         },
@@ -730,7 +731,7 @@ fn before_read(
     profile: r::JudgeProfile,
     root: &s::RootOutcome,
 ) -> Option<ValidationResult> {
-    if record.events().iter().any(|e| matches!(e.fact, Fact::RootExited { role: r, provenance: Provenance::Stopped(_), .. } | Fact::RootExited { role: r, memory_limit: true, .. } if r == role)) || crash(root.status, profile) {
+    if record.events().iter().any(|e| matches!(e.fact, Fact::RootExited { role: r, provenance: Provenance::Stopped(_), .. } | Fact::RootExited { role: r, memory_limit: true, .. } | Fact::RootExited { role: r, cpu_limit: Some(_), .. } if r == role)) || crash(root.status, profile) {
         return Some(ValidationResult::NotRead);
     }
     match root.termination.cleanup {
@@ -902,6 +903,11 @@ fn checker_eligible(record: &SessionRecord, early_reader_close: bool) -> bool {
             Fact::RootExited {
                 provenance: Provenance::Natural,
                 memory_limit: true,
+                ..
+            }
+            | Fact::RootExited {
+                provenance: Provenance::Natural,
+                cpu_limit: Some(_),
                 ..
             } => true,
             Fact::StopRequested { cause, .. } => !matches!(cause, StopCause::Teardown(_)),

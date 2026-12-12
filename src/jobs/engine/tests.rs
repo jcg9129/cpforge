@@ -268,6 +268,7 @@ impl Executor for Fake {
 
 fn root(code: i64) -> supervisor::RootOutcome {
     supervisor::RootOutcome {
+        cpu_limit: None,
         output_file: None,
         #[cfg(all(
             feature = "storage-test-hooks",
@@ -1453,8 +1454,8 @@ fn submit_report_reservation_uses_submit_header_before_admission() {
         });
         let mut fake = Fake::default();
         let report = run(engine, &mut fake).await;
-        // H_submit = 145 KiB, one execution = 10 KiB; both copies reserved.
-        assert_eq!(*reserved.lock().unwrap(), Some(317_440));
+        // H_submit = 145 KiB, one execution = 11 KiB; both copies reserved.
+        assert_eq!(*reserved.lock().unwrap(), Some(319_488));
         assert_eq!(
             *reserved.lock().unwrap(),
             Some(2 * crate::report::wire::report_data_bound(report.data()).unwrap() as u64)
@@ -2809,8 +2810,8 @@ fn progress_drop_finality_across_e_s_d_matches_saved_stdout_and_events() {
 #[test]
 fn ten_thousand_execution_flood_keeps_ten_ordered_test_aggregates() {
     let f = Fixture::new();
-    // The report reservation is 2 x (128 KiB + 10 KiB x 10 000 + 3 KiB x 10
-    // + 256 x 10) = 205 128 704 bytes (report contract §3.7). The 1 GiB
+    // The report reservation is 2 x (128 KiB + 11 KiB x 10 000 + 3 KiB x 10
+    // + 256 x 10) = 225 608 704 bytes (report contract §3.7). The 1 GiB
     // budget keeps this ordering test independent of run admission margins.
     let ready = ready_with_budget(&f, "python", 10, &Tools, 1 << 30);
     let mut iterations = Vec::new();

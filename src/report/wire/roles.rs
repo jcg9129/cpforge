@@ -378,6 +378,7 @@ fn read_class(v: &Json) -> Result<r::RunClass> {
         "exited_zero" => r::RunClass::ExitedZero,
         "wall_deadline" => r::RunClass::WallDeadline,
         "memory_limit" => r::RunClass::MemoryLimit,
+        "cpu_time_limit" => r::RunClass::CpuTimeLimit,
         "nonzero_exit" => r::RunClass::NonzeroExit {
             code: member(v, "code")?
                 .as_i64()

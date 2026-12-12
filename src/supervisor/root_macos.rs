@@ -275,7 +275,7 @@ mod tests {
             root.session_ready().await;
             // NOTE_EXIT can precede waitid's status publication too. Keep the
             // root pinned and retry without requiring another queue event.
-            while root.session_observe(wall).unwrap().is_none() {
+            while root.session_observe(wall).await.unwrap().is_none() {
                 tokio::task::yield_now().await;
             }
             macos::inject_reap_zero(pid, 3);

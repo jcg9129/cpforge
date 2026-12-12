@@ -206,13 +206,14 @@ impl RecordBuilder {
             status,
             provenance,
             memory_limit: false,
+            cpu_limit: None,
         }]);
     }
     pub fn cleanup(&mut self, role: Role, cleanup: Cleanup) {
         self.wakeup(vec![Fact::CleanupResult { role, cleanup }]);
     }
     pub fn validate(&mut self, role: Role, requested: ValidationResult) {
-        let (status, provenance, memory_limit) = self
+        let (status, provenance, memory_limit, cpu_limit) = self
             .events
             .iter()
             .find_map(|e| match e.fact {
@@ -221,7 +222,8 @@ impl RecordBuilder {
                     status,
                     provenance,
                     memory_limit,
-                } if r == role => Some((status, provenance, memory_limit)),
+                    cpu_limit,
+                } if r == role => Some((status, provenance, memory_limit, cpu_limit)),
                 _ => None,
             })
             .unwrap();
@@ -234,6 +236,7 @@ impl RecordBuilder {
             })
             .unwrap();
         let outcome = if memory_limit
+            || cpu_limit.is_some()
             || matches!(provenance, Provenance::Stopped(_))
             || crash(status, profile(role, self.authority))
             || matches!(cleanup, Cleanup::Incomplete { .. })
@@ -266,6 +269,7 @@ impl RecordBuilder {
         };
         let extraction = matches!(outcome, ValidationResult::NotRead)
             && !memory_limit
+            && cpu_limit.is_none()
             && matches!(provenance, Provenance::Natural)
             && !crash(status, profile(role, self.authority))
             && cleanup == Cleanup::Confirmed;

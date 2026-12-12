@@ -149,7 +149,13 @@ pub fn render_label(display: &DisplayLabel) -> String {
                     )
                 },
             ),
-            Qualifier::MemoryEvidence(text) => text.clone(),
+            Qualifier::MemoryEvidence(text) | Qualifier::CpuEvidence(text) => text.clone(),
+            Qualifier::InstalledLimit(LocalLimit::CgroupPids { tasks }) => {
+                format!("cgroup pids limit {tasks} tasks")
+            }
+            Qualifier::InstalledLimit(LocalLimit::CpuTime { seconds }) => {
+                format!("cpu limit soft {seconds}s, hard {}s", seconds + 1)
+            }
             Qualifier::InstalledLimit(LocalLimit::AddressSpace { bytes }) => {
                 format!("local address-space limit {bytes} bytes")
             }
@@ -319,6 +325,7 @@ pub enum LabelToken {
     TimeLimit,
     OutputLimit,
     MemoryLimit,
+    CpuTimeLimit,
     RuntimeError,
     Cancelled,
     Infrastructure,
@@ -340,6 +347,7 @@ impl LabelToken {
             Self::TimeLimit => "TLE",
             Self::OutputLimit => "OLE",
             Self::MemoryLimit => "MLE",
+            Self::CpuTimeLimit => "TLE",
             Self::RuntimeError => "RE",
             Self::Cancelled => "CANCELLED",
             Self::Infrastructure => "INFRA",
@@ -384,6 +392,7 @@ pub enum Qualifier {
     BuildCause(BuildCause),
     InstalledLimit(LocalLimit),
     MemoryEvidence(String),
+    CpuEvidence(String),
     OutputMatched,
     OutputFile {
         name: String,
@@ -436,6 +445,7 @@ impl Qualifier {
             Self::BuildCause(_) => "build_cause",
             Self::InstalledLimit(_) => "installed_limit",
             Self::MemoryEvidence(_) => "memory_evidence",
+            Self::CpuEvidence(_) => "cpu_time_limit",
             Self::OutputMatched => "output_matched",
             Self::OutputFile { .. } => "output_file",
             Self::OutputDiffers(_) => "output_differs",
@@ -516,6 +526,7 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
                 TestVerdict::WallDeadline => (LabelToken::TimeLimit, None, None),
                 TestVerdict::OutputBudget => (LabelToken::OutputLimit, None, None),
                 TestVerdict::MemoryLimit => (LabelToken::MemoryLimit, None, None),
+                TestVerdict::CpuTimeLimit => (LabelToken::CpuTimeLimit, None, None),
                 TestVerdict::Signal | TestVerdict::NonzeroExit => {
                     (LabelToken::RuntimeError, None, None)
                 }
@@ -646,6 +657,7 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
                 JobVerdict::WallDeadline => Some(LabelToken::TimeLimit),
                 JobVerdict::OutputBudget => Some(LabelToken::OutputLimit),
                 JobVerdict::MemoryLimit => Some(LabelToken::MemoryLimit),
+                JobVerdict::CpuTimeLimit => Some(LabelToken::CpuTimeLimit),
                 JobVerdict::Signal | JobVerdict::NonzeroExit => Some(LabelToken::RuntimeError),
                 JobVerdict::CheckerFailed
                 | JobVerdict::JudgeFailure
@@ -847,6 +859,13 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
     if let Some(cause) = cause {
         qualifiers.push(Qualifier::BuildCause(cause.clone()));
     }
+    if token == Some(LabelToken::CpuTimeLimit) {
+        let text = context.cpu_limit.map_or_else(
+            || "time limit (cpu)".into(),
+            |e| format!("time limit (cpu), signal {}, CPU {} us", e.signal, e.cpu_us),
+        );
+        qualifiers.push(Qualifier::CpuEvidence(text));
+    }
     if context.memory_oom_observed {
         let limit = context
             .installed_limits
@@ -975,6 +994,7 @@ fn class_label(class: &RunClass) -> LabelToken {
         RunClass::WallDeadline => LabelToken::TimeLimit,
         RunClass::OutputBudget { .. } => LabelToken::OutputLimit,
         RunClass::MemoryLimit => LabelToken::MemoryLimit,
+        RunClass::CpuTimeLimit => LabelToken::CpuTimeLimit,
         RunClass::Cancelled => LabelToken::Cancelled,
         RunClass::Infrastructure { .. } => LabelToken::Infrastructure,
     }

@@ -269,6 +269,24 @@ fn delegated_cgroup_suite() {
                 .any(|c| c.kind == s::LimitKind::CgroupMemory && c.probe.is_ok())
         );
         for (index, (case, fault)) in [
+            ("pids_forks", ""),
+            ("pids_threads", ""),
+            ("pids_combined", ""),
+            ("pids_forks", "probe_missing_memory"),
+            ("pids_forks", "probe_missing_events"),
+            ("pids_forks", "enable_memory"),
+            ("pids_forks", "oom_group_write"),
+            ("pids_forks", "readback"),
+            ("pids_forks", "install_missing_events"),
+            ("pids_memory_required", "enable_memory"),
+            ("pids_memory_required", "enable_pids"),
+            ("pids_memory_required", "oom_group_write"),
+            ("pids_memory_required", "readback"),
+            ("pids_memory_required", "install_missing_events"),
+            ("pids_required_failure", "enable_pids"),
+            ("pids_required_failure", "pids_max_write"),
+            ("pids_required_failure", "pids_readback"),
+            ("pids_refused", "probe_missing_pids"),
             ("peak", ""),
             ("limits", ""),
             ("limits", "swap_absent"),
@@ -472,6 +490,101 @@ fn isolated_cgroup_case() {
         let opts = options(&owner);
         let fault = std::env::var("CPF_STORAGE_CGROUP_FAULT").unwrap_or_default();
         match case.as_str() {
+            "pids_forks"
+            | "pids_threads"
+            | "pids_memory_required"
+            | "pids_combined"
+            | "pids_required_failure" => {
+                let mut spec = program(&f, "exit");
+                spec.program = std::env::current_exe().unwrap();
+                spec.args = vec![
+                    "--exact".into(),
+                    "pids_fixture_entry".into(),
+                    "--nocapture".into(),
+                    "--test-threads=1".into(),
+                ];
+                spec.env.push((
+                    "CPF_PIDS_FIXTURE".into(),
+                    if case == "pids_threads" {
+                        "threads"
+                    } else {
+                        "forks"
+                    }
+                    .into(),
+                ));
+                spec.limits = vec![s::LocalLimit::CgroupPids { tasks: 4 }];
+                if case == "pids_combined" {
+                    spec.limits.extend([
+                        s::LocalLimit::CgroupMemory { bytes: LIMIT },
+                        s::LocalLimit::AddressSpace { bytes: 512 << 20 },
+                        s::LocalLimit::CpuTime { seconds: 2 },
+                    ]);
+                }
+                if case == "pids_memory_required" {
+                    spec.limits
+                        .push(s::LocalLimit::CgroupMemory { bytes: LIMIT });
+                }
+                if matches!(
+                    case.as_str(),
+                    "pids_memory_required" | "pids_required_failure"
+                ) {
+                    let creator = s::Creator::start().unwrap();
+                    assert!(matches!(
+                        s::create_root(
+                            &creator,
+                            spec,
+                            s::admit().unwrap(),
+                            &opts,
+                            &s::CancelToken::new()
+                        )
+                        .await,
+                        Err(s::NotStarted::Limit(_))
+                    ));
+                } else {
+                    let outcome = run(spec, &opts).await;
+                    clean(&outcome);
+                    assert_eq!(class(&outcome), RunClass::ExitedZero, "{outcome:?}");
+                    assert_eq!(
+                        outcome.limits.len(),
+                        if case == "pids_combined" { 4 } else { 1 }
+                    );
+                    assert_eq!(outcome.limits[0].installed, Some(4));
+                    assert!(
+                        outcome.notes.iter().any(
+                            |note| matches!(note, s::Note::PidsLimitHit { count, .. } if *count > 0)
+                        ),
+                        "{outcome:?}"
+                    );
+                    if !fault.is_empty() {
+                        assert!(peak(&outcome).value.is_none());
+                        assert!(peak(&outcome).reason.is_some());
+                        if fault == "probe_missing_memory" {
+                            assert_eq!(peak(&outcome).reason.as_deref(), Some("not_delegated"));
+                        }
+                        assert!(!outcome.notes.iter().any(|note| matches!(
+                            note,
+                            s::Note::OomKillObserved { .. }
+                                | s::Note::MemoryEventsUnavailable
+                                | s::Note::MemoryEventsUnreadable
+                        )));
+                    }
+                }
+            }
+            "pids_refused" => {
+                let before = fs::read_to_string("/proc/self/cgroup").unwrap();
+                assert!(
+                    s::capabilities()
+                        .limits
+                        .iter()
+                        .any(|c| c.kind == s::LimitKind::CgroupPids && c.probe.is_err())
+                );
+                assert_eq!(before, fs::read_to_string("/proc/self/cgroup").unwrap());
+                assert!(
+                    !own_path()
+                        .join(format!("cpf-{}", std::process::id()))
+                        .exists()
+                );
+            }
             "peak" => {
                 let mut spec = program(&f, "peak");
                 spec.limits.clear();
@@ -717,6 +830,7 @@ fn isolated_cgroup_case() {
                             role: c::Role::S,
                             provenance: c::Provenance::Stopped(_),
                             memory_limit: true,
+                            cpu_limit: None,
                             ..
                         }
                     )),
@@ -854,6 +968,7 @@ fn isolated_cgroup_case() {
                         c::Fact::RootExited {
                             role: c::Role::S,
                             memory_limit: false,
+                            cpu_limit: None,
                             provenance: c::Provenance::Natural,
                             status: s::Termination::Exited { code: 0 }
                         }
@@ -1020,6 +1135,7 @@ async fn session_case(f: &Fixture, owner: &JobOwner, judge: bool, direct: bool) 
                     role: exited,
                     provenance: c::Provenance::Natural,
                     memory_limit: true,
+                    cpu_limit: None,
                     status: s::Termination::Exited { code: 0 },
                 } if exited == role
             )
@@ -1050,6 +1166,7 @@ async fn session_case(f: &Fixture, owner: &JobOwner, judge: bool, direct: bool) 
                     role: exited,
                     provenance: c::Provenance::Stopped(seq),
                     memory_limit: false,
+                    cpu_limit: None,
                     ..
                 } if exited == peer && seq == outcome.record.events()[teardown].obs_seq
             )),
@@ -1338,7 +1455,7 @@ fn cli_cases(f: &Fixture, group: &Path) {
                         "interactor" => c::Role::I,
                         _ => c::Role::Checker,
                     };
-                    assert!(session.facts.iter().any(|e| matches!(e.fact, c::Fact::RootExited { role, memory_limit: true, provenance: c::Provenance::Natural, status: s::Termination::Exited { code: 0 } } if role == memory_role)));
+                    assert!(session.facts.iter().any(|e| matches!(e.fact, c::Fact::RootExited { role, memory_limit: true, provenance: c::Provenance::Natural, status: s::Termination::Exited { code: 0 }, .. } if role == memory_role)));
                     if role != "solution" {
                         assert!(session.facts.iter().any(|e| matches!(e.fact, c::Fact::ValidationDone { role, outcome: c::ValidationResult::NotRead } if role == memory_role)));
                         assert!(
@@ -1427,10 +1544,20 @@ fn cli_cases(f: &Fixture, group: &Path) {
         "probe_read_only",
         "probe_missing_memory",
         "probe_missing_events",
+        "probe_missing_pids",
     ] {
         sequence += 1;
         let root = f.path(&[&format!("refusal-{sequence}")]);
         configure_cli(&root, "solution", "interactor", "testlib");
+        if fault == "probe_missing_pids" {
+            let config = fs::read_to_string(root.join("cpforge.toml"))
+                .unwrap()
+                .replace(
+                    format!("cgroup_memory = {LIMIT}").as_str(),
+                    "cgroup_pids = 4",
+                );
+            fs::write(root.join("cpforge.toml"), config).unwrap();
+        }
         let node = group.join(format!("refusal-{sequence}"));
         fs::create_dir(&node).unwrap();
         let controls = fs::read_to_string(node.join("cgroup.subtree_control")).unwrap();
@@ -1450,17 +1577,32 @@ fn cli_cases(f: &Fixture, group: &Path) {
         );
         remove_tree(&node);
     }
-    let root = f.path(&["refusal-shared"]);
-    configure_cli(&root, "solution", "interactor", "testlib");
-    let shared = group.join("supervisor");
-    let before = fs::read_to_string(shared.join("cgroup.subtree_control")).unwrap();
-    let mut command = cli(&root, &["test", "--json"]);
-    assert_eq!(bounded_status(&mut command, group).code(), Some(7));
-    assert_eq!(
-        before,
-        fs::read_to_string(shared.join("cgroup.subtree_control")).unwrap()
-    );
-    assert!(!root.join(".cpforge").join("runs").exists());
+    for pids in [false, true] {
+        let root = f.path(&[if pids {
+            "refusal-shared-pids"
+        } else {
+            "refusal-shared"
+        }]);
+        configure_cli(&root, "solution", "interactor", "testlib");
+        if pids {
+            let config = fs::read_to_string(root.join("cpforge.toml"))
+                .unwrap()
+                .replace(
+                    format!("cgroup_memory = {LIMIT}").as_str(),
+                    "cgroup_pids = 4",
+                );
+            fs::write(root.join("cpforge.toml"), config).unwrap();
+        }
+        let shared = group.join("supervisor");
+        let before = fs::read_to_string(shared.join("cgroup.subtree_control")).unwrap();
+        let mut command = cli(&root, &["test", "--json"]);
+        assert_eq!(bounded_status(&mut command, group).code(), Some(7));
+        assert_eq!(
+            before,
+            fs::read_to_string(shared.join("cgroup.subtree_control")).unwrap()
+        );
+        assert!(!root.join(".cpforge").join("runs").exists());
+    }
     // Doctor probes are read-only and report the same real capability.
     let root = f.path(&["doctor"]);
     configure_cli(&root, "solution", "interactor", "testlib");
@@ -1479,6 +1621,8 @@ fn cli_cases(f: &Fixture, group: &Path) {
         output.contains("cgroup memory limit: available"),
         "{output}"
     );
+    assert!(output.contains("cgroup pids limit: available"), "{output}");
+    assert!(output.contains("cpu time limit: available"), "{output}");
     assert_eq!(
         controls,
         fs::read_to_string(node.join("cgroup.subtree_control")).unwrap()
@@ -1662,4 +1806,11 @@ fn stress_cli(f: &Fixture, group: &Path, interactive: bool) {
             .starts_with("run-")
     }));
     remove_tree(&node);
+}
+
+#[test]
+fn pids_fixture_entry() {
+    if let Ok(mode) = std::env::var("CPF_PIDS_FIXTURE") {
+        assert_eq!(cpf_fixture::run(&["limits".into(), mode]), 0);
+    }
 }

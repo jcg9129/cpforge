@@ -664,6 +664,7 @@ fn preflight(
 #[derive(Clone, Debug)]
 pub struct BuildExecutionOutcome {
     pub memory_limit: bool,
+    pub cpu_limit: Option<crate::supervisor::CpuLimitEvidence>,
     pub termination: Termination,
     pub violations: Vec<Violation>,
     pub stop_trigger: Option<StopTrigger>,
@@ -679,6 +680,7 @@ impl From<&RootOutcome> for BuildExecutionOutcome {
         let record = RunInput::from_root(outcome, false, [supervisor::Exceed::Discard; 2]);
         Self {
             memory_limit: record.memory_limit,
+            cpu_limit: record.cpu_limit,
             termination: outcome.status,
             violations: outcome.violations.clone(),
             stop_trigger: outcome.stop_trigger,
@@ -702,6 +704,7 @@ impl BuildExecutionOutcome {
         stderr.kill_on_breach = policies[1] == crate::config::CapPolicy::Kill;
         RunInput {
             memory_limit: self.memory_limit,
+            cpu_limit: self.cpu_limit,
             execution: report::ExecutionEvidence::Started(self.termination),
             cleanup: self.cleanup,
             stop_trigger: self.stop_trigger,

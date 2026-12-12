@@ -21,6 +21,62 @@ fn validate_source(value: &Json) -> Result<()> {
     super::super::validate_job_source(value, bytes.len())
 }
 
+#[test]
+fn cpu_and_pids_values_require_exact_installation_and_consistent_evidence() {
+    let vectors: Json =
+        serde_json::from_slice(include_bytes!("../../fixtures/resource_vectors.json")).unwrap();
+    for limit in vectors.as_array().unwrap().iter().take(4) {
+        INSTALLED_LIMIT.validate(limit).unwrap();
+        for field in ["effective_soft", "effective_hard"] {
+            let mut invalid = limit.clone();
+            invalid.as_object_mut().unwrap().remove(field);
+            assert!(INSTALLED_LIMIT.validate(&invalid).is_err());
+        }
+        for field in [
+            "configured",
+            "normalised",
+            "installed",
+            "effective_soft",
+            "effective_hard",
+        ] {
+            let mut invalid = limit.clone();
+            invalid[field] = serde_json::json!("9999999");
+            assert!(
+                INSTALLED_LIMIT.validate(&invalid).is_err(),
+                "{field}: {invalid}"
+            );
+        }
+    }
+    let mut summary = reports().remove(0)["executions"][0]["summary"].clone();
+    summary["limits"] = serde_json::json!([vectors[1].clone(), vectors[3].clone()]);
+    summary["execution"]["status"] =
+        serde_json::json!({"kind":"signalled","signal":24,"core_dumped":false});
+    summary["cpu_limit"] = serde_json::json!({"signal":24,"cpu_us":"2000000"});
+    summary["class"] = serde_json::json!({"kind":"cpu_time_limit"});
+    summary["notes"] = serde_json::json!([vectors[6].clone()]);
+    SUMMARY.validate(&summary).unwrap();
+    let mut missing = summary.clone();
+    missing.as_object_mut().unwrap().remove("cpu_limit");
+    assert!(SUMMARY.validate(&missing).is_err());
+    for (pointer, value) in [
+        ("/cpu_limit", serde_json::json!(true)),
+        ("/cpu_limit/cpu_us", serde_json::json!(2_000_000)),
+        ("/cpu_limit/signal", serde_json::json!("24")),
+        ("/cpu_limit/cpu_us", serde_json::json!("1999999")),
+        ("/cpu_limit/signal", serde_json::json!(9)),
+        (
+            "/execution/stop_trigger",
+            serde_json::json!({"kind":"wall_deadline"}),
+        ),
+        ("/limits", serde_json::json!([])),
+        ("/notes/0/count", serde_json::json!("0")),
+    ] {
+        let mut invalid = summary.clone();
+        *invalid.pointer_mut(pointer).unwrap() = value;
+        assert!(SUMMARY.validate(&invalid).is_err(), "{pointer}");
+    }
+}
+
 fn members(value: &Json, path: &str, out: &mut Vec<String>) {
     match value {
         Json::Object(fields) => {
@@ -146,7 +202,7 @@ fn memory_sampling_and_swap_members_are_required_and_strict() {
     let mut missing = value;
     missing.as_object_mut().unwrap().remove("sampling");
     assert!(MEASUREMENT.validate(&missing).is_err());
-    let mut limit = serde_json::json!({"kind":"cgroup_memory", "configured":"4097", "normalised":"8192", "installed":"8192", "mechanism":"cgroup_memory_max", "swap":"not_limited", "outer":{"kind":"unknown"}, "inherited_soft":null, "inherited_hard":null});
+    let mut limit = serde_json::json!({"kind":"cgroup_memory", "configured":"4097", "normalised":"8192", "installed":"8192", "mechanism":"cgroup_memory_max", "effective_soft":null, "effective_hard":null, "swap":"not_limited", "outer":{"kind":"unknown"}, "inherited_soft":null, "inherited_hard":null});
     INSTALLED_LIMIT.validate(&limit).unwrap();
     limit["kind"] = serde_json::json!("sampled_memory");
     assert!(INSTALLED_LIMIT.validate(&limit).is_err());

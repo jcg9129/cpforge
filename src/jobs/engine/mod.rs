@@ -3127,6 +3127,14 @@ fn configured_limits(limits: &crate::config::Limits) -> Vec<crate::supervisor::I
             .sampled_memory
             .as_ref()
             .map(|v| LocalLimit::SampledMemory { bytes: v.value }),
+        limits
+            .cgroup_pids
+            .as_ref()
+            .map(|v| LocalLimit::CgroupPids { tasks: v.value }),
+        limits
+            .cpu_time
+            .as_ref()
+            .map(|v| LocalLimit::CpuTime { seconds: v.value }),
     ]
     .into_iter()
     .flatten()
@@ -3135,10 +3143,23 @@ fn configured_limits(limits: &crate::config::Limits) -> Vec<crate::supervisor::I
             swap: None,
             configured,
             inherited: None,
+            effective_soft: None,
+            effective_hard: None,
             normalised: 0,
             installed: None,
-            mechanism: "not_installed",
-            outer: OuterRestriction::Unknown,
+            mechanism: match configured {
+                LocalLimit::CpuTime { .. } => "rlimit_cpu",
+                LocalLimit::CgroupPids { .. } => "cgroup_pids_max",
+                _ => "not_installed",
+            },
+            outer: if matches!(
+                configured,
+                LocalLimit::CpuTime { .. } | LocalLimit::SampledMemory { .. }
+            ) {
+                OuterRestriction::None
+            } else {
+                OuterRestriction::Unknown
+            },
         });
     }
     result
@@ -3156,6 +3177,7 @@ fn rerun_suffix(test: &TestReport, original: &report::SessionVerdict) -> String 
                 report::SessionVerdict::WallDeadline => "wall_deadline",
                 report::SessionVerdict::OutputBudget => "output_budget",
                 report::SessionVerdict::MemoryLimit => "memory_limit",
+                report::SessionVerdict::CpuTimeLimit => "cpu_time_limit",
                 report::SessionVerdict::RuntimeError => "runtime_error",
                 report::SessionVerdict::SessionLimit => "session_limit",
                 report::SessionVerdict::Idle => "idle",

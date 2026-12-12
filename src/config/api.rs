@@ -196,8 +196,9 @@ pub struct StreamCap {
     pub policy: CapPolicy,
 }
 
-/// Limits from the active platform's composition, in unrounded bytes. Both
-/// mechanisms are retained so phase 3 can diagnose unsupported mechanisms;
+/// Limits from the active platform's composition: unrounded memory bytes,
+/// task counts and integer CPU seconds. All kinds are retained so phase 3
+/// can diagnose unsupported mechanisms;
 /// this API neither rounds nor checks platform support.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Limits {
@@ -205,6 +206,8 @@ pub struct Limits {
     pub job_commit: Option<Sourced<u64>>,
     pub cgroup_memory: Option<Sourced<u64>>,
     pub sampled_memory: Option<Sourced<u64>>,
+    pub cgroup_pids: Option<Sourced<u64>>,
+    pub cpu_time: Option<Sourced<u64>>,
 }
 
 /// Private proof that a plan was built by this module from a clean report;
@@ -332,6 +335,8 @@ impl StagePlan {
                 job_commit: node.at(&["limits", "job_commit"]).map(quantity),
                 cgroup_memory: node.at(&["limits", "cgroup_memory"]).map(quantity),
                 sampled_memory: node.at(&["limits", "sampled_memory"]).map(quantity),
+                cgroup_pids: node.at(&["limits", "cgroup_pids"]).map(quantity),
+                cpu_time: node.at(&["limits", "cpu_time"]).map(quantity),
             },
             context: stage.context,
             deferred: stage.deferred.clone(),

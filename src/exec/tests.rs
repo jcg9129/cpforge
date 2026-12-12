@@ -1189,3 +1189,26 @@ fn remove_then_set_and_repeated_baseline_names_have_documented_order() {
         pairs(&[("B", "last"), ("A", "new"), ("C", "3")])
     );
 }
+
+#[test]
+fn unsupported_cpu_and_pids_requests_fail_during_planning() {
+    let dir = Directory::new();
+    for key in ["cpu_time", "cgroup_pids"] {
+        let plan = dir.command(&format!("argv = ['prog']\nlimits = {{ {key} = 2 }}"));
+        let errors = super::prepare::limit_errors(&plan.stage.limits);
+        let kind = if key == "cpu_time" {
+            crate::supervisor::LimitKind::CpuTime
+        } else {
+            crate::supervisor::LimitKind::CgroupPids
+        };
+        let supported = crate::supervisor::capabilities()
+            .limits
+            .into_iter()
+            .find(|c| c.kind == kind)
+            .unwrap();
+        assert_eq!(
+            errors.is_empty(),
+            supported.compiled && supported.probe.is_ok()
+        );
+    }
+}

@@ -449,7 +449,7 @@ fn all_report_shapes_use_the_contract_reservation() {
                     for (n, nt, na) in
                         [(0, 0, 0), (1, 1, 0), (1000, 1000, 1000), (10000, 1000, 999)]
                     {
-                        let bound = 131072 + 10240 * n + t * nt + 256 * na;
+                        let bound = 131072 + 11264 * n + t * nt + 256 * na;
                         assert_eq!(shaped_report_bound(n, nt, na, shape).unwrap(), bound);
                         let reserved = report_reservation(n, nt, na, Some(shape));
                         if 2 * bound > 272 * 1024 * 1024 {
@@ -470,13 +470,13 @@ fn all_report_shapes_use_the_contract_reservation() {
     };
     assert_eq!(
         report_reservation(4004, 1000, 0, Some(shape)).unwrap(),
-        177496064
+        185696256
     );
     assert_eq!(
-        report_reservation(9263, 1000, 0, Some(shape)).unwrap(),
-        285200384
+        report_reservation(8421, 1000, 0, Some(shape)).unwrap(),
+        285202432
     );
-    assert!(report_reservation(9264, 1000, 0, Some(shape)).is_err());
+    assert!(report_reservation(8422, 1000, 0, Some(shape)).is_err());
     for populations in [(0, 0, 0), (1, 1, 0), (10000, 10000, 10000)] {
         let (n, nt, na) = populations;
         assert_eq!(
@@ -485,8 +485,8 @@ fn all_report_shapes_use_the_contract_reservation() {
         );
     }
     assert_eq!(
-        report_reservation(10000, 10000, 10000, None).unwrap(),
-        271_622_144
+        report_reservation(9763, 9763, 9763, None).unwrap(),
+        285_185_536
     );
 }
 #[test]

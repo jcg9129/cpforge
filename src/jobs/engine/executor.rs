@@ -571,6 +571,14 @@ impl Executor for SupervisorExecutor {
             if let Some(value) = &spec.resolved.limits.cgroup_memory {
                 limits.push(supervisor::LocalLimit::CgroupMemory { bytes: value.value });
             }
+            if let Some(value) = &spec.resolved.limits.cgroup_pids {
+                limits.push(supervisor::LocalLimit::CgroupPids { tasks: value.value });
+            }
+            if let Some(value) = &spec.resolved.limits.cpu_time {
+                limits.push(supervisor::LocalLimit::CpuTime {
+                    seconds: value.value,
+                });
+            }
             if let Some(value) = &spec.resolved.limits.sampled_memory {
                 limits.push(supervisor::LocalLimit::SampledMemory { bytes: value.value });
             }

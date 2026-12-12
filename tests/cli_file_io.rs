@@ -356,6 +356,19 @@ fn valid_config_on_windows_still_refuses_execution_before_admission() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn cpu_and_pids_limits_refuse_in_phase_three_before_admission() {
+    let fixture = Fixture::new();
+    fixture.write("problems/A/main.cpp", "int main() {}\n");
+    for key in ["cpu_time", "cgroup_pids"] {
+        fixture.problem(&format!("[config.run.limits]\n{key} = 1\n"));
+        fixture.run(&["config", "check"], 0);
+        let output = fixture.run(&["run"], 7);
+        fixture.diagnostic(&output, key, "unsupported on this platform");
+    }
+}
+
 #[test]
 fn config_check_reports_invalid_file_io_without_the_phase_two_rejection() {
     let fixture = Fixture::new();
@@ -1498,8 +1511,8 @@ fn file_io_compare_plan_uses_the_full_report_reservation() {
         ..Default::default()
     };
     assert_eq!(
-        cpforge::report::wire::report_reservation(10_000, 10_000, 10_000, Some(shape)).unwrap(),
-        275_462_144
+        cpforge::report::wire::report_reservation(9_637, 9_637, 9_637, Some(shape)).unwrap(),
+        285_208_960
     );
 }
 

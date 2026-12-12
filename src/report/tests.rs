@@ -1970,11 +1970,13 @@ fn coverage_counts_fixtures() {
             },
             by_class: ByClass {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 exited_zero: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 passed: 1,
                 ..ByVerdict::default()
             },
@@ -2002,12 +2004,14 @@ fn coverage_counts_fixtures() {
             hook_cov: Cov::default(),
             by_class: ByClass {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 infrastructure: 1,
                 skipped: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 infrastructure: 1,
                 not_run: 1,
                 ..ByVerdict::default()
@@ -2027,11 +2031,13 @@ fn coverage_counts_fixtures() {
             hook_cov: Cov::default(),
             by_class: ByClass {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 infrastructure: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 infrastructure: 1,
                 ..ByVerdict::default()
             },
@@ -2057,11 +2063,13 @@ fn coverage_counts_fixtures() {
             hook_cov: Cov::default(),
             by_class: ByClass {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 unknown: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 internal_error: 1,
                 ..ByVerdict::default()
             },
@@ -2083,11 +2091,13 @@ fn coverage_counts_fixtures() {
             hook_cov: Cov::default(),
             by_class: ByClass {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 unknown: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 internal_error: 1,
                 ..ByVerdict::default()
             },
@@ -2107,6 +2117,7 @@ fn coverage_counts_fixtures() {
             hook_cov: Cov::default(),
             by_class: ByClass {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 exited_zero: 1,
                 ..ByClass::default()
             },
@@ -2133,6 +2144,7 @@ fn coverage_counts_fixtures() {
             hook_cov: Cov::default(),
             by_class: ByClass {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 exited_zero: 1,
                 ..ByClass::default()
             },
@@ -2161,11 +2173,13 @@ fn coverage_counts_fixtures() {
             },
             by_class: ByClass {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 exited_zero: 1,
                 ..ByClass::default()
             },
             by_verdict: ByVerdict {
                 memory_limit: 0,
+                cpu_time_limit: 0,
                 passed: 1,
                 ..ByVerdict::default()
             },
@@ -2218,6 +2232,7 @@ fn coverage_counts_fixtures() {
         actual.by_class,
         ByClass {
             memory_limit: 1,
+            cpu_time_limit: 0,
             exited_zero: 1,
             nonzero_exit: 1,
             signal: 1,
@@ -2233,6 +2248,7 @@ fn coverage_counts_fixtures() {
         actual.by_verdict,
         ByVerdict {
             memory_limit: 1,
+            cpu_time_limit: 0,
             passed: 1,
             wrong_answer: 1,
             unchecked: 1,
@@ -2832,6 +2848,7 @@ fn root_outcome() -> supervisor::RootOutcome {
         sink: None,
     };
     supervisor::RootOutcome {
+        cpu_limit: None,
         output_file: None,
         #[cfg(all(
             feature = "storage-test-hooks",
@@ -3269,5 +3286,63 @@ fn wire_token_fixtures() {
         }
         .primary(),
         Some(Stream::Stdout)
+    );
+}
+
+#[test]
+fn cpu_class_precedence_counts_and_display_are_explicit() {
+    let mut record = input(|r| {
+        r.execution = ExecutionEvidence::Started(Termination::Signalled {
+            signal: 24,
+            core_dumped: false,
+        });
+        r.cpu_limit = Some(supervisor::CpuLimitEvidence {
+            signal: 24,
+            cpu_us: 2_000_000,
+        });
+        r.wall_violation = true;
+    });
+    assert_eq!(classify_run(&record), RunClass::CpuTimeLimit);
+    record.cpu_limit = None;
+    assert_eq!(classify_run(&record), RunClass::WallDeadline);
+    record.cpu_limit = Some(supervisor::CpuLimitEvidence {
+        signal: 24,
+        cpu_us: 2_000_000,
+    });
+    for (trigger, expected) in [
+        (StopTrigger::WallDeadline, RunClass::WallDeadline),
+        (
+            StopTrigger::OutputBudget(supervisor::Stream::Stdout),
+            output_budget(true, false),
+        ),
+        (
+            StopTrigger::MemorySampleLimit { bytes: 1 },
+            RunClass::MemoryLimit,
+        ),
+        (StopTrigger::Cancelled, RunClass::Cancelled),
+    ] {
+        record.stop_trigger = Some(trigger);
+        assert_eq!(classify_run(&record), expected);
+    }
+    record.stop_trigger = None;
+    record.memory_limit = true;
+    assert_eq!(classify_run(&record), RunClass::MemoryLimit);
+    let counts = coverage_counts(
+        &[started(RunClass::CpuTimeLimit)],
+        &[],
+        &[TestVerdict::CpuTimeLimit],
+    );
+    assert_eq!(counts.by_class.cpu_time_limit, 1);
+    assert_eq!(counts.by_verdict.cpu_time_limit, 1);
+    let display = label(
+        LabelSubject::Job(JobVerdict::CpuTimeLimit),
+        &DisplayContext::default(),
+    );
+    assert_eq!(display.token.unwrap().wire_token(), "TLE");
+    assert!(
+        display
+            .qualifiers
+            .iter()
+            .any(|q| q.wire_token() == "cpu_time_limit")
     );
 }

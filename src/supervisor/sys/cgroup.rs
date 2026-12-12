@@ -35,6 +35,8 @@ struct Owner {
     _lease: JobOwner,
     next: u64,
     migrated: bool,
+    memory_enabled: bool,
+    memory_reason: Option<&'static str>,
 }
 
 #[derive(Debug, Default)]
@@ -274,11 +276,11 @@ fn reason(error: &io::Error) -> &'static str {
         "accounting_failed"
     }
 }
-fn delegation(base: &Base, initialized: bool) -> io::Result<File> {
+fn delegation(base: &Base, initialized: bool, controller: &str) -> io::Result<File> {
     let own = directory(&base.own)?;
     if !read(&own, "cgroup.controllers")?
         .split_whitespace()
-        .any(|c| c == "memory")
+        .any(|c| c == controller)
     {
         return Err(io::Error::from_raw_os_error(libc::EACCES));
     }
@@ -363,7 +365,8 @@ pub(in crate::supervisor) fn probe(peak: bool) -> Result<(), String> {
     if peak && fault("missing_peak") {
         return Err("interface_unavailable".into());
     }
-    let own = delegation(&base, state.owner.is_some()).map_err(|_| "not_delegated".to_string())?;
+    let own = delegation(&base, state.owner.is_some(), "memory")
+        .map_err(|_| "not_delegated".to_string())?;
     let check = (|| -> io::Result<()> {
         interfaces(&own, peak)?;
         if let Some(owner) = &state.owner {
@@ -375,6 +378,93 @@ pub(in crate::supervisor) fn probe(peak: bool) -> Result<(), String> {
     })();
     state.base = Some(base);
     check.map_err(|error| reason(&error).into())
+}
+
+fn pids_events(dir: &File) -> io::Result<(u64, crate::supervisor::PidsScope)> {
+    use crate::supervisor::PidsScope;
+    // Only absence permits fallback. Existing-but-unreadable local counters
+    // must never be replaced by a different accounting scope.
+    match read(dir, "pids.events.local") {
+        Ok(value) => Ok((counter(&value, "max")?, PidsScope::Local)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((
+            counter(&read(dir, "pids.events")?, "max")?,
+            PidsScope::Hierarchical,
+        )),
+        Err(error) => Err(error),
+    }
+}
+fn pids_interfaces(dir: &File, owned: bool) -> io::Result<()> {
+    let max = read(dir, "pids.max")?;
+    if max.trim() != "max" {
+        number(max.trim())?;
+    }
+    pids_events(dir)?;
+    if owned {
+        drop(writable(dir, "pids.max")?);
+    }
+    Ok(())
+}
+
+pub(in crate::supervisor) fn probe_pids() -> Result<(), String> {
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(failure) = state.failure {
+        return Err(failure.into());
+    }
+    if fault("probe_missing_pids")
+        || fault("probe_no_v2")
+        || fault("probe_shared")
+        || fault("probe_read_only")
+    {
+        return Err("not_delegated".into());
+    }
+    let base = state
+        .base
+        .clone()
+        .map_or_else(resolve, Ok)
+        .map_err(|_| "not_delegated".to_string())?;
+    let own = delegation(&base, state.owner.is_some(), "pids")
+        .map_err(|_| "not_delegated".to_string())?;
+    pids_interfaces(&own, false).map_err(|e| reason(&e).to_string())?;
+    if let Some(owner) = &state.owner {
+        drop(
+            writable(&owner.directory, "cgroup.subtree_control")
+                .map_err(|_| "not_delegated".to_string())?,
+        );
+    }
+    state.base = Some(base);
+    Ok(())
+}
+
+fn enable_controller(own: &File, owner: &File, controller: &str) -> io::Result<()> {
+    if fault("enable")
+        || fault(if controller == "memory" {
+            "enable_memory"
+        } else {
+            "enable_pids"
+        })
+    {
+        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    }
+    let command = format!("+{controller}");
+    write(own, "cgroup.subtree_control", command.as_bytes())?;
+    if controller == "memory" {
+        owned_interfaces(owner, false)?;
+    } else {
+        pids_interfaces(owner, true)?;
+    }
+    write(owner, "cgroup.subtree_control", command.as_bytes())
+}
+
+fn enable_both(own: &File, owner: &File) -> io::Result<()> {
+    if fault("enable") || fault("enable_memory") || fault("enable_pids") {
+        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    }
+    // Required memory+pids requests enable both in the same transaction at
+    // each empty internal node. Neither controller is enabled on run leaves.
+    write(own, "cgroup.subtree_control", b"+memory +pids")?;
+    owned_interfaces(owner, false)?;
+    pids_interfaces(owner, true)?;
+    write(owner, "cgroup.subtree_control", b"+memory +pids")
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -577,16 +667,44 @@ fn initialize(
     state: &mut State,
     lease: &JobOwner,
     reservation: Option<Reservation>,
+    memory_required: bool,
+    pids_required: bool,
 ) -> io::Result<()> {
-    if let Some((reason, errno)) = probe_failure() {
+    if let Some((reason, errno)) = probe_failure().filter(|_| {
+        !pids_required
+            || memory_required
+            || !(fault("probe_missing_memory") || fault("probe_missing_events"))
+    }) {
         state.failure = Some(reason);
         return Err(io::Error::from_raw_os_error(errno));
     }
     let base = state.base.clone().map_or_else(resolve, Ok)?;
-    let own = delegation(&base, false)?;
-    if let Err(error) = interfaces(&own, false) {
-        state.failure = Some(reason(&error));
-        return Err(error);
+    let own = delegation(&base, false, if pids_required { "pids" } else { "memory" })?;
+    if pids_required {
+        pids_interfaces(&own, false)?;
+    }
+    let mut memory_reason = None;
+    let memory_probe = if fault("probe_missing_memory") {
+        memory_reason = Some("not_delegated");
+        Err(io::Error::from_raw_os_error(libc::EACCES))
+    } else if fault("probe_missing_events") {
+        Err(missing())
+    } else {
+        match delegation(&base, false, "memory") {
+            Ok(dir) => interfaces(&dir, false),
+            Err(error) => {
+                memory_reason = Some("not_delegated");
+                Err(error)
+            }
+        }
+    };
+    if memory_required || !pids_required {
+        if let Err(error) = &memory_probe {
+            state.failure = Some(memory_reason.unwrap_or_else(|| reason(error)));
+            return Err(io::Error::from_raw_os_error(
+                error.raw_os_error().unwrap_or(libc::EIO),
+            ));
+        }
     }
     state.failure = Some("accounting_failed");
     let name = format!("cpf-{}", std::process::id());
@@ -629,6 +747,8 @@ fn initialize(
         _lease: lease.clone(),
         next: 0,
         migrated: false,
+        memory_enabled: false,
+        memory_reason: None,
     });
     let owner = state.owner.as_mut().unwrap();
     fs::create_dir(child(&owner.directory, "supervisor"))?;
@@ -638,12 +758,21 @@ fn initialize(
     }
     write(&supervisor, "cgroup.procs", b"0")?;
     owner.migrated = true;
-    if fault("enable") {
-        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    if memory_required && pids_required {
+        enable_both(&own, &owner.directory)?;
+        owner.memory_enabled = true;
+        return Ok(());
     }
-    write(&own, "cgroup.subtree_control", b"+memory")?;
-    owned_interfaces(&owner.directory, false)?;
-    write(&owner.directory, "cgroup.subtree_control", b"+memory")?;
+    if pids_required {
+        enable_controller(&own, &owner.directory, "pids")?;
+    }
+    match memory_probe.and_then(|()| enable_controller(&own, &owner.directory, "memory")) {
+        Ok(()) => owner.memory_enabled = true,
+        Err(error) if pids_required && !memory_required => {
+            owner.memory_reason = Some(memory_reason.unwrap_or_else(|| reason(&error)))
+        }
+        Err(error) => return Err(error),
+    }
     Ok(())
 }
 
@@ -658,6 +787,8 @@ pub(in crate::supervisor) struct RunCgroup {
     kill_requested: AtomicBool,
     finished: AtomicBool,
     kill_error: Mutex<Option<i32>>,
+    memory_enabled: AtomicBool,
+    pids_enabled: bool,
 }
 #[derive(Debug)]
 struct KillWalk {
@@ -693,7 +824,21 @@ impl RunCgroup {
     pub(in crate::supervisor) fn placement(&self) -> io::Result<File> {
         writable(&self.directory, "cgroup.procs")
     }
+    pub(in crate::supervisor) fn pids_note(&self) -> Option<crate::supervisor::Note> {
+        if !self.pids_enabled {
+            return None;
+        }
+        let (count, scope) = pids_events(&self.directory).ok()?;
+        (count > 0).then(|| crate::supervisor::Note::PidsLimitHit {
+            count,
+            scope,
+            provisional: !matches!(populated(&self.directory), Ok(false)),
+        })
+    }
     pub(in crate::supervisor) fn evidence(&self) -> MemoryEvidence {
+        if !self.memory_enabled.load(Ordering::Acquire) {
+            return MemoryEvidence::NoCgroup;
+        }
         if fault("events_kill_only") {
             return MemoryEvidence::LocalEvents {
                 oom: 0,
@@ -935,6 +1080,9 @@ impl RunCgroup {
                 _ => Err(libc::ETIMEDOUT),
             };
         }
+        if !self.memory_enabled.load(Ordering::Acquire) {
+            return;
+        }
         let confirmed = outcome.termination.cleanup == Cleanup::Confirmed;
         let value = self.peak(confirmed);
         if let Some(metric) = outcome
@@ -991,9 +1139,13 @@ pub(in crate::supervisor) fn prepare(
             fallback: Some("not_delegated"),
         });
     }
-    let required = limits
+    let memory_required = limits
         .iter()
         .any(|limit| matches!(limit.configured, LocalLimit::CgroupMemory { .. }));
+    let pids_required = limits
+        .iter()
+        .any(|l| matches!(l.configured, LocalLimit::CgroupPids { .. }));
+    let required = memory_required || pids_required;
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let initializing = !state.attempted;
     let mut fallback_reason = None;
@@ -1008,7 +1160,13 @@ pub(in crate::supervisor) fn prepare(
             // Keep the lease even if marker publication or mkdir fails.
             state.failure = Some("not_delegated");
             state.lease = Some(lease.clone());
-            initialize(&mut state, lease, reservation)?;
+            initialize(
+                &mut state,
+                lease,
+                reservation,
+                memory_required,
+                pids_required,
+            )?;
             state.failure = None;
         }
         if let Some(failure) = state.failure {
@@ -1024,15 +1182,37 @@ pub(in crate::supervisor) fn prepare(
         }
         let owner = state.owner.as_mut().ok_or_else(missing)?;
         // Recheck against the saved base, never the migrated supervisor path.
-        if let Some((reason, errno)) = probe_failure() {
+        if let Some((reason, errno)) = probe_failure().filter(|_| {
+            !pids_required
+                || memory_required
+                || !(fault("probe_missing_memory") || fault("probe_missing_events"))
+        }) {
             fallback_reason = Some(reason);
             return Err(io::Error::from_raw_os_error(errno));
         }
-        if let Err(error) = delegation(&owner.base, true) {
+        if let Err(error) = delegation(
+            &owner.base,
+            true,
+            if pids_required { "pids" } else { "memory" },
+        ) {
             fallback_reason = Some("not_delegated");
             return Err(error);
         }
-        owned_interfaces(&owner.directory, false)?;
+        let own = directory(&owner.base.own)?;
+        if memory_required && pids_required {
+            enable_both(&own, &owner.directory)?;
+            owner.memory_enabled = true;
+            owner.memory_reason = None;
+        } else if pids_required {
+            enable_controller(&own, &owner.directory, "pids")?;
+        }
+        if memory_required && !owner.memory_enabled {
+            enable_controller(&own, &owner.directory, "memory")?;
+            owner.memory_enabled = true;
+            owner.memory_reason = None;
+        }
+        let memory_enabled = owner.memory_enabled;
+        fallback_reason = owner.memory_reason;
         owner.next = owner
             .next
             .checked_add(1)
@@ -1068,6 +1248,8 @@ pub(in crate::supervisor) fn prepare(
             kill_requested: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             kill_error: Mutex::new(None),
+            memory_enabled: AtomicBool::new(memory_enabled),
+            pids_enabled: pids_required,
         });
         state.unopened_leaves.pop();
         state.leaves.push(group.clone());
@@ -1076,17 +1258,53 @@ pub(in crate::supervisor) fn prepare(
             signals.retain(|group| group.strong_count() > 0);
             signals.push(Arc::downgrade(&group));
         }
-        write(&group.directory, "memory.oom.group", b"1")?;
-        if fault("readback") || read(&group.directory, "memory.oom.group")?.trim() != "1" {
-            return Err(io::Error::from_raw_os_error(libc::EIO));
+        let memory_setup = if memory_enabled {
+            (|| -> io::Result<()> {
+                if fault("oom_group_write") {
+                    return Err(io::Error::from_raw_os_error(libc::EPERM));
+                }
+                write(&group.directory, "memory.oom.group", b"1")?;
+                if fault("readback") || read(&group.directory, "memory.oom.group")?.trim() != "1" {
+                    return Err(io::Error::from_raw_os_error(libc::EIO));
+                }
+                if fault("install_missing_events") {
+                    return Err(missing());
+                }
+                let events = read(&group.directory, "memory.events.local")?;
+                counter(&events, "oom")?;
+                counter(&events, "oom_kill")?;
+                Ok(())
+            })()
+        } else {
+            // Preserve the controller/delegation reason from optional setup.
+            // This leaf must not read any memory interface after that failure.
+            Ok(())
+        };
+        if let Err(error) = memory_setup {
+            if memory_required || !pids_required {
+                return Err(error);
+            }
+            group.memory_enabled.store(false, Ordering::Release);
+            fallback_reason = Some(reason(&error));
         }
-        if fault("install_missing_events") {
-            return Err(missing());
-        }
-        let events = read(&group.directory, "memory.events.local")?;
-        counter(&events, "oom")?;
-        counter(&events, "oom_kill")?;
         for limit in limits {
+            if matches!(limit.configured, LocalLimit::CgroupPids { .. }) {
+                pids_interfaces(&group.directory, true)?;
+                if fault("pids_max_write") {
+                    return Err(io::Error::from_raw_os_error(libc::EPERM));
+                }
+                write(
+                    &group.directory,
+                    "pids.max",
+                    limit.normalised.to_string().as_bytes(),
+                )?;
+                let installed = number(read(&group.directory, "pids.max")?.trim())?;
+                if fault("pids_readback") || installed != limit.normalised {
+                    return Err(io::Error::from_raw_os_error(libc::EIO));
+                }
+                limit.installed = Some(installed);
+                continue;
+            }
             if !matches!(limit.configured, LocalLimit::CgroupMemory { .. }) {
                 continue;
             }
@@ -1129,7 +1347,7 @@ pub(in crate::supervisor) fn prepare(
         Ok((group, placement)) => Ok(PreparedCgroup {
             group: Some(group),
             placement: Some(placement),
-            fallback: None,
+            fallback: fallback_reason,
         }),
         Err(error) => {
             let why = if initializing {
@@ -1199,7 +1417,9 @@ pub(in crate::supervisor) fn poll_cleanup() {
         if !group.finished.load(Ordering::Acquire) {
             // Failed setup or an unverified outcome can leave no live reader.
             // Even then, attempt final accounting after populated 0, before rmdir.
-            let _ = group.peak(true);
+            if group.memory_enabled.load(Ordering::Acquire) {
+                let _ = group.peak(true);
+            }
             group.finished.store(true, Ordering::Release);
         }
         if !fault("remove_leaf") {
@@ -1278,6 +1498,95 @@ pub(in crate::supervisor) fn force_kill_active() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct CounterFixture(PathBuf);
+    impl CounterFixture {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "cpf-pids-{}",
+                crate::build::BuildId::generate().unwrap()
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn group(&self) -> RunCgroup {
+            RunCgroup {
+                directory: directory(&self.0).unwrap(),
+                parent: directory(&self.0).unwrap(),
+                name: "counters".into(),
+                hierarchy: self.0.clone(),
+                no_kill: false,
+                walk: Mutex::new(None),
+                kill_requested: AtomicBool::new(false),
+                finished: AtomicBool::new(false),
+                kill_error: Mutex::new(None),
+                memory_enabled: AtomicBool::new(false),
+                pids_enabled: true,
+            }
+        }
+    }
+    impl Drop for CounterFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn pids_local_fallback_scope_provisional_and_failed_reads() {
+        use crate::supervisor::{Note, PidsScope};
+        let fixture = CounterFixture::new();
+        let group = fixture.group();
+        fs::write(fixture.0.join("pids.events"), "max 9\n").unwrap();
+        for (local, scope, count) in [
+            (true, PidsScope::Local, 2),
+            (false, PidsScope::Hierarchical, 9),
+        ] {
+            if local {
+                fs::write(fixture.0.join("pids.events.local"), "max 2\n").unwrap();
+            } else {
+                fs::remove_file(fixture.0.join("pids.events.local")).unwrap();
+            }
+            for (populated, provisional) in [
+                ("populated 0", false),
+                ("populated 1", true),
+                ("populated 2", true),
+                ("bad", true),
+            ] {
+                fs::write(fixture.0.join("cgroup.events"), populated).unwrap();
+                assert_eq!(
+                    group.pids_note(),
+                    Some(Note::PidsLimitHit {
+                        count,
+                        scope,
+                        provisional
+                    })
+                );
+            }
+            fs::remove_file(fixture.0.join("cgroup.events")).unwrap();
+            assert_eq!(
+                group.pids_note(),
+                Some(Note::PidsLimitHit {
+                    count,
+                    scope,
+                    provisional: true
+                })
+            );
+        }
+        for bad in [
+            "max 0",
+            "max -1",
+            "max 1\nmax 2",
+            "max 18446744073709551616",
+            "bad",
+        ] {
+            fs::write(fixture.0.join("pids.events.local"), bad).unwrap();
+            assert_eq!(group.pids_note(), None, "{bad}");
+        }
+        fs::remove_file(fixture.0.join("pids.events.local")).unwrap();
+        fs::create_dir(fixture.0.join("pids.events.local")).unwrap();
+        assert!(pids_events(&group.directory).is_err());
+        assert_eq!(group.pids_note(), None);
+    }
 
     #[test]
     fn resolves_actual_mount_roots_and_native_escapes() {

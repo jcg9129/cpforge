@@ -22,6 +22,39 @@ fn test_label(verdict: &TestVerdict, context: &DisplayContext) -> String {
         context,
     ))
 }
+
+#[test]
+fn cpu_labels_include_the_installed_allowance_and_frozen_usage_in_both_profiles() {
+    let context = DisplayContext {
+        installed_limits: vec![crate::supervisor::LocalLimit::CpuTime { seconds: 2 }],
+        cpu_limit: Some(crate::supervisor::CpuLimitEvidence {
+            signal: 24,
+            cpu_us: 2_000_001,
+        }),
+        ..Default::default()
+    };
+    for profile in [DisplayProfile::Cpf, DisplayProfile::JudgeCf] {
+        let display = label_for_profile(
+            LabelSubject::Test {
+                verdict: &TestVerdict::CpuTimeLimit,
+                class: Some(&RunClass::CpuTimeLimit),
+                check: None,
+            },
+            &context,
+            profile,
+        );
+        let text = render_label(&display);
+        assert!(text.starts_with("TLE"), "{text}");
+        for expected in [
+            "time limit (cpu)",
+            "soft 2s, hard 3s",
+            "signal 24",
+            "CPU 2000001 us",
+        ] {
+            assert!(text.contains(expected), "missing {expected}: {text}");
+        }
+    }
+}
 fn points(value: &str) -> Score {
     Score::parse(value).unwrap()
 }

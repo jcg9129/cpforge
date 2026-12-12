@@ -327,6 +327,7 @@ fn j_im08_simultaneous_memory_triggers_have_one_canonical_order() {
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Natural,
             memory_limit: false,
+            cpu_limit: None,
         },
     ]);
     assert!(!b.has(|f| matches!(f, Fact::StopRequested { role: Role::S, .. })));
@@ -885,6 +886,7 @@ fn order_pair(row: u8) {
                     status: Termination::Exited { code: 0 },
                     provenance: Provenance::Natural,
                     memory_limit: false,
+                    cpu_limit: None,
                 },
             ]
         }
@@ -894,6 +896,7 @@ fn order_pair(row: u8) {
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
                 memory_limit: false,
+                cpu_limit: None,
             },
             Fact::CleanupResult {
                 role: Role::S,
@@ -1173,6 +1176,7 @@ fn j_r39() {
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Stopped(0),
             memory_limit: false,
+            cpu_limit: None,
         },
         stopped(Role::S, StopCause::OwnLimit(OwnLimit::Wall)),
     ]);
@@ -1250,6 +1254,7 @@ fn j_r40() {
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Natural,
             memory_limit: false,
+            cpu_limit: None,
         },
     ]);
     assert!(!b.has(|f| matches!(f, Fact::StopRequested { role: Role::S, .. })));
@@ -2727,6 +2732,7 @@ fn ordering_checks_extraction_after_prerequisites_in_the_same_delivery() {
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Natural,
             memory_limit: false,
+            cpu_limit: None,
         },
         Fact::CleanupResult {
             role: Role::I,
@@ -2763,6 +2769,7 @@ fn same_wakeup_infrastructure_can_precede_a_stopped_judges_not_read() {
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Stopped(0),
             memory_limit: false,
+            cpu_limit: None,
         },
         Fact::CleanupResult {
             role: Role::I,
@@ -3538,4 +3545,107 @@ fn assert_delivery_pair(b: &RecordBuilder, pair: [Fact; 2]) {
             pair
         );
     }
+}
+
+fn cpu_exit(b: &mut RecordBuilder, role: Role) {
+    b.exit(role, signal(24));
+    let index = exit_index(b, role);
+    if let Fact::RootExited { cpu_limit, .. } = &mut b.events[index].fact {
+        *cpu_limit = Some(crate::supervisor::CpuLimitEvidence {
+            signal: 24,
+            cpu_us: 2_000_000,
+        });
+    }
+}
+
+#[test]
+fn solution_cpu_exit_is_decisive_in_every_checking_mode() {
+    for mode in [
+        InteractiveChecking::Interactor,
+        InteractiveChecking::Checker,
+        InteractiveChecking::InteractorChecker,
+    ] {
+        let mut b = RecordBuilder::new(mode);
+        b.points();
+        cpu_exit(&mut b, Role::S);
+        let index = exit_index(&b, Role::S) as u32;
+        b.wakeup(vec![stopped(
+            Role::I,
+            StopCause::Teardown(Teardown::PeerDecided),
+        )]);
+        b.expect(SessionVerdict::CpuTimeLimit);
+        assert_eq!(
+            b.reduction().decided_by,
+            SessionDecision::Decisive { fact: index }
+        );
+        assert!(!b.has(|f| matches!(f, Fact::AuthorityComplete { .. })));
+        assert_eq!(
+            crate::report::test_score(b.scoring, &crate::report::TestVerdict::CpuTimeLimit, None)
+                .unwrap(),
+            Score::new(0)
+        );
+    }
+}
+
+#[test]
+fn judge_cpu_crash_is_not_read_and_memory_wins_when_both_qualify() {
+    for role in [Role::I, Role::Checker] {
+        for cleanup in [Cleanup::Confirmed, unverified()] {
+            for memory in [false, true] {
+                let mut b = checker();
+                if role == Role::Checker {
+                    b.finish_role(Role::S, passed());
+                    b.finish_role(Role::I, passed());
+                    b.decide_checker();
+                }
+                cpu_exit(&mut b, role);
+                let index = exit_index(&b, role);
+                if let Fact::RootExited { memory_limit, .. } = &mut b.events[index].fact {
+                    *memory_limit = memory;
+                }
+                if role == Role::I {
+                    b.wakeup(vec![stopped(
+                        Role::S,
+                        StopCause::Teardown(Teardown::PeerDecided),
+                    )]);
+                }
+                b.cleanup(role, cleanup);
+                b.validate(role, passed());
+                b.expect(failed(
+                    role,
+                    JudgeFailClass::Crashed,
+                    if memory {
+                        JudgeReason::MemoryLimit
+                    } else {
+                        JudgeReason::CpuTimeLimit
+                    },
+                ));
+                assert!(matches!(
+                    validation(&b.events, role),
+                    Some(ValidationResult::NotRead)
+                ));
+                assert!(!b.has(|f| matches!(f, Fact::AuthorityComplete { .. })));
+                // A stopped root or mismatched evidence is an invalid record.
+                if let Fact::RootExited {
+                    cpu_limit: Some(cpu),
+                    ..
+                } = &mut b.events[index].fact
+                {
+                    cpu.signal = 9;
+                }
+                assert_policy_error(&b);
+            }
+        }
+    }
+}
+
+#[test]
+fn earlier_judge_rejection_survives_later_solution_cpu_exit() {
+    let mut b = normal();
+    b.finish_role(Role::I, rejected());
+    cpu_exit(&mut b, Role::S);
+    b.expect(SessionVerdict::Rejected {
+        fail: JudgeFail::WrongAnswer,
+        role: JudgeRole::Interactor,
+    });
 }

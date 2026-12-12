@@ -50,7 +50,7 @@ class DelegationTests(unittest.TestCase):
         ):
             delegation.main()
         node = Path('/cg') / 'cpf-ci-123'
-        self.assertEqual(writes, [(Path('/cg') / 'cgroup.subtree_control', '+memory')])
+        self.assertEqual(writes, [(Path('/cg') / 'cgroup.subtree_control', '+memory +pids')])
         self.assertEqual({call.args[0] for call in chown.call_args_list}, {
             node, node / 'cgroup.procs', node / 'cgroup.threads', node / 'cgroup.subtree_control',
         })

@@ -332,6 +332,8 @@ pub(super) fn local(v: p::LocalLimit) -> (&'static str, u64) {
         p::LocalLimit::JobCommit { bytes } => ("job_commit", bytes),
         p::LocalLimit::CgroupMemory { bytes } => ("cgroup_memory", bytes),
         p::LocalLimit::SampledMemory { bytes } => ("sampled_memory", bytes),
+        p::LocalLimit::CgroupPids { tasks } => ("cgroup_pids", tasks),
+        p::LocalLimit::CpuTime { seconds } => ("cpu_time", seconds),
     }
 }
 pub(super) fn outer(v: p::OuterRestriction) -> Value {
@@ -346,11 +348,43 @@ pub(super) fn limit(v: &p::InstalledLimit, installed: bool) -> Result<Value> {
         return Err(Error("swap is only valid for cgroup memory"));
     }
     let (kind, configured) = local(v.configured);
+    match v.configured {
+        p::LocalLimit::CpuTime { seconds } => {
+            if !(1..=86_400).contains(&seconds)
+                || v.outer != p::OuterRestriction::None
+                || v.mechanism != "rlimit_cpu"
+                || v.installed.is_some_and(|value| value != seconds)
+                || (installed && v.normalised != seconds)
+                || v.effective_soft != v.installed.map(|_| seconds)
+                || v.effective_hard != v.installed.map(|_| seconds + 1)
+            {
+                return Err(Error("invalid installed CPU limit"));
+            }
+        }
+        p::LocalLimit::CgroupPids { tasks } => {
+            if !(1..=4_194_304).contains(&tasks)
+                || v.outer != p::OuterRestriction::Unknown
+                || v.mechanism != "cgroup_pids_max"
+                || v.installed.is_some_and(|value| value != tasks)
+                || (installed && v.normalised != tasks)
+            {
+                return Err(Error("invalid installed pids limit"));
+            }
+        }
+        _ => {}
+    }
+    if !matches!(v.configured, p::LocalLimit::CpuTime { .. })
+        && (v.effective_soft.is_some() || v.effective_hard.is_some())
+    {
+        return Err(Error("CPU effective values on another limit"));
+    }
     let mut fields = vec![
         ("kind", s(kind)),
         ("configured", u(configured)),
         ("installed", opt(v.installed, u)),
         ("mechanism", supervisor_token(v.mechanism)?),
+        ("effective_soft", opt(v.effective_soft, u)),
+        ("effective_hard", opt(v.effective_hard, u)),
         (
             "swap",
             opt(v.swap, |swap| {
@@ -365,8 +399,20 @@ pub(super) fn limit(v: &p::InstalledLimit, installed: bool) -> Result<Value> {
     if installed {
         fields.extend([
             ("normalised", u(v.normalised)),
-            ("inherited_soft", opt(v.inherited.map(|v| v.0), u)),
-            ("inherited_hard", opt(v.inherited.map(|v| v.1), u)),
+            (
+                "inherited_soft",
+                opt(
+                    v.inherited.map(|v| v.0).filter(|value| *value != u64::MAX),
+                    u,
+                ),
+            ),
+            (
+                "inherited_hard",
+                opt(
+                    v.inherited.map(|v| v.1).filter(|value| *value != u64::MAX),
+                    u,
+                ),
+            ),
         ]);
     }
     Ok(Value::Object(fields))
@@ -374,6 +420,7 @@ pub(super) fn limit(v: &p::InstalledLimit, installed: bool) -> Result<Value> {
 pub(super) fn note_token(v: p::Note) -> &'static str {
     match v {
         p::Note::OomKillObserved { .. } => "oom_kill_observed",
+        p::Note::PidsLimitHit { .. } => "pids_limit_hit",
         p::Note::MemoryEventsUnavailable => "memory_events_unavailable",
         p::Note::MemoryEventsUnreadable => "memory_events_unreadable",
         p::Note::ObserverFallback => "observer_fallback",
@@ -385,6 +432,22 @@ pub(super) fn note_token(v: p::Note) -> &'static str {
 }
 pub(super) fn note(v: p::Note) -> Value {
     match v {
+        p::Note::PidsLimitHit {
+            count,
+            scope,
+            provisional,
+        } => obj([
+            ("kind", s("pids_limit_hit")),
+            ("count", u(count)),
+            (
+                "scope",
+                s(match scope {
+                    p::PidsScope::Local => "local",
+                    p::PidsScope::Hierarchical => "hierarchical",
+                }),
+            ),
+            ("provisional", b(provisional)),
+        ]),
         p::Note::OomKillObserved { count, oom } => obj([
             ("kind", s("oom_kill_observed")),
             ("count", u(count)),
@@ -402,7 +465,15 @@ pub(super) fn memory_note(v: p::Note) -> bool {
     )
 }
 pub(super) fn validate_memory_notes(notes: &[p::Note]) -> Result<()> {
-    if notes.iter().filter(|note| memory_note(**note)).count() > 1
+    if notes
+        .iter()
+        .filter(|note| matches!(note, p::Note::PidsLimitHit { .. }))
+        .count()
+        > 1
+        || notes
+            .iter()
+            .any(|note| matches!(note, p::Note::PidsLimitHit { count: 0, .. }))
+        || notes.iter().filter(|note| memory_note(**note)).count() > 1
         || notes
             .iter()
             .any(|note| matches!(note, p::Note::OomKillObserved { count: 0, .. }))
@@ -422,6 +493,13 @@ pub(super) fn violation(v: &p::Violation) -> Value {
     }
 }
 pub(super) fn started(v: &p::RootOutcome) -> Result<Value> {
+    if let Some(cpu) = v.cpu_limit {
+        if v.stop_trigger.is_some()
+            || p::cpu_limit_evidence(&v.limits, v.status, false, Some(cpu.cpu_us)) != Some(cpu)
+        {
+            return Err(Error("inconsistent CPU evidence"));
+        }
+    }
     Ok(obj([
         ("kind", s("started")),
         ("status", status(v.status)?),
@@ -474,7 +552,7 @@ pub(super) fn summary(v: &e::RunSummary) -> Result<Value> {
                     v.observation.capture_files[1].as_deref(),
                 )?,
                 checked_array(&root.measurements, 6, |v| measurement(v, false))?,
-                checked_array(&root.limits, 2, |v| limit(v, true))?,
+                checked_array(&root.limits, 4, |v| limit(v, true))?,
                 {
                     let mut errors: Vec<_> = root
                         .errors
@@ -532,13 +610,13 @@ pub(super) fn summary(v: &e::RunSummary) -> Result<Value> {
                 .notes
                 .iter()
                 .copied()
-                .filter(|v| memory_note(*v))
+                .filter(|v| memory_note(*v) || matches!(v, p::Note::PidsLimitHit { .. }))
                 .collect();
-            evidence.first().copied().map(note)
+            evidence.into_iter().map(note).collect::<Vec<_>>()
         }
-        _ => None,
+        _ => Vec::new(),
     };
-    let (notes, notes_dropped) = bounded_notes(notes, evidence);
+    let (notes, notes_dropped) = bounded_evidence_notes(notes, evidence);
     let value = obj([
         ("class", class(&v.class)?),
         ("execution", execution),
@@ -552,23 +630,37 @@ pub(super) fn summary(v: &e::RunSummary) -> Result<Value> {
         ("notes", Value::Array(notes)),
         ("notes_dropped", notes_dropped),
         ("cwd_overflow_bytes", opt(v.cwd_overflow_bytes, u)),
+        (
+            "cpu_limit",
+            match v.record.as_ref() {
+                e::ExecutionRecord::Started(root) => opt(root.cpu_limit, cpu_evidence),
+                _ => Value::Null,
+            },
+        ),
     ]);
-    bounded(&value, 8 * 1024)?;
+    bounded(&value, 9 * 1024)?;
     Ok(value)
 }
 
+#[cfg(test)]
 pub(super) fn bounded_notes(notes: Vec<Value>, evidence: Option<Value>) -> (Vec<Value>, Value) {
+    bounded_evidence_notes(notes, evidence.into_iter().collect())
+}
+pub(super) fn bounded_evidence_notes(
+    notes: Vec<Value>,
+    evidence: Vec<Value>,
+) -> (Vec<Value>, Value) {
     let mut unique = Vec::new();
     for note in notes {
         if !unique.contains(&note) {
             unique.push(note);
         }
     }
-    let ordinary_cap = 16 - usize::from(evidence.is_some());
+    let ordinary_cap = 16 - evidence.len();
     let total = unique.len();
     let mut ordinary = 0;
     unique.retain(|value| {
-        if Some(value) == evidence.as_ref() {
+        if evidence.contains(value) {
             true
         } else {
             ordinary += 1;
@@ -775,6 +867,31 @@ pub(super) fn execution(v: &e::ExecutionReport) -> Result<Value> {
         ),
         ("invariant", opt(v.result.invariant, |v| s(v.wire_token()))),
     ]);
-    bounded(&value, 10 * 1024)?;
+    bounded(&value, 11 * 1024)?;
     Ok(value)
+}
+
+pub(super) fn cpu_evidence(v: p::CpuLimitEvidence) -> Value {
+    obj([("signal", i(v.signal)), ("cpu_us", u(v.cpu_us))])
+}
+pub(super) fn read_cpu_evidence(v: &serde_json::Value) -> Result<Option<p::CpuLimitEvidence>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    if !v.is_object() {
+        return Err(Error("invalid CPU evidence"));
+    }
+    super::read::member(v, "signal")?;
+    super::read::member(v, "cpu_us")?;
+    let signal = v["signal"]
+        .as_i64()
+        .and_then(|v| i32::try_from(v).ok())
+        .ok_or(Error("invalid CPU signal"))?;
+    if !matches!(signal, 9 | 24) {
+        return Err(Error("invalid CPU signal"));
+    }
+    Ok(Some(p::CpuLimitEvidence {
+        signal,
+        cpu_us: super::read::read_u64(&v["cpu_us"])?,
+    }))
 }

@@ -288,6 +288,7 @@ fn build_free_run_guard_failures_return_no_ready_job() {
 fn producer_success() -> cpforge::build::BuildExecutionOutcome {
     cpforge::build::BuildExecutionOutcome {
         memory_limit: false,
+        cpu_limit: None,
         termination: cpforge::supervisor::Termination::Exited { code: 0 },
         violations: Vec::new(),
         stop_trigger: None,

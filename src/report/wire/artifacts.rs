@@ -121,7 +121,7 @@ pub fn encode_spec(v: &Spec) -> Result<Vec<u8>> {
                 ),
                 (
                     "limits",
-                    checked_array(&v.limits, 2, |v| {
+                    checked_array(&v.limits, 4, |v| {
                         let (kind, bytes) = local(*v);
                         Ok(obj([("kind", s(kind)), ("bytes", u(bytes))]))
                     })?,
@@ -282,7 +282,7 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
                         ("kind", s("late_trigger")),
                         ("trigger", trigger(trigger_value)),
                     ]),
-                    p::Note::OomKillObserved { .. } => note(*v),
+                    p::Note::OomKillObserved { .. } | p::Note::PidsLimitHit { .. } => note(*v),
                     v => kind(note_token(v)),
                 })
                 .collect::<Vec<_>>();
@@ -304,7 +304,7 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
                         .and_then(|stream| stream.sink.as_deref()),
                 )?,
                 checked_array(&root.measurements, 6, |v| measurement(v, true))?,
-                checked_array(&root.limits, 2, |v| limit(v, true))?,
+                checked_array(&root.limits, 4, |v| limit(v, true))?,
                 Value::Array(error_values),
                 Value::Array(note_values),
             )
@@ -317,6 +317,13 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
             vec![
                 ("spec", spec),
                 ("execution", execution),
+                (
+                    "cpu_limit",
+                    match v.execution {
+                        e::ExecutionRecord::Started(root) => opt(root.cpu_limit, cpu_evidence),
+                        _ => Value::Null,
+                    },
+                ),
                 ("stdout", stdout),
                 ("stderr", stderr),
                 // E §6.1 member order: the collection outcome follows the streams.

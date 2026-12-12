@@ -233,7 +233,15 @@ pub enum Note {
     DeadlineGrace,
     LimitLowered,
     LateTrigger(StopTrigger),
-    OomKillObserved { count: u64, oom: u64 },
+    OomKillObserved {
+        count: u64,
+        oom: u64,
+    },
+    PidsLimitHit {
+        count: u64,
+        scope: super::PidsScope,
+        provisional: bool,
+    },
     MemoryEventsUnavailable,
     MemoryEventsUnreadable,
 }
@@ -265,6 +273,7 @@ pub struct RootOutcome {
     pub stdout: Option<StreamCapture>,
     pub stderr: Option<StreamCapture>,
     pub status: Termination,
+    pub cpu_limit: Option<super::CpuLimitEvidence>,
     pub stop_trigger: Option<StopTrigger>,
     pub enforced_at: Option<Duration>,
     pub termination: TerminationEvidence,

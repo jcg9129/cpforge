@@ -798,7 +798,7 @@ mod unix {
                         continue;
                     }
                     if let Some(root) = owned[index].as_mut() {
-                        if let Ok(Some(status)) = root.session_observe(walls[index]) {
+                        if let Ok(Some(status)) = root.session_observe(walls[index]).await {
                             pending.push(Fact::RootExited {
                                 role,
                                 status,
@@ -806,6 +806,7 @@ mod unix {
                                     .stop(role)
                                     .map_or(Provenance::Natural, Provenance::Stopped),
                                 memory_limit: root.session_memory_limit(),
+                                cpu_limit: root.session_cpu_limit(),
                             });
                             first_exit.get_or_insert_with(Instant::now);
                         }
@@ -876,7 +877,7 @@ mod unix {
                                 provenance: Provenance::Natural,
                                 memory_limit: true,
                                 ..
-                            } if *exited != role
+                            } | Fact::RootExited { role: exited, provenance: Provenance::Natural, cpu_limit: Some(_), .. } if *exited != role
                         )
                     }) {
                         pending.push(Fact::StopRequested {
@@ -967,6 +968,10 @@ mod unix {
                         } | Fact::RootExited {
                             provenance: Provenance::Natural,
                             memory_limit: true,
+                            ..
+                        } | Fact::RootExited {
+                            provenance: Provenance::Natural,
+                            cpu_limit: Some(_),
                             ..
                         }
                     )
@@ -1204,6 +1209,7 @@ mod unix {
                             .stop(role)
                             .map_or(Provenance::Natural, Provenance::Stopped),
                         memory_limit: outcome.notes.iter().any(|note| matches!(note, crate::supervisor::Note::OomKillObserved { count, oom } if *count > 0 && *oom > 0)),
+                        cpu_limit: outcome.cpu_limit,
                     });
                 }
                 pending.push(Fact::CleanupResult {

@@ -32,6 +32,14 @@ impl ExecutionSpec {
         if let Some(limit) = &self.resolved.limits.sampled_memory {
             limits.push(p::LocalLimit::SampledMemory { bytes: limit.value });
         }
+        if let Some(limit) = &self.resolved.limits.cgroup_pids {
+            limits.push(p::LocalLimit::CgroupPids { tasks: limit.value });
+        }
+        if let Some(limit) = &self.resolved.limits.cpu_time {
+            limits.push(p::LocalLimit::CpuTime {
+                seconds: limit.value,
+            });
+        }
         wire::Spec {
             stage_input: self.stage_input.clone(),
             output_file: self.output_file.clone(),
@@ -187,6 +195,8 @@ impl ExecutionSpec {
                 p::LocalLimit::JobCommit { bytes } => (b"job_commit", bytes),
                 p::LocalLimit::CgroupMemory { bytes } => (b"cgroup_memory", bytes),
                 p::LocalLimit::SampledMemory { bytes } => (b"sampled_memory", bytes),
+                p::LocalLimit::CgroupPids { tasks } => (b"cgroup_pids", tasks),
+                p::LocalLimit::CpuTime { seconds } => (b"cpu_time", seconds),
             };
             bytes(&mut hash, tag);
             hash.update(value.to_le_bytes());

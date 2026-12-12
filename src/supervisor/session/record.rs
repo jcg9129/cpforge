@@ -215,6 +215,7 @@ pub enum Fact {
         status: Termination,
         provenance: Provenance,
         memory_limit: bool,
+        cpu_limit: Option<crate::supervisor::CpuLimitEvidence>,
     },
     CleanupResult {
         role: Role,
@@ -458,6 +459,7 @@ mod tests {
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
                 memory_limit: false,
+                cpu_limit: None,
             },
             Fact::CleanupResult {
                 role: Role::I,
@@ -516,6 +518,7 @@ mod tests {
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
                 memory_limit: false,
+                cpu_limit: None,
             },
             Fact::CleanupResult {
                 role: Role::I,
@@ -570,12 +573,14 @@ mod tests {
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
                 memory_limit: false,
+                cpu_limit: None,
             },
             Fact::RootExited {
                 role: Role::I,
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
                 memory_limit: false,
+                cpu_limit: None,
             },
             Fact::CleanupResult {
                 role: Role::S,
@@ -599,6 +604,7 @@ mod tests {
                 status: Termination::Exited { code: 2 },
                 provenance: Provenance::Natural,
                 memory_limit: false,
+                cpu_limit: None,
             },
             Fact::CleanupResult {
                 role: Role::Checker,
@@ -703,6 +709,7 @@ mod tests {
                 status: Termination::Exited { code: 0 },
                 provenance: Provenance::Natural,
                 memory_limit: false,
+                cpu_limit: None,
             },
         ]);
         assert!(matches!(
@@ -729,6 +736,7 @@ mod tests {
                 status: Termination::Unknown,
                 provenance: Provenance::Stopped(0),
                 memory_limit: false,
+                cpu_limit: None,
             },
             Fact::StopRequested {
                 role: Role::S,
@@ -775,6 +783,7 @@ mod tests {
             status: Termination::Exited { code: 0 },
             provenance: Provenance::Natural,
             memory_limit: false,
+            cpu_limit: None,
         }]);
         record.wakeup(vec![Fact::CleanupResult {
             role: Role::I,
@@ -878,6 +887,7 @@ mod tests {
                     status,
                     provenance,
                     memory_limit: false,
+                    cpu_limit: None,
                 });
             }
         }

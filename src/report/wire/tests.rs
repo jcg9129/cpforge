@@ -28,6 +28,7 @@ pub(super) fn small_summary() -> e::RunSummary {
         observation: e::SummaryEvidence::default(),
         class: r::RunClass::ExitedZero,
         record: Arc::new(e::ExecutionRecord::Started(Box::new(p::RootOutcome {
+            cpu_limit: None,
             output_file: None,
             #[cfg(all(
                 feature = "storage-test-hooks",
@@ -134,11 +135,13 @@ pub(super) fn passing() -> e::ReportData {
         tests: 1,
         by_verdict: r::ByVerdict {
             memory_limit: 0,
+            cpu_time_limit: 0,
             passed: 1,
             ..Default::default()
         },
         by_class: r::ByClass {
             memory_limit: 0,
+            cpu_time_limit: 0,
             exited_zero: 1,
             ..Default::default()
         },

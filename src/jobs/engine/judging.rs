@@ -164,6 +164,7 @@ pub(super) fn finish_test(
                     Coverage::Started,
                     Some(
                         class @ (RunClass::MemoryLimit
+                        | RunClass::CpuTimeLimit
                         | RunClass::Signal { .. }
                         | RunClass::NonzeroExit { .. }
                         | RunClass::WallDeadline

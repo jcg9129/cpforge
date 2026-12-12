@@ -96,7 +96,7 @@ fn eligible(fact: &Fact, prefix: &[&Fact]) -> bool {
             InfrastructureKind::JudgeExtraction => prefix.iter().any(|f| {
                 let Fact::ValidationDone { role, outcome: ValidationResult::NotRead } = f else { return false; };
                 prefix.iter().any(|f| matches!(f, Fact::CleanupResult { role: r, cleanup: Cleanup::Confirmed } if r == role))
-                    && prefix.iter().any(|f| matches!(f, Fact::RootExited { role: r, provenance: Provenance::Natural, status: Termination::Exited { .. }, memory_limit: false } if r == role))
+                    && prefix.iter().any(|f| matches!(f, Fact::RootExited { role: r, provenance: Provenance::Natural, status: Termination::Exited { .. }, memory_limit: false, cpu_limit: None } if r == role))
             }),
             InfrastructureKind::Transport | InfrastructureKind::Supervisor => true,
         },
@@ -167,7 +167,7 @@ pub(super) fn order_wakeup_with_diagnostics(
                 && prefix.iter().any(|f| {
                     matches!(f,
                     Fact::RootExited { role: r, provenance: Provenance::Natural,
-                        status: Termination::Exited { code }, memory_limit: false }
+                        status: Termination::Exited { code }, memory_limit: false, cpu_limit: None }
                     if r == role && (*role == Role::I
                         || checker_profile == JudgeProfile::Testlib
                         || matches!(*code, 0 | 1)))

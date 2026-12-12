@@ -232,6 +232,7 @@ pub enum RunClass {
     WallDeadline,
     OutputBudget { streams: BudgetStreams },
     MemoryLimit,
+    CpuTimeLimit,
     Signal { signal: i32, core_dumped: bool },
     NonzeroExit { code: i64 },
     ExitedZero,
@@ -244,6 +245,7 @@ impl RunClass {
             Self::WallDeadline => "wall_deadline",
             Self::OutputBudget { .. } => "output_budget",
             Self::MemoryLimit => "memory_limit",
+            Self::CpuTimeLimit => "cpu_time_limit",
             Self::Signal { .. } => "signal",
             Self::NonzeroExit { .. } => "nonzero_exit",
             Self::ExitedZero => "exited_zero",
@@ -254,6 +256,7 @@ impl RunClass {
             self,
             Self::WallDeadline
                 | Self::MemoryLimit
+                | Self::CpuTimeLimit
                 | Self::OutputBudget { .. }
                 | Self::Signal { .. }
                 | Self::NonzeroExit { .. }
@@ -305,6 +308,7 @@ pub struct RunInput {
     pub wall_violation: bool,
     /// Frozen local OOM counters: both must be positive.
     pub memory_limit: bool,
+    pub cpu_limit: Option<supervisor::CpuLimitEvidence>,
     pub budget_violations: BudgetStreams,
     pub supervisor_errors: Vec<SupervisorErrorKind>,
     pub stdout: StreamEvidence,
@@ -317,6 +321,7 @@ impl RunInput {
     pub fn from_root(root: &RootOutcome, consumes_stdout: bool, policies: [Exceed; 2]) -> Self {
         Self {
             execution: ExecutionEvidence::Started(root.status),
+            cpu_limit: root.cpu_limit,
             cleanup: root.termination.cleanup,
             stop_trigger: root.stop_trigger,
             memory_limit: root.notes.iter().any(|note| matches!(note, supervisor::Note::OomKillObserved { count, oom } if *count > 0 && *oom > 0)),
@@ -384,6 +389,7 @@ impl RunInput {
             stop_trigger: None,
             wall_violation: false,
             memory_limit: false,
+            cpu_limit: None,
             budget_violations: BudgetStreams {
                 stdout: false,
                 stderr: false,
@@ -620,6 +626,7 @@ pub enum TestVerdict {
     WallDeadline,
     OutputBudget,
     MemoryLimit,
+    CpuTimeLimit,
     Signal,
     NonzeroExit,
     Cancelled,
@@ -641,6 +648,7 @@ impl TestVerdict {
             Self::WallDeadline => "wall_deadline",
             Self::OutputBudget => "output_budget",
             Self::MemoryLimit => "memory_limit",
+            Self::CpuTimeLimit => "cpu_time_limit",
             Self::Signal => "signal",
             Self::NonzeroExit => "nonzero_exit",
             Self::Cancelled => "cancelled",
@@ -680,7 +688,7 @@ tokens! {
         JudgeFailure => "judge_failure", OracleFailure => "oracle_failure",
         ValidatorFailure => "validator_failure", GeneratorFailure => "generator_failure",
         NoIterations => "no_iterations",
-        BuildFailed => "build_failed", WallDeadline => "wall_deadline", OutputBudget => "output_budget", MemoryLimit => "memory_limit", Signal => "signal",
+        BuildFailed => "build_failed", WallDeadline => "wall_deadline", OutputBudget => "output_budget", MemoryLimit => "memory_limit", CpuTimeLimit => "cpu_time_limit", Signal => "signal",
         NonzeroExit => "nonzero_exit", CheckerFailed => "checker_failed", WrongAnswer => "wrong_answer",
         PresentationError => "presentation_error", Scored => "scored",
         SessionLimit => "session_limit", Idle => "idle", Unchecked => "unchecked", NoTests => "no_tests", Passed => "passed", Succeeded => "succeeded"
@@ -735,6 +743,7 @@ pub struct ByClass {
     pub wall_deadline: u32,
     pub output_budget: u32,
     pub memory_limit: u32,
+    pub cpu_time_limit: u32,
     pub cancelled: u32,
     pub infrastructure: u32,
     pub skipped: u32,
@@ -753,6 +762,7 @@ pub struct ByVerdict {
     pub wall_deadline: u32,
     pub output_budget: u32,
     pub memory_limit: u32,
+    pub cpu_time_limit: u32,
     pub signal: u32,
     pub nonzero_exit: u32,
     pub cancelled: u32,
@@ -782,6 +792,7 @@ pub struct DisplayContext {
     pub ntstatus: Option<String>,
     pub installed_limits: Vec<supervisor::LocalLimit>,
     pub memory_oom_observed: bool,
+    pub cpu_limit: Option<supervisor::CpuLimitEvidence>,
     pub memory_peak: Option<supervisor::Measurement>,
     pub memory_sample_bytes: Option<u64>,
     pub invariant: Option<Invariant>,
@@ -799,6 +810,7 @@ impl DisplayContext {
     /// Preserve the frozen evidence used for classification in human labels.
     pub fn with_execution(mut self, record: Option<&crate::jobs::engine::ExecutionRecord>) -> Self {
         if let Some(crate::jobs::engine::ExecutionRecord::Started(root)) = record {
+            self.cpu_limit = root.cpu_limit;
             self.installed_limits = root
                 .limits
                 .iter()
@@ -813,6 +825,12 @@ impl DisplayContext {
                         }
                         supervisor::LocalLimit::CgroupMemory { .. } => {
                             supervisor::LocalLimit::CgroupMemory { bytes }
+                        }
+                        supervisor::LocalLimit::CgroupPids { .. } => {
+                            supervisor::LocalLimit::CgroupPids { tasks: bytes }
+                        }
+                        supervisor::LocalLimit::CpuTime { .. } => {
+                            supervisor::LocalLimit::CpuTime { seconds: bytes }
                         }
                         supervisor::LocalLimit::SampledMemory { .. } => {
                             supervisor::LocalLimit::SampledMemory { bytes }

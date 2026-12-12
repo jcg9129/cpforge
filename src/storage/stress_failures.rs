@@ -433,6 +433,7 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
             "wall_deadline",
             "output_budget",
             "memory_limit",
+            "cpu_time_limit",
             "signal",
             "nonzero_exit",
             "validation_failed",
@@ -546,6 +547,7 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
                 "wall_deadline",
                 "output_budget",
                 "memory_limit",
+                "cpu_time_limit",
                 "infrastructure",
                 "cancelled",
                 "not_started",
@@ -748,6 +750,7 @@ fn decision(class: &str, role: &str, reason: &str, shape: &str) -> Result<(), St
         "wall_deadline",
         "output_budget",
         "memory_limit",
+        "cpu_time_limit",
         "signal",
         "nonzero_exit",
     ]
@@ -758,6 +761,7 @@ fn decision(class: &str, role: &str, reason: &str, shape: &str) -> Result<(), St
         "wall_deadline",
         "output_budget",
         "memory_limit",
+        "cpu_time_limit",
         "runtime_error",
         "session_limit",
         "idle",
@@ -831,7 +835,7 @@ fn decision(class: &str, role: &str, reason: &str, shape: &str) -> Result<(), St
 #[cfg(test)]
 mod memory_tests {
     #[test]
-    fn saved_memory_failure_reasons_keep_their_deciding_roles() {
+    fn saved_resource_failure_reasons_keep_their_deciding_roles() {
         for (class, role, shape) in [
             ("generator_failure", "generator", "batch"),
             ("validator_failure", "validator", "batch"),
@@ -843,8 +847,12 @@ mod memory_tests {
             ("judge_failure", "brute_interactor", "interactive"),
             ("judge_failure", "candidate_checker", "interactive"),
         ] {
-            super::decision(class, role, "memory_limit", shape).unwrap();
+            for reason in ["memory_limit", "cpu_time_limit"] {
+                super::decision(class, role, reason, shape).unwrap();
+            }
         }
-        assert!(super::decision("candidate_failure", "checker", "memory_limit", "batch").is_err());
+        for reason in ["memory_limit", "cpu_time_limit"] {
+            assert!(super::decision("candidate_failure", "checker", reason, "batch").is_err());
+        }
     }
 }

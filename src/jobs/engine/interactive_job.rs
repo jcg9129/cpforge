@@ -1273,6 +1273,20 @@ fn program(member: &Member, dir: &Path) -> s::ProgramSpec {
                     .as_ref()
                     .map(|v| s::LocalLimit::SampledMemory { bytes: v.value }),
             )
+            .chain(
+                spec.resolved
+                    .limits
+                    .cgroup_pids
+                    .as_ref()
+                    .map(|v| s::LocalLimit::CgroupPids { tasks: v.value }),
+            )
+            .chain(
+                spec.resolved
+                    .limits
+                    .cpu_time
+                    .as_ref()
+                    .map(|v| s::LocalLimit::CpuTime { seconds: v.value }),
+            )
             .collect(),
         measure: vec![
             s::MetricKind::PeakMemory,
@@ -1680,6 +1694,12 @@ fn judge_result(
                     } if r == role => Some(r::JudgeReason::MemoryLimit),
                     F::RootExited {
                         role: r,
+                        provenance: c::Provenance::Natural,
+                        cpu_limit: Some(_),
+                        ..
+                    } if r == role => Some(r::JudgeReason::CpuTimeLimit),
+                    F::RootExited {
+                        role: r,
                         status: s::Termination::Exited { code },
                         provenance: c::Provenance::Natural,
                         ..
@@ -1694,6 +1714,7 @@ fn judge_result(
                         status: s::Termination::Signalled { .. },
                         provenance: c::Provenance::Natural,
                         memory_limit: false,
+                        cpu_limit: None,
                     } if r == role => Some(r::JudgeReason::Signal),
                     _ => None,
                 }),

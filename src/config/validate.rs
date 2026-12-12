@@ -354,6 +354,8 @@ impl<'a> Validator<'a> {
                 }
             }
             Context::Limits => match key {
+                "cpu_time" => self.integer(n, 1, 86_400),
+                "cgroup_pids" => self.integer(n, 1, 4_194_304),
                 "address_space" | "job_commit" | "cgroup_memory" | "sampled_memory" => {
                     self.size(n, u64::MAX)
                 }

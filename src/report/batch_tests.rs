@@ -807,67 +807,76 @@ fn j_b51_job_verdicts_and_statuses() {
 }
 
 #[test]
-fn memory_judges_are_crashes_and_memory_solutions_keep_diagnostic_checks() {
-    let comparison = Comparison::Outcome(crate::compare::CheckOutcome::Passed);
-    let solution = started(RunClass::MemoryLimit);
-    let checker = judge();
-    let input = BatchInput {
-        scoring: points(Aggregation::Sum),
-        validator: None,
-        solution: &solution,
-        checker: Some(&checker),
-        admission: CheckAdmission::NoIntent,
-        answer_present: true,
-        comparison: &comparison,
-        output_file: None,
-    };
-    let (check, verdict) = batch_outcome(&input);
-    assert_eq!(verdict, TestVerdict::MemoryLimit);
-    assert_eq!(
-        check,
-        CheckOutcome {
-            kind: CheckKind::Passed,
-            diagnostic: true
-        }
-    );
-    assert_eq!(
-        test_score(input.scoring, &verdict, None).unwrap(),
-        Score::new(0)
-    );
-    for profile in [JudgeProfile::Simple, JudgeProfile::Testlib] {
-        let mut memory_judge = judge();
-        memory_judge.profile = profile;
-        memory_judge.execution = started(RunClass::MemoryLimit);
-        memory_judge.read = JudgeRead::Io { os_error: Some(5) };
-        let ordinary = started(RunClass::ExitedZero);
-        let (check, verdict) = batch_outcome(&BatchInput {
-            solution: &ordinary,
-            checker: Some(&memory_judge),
-            ..input
-        });
-        assert_eq!(verdict, TestVerdict::CheckerFailed);
-        assert_eq!(
-            check.kind,
-            judge_failed(
-                JudgeFailClass::Crashed,
-                JudgeRole::Checker,
-                JudgeReason::MemoryLimit
-            )
-        );
-        let (check, verdict) = batch_outcome(&BatchInput {
-            validator: Some(&memory_judge),
-            solution: &ordinary,
-            ..input
-        });
-        assert_eq!(verdict, TestVerdict::CheckerFailed);
-        let (class, reason) = if profile == JudgeProfile::Testlib {
-            (JudgeFailClass::TestDataError, JudgeReason::ValidationFailed)
-        } else {
-            (JudgeFailClass::Crashed, JudgeReason::MemoryLimit)
+fn limit_judges_are_crashes_and_solutions_keep_diagnostic_checks() {
+    for (run_class, expected, failure_reason) in [
+        (
+            RunClass::MemoryLimit,
+            TestVerdict::MemoryLimit,
+            JudgeReason::MemoryLimit,
+        ),
+        (
+            RunClass::CpuTimeLimit,
+            TestVerdict::CpuTimeLimit,
+            JudgeReason::CpuTimeLimit,
+        ),
+    ] {
+        let comparison = Comparison::Outcome(crate::compare::CheckOutcome::Passed);
+        let solution = started(run_class.clone());
+        let checker = judge();
+        let input = BatchInput {
+            scoring: points(Aggregation::Sum),
+            validator: None,
+            solution: &solution,
+            checker: Some(&checker),
+            admission: CheckAdmission::NoIntent,
+            answer_present: true,
+            comparison: &comparison,
+            output_file: None,
         };
+        let (check, verdict) = batch_outcome(&input);
+        assert_eq!(verdict, expected);
         assert_eq!(
-            check.kind,
-            judge_failed(class, JudgeRole::Validator, reason)
+            check,
+            CheckOutcome {
+                kind: CheckKind::Passed,
+                diagnostic: true
+            }
         );
+        assert_eq!(
+            test_score(input.scoring, &verdict, None).unwrap(),
+            Score::new(0)
+        );
+        for profile in [JudgeProfile::Simple, JudgeProfile::Testlib] {
+            let mut limit_judge = judge();
+            limit_judge.profile = profile;
+            limit_judge.execution = started(run_class.clone());
+            limit_judge.read = JudgeRead::Io { os_error: Some(5) };
+            let ordinary = started(RunClass::ExitedZero);
+            let (check, verdict) = batch_outcome(&BatchInput {
+                solution: &ordinary,
+                checker: Some(&limit_judge),
+                ..input
+            });
+            assert_eq!(verdict, TestVerdict::CheckerFailed);
+            assert_eq!(
+                check.kind,
+                judge_failed(JudgeFailClass::Crashed, JudgeRole::Checker, failure_reason)
+            );
+            let (check, verdict) = batch_outcome(&BatchInput {
+                validator: Some(&limit_judge),
+                solution: &ordinary,
+                ..input
+            });
+            assert_eq!(verdict, TestVerdict::CheckerFailed);
+            let (class, reason) = if profile == JudgeProfile::Testlib {
+                (JudgeFailClass::TestDataError, JudgeReason::ValidationFailed)
+            } else {
+                (JudgeFailClass::Crashed, failure_reason)
+            };
+            assert_eq!(
+                check.kind,
+                judge_failed(class, JudgeRole::Validator, reason)
+            );
+        }
     }
 }

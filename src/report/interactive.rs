@@ -131,6 +131,16 @@ fn decisive(
             JudgeFailClass::Crashed,
             JudgeReason::MemoryLimit,
         )),
+        Fact::RootExited {
+            role,
+            provenance: Provenance::Natural,
+            cpu_limit: Some(_),
+            ..
+        } => Some(if *role == Role::S {
+            V::CpuTimeLimit
+        } else {
+            failed(*role, JudgeFailClass::Crashed, JudgeReason::CpuTimeLimit)
+        }),
         // Row 4: S's natural crash, except §6.5 normalisation.
         Fact::RootExited {
             role: Role::S,
@@ -327,7 +337,7 @@ fn extraction_condition(events: &[Event], event: &Event, authority: InteractiveA
         return false;
     };
     events.iter().any(|e| matches!(e.fact, Fact::CleanupResult { role: r, cleanup: Cleanup::Confirmed } if r == role))
-        && events.iter().any(|e| matches!(e.fact, Fact::RootExited { role: r, status, provenance: Provenance::Natural, memory_limit: false } if r == role && !crash(status, profile(role, authority))))
+        && events.iter().any(|e| matches!(e.fact, Fact::RootExited { role: r, status, provenance: Provenance::Natural, memory_limit: false, cpu_limit: None } if r == role && !crash(status, profile(role, authority))))
 }
 
 // Step 0: §6.1 items 1–8, §6.2 domain invariants. The rule tokens are
@@ -421,8 +431,16 @@ fn validate(
                 role,
                 provenance,
                 status,
+                cpu_limit,
                 ..
             } => {
+                if cpu_limit.is_some_and(|e| {
+                    !matches!(status, Termination::Signalled { signal, .. } if *signal == e.signal)
+                        || !matches!(e.signal, 24 | 9)
+                        || !matches!(provenance, Provenance::Natural)
+                }) {
+                    return Err("cpu_evidence");
+                }
                 let facts = &mut roles[*role as usize];
                 if !matches!(facts.start.map(|e| &e.fact), Some(Fact::Started { .. })) {
                     return Err("exit_after_start");
@@ -475,6 +493,7 @@ fn validate(
                             status,
                             provenance,
                             memory_limit,
+                            cpu_limit,
                             ..
                         },
                     obs_seq,
@@ -494,6 +513,7 @@ fn validate(
                     return Err("validation_position");
                 }
                 let valid = if *memory_limit
+                    || cpu_limit.is_some()
                     || matches!(provenance, Provenance::Stopped(_))
                     || crash(*status, profile(*role, authority))
                 {

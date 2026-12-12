@@ -140,6 +140,7 @@ pub(in crate::supervisor) struct Root {
     controls: Option<RunControls>,
     scan: Option<sys::CleanupScan>,
     cleanup_started: bool,
+    early_usage: Option<crate::supervisor::sys::RawRusage>,
     pub(in crate::supervisor) clipboard_helper: bool,
     // A normal return can still transfer a stalled writer. Only a public
     // drop before finalization adds cancellation to that transferred outcome.
@@ -191,6 +192,119 @@ impl Root {
         }
     }
 
+    pub(in crate::supervisor) fn session_cpu_limit(
+        &self,
+    ) -> Option<crate::supervisor::CpuLimitEvidence> {
+        self.outcome.as_ref().unwrap().cpu_limit
+    }
+
+    // Candidate crashes need waited usage before a RootExited fact can be
+    // published. Freeze counters at observation, tear down our own containment
+    // while identity is protected, revoke numeric signalling, then consume wait4.
+    async fn freeze_cpu(&mut self) {
+        if self.early_usage.is_some()
+            || self.outcome().stop_trigger.is_some()
+            || self.outcome().termination.requested_at.is_some()
+            || !self
+                .outcome()
+                .limits
+                .iter()
+                .any(|l| matches!(l.configured, LocalLimit::CpuTime { .. }))
+        {
+            return;
+        }
+        let pid = self.pid() as i32;
+        let status = match sys::observe_status(pid) {
+            Ok(Some(status)) => status,
+            Ok(None) => return,
+            Err(error) => {
+                self.wait_failed(error);
+                return;
+            }
+        };
+        if !matches!(status, Termination::Signalled { signal: 24 | 9, .. }) {
+            return;
+        }
+        let deadline = self.outcome().timing.exit_observed.unwrap() + REAP_DEADLINE;
+        request_kill(self.lease.as_ref().unwrap(), self.outcome.as_mut().unwrap());
+        self.cleanup_started = true;
+        #[cfg(target_os = "linux")]
+        let scan = self.cgroup.as_ref().map_or_else(
+            || sys::cleanup_scan(pid, self.observer.as_ref()),
+            |group| Ok(sys::CleanupScan::Cgroup(group.clone())),
+        );
+        #[cfg(target_os = "macos")]
+        let scan = sys::cleanup_scan(pid, self.observer.as_ref());
+        match scan {
+            Ok(mut scan) => {
+                scan.set_entry_delay(self.opts.cleanup_entry_delay);
+                #[cfg(feature = "storage-test-hooks")]
+                scan.set_rescan_delay(self.opts.cleanup_rescan_delay);
+                self.scan = Some(scan);
+            }
+            Err(reason) => self.outcome().termination.cleanup = Cleanup::Unverified { reason },
+        }
+        let cleanup_deadline = Instant::now() + Duration::from_secs(1);
+        while let Some(scan) = self.scan.as_mut() {
+            if let Some(cleanup) = scan.poll(cleanup_deadline, Some(deadline)) {
+                self.outcome().termination.cleanup = cleanup;
+                if cleanup
+                    == (Cleanup::Unverified {
+                        reason: UnverifiedReason::ReapDeadline,
+                    })
+                {
+                    push_error(self.outcome(), SupervisorError::ReapTimeout);
+                    return;
+                }
+                self.scan = None;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        #[cfg(feature = "storage-test-hooks")]
+        if let Some(stamps) = &self.outcome().milestones {
+            stamps.mark(Milestone::CleanupResult);
+        }
+        self.lease.as_mut().unwrap().revoke();
+        loop {
+            let result = if self.opts.reap_never_ready {
+                Ok(None)
+            } else {
+                sys::reap(pid)
+            };
+            match result {
+                Ok(Some((status, usage))) => {
+                    let outcome = self.outcome();
+                    outcome.status = status;
+                    outcome.cpu_limit = crate::supervisor::cpu_limit_evidence(
+                        &outcome.limits,
+                        status,
+                        false,
+                        usage.cpu_us,
+                    );
+                    crate::supervisor::accounting::record_usage(outcome, usage);
+                    self.early_usage = Some(usage);
+                    #[cfg(feature = "storage-test-hooks")]
+                    if let Some(stamps) = &self.outcome().milestones {
+                        stamps.mark(Milestone::RootReaped);
+                    }
+                    break;
+                }
+                Ok(None) if Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(1)).await
+                }
+                Ok(None) => {
+                    push_error(self.outcome(), SupervisorError::ReapTimeout);
+                    break;
+                }
+                Err(error) => {
+                    self.wait_failed(error);
+                    break;
+                }
+            }
+        }
+    }
+
     pub(in crate::supervisor) fn session_memory_limit(&self) -> bool {
         memory_limit(self.outcome.as_ref().unwrap())
     }
@@ -226,6 +340,16 @@ impl Drop for Root {
         let transfer_cutoff = transfer_at + capture::DRAIN;
         if let Some(captures) = &mut self.captures {
             captures.start_drain(Some(transfer_cutoff));
+        }
+        // Early CPU accounting already consumed wait4 and revoked this lease.
+        // A cancelled session may drop between the exit fact and finalization;
+        // transfer captures only, never wait again on a reusable numeric PID.
+        if self.early_usage.is_some() {
+            self.lease.take();
+            #[cfg(target_os = "linux")]
+            if let (Some(group), Some(outcome)) = (&self.cgroup, &mut self.outcome) {
+                group.finish(outcome);
+            }
         }
         if let Some(mut lease) = self.lease.take() {
             let mut outcome = self.outcome.take().expect("full outcome transfers");
@@ -323,7 +447,7 @@ impl Drop for Root {
                 self.outcome.take(),
                 self.admission.take(),
             ) {
-                if captures.is_empty() {
+                if captures.is_empty() && self.early_usage.is_none() {
                     return;
                 }
                 let key = admission.key();
@@ -450,13 +574,13 @@ fn freeze_memory(
     let Some(group) = group else {
         return;
     };
-    let evidence = group.evidence();
-    if let Some(note) = evidence.note() {
-        // The evidence slot is reserved even if diagnostics consumed the ordinary slots.
+    let notes = [group.evidence().note(), group.pids_note()];
+    for note in notes.into_iter().flatten() {
         if outcome.notes.len() == 16 {
             outcome.notes.pop();
         }
-        outcome.notes.push(note);
+        // Prepend evidence so a second reserved slot cannot evict the first.
+        outcome.notes.insert(0, note);
     }
 }
 
@@ -603,7 +727,7 @@ pub(in crate::supervisor) fn spawn_prepared(
         cgroup,
         measurements,
         mut captures,
-        limits,
+        mut limits,
         setup_start,
     } = prepared;
     let mut notes = Vec::with_capacity(16);
@@ -632,6 +756,15 @@ pub(in crate::supervisor) fn spawn_prepared(
         #[cfg(feature = "storage-test-hooks")]
         opts.creation_gate.as_deref(),
     )?;
+    // A successful exec handshake includes CPU setrlimit and exact readback.
+    // Prepared limits must not claim installation while pre_exec is pending.
+    for limit in &mut limits {
+        if let LocalLimit::CpuTime { seconds } = limit.configured {
+            limit.installed = Some(seconds);
+            limit.effective_soft = Some(seconds);
+            limit.effective_hard = Some(seconds + 1);
+        }
+    }
     #[cfg(target_os = "macos")]
     if let Some(memory) = &captures.memory {
         memory.activate(pid);
@@ -675,10 +808,12 @@ pub(in crate::supervisor) fn spawn_prepared(
         controls: None,
         scan: None,
         cleanup_started: false,
+        early_usage: None,
         clipboard_helper: false,
         finalized: false,
         captures: Some(captures),
         outcome: Some(RootOutcome {
+            cpu_limit: None,
             output_file: None,
             #[cfg(feature = "storage-test-hooks")]
             milestones: opts.milestones.clone(),
@@ -867,6 +1002,7 @@ pub(in crate::supervisor) async fn wait(mut root: Box<Root>, controls: RunContro
             reap_deadline
         }
     };
+    root.freeze_cpu().await;
     note_late_triggers(root.outcome(), &controls, deadline);
     finish_observed(root, reap_deadline, controls).await
 }
@@ -876,6 +1012,14 @@ async fn finish_observed(
     reap_deadline: Instant,
     controls: RunControls,
 ) -> RootOutcome {
+    if root.lease.is_none() {
+        return finish_capture(&mut root, false).await;
+    }
+    if root.cleanup_started && root.scan.is_some() {
+        // Early crash accounting reached its deadline during verification.
+        // Transfer the unfinished scan with its still-protected root identity.
+        return reap_timeout(root).await;
+    }
     let pid = root.pid() as i32;
     let deadline = root.outcome().timing.create_end + controls.wall_deadline;
     if root.clipboard_helper {
@@ -887,7 +1031,7 @@ async fn finish_observed(
     if released {
         crate::storage::crash::clipboard_trace("helper.handoff");
         crate::storage::crash::stderr_barrier("helper.handoff");
-    } else {
+    } else if !root.cleanup_started {
         // Post-exit containment kill retains the capability throughout verification.
         request_kill(root.lease.as_ref().unwrap(), root.outcome.as_mut().unwrap());
         let cleanup_deadline = Instant::now() + Duration::from_secs(1);
@@ -961,10 +1105,14 @@ async fn finish_observed(
     root.lease.as_mut().unwrap().revoke();
     let mut backoff = 1;
     loop {
-        if Instant::now() >= reap_deadline {
+        if root.early_usage.is_none() && Instant::now() >= reap_deadline {
             return reap_timeout(root).await;
         }
-        let result = if root.opts.reap_never_ready {
+        #[cfg(feature = "storage-test-hooks")]
+        let already_reaped = root.early_usage.is_some();
+        let result = if let Some(usage) = root.early_usage.take() {
+            Ok(Some((root.outcome().status, usage)))
+        } else if root.opts.reap_never_ready {
             Ok(None)
         } else {
             sys::reap(pid)
@@ -972,8 +1120,10 @@ async fn finish_observed(
         match result {
             Ok(Some((status, usage))) => {
                 #[cfg(feature = "storage-test-hooks")]
-                if let Some(stamps) = &root.outcome().milestones {
-                    stamps.mark(Milestone::RootReaped);
+                if !already_reaped {
+                    if let Some(stamps) = &root.outcome().milestones {
+                        stamps.mark(Milestone::RootReaped);
+                    }
                 }
                 if root.clipboard_helper {
                     crate::storage::crash::clipboard_trace(format_args!("helper.reaped {pid}"));
@@ -1304,7 +1454,7 @@ impl Root {
         self.outcome().timing.create_end
     }
 
-    pub(in crate::supervisor) fn session_observe(
+    pub(in crate::supervisor) async fn session_observe(
         &mut self,
         wall: Duration,
     ) -> io::Result<Option<Termination>> {
@@ -1331,7 +1481,8 @@ impl Root {
             Ok(Some(status)) => {
                 self.record_exit(Some(wall));
                 self.outcome().status = status;
-                Ok(Some(status))
+                self.freeze_cpu().await;
+                Ok(Some(self.outcome().status))
             }
             Ok(None) => Ok(None),
             Err(error) => {
@@ -1431,6 +1582,69 @@ pub(in crate::supervisor) mod tests {
     use cpf_fixture::harness::fixture_path;
 
     pub(in crate::supervisor) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[cfg(target_os = "linux")]
+    fn run_test<F: std::future::Future<Output = ()>>(body: impl FnOnce() -> F + Send + 'static) {
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                crate::supervisor::init_process().unwrap();
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(body());
+            }));
+            let _ = send.send(result);
+        });
+        match receive.recv_timeout(Duration::from_secs(90)) {
+            Ok(Ok(())) => worker.join().unwrap(),
+            Ok(Err(error)) => std::panic::resume_unwind(error),
+            Err(_) => std::process::abort(),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dropping_after_frozen_cpu_exit_transfers_without_a_second_wait() {
+        run_test(move || async move {
+            let mut root = Box::new(
+                spawn(
+                    ProgramSpec {
+                        program: fixture_path(),
+                        args: vec!["limits".into(), "soft".into()],
+                        cwd: std::env::current_dir().unwrap(),
+                        env: Vec::new(),
+                        stdin: StdinSpec::Null,
+                        stdout: OutputSpec::Null,
+                        stderr: OutputSpec::Null,
+                        limits: vec![LocalLimit::CpuTime { seconds: 1 }],
+                        measure: Vec::new(),
+                    },
+                    crate::supervisor::admit().unwrap(),
+                    &SpawnOptions::default(),
+                )
+                .unwrap(),
+            );
+            let ticket = root.ticket();
+            let wall = Duration::from_secs(20);
+            tokio::time::timeout(wall, root.session_ready())
+                .await
+                .unwrap();
+            assert!(root.session_observe(wall).await.unwrap().is_some());
+            assert!(root.outcome().cpu_limit.is_some());
+            assert!(root.early_usage.is_some());
+            drop(root);
+            let outcome = tokio::time::timeout(Duration::from_secs(5), ticket.outcome())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(outcome.cpu_limit.is_some());
+            assert!(outcome.errors.is_empty(), "{outcome:?}");
+            assert_eq!(outcome.termination.cleanup, Cleanup::Confirmed);
+        });
+    }
 
     #[test]
     fn helper_handoff_rechecks_controls_after_exit_reconciliation() {

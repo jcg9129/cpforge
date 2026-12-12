@@ -225,14 +225,14 @@ fn interactive_plans_include_the_connected_pair_and_follow_up_checker() {
     // Four runs per test once a validator is declared, plus the role build.
     let mut with_validator = check.clone();
     with_validator.validator = with_validator.checker.clone();
-    // This fixture has one build, so 5 262 hooks reach the same 9 263-run
-    // boundary as the contract's four-build fixture with 5 259 hooks.
+    // This fixture has one build, so 4 420 hooks reach the same 8 421-run
+    // boundary as the contract's four-build fixture with 4 417 hooks.
     let bounds =
-        plan::validate_test_plan(&target, Some(&with_validator), 1000, 5262, false).unwrap();
-    assert_eq!(bounds.planned, 9263);
-    assert_eq!(bounds.report_bytes, 285_200_384);
+        plan::validate_test_plan(&target, Some(&with_validator), 1000, 4420, false).unwrap();
+    assert_eq!(bounds.planned, 8421);
+    assert_eq!(bounds.report_bytes, 285_202_432);
     assert_eq!(
-        plan::validate_test_plan(&target, Some(&with_validator), 1000, 5263, false).unwrap_err(),
+        plan::validate_test_plan(&target, Some(&with_validator), 1000, 4421, false).unwrap_err(),
         plan::PlanError::ReportCap
     );
     assert_eq!(

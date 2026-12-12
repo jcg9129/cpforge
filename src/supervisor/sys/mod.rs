@@ -32,6 +32,9 @@ pub(in crate::supervisor) mod cgroup;
 
 #[cfg(target_os = "linux")]
 mod limits;
+
+#[cfg(target_os = "linux")]
+pub(in crate::supervisor) mod cpu;
 #[cfg(target_os = "linux")]
 pub(super) use limits::{prepare_limits, probe_capabilities};
 
@@ -51,8 +54,7 @@ pub(in crate::supervisor) mod macos;
 #[derive(Clone, Copy, Debug)]
 pub(in crate::supervisor) struct RawRusage {
     pub maxrss_bytes: u64,
-    pub user: std::time::Duration,
-    pub system: std::time::Duration,
+    pub cpu_us: Option<u64>,
 }
 
 #[cfg(all(
@@ -83,3 +85,40 @@ pub(crate) use clipboard_windows::copy_text;
 mod process_sample;
 #[cfg(test)]
 pub(crate) use process_sample::{ProcessSample, process_sample, thread_report};
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn checked_cpu_us(user: libc::timeval, system: libc::timeval) -> Option<u64> {
+    let convert = |time: libc::timeval| {
+        let sec = u128::try_from(time.tv_sec).ok()?;
+        let us = u128::try_from(time.tv_usec)
+            .ok()
+            .filter(|us| *us < 1_000_000)?;
+        sec.checked_mul(1_000_000)?.checked_add(us)
+    };
+    u64::try_from(convert(user)?.checked_add(convert(system)?)?).ok()
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod accounting_tests {
+    #[test]
+    fn cpu_conversion_checks_both_timevals_and_the_sum() {
+        let time = |tv_sec, tv_usec| libc::timeval { tv_sec, tv_usec };
+        assert_eq!(
+            super::checked_cpu_us(time(1, 999_999), time(2, 1)),
+            Some(4_000_000)
+        );
+        for invalid in [
+            time(-1, 0),
+            time(0, -1),
+            time(0, 1_000_000),
+            time(i64::MAX, 0),
+        ] {
+            assert_eq!(super::checked_cpu_us(invalid, time(0, 0)), None);
+            assert_eq!(super::checked_cpu_us(time(0, 0), invalid), None);
+        }
+        // Each operand fits u64 on its own, but their checked sum does not.
+        let large = time(10_000_000_000_000, 0);
+        assert!(super::checked_cpu_us(large, time(0, 0)).is_some());
+        assert_eq!(super::checked_cpu_us(large, large), None);
+    }
+}

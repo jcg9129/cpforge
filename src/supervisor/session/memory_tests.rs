@@ -298,15 +298,18 @@ fn exit_ready_session_drops_a_real_pending_memory_sample() {
                 .is_some()
         })
         .await;
-        until(|| {
-            start.owned[0]
-                .as_mut()
-                .unwrap()
-                .session_observe(Duration::from_secs(30))
-                .unwrap()
-                .is_some()
-        })
-        .await;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while start.owned[0]
+            .as_mut()
+            .unwrap()
+            .session_observe(Duration::from_secs(30))
+            .await
+            .unwrap()
+            .is_none()
+        {
+            assert!(Instant::now() < deadline, "root exit was not observed");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         start.spec.peer_allowance = Duration::ZERO;
         let outcome = Box::new(unix::coordinate(start).await);
         assert!(!outcome.record.events().iter().any(|e| matches!(

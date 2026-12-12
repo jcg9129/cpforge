@@ -127,8 +127,8 @@ def verify_structural_bound():
     assert size(file) == 515
     assert size(value) == 16809
     assert size(value) <= 16942 <= 17408
-    reservation = 2 * (145 * 1024 + 10000 * 10240 + 9997 * 3264)
-    assert reservation == 270357376 <= 272 * 1024**2
+    reservation = 2 * (145 * 1024 + 10000 * 11264 + 9997 * 3264)
+    assert reservation == 290837376 > 272 * 1024**2
     print("Submission: structural maximum 16809 <= contract sum 16942 <= bound 17408")
 
 

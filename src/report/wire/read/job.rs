@@ -153,6 +153,7 @@ const CLASS_TOKEN: Schema = Enum(&[
     "wall_deadline",
     "output_budget",
     "memory_limit",
+    "cpu_time_limit",
     "cancelled",
     "infrastructure",
 ]);
@@ -228,10 +229,14 @@ const LOCAL_LIMIT: Schema = Read(|v| {
                 "job_commit",
                 "cgroup_memory",
                 "sampled_memory",
+                "cgroup_pids",
+                "cpu_time",
             ]),
         ),
         ("configured", U64),
         ("installed", Nullable(&U64)),
+        ("effective_soft", Nullable(&U64)),
+        ("effective_hard", Nullable(&U64)),
         ("mechanism", TOKEN),
         ("swap", Nullable(&Enum(&["zero", "not_limited"]))),
         ("outer", OUTER),
@@ -239,6 +244,34 @@ const LOCAL_LIMIT: Schema = Read(|v| {
     .validate(v)?;
     if !v["swap"].is_null() && v["kind"] != "cgroup_memory" {
         return Err(Error("swap is only valid for cgroup memory"));
+    }
+    let kind = string(member(v, "kind")?)?;
+    let configured = read_u64(member(v, "configured")?)?;
+    if kind == "cpu_time" {
+        let soft = v["effective_soft"].as_str();
+        let hard = v["effective_hard"].as_str();
+        let installed = !v["installed"].is_null();
+        if !(1..=86_400).contains(&configured)
+            || v["mechanism"] != "rlimit_cpu"
+            || v["outer"]["kind"] != "none"
+            || (installed && read_u64(&v["installed"])? != configured)
+            || soft != installed.then(|| configured.to_string()).as_deref()
+            || hard != installed.then(|| (configured + 1).to_string()).as_deref()
+        {
+            return Err(Error("invalid installed CPU limit"));
+        }
+    } else {
+        if !v["effective_soft"].is_null() || !v["effective_hard"].is_null() {
+            return Err(Error("CPU effective values on another limit"));
+        }
+        if kind == "cgroup_pids"
+            && (!(1..=4_194_304).contains(&configured)
+                || v["mechanism"] != "cgroup_pids_max"
+                || v["outer"]["kind"] != "unknown"
+                || (!v["installed"].is_null() && read_u64(&v["installed"])? != configured))
+        {
+            return Err(Error("invalid installed pids limit"));
+        }
     }
     Ok(())
 });
@@ -249,7 +282,13 @@ const INSTALLED_LIMIT: Schema = Read(|v| {
         ("inherited_soft", Nullable(&U64)),
         ("inherited_hard", Nullable(&U64)),
     ])
-    .validate(v)
+    .validate(v)?;
+    if matches!(v["kind"].as_str(), Some("cpu_time" | "cgroup_pids"))
+        && v["normalised"] != v["configured"]
+    {
+        return Err(Error("CPU/pids limits are not rounded"));
+    }
+    Ok(())
 });
 const TARGET: Schema = Object(&[
     ("name", Nullable(&IDENT)),
@@ -279,7 +318,7 @@ const TARGET: Schema = Object(&[
             ("memory_bytes", Nullable(&U64)),
         ])),
     ),
-    ("local_limits", List(&LOCAL_LIMIT, 2)),
+    ("local_limits", List(&LOCAL_LIMIT, 4)),
 ]);
 const PERSIST_ERROR: Schema = Variant(&[
     ("timeout", EMPTY),
@@ -323,6 +362,7 @@ const CLASS: Schema = Variant(&[
     ("exited_zero", EMPTY),
     ("wall_deadline", EMPTY),
     ("memory_limit", EMPTY),
+    ("cpu_time_limit", EMPTY),
     ("cancelled", EMPTY),
     ("nonzero_exit", Object(&[("code", CODE)])),
     (
@@ -491,7 +531,23 @@ const MEASUREMENT: Schema = Read(|v| {
 });
 const NOTE: Schema = Read(|v| {
     if v.is_string() {
+        if matches!(v.as_str(), Some("pids_limit_hit" | "oom_kill_observed")) {
+            return Err(Error("evidence note needs structured counters"));
+        }
         return TOKEN.validate(v);
+    }
+    if v["kind"] == "pids_limit_hit" {
+        Object(&[
+            ("kind", Enum(&["pids_limit_hit"])),
+            ("count", U64),
+            ("scope", Enum(&["local", "hierarchical"])),
+            ("provisional", BOOL),
+        ])
+        .validate(v)?;
+        if read_u64(&v["count"])? == 0 {
+            return Err(Error("pids note needs positive count"));
+        }
+        return Ok(());
     }
     Object(&[
         ("kind", Enum(&["oom_kill_observed"])),
@@ -507,6 +563,10 @@ const NOTE: Schema = Read(|v| {
 const SUMMARY: Schema = Read(|v| {
     Object(&[
         ("class", CLASS),
+        (
+            "cpu_limit",
+            Read(|v| wire::run::read_cpu_evidence(v).map(|_| ())),
+        ),
         (
             "execution",
             Variant(&[
@@ -540,7 +600,7 @@ const SUMMARY: Schema = Read(|v| {
         ("stdout", STREAM_CAPTURE),
         ("stderr", STREAM_CAPTURE),
         ("measurements", List(&MEASUREMENT, 6)),
-        ("limits", List(&INSTALLED_LIMIT, 2)),
+        ("limits", List(&INSTALLED_LIMIT, 4)),
         (
             "supervisor_errors",
             List(&Read(token::<r::SupervisorErrorKind>), 8),
@@ -565,13 +625,43 @@ const SUMMARY: Schema = Read(|v| {
         .ok_or(Error("expected notes"))?
         .iter()
         .filter(|note| {
-            note.is_object()
+            note["kind"] == "oom_kill_observed"
                 || matches!(
                     note.as_str(),
                     Some("memory_events_unavailable" | "memory_events_unreadable")
                 )
         })
         .count();
+    let pids = v["notes"]
+        .as_array()
+        .ok_or(Error("expected notes"))?
+        .iter()
+        .filter(|note| note["kind"] == "pids_limit_hit")
+        .count();
+    if pids > 1 {
+        return Err(Error("duplicate pids evidence notes"));
+    }
+    let cpu = wire::run::read_cpu_evidence(&v["cpu_limit"])?;
+    if let Some(cpu) = cpu {
+        if v["execution"]["status"]["kind"] != "signalled"
+            || v["execution"]["status"]["signal"].as_i64() != Some(i64::from(cpu.signal))
+            || !v["execution"]["stop_trigger"].is_null()
+        {
+            return Err(Error("inconsistent CPU evidence"));
+        }
+        let installed = v["limits"]
+            .as_array()
+            .ok_or(Error("expected limits"))?
+            .iter()
+            .find(|limit| limit["kind"] == "cpu_time" && !limit["installed"].is_null())
+            .ok_or(Error("CPU evidence without installed limit"))?;
+        let threshold = read_u64(&installed["effective_soft"])?
+            .checked_mul(1_000_000)
+            .ok_or(Error("CPU threshold overflow"))?;
+        if cpu.cpu_us < threshold {
+            return Err(Error("CPU evidence below threshold"));
+        }
+    }
     if evidence > 1 {
         return Err(Error("duplicate memory evidence notes"));
     }
@@ -741,6 +831,7 @@ const CHECK: Schema = Read(|v| match string(member(v, "kind")?)? {
 });
 const TEST_VERDICT: Schema = Variant(&[
     ("memory_limit", EMPTY),
+    ("cpu_time_limit", EMPTY),
     ("passed", EMPTY),
     ("wrong_answer", EMPTY),
     ("unchecked", EMPTY),

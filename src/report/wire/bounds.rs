@@ -130,6 +130,8 @@ fn max_limit() -> Value {
         ("configured", u(u64::MAX)),
         ("installed", u(u64::MAX)),
         ("mechanism", tok()),
+        ("effective_soft", u(u64::MAX)),
+        ("effective_hard", u(u64::MAX)),
         ("swap", tok()),
         ("outer", obj([("kind", s("known")), ("bytes", u(u64::MAX))])),
         ("normalised", u(u64::MAX)),
@@ -160,18 +162,28 @@ fn max_summary() -> Value {
                     .collect(),
             ),
         ),
-        ("limits", repeated(&max_limit(), 2)),
+        ("limits", repeated(&max_limit(), 4)),
         ("supervisor_errors", repeated(&tok(), 8)),
         (
             "notes",
             Value::Array(
                 std::iter::once(max_oom_note())
-                    .chain(std::iter::repeat_with(tok).take(15))
+                    .chain(std::iter::once(obj([
+                        ("kind", s("pids_limit_hit")),
+                        ("count", u(u64::MAX)),
+                        ("scope", s("hierarchical")),
+                        ("provisional", b(false)),
+                    ])))
+                    .chain(std::iter::repeat_with(tok).take(14))
                     .collect(),
             ),
         ),
         ("notes_dropped", n(u32::MAX)),
         ("cwd_overflow_bytes", u(u64::MAX)),
+        (
+            "cpu_limit",
+            obj([("signal", i(i32::MIN)), ("cpu_us", u(u64::MAX))]),
+        ),
     ])
 }
 fn max_persist() -> Value {
@@ -479,7 +491,7 @@ fn max_header(binary: bool) -> Value {
                 "published_limits",
                 obj([("time_ms", n(u32::MAX)), ("memory_bytes", u(u64::MAX))]),
             ),
-            ("local_limits", repeated(&max_limit(), 2)),
+            ("local_limits", repeated(&max_limit(), 4)),
         ]),
     );
     replace(&mut value, "capture", max_capture(binary));
@@ -668,10 +680,10 @@ fn every_arithmetic_row_in_both_native_forms() {
         row("Measurement", &max_sampled_measurement(), 475, 475);
         row("Measurement null sampling", &max_measurement(), 364, 364);
         row("OomKillObserved", &max_oom_note(), 103, 103);
-        row("InstalledLimit", &max_limit(), 402, 402);
-        row("RunSummary", &max_summary(), 7493, 8 * 1024);
+        row("InstalledLimit", &max_limit(), 482, 482);
+        row("RunSummary", &max_summary(), 8749, 9 * 1024);
         row("Ref", &max_reference(), 451, 451);
-        row("executions entry", &max_entry(binary), 9570, 10 * 1024);
+        row("executions entry", &max_entry(binary), 10826, 11 * 1024);
         row(
             "tests entry with diagnostic",
             &max_test(max_signal(), max_diag_check()),
@@ -689,7 +701,7 @@ fn every_arithmetic_row_in_both_native_forms() {
         row("hook", &max_hook(), 244, 244);
         row("capture", &max_capture(binary), 13311, 13311);
         row("build", &max_build(binary), 6664, 6664);
-        row("report header", &max_header(binary), 119774, 128 * 1024);
+        row("report header", &max_header(binary), 120954, 128 * 1024);
         // Every shape uses the same header allowance.
         assert!(encode(&max_header(binary)).len() <= REPORT_HEADER_BOUND);
         row("Diagnostic", &max_diagnostic(binary), 1237, 1237);
@@ -738,7 +750,7 @@ fn every_arithmetic_row_in_both_native_forms() {
             ("run", s("r99999")),
             ("summary", max_summary()),
         ]);
-        row("run_finished event", &event, 7592, 8 * 1024);
+        row("run_finished event", &event, 8848, 9 * 1024);
         let event = obj([
             ("event", s("output_chunk")),
             ("seq", u(u64::MAX)),
@@ -800,7 +812,7 @@ fn ten_thousand_full_structural_entries_fit_reserved_report() {
     }
     bytes.push(b'}');
     let len = bytes.len() - start;
-    let table = 119774 + 12812 * 10_000;
+    let table = 120954 + 14344 * 10_000;
     eprintln!("10000 executions: serialized={len}, table={table}, reserved={bound}");
     assert!(len <= table);
     assert!(len <= bound);
@@ -936,21 +948,52 @@ fn actual_engine_values_fill_every_available_cap() {
         reason: (kind != p::MetricKind::PeakMemory).then(|| "cleanup_not_confirmed".into()),
     })
     .collect();
-    root.limits = [
-        p::LocalLimit::AddressSpace { bytes: u64::MAX },
-        p::LocalLimit::JobCommit { bytes: u64::MAX },
-    ]
-    .into_iter()
-    .map(|configured| p::InstalledLimit {
-        swap: None,
-        configured,
-        inherited: Some((u64::MAX, u64::MAX)),
-        normalised: u64::MAX,
-        installed: Some(u64::MAX),
-        mechanism: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-        outer: p::OuterRestriction::Known(u64::MAX),
-    })
-    .collect();
+    root.limits = vec![
+        p::InstalledLimit {
+            configured: p::LocalLimit::AddressSpace { bytes: 1 << 40 },
+            inherited: Some((u64::MAX, u64::MAX)),
+            normalised: 1 << 40,
+            installed: Some(1 << 40),
+            effective_soft: None,
+            effective_hard: None,
+            swap: None,
+            mechanism: "setrlimit RLIMIT_AS",
+            outer: p::OuterRestriction::None,
+        },
+        p::InstalledLimit {
+            configured: p::LocalLimit::CgroupMemory { bytes: 1 << 40 },
+            inherited: None,
+            normalised: 1 << 40,
+            installed: Some(1 << 40),
+            effective_soft: None,
+            effective_hard: None,
+            swap: Some(p::SwapLimit::Zero),
+            mechanism: "cgroup_memory_max",
+            outer: p::OuterRestriction::Unknown,
+        },
+        p::InstalledLimit {
+            configured: p::LocalLimit::CgroupPids { tasks: 4_194_304 },
+            inherited: None,
+            normalised: 4_194_304,
+            installed: Some(4_194_304),
+            effective_soft: None,
+            effective_hard: None,
+            swap: None,
+            mechanism: "cgroup_pids_max",
+            outer: p::OuterRestriction::Unknown,
+        },
+        p::InstalledLimit {
+            configured: p::LocalLimit::CpuTime { seconds: 86_400 },
+            inherited: Some((u64::MAX, u64::MAX)),
+            normalised: 86_400,
+            installed: Some(86_400),
+            effective_soft: Some(86_400),
+            effective_hard: Some(86_401),
+            swap: None,
+            mechanism: "rlimit_cpu",
+            outer: p::OuterRestriction::None,
+        },
+    ];
     root.errors = vec![
         p::SupervisorError::Register(i32::MIN),
         p::SupervisorError::Wait(i32::MIN),
@@ -959,6 +1002,11 @@ fn actual_engine_values_fill_every_available_cap() {
         p::SupervisorError::ReapTimeout,
     ];
     root.notes = vec![
+        p::Note::PidsLimitHit {
+            count: u64::MAX,
+            scope: p::PidsScope::Hierarchical,
+            provisional: true,
+        },
         p::Note::ObserverFallback,
         p::Note::Transferred,
         p::Note::DeadlineGrace,
@@ -980,7 +1028,7 @@ fn actual_engine_values_fill_every_available_cap() {
         Some(PathBuf::from("r99999/out/stderr")),
     ];
     let encoded = encode_run_summary(&summary).unwrap();
-    assert!(encoded.len() <= 7493);
+    assert!(encoded.len() <= 8749);
     let parsed = read::read_json(&encoded).unwrap();
     assert_eq!(parsed["measurements"].as_array().unwrap().len(), 6);
     assert_eq!(
@@ -992,7 +1040,7 @@ fn actual_engine_values_fill_every_available_cap() {
             .count(),
         1
     );
-    assert_eq!(parsed["limits"].as_array().unwrap().len(), 2);
+    assert_eq!(parsed["limits"].as_array().unwrap().len(), 4);
     assert_eq!(parsed["stdout"]["losses"].as_array().unwrap().len(), 6);
     assert!(
         parsed["notes"]
@@ -1005,7 +1053,7 @@ fn actual_engine_values_fill_every_available_cap() {
     execution.result.class = Some(summary.class.clone());
     execution.evidence = Some(summary.record.clone());
     execution.summary = Some(std::sync::Arc::new(summary.clone()));
-    assert!(encode(&run::execution(&execution).unwrap()).len() <= 9570);
+    assert!(encode(&run::execution(&execution).unwrap()).len() <= 10826);
     let spec = e::ArtifactRef {
         digest: Some([0xff; 32]),
         path: Some("r00000/spec.json".into()),
@@ -1031,7 +1079,7 @@ fn actual_engine_values_fill_every_available_cap() {
     ] {
         summary.notes[1] = note;
         assert!(note.wire_token().len() <= 32);
-        assert!(encode_run_summary(&summary).unwrap().len() <= 7493);
+        assert!(encode_run_summary(&summary).unwrap().len() <= 8749);
     }
     // Both native representations are exercised through the actual build and
     // capture adapters, in addition to the conservative structural maxima.
@@ -1458,16 +1506,17 @@ fn document_kind_maxima_and_submit_reservation() {
         reservation,
         2 * super::report_data_bound(&data).unwrap() as u64
     );
-    // §3.7.2: 2 × (145 KiB submit header + 10 KiB execution + 3 KiB test).
-    assert_eq!(reservation, 323_584);
+    // §3.7.2: 2 × (145 KiB submit header + 11 KiB execution + 3 KiB test).
+    assert_eq!(reservation, 325_632);
     let shape = ReportShape {
         output_file: true,
         ..ReportShape::default()
     };
     let reservation =
-        report_reservation(10_000, 9997, 0, Some(shape)).unwrap() + 2 * SUBMISSION_ALLOWANCE as u64;
-    assert_eq!(reservation, 270_357_376);
-    assert!(reservation <= REPORT_RESERVATION_CAP);
+        2 * (shaped_report_bound(10_000, 9997, 0, shape).unwrap() + SUBMISSION_ALLOWANCE) as u64;
+    assert_eq!(reservation, 290_837_376);
+    assert!(reservation > REPORT_RESERVATION_CAP);
+    assert!(report_reservation(10_000, 9997, 0, Some(shape)).is_err());
 }
 
 pub(super) fn maximal_interactive_test(shape: ReportShape, binary: bool) -> Value {

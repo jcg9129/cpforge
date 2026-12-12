@@ -58,7 +58,7 @@ pub fn classify_run(record: &RunInput) -> RunClass {
         return RunClass::Cancelled;
     }
     if record.stop_trigger == Some(StopTrigger::WallDeadline)
-        || (record.stop_trigger.is_none() && record.wall_violation)
+        || (record.stop_trigger.is_none() && record.cpu_limit.is_none() && record.wall_violation)
     {
         return RunClass::WallDeadline;
     }
@@ -90,6 +90,9 @@ pub fn classify_run(record: &RunInput) -> RunClass {
         )
     {
         return RunClass::MemoryLimit;
+    }
+    if record.cpu_limit.is_some() && record.stop_trigger.is_none() {
+        return RunClass::CpuTimeLimit;
     }
     match record.execution {
         ExecutionEvidence::Started(Termination::Signalled {
@@ -529,6 +532,7 @@ pub fn test_verdict(execution: &ExecutionResult, check: &CheckOutcome) -> TestVe
         RunClass::WallDeadline => TestVerdict::WallDeadline,
         RunClass::OutputBudget { .. } => TestVerdict::OutputBudget,
         RunClass::MemoryLimit => TestVerdict::MemoryLimit,
+        RunClass::CpuTimeLimit => TestVerdict::CpuTimeLimit,
         RunClass::Signal { .. } => TestVerdict::Signal,
         RunClass::NonzeroExit { .. } => TestVerdict::NonzeroExit,
         RunClass::ExitedZero => match &check.kind {
@@ -739,6 +743,7 @@ fn primary_verdict(input: &JobInput<'_>) -> JobVerdict {
         ("idle", JobVerdict::Idle),
         ("output_budget", JobVerdict::OutputBudget),
         ("memory_limit", JobVerdict::MemoryLimit),
+        ("cpu_time_limit", JobVerdict::CpuTimeLimit),
         ("signal", JobVerdict::Signal),
         ("nonzero_exit", JobVerdict::NonzeroExit),
         ("checker_failed", JobVerdict::CheckerFailed),
@@ -808,6 +813,7 @@ pub fn coverage_counts(
             Some(RunClass::WallDeadline) => &mut counts.by_class.wall_deadline,
             Some(RunClass::OutputBudget { .. }) => &mut counts.by_class.output_budget,
             Some(RunClass::MemoryLimit) => &mut counts.by_class.memory_limit,
+            Some(RunClass::CpuTimeLimit) => &mut counts.by_class.cpu_time_limit,
             Some(RunClass::Cancelled) => &mut counts.by_class.cancelled,
             Some(RunClass::Infrastructure { .. }) => &mut counts.by_class.infrastructure,
             None if matches!(execution.coverage, Coverage::Skipped { .. }) => {
@@ -831,6 +837,7 @@ pub fn coverage_counts(
             TestVerdict::WallDeadline => &mut counts.by_verdict.wall_deadline,
             TestVerdict::OutputBudget => &mut counts.by_verdict.output_budget,
             TestVerdict::MemoryLimit => &mut counts.by_verdict.memory_limit,
+            TestVerdict::CpuTimeLimit => &mut counts.by_verdict.cpu_time_limit,
             TestVerdict::Signal => &mut counts.by_verdict.signal,
             TestVerdict::NonzeroExit => &mut counts.by_verdict.nonzero_exit,
             TestVerdict::Cancelled => &mut counts.by_verdict.cancelled,
@@ -871,6 +878,7 @@ pub fn test_score(
         | TestVerdict::Idle
         | TestVerdict::OutputBudget
         | TestVerdict::MemoryLimit
+        | TestVerdict::CpuTimeLimit
         | TestVerdict::Signal
         | TestVerdict::NonzeroExit => Score::new(0),
         _ => None,
@@ -1027,6 +1035,7 @@ fn checker_outcome(checker: &JudgeInput, scoring: Scoring) -> (CheckOutcome, Tes
     } else if matches!(
         class,
         RunClass::MemoryLimit
+            | RunClass::CpuTimeLimit
             | RunClass::Signal { .. }
             | RunClass::WallDeadline
             | RunClass::OutputBudget { .. }
@@ -1299,6 +1308,7 @@ pub fn batch_outcome(input: &BatchInput<'_>) -> (CheckOutcome, TestVerdict) {
             RunClass::WallDeadline => TestVerdict::WallDeadline,
             RunClass::OutputBudget { .. } => TestVerdict::OutputBudget,
             RunClass::MemoryLimit => TestVerdict::MemoryLimit,
+            RunClass::CpuTimeLimit => TestVerdict::CpuTimeLimit,
             RunClass::Signal { .. } => TestVerdict::Signal,
             RunClass::NonzeroExit { .. } => TestVerdict::NonzeroExit,
             _ => return batch_internal(),

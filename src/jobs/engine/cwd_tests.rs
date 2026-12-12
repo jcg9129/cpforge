@@ -264,6 +264,7 @@ fn fixed(summary: &RunSummary) -> RunSummary {
         observation: SummaryEvidence::default(),
         class: summary.class.clone(),
         record: Arc::new(ExecutionRecord::Started(Box::new(p::RootOutcome {
+            cpu_limit: None,
             output_file: None,
             milestones: None,
             kill_attempts: 0,
@@ -917,6 +918,7 @@ async fn file_stall(point: &'static str, cancelling: bool) {
         data.result.counts.by_class,
         report::ByClass {
             memory_limit: 0,
+            cpu_time_limit: 0,
             exited_zero: 1,
             ..report::ByClass::default()
         }
@@ -1460,6 +1462,7 @@ fn failed_io_scratch_unlinks_retain_only_the_copies_still_present() {
                     data.result.counts.by_class,
                     report::ByClass {
                         memory_limit: 0,
+                        cpu_time_limit: 0,
                         exited_zero: 2,
                         infrastructure: 1,
                         skipped: 1,

@@ -70,6 +70,8 @@ pub enum LocalLimit {
     JobCommit { bytes: u64 },
     CgroupMemory { bytes: u64 },
     SampledMemory { bytes: u64 },
+    CgroupPids { tasks: u64 },
+    CpuTime { seconds: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +80,8 @@ pub enum LimitKind {
     JobCommit,
     CgroupMemory,
     SampledMemory,
+    CgroupPids,
+    CpuTime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,9 +104,52 @@ pub struct InstalledLimit {
     pub inherited: Option<(u64, u64)>,
     pub normalised: u64,
     pub installed: Option<u64>,
+    pub effective_soft: Option<u64>,
+    pub effective_hard: Option<u64>,
     pub swap: Option<SwapLimit>,
     pub mechanism: &'static str,
     pub outer: OuterRestriction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CpuLimitEvidence {
+    pub signal: i32,
+    pub cpu_us: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PidsScope {
+    Local,
+    Hierarchical,
+}
+
+/// The producer supplies successful, checked waited accounting. Post-exit
+/// containment requests do not erase evidence already frozen at observation.
+pub fn cpu_limit_evidence(
+    limits: &[InstalledLimit],
+    status: super::Termination,
+    requested: bool,
+    cpu_us: Option<u64>,
+) -> Option<CpuLimitEvidence> {
+    if requested {
+        return None;
+    }
+    let super::Termination::Signalled { signal, .. } = status else {
+        return None;
+    };
+    // SIGXCPU is 24 on Linux and Darwin; this also permits offline Windows replay.
+    if !matches!(signal, 24 | 9) {
+        return None;
+    }
+    let soft = limits.iter().find_map(|limit| {
+        matches!(limit.configured, LocalLimit::CpuTime { .. })
+            .then_some(limit.installed.zip(limit.effective_soft))
+            .flatten()
+            .filter(|(installed, soft)| installed == soft)
+            .map(|(_, soft)| soft)
+    })?;
+    let cpu_us = cpu_us?;
+    (cpu_us >= soft.checked_mul(1_000_000)?).then_some(CpuLimitEvidence { signal, cpu_us })
 }
 
 /// Checked page rounding shared by planning and installation.
@@ -161,6 +208,13 @@ pub fn requested_metrics(kinds: &[MetricKind], limits: &[LocalLimit]) -> Vec<Met
         && !resolved.contains(&MetricKind::PeakMemory)
     {
         resolved.push(MetricKind::PeakMemory);
+    }
+    if limits
+        .iter()
+        .any(|limit| matches!(limit, LocalLimit::CpuTime { .. }))
+        && !resolved.contains(&MetricKind::CpuTime)
+    {
+        resolved.push(MetricKind::CpuTime);
     }
     resolved
 }
@@ -231,6 +285,34 @@ pub fn capabilities() -> Capabilities {
         })
         .collect(),
         limits: vec![
+            Capability {
+                kind: LimitKind::CgroupPids,
+                compiled: linux,
+                probe: {
+                    #[cfg(target_os = "linux")]
+                    {
+                        super::sys::cgroup::probe_pids()
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        Err("unsupported_platform".into())
+                    }
+                },
+            },
+            Capability {
+                kind: LimitKind::CpuTime,
+                compiled: linux,
+                probe: {
+                    #[cfg(target_os = "linux")]
+                    {
+                        super::sys::cpu::probe()
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        Err("unsupported_platform".into())
+                    }
+                },
+            },
             Capability {
                 kind: LimitKind::CgroupMemory,
                 compiled: linux,
@@ -316,12 +398,16 @@ pub fn capabilities() -> Capabilities {
             LimitKind::JobCommit,
             LimitKind::CgroupMemory,
             LimitKind::SampledMemory,
+            LimitKind::CgroupPids,
+            LimitKind::CpuTime,
         ]
         .into_iter()
         .map(|kind| Capability {
             kind,
             compiled: kind == LimitKind::SampledMemory,
             probe: match kind {
+                LimitKind::CpuTime => Err("not_validated".into()),
+                LimitKind::CgroupPids => Err("unsupported_platform".into()),
                 LimitKind::CgroupMemory => Err(memory_probe_reason(true).into()),
                 LimitKind::SampledMemory => sampled_limit.clone(),
                 _ => unsupported(),
@@ -354,6 +440,12 @@ pub fn capabilities() -> Capabilities {
             })
             .collect(),
     }
+}
+
+#[cfg(target_os = "linux")]
+pub fn cpu_inherited_hard() -> std::io::Result<Option<u64>> {
+    let hard = super::sys::cpu::inherited()?.rlim_max;
+    Ok((hard != libc::RLIM_INFINITY).then_some(hard))
 }
 
 fn unsupported() -> Result<(), String> {
@@ -454,19 +546,19 @@ pub(super) fn record_usage(outcome: &mut super::RootOutcome, usage: super::sys::
     for measurement in &mut outcome.measurements {
         measurement.value = match measurement.kind {
             MetricKind::PeakRss => Some(usage.maxrss_bytes),
-            MetricKind::CpuTime => Some(
-                (usage.user + usage.system)
-                    .as_micros()
-                    .min(u128::from(u64::MAX)) as u64,
-            ),
+            MetricKind::CpuTime => usage.cpu_us,
             _ => continue,
         };
-        measurement.completeness = if confirmed {
+        measurement.completeness = if confirmed && measurement.value.is_some() {
             Completeness::Final
         } else {
             Completeness::Partial
         };
-        measurement.reason = (!confirmed).then(|| "cleanup not confirmed".into());
+        measurement.reason = if measurement.value.is_none() {
+            Some("accounting_failed".into())
+        } else {
+            (!confirmed).then(|| "cleanup not confirmed".into())
+        };
     }
 }
 
@@ -483,6 +575,54 @@ pub fn memory_probe_reason(cgroup: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cpu_evidence_requires_installation_signal_threshold_and_no_request() {
+        use super::*;
+        let limit = InstalledLimit {
+            configured: LocalLimit::CpuTime { seconds: 2 },
+            inherited: None,
+            normalised: 2,
+            installed: Some(2),
+            effective_soft: Some(2),
+            effective_hard: Some(3),
+            swap: None,
+            mechanism: "rlimit_cpu",
+            outer: OuterRestriction::None,
+        };
+        for signal in [9, 24] {
+            let status = crate::supervisor::Termination::Signalled {
+                signal,
+                core_dumped: false,
+            };
+            for usage in [None, Some(1_999_999), Some(2_000_000)] {
+                for requested in [false, true] {
+                    assert_eq!(
+                        cpu_limit_evidence(std::slice::from_ref(&limit), status, requested, usage)
+                            .is_some(),
+                        !requested && usage == Some(2_000_000)
+                    );
+                }
+            }
+            assert!(cpu_limit_evidence(&[], status, false, Some(u64::MAX)).is_none());
+        }
+        for status in [
+            crate::supervisor::Termination::Exited { code: 0 },
+            crate::supervisor::Termination::Signalled {
+                signal: 11,
+                core_dumped: false,
+            },
+        ] {
+            assert!(
+                cpu_limit_evidence(std::slice::from_ref(&limit), status, false, Some(u64::MAX))
+                    .is_none()
+            );
+        }
+        assert_eq!(
+            requested_metrics(&[], &[LocalLimit::CpuTime { seconds: 2 }]),
+            [MetricKind::CpuTime]
+        );
+    }
+
     #[test]
     fn connected_capability_matches_the_session_platforms() {
         let connected = super::capabilities().connected_runs;

@@ -357,6 +357,14 @@ fn doctor_is_informative_on_every_platform_and_reports_capture_plans() {
         "collision key Unicode version: 16.0.0",
         "cgroup memory accounting: unavailable",
         "cgroup memory limit: unavailable",
+        "cgroup pids limit: unavailable",
+        if cfg!(target_os = "linux") {
+            "cpu time limit: available"
+        } else if cfg!(target_os = "macos") {
+            "cpu time limit: unavailable (not_validated)"
+        } else {
+            "cpu time limit: unavailable (unsupported_platform)"
+        },
         if cfg!(target_os = "macos") {
             "root physical footprint: available"
         } else {

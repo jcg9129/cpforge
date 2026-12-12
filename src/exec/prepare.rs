@@ -444,6 +444,16 @@ pub fn limit_errors(limits: &crate::config::Limits) -> Vec<String> {
             crate::supervisor::LimitKind::SampledMemory,
             &limits.sampled_memory,
         ),
+        (
+            "cgroup_pids",
+            crate::supervisor::LimitKind::CgroupPids,
+            &limits.cgroup_pids,
+        ),
+        (
+            "cpu_time",
+            crate::supervisor::LimitKind::CpuTime,
+            &limits.cpu_time,
+        ),
     ] {
         let Some(value) = value else { continue };
         let supported = capabilities.limits.iter().any(|capability| {
@@ -454,6 +464,27 @@ pub fn limit_errors(limits: &crate::config::Limits) -> Vec<String> {
                 "{}: limits.{name} unsupported on this platform",
                 value.origin
             ));
+            continue;
+        }
+        if kind == crate::supervisor::LimitKind::CgroupPids {
+            if !(1..=4_194_304).contains(&value.value) {
+                errors.push(format!("{}: limits.{name} outside range", value.origin));
+            }
+            continue;
+        }
+        if kind == crate::supervisor::LimitKind::CpuTime {
+            if !(1..=86_400).contains(&value.value) {
+                errors.push(format!("{}: limits.{name} outside range", value.origin));
+            }
+            #[cfg(target_os = "linux")]
+            if let Ok(inherited) = crate::supervisor::cpu_inherited_hard() {
+                if inherited.is_some_and(|hard| hard < value.value.saturating_add(1)) {
+                    errors.push(format!(
+                        "{}: limits.cpu_time exceeds inherited hard limit",
+                        value.origin
+                    ));
+                }
+            }
             continue;
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]

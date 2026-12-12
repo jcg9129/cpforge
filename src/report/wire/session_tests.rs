@@ -108,7 +108,12 @@ fn closed(verdict: r::SessionVerdict, signal: bool, peer: bool) -> r::Session {
         events,
         F::RootExited {
             role: Role::S,
-            status: if verdict == r::SessionVerdict::RuntimeError {
+            status: if verdict == r::SessionVerdict::CpuTimeLimit {
+                p::Termination::Signalled {
+                    signal: 24,
+                    core_dumped: false,
+                }
+            } else if verdict == r::SessionVerdict::RuntimeError {
                 if signal {
                     p::Termination::Signalled {
                         signal: 9,
@@ -124,6 +129,12 @@ fn closed(verdict: r::SessionVerdict, signal: bool, peer: bool) -> r::Session {
                 c::Provenance::Stopped(u64::from(v))
             }),
             memory_limit: false,
+            cpu_limit: (verdict == r::SessionVerdict::CpuTimeLimit).then_some(
+                p::CpuLimitEvidence {
+                    signal: 24,
+                    cpu_us: 2_000_000,
+                },
+            ),
         },
     );
     push(
@@ -153,6 +164,7 @@ fn closed(verdict: r::SessionVerdict, signal: bool, peer: bool) -> r::Session {
             },
             provenance: c::Provenance::Natural,
             memory_limit: false,
+            cpu_limit: None,
         },
     );
     push(
@@ -197,7 +209,9 @@ fn closed(verdict: r::SessionVerdict, signal: bool, peer: bool) -> r::Session {
         r::SessionVerdict::Rejected { .. }
         | r::SessionVerdict::CheckerFailed { .. }
         | r::SessionVerdict::Unchecked { .. } => r::SessionDecision::Decisive { fact: validation },
-        r::SessionVerdict::RuntimeError => r::SessionDecision::Decisive { fact: exit },
+        r::SessionVerdict::RuntimeError | r::SessionVerdict::CpuTimeLimit => {
+            r::SessionDecision::Decisive { fact: exit }
+        }
         r::SessionVerdict::InternalPolicyError => r::SessionDecision::Invariant {
             rule: "emission".into(),
         },
@@ -318,6 +332,7 @@ pub(super) fn vectors() -> Vec<r::Session> {
     push(&mut checker.facts, c::Fact::CancelRequested);
     values.push(checker);
     values.push(closed(V::MemoryLimit, false, false));
+    values.push(closed(V::CpuTimeLimit, false, false));
     values
 }
 /// Replace each string leaf in turn with Serde's alternative unit-enum form.
@@ -513,6 +528,7 @@ pub(super) fn fact_vectors() -> Vec<c::Event> {
                 status,
                 provenance,
                 memory_limit: false,
+                cpu_limit: None,
             });
         }
     }
