@@ -222,7 +222,13 @@ impl Root {
                 return;
             }
         };
-        if !matches!(status, Termination::Signalled { signal: 24 | 9, .. }) {
+        if !matches!(
+            status,
+            Termination::Signalled {
+                signal: libc::SIGXCPU | libc::SIGKILL,
+                ..
+            }
+        ) {
             return;
         }
         let deadline = self.outcome().timing.exit_observed.unwrap() + REAP_DEADLINE;

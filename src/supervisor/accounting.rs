@@ -1,5 +1,18 @@
 //! Informative measurements, explicit local mechanisms, and doctor capabilities.
 
+#[cfg(unix)]
+use libc::{SIGKILL, SIGXCPU};
+
+// The report wire format accepts SIGXCPU = 24 on supported Linux and Darwin ABIs.
+#[cfg(unix)]
+const _: () = assert!(libc::SIGXCPU == 24);
+
+// Permit offline replay on targets without Unix signal constants.
+#[cfg(not(unix))]
+const SIGXCPU: i32 = 24;
+#[cfg(not(unix))]
+const SIGKILL: i32 = 9;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetricKind {
     PeakMemory,
@@ -137,8 +150,7 @@ pub fn cpu_limit_evidence(
     let super::Termination::Signalled { signal, .. } = status else {
         return None;
     };
-    // SIGXCPU is 24 on Linux and Darwin; this also permits offline Windows replay.
-    if !matches!(signal, 24 | 9) {
+    if !matches!(signal, SIGXCPU | SIGKILL) {
         return None;
     }
     let soft = limits.iter().find_map(|limit| {
@@ -589,7 +601,7 @@ mod tests {
             mechanism: "rlimit_cpu",
             outer: OuterRestriction::None,
         };
-        for signal in [9, 24] {
+        for signal in [SIGKILL, SIGXCPU] {
             let status = crate::supervisor::Termination::Signalled {
                 signal,
                 core_dumped: false,

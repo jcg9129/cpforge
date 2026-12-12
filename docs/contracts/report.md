@@ -1338,9 +1338,10 @@ the job budget consumed by runs, captures and judge staging, and
 final-report headroom would no longer be guaranteed.
 
 A plan with 2 × B > 272 MiB is a plan error (C §8.2; for a `submit` job,
-submission contract §6.2); with the judged-test cap of 1 000 this is
-reachable only through planned hooks, and every admitted plan is
-≤ 272 MiB by the cap (worst cases above).
+submission contract §6.2). This bound is independent of the execution cap
+of 10 000 and the judged-test cap of 1 000: even comparison-only plans
+within those count caps can exceed the reservation cap (worst cases above).
+Every admitted plan has a report reservation ≤ 272 MiB.
 
 The other job reservations are separate and additive: the capture manifest
 (its exact size plus its temporary, reserved before it is written during

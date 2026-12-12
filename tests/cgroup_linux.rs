@@ -278,6 +278,12 @@ fn delegated_cgroup_suite() {
             ("pids_forks", "oom_group_write"),
             ("pids_forks", "readback"),
             ("pids_forks", "install_missing_events"),
+            ("optional_then_pids", "probe_missing_memory"),
+            ("optional_then_pids", "probe_missing_events"),
+            ("optional_then_pids", "enable_memory"),
+            ("pids_then_optional", "probe_missing_memory"),
+            ("pids_then_optional", "probe_missing_events"),
+            ("pids_then_optional", "enable_memory"),
             ("pids_memory_required", "enable_memory"),
             ("pids_memory_required", "enable_pids"),
             ("pids_memory_required", "oom_group_write"),
@@ -490,6 +496,97 @@ fn isolated_cgroup_case() {
         let opts = options(&owner);
         let fault = std::env::var("CPF_STORAGE_CGROUP_FAULT").unwrap_or_default();
         match case.as_str() {
+            "optional_then_pids" | "pids_then_optional" => {
+                let before = fs::read_to_string("/proc/self/cgroup").unwrap();
+                let phases = if case == "optional_then_pids" {
+                    ["optional", "pids", "optional", "memory", "pids"]
+                } else {
+                    ["pids", "optional", "memory", "pids", "optional"]
+                };
+                let expected_reason = if fault == "probe_missing_memory" {
+                    "not_delegated"
+                } else if fault == "probe_missing_events" {
+                    "interface_unavailable"
+                } else {
+                    "accounting_failed"
+                };
+                let mut saved_migration = None;
+                let mut saved_marker = None;
+                for phase in phases {
+                    let mut spec = program(
+                        &f,
+                        if phase == "pids" {
+                            "pids_identity"
+                        } else {
+                            "exit"
+                        },
+                    );
+                    spec.limits = match phase {
+                        "pids" => vec![s::LocalLimit::CgroupPids { tasks: 4 }],
+                        "memory" => vec![s::LocalLimit::CgroupMemory { bytes: LIMIT }],
+                        _ => Vec::new(),
+                    };
+                    if phase == "memory" {
+                        let creator = s::Creator::start().unwrap();
+                        let result = s::create_root(
+                            &creator,
+                            spec,
+                            s::admit().unwrap(),
+                            &opts,
+                            &s::CancelToken::new(),
+                        )
+                        .await;
+                        assert!(
+                            matches!(
+                                result,
+                                Err(s::CreationError::NotStarted(s::NotStarted::Limit(_)))
+                            ),
+                            "{result:?}"
+                        );
+                    } else {
+                        let outcome = Box::new(run(spec, &opts).await);
+                        clean(&outcome);
+                        assert_eq!(class(&outcome), RunClass::ExitedZero, "{outcome:?}");
+                        assert_eq!(peak(&outcome).value, None);
+                        assert_eq!(peak(&outcome).reason.as_deref(), Some(expected_reason));
+                        assert!(!outcome.notes.iter().any(|note| matches!(
+                            note,
+                            s::Note::OomKillObserved { .. }
+                                | s::Note::MemoryEventsUnavailable
+                                | s::Note::MemoryEventsUnreadable
+                        )));
+                        if phase == "pids" {
+                            assert_eq!(outcome.limits[0].installed, Some(4));
+                            // The child also reads pids.max in its own leaf before exiting.
+                            let leaf =
+                                PathBuf::from(fs::read_to_string(f.path(&["signal"])).unwrap());
+                            assert_eq!(leaf.parent(), Some(owner_path(&owner).as_path()));
+                        } else {
+                            assert!(outcome.limits.is_empty());
+                        }
+                    }
+                    let migration = fs::read_to_string("/proc/self/cgroup").unwrap();
+                    assert_ne!(migration, before);
+                    if let Some(saved) = &saved_migration {
+                        assert_eq!(&migration, saved, "supervisor migrated again");
+                    } else {
+                        saved_migration = Some(migration);
+                    }
+                    let marker = fs::read(owner.directory().join("cgroup-owner.json")).unwrap();
+                    if let Some(saved) = &saved_marker {
+                        assert_eq!(&marker, saved, "owner marker was replaced");
+                    } else {
+                        saved_marker = Some(marker);
+                    }
+                    let group = owner_path(&owner);
+                    assert_eq!(
+                        fs::read_to_string(group.join("supervisor").join("cgroup.procs"))
+                            .unwrap()
+                            .trim(),
+                        std::process::id().to_string()
+                    );
+                }
+            }
             "pids_forks"
             | "pids_threads"
             | "pids_memory_required"
@@ -1052,7 +1149,11 @@ fn isolated_cgroup_case() {
                     controls,
                     fs::read_to_string(base.join("cgroup.subtree_control")).unwrap()
                 );
-                assert!(!base.join(format!("cpf-{}", std::process::id())).exists());
+                assert_eq!(
+                    base.join(format!("cpf-{}", std::process::id())).exists(),
+                    case == "missing_memory",
+                    "only optional memory absence retains a migrated owner"
+                );
                 fs::set_permissions(&base, permissions).unwrap();
             }
             "fallback" => {
@@ -1074,7 +1175,14 @@ fn isolated_cgroup_case() {
                         "not_delegated"
                     })
                 );
-                assert!(!owner.directory().join("cgroup-owner.json").exists());
+                assert_eq!(
+                    owner.directory().join("cgroup-owner.json").exists(),
+                    matches!(
+                        fault.as_str(),
+                        "probe_missing_memory" | "probe_missing_events"
+                    ),
+                    "memory-only probe failures retain ownership for later pids runs"
+                );
             }
             "recovery" => recovery_case(&f, &owner).await,
             _ => panic!("unknown cgroup case: {case}"),

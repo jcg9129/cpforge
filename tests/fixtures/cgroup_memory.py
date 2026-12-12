@@ -87,9 +87,12 @@ elif mode == 'peak':
         children.append(pid)
     for pid in children:
         assert os.waitpid(pid, 0)[1] == 0
-elif mode == 'identity':
+elif mode in ('identity', 'pids_identity'):
     group = own_group()
-    assert (group / 'memory.oom.group').read_text().strip() == '1'
+    if mode == 'pids_identity':
+        assert (group / 'pids.max').read_text().strip() == '4'
+    else:
+        assert (group / 'memory.oom.group').read_text().strip() == '1'
     Path(sys.argv[2]).write_text(str(group))
     time.sleep(0.15)
 elif mode == 'hold':

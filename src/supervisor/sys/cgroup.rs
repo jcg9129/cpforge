@@ -277,13 +277,17 @@ fn reason(error: &io::Error) -> &'static str {
     }
 }
 fn delegation(base: &Base, initialized: bool, controller: &str) -> io::Result<File> {
-    let own = directory(&base.own)?;
+    let own = ownership_delegation(base, initialized)?;
     if !read(&own, "cgroup.controllers")?
         .split_whitespace()
         .any(|c| c == controller)
     {
         return Err(io::Error::from_raw_os_error(libc::EACCES));
     }
+    Ok(own)
+}
+fn ownership_delegation(base: &Base, initialized: bool) -> io::Result<File> {
+    let own = directory(&base.own)?;
     // Opening delegation files for writing probes permission without changing them.
     drop(writable(&own, "cgroup.subtree_control")?);
     drop(writable(&own, "cgroup.procs")?);
@@ -315,14 +319,14 @@ fn delegation(base: &Base, initialized: bool, controller: &str) -> io::Result<Fi
     Ok(own)
 }
 
-fn probe_failure() -> Option<(&'static str, i32)> {
+fn probe_failure(memory: bool) -> Option<(&'static str, i32)> {
     if fault("probe_no_v2")
         || fault("probe_shared")
         || fault("probe_read_only")
-        || fault("probe_missing_memory")
+        || (memory && fault("probe_missing_memory"))
     {
         Some(("not_delegated", libc::EACCES))
-    } else if fault("probe_missing_events") {
+    } else if memory && fault("probe_missing_events") {
         Some(("interface_unavailable", libc::ENOENT))
     } else {
         None
@@ -359,7 +363,7 @@ pub(in crate::supervisor) fn probe(peak: bool) -> Result<(), String> {
         Some(base) => base.clone(),
         None => resolve().map_err(|_| "not_delegated".to_string())?,
     };
-    if let Some((reason, _)) = probe_failure() {
+    if let Some((reason, _)) = probe_failure(true) {
         return Err(reason.into());
     }
     if peak && fault("missing_peak") {
@@ -670,16 +674,18 @@ fn initialize(
     memory_required: bool,
     pids_required: bool,
 ) -> io::Result<()> {
-    if let Some((reason, errno)) = probe_failure().filter(|_| {
-        !pids_required
-            || memory_required
-            || !(fault("probe_missing_memory") || fault("probe_missing_events"))
-    }) {
+    if let Some((reason, errno)) = probe_failure(memory_required) {
         state.failure = Some(reason);
         return Err(io::Error::from_raw_os_error(errno));
     }
     let base = state.base.clone().map_or_else(resolve, Ok)?;
-    let own = delegation(&base, false, if pids_required { "pids" } else { "memory" })?;
+    let own = if pids_required {
+        delegation(&base, false, "pids")?
+    } else if memory_required {
+        delegation(&base, false, "memory")?
+    } else {
+        ownership_delegation(&base, false)?
+    };
     if pids_required {
         pids_interfaces(&own, false)?;
     }
@@ -698,7 +704,7 @@ fn initialize(
             }
         }
     };
-    if memory_required || !pids_required {
+    if memory_required {
         if let Err(error) = &memory_probe {
             state.failure = Some(memory_reason.unwrap_or_else(|| reason(error)));
             return Err(io::Error::from_raw_os_error(
@@ -768,7 +774,8 @@ fn initialize(
     }
     match memory_probe.and_then(|()| enable_controller(&own, &owner.directory, "memory")) {
         Ok(()) => owner.memory_enabled = true,
-        Err(error) if pids_required && !memory_required => {
+        Err(error) if !memory_required => {
+            // Memory availability must not poison ownership or a later pids request.
             owner.memory_reason = Some(memory_reason.unwrap_or_else(|| reason(&error)))
         }
         Err(error) => return Err(error),
@@ -1147,7 +1154,6 @@ pub(in crate::supervisor) fn prepare(
         .any(|l| matches!(l.configured, LocalLimit::CgroupPids { .. }));
     let required = memory_required || pids_required;
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let initializing = !state.attempted;
     let mut fallback_reason = None;
     let result = (|| -> io::Result<(Arc<RunCgroup>, File)> {
         if !state.attempted {
@@ -1182,13 +1188,14 @@ pub(in crate::supervisor) fn prepare(
         }
         let owner = state.owner.as_mut().ok_or_else(missing)?;
         // Recheck against the saved base, never the migrated supervisor path.
-        if let Some((reason, errno)) = probe_failure().filter(|_| {
-            !pids_required
-                || memory_required
-                || !(fault("probe_missing_memory") || fault("probe_missing_events"))
-        }) {
+        if let Some((reason, errno)) = probe_failure(memory_required) {
             fallback_reason = Some(reason);
             return Err(io::Error::from_raw_os_error(errno));
+        }
+        if !required && !owner.memory_enabled {
+            // Optional runs fall back, retaining the migrated owner for later pids runs.
+            fallback_reason = owner.memory_reason;
+            return Err(missing());
         }
         if let Err(error) = delegation(
             &owner.base,
@@ -1350,13 +1357,10 @@ pub(in crate::supervisor) fn prepare(
             fallback: fallback_reason,
         }),
         Err(error) => {
-            let why = if initializing {
-                state.failure.unwrap_or_else(|| reason(&error))
-            } else if let Some(reason) = state.failure {
-                reason
-            } else {
-                fallback_reason.unwrap_or_else(|| reason(&error))
-            };
+            let why = state
+                .failure
+                .or(fallback_reason)
+                .unwrap_or_else(|| reason(&error));
             if required {
                 Err(NotStarted::Limit(error.raw_os_error().unwrap_or(libc::EIO)))
             } else {
