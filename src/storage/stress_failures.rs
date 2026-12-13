@@ -13,11 +13,12 @@ use crate::jobs::engine::stress::FailureId;
 use crate::names::PortableComponent;
 use crate::report::wire;
 
-const BUILD_ROLES: [&str; 6] = [
+const BUILD_ROLES: [&str; 7] = [
     "candidate",
     "checker",
     "validator",
     "interactor",
+    "bridge",
     "generator",
     "brute",
 ];
@@ -30,6 +31,19 @@ const INTERACTIVE_ROLES: [&str; 8] = [
     "brute_checker",
     "candidate",
     "candidate_interactor",
+    "candidate_checker",
+];
+
+const TWO_PASS_ROLES: [&str; 10] = [
+    "generator",
+    "validator",
+    "brute_run1",
+    "brute_bridge",
+    "brute_run2",
+    "brute_checker",
+    "candidate_run1",
+    "candidate_bridge",
+    "candidate_run2",
     "candidate_checker",
 ];
 
@@ -337,9 +351,15 @@ fn file_path(path: &str) -> Result<(), String> {
     }
     let valid = match parts.as_slice() {
         ["input"] => true,
-        ["out" | "err", role] => BATCH_ROLES.contains(role) || INTERACTIVE_ROLES.contains(role),
+        ["out" | "err", role] => {
+            BATCH_ROLES.contains(role)
+                || INTERACTIVE_ROLES.contains(role)
+                || TWO_PASS_ROLES.contains(role)
+        }
         ["judge", role, "report" | "tout"] => {
-            BATCH_ROLES.contains(role) || INTERACTIVE_ROLES.contains(role)
+            BATCH_ROLES.contains(role)
+                || INTERACTIVE_ROLES.contains(role)
+                || TWO_PASS_ROLES.contains(role)
         }
         ["transcript", "brute" | "candidate", _, ..] => true,
         ["bin", role, _, ..] => BUILD_ROLES.contains(role),
@@ -408,8 +428,10 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
     for key in ["cpf_version", "os", "arch"] {
         string(root, key)?;
     }
-    let shape = token(root, "shape", &["batch", "interactive"])?;
-    let roles: &[&str] = if shape == "batch" {
+    let shape = token(root, "shape", &["batch", "interactive", "run_twice"])?;
+    let roles: &[&str] = if shape == "run_twice" {
+        &TWO_PASS_ROLES
+    } else if shape == "batch" {
         &BATCH_ROLES
     } else {
         &INTERACTIVE_ROLES
@@ -505,17 +527,27 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
             number(seeds, key)?;
         }
     }
-    if shape == "batch" && (seeds.contains_key("interactor") || seeds.contains_key("solution")) {
+    if shape != "interactive"
+        && (seeds.contains_key("interactor") || seeds.contains_key("solution"))
+    {
         return Err("batch failure has interactive seeds".into());
     }
-    let runs = tables(doc, "run", 8)?;
+    let runs = tables(doc, "run", if shape == "run_twice" { 10 } else { 8 })?;
     let mut previous = None;
     let mut admitted = HashSet::new();
     let mut brute_passed = false;
     for run in &runs {
         keys(
             *run,
-            &["role", "stage", "argv", "spec_sha256", "class", "result"],
+            &[
+                "role",
+                "stage",
+                "argv",
+                "spec_sha256",
+                "class",
+                "result",
+                "pass",
+            ],
         )?;
         let role = token(*run, "role", roles)?;
         let index = roles
@@ -528,13 +560,27 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
         previous = Some(index);
         admitted.insert(role);
         let stage = match role {
-            "candidate" => "run",
+            "candidate" | "candidate_run1" | "candidate_run2" => "run",
+            "brute_run1" | "brute_run2" => "brute",
+            "brute_bridge" | "candidate_bridge" => "bridge",
             "brute_interactor" | "candidate_interactor" => "interactor",
             "brute_checker" | "candidate_checker" => "checker",
             role => role,
         };
         if string(*run, "stage")? != stage {
             return Err("run stage differs from role".into());
+        }
+        let pass = match role {
+            "brute_run1" | "candidate_run1" => Some(1),
+            "brute_run2" | "candidate_run2" => Some(2),
+            _ => None,
+        };
+        if let Some(pass) = pass {
+            if run.get("pass").and_then(Item::as_integer) != Some(pass) {
+                return Err("pass differs from run role".into());
+            }
+        } else if run.contains_key("pass") {
+            return Err("pass on a non-pass run".into());
         }
         hash(*run, "spec_sha256")?;
         let run_class = token(
@@ -569,7 +615,7 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
             native(arg)?;
         }
         if run.contains_key("result") {
-            if !matches!(stage, "checker" | "validator" | "interactor") {
+            if !matches!(stage, "checker" | "validator" | "interactor" | "bridge") {
                 return Err("result on a non-judge run".into());
             }
             token(
@@ -589,6 +635,25 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
     if !admitted.contains("generator") || !admitted.contains(role) {
         return Err("missing generator or deciding run".into());
     }
+    let build_roles = if shape == "run_twice" {
+        [
+            "candidate",
+            "checker",
+            "validator",
+            "bridge",
+            "generator",
+            "brute",
+        ]
+    } else {
+        [
+            "candidate",
+            "checker",
+            "validator",
+            "interactor",
+            "generator",
+            "brute",
+        ]
+    };
     let builds = tables(doc, "build", 6)?;
     let mut previous = None;
     let mut preserved = 0;
@@ -606,8 +671,8 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
                 "omitted",
             ],
         )?;
-        let role = token(*build, "role", &BUILD_ROLES)?;
-        let index = BUILD_ROLES
+        let role = token(*build, "role", &build_roles)?;
+        let index = build_roles
             .iter()
             .position(|r| *r == role)
             .expect("validated role");
@@ -648,6 +713,9 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
         || admitted.iter().any(|role| {
             let build_role = match *role {
                 "brute_interactor" | "candidate_interactor" => "interactor",
+                "brute_run1" | "brute_run2" => "brute",
+                "candidate_run1" | "candidate_run2" => "candidate",
+                "brute_bridge" | "candidate_bridge" => "bridge",
                 "brute_checker" | "candidate_checker" => "checker",
                 role => role,
             };
@@ -656,7 +724,7 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
     {
         return Err("missing build for candidate or admitted role".into());
     }
-    let has_judge = ["checker", "validator", "interactor"]
+    let has_judge = ["checker", "validator", "interactor", "bridge"]
         .iter()
         .any(|role| declared.contains(role));
     if root.contains_key("judge") != has_judge {
@@ -666,6 +734,11 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
     let mut paths = HashSet::new();
     let mut previous: Option<&str> = None;
     let mut listed_programs = HashSet::new();
+    let answer_path = if shape == "run_twice" {
+        "out/brute_run2"
+    } else {
+        "out/brute"
+    };
     let mut answer_listed = false;
     let mut payloads = Vec::new();
     for file in files {
@@ -693,19 +766,23 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
             }
             listed_programs.insert(role);
         }
-        answer_listed |= path == "out/brute";
+        answer_listed |= path == answer_path;
     }
     if programs != listed_programs {
         return Err("preserved program has no listed files".into());
     }
-    let has_answer = shape == "batch"
-        && brute_passed
-        && !(class == "oracle_failure" && reason == "invalid_answer");
+    let has_answer = if shape == "run_twice" {
+        admitted.contains("brute_run2") && admitted.contains("candidate_run1")
+    } else {
+        shape == "batch"
+            && brute_passed
+            && !(class == "oracle_failure" && reason == "invalid_answer")
+    };
     if root.contains_key("answer") != has_answer {
         return Err("answer presence differs from the brute answer rule".into());
     }
     if root.contains_key("answer")
-        && (shape != "batch" || string(root, "answer")? != "out/brute" || !answer_listed)
+        && (shape == "interactive" || string(root, "answer")? != answer_path || !answer_listed)
     {
         return Err("answer must name the listed batch brute output".into());
     }
@@ -767,6 +844,61 @@ fn decision(class: &str, role: &str, reason: &str, shape: &str) -> Result<(), St
         "idle",
     ]
     .contains(&reason);
+    if shape == "run_twice" {
+        let comparison = [
+            "token_mismatch",
+            "line_mismatch",
+            "byte_mismatch",
+            "count_mismatch",
+            "class_mismatch",
+            "integer_mismatch",
+            "tolerance",
+            "ulp_excess",
+            "out_of_range",
+            "incomplete_output",
+        ]
+        .contains(&reason);
+        let valid = match class {
+            "generator_failure" => role == "generator" && runtime,
+            "validator_failure" => {
+                role == "validator"
+                    && (runtime
+                        || ["validation_failed", "invalid_input", "exit_code"].contains(&reason))
+            }
+            "oracle_failure" => match role {
+                "brute_run1" => runtime,
+                "brute_run2" => runtime || reason == "invalid_answer",
+                "brute_bridge" | "brute_checker" => {
+                    ["wrong_answer", "presentation_error", "score_below_scale"].contains(&reason)
+                }
+                _ => false,
+            },
+            "judge_failure" => [
+                "brute_bridge",
+                "brute_checker",
+                "candidate_bridge",
+                "candidate_checker",
+            ]
+            .contains(&role),
+            "candidate_failure" => match role {
+                "candidate_run1" => runtime,
+                "candidate_run2" => runtime || comparison,
+                "candidate_bridge" | "candidate_checker" => [
+                    "wrong_answer",
+                    "presentation_error",
+                    "score_below_threshold",
+                ]
+                .contains(&reason),
+                _ => false,
+            },
+            _ => false,
+        };
+        return if valid {
+            Ok(())
+        } else {
+            Err("class, deciding role and reason disagree".into())
+        };
+    }
     let valid = match class {
         "generator_failure" => role == "generator" && runtime,
         "validator_failure" => {

@@ -21,6 +21,17 @@ pub enum ExecutionRole {
     Hook,
 }
 
+/// The common per-side pass plan for tests and stress pipelines.
+pub(crate) fn two_pass_stages(bridge: bool) -> impl Iterator<Item = (Stage, ExecutionRole)> {
+    [
+        Some((Stage::Run, ExecutionRole::Pass(1))),
+        bridge.then_some((Stage::Bridge, ExecutionRole::Judge(RoleName::Bridge))),
+        Some((Stage::Run, ExecutionRole::Pass(2))),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 /// All retained paths are outside the private cwd. Fixed files and assets
 /// below cwd are scratch, whose exact lengths are reserved at run admission.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -268,16 +279,11 @@ pub fn plan_test_job(
             );
         }
         if check.is_some_and(|c| c.run_twice.is_some()) {
-            push(Stage::Run, ExecutionRole::Pass(1), Some(test), None);
-            if check.is_some_and(|c| c.run_twice.as_ref().is_some_and(|r| r.bridge.is_some())) {
-                push(
-                    Stage::Bridge,
-                    ExecutionRole::Judge(RoleName::Bridge),
-                    Some(test),
-                    None,
-                );
+            let bridge =
+                check.is_some_and(|c| c.run_twice.as_ref().is_some_and(|r| r.bridge.is_some()));
+            for (stage, role) in two_pass_stages(bridge) {
+                push(stage, role, Some(test), None);
             }
-            push(Stage::Run, ExecutionRole::Pass(2), Some(test), None);
         } else if target.output_only.is_none() {
             push(Stage::Run, ExecutionRole::Solution, Some(test), None);
         }

@@ -13,8 +13,8 @@ use crate::storage::budget::{JobBudget, Reservation};
 use crate::storage::job::JobOwner;
 
 const RETIREMENT_DEADLINE: Duration = Duration::from_secs(5);
-const MAX_RUNS: usize = 8;
-const PERSISTENCE_EXECUTIONS: u32 = 6 + 8 * 21;
+const MAX_RUNS: usize = 10;
+const PERSISTENCE_EXECUTIONS: u32 = 6 + 10 * 21;
 const METADATA_FILES: [&str; 3] = ["spec.json", "record.json", "cleanup.log"];
 
 /// Named retirement boundaries. Finalize marks R1 complete; the others precede their step.

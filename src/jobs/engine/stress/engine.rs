@@ -14,6 +14,8 @@ use crate::report::{self as r, Coverage, RunClass};
 /// argument (stress §§3.1-3.2), so a generator template carries no seed.
 #[derive(Debug)]
 pub struct StressRequest {
+    pub two_pass: Option<Box<crate::config::RunTwiceSettings>>,
+    pub answer_none: bool,
     pub interactive: Option<Box<crate::config::CheckConfig>>,
     pub seeds: Option<r::SessionSeeds>,
     pub replay: Option<ReplayReport>,
@@ -43,24 +45,9 @@ impl StressRequest {
             let Recipe::Deferred(stage) = &template.value else {
                 return None;
             };
-            let producer = if role == BatchRole::Candidate {
-                Role::Build
-            } else {
-                Role::RoleBuild {
-                    role: match role {
-                        BatchRole::Generator => r::RoleName::Generator,
-                        BatchRole::Brute => r::RoleName::Brute,
-                        BatchRole::Validator => r::RoleName::Validator,
-                        BatchRole::Checker
-                        | BatchRole::BruteChecker
-                        | BatchRole::CandidateChecker => r::RoleName::Checker,
-                        BatchRole::BruteInteractor | BatchRole::CandidateInteractor => {
-                            r::RoleName::Interactor
-                        }
-                        BatchRole::Candidate => unreachable!(),
-                    },
-                }
-            };
+            let producer = role
+                .build_role()
+                .map_or(Role::Build, |role| Role::RoleBuild { role });
             Some((producer, stage.as_ref().clone()))
         })
     }
@@ -80,6 +67,8 @@ impl StressRequest {
     ) -> Self {
         Self {
             templates,
+            two_pass: None,
+            answer_none: false,
             interactive: None,
             seeds: None,
             replay: None,
@@ -108,6 +97,7 @@ pub(crate) struct IterationExecution {
     pub seed: u64,
     pub validator_profile: r::JudgeProfile,
     pub checker_profile: r::JudgeProfile,
+    pub checker_run1: bool,
     pub staged: Vec<crate::jobs::roles::StagedFile>,
     pub retirement: Option<RetirementRun>,
     pub finalized_at: tokio::time::Instant,
@@ -202,6 +192,8 @@ impl e::Context<'_> {
     ) -> Result<StressReport, AdmissionError> {
         let StressRequest {
             mut saver,
+            two_pass,
+            answer_none,
             interactive,
             seeds: recorded_seeds,
             replay,
@@ -230,7 +222,8 @@ impl e::Context<'_> {
         if from_input {
             templates.roles[BatchRole::Generator.index()] = None;
         }
-        let has_checker = templates.roles[BatchRole::Checker.index()].is_some();
+        let has_checker = templates.roles[BatchRole::Checker.index()].is_some()
+            || templates.roles[BatchRole::CandidateChecker.index()].is_some();
         let mut admission = StressAdmission::new(
             templates,
             schedule,
@@ -249,6 +242,7 @@ impl e::Context<'_> {
         }
         let mut report = StressReport::new(schedule);
         report.interactive = interactive.is_some();
+        report.two_pass = two_pass.is_some();
         report.replay = replay;
         let mut progress_at = Instant::now();
         let mut unverified = 0u32;
@@ -288,6 +282,7 @@ impl e::Context<'_> {
             let mut validation = None;
             let mut check = None;
             let mut invalid_answer = false;
+            let mut passes = super::two_pass::Pipelines::default();
             let mut diagnostics = Vec::with_capacity(5);
             let mut outputs: [Option<(PathBuf, u64)>; ROLE_SLOTS] = Default::default();
             outputs[BatchRole::Generator.index()] = input.clone();
@@ -399,20 +394,20 @@ impl e::Context<'_> {
                     sessions[usize::from(role == BatchRole::Candidate)] = Some(session);
                     continue;
                 }
-                let (stage, execution_role) = match role {
+                let (stage, mut execution_role) = match role {
                     BatchRole::Generator => (
                         Stage::Generator,
                         Role::Test {
                             test: String::new(),
                         },
                     ),
-                    BatchRole::Brute => (
+                    BatchRole::Brute | BatchRole::BruteRun1 | BatchRole::BruteRun2 => (
                         Stage::Brute,
                         Role::Test {
                             test: String::new(),
                         },
                     ),
-                    BatchRole::Candidate => (
+                    BatchRole::Candidate | BatchRole::CandidateRun1 | BatchRole::CandidateRun2 => (
                         Stage::Run,
                         Role::Test {
                             test: String::new(),
@@ -430,10 +425,22 @@ impl e::Context<'_> {
                             test: String::new(),
                         },
                     ),
+                    BatchRole::BruteBridge | BatchRole::CandidateBridge => (
+                        Stage::Bridge,
+                        Role::Bridge {
+                            test: String::new(),
+                        },
+                    ),
                     BatchRole::BruteInteractor | BatchRole::CandidateInteractor => {
                         unreachable!("session member")
                     }
                 };
+                if let Some(pass) = role.pass() {
+                    execution_role = Role::Pass {
+                        test: String::new(),
+                        pass,
+                    };
+                }
                 let directory = run.id.directory(self.dir);
                 let mut staged: Vec<_> = assets[role.index()]
                     .iter()
@@ -460,7 +467,23 @@ impl e::Context<'_> {
                         copy("output", outputs[BatchRole::Candidate.index()].as_ref());
                     }
                 }
-                let stdin = if matches!(role, BatchRole::Brute | BatchRole::Candidate) {
+                if two_pass.is_some() {
+                    super::two_pass::stage(
+                        role,
+                        &directory,
+                        &outputs,
+                        answer_none,
+                        two_pass.as_ref().is_some_and(|r| r.checker_run1),
+                        &mut staged,
+                    );
+                }
+                let stdin = if matches!(
+                    role,
+                    BatchRole::Brute
+                        | BatchRole::Candidate
+                        | BatchRole::BruteRun1
+                        | BatchRole::CandidateRun1
+                ) {
                     outputs[BatchRole::Generator.index()]
                         .as_ref()
                         .map(|v| v.0.clone())
@@ -481,12 +504,22 @@ impl e::Context<'_> {
                     seed: run.seed,
                     validator_profile,
                     checker_profile,
+                    checker_run1: two_pass.as_ref().is_some_and(|r| r.checker_run1),
                     staged,
                     retirement: None,
                     finalized_at,
-                    testlib: (role == BatchRole::Checker
-                        && checker_profile == r::JudgeProfile::Testlib)
-                        .then_some(scoring),
+                    testlib: if matches!(role, BatchRole::BruteBridge | BatchRole::CandidateBridge)
+                    {
+                        Some(r::Scoring::PassFail)
+                    } else {
+                        (matches!(
+                            role,
+                            BatchRole::Checker
+                                | BatchRole::BruteChecker
+                                | BatchRole::CandidateChecker
+                        ) && checker_profile == r::JudgeProfile::Testlib)
+                            .then_some(scoring)
+                    },
                 });
                 let mut refused = false;
                 let execution = Box::pin(self.execute_inner(
@@ -556,7 +589,10 @@ impl e::Context<'_> {
                         RunGate::Decided
                     };
                 }
-                if role == BatchRole::Brute && gate == RunGate::Continue && !has_checker {
+                if matches!(role, BatchRole::Brute | BatchRole::BruteRun2)
+                    && gate == RunGate::Continue
+                    && !has_checker
+                {
                     match read_output(&retirement.record) {
                         Ok(answer) => {
                             invalid_answer = matches!(
@@ -578,7 +614,10 @@ impl e::Context<'_> {
                         gate = RunGate::Decided;
                     }
                 }
-                if role == BatchRole::Candidate && class == RunClass::ExitedZero && !has_checker {
+                if matches!(role, BatchRole::Candidate | BatchRole::CandidateRun2)
+                    && class == RunClass::ExitedZero
+                    && !has_checker
+                {
                     // Check admission is separately arbitrated. Late intent does
                     // not rewrite a comparison that already finished.
                     let intent = self.cancel.lock().intent.is_some();
@@ -587,11 +626,16 @@ impl e::Context<'_> {
                     } else {
                         let read = || -> std::io::Result<_> {
                             let output = read_output(&retirement.record)?;
-                            let answer = outputs[BatchRole::Brute.index()]
-                                .as_ref()
-                                .map(|v| std::fs::read(&v.0))
-                                .transpose()?
-                                .unwrap_or_default();
+                            let answer = outputs[if two_pass.is_some() {
+                                BatchRole::BruteRun2
+                            } else {
+                                BatchRole::Brute
+                            }
+                            .index()]
+                            .as_ref()
+                            .map(|v| std::fs::read(&v.0))
+                            .transpose()?
+                            .unwrap_or_default();
                             Ok(crate::compare::check(
                                 &comparator,
                                 &output,
@@ -617,7 +661,11 @@ impl e::Context<'_> {
                         &comparison,
                     ));
                 }
-                if role == BatchRole::Checker && class != RunClass::Cancelled {
+                if matches!(
+                    role,
+                    BatchRole::Checker | BatchRole::BruteChecker | BatchRole::CandidateChecker
+                ) && class != RunClass::Cancelled
+                {
                     let solution = r::ExecutionResult {
                         coverage: Coverage::Started,
                         class: Some(RunClass::ExitedZero),
@@ -636,6 +684,19 @@ impl e::Context<'_> {
                             output_file: None,
                         })
                         .0,
+                    );
+                }
+                if two_pass.is_some()
+                    && !matches!(role, BatchRole::Generator | BatchRole::Validator)
+                {
+                    gate = passes.observe(
+                        role,
+                        &execution,
+                        check.take(),
+                        checker_profile,
+                        scoring,
+                        has_checker,
+                        invalid_answer,
                     );
                 }
                 live.record_finalized(RunCompletion {
@@ -709,6 +770,8 @@ impl e::Context<'_> {
                     })
                 };
                 live.classify_interactive(&classification, session(0), session(1))
+            } else if two_pass.is_some() {
+                live.classify_two_pass(&classification, &passes)
             } else {
                 live.classify_batch(&classification)
             };
@@ -735,12 +798,22 @@ impl e::Context<'_> {
                                 .map(|text| ("stderr", text))
                         })
                 })
-                .or_else(|| match check.as_ref().map(|c| &c.kind) {
-                    Some(r::CheckKind::Failed { diag }) => Some((
-                        "compare_diag",
-                        r::JudgeText::new(diag.to_string().as_bytes(), 1024),
-                    )),
-                    _ => None,
+                .or_else(|| {
+                    match check
+                        .as_ref()
+                        .or_else(|| {
+                            passes.outcomes.iter().flatten().find_map(|(role, check)| {
+                                (Some(*role) == decision.role).then_some(check)
+                            })
+                        })
+                        .map(|c| &c.kind)
+                    {
+                        Some(r::CheckKind::Failed { diag }) => Some((
+                            "compare_diag",
+                            r::JudgeText::new(diag.to_string().as_bytes(), 1024),
+                        )),
+                        _ => None,
+                    }
                 });
             #[cfg(any(test, feature = "storage-test-hooks"))]
             self.phase_point(Point::StressRetire {
@@ -798,14 +871,18 @@ impl e::Context<'_> {
                         Schedule::Replay { seed, .. } => seed,
                     },
                     seeds: delivered_seeds,
-                    answer: interactive.is_none()
-                        && outputs[BatchRole::Brute.index()].is_some()
-                        && !invalid_answer
-                        && evidence.iter().any(|e| {
-                            e.role == BatchRole::Brute
-                                && e.class == RunClass::ExitedZero
-                                && e.stdout_complete
-                        }),
+                    answer: if two_pass.is_some() {
+                        passes.oracle_success
+                    } else {
+                        interactive.is_none()
+                            && outputs[BatchRole::Brute.index()].is_some()
+                            && !invalid_answer
+                            && evidence.iter().any(|e| {
+                                e.role == BatchRole::Brute
+                                    && e.class == RunClass::ExitedZero
+                                    && e.stdout_complete
+                            })
+                    },
                     evidence: evidence.clone(),
                 });
             }

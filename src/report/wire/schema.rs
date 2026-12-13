@@ -933,6 +933,12 @@ pub(super) fn warning_run_id(v: &str) -> Result<Value> {
                     | "brute_checker"
                     | "candidate_interactor"
                     | "candidate_checker"
+                    | "brute_run1"
+                    | "brute_bridge"
+                    | "brute_run2"
+                    | "candidate_run1"
+                    | "candidate_bridge"
+                    | "candidate_run2"
             )
         {
             return Ok(s(v));

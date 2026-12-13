@@ -116,6 +116,7 @@ pub struct StressReport {
     pub replay: Option<ReplayReport>,
     pub schedule: Schedule,
     pub interactive: bool,
+    pub two_pass: bool,
     pub stop: Stop,
     pub counters: StressCounters,
     pub binaries_bytes: u64,
@@ -129,6 +130,7 @@ impl StressReport {
         Self {
             schedule,
             interactive: false,
+            two_pass: false,
             replay: None,
             stop: Stop {
                 reason: StopReason::Infrastructure,

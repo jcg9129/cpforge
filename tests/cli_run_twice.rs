@@ -124,25 +124,6 @@ const BRIDGE: &str =
 fn two_pass_refusals_happen_before_registration() {
     for (args, message) in [
         (vec!["run"], "run-twice needs cpf test"),
-        (vec!["stress", "--json"], "two-pass stress"),
-        (
-            vec![
-                "stress",
-                "--replay",
-                "f-0123456789abcdef0123456789abcdef-0-0",
-                "--json",
-            ],
-            "two-pass stress",
-        ),
-        (
-            vec![
-                "stress",
-                "--replay-binaries",
-                "f-0123456789abcdef0123456789abcdef-0-0",
-                "--json",
-            ],
-            "two-pass stress",
-        ),
         (vec!["interactor-test"], "interactor"),
         (vec!["cmd", "each", "--json"], "for_each_test"),
     ] {
@@ -522,4 +503,427 @@ fn later_test_handoffs_use_admission_ids_after_skipped_stages() {
     );
     assert_eq!(report["executions"][3]["run"], "r00001");
     assert_eq!(report["executions"][5]["run"], "r00003");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn stress_fixture(bridge: bool, checker: bool) -> Fixture {
+    let mut settings = String::from(
+        "[check]\nvalidator={sources=['validator.sh'],language='script',profile='simple'}\n",
+    );
+    if checker {
+        settings.push_str(
+            "kind='checker'\nchecker={sources=['checker.sh'],language='script',profile='simple'}\n",
+        );
+    }
+    settings.push_str("[check.run_twice]\n");
+    if bridge {
+        settings.push_str("bridge={sources=['bridge.sh'],language='script',profile='testlib'}\n");
+    }
+    if checker {
+        settings.push_str("checker_run1=true\n");
+    }
+    settings.push_str("[stress]\ngenerator={sources=['generator.sh'],language='script'}\nbrute={sources=['brute.sh'],language='script'}\n");
+    let solution = |side: &str, output: &str| {
+        format!(
+            "set -eu\nif [ \"$CPF_RUN\" = 1 ]; then test \"$(cat)\" = original; printf '{side}-first'; printf scratch > scratch; else test \"$CPF_RUN\" = 2; test ! -e scratch; test -z \"$(ls -A)\"; test \"$(cat)\" = '{prefix}{side}-first'; printf '{output}'; fi\n",
+            prefix = if bridge { "transformed:" } else { "" }
+        )
+    };
+    let f = Fixture::new(&settings, &solution("candidate", "wrong"));
+    f.write("problems/p/brute.sh", solution("brute", "answer"));
+    f.write(
+        "problems/p/generator.sh",
+        "set -eu\ntest -z \"${CPF_RUN:-}\"; test \"$1\" = 17; printf original\n",
+    );
+    f.write(
+        "problems/p/validator.sh",
+        "set -eu\ntest -z \"${CPF_RUN:-}\"; test \"$(cat)\" = original\n",
+    );
+    f.write("problems/p/bridge.sh", "set -eu\ntest -z \"${CPF_RUN:-}\"; test $# = 5; test \"$5\" = -appes; test \"$(cat \"$1\")\" = original; test ! -s \"$3\"; printf 'transformed:%s' \"$(cat \"$2\")\"; printf \"<result outcome='accepted'/>\" > \"$4\"\n");
+    f.write("problems/p/checker.sh", "set -eu\ntest -z \"${CPF_RUN:-}\"; test $# = 4; test \"$(cat \"$1\")\" = original; test \"$(cat \"$3\")\" = answer; if [ \"$(cat \"$4\")\" = brute-first ]; then test \"$(cat \"$2\")\" = answer; else test \"$(cat \"$4\")\" = candidate-first; test \"$(cat \"$2\")\" = wrong; exit 1; fi\n");
+    f
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn stress_search(f: &Fixture, code: i32) -> Value {
+    let output = f.run(
+        &["stress", "--seed", "17", "--iterations", "1", "--json"],
+        code,
+    );
+    cpforge::report::wire::read::read_document_kind(&output.stdout).unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["stress"]["shape"], "run_twice");
+    report
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn stress_two_pass_shapes_save_separate_captures_and_trusted_answer() {
+    for bridge in [false, true] {
+        for checker in [false, true] {
+            let f = stress_fixture(bridge, checker);
+            let report = stress_search(&f, 1);
+            let failure = &report["stress"]["failures"][0];
+            assert_eq!(failure["class"], "candidate_failure");
+            assert_eq!(failure["saved"]["kind"], "promoted");
+            if !checker {
+                let aggregate = report["stress"]["classes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|class| class["class"] == "candidate_failure")
+                    .unwrap();
+                assert_eq!(aggregate["diagnostics"][0]["source"], "compare_diag");
+            }
+            let saved = f.path(failure["saved"]["path"].as_str().unwrap());
+            let manifest: toml_edit::DocumentMut = fs::read_to_string(saved.join("failure.toml"))
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert_eq!(manifest["shape"].as_str(), Some("run_twice"));
+            assert_eq!(manifest["answer"].as_str(), Some("out/brute_run2"));
+            assert_eq!(
+                fs::read(saved.join("out").join("brute_run2")).unwrap(),
+                b"answer"
+            );
+            let expected: Vec<_> = [
+                "generator",
+                "validator",
+                "brute_run1",
+                "brute_bridge",
+                "brute_run2",
+                "brute_checker",
+                "candidate_run1",
+                "candidate_bridge",
+                "candidate_run2",
+                "candidate_checker",
+            ]
+            .into_iter()
+            .filter(|role| {
+                (bridge || !role.ends_with("bridge")) && (checker || !role.ends_with("checker"))
+            })
+            .collect();
+            let runs = manifest["run"].as_array_of_tables().unwrap();
+            assert_eq!(report["stress"]["runs"], expected.len().to_string());
+            assert_eq!(
+                runs.iter()
+                    .map(|r| r["role"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            for (run, wire) in runs.iter().zip(failure["runs"].as_array().unwrap()) {
+                let role = run["role"].as_str().unwrap();
+                let pass = if role.ends_with("run1") {
+                    Some(1)
+                } else if role.ends_with("run2") {
+                    Some(2)
+                } else {
+                    None
+                };
+                assert_eq!(run.get("pass").and_then(toml_edit::Item::as_integer), pass);
+                assert_eq!(wire["pass"].as_i64(), pass);
+                let stage = if role.starts_with("brute_run") {
+                    "brute"
+                } else if role.starts_with("candidate_run") {
+                    "run"
+                } else if role.ends_with("bridge") {
+                    "bridge"
+                } else if role.ends_with("checker") {
+                    "checker"
+                } else {
+                    role
+                };
+                assert_eq!(run["stage"].as_str(), Some(stage));
+                if role != "generator" {
+                    assert!(saved.join("out").join(role).is_file());
+                }
+                assert!(saved.join("err").join(role).is_file());
+            }
+            if bridge {
+                assert!(saved.join("bin").join("bridge").join("bridge.sh").is_file());
+            }
+            let listed: Value =
+                serde_json::from_slice(&f.run(&["stress", "ls", "--json"], 0).stdout).unwrap();
+            assert_eq!(listed["entries"][0]["state"], "valid", "{listed}");
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn stress_bridge_failures_and_oracle_self_check_gate_candidate() {
+    for (first, bridge_script, checker_script, class, role) in [
+        (
+            "brute-first",
+            "reject",
+            None,
+            "oracle_failure",
+            "brute_bridge",
+        ),
+        (
+            "brute-first",
+            "crash",
+            None,
+            "judge_failure",
+            "brute_bridge",
+        ),
+        (
+            "candidate-first",
+            "reject",
+            None,
+            "candidate_failure",
+            "candidate_bridge",
+        ),
+        (
+            "unused",
+            "pass",
+            Some("exit 1\n"),
+            "oracle_failure",
+            "brute_checker",
+        ),
+    ] {
+        let f = stress_fixture(true, true);
+        if let Some(script) = checker_script {
+            f.write("problems/p/checker.sh", script);
+        }
+        if bridge_script != "pass" {
+            let failure = if bridge_script == "crash" {
+                "kill -KILL $$"
+            } else {
+                "printf \"<result outcome='wrong-answer'/>\" > \"$4\"; exit 1"
+            };
+            f.write("problems/p/bridge.sh", format!("set -eu\nif [ \"$(cat \"$2\")\" = '{first}' ]; then {failure}; fi\nprintf 'transformed:%s' \"$(cat \"$2\")\"; printf \"<result outcome='accepted'/>\" > \"$4\"\n"));
+        }
+        let report = stress_search(&f, if class == "candidate_failure" { 1 } else { 5 });
+        let failure = &report["stress"]["failures"][0];
+        assert_eq!(failure["class"], class);
+        assert_eq!(failure["role"], role);
+        let saved = f.path(failure["saved"]["path"].as_str().unwrap());
+        let manifest: toml_edit::DocumentMut = fs::read_to_string(saved.join("failure.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        if first != "candidate-first" {
+            assert!(
+                failure["runs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|r| !r["role"].as_str().unwrap().starts_with("candidate"))
+            );
+            assert!(manifest.get("answer").is_none());
+        }
+        let listed: Value =
+            serde_json::from_slice(&f.run(&["stress", "ls", "--json"], 0).stdout).unwrap();
+        assert_eq!(listed["entries"][0]["state"], "valid", "{listed}");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn stress_replay_restarts_both_passes_and_preserves_one_bridge() {
+    let f = stress_fixture(true, true);
+    let saved = stress_search(&f, 1);
+    let failure = &saved["stress"]["failures"][0];
+    let id = failure["id"].as_str().unwrap();
+    for binaries in [false, true] {
+        let output = f.run(
+            &[
+                "stress",
+                if binaries {
+                    "--replay-binaries"
+                } else {
+                    "--replay"
+                },
+                id,
+                "--json",
+            ],
+            1,
+        );
+        cpforge::report::wire::read::read_document_kind(&output.stdout).unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["stress"]["replay"]["reproduced"], true);
+        assert_eq!(report["stress"]["replay"]["from_input"], true);
+        assert_eq!(report["stress"]["runs"], "9");
+        assert_eq!(report["stress"]["stop"]["reason"], "replay");
+        let job = f.path(report["job"]["dir"].as_str().unwrap());
+        assert!(!job.join("iterations").join("0.generator").exists());
+        for role in [
+            "brute_run1",
+            "brute_bridge",
+            "brute_run2",
+            "brute_checker",
+            "candidate_run1",
+            "candidate_bridge",
+            "candidate_run2",
+            "candidate_checker",
+        ] {
+            assert!(
+                job.join("iterations")
+                    .join(format!("0.{role}"))
+                    .join("record.json")
+                    .is_file()
+            );
+        }
+        if binaries {
+            assert!(report["executions"].as_array().unwrap().is_empty());
+        }
+    }
+    let directory = f.path(failure["saved"]["path"].as_str().unwrap());
+    let path = directory.join("failure.toml");
+    let mut manifest: toml_edit::DocumentMut = fs::read_to_string(&path).unwrap().parse().unwrap();
+    for build in manifest["build"]
+        .as_array_of_tables_mut()
+        .unwrap()
+        .iter_mut()
+    {
+        if build["role"].as_str() == Some("bridge") {
+            build.remove("program");
+            build["omitted"] = toml_edit::value("io");
+        }
+    }
+    let files: Vec<_> = manifest["file"]
+        .as_array_of_tables()
+        .unwrap()
+        .iter()
+        .filter(|file| !file["path"].as_str().unwrap().starts_with("bin/bridge/"))
+        .cloned()
+        .collect();
+    let tables = manifest["file"].as_array_of_tables_mut().unwrap();
+    tables.clear();
+    for file in files {
+        tables.push(file);
+    }
+    fs::write(path, manifest.to_string()).unwrap();
+    let listed: Value =
+        serde_json::from_slice(&f.run(&["stress", "ls", "--json"], 0).stdout).unwrap();
+    assert_eq!(listed["entries"][0]["state"], "valid");
+    let refusal = f.run(&["stress", "--replay-binaries", id, "--json"], 7);
+    assert!(String::from_utf8_lossy(&refusal.stdout).contains("bridge"));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn stress_builds_each_role_once_with_bridge_before_generator() {
+    let f = stress_fixture(true, true);
+    let workspace = fs::read_to_string(f.path("cpforge.toml"))
+        .unwrap()
+        .replace("build=false", "artifacts={file='program.sh'}")
+        .replace("argv=['sh','{source}']", "argv=['sh','{artifact}']");
+    f.write("cpforge.toml", format!("{workspace}\n[languages.script.build]\nargv=['sh','-c','cp \"$1\" \"$2\"','copy','{{source}}','{{artifact}}']\n"));
+    let report = stress_search(&f, 1);
+    let roles: Vec<_> = report["executions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            assert_eq!(e["stage"], "build");
+            assert_eq!(e["summary"]["class"]["kind"], "exited_zero");
+            if e["role"]["kind"] == "build" {
+                "candidate"
+            } else {
+                e["role"]["role"].as_str().unwrap()
+            }
+        })
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            "candidate",
+            "checker",
+            "validator",
+            "bridge",
+            "generator",
+            "brute"
+        ]
+    );
+    let saved = f.path(
+        report["stress"]["failures"][0]["saved"]["path"]
+            .as_str()
+            .unwrap(),
+    );
+    let manifest: toml_edit::DocumentMut = fs::read_to_string(saved.join("failure.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        manifest["build"]
+            .as_array_of_tables()
+            .unwrap()
+            .iter()
+            .map(|b| b["role"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        roles
+    );
+    assert!(
+        saved
+            .join("bin")
+            .join("bridge")
+            .join("program.sh")
+            .is_file()
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn stress_main_checker_ignores_catalog_comparator_override() {
+    let f = stress_fixture(false, true);
+    let catalog = fs::read_to_string(f.path("problems/p/tests.toml")).unwrap();
+    f.write(
+        "problems/p/tests.toml",
+        format!("{catalog}\ncheck={{compare={{tokens=true}}}}\n"),
+    );
+    let report = stress_search(&f, 1);
+    assert_eq!(report["stress"]["effective_judge"]["kind"], "checker");
+    assert_eq!(report["stress"]["failures"][0]["role"], "candidate_checker");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn stress_constructive_two_pass_checker_gets_empty_answer_and_own_run1() {
+    let f = stress_fixture(false, true);
+    let problem = fs::read_to_string(f.path("problems/p/problem.toml"))
+        .unwrap()
+        .replace("[check]\n", "[check]\nanswer='none'\n")
+        .replace("brute={sources=['brute.sh'],language='script'}\n", "");
+    f.write("problems/p/problem.toml", problem);
+    f.write("problems/p/checker.sh", "set -eu\ntest $# = 4; test ! -s \"$3\"; test \"$(cat \"$4\")\" = candidate-first; test \"$(cat \"$2\")\" = wrong\n");
+    let report = stress_search(&f, 0);
+    assert_eq!(report["stress"]["runs"], "5");
+    assert_eq!(report["stress"]["classes"][0]["class"], "passed");
+    assert!(report["stress"]["failures"].as_array().unwrap().is_empty());
+    let human = f.run(&["stress", "--seed", "17", "--iterations", "1"], 0);
+    let text = String::from_utf8_lossy(&human.stderr);
+    for role in ["candidate_run1", "candidate_run2", "candidate_checker"] {
+        assert!(text.contains(role), "{text}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn two_pass_stress_modes_refuse_before_registration_on_windows() {
+    let f = Fixture::new(
+        "[stress]\ngenerator={sources=['generator.sh'],language='script'}\nbrute={sources=['brute.sh'],language='script'}\n",
+        SOLUTION,
+    );
+    f.write("problems/p/generator.sh", "printf original\n");
+    f.write("problems/p/brute.sh", SOLUTION);
+    for args in [
+        vec!["stress", "--json"],
+        vec![
+            "stress",
+            "--replay",
+            "f-0123456789abcdef0123456789abcdef-0-0",
+            "--json",
+        ],
+        vec![
+            "stress",
+            "--replay-binaries",
+            "f-0123456789abcdef0123456789abcdef-0-0",
+            "--json",
+        ],
+    ] {
+        f.run(&args, 10);
+        f.no_job();
+    }
 }

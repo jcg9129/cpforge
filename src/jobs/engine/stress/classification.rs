@@ -257,7 +257,7 @@ pub fn classify_batch(evidence: &BatchEvidence<'_>, cancelled: Option<BatchRole>
     }
 }
 
-fn judge_reason(reason: report::JudgeReason) -> &'static str {
+pub(super) fn judge_reason(reason: report::JudgeReason) -> &'static str {
     use report::JudgeReason as R;
     match reason {
         R::DeclaredFail => "declared_fail",

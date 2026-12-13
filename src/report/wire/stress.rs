@@ -76,6 +76,9 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
             ),
         ]));
     }
+    if timing.len() > 10 {
+        return Err(Error("stress timing exceeds bound"));
+    }
     let failures = checked_array(&v.failures, 20, |failure| {
         let saved = match failure.saved {
             SaveOutcome::NotSaved(reason) => {
@@ -120,10 +123,11 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
             ("saved", saved),
             (
                 "runs",
-                checked_array(&failure.runs, 8, |(role, class)| {
+                checked_array(&failure.runs, 10, |(role, class)| {
                     Ok(obj([
                         ("role", s(role.token())),
                         ("class", run::class(class)?),
+                        ("pass", opt(role.pass(), n)),
                         (
                             "record",
                             failure
@@ -159,7 +163,9 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
         ),
         (
             "shape",
-            s(if v.interactive {
+            s(if v.two_pass {
+                "run_twice"
+            } else if v.interactive {
                 "interactive"
             } else {
                 "batch"

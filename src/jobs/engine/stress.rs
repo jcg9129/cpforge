@@ -29,6 +29,7 @@ pub use promotion::Binaries;
 pub(crate) use promotion::FailureSaver;
 pub use report::*;
 mod retirement;
+mod two_pass;
 pub use classification::*;
 pub use retirement::*;
 
@@ -36,7 +37,7 @@ use super::CancelState;
 use crate::report::{InternalFailure, InternalLocus, Invariant};
 
 const BATCH_RUNS: usize = 5;
-const ROLE_SLOTS: usize = 9;
+pub(crate) const ROLE_SLOTS: usize = 15;
 const CLASSES: usize = 8;
 const SAVE_ATTEMPTS: u64 = 20;
 
@@ -52,6 +53,12 @@ pub enum BatchRole {
     BruteChecker,
     CandidateInteractor,
     CandidateChecker,
+    BruteRun1,
+    BruteBridge,
+    BruteRun2,
+    CandidateRun1,
+    CandidateBridge,
+    CandidateRun2,
 }
 
 impl BatchRole {
@@ -63,21 +70,42 @@ impl BatchRole {
         Self::Checker,
     ];
 
+    pub const TWO_PASS: [Self; 10] = [
+        Self::Generator,
+        Self::Validator,
+        Self::BruteRun1,
+        Self::BruteBridge,
+        Self::BruteRun2,
+        Self::BruteChecker,
+        Self::CandidateRun1,
+        Self::CandidateBridge,
+        Self::CandidateRun2,
+        Self::CandidateChecker,
+    ];
+
     pub const ORDER: [Self; ROLE_SLOTS] = [
         Self::Generator,
         Self::Validator,
         Self::Brute,
         Self::BruteInteractor,
+        Self::BruteRun1,
+        Self::BruteBridge,
+        Self::BruteRun2,
         Self::BruteChecker,
         Self::Candidate,
         Self::CandidateInteractor,
+        Self::CandidateRun1,
+        Self::CandidateBridge,
+        Self::CandidateRun2,
         Self::CandidateChecker,
         Self::Checker,
     ];
 
     pub fn stage_token(self) -> &'static str {
         match self {
-            Self::Candidate => "run",
+            Self::Candidate | Self::CandidateRun1 | Self::CandidateRun2 => "run",
+            Self::BruteRun1 | Self::BruteRun2 => "brute",
+            Self::BruteBridge | Self::CandidateBridge => "bridge",
             Self::BruteInteractor | Self::CandidateInteractor => "interactor",
             Self::BruteChecker | Self::CandidateChecker => "checker",
             role => role.token(),
@@ -95,6 +123,33 @@ impl BatchRole {
             Self::BruteChecker => "brute_checker",
             Self::CandidateInteractor => "candidate_interactor",
             Self::CandidateChecker => "candidate_checker",
+            Self::BruteRun1 => "brute_run1",
+            Self::BruteBridge => "brute_bridge",
+            Self::BruteRun2 => "brute_run2",
+            Self::CandidateRun1 => "candidate_run1",
+            Self::CandidateBridge => "candidate_bridge",
+            Self::CandidateRun2 => "candidate_run2",
+        }
+    }
+
+    pub fn pass(self) -> Option<u32> {
+        match self {
+            Self::BruteRun1 | Self::CandidateRun1 => Some(1),
+            Self::BruteRun2 | Self::CandidateRun2 => Some(2),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn build_role(self) -> Option<crate::report::RoleName> {
+        use crate::report::RoleName as R;
+        match self {
+            Self::Generator => Some(R::Generator),
+            Self::Validator => Some(R::Validator),
+            Self::Brute | Self::BruteRun1 | Self::BruteRun2 => Some(R::Brute),
+            Self::Checker | Self::BruteChecker | Self::CandidateChecker => Some(R::Checker),
+            Self::BruteInteractor | Self::CandidateInteractor => Some(R::Interactor),
+            Self::BruteBridge | Self::CandidateBridge => Some(R::Bridge),
+            Self::Candidate | Self::CandidateRun1 | Self::CandidateRun2 => None,
         }
     }
 
@@ -116,6 +171,12 @@ impl BatchRole {
             Self::BruteChecker => 6,
             Self::CandidateInteractor => 7,
             Self::CandidateChecker => 8,
+            Self::BruteRun1 => 9,
+            Self::BruteBridge => 10,
+            Self::BruteRun2 => 11,
+            Self::CandidateRun1 => 12,
+            Self::CandidateBridge => 13,
+            Self::CandidateRun2 => 14,
         }
     }
 }
@@ -180,6 +241,59 @@ impl<T> BatchTemplates<T> {
         }
     }
 
+    pub fn two_pass(mut self, bridge: Option<RunTemplate<T>>) -> Result<Self, AdmissionError>
+    where
+        T: Clone,
+    {
+        let brute = self.roles[BatchRole::Brute.index()].take();
+        let candidate = self.roles[BatchRole::Candidate.index()].take();
+        let checker = self.roles[BatchRole::Checker.index()].take();
+        for (side, solution) in [
+            (
+                [
+                    BatchRole::BruteRun1,
+                    BatchRole::BruteBridge,
+                    BatchRole::BruteRun2,
+                    BatchRole::BruteChecker,
+                ],
+                brute,
+            ),
+            (
+                [
+                    BatchRole::CandidateRun1,
+                    BatchRole::CandidateBridge,
+                    BatchRole::CandidateRun2,
+                    BatchRole::CandidateChecker,
+                ],
+                candidate,
+            ),
+        ] {
+            if let Some(solution) = solution {
+                for (_, role) in crate::jobs::plan::two_pass_stages(bridge.is_some()) {
+                    use crate::jobs::plan::ExecutionRole;
+                    let (slot, template) = match role {
+                        ExecutionRole::Pass(1) => (side[0], Some(solution.clone())),
+                        ExecutionRole::Judge(crate::report::RoleName::Bridge) => {
+                            (side[1], bridge.clone())
+                        }
+                        ExecutionRole::Pass(2) => (side[2], Some(solution.clone())),
+                        _ => unreachable!("two-pass stage plan"),
+                    };
+                    self.roles[slot.index()] = template;
+                }
+                self.roles[side[3].index()] = checker.clone();
+            }
+        }
+        self.runs = self.roles.iter().flatten().count() as u64;
+        self.captured_bytes = self
+            .roles
+            .iter()
+            .flatten()
+            .try_fold(0u64, |n, r| n.checked_add(r.capture_bound))
+            .ok_or(AdmissionError::CaptureBound)?;
+        Ok(self)
+    }
+
     pub fn interactive(mut self, interactor: RunTemplate<T>) -> Result<Self, AdmissionError>
     where
         T: Clone,
@@ -218,17 +332,13 @@ impl<T> BatchTemplates<T> {
         candidate: RunTemplate<T>,
         checker: Option<RunTemplate<T>>,
     ) -> Result<Self, AdmissionError> {
-        let roles = [
-            Some(generator),
-            validator,
-            brute,
-            Some(candidate),
-            checker,
-            None,
-            None,
-            None,
-            None,
-        ];
+        let mut roles = std::array::from_fn(|_| None);
+        for (index, role) in [Some(generator), validator, brute, Some(candidate), checker]
+            .into_iter()
+            .enumerate()
+        {
+            roles[index] = role;
+        }
         let mut captured_bytes = 0u64;
         let mut runs = 0;
         for role in roles.iter().flatten() {

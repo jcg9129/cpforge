@@ -1233,15 +1233,6 @@ fn plan_invocation(
                 kind: r.problem_kind.clone(),
                 dir: p.dir.clone(),
             });
-    if presentation
-        .as_ref()
-        .is_some_and(|r| r.problem_kind == "run_twice")
-        && command.kind() == JobKind::Stress
-    {
-        return Err(Error::Config(
-            "two-pass stress is unsupported in this version".into(),
-        ));
-    }
     if let Some(selected) = &selected {
         request = selected.config_request(request);
     }
@@ -1270,11 +1261,6 @@ fn plan_invocation(
     {
         if command.kind() == JobKind::Run {
             return Err(Error::Config("run-twice needs cpf test".into()));
-        }
-        if command.kind() == JobKind::Stress {
-            return Err(Error::Config(
-                "two-pass stress is unsupported in this version".into(),
-            ));
         }
         if command.declared_solution().is_some() {
             return Err(Error::Config(

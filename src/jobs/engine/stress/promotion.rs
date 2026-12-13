@@ -60,6 +60,7 @@ pub(crate) struct FailureSaver {
     source: [u8; 32],
     judge: Option<[u8; 32]>,
     check_kind: &'static str,
+    two_pass: bool,
     programs: Vec<Program>,
     pub(super) binaries_bytes: u64,
     pub(super) binaries: Binaries,
@@ -167,6 +168,7 @@ impl FailureSaver {
             sequence: ready.sequence.clone(),
             source: judging.fingerprints.expect("stress fingerprints").0,
             judge: judging.judge_fingerprint,
+            two_pass: judging.check.run_twice.is_some(),
             check_kind: if judging.check.interactive.is_some() {
                 "interactive"
             } else if judging.check.checker.is_some() {
@@ -383,7 +385,9 @@ impl FailureSaver {
             ("arch", std::env::consts::ARCH.to_owned()),
             (
                 "shape",
-                if self.check_kind == "interactive" {
+                if self.two_pass {
+                    "run_twice"
+                } else if self.check_kind == "interactive" {
                     "interactive"
                 } else {
                     "batch"
@@ -412,7 +416,11 @@ impl FailureSaver {
             doc["judge"] = value(hex(&judge));
         }
         if iteration.answer {
-            doc["answer"] = value("out/brute");
+            doc["answer"] = value(if self.two_pass {
+                "out/brute_run2"
+            } else {
+                "out/brute"
+            });
         }
         doc["seeds"]["generator"] = value(iteration.seed.to_string());
         if let Some(seeds) = &iteration.seeds {
@@ -432,6 +440,9 @@ impl FailureSaver {
             let mut table = Table::new();
             table["role"] = value(run.id.role.token());
             table["stage"] = value(run.id.role.stage_token());
+            if let Some(pass) = run.id.role.pass() {
+                table["pass"] = value(i64::from(pass));
+            }
             let mut argv = Array::new();
             if let Some(encoded) = &run.encoded_spec {
                 let spec: serde_json::Value =
@@ -473,6 +484,7 @@ impl FailureSaver {
                         {
                             Some(format!("out/{}", run.id.role.token()))
                         }
+                        _ if self.two_pass => Some(format!("out/{}", run.id.role.token())),
                         _ => None,
                     },
                 ),

@@ -759,11 +759,11 @@ impl<'probe> Engine<'probe> {
                 assert_eq!(predecessor.test, pass2.test, "pass 2 predecessor");
                 staged.insert(
                     pass2.index,
-                    vec![crate::jobs::roles::StagedFile {
-                        source: Some(predecessor.layout.stdout.clone()),
-                        destination: pass2.layout.dir.join("input"),
-                        bytes: None,
-                    }],
+                    vec![crate::jobs::roles::StagedFile::pass_input(
+                        &pass2.layout.dir,
+                        Some(predecessor.layout.stdout.clone()),
+                        None,
+                    )],
                 );
             }
         }
@@ -892,7 +892,7 @@ impl<'probe> Engine<'probe> {
         let planned_count = (plan.len() + after_test.len()) as u32;
         persistence.configure(
             if kind == JobKind::Stress {
-                6 + 8 * 21
+                6 + 10 * 21
             } else {
                 planned_count
             },
@@ -2443,14 +2443,31 @@ impl Context<'_> {
                 {
                     args.push(cwd.join("input").into())
                 }
-                BatchRole::Checker => {
+                BatchRole::Checker
+                | BatchRole::BruteChecker
+                | BatchRole::CandidateChecker
+                | BatchRole::BruteBridge
+                | BatchRole::CandidateBridge => {
                     args.extend([
                         cwd.join("input").into(),
                         cwd.join("output").into(),
                         cwd.join("answer").into(),
                     ]);
-                    if iteration.checker_profile == report::JudgeProfile::Testlib {
+                    if iteration.checker_profile == report::JudgeProfile::Testlib
+                        || matches!(
+                            iteration.id.role,
+                            BatchRole::BruteBridge | BatchRole::CandidateBridge
+                        )
+                    {
                         args.extend([cwd.join("report").into(), "-appes".into()]);
+                    }
+                    if iteration.checker_run1
+                        && matches!(
+                            iteration.id.role,
+                            BatchRole::BruteChecker | BatchRole::CandidateChecker
+                        )
+                    {
+                        args.push(cwd.join("run1").into());
                     }
                 }
                 _ => {}

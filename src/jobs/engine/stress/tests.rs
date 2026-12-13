@@ -1568,3 +1568,62 @@ fn stress_verdict_precedence_and_exit_rows() {
     assert_eq!(report.verdict(V::Succeeded, false), V::Infrastructure);
     assert_eq!(report.verdict(V::Succeeded, true), V::InternalError);
 }
+
+#[test]
+fn two_pass_admission_orders_ten_runs_and_reserves_all_counters() {
+    let templates = templates()
+        .two_pass(Some(
+            RunTemplate::new(BatchRole::BruteBridge, 4096, 1024).unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(templates.runs, 10);
+    assert_eq!(templates.captured_bytes, 10 * 5120);
+    let mut admission = StressAdmission::new(
+        templates,
+        Schedule::Search {
+            start_seed: 0,
+            budget: SearchBudget {
+                iterations: 1,
+                time: Duration::from_secs(60),
+            },
+            keep_going: false,
+        },
+        CancelState::new(),
+        true,
+        Box::<Clock>::default(),
+    )
+    .unwrap();
+    let mut live = admission.admit().unwrap();
+    let mut tokens = Vec::new();
+    while let Some(run) = live.admit_run().unwrap() {
+        tokens.push(run.id.role.token());
+        live.record_finalized(RunCompletion {
+            started: true,
+            captured_bytes: 5120,
+            gate: RunGate::Continue,
+            retention_refused: false,
+        })
+        .unwrap();
+    }
+    assert_eq!(
+        tokens,
+        [
+            "generator",
+            "validator",
+            "brute_run1",
+            "brute_bridge",
+            "brute_run2",
+            "brute_checker",
+            "candidate_run1",
+            "candidate_bridge",
+            "candidate_run2",
+            "candidate_checker"
+        ]
+    );
+    live.begin_retirement(IterationClass::Passed)
+        .unwrap()
+        .complete(None, false)
+        .unwrap();
+    assert_eq!(admission.counters().runs_started, 10);
+    assert_eq!(admission.counters().captured_bytes, 51200);
+}

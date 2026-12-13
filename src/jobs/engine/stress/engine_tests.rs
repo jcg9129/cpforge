@@ -84,6 +84,8 @@ struct Script {
     /// The last generator argument of every generator run, in order.
     seeds: Vec<std::ffi::OsString>,
     record_seeds: bool,
+    observe_passes: bool,
+    pass_environments: Vec<(BatchRole, Option<std::ffi::OsString>)>,
     capture_sizes: Option<(usize, usize)>,
     slots: bool,
     holders: Vec<Holder>,
@@ -132,6 +134,17 @@ impl Executor for Script {
                 }
             }
             self.calls += 1;
+            if self.observe_passes {
+                self.pass_environments.push((
+                    id.role,
+                    spec.resolved
+                        .environment
+                        .iter()
+                        .find(|(key, _)| key == "CPF_RUN")
+                        .map(|(_, value)| value.clone()),
+                ));
+            }
+
             if self.measure_tail && id.iteration == 2 {
                 self.tail_spec_bytes += report::wire::encode_spec(&spec.wire_spec()).unwrap().len();
             }
@@ -2001,6 +2014,14 @@ fn stress_report_encodes_every_role_and_other_kinds_refuse_stress_roles() {
 }
 
 fn saving_fixture(f: &Fixture, iterations: u64) -> (ReadyExecutionJob<'static>, StressRequest) {
+    saving_fixture_for_shape(f, iterations, false)
+}
+
+fn saving_fixture_for_shape(
+    f: &Fixture,
+    iterations: u64,
+    two_pass: bool,
+) -> (ReadyExecutionJob<'static>, StressRequest) {
     use crate::config::{ConfigRequest, Environment, Operation, load_config};
     f.write("problem/main.py", "source\n");
     f.write("problem/gen.py", "generator\n");
@@ -2008,6 +2029,17 @@ fn saving_fixture(f: &Fixture, iterations: u64) -> (ReadyExecutionJob<'static>, 
     f.write("problem/val.py", "validator\n");
     f.write("problem/check.py", "checker\n");
     let target = f.target("python", "\n[check]\nkind = 'checker'\nvalidator = { sources = ['val.py'], language = 'python', profile = 'simple' }\nchecker = { sources = ['check.py'], language = 'python', profile = 'simple' }\n[stress]\ngenerator = { sources = ['gen.py'], language = 'python' }\nbrute = { sources = ['brute.py'], language = 'python' }\n");
+    if two_pass {
+        let path = f.path("problem/problem.toml");
+        let text = fs::read_to_string(&path)
+            .unwrap()
+            .replace("id = 'local:p'", "id = 'local:p'\nkind = 'run_twice'")
+            .replace(
+                "[stress]",
+                "[check.run_twice]\nchecker_run1 = true\n[stress]",
+            );
+        fs::write(path, text).unwrap();
+    }
     let loaded = load_config(&ConfigRequest {
         environment: Environment::default(),
         platform: Platform::host(),
@@ -2029,8 +2061,17 @@ fn saving_fixture(f: &Fixture, iterations: u64) -> (ReadyExecutionJob<'static>, 
             &f.path("problem"),
         )
         .unwrap();
-    let ready = prepare_job(registered, frozen, &target, f.inputs(&Tools)).unwrap();
+    let mut inputs = f.inputs(&Tools);
+    if two_pass {
+        inputs.report.problem_kind = "run_twice".into();
+    }
+    let ready = prepare_job(registered, frozen, &target, inputs).unwrap();
     let mut request = request(&ready, iterations, true);
+    if two_pass {
+        request.templates = request.templates.two_pass(None).unwrap();
+        request.two_pass = loaded.judging().unwrap().unwrap().run_twice.clone();
+    }
+
     let ready: ReadyExecutionJob<'static> = ready.into();
     request.saver = Some(Box::new(FailureSaver::prepare(&ready).unwrap()));
     (ready, request)
@@ -2439,3 +2480,156 @@ fn retirement_orders_r1_through_r11_before_next_admission() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "interactive_engine_tests.rs"]
 mod interactive;
+
+#[test]
+fn two_pass_engine_injects_only_passes_and_gates_candidate_on_self_check() {
+    run_test(move || async move {
+        for reject in [false, true] {
+            let f = Fixture::new();
+            let ready = ready(&f, "python", 0, &Tools);
+            let budget = ready.budget.clone();
+            let mut req = request(&ready, 1, true);
+            req.templates = req.templates.two_pass(None).unwrap();
+            req.two_pass = Some(Box::new(crate::config::RunTwiceSettings {
+                bridge: None,
+                checker_run1: true,
+            }));
+            let mut persistence = JobPersistence::new(&ready).unwrap();
+            let mut executor = Script {
+                observe_passes: true,
+                fail: reject.then_some(id(0, BatchRole::BruteChecker)),
+                ..Default::default()
+            };
+            let report = Engine::stress(ready, req)
+                .unwrap()
+                .run_stress(&mut executor, &mut persistence, &mut NoRetirementHooks)
+                .await;
+            let expected = if reject { 5 } else { 8 };
+            assert_eq!(stress(&report).counters.runs_started, expected);
+            assert_eq!(stress(&report).counters.retired, 1);
+            assert_eq!(
+                stress(&report).counters.classes[if reject { 3 } else { 0 }],
+                1
+            );
+            let roles: Vec<_> = executor
+                .pass_environments
+                .iter()
+                .map(|(role, value)| {
+                    assert_eq!(*value, role.pass().map(|pass| pass.to_string().into()));
+                    role.token()
+                })
+                .collect();
+            assert_eq!(
+                &roles[..5],
+                [
+                    "generator",
+                    "validator",
+                    "brute_run1",
+                    "brute_run2",
+                    "brute_checker"
+                ]
+            );
+            if reject {
+                let failure = &stress(&report).failures[0];
+                assert_eq!(failure.decision.class, IterationClass::OracleFailure);
+                assert_eq!(failure.decision.role, Some(BatchRole::BruteChecker));
+                assert_eq!(report.data().details.pre_delivery_exit.code, 5);
+            } else {
+                assert_eq!(
+                    &roles[5..],
+                    ["candidate_run1", "candidate_run2", "candidate_checker"]
+                );
+                assert_eq!(report.data().details.pre_delivery_exit.code, 0);
+            }
+            wire(&report);
+            drop((report, persistence, executor));
+            released_budget(&budget).await;
+        }
+    });
+}
+
+#[test]
+fn two_pass_engine_replays_a_saved_failure_from_original_input() {
+    run_test(move || async move {
+        let f = Fixture::new();
+        let (ready, req) = saving_fixture_for_shape(&f, 1, true);
+        let budget = ready.budget.clone();
+        let mut persistence = JobPersistence::for_execution(&ready, None).unwrap();
+        let mut executor = Script {
+            fail: Some(id(0, BatchRole::CandidateRun2)),
+            ..Default::default()
+        };
+        let report = Engine::stress(ready, req)
+            .unwrap()
+            .run_stress(&mut executor, &mut persistence, &mut NoRetirementHooks)
+            .await;
+        let failure_id = stress(&report).failures[0].id.to_string();
+        assert_eq!(stress(&report).failures[0].saved, SaveOutcome::Promoted);
+        let (saved, failure) =
+            crate::storage::stress_failures::load(&f.path("problem"), "local:p", &failure_id)
+                .unwrap();
+        assert_eq!(failure.shape, "run_twice");
+        assert_eq!(failure.answer.as_deref(), Some("out/brute_run2"));
+        drop((report, persistence, executor));
+        released_budget(&budget).await;
+
+        let ready = super::ready(&f, "python", 0, &Tools);
+        let budget = ready.budget.clone();
+        let input = ready.dir.join("inputs").join("replay").join("input");
+        fs::create_dir_all(input.parent().unwrap()).unwrap();
+        failure
+            .copy_verified(&saved, "input", |mut reader| {
+                let mut file = fs::File::create(&input)?;
+                std::io::copy(&mut reader, &mut file)
+            })
+            .unwrap();
+        let mut req = request(&ready, 1, true);
+        req.templates = req.templates.two_pass(None).unwrap();
+        req.two_pass = Some(Box::new(crate::config::RunTwiceSettings {
+            bridge: None,
+            checker_run1: true,
+        }));
+        req.schedule = Schedule::Replay {
+            iteration: failure.iteration,
+            seed: failure.seed,
+        };
+        req.input = Some((input, 4));
+        req.replay = Some(ReplayReport {
+            of: failure_id,
+            original_class: failure.class,
+            reproduced: false,
+            from_input: true,
+            binaries: false,
+        });
+        let mut persistence = JobPersistence::new(&ready).unwrap();
+        let mut executor = Script {
+            observe_passes: true,
+            fail: Some(id(0, BatchRole::CandidateRun2)),
+            ..Default::default()
+        };
+        let report = Engine::stress(ready, req)
+            .unwrap()
+            .run_stress(&mut executor, &mut persistence, &mut NoRetirementHooks)
+            .await;
+        assert!(stress(&report).replay.as_ref().unwrap().reproduced);
+        assert_eq!(stress(&report).stop.reason, StopReason::Replay);
+        assert_eq!(stress(&report).counters.runs_started, 6);
+        assert_eq!(
+            executor
+                .pass_environments
+                .iter()
+                .map(|(role, _)| role.token())
+                .collect::<Vec<_>>(),
+            [
+                "validator",
+                "brute_run1",
+                "brute_run2",
+                "brute_checker",
+                "candidate_run1",
+                "candidate_run2"
+            ]
+        );
+        drop((report, persistence, executor));
+        released_budget(&budget).await;
+    });
+}

@@ -1179,9 +1179,8 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         source: "compare_diag",
         text: r::JudgeText::new(&[b'"'; 4096], 1024),
     };
-    let records = BatchRole::ORDER
+    let records = BatchRole::TWO_PASS
         .into_iter()
-        .filter(|role| *role != BatchRole::Checker)
         .map(|role| {
             let mut settled = SettledRun::unavailable(
                 IterationRunId {
@@ -1207,9 +1206,8 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         decision,
         saved: SaveOutcome::Staged(NotPromotedReason::Io),
         binaries: Binaries::None,
-        runs: BatchRole::ORDER
+        runs: BatchRole::TWO_PASS
             .into_iter()
-            .filter(|role| *role != BatchRole::Checker)
             .map(|role| (role, class.clone()))
             .collect(),
         records,
@@ -1220,7 +1218,8 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         diagnostics_dropped: u32::MAX,
     };
     let mut report = StressReport {
-        interactive: true,
+        interactive: false,
+        two_pass: true,
         replay: None,
         binaries_bytes: 256 << 20,
         schedule: Schedule::Search {
@@ -1250,7 +1249,7 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         },
         classes: std::array::from_fn(|_| Some(aggregate.clone())),
         timing: std::array::from_fn(|index| {
-            if index != BatchRole::Checker.index() {
+            if BatchRole::TWO_PASS.iter().any(|role| role.index() == index) {
                 RoleTiming {
                     runs: u64::MAX,
                     wall: Some([u64::MAX; 3]),
@@ -1267,12 +1266,12 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
     };
     let data = tests::passing();
     let encoded = encode(&super::stress::stress(&report, &data).unwrap());
-    assert!(encoded.len() <= 606_208, "{}", encoded.len());
+    assert!(encoded.len() <= 704 * 1024, "{}", encoded.len());
     let parsed = read::read_json(&encoded).unwrap();
     assert_eq!(parsed["classes"].as_array().unwrap().len(), 8);
     assert_eq!(parsed["failures"].as_array().unwrap().len(), 20);
-    assert_eq!(parsed["timing"].as_array().unwrap().len(), 8);
-    assert_eq!(parsed["failures"][0]["runs"].as_array().unwrap().len(), 8);
+    assert_eq!(parsed["timing"].as_array().unwrap().len(), 10);
+    assert_eq!(parsed["failures"][0]["runs"].as_array().unwrap().len(), 10);
     assert_eq!(parsed["iterations"]["retired"], u64::MAX.to_string());
     assert_eq!(parsed["seeds"]["last"], u64::MAX.to_string());
     // Over-cap input is refused, never truncated.

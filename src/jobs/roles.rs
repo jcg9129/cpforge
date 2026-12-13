@@ -1,6 +1,6 @@
 //! Resolve captured judge stages and freeze their provenance before execution.
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{
     CaptureCheck, PrepareJobInputs, ReadyError, guard,
@@ -21,6 +21,22 @@ pub struct StagedFile {
     pub destination: PathBuf,
     /// Exact frozen capture length; None for immutable captured inputs/assets.
     pub bytes: Option<u64>,
+}
+
+impl StagedFile {
+    /// Pass 2 reads a staged capture outside its fresh private cwd. Tests bind
+    /// its frozen length after the producer; stress already holds that length.
+    pub(crate) fn pass_input(
+        directory: &Path,
+        source: Option<PathBuf>,
+        bytes: Option<u64>,
+    ) -> Self {
+        Self {
+            source,
+            destination: directory.join("input"),
+            bytes,
+        }
+    }
 }
 
 #[derive(Debug)]

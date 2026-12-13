@@ -189,8 +189,10 @@ pub(super) fn prepare(
     input: Option<crate::storage::inputs::FrozenFile>,
 ) -> Result<StressRequest, Error> {
     let candidate = ready.target.as_ref().expect("target");
-    let mut templates: [Option<RunTemplate<Recipe>>; 9] = Default::default();
-    let mut assets: [Vec<crate::jobs::roles::StagedFile>; 9] = Default::default();
+    let mut templates: [Option<RunTemplate<Recipe>>; crate::jobs::engine::stress::ROLE_SLOTS] =
+        Default::default();
+    let mut assets: [Vec<crate::jobs::roles::StagedFile>; crate::jobs::engine::stress::ROLE_SLOTS] =
+        Default::default();
     let mut reports = Vec::new();
     for role in needed(config, candidate)? {
         let index = match role.role {
@@ -200,11 +202,7 @@ pub(super) fn prepare(
             Some(RoleName::Brute) => 2,
             Some(RoleName::Checker) => 4,
             Some(RoleName::Interactor) => 5,
-            Some(RoleName::Bridge) => {
-                return Err(Error::Config(
-                    "two-pass stress is unsupported in this version".into(),
-                ));
-            }
+            Some(RoleName::Bridge) => 10,
         };
         let directory = root(&ready.dir, role.name);
         let target = &role.target;
@@ -376,6 +374,7 @@ pub(super) fn prepare(
         }
     }
     let interactor = templates[5].take();
+    let bridge = templates[10].take();
     let mut templates = BatchTemplates::new(
         templates[0].take().expect("generator"),
         templates[1].take(),
@@ -389,17 +388,28 @@ pub(super) fn prepare(
             .interactive(interactor)
             .map_err(|e| Error::Config(e.to_string()))?;
     }
+    let check = config
+        .judging()
+        .map_err(|e| Error::Config(e.to_string()))?
+        .expect("check")
+        .for_stress();
+    if check.run_twice.is_some() {
+        templates = templates
+            .two_pass(bridge)
+            .map_err(|e| Error::Config(e.to_string()))?;
+        assets[13] = assets[10].clone();
+        assets[9] = assets[2].clone();
+        assets[11] = assets[2].clone();
+    }
     assets[6] = assets[4].clone();
     assets[7] = assets[5].clone();
     assets[8] = assets[4].clone();
     let mut request = StressRequest::planned(templates, schedule, candidate.compare.value.clone());
-    let check = config
-        .judging()
-        .map_err(|e| Error::Config(e.to_string()))?
-        .expect("check");
+    request.two_pass = check.run_twice.clone();
+    request.answer_none = check.answer.value == crate::report::AnswerPolicy::None;
     if check.interactive.is_some() {
         request.interactive = Some(Box::new(check.clone()));
-        request.seeds = Some(replay.seeds(check));
+        request.seeds = Some(replay.seeds(&check));
     }
     request.validator_profile = check
         .validator

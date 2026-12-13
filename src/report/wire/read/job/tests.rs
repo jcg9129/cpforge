@@ -227,3 +227,25 @@ fn memory_sampling_and_swap_members_are_required_and_strict() {
     limit.as_object_mut().unwrap().remove("swap");
     assert!(INSTALLED_LIMIT.validate(&limit).is_err());
 }
+
+#[test]
+fn stress_pass_numbers_are_nullable_and_match_the_side_run_token() {
+    for role in crate::jobs::engine::stress::BatchRole::TWO_PASS {
+        let mut run = serde_json::json!({"role":role.token(), "class":null, "pass":role.pass(), "record":null});
+        stress_run(&run).unwrap();
+        for invalid in [
+            serde_json::json!(0),
+            serde_json::json!(3),
+            serde_json::json!("1"),
+        ] {
+            run["pass"] = invalid;
+            assert!(stress_run(&run).is_err());
+        }
+        run["pass"] = if role.pass().is_some() {
+            Json::Null
+        } else {
+            serde_json::json!(1)
+        };
+        assert!(stress_run(&run).is_err());
+    }
+}

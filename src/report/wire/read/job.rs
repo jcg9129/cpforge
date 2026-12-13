@@ -1219,8 +1219,33 @@ const STRESS_ROLE: Schema = Enum(&[
     "brute_checker",
     "candidate_interactor",
     "candidate_checker",
+    "brute_run1",
+    "brute_bridge",
+    "brute_run2",
+    "candidate_run1",
+    "candidate_bridge",
+    "candidate_run2",
     "none",
 ]);
+fn stress_run(v: &Json) -> Result<()> {
+    Object(&[
+        ("role", STRESS_ROLE),
+        ("class", Nullable(&CLASS)),
+        ("pass", Nullable(&U32)),
+        ("record", Nullable(&REFERENCE)),
+    ])
+    .validate(v)?;
+    let expected = match string(member(v, "role")?)? {
+        "brute_run1" | "candidate_run1" => Some(1),
+        "brute_run2" | "candidate_run2" => Some(2),
+        _ => None,
+    };
+    if v["pass"].as_u64() != expected {
+        return Err(Error("stress pass differs from run role"));
+    }
+    Ok(())
+}
+
 const STRESS: Schema = Object(&[
     ("mode", Enum(&["search", "replay", "replay_binaries"])),
     (
@@ -1231,7 +1256,7 @@ const STRESS: Schema = Object(&[
             ("groups_applicable", BOOL),
         ]),
     ),
-    ("shape", Enum(&["batch", "interactive"])),
+    ("shape", Enum(&["batch", "interactive", "run_twice"])),
     ("seeds", Object(&[("start", U64), ("last", Nullable(&U64))])),
     (
         "budget",
@@ -1331,17 +1356,7 @@ const STRESS: Schema = Object(&[
                         ("not_saved", Object(&[("reason", TOKEN)])),
                     ]),
                 ),
-                (
-                    "runs",
-                    List(
-                        &Object(&[
-                            ("role", STRESS_ROLE),
-                            ("class", Nullable(&CLASS)),
-                            ("record", Nullable(&REFERENCE)),
-                        ]),
-                        8,
-                    ),
-                ),
+                ("runs", List(&Read(stress_run), 10)),
             ]),
             20,
         ),
@@ -1358,7 +1373,7 @@ const STRESS: Schema = Object(&[
                     Nullable(&Object(&[("min", U64), ("max", U64), ("total", U64)])),
                 ),
             ]),
-            8,
+            10,
         ),
     ),
     (

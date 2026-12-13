@@ -510,6 +510,25 @@ def stress_member(binary=False):
     return member, [("StressDiag", diag, 2401, 2401), ("class aggregate", aggregate, 38631, 38631), ("failure run", run, 1681, 1681), ("failure ref", ref, 14186, 14186), ("stress member", member, 605717, 606208)]
 
 
+def verify_two_pass_stress_bounds():
+    roles = ["generator", "validator", "brute_run1", "brute_bridge", "brute_run2", "brute_checker", "candidate_run1", "candidate_bridge", "candidate_run2", "candidate_checker"]
+    for binary in [False, True]:
+        member, _ = stress_member(binary)
+        member["shape"] = "run_twice"
+        member["effective_judge"] = dict(kind="checker", overrides_ignored=True, groups_applicable=False)
+        row = member["failures"][0]["runs"][0]
+        runs = [dict(row, role=role, **{"pass": 1 if role.endswith("run1") else 2 if role.endswith("run2") else None}) for role in roles]
+        member["failures"] = [dict(ref, runs=runs) for ref in member["failures"]]
+        member["timing"] = [dict(member["timing"][0], role=role) for role in roles]
+        assert len(encode(member)) <= 704 * 1024
+        head = header(binary)
+        head["command"] = "stress"
+        head["executions"] = [entry(binary)] * 6
+        head["stress"] = member
+        assert len(encode(head)) + 24 * (756 - 741) < 2097152
+    print("two-pass stress: ten run records, nullable pass and timings fit 704 KiB; full report fits B_S 2 MiB")
+
+
 def verify_stress():
     """Report §§3.2, 3.7, 4.14, 7.3 for stress jobs, and the event fixtures."""
     assert len(encode(IRID)) == 43 and len(encode(FID)) == 78
@@ -1499,6 +1518,9 @@ def verify_cli_judge_fingerprint():
 
 if __name__ == "__main__":
     verify()
+    from two_pass_stress_oracle import verify as verify_two_pass_stress
+    verify_two_pass_stress()
+    verify_two_pass_stress_bounds()
     verify_cli_judge_fingerprint()
     from output_only_oracle import verify as verify_output_only
     verify_output_only()

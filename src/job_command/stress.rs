@@ -266,7 +266,14 @@ pub(super) fn prepare_request(
             .interactive(role(RoleName::Interactor)?.expect("interactor"))
             .map_err(|e| Error::Config(e.to_string()))?;
     }
+    if judging.check.run_twice.is_some() {
+        templates = templates
+            .two_pass(role(RoleName::Bridge)?)
+            .map_err(|e| Error::Config(e.to_string()))?;
+    }
     let mut request = StressRequest::planned(templates, schedule, target.compare.value.clone());
+    request.two_pass = judging.check.run_twice.clone();
+    request.answer_none = judging.check.answer.value == crate::report::AnswerPolicy::None;
     if judging.check.interactive.is_some() {
         request.interactive = Some(judging.check.clone());
         request.seeds = replay.map(|r| r.seeds(&judging.check));
@@ -297,20 +304,9 @@ pub(super) fn prepare_request(
         .map_err(|e| Error::Config(e.to_string()))?
         .and_then(|s| s.min_score.as_ref())
         .map(|s| s.value);
-    for (index, name) in [
-        Some(RoleName::Generator),
-        Some(RoleName::Validator),
-        Some(RoleName::Brute),
-        None,
-        Some(RoleName::Checker),
-        Some(RoleName::Interactor),
-        Some(RoleName::Checker),
-        Some(RoleName::Interactor),
-        Some(RoleName::Checker),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for run_role in crate::jobs::engine::stress::BatchRole::ORDER {
+        let index = run_role.index();
+        let name = run_role.build_role();
         if let Some(role) = judging.roles.iter().find(|r| Some(r.captured.role) == name) {
             request.assets[index] = role
                 .captured
