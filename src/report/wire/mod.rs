@@ -57,9 +57,11 @@ use value::*;
 pub(crate) const REPORT_RESERVATION_CAP: u64 = 272 * 1024 * 1024;
 pub const REPORT_HEADER_BOUND: usize = 160 * 1024;
 pub const EXECUTION_ALLOWANCE: usize = 11 * 1024;
-pub const REFUSAL_BOUND: usize = 104 * 1024;
+pub const REFUSAL_BOUND: usize = 108 * 1024;
 pub const EVENT_BOUND: usize = 9 * 1024;
 pub const SUBMISSION_ALLOWANCE: usize = 20 * 1024;
+/// §3.7.2a: the submit header is 177 KiB, versus 160 KiB ordinarily.
+pub(crate) const SUBMIT_HEADER_ALLOWANCE: usize = 17 * 1024;
 
 /// Configuration contribution to the judge fingerprint (config §9.1.3).
 /// Keep Appendix A order while excluding the presentation-only member.
@@ -237,7 +239,8 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
         }
         None => report_bound(v.executions.len(), v.tests.len(), v.aggregates.len()),
     }?;
-    Ok(ordinary + usize::from(v.command == crate::report::JobKind::Submit) * SUBMISSION_ALLOWANCE)
+    Ok(ordinary
+        + usize::from(v.command == crate::report::JobKind::Submit) * SUBMIT_HEADER_ALLOWANCE)
 }
 fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Result<Value> {
     let meta = &v.details;

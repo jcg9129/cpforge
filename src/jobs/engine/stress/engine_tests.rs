@@ -1538,7 +1538,10 @@ fn st_l23_engine_saved_iterations_preserve_one_persistence_tail() {
                     );
                     assert_eq!(state.tail_reserved, 5 * PERSISTENCE_METADATA);
                     assert!(state.tail_charges <= 2 << 20);
-                    assert_eq!(*reserved, (2 << 20) + 5 * PERSISTENCE_METADATA);
+                    assert_eq!(
+                        *reserved,
+                        2 * STRESS_REPORT_BOUND as u64 + 5 * PERSISTENCE_METADATA
+                    );
                     if let Some(first) = tail {
                         assert_eq!(state, first);
                     } else {

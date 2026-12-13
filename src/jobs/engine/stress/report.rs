@@ -5,7 +5,7 @@ use crate::jobs::engine::{ExecutionRecord, ExecutionReport};
 use crate::report::{self as r, JobVerdict};
 use crate::storage::job::Epoch;
 
-pub const STRESS_REPORT_BOUND: usize = 1024 * 1024;
+pub const STRESS_REPORT_BOUND: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FailureId {

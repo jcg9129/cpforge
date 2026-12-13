@@ -87,7 +87,7 @@ pub(super) fn prepare_roles<'probe>(
     )
     .map_err(|_| ReadyError::JudgingPlan(plan::PlanError::ReportCap))?
         + if prefix > 0 {
-            2 * crate::report::wire::SUBMISSION_ALLOWANCE as u64
+            2 * crate::report::wire::SUBMIT_HEADER_ALLOWANCE as u64
         } else {
             0
         };

@@ -68,6 +68,7 @@ pub enum Command {
         deadline: Option<String>,
     },
     /// Prepare a submission version.
+    #[command(visible_alias = "submit")]
     SubmitPrep(SubmitArgs),
     /// Plan or apply an archive, or finish an archive transaction.
     Archive(ArchiveArgs),

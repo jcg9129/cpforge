@@ -70,6 +70,8 @@ fn help_lists_all_commands_and_each_command_has_help() {
     let output = cpf(&["--help"]);
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("[aliases: submit]"), "{help}");
+    assert!(cpf(&["submit", "--help"]).status.success());
     for name in [
         "fetch",
         "tag",

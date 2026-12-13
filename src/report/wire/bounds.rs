@@ -693,13 +693,13 @@ fn every_arithmetic_row_in_both_native_forms() {
             "tests entry with diagnostic",
             &max_test(max_signal(), max_diag_check()),
             3037,
-            3 * 1024,
+            3 * 1024 + 512,
         );
         row(
             "tests entry infrastructure",
             &max_test(max_class(), kind("passed")),
             3037,
-            3 * 1024,
+            3 * 1024 + 512,
         );
         row("aggregate", &max_aggregate(), 224, 256);
         row("warning", &max_warning(binary), 741, 768);
@@ -753,7 +753,7 @@ fn every_arithmetic_row_in_both_native_forms() {
                 ("diagnostics_dropped", n(u32::MAX)),
             ]),
         );
-        row("refusal", &refusal, 104018, 104 * 1024);
+        row("refusal", &refusal, 104018, REFUSAL_BOUND);
         let event = obj([
             ("event", s("run_finished")),
             ("seq", u(u64::MAX)),
@@ -1381,7 +1381,7 @@ fn document_kind_maxima_and_submit_reservation() {
             .1;
         replace(target, "io", super::io::config(&maximal_file_io()).unwrap());
         replace(&mut submit_header, "submission", submission.clone());
-        assert!(encode(&submit_header).len() <= 180 * 1024);
+        assert!(encode(&submit_header).len() <= 177 * 1024);
         let mut stress_header = max_header(binary);
         replace(&mut stress_header, "command", s("stress"));
         let Value::Object(fields) = &mut stress_header else {
@@ -1509,22 +1509,23 @@ fn document_kind_maxima_and_submit_reservation() {
     let ordinary = report_bound(1, 1, 0).unwrap();
     assert_eq!(
         super::report_data_bound(&data).unwrap(),
-        ordinary + 20 * 1024
+        ordinary + 17 * 1024
     );
-    let reservation = report_reservation(1, 1, 0, None).unwrap() + 2 * SUBMISSION_ALLOWANCE as u64;
+    let reservation =
+        report_reservation(1, 1, 0, None).unwrap() + 2 * SUBMIT_HEADER_ALLOWANCE as u64;
     assert_eq!(
         reservation,
         2 * super::report_data_bound(&data).unwrap() as u64
     );
     // §3.7.2: submit header, execution and amended test-row allowances.
-    assert_eq!(reservation, 398_336);
+    assert_eq!(reservation, 392_192);
     let shape = ReportShape {
         output_file: true,
         ..ReportShape::default()
     };
     let reservation =
-        2 * (shaped_report_bound(10_000, 9997, 0, shape).unwrap() + SUBMISSION_ALLOWANCE) as u64;
-    assert_eq!(reservation, 301_145_984);
+        2 * (shaped_report_bound(10_000, 9997, 0, shape).unwrap() + SUBMIT_HEADER_ALLOWANCE) as u64;
+    assert_eq!(reservation, 301_139_840);
     assert!(reservation > REPORT_RESERVATION_CAP);
     assert!(report_reservation(10_000, 9997, 0, Some(shape)).is_err());
 }

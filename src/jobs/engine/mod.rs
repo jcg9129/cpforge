@@ -847,7 +847,7 @@ impl<'probe> Engine<'probe> {
                     .reserve(
                         bytes
                             + if kind == JobKind::Submit {
-                                2 * report::wire::SUBMISSION_ALLOWANCE as u64
+                                2 * report::wire::SUBMIT_HEADER_ALLOWANCE as u64
                             } else {
                                 0
                             },

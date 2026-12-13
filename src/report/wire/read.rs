@@ -700,7 +700,7 @@ pub(super) fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result
         let bound =
             super::shaped_report_bound(executions.len(), tests.len(), aggregates.len(), shape)?
                 + usize::from(command == crate::report::JobKind::Submit)
-                    * super::SUBMISSION_ALLOWANCE;
+                    * super::SUBMIT_HEADER_ALLOWANCE;
         if bytes > bound {
             return Err(Error("report exceeds planned size bound"));
         }

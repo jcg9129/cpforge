@@ -1087,6 +1087,10 @@ fn human_histories(loaded: &LoadedConfig, origin: bool, output: &mut String) {
 }
 
 fn targets(loaded: &LoadedConfig) -> Vec<(String, &ComposedTarget)> {
+    // File capture has no source-consuming solution stage or language.
+    if loaded.problem_kind().ok() == Some("output_only") {
+        return Vec::new();
+    }
     let mut targets: Vec<_> = loaded
         .universe()
         .languages

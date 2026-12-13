@@ -129,8 +129,10 @@ def verify_structural_bound():
     assert size(file) == 515
     assert size(value) == 19066
     assert size(value) <= 20 * 1024
-    reservation = 2 * (180 * 1024 + 10000 * 11264 + 9997 * 3776)
-    assert reservation == 301145984 > 272 * 1024**2
+    # §3.7.2a: one submit-stage execution, with no tests, reserves two copies.
+    assert 2 * (177 * 1024 + 11264) == 385024
+    reservation = 2 * (177 * 1024 + 10000 * 11264 + 9997 * 3776)
+    assert reservation == 301139840 > 272 * 1024**2
     print("Submission: structural maximum 19066 <= bound 20480")
 
 

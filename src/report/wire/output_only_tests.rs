@@ -129,13 +129,27 @@ fn file_report_vectors_have_no_solution_or_execution_and_round_trip() {
         for platform in ["unix", "windows"] {
             data.platform = platform;
             let bytes = encode_report_data(&data).unwrap();
-            let value = read::read_json(&bytes).unwrap();
+            let mut value = read::read_json(&bytes).unwrap();
             read::validate_job_source(&value, bytes.len()).unwrap();
             assert!(value["tests"][0]["class"].is_null());
             assert!(value["tests"][0]["solution"].is_null());
             assert_eq!(value["result"]["counts"]["tests"], 1);
             let output = read::read_output_file(&value["tests"][0]["output_file"]).unwrap();
             assert_eq!(Some(output), data.tests[0].output_file);
+            let source = value["fingerprints"]["source"].clone();
+            assert_eq!(
+                source.is_null(),
+                matches!(
+                    data.tests[0].output_file.as_ref(),
+                    Some(r::OutputFile::Submitted { state, .. })
+                        if matches!(state.as_ref(), r::SubmittedOutput::IoError { .. })
+                )
+            );
+            value["fingerprints"]["source"] = serde_json::json!("invalid");
+            assert!(read::validate_job_source(&value, bytes.len()).is_err());
+            value["fingerprints"]["source"] = source;
+            value["fingerprints"]["tests"] = serde_json::Value::Null;
+            assert!(read::validate_job_source(&value, bytes.len()).is_err());
         }
     }
 }

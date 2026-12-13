@@ -148,6 +148,7 @@ fn full_file_submission_has_tests_without_executions_and_frozen_copies() {
         config["config"]["output_only"]["files"],
         "outputs/{test}.out"
     );
+    assert!(config["capture_checks"].as_array().unwrap().is_empty());
     let Some(report) = f.test(0) else { return };
     assert_eq!(report["result"]["verdict"], "passed");
     assert!(report["executions"].as_array().unwrap().is_empty());
@@ -618,15 +619,20 @@ fn judge_builds_use_frozen_files_and_compare_overrides_do_not_run_checkers() {
         "[check]\nkind='checker'\nchecker={sources=['judge.sh'],language='judge',profile='simple'}",
     );
     let workspace = fs::read_to_string(f.path("cpforge.toml")).unwrap();
+    // §7 guards workspace argv operands. Environment access is deliberately
+    // unsandboxed; use it only to mutate the live output after capture.
     let live_path = f.path("problems/p/outputs/b.out");
     let live = toml_edit::Value::from(live_path.to_str().unwrap());
-    f.write("cpforge.toml", format!("{workspace}\n[languages.judge]\nextensions=['judge']\nsources=['judge.sh']\nartifacts={{file='judge.sh'}}\n[languages.judge.build]\nargv=['sh','-c','cp \"$1\" \"$2\" && printf no > \"$3\"','copy','{{source}}','{{artifact}}',{live}]\n[languages.judge.run]\nargv=['sh','{{artifact}}']\n"));
+    f.write("cpforge.toml", format!("{workspace}\n[languages.judge]\nextensions=['judge']\nsources=['judge.sh']\nartifacts={{file='judge.sh'}}\n[languages.judge.build]\nargv=['sh','-c','cp \"$1\" \"$2\" && printf no > \"$CPF_TEST_LIVE_OUTPUT\"','copy','{{source}}','{{artifact}}']\nenv={{CPF_TEST_LIVE_OUTPUT={live}}}\n[languages.judge.run]\nargv=['sh','{{artifact}}']\n"));
     f.write("problems/p/judge.sh", "cmp \"$2\" \"$3\"\n");
     f.catalog("check={compare={exact=true}}");
     let report = f.test(0).unwrap();
     assert_eq!(report["executions"].as_array().unwrap().len(), 2);
     assert_eq!(report["executions"][0]["role"]["kind"], "role_build");
     assert_eq!(report["roles"][0]["build"]["result"]["kind"], "succeeded");
+    assert_eq!(report["capture"]["check"]["kind"], "checked");
+    assert_eq!(report["capture"]["counts"]["sources"], 0);
+    assert_eq!(report["roles"][0]["capture"]["counts"]["sources"], 1);
     assert_eq!(report["tests"][0]["executions"]["count"], 0);
     assert_eq!(report["tests"][1]["executions"]["count"], 1);
     assert_eq!(fs::read(f.path("problems/p/outputs/b.out")).unwrap(), b"no");
@@ -698,11 +704,14 @@ fn judge_startup_failure_retains_captured_outputs_and_is_infrastructure() {
         for test in report["tests"].as_array().unwrap() {
             assert_eq!(test["output_file"]["kind"], "captured");
         }
-        assert_eq!(report["executions"][1]["coverage"]["kind"], "skipped");
-        assert_eq!(
-            report["executions"][1]["coverage"]["reason"],
-            "admission_closed"
-        );
+        // A create failure is admitted with a record (§2.1); only retention
+        // exhaustion closes later admission. Each test attempts its own judge.
+        for execution in report["executions"].as_array().unwrap() {
+            assert_eq!(execution["coverage"]["kind"], "not_started");
+            assert_eq!(execution["coverage"]["reason"]["kind"], "create_failed");
+            assert!(execution["run"].is_string());
+            assert!(execution["record"].is_object());
+        }
     }
 }
 

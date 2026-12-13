@@ -1546,8 +1546,8 @@ fn submit_report_reservation_uses_submit_header_before_admission() {
         });
         let mut fake = Fake::default();
         let report = run(engine, &mut fake).await;
-        // H_submit = 145 KiB, one execution = 11 KiB; both copies reserved.
-        assert_eq!(*reserved.lock().unwrap(), Some(319_488));
+        // §3.7.2a: H_submit = 177 KiB, one execution = 11 KiB; two copies.
+        assert_eq!(*reserved.lock().unwrap(), Some(385_024));
         assert_eq!(
             *reserved.lock().unwrap(),
             Some(2 * crate::report::wire::report_data_bound(report.data()).unwrap() as u64)

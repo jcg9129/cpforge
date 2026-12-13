@@ -502,9 +502,12 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
         }
     }
     if let Some(fingerprints) = v.get("fingerprints").filter(|v| !v.is_null()) {
+        // §4.16 permits a null source only for a file-set target after
+        // capture I/O failure; the tests fingerprint is always required.
+        let files = v["target"]["kind"] == "files";
         for key in ["source", "tests", "judge"] {
             let value = member(fingerprints, key)?;
-            if key != "judge" || !value.is_null() {
+            if key == "tests" || (key == "source" && !files) || !value.is_null() {
                 super::roles::read_hash(value)?;
             }
         }
