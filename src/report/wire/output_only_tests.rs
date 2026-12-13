@@ -143,7 +143,7 @@ fn file_report_vectors_have_no_solution_or_execution_and_round_trip() {
 #[test]
 fn submitted_failures_are_zero_points_and_compare_group_fractions() {
     let scoring = r::Scoring::Points {
-        scale: "100".parse().unwrap(),
+        scale: r::Score::parse("100").unwrap(),
         aggregation: r::Aggregation::Sum,
     };
     for output in [
