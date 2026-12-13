@@ -888,7 +888,7 @@ const TEST: Schema = Object(&[
     ),
     (
         "check_override",
-        Nullable(&Read(super::judging::read_override)),
+        Nullable(&Read(super::super::judging::read_override)),
     ),
     (
         "output_file",
