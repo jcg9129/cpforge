@@ -1252,8 +1252,34 @@ pub fn load_config(request: &ConfigRequest) -> LoadedConfig {
         deadline_ms: request.deadline_ms,
         published_time_limit: request.published_limit.clone(),
     };
-    let report = check(&merged, &selection);
-    let diagnostics = if matches!(request.operation, Operation::Test | Operation::Run) {
+    let mut report = check(&merged, &selection);
+    if matches!(
+        request.operation,
+        Operation::Test | Operation::Check | Operation::Inspect
+    ) {
+        if let (Some(file), Some(check)) = (&request.problem_file, report.universe.check.as_mut()) {
+            let store = crate::tests_store::TestStore::new(
+                file.parent().expect("problem parent").to_owned(),
+            );
+            if let Ok(catalog) = store.catalog() {
+                if let Err(message) = check.resolve_catalog(&catalog) {
+                    report.diagnostics.push(Diagnostic {
+                        severity: Severity::Error,
+                        message,
+                        origin: Origin {
+                            file: file.clone(),
+                            key_path: "check".into(),
+                            line: None,
+                            col: None,
+                            span: None,
+                        },
+                        second_origin: None,
+                    });
+                }
+            }
+        }
+    }
+    let mut diagnostics = if matches!(request.operation, Operation::Test | Operation::Run) {
         match resolve(&merged, &selection) {
             Ok(resolved) => resolved.diagnostics().to_vec(),
             Err(diagnostics) => diagnostics,
@@ -1261,6 +1287,11 @@ pub fn load_config(request: &ConfigRequest) -> LoadedConfig {
     } else {
         report.diagnostics().to_vec()
     };
+    for diagnostic in report.diagnostics() {
+        if !diagnostics.contains(diagnostic) {
+            diagnostics.push(diagnostic.clone());
+        }
+    }
     LoadedConfig {
         merged,
         report,

@@ -132,8 +132,10 @@ pub struct TestEntry {
     pub origin: Origin,
     pub enabled: bool,
     pub download: Option<Download>,
-    /// Reserved execution-affecting declaration, preserved verbatim by edits.
+    /// Execution-affecting declaration location, preserved verbatim by edits.
     pub check: Option<Location>,
+    pub check_value: Option<String>,
+    pub group: Option<String>,
     /// The catalog location of this entry, independent of its provenance.
     pub origin_location: Location,
 }
@@ -145,6 +147,38 @@ impl TestEntry {
             Answer::Named(path) => Some(path.as_str()),
         })
     }
+}
+
+// Tables and inline tables have identical override semantics. Store a value
+// expression so frozen settings can be parsed independently of the catalog.
+fn check_expression(item: &Item) -> String {
+    use std::fmt::Write as _;
+    let Some(table) = item.as_table_like() else {
+        return item.as_value().map_or_else(
+            || item.to_string(),
+            |value| {
+                let mut value = value.clone();
+                value.decor_mut().set_prefix("");
+                value.decor_mut().set_suffix("");
+                value.to_string()
+            },
+        );
+    };
+    let mut result = String::from("{ ");
+    for (index, (key, value)) in table.iter().enumerate() {
+        if index != 0 {
+            result.push_str(", ");
+        }
+        write!(
+            result,
+            "{} = {}",
+            toml_edit::Value::from(key),
+            check_expression(value)
+        )
+        .expect("writing a string");
+    }
+    result.push_str(" }");
+    result
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -293,6 +327,17 @@ fn fields(table: &Table, file: &Path, source: Option<&str>) -> Result<Catalog, D
             origin,
             enabled,
             download,
+            group: record
+                .get("group")
+                .map(|_| {
+                    string("group").and_then(|name| {
+                        Identifier::new(name)
+                            .map(|_| name.to_owned())
+                            .map_err(|e| error("group", e.to_string()))
+                    })
+                })
+                .transpose()?,
+            check_value: record.get("check").map(check_expression),
             check: record.get("check").map(|_| at("check")),
             origin_location: at("id"),
         });
@@ -738,6 +783,29 @@ impl TestStore {
         answer: Option<&CapturedFile>,
         origin: Origin,
     ) -> Result<AddOutcome, StoreError> {
+        self.add_grouped(guard, input, answer, origin, None)
+    }
+
+    pub fn add_grouped(
+        &self,
+        guard: &WorkspaceGuard<'_>,
+        input: &CapturedFile,
+        answer: Option<&CapturedFile>,
+        origin: Origin,
+        group: Option<&str>,
+    ) -> Result<AddOutcome, StoreError> {
+        self.add_validated(guard, input, answer, origin, group, |_| Ok(()))
+    }
+
+    pub(crate) fn add_validated(
+        &self,
+        guard: &WorkspaceGuard<'_>,
+        input: &CapturedFile,
+        answer: Option<&CapturedFile>,
+        origin: Origin,
+        group: Option<&str>,
+        validate: impl Fn(&TestEntry) -> Result<(), String>,
+    ) -> Result<AddOutcome, StoreError> {
         storage::crash::point("test_add.locked");
         let allocated = mutation(|_| {
             let catalog = self.mutable_catalog(guard)?;
@@ -747,7 +815,18 @@ impl TestStore {
             error.message = format!("step 1 (catalog and allocation) failed: {}", error.message);
             error
         })?;
-        let entry = allocated.value;
+        let mut entry = allocated.value;
+        entry.group = group
+            .map(|name| Identifier::new(name).map(|_| name.to_owned()))
+            .transpose()
+            .map_err(|e| StoreError {
+                message: e.to_string(),
+                warnings: Vec::new(),
+            })?;
+        validate(&entry).map_err(|message| StoreError {
+            message,
+            warnings: Vec::new(),
+        })?;
         let mut outcome = AddOutcome {
             id: entry.id.clone(),
             published: Vec::new(),
@@ -794,7 +873,10 @@ impl TestStore {
                 guard,
                 &path,
                 |document| check_catalog(document, &path),
-                |document| insert_entry(document, &path, &entry),
+                |document| {
+                    validate(&entry)?;
+                    insert_entry(document, &path, &entry)
+                },
             )
             .map_err(|error| {
                 edit_cleanup_warnings(&mut report, &error);
@@ -878,6 +960,8 @@ impl TestStore {
                 enabled: true,
                 download: None,
                 check: None,
+                check_value: None,
+                group: None,
                 origin_location: location(&self.catalog_path(), String::new(), None, None),
             });
         }
@@ -945,6 +1029,8 @@ impl TestStore {
                 enabled: true,
                 download: None,
                 check: None,
+                check_value: None,
+                group: None,
                 origin_location: location(&self.catalog_path(), String::new(), None, None),
             };
             for path in entry.paths() {
@@ -1165,6 +1251,9 @@ fn insert_entry(document: &mut DocumentMut, path: &Path, entry: &TestEntry) -> R
     }
     record["origin"] = value(entry.origin.as_str());
     record["enabled"] = value(entry.enabled);
+    if let Some(group) = &entry.group {
+        record["group"] = value(group);
+    }
     if document.get("test").is_none() {
         document["test"] = Item::ArrayOfTables(ArrayOfTables::new());
     }

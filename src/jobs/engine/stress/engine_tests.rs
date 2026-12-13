@@ -1951,6 +1951,7 @@ fn stress_report_encodes_every_role_and_other_kinds_refuse_stress_roles() {
         ]
         .into_iter()
         .map(|role| report::RoleReport {
+            name: None,
             role,
             profile: match role {
                 report::RoleName::Generator | report::RoleName::Brute => None,

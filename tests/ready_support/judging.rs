@@ -610,7 +610,7 @@ fn judge_fingerprint_tracks_role_bytes_and_ignores_display() {
         let ready = prepare_job(job, frozen, &target, f.inputs(&Tools)).unwrap();
         let judging = ready.judging.as_ref().unwrap();
         use cpforge::storage::facts::fingerprint::{
-            JudgeFingerprintFile, JudgeFingerprintOrigin, JudgeFingerprintRole, judge_fingerprint,
+            JudgeFingerprintFile, JudgeFingerprintOrigin, JudgeFingerprintRole,
         };
         let role = &judging.roles[0];
         let expected = JudgeFingerprintRole {
@@ -636,7 +636,7 @@ fn judge_fingerprint_tracks_role_bytes_and_ignores_display() {
         };
         assert_eq!(
             judging.judge_fingerprint,
-            judge_fingerprint(&check.report_config(), &[None, Some(expected), None]).unwrap()
+            extended_fingerprint(&check.report_config(), &[None, Some(expected), None], &[])
         );
         hashes.push(judging.judge_fingerprint.unwrap());
     }
@@ -761,7 +761,13 @@ fn header_provenance_is_candidate_only_over_every_captured_source() {
         let job = f.job(1 << 30, PrunePolicy::default());
         let frozen = job
             .inputs()
-            .freeze_judged(&f.store(), &[], &target, &check, &f.path("problem"))
+            .freeze_judged(
+                &f.store(),
+                &["a".parse().unwrap()],
+                &target,
+                &check,
+                &f.path("problem"),
+            )
             .unwrap();
         f.write("problem/checker.cpp", "#include <testlib.h>\n");
         f.write("problem/testlib.h", "changed original\n");
@@ -802,7 +808,6 @@ fn judge_fingerprint_and_role_content_match_the_frozen_encoder_inputs() {
     use cpforge::report::SeedMode;
     use cpforge::storage::facts::fingerprint::{
         JudgeFingerprintBuilt, JudgeFingerprintFile, JudgeFingerprintOrigin, JudgeFingerprintRole,
-        judge_fingerprint,
     };
     let f = fixture();
     let (target, check) = config(
@@ -813,7 +818,13 @@ fn judge_fingerprint_and_role_content_match_the_frozen_encoder_inputs() {
     let job = f.job(1 << 30, PrunePolicy::default());
     let frozen = job
         .inputs()
-        .freeze_judged(&f.store(), &[], &target, &check, &f.path("problem"))
+        .freeze_judged(
+            &f.store(),
+            &["a".parse().unwrap()],
+            &target,
+            &check,
+            &f.path("problem"),
+        )
         .unwrap();
     let files: Vec<_> = frozen.judging().unwrap().roles[0]
         .files
@@ -830,7 +841,7 @@ fn judge_fingerprint_and_role_content_match_the_frozen_encoder_inputs() {
     let ready = prepare_job(job, frozen, &target, f.inputs(&Tools)).unwrap();
     let judging = ready.judging.as_ref().unwrap();
     let role = &judging.roles[0];
-    let expected = judge_fingerprint(
+    let expected = extended_fingerprint(
         &check.report_config(),
         &[
             Some(JudgeFingerprintRole {
@@ -853,8 +864,8 @@ fn judge_fingerprint_and_role_content_match_the_frozen_encoder_inputs() {
             None,
             None,
         ],
-    )
-    .unwrap();
+        &["a"],
+    );
     assert_eq!(judging.judge_fingerprint, expected);
     // Independent file-count/path/content encoder for the role capture digest.
     let mut files = files;
@@ -922,4 +933,27 @@ fn answer_policy_can_be_checked_without_admission() {
             .unwrap()
             .contains("next = '0'")
     );
+}
+
+fn extended_fingerprint(
+    check: &cpforge::report::CheckConfig,
+    roles: &[Option<cpforge::storage::facts::fingerprint::JudgeFingerprintRole>; 3],
+    ids: &[&str],
+) -> Option<[u8; 32]> {
+    let mut bytes = Vec::new();
+    cpforge::storage::facts::fingerprint::encode_judge(&mut bytes, check, roles).unwrap();
+    let append = |out: &mut Vec<u8>, value: &[u8]| {
+        out.extend_from_slice(&(value.len() as u64).to_le_bytes());
+        out.extend_from_slice(value);
+    };
+    append(&mut bytes, b"{\"kind\":\"tokens\"}");
+    bytes.extend_from_slice(&0_u64.to_le_bytes());
+    bytes.extend_from_slice(&(ids.len() as u64).to_le_bytes());
+    for id in ids {
+        append(&mut bytes, id.as_bytes());
+        append(&mut bytes, b"null");
+    }
+    bytes.extend_from_slice(&0_u64.to_le_bytes());
+    bytes.extend_from_slice(&0_u64.to_le_bytes());
+    Some(Sha256::digest(bytes).into())
 }

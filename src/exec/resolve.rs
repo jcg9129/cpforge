@@ -172,6 +172,11 @@ pub struct DeferredStage {
 }
 
 impl DeferredStage {
+    /// Generated consumers are validated only against the build that owns their output tree.
+    pub(crate) fn uses_output_root(&self, root: &Path) -> bool {
+        self.prepared.artifact_dir.as_deref() == Some(root)
+    }
+
     pub(crate) fn capture_bound(&self) -> Option<u64> {
         self.prepared
             .stdout

@@ -1128,6 +1128,7 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
     report.tests[0].session = Some(Box::new(session.clone()));
     report.tests[0].check = None;
     report.tests[0].judges = vec![r::Judge {
+        name: None,
         role: r::JudgeRole::Interactor,
         execution: 0,
         profile: r::JudgeProfile::Testlib,

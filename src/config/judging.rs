@@ -9,6 +9,7 @@ use crate::report::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScoringConfig {
     PassFail,
+    Groups,
     Points(Box<PointsConfig>),
 }
 
@@ -84,9 +85,32 @@ pub struct InteractorTest {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct GroupConfig {
+    pub name: String,
+    pub points: u64,
+    pub tests: Vec<String>,
+    pub policy: crate::report::GroupPolicy,
+    pub requires: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CheckOverride {
+    Compare(Comparator),
+    Checker(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct CheckConfig {
     pub kind: Sourced<CheckMode>,
     pub checker: Option<Box<RoleSpec>>,
+    pub checkers: BTreeMap<String, RoleSpec>,
+    pub groups: Vec<GroupConfig>,
+    pub resolved_groups: Vec<crate::report::ScoreGroup>,
+    pub assignments: Vec<(String, String)>,
+    pub catalog_order: Vec<String>,
+    pub overrides: BTreeMap<String, CheckOverride>,
+    /// Selected ids; None means the declarations have not yet been filtered.
+    pub selected: Option<Vec<String>>,
     pub validator: Option<Box<RoleSpec>>,
     pub answer: Sourced<AnswerPolicy>,
     pub scoring: Sourced<ScoringConfig>,
@@ -96,8 +120,35 @@ pub struct CheckConfig {
 }
 
 impl CheckConfig {
-    pub fn has_roles(&self) -> bool {
+    pub fn grouped(&self) -> bool {
+        matches!(&self.scoring.value, ScoringConfig::Groups)
+            || matches!(&self.scoring.value, ScoringConfig::Points(p) if p.aggregation.value == Aggregation::Groups)
+    }
+    pub fn selected(&self, ids: &[crate::names::Identifier]) -> Self {
+        let mut selected = self.clone();
+        selected.selected = Some(ids.iter().map(ToString::to_string).collect());
+        selected
+    }
+    pub fn effective_override(&self, id: &str) -> Option<&CheckOverride> {
+        self.overrides.get(id)
+    }
+    pub fn main_used(&self) -> bool {
         self.checker.is_some()
+            && self
+                .selected
+                .as_ref()
+                .is_none_or(|ids| ids.iter().any(|id| !self.overrides.contains_key(id)))
+    }
+    pub fn named_used(&self, name: &str) -> bool {
+        self.selected.as_ref().is_none_or(|ids| {
+            ids.iter().any(
+                |id| matches!(self.overrides.get(id), Some(CheckOverride::Checker(n)) if n == name),
+            )
+        })
+    }
+    pub fn has_roles(&self) -> bool {
+        self.main_used()
+            || self.checkers.keys().any(|name| self.named_used(name))
             || self.validator.is_some()
             || self.kind.value == CheckMode::Interactive
     }
@@ -111,6 +162,7 @@ impl CheckConfig {
             display: self.display.value,
             scoring: match &self.scoring.value {
                 ScoringConfig::PassFail => Scoring::PassFail,
+                ScoringConfig::Groups => Scoring::Groups,
                 ScoringConfig::Points(p) => Scoring::Points {
                     scale: Score::new(i128::from(p.scale.value) * Score::UNIT)
                         .expect("validated points scale"),
@@ -138,6 +190,7 @@ impl CheckConfig {
     pub fn validate_test_count(&self, count: usize) -> Result<(), &'static str> {
         if count > 1000
             && (self.checker.is_some()
+                || self.checkers.keys().any(|name| self.named_used(name))
                 || self.validator.is_some()
                 || self.kind.value == CheckMode::Interactive)
         {
@@ -305,9 +358,42 @@ pub(super) fn defaults(root: &mut EffectiveNode) {
     ] {
         insert_default(n, key, RawValue::String(value.into()), None);
     }
+    strings_default(n, "groups");
     if let EffectiveValue::Table(t) = &mut n.value {
+        t.entry("checkers".into()).or_insert_with(|| {
+            EffectiveNode::new(
+                "checkers",
+                NodeKind::Other,
+                EffectiveValue::Table(BTreeMap::new()),
+                None,
+                Provenance::BuiltIn,
+                stages::origin("checkers", "<built-in>"),
+            )
+        });
+        if let Some(EffectiveNode {
+            value: EffectiveValue::Array(groups),
+            ..
+        }) = t.get_mut("groups")
+        {
+            for group in groups {
+                strings_default(group, "tests");
+                strings_default(group, "requires");
+                insert_default(group, "policy", RawValue::String("min".into()), None);
+            }
+        }
         if let Some(s) = t.get_mut("scoring") {
-            insert_default(s, "aggregation", RawValue::String("sum".into()), None);
+            if s.get("groups").is_none() {
+                insert_default(s, "aggregation", RawValue::String("sum".into()), None);
+            }
+        }
+        if let Some(EffectiveNode {
+            value: EffectiveValue::Table(named),
+            ..
+        }) = t.get_mut("checkers")
+        {
+            for role in named.values_mut() {
+                role_defaults(role, false);
+            }
         }
         for key in ["checker", "validator"] {
             if let Some(r) = t.get_mut(key) {
@@ -377,6 +463,15 @@ pub(super) fn inherit_entries(root: &mut EffectiveNode) {
     let EffectiveValue::Table(check) = &mut check.value else {
         return;
     };
+    if let Some(EffectiveNode {
+        value: EffectiveValue::Table(named),
+        ..
+    }) = check.get_mut("checkers")
+    {
+        for role in named.values_mut().filter(|r| r.get("program").is_none()) {
+            entry_default(role, &entries);
+        }
+    }
     for key in ["checker", "validator"] {
         if let Some(role) = check.get_mut(key).filter(|n| n.get("program").is_none()) {
             entry_default(role, &entries);
@@ -704,7 +799,10 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
                     n.get("kind"),
                 );
             }
-            if let Some(scoring) = n.get("scoring").filter(|s| s.table().is_some()) {
+            if let Some(scoring) = n
+                .get("scoring")
+                .filter(|s| s.table().is_some() && s.get("groups").is_none())
+            {
                 error(
                     v,
                     scoring,
@@ -715,8 +813,19 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
         }
     }
     if let Some(scoring) = n.get("scoring").filter(|s| s.table().is_some()) {
-        for key in ["points", "scale"] {
-            required(v, scoring, key);
+        if scoring.get("groups").is_some() {
+            if kind != Some("compare") || scoring.table().is_some_and(|t| t.len() != 1) {
+                error(
+                    v,
+                    scoring,
+                    "groups scoring table is allowed only as { groups = true } with compare",
+                    None,
+                );
+            }
+        } else {
+            for key in ["points", "scale"] {
+                required(v, scoring, key);
+            }
         }
     }
     let problem_kind = merged.problem_kind.as_deref();
@@ -829,6 +938,17 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
         return None;
     }
     let scoring = leaf(n, "scoring");
+    let groups = super::subtasks::definitions(v, n)?;
+    let checkers = n
+        .get("checkers")
+        .and_then(EffectiveNode::table)
+        .into_iter()
+        .flat_map(|t| t.iter())
+        .filter_map(|(name, spec)| role(v, spec, false).map(|r| (name.clone(), r)))
+        .collect();
+    if before != v.diagnostics.len() {
+        return None;
+    }
     Some(Box::new(CheckConfig {
         kind: sourced(
             leaf(n, "kind"),
@@ -839,6 +959,13 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
             },
         ),
         checker,
+        checkers,
+        groups,
+        resolved_groups: Vec::new(),
+        assignments: Vec::new(),
+        catalog_order: Vec::new(),
+        overrides: BTreeMap::new(),
+        selected: None,
         validator,
         answer: sourced(
             leaf(n, "answer"),
@@ -850,15 +977,17 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
         ),
         scoring: sourced(
             scoring,
-            if scoring.table().is_some() {
+            if scoring.get("groups").is_some() {
+                ScoringConfig::Groups
+            } else if scoring.table().is_some() {
                 ScoringConfig::Points(Box::new(PointsConfig {
                     scale: sourced(leaf(scoring, "scale"), count(leaf(scoring, "scale"))),
                     aggregation: sourced(
                         leaf(scoring, "aggregation"),
-                        if leaf(scoring, "aggregation").string() == Some("min") {
-                            Aggregation::Min
-                        } else {
-                            Aggregation::Sum
+                        match leaf(scoring, "aggregation").string() {
+                            Some("min") => Aggregation::Min,
+                            Some("groups") => Aggregation::Groups,
+                            _ => Aggregation::Sum,
                         },
                     ),
                 }))

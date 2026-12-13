@@ -102,6 +102,7 @@ pub(super) fn prepare_roles<'probe>(
                 stage: super::engine::Stage::Build,
                 role: ExecutionRole::RoleBuild(role.role),
                 test: None,
+                name: None,
                 layout: plan::RunLayout::new(&registered.dir, index),
             });
         }
@@ -111,12 +112,22 @@ pub(super) fn prepare_roles<'probe>(
     }
     plan::validate_answer_presence(
         &frozen.check,
-        manifest.entries().iter().map(|test| {
-            (
-                test.id.to_string(),
-                matches!(test.answer, FrozenAnswer::Present { .. }),
+        manifest
+            .entries()
+            .iter()
+            .filter(
+                |test| match frozen.check.effective_override(test.id.as_str()) {
+                    Some(crate::config::CheckOverride::Compare(_)) => false,
+                    Some(crate::config::CheckOverride::Checker(_)) => true,
+                    None => frozen.check.kind.value != crate::report::CheckMode::Compare,
+                },
             )
-        }),
+            .map(|test| {
+                (
+                    test.id.to_string(),
+                    matches!(test.answer, FrozenAnswer::Present { .. }),
+                )
+            }),
     )
     .map_err(ReadyError::Judging)?;
     // Retention, not configuration: refused like the capture manifest's.
@@ -144,7 +155,7 @@ pub(super) fn prepare_roles<'probe>(
         let build = plan
             .executions
             .iter()
-            .find(|e| e.role == ExecutionRole::RoleBuild(captured.role));
+            .find(|e| e.role == ExecutionRole::RoleBuild(captured.role) && e.name == captured.name);
         let outputs = build
             .map(|e| {
                 build::allocate(
@@ -156,9 +167,9 @@ pub(super) fn prepare_roles<'probe>(
             .map_err(ReadyError::Storage)?;
         let source_cwd = build
             .or_else(|| {
-                plan.executions
-                    .iter()
-                    .find(|e| e.role == ExecutionRole::Judge(captured.role))
+                plan.executions.iter().find(|e| {
+                    e.role == ExecutionRole::Judge(captured.role) && e.name == captured.name
+                })
             })
             .map_or_else(
                 || {
@@ -208,7 +219,7 @@ pub(super) fn prepare_roles<'probe>(
         for execution in plan
             .executions
             .iter()
-            .filter(|e| e.role == ExecutionRole::Judge(captured.role))
+            .filter(|e| e.role == ExecutionRole::Judge(captured.role) && e.name == captured.name)
         {
             let test_index = execution.test.expect("judge test");
             let test = &manifest.entries()[test_index];
@@ -341,8 +352,8 @@ pub(super) fn prepare_roles<'probe>(
             template,
         });
     }
-    let judge_fingerprint =
-        fingerprint(&frozen.check, &roles).map_err(|e| ReadyError::Judging(e.to_string()))?;
+    let judge_fingerprint = fingerprint(&frozen.check, &target.compare.value, &roles)
+        .map_err(|e| ReadyError::Judging(e.to_string()))?;
     Ok(ReadyJudging {
         check: frozen.check,
         plan,
@@ -355,22 +366,28 @@ pub(super) fn prepare_roles<'probe>(
 
 fn fingerprint(
     check: &crate::config::CheckConfig,
+    compare: &crate::config::Comparator,
     roles: &[ReadyRole<'_>],
 ) -> std::io::Result<Option<[u8; 32]>> {
-    use crate::storage::facts::fingerprint::{JudgeFingerprintRole, judge_fingerprint_from_copies};
-    let mut slots = [None, None, None];
-    let mut copies: [Vec<_>; 3] = std::array::from_fn(|_| Vec::new());
-    for role in roles {
-        let index = match role.captured.role {
-            RoleName::Checker => 0,
-            RoleName::Validator => 1,
-            RoleName::Interactor => 2,
-            _ => continue,
-        };
-        copies[index] = role.captured.files.files().iter().collect();
-        slots[index] = Some(JudgeFingerprintRole::from_spec(&role.captured.spec));
-    }
-    judge_fingerprint_from_copies(&check.report_config(), &slots, &copies)
+    use crate::storage::facts::fingerprint::JudgeFingerprintRole;
+    let specs: Vec<_> = roles
+        .iter()
+        .map(|r| JudgeFingerprintRole::from_spec(&r.captured.spec))
+        .collect();
+    let inputs: Vec<_> = roles
+        .iter()
+        .zip(&specs)
+        .filter(|(r, _)| !matches!(r.captured.role, RoleName::Generator | RoleName::Brute))
+        .map(|(r, spec)| {
+            (
+                r.captured.role,
+                r.captured.name.as_deref(),
+                spec,
+                r.captured.files.files().iter().collect(),
+            )
+        })
+        .collect();
+    crate::storage::facts::fingerprint::selected_judge_fingerprint(check, compare, &inputs)
 }
 
 /// Frozen run recipe; generated programs remain deferred until their producer succeeds.

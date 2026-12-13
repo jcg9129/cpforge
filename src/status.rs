@@ -452,7 +452,49 @@ fn problem_status(
         .judging()
         .map_err(|e| e.to_string())
         .and_then(|check| {
-            facts::fingerprint::current_judge_fingerprint(check, &problem.dir)
+            let Some(check) = check else { return Ok(None) };
+            let compare = &target.as_ref().ok_or("target unavailable")?.compare.value;
+            let selection_dependent = check.has_roles()
+                || check.grouped()
+                || !check.overrides.is_empty()
+                || !check.checkers.is_empty();
+            let ids = if selection_dependent {
+                let fact = result.fact.as_ref().ok_or("no fact selection")?;
+                let report = crate::report::wire::read::read_job_report(
+                    &root
+                        .join(".cpforge")
+                        .join("runs")
+                        .join(fact.job.as_str())
+                        .join("report.json"),
+                )?;
+                if report["job"]["id"] != fact.job.as_str()
+                    || report["problem"]["identity"] != problem.identity.to_string()
+                    || !matches!(report["command"].as_str(), Some("test" | "submit_prep"))
+                {
+                    return Err("report does not identify the fact's test job".into());
+                }
+                report["tests"]
+                    .as_array()
+                    .ok_or("invalid report selection")?
+                    .iter()
+                    .map(|test| {
+                        let id = test["id"].as_str().ok_or("invalid report test id")?;
+                        if !check.catalog_order.iter().any(|current| current == id) {
+                            return Err("report test no longer in catalog");
+                        }
+                        crate::names::Identifier::new(id).map_err(|_| "invalid report test id")
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(str::to_owned)?
+            } else {
+                Vec::new()
+            };
+            let selected = if selection_dependent {
+                check.selected(&ids)
+            } else {
+                check.clone()
+            };
+            facts::fingerprint::current_judge_fingerprint(Some(&selected), &problem.dir, compare)
                 .map_err(|e| e.to_string())
         });
     result.judge = judge_comparison(result.fact.as_ref(), current_judge.as_ref().ok().copied());

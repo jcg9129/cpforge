@@ -106,6 +106,7 @@ pub struct RoleBuild {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleReport {
+    pub name: Option<String>,
     pub role: RoleName,
     pub profile: Option<JudgeProfile>,
     pub origin: RoleOrigin,
@@ -147,6 +148,7 @@ impl RoleReport {
 }
 #[derive(Clone, Debug)]
 pub struct CaptureRole {
+    pub name: Option<String>,
     pub role: RoleName,
     pub files: Vec<std::path::PathBuf>,
 }

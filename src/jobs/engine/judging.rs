@@ -128,6 +128,21 @@ pub(super) fn finish_test(
     config: &r::CheckConfig,
     roles: &[r::RoleReport],
 ) -> TestReport {
+    let effective = test
+        .settings
+        .check
+        .as_deref()
+        .map(crate::config::parse_override)
+        .transpose()
+        .expect("validated override");
+    let comparator = match &effective {
+        Some(crate::config::CheckOverride::Compare(compare)) => compare,
+        _ => comparator,
+    };
+    let checker_name = match &effective {
+        Some(crate::config::CheckOverride::Checker(name)) => Some(name.as_str()),
+        _ => None,
+    };
     let runs: Vec<_> = executions
         .iter()
         .filter(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
@@ -148,7 +163,10 @@ pub(super) fn finish_test(
     let profile = |role| {
         roles
             .iter()
-            .find(|r| r.role == role)
+            .find(|r| {
+                r.role == role
+                    && (role != r::RoleName::Checker || r.name.as_deref() == checker_name)
+            })
             .and_then(|r| r.profile)
             .expect("planned judge profile")
     };
@@ -226,6 +244,7 @@ pub(super) fn finish_test(
     let judges = checker
         .zip(c.as_ref())
         .map(|(execution, input)| r::Judge {
+            name: checker_name.map(str::to_owned),
             role: r::JudgeRole::Checker,
             execution: execution.plan.index,
             profile: input.profile,

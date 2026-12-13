@@ -1600,6 +1600,7 @@ pub(super) fn finish_test(
                 c::Role::Checker
             };
             r::Judge {
+                name: None,
                 role,
                 execution: execution.plan.index,
                 profile: profile(if session_role == c::Role::I {

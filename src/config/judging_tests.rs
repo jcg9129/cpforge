@@ -755,3 +755,254 @@ fn invalid_inherited_artifacts_are_diagnosed_before_role_planning() {
         }
     }
 }
+
+fn catalog(entries: &[(&str, bool, &str)]) -> crate::tests_store::Catalog {
+    let mut text = String::from("schema = 1\n");
+    for (id, enabled, extra) in entries {
+        use std::fmt::Write as _;
+        writeln!(text, "[[test]]\nid = '{id}'\ninput = 'tests/{id}.in'\nanswer = 'tests/{id}.ans'\norigin = 'custom'\nenabled = {enabled}\n{extra}").unwrap();
+    }
+    match crate::tests_store::classify_catalog(text.as_bytes(), std::path::Path::new("tests.toml"))
+    {
+        crate::storage::Record::Valid(catalog) => catalog,
+        other => panic!("invalid fixture catalog: {other:?}"),
+    }
+}
+
+#[test]
+fn groups_resolve_both_forms_deduplicate_and_keep_declaration_order() {
+    let declarations = "[check]\nscoring = { groups = true }\n[[check.groups]]\nname = 'g1'\npoints = 0\ntests = ['sample-*', '*-1', 'sample-*']\nrequires = ['g2']\n[[check.groups]]\nname = 'g2'\npoints = 1000000000\npolicy = 'mean'\n";
+    for platform in platforms() {
+        let merged = problem(declarations, platform);
+        let groups = merged.at(&["check", "groups"]).unwrap().array().unwrap();
+        assert_eq!(groups[0].get("policy").unwrap().string(), Some("min"));
+        for key in ["tests", "requires"] {
+            assert!(groups[1].get(key).unwrap().array().unwrap().is_empty());
+        }
+        let mut check = checked(declarations, platform);
+        check
+            .resolve_catalog(&catalog(&[
+                ("sample-1", true, ""),
+                ("2", true, "group = 'g2'"),
+                ("unused", false, ""),
+            ]))
+            .unwrap();
+        assert_eq!(check.resolved_groups[0].tests, ["sample-1"]);
+        assert_eq!(check.resolved_groups[1].tests, ["2"]);
+        assert_eq!(
+            check.resolved_groups[1].policy,
+            crate::report::GroupPolicy::Mean
+        );
+        assert_eq!(
+            check.assignments,
+            [("sample-1".into(), "g1".into()), ("2".into(), "g2".into())]
+        );
+        assert!(check.grouped());
+        let points = checked(
+            &format!(
+                "{CHECKER}scoring = {{ points = true, scale = 3, aggregation = 'groups' }}\n[[check.groups]]\nname = 'g'\npoints = 1\ntests = ['*']"
+            ),
+            platform,
+        );
+        assert!(points.grouped());
+    }
+}
+
+#[test]
+fn group_catalog_errors_are_effective_errors_even_before_selection() {
+    for platform in platforms() {
+        for (patterns, entries) in [
+            (
+                "['a']",
+                vec![("a", true, "group = 'g'"), ("b", true, "group = 'h'")],
+            ),
+            (
+                "['a']",
+                vec![("a", true, "group = 'h'"), ("b", true, "group = 'h'")],
+            ),
+            (
+                "['missing*']",
+                vec![("a", true, ""), ("b", true, "group = 'h'")],
+            ),
+            ("['a']", vec![("a", false, ""), ("b", true, "group = 'h'")]),
+            ("[]", vec![("a", true, ""), ("b", true, "group = 'h'")]),
+            ("['a']", vec![("a", true, ""), ("b", true, "")]),
+            (
+                "['a']",
+                vec![("a", true, ""), ("b", true, "group = 'unknown'")],
+            ),
+        ] {
+            let mut check = checked(
+                &format!(
+                    "[check]\nscoring = {{ groups = true }}\n[[check.groups]]\nname = 'g'\npoints = 1\ntests = {patterns}\n[[check.groups]]\nname = 'h'\npoints = 1"
+                ),
+                platform,
+            );
+            assert!(
+                check.resolve_catalog(&catalog(&entries)).is_err(),
+                "{patterns} {entries:?}"
+            );
+        }
+        let mut check = checked("", platform);
+        assert!(
+            check
+                .resolve_catalog(&catalog(&[("a", false, "group = 'g'")]))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn group_dag_names_counts_and_schema_are_validated_on_every_platform() {
+    for platform in platforms() {
+        for invalid in [
+            "requires = ['g']",
+            "requires = ['missing']",
+            "requires = ['h', 'h']",
+        ] {
+            let config = problem(
+                &format!(
+                    "[check]\nscoring = {{ groups = true }}\n[[check.groups]]\nname = 'g'\npoints = 0\n{invalid}\n[[check.groups]]\nname = 'h'\npoints = 0\nrequires = ['g']"
+                ),
+                platform,
+            );
+            assert!(check(&config, &Selection::default()).executable().is_none());
+        }
+        for count in [64, 65] {
+            use std::fmt::Write as _;
+            let mut declarations = String::from("[check]\nscoring = { groups = true }\n");
+            for i in 0..count {
+                writeln!(declarations, "[[check.groups]]\nname = 'g{i}'\npoints = 0").unwrap();
+            }
+            let config = problem(&declarations, platform);
+            assert_eq!(
+                check(&config, &Selection::default()).executable().is_some(),
+                count == 64
+            );
+        }
+        for declaration in [
+            "scoring = { groups = false }",
+            "scoring = { groups = true, points = true, scale = 3 }",
+            "scoring = { points = true, scale = 3 }",
+            "scoring = { groups = true }",
+            "groups = [{ name = 'g', points = -1 }]",
+            "groups = [{ name = 'g', points = 1000000001 }]",
+            "groups = [{ name = 'g', points = 1, policy = 'sum' }]",
+            "groups = [{ name = 'g', points = 1, tests = ['?'] }]",
+        ] {
+            let config = problem(&format!("[check]\n{declaration}"), platform);
+            assert!(
+                check(&config, &Selection::default()).executable().is_none(),
+                "{declaration}"
+            );
+        }
+    }
+}
+
+#[test]
+fn override_grammar_references_selection_and_stress_normalization() {
+    for platform in platforms() {
+        for count in [16, 17] {
+            use std::fmt::Write as _;
+            let mut declaration = String::new();
+            for i in 0..count {
+                writeln!(
+                    declaration,
+                    "[check.checkers.c{i}]\nprogram = 'missing-{i}'\nprofile = 'simple'"
+                )
+                .unwrap();
+            }
+            let merged = problem(&declaration, platform);
+            assert_eq!(
+                check(&merged, &Selection::default()).executable().is_some(),
+                count == 16
+            );
+        }
+        let declaration = "[check.checkers.geometry]\nprogram = 'missing'\nprofile = 'testlib'\n";
+        let mut config = checked(declaration, platform);
+        config
+            .resolve_catalog(&catalog(&[
+                ("a", true, "check = { compare = { float = 0.001 } }"),
+                ("b", true, "check = { checker = 'geometry' }"),
+            ]))
+            .unwrap();
+        assert!(matches!(
+            config.overrides["a"],
+            CheckOverride::Compare(Comparator::Float(_))
+        ));
+        let selected = config.selected(&["a".parse().unwrap()]);
+        assert!(!selected.has_roles());
+        assert!(!selected.named_used("geometry"));
+        assert!(selected.validate_test_count(1001).is_ok());
+        let selected = config.selected(&["b".parse().unwrap()]);
+        assert!(selected.has_roles());
+        assert!(selected.named_used("geometry"));
+        assert!(selected.validate_test_count(1001).is_err());
+        assert!(!selected.main_used());
+        let stress = config.for_stress();
+        assert!(
+            stress.overrides.is_empty() && stress.checkers.is_empty() && stress.groups.is_empty()
+        );
+        for raw in [
+            "{}",
+            "false",
+            "{ checker = 'geometry', compare = { exact = true } }",
+            "{ checker = 'geometry', extra = true }",
+            "{ checker = 'unknown' }",
+            "{ compare = {} }",
+        ] {
+            assert!(
+                config
+                    .resolve_catalog(&catalog(&[("a", false, &format!("check = {raw}"))]))
+                    .is_err(),
+                "{raw}"
+            );
+        }
+        let mut interactive = checked(INTERACTIVE, platform);
+        assert!(
+            interactive
+                .resolve_catalog(&catalog(&[(
+                    "a",
+                    false,
+                    "check = { compare = { tokens = true } }"
+                )]))
+                .is_err()
+        );
+        for scoring in [
+            "scoring = { groups = true }",
+            "scoring = { points = true, scale = 3, aggregation = 'groups' }",
+        ] {
+            let prefix = if scoring.contains("points") {
+                CHECKER
+            } else {
+                "[check]\n"
+            };
+            let config = checked(
+                &format!("{prefix}{scoring}\n[[check.groups]]\nname = 'g'\npoints = 0"),
+                platform,
+            );
+            assert!(config.for_stress().groups.is_empty());
+            assert!(!config.for_stress().grouped());
+        }
+    }
+}
+
+#[test]
+fn override_tables_and_inline_tables_ignore_value_comments() {
+    for platform in platforms() {
+        for declaration in [
+            "check = { compare = { tokens = true } } # judge choice",
+            "[test.check]\ncompare = { tokens = true } # judge choice",
+            "[test.check.compare]\ntokens = true # judge choice",
+        ] {
+            let mut config = checked("", platform);
+            config
+                .resolve_catalog(&catalog(&[("a", true, declaration)]))
+                .unwrap();
+            assert_eq!(
+                config.overrides["a"],
+                CheckOverride::Compare(Comparator::Tokens)
+            );
+        }
+    }
+}

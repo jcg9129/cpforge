@@ -1,4 +1,4 @@
-68 golden fixtures: compact UTF-8, unique members, canonical order/prefix
+70 golden fixtures: compact UTF-8, unique members, canonical order/prefix
 utf8 Cause: 109 <= table 129 <= bound 129
 utf8 class: 944 <= table 1122 <= bound 1122
 utf8 non-infrastructure class: 100 <= table 169 <= bound 169
@@ -12,14 +12,14 @@ utf8 InstalledLimit: 455 <= table 482 <= bound 482
 utf8 RunSummary: 8064 <= table 8749 <= bound 9216
 utf8 Ref: 421 <= table 451 <= bound 451
 utf8 executions entry: 10012 <= table 10826 <= bound 11264
-utf8 tests entry with diagnostic: 2828 <= table 3015 <= bound 3072
-utf8 tests entry infrastructure: 1550 <= table 3015 <= bound 3072
+utf8 tests entry with diagnostic: 2850 <= table 3037 <= bound 3072
+utf8 tests entry infrastructure: 1572 <= table 3037 <= bound 3072
 utf8 aggregate: 224 <= table 224 <= bound 256
 utf8 warning: 716 <= table 741 <= bound 768
 utf8 hook: 226 <= table 244 <= bound 244
 utf8 capture: 13249 <= table 13311 <= bound 13311
 utf8 build: 6602 <= table 6664 <= bound 6664
-utf8 report header: 117186 <= table 120954 <= bound 131072
+utf8 report header: 117222 <= table 120954 <= bound 131072
 utf8 Diagnostic: 1236 <= table 1237 <= bound 1237
 utf8 refusal: 103349 <= table 104018 <= bound 106496
 utf8 run_finished event: 8143 <= table 8848 <= bound 9216
@@ -37,25 +37,25 @@ base64 InstalledLimit: 455 <= table 482 <= bound 482
 base64 RunSummary: 8064 <= table 8749 <= bound 9216
 base64 Ref: 421 <= table 451 <= bound 451
 base64 executions entry: 9849 <= table 10826 <= bound 11264
-base64 tests entry with diagnostic: 2828 <= table 3015 <= bound 3072
-base64 tests entry infrastructure: 1550 <= table 3015 <= bound 3072
+base64 tests entry with diagnostic: 2850 <= table 3037 <= bound 3072
+base64 tests entry infrastructure: 1572 <= table 3037 <= bound 3072
 base64 aggregate: 224 <= table 224 <= bound 256
 base64 warning: 637 <= table 741 <= bound 768
 base64 hook: 226 <= table 244 <= bound 244
 base64 capture: 10721 <= table 13311 <= bound 13311
 base64 build: 5338 <= table 6664 <= bound 6664
-base64 report header: 98973 <= table 120954 <= bound 131072
+base64 report header: 99009 <= table 120954 <= bound 131072
 base64 Diagnostic: 1073 <= table 1237 <= bound 1237
 base64 refusal: 90183 <= table 104018 <= bound 106496
 base64 run_finished event: 8143 <= table 8848 <= bound 9216
 base64 output_chunk event: 5601 <= table 5621 <= bound 8192
-10000 full entries: 130787183 <= table 143560954 <= reservation 146051072
+10000 full entries: 131007219 <= table 143560954 <= reservation 146051072
 file I/O target.io (member): 562 <= bound 562
 file I/O output_file (member): 169 <= bound 169
 file I/O test class (3 streams): 86 <= bound 204
-file I/O test entry with output file: 2978 <= bound 3264
-file I/O utf8 10000 full entries: 132287735 <= bound 147971072; reservation 295942144
-file I/O base64 10000 full entries: 130639522 <= bound 147971072; reservation 295942144
+file I/O test entry with output file: 3000 <= bound 3264
+file I/O utf8 10000 full entries: 132507771 <= bound 147971072; reservation 295942144
+file I/O base64 10000 full entries: 130859558 <= bound 147971072; reservation 295942144
 batch judging: result/validation/score vectors; full 4 KiB message + 1 KiB diagnostic fit T
 roles: provenance, builds, capture lists, warnings, interactive configuration and run events fit their bounds
 judge fingerprint: 5 independent full byte/SHA-256 vectors
@@ -71,7 +71,7 @@ utf8 output_chunk event with irid: 5636 <= table 5656 <= bound 8192
 utf8 iteration_started event: 203 <= table 400 <= bound 400
 utf8 iteration_run_started event: 273 <= table 400 <= bound 400
 utf8 iteration_finished event: 310 <= table 400 <= bound 400
-utf8 stress report: header 159308 <= 167936, report 790810 <= B_S 1048576
+utf8 stress report: header 159368 <= 167936, report 790870 <= B_S 1048576
 base64 StressDiag: 1719 <= table 2401 <= bound 2401
 base64 class aggregate: 27719 <= table 38631 <= bound 38631
 base64 failure run: 1473 <= table 1681 <= bound 1681
@@ -83,7 +83,7 @@ base64 output_chunk event with irid: 5636 <= table 5656 <= bound 8192
 base64 iteration_started event: 203 <= table 400 <= bound 400
 base64 iteration_run_started event: 273 <= table 400 <= bound 400
 base64 iteration_finished event: 310 <= table 400 <= bound 400
-base64 stress report: header 133195 <= 167936, report 674711 <= B_S 1048576
+base64 stress report: header 133255 <= 167936, report 674771 <= B_S 1048576
 stress: irid/fid widths, stress member and B_S, iteration event order and identities
 memory: measurement/sampling, limits/swap, sample trigger and local OOM evidence vectors
 resources: CPU/pids installation, CPU evidence, local/hierarchical pids notes and natural exit facts
@@ -92,3 +92,4 @@ Direction: 277 <= table 353 <= bound 353
 transcript: 321 <= table 347 <= bound 347
 session: 9373 <= table 19007 <= bound 19456
 sessions: all verdicts, decisions, ten fact kinds, canonical scores and escaped text bounds
+selected judge fingerprint: independent byte/SHA-256 vector and three OS facts

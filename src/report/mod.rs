@@ -10,6 +10,7 @@ pub mod derive;
 mod display;
 mod documents;
 mod file_io;
+mod groups;
 pub mod interactive;
 mod judging;
 mod roles;
@@ -21,6 +22,7 @@ pub use derive::*;
 pub use display::*;
 pub use documents::*;
 pub use file_io::*;
+pub use groups::*;
 pub use judging::*;
 pub use roles::*;
 pub use session::*;
@@ -30,5 +32,7 @@ pub use types::*;
 mod batch_tests;
 #[cfg(test)]
 mod display_tests;
+#[cfg(test)]
+mod group_tests;
 #[cfg(test)]
 mod tests;

@@ -6,6 +6,7 @@ use crate::report::RoleName;
 #[derive(Debug)]
 pub struct CapturedRole {
     pub role: RoleName,
+    pub name: Option<String>,
     pub spec: Box<RoleSpec>,
     pub files: CapturedSources,
 }
@@ -18,16 +19,38 @@ pub struct FrozenJudging {
 
 /// Stable role order, also used for builds and fingerprint slots.
 pub(crate) fn declarations(check: &CheckConfig) -> impl Iterator<Item = (RoleName, &RoleSpec)> {
-    [
-        (RoleName::Checker, check.checker.as_deref()),
-        (RoleName::Validator, check.validator.as_deref()),
-        (
-            RoleName::Interactor,
-            check.interactive.as_ref().map(|i| &i.interactor),
-        ),
-    ]
+    [(
+        RoleName::Checker,
+        check.checker.as_deref().filter(|_| check.main_used()),
+    )]
     .into_iter()
-    .filter_map(|(name, spec)| spec.map(|spec| (name, spec)))
+    .filter_map(|(role, spec)| spec.map(|spec| (role, spec)))
+    .chain(
+        check
+            .checkers
+            .iter()
+            .filter(|(name, _)| check.named_used(name))
+            .map(|(_, spec)| (RoleName::Checker, spec)),
+    )
+    .chain(
+        [
+            (RoleName::Validator, check.validator.as_deref()),
+            (
+                RoleName::Interactor,
+                check.interactive.as_ref().map(|i| &i.interactor),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(role, spec)| spec.map(|spec| (role, spec))),
+    )
+}
+
+pub(crate) fn checker_name(check: &CheckConfig, spec: &RoleSpec) -> Option<String> {
+    check
+        .checkers
+        .iter()
+        .find(|(_, r)| std::ptr::eq(*r, spec))
+        .map(|(name, _)| name.clone())
 }
 
 pub(crate) fn files(spec: &RoleSpec) -> Vec<CapturedSource> {
@@ -84,6 +107,23 @@ impl JobInputs<'_> {
         stress: Option<&crate::config::StressConfig>,
         problem_dir: &Path,
     ) -> Result<FrozenInputs, FreezeInputsError> {
+        let effective = if stress.is_some() {
+            check.for_stress()
+        } else {
+            let mut effective = check.clone();
+            let catalog = self.finish(
+                store
+                    .catalog()
+                    .map_err(|e| FreezeInputsError::Tests(FreezeError::Catalog(e))),
+            )?;
+            self.finish(
+                effective
+                    .resolve_catalog(&catalog)
+                    .map_err(|e| FreezeInputsError::Tests(FreezeError::Catalog(e))),
+            )?;
+            effective.selected(ids)
+        };
+        let check = &effective;
         let mut frozen = if check.interactive.is_some() {
             let manifest = store
                 .freeze_repeated_into(ids, self)
@@ -104,10 +144,24 @@ impl JobInputs<'_> {
                 problem_dir,
             )?
         };
-        if !check.has_roles() && stress.is_none() {
-            return Ok(frozen);
-        }
         let result = (|| {
+            for test in frozen.manifest.entries() {
+                let parsed = test
+                    .settings
+                    .check
+                    .as_deref()
+                    .map(crate::config::parse_override)
+                    .transpose()
+                    .map_err(|e| {
+                        CaptureError::from(StorageError::io(problem_dir, std::io::Error::other(e)))
+                    })?;
+                if parsed.as_ref() != check.effective_override(test.id.as_str()) {
+                    return Err(CaptureError::from(StorageError::io(
+                        problem_dir,
+                        std::io::Error::other("test checker declaration changed during capture"),
+                    )));
+                }
+            }
             let mut roles = Vec::new();
             let extra = stress
                 .into_iter()
@@ -119,7 +173,12 @@ impl JobInputs<'_> {
                 })
                 .filter_map(|(name, spec)| spec.map(|s| (name, s)));
             for (role, spec) in declarations(check).chain(extra) {
-                let prefix = Path::new("roles").join(role.wire_token());
+                let name = checker_name(check, spec);
+                let prefix = if let Some(name) = &name {
+                    Path::new("roles").join("checkers").join(name)
+                } else {
+                    Path::new("roles").join(role.wire_token())
+                };
                 let captured = sources::capture_at(&files(spec), problem_dir, self, &prefix)?;
                 #[cfg(unix)]
                 if matches!(spec.input, RoleInput::Prebuilt(_)) {
@@ -130,6 +189,7 @@ impl JobInputs<'_> {
                 }
                 roles.push(CapturedRole {
                     role,
+                    name,
                     spec: Box::new(spec.clone()),
                     files: captured,
                 });

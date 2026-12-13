@@ -887,6 +887,10 @@ const TEST: Schema = Object(&[
         Nullable(&Read(|v| super::read_rerun(v).map(|_| ()))),
     ),
     (
+        "check_override",
+        Nullable(&Read(super::judging::read_override)),
+    ),
+    (
         "output_file",
         Nullable(&Read(|v| super::read_output_file(v).map(|_| ()))),
     ),
@@ -1199,6 +1203,14 @@ const STRESS_ROLE: Schema = Enum(&[
 ]);
 const STRESS: Schema = Object(&[
     ("mode", Enum(&["search", "replay", "replay_binaries"])),
+    (
+        "effective_judge",
+        Object(&[
+            ("kind", Enum(&["compare", "checker", "interactive"])),
+            ("overrides_ignored", BOOL),
+            ("groups_applicable", BOOL),
+        ]),
+    ),
     ("shape", Enum(&["batch", "interactive"])),
     ("seeds", Object(&[("start", U64), ("last", Nullable(&U64))])),
     (
@@ -1432,7 +1444,7 @@ const REPORT: Schema = Object(&[
     ("build", Nullable(&Read(wire::roles::validate_build))),
     (
         "roles",
-        Read(|v| wire::roles::read_roles(v, true).map(|_| ())),
+        List(&Read(|v| wire::roles::read_role(v).map(|_| ())), 19),
     ),
     ("executions", List(&EXECUTION, 10_000)),
     ("tests", List(&TEST, 10_000)),
@@ -1466,6 +1478,10 @@ pub(super) fn validate(v: &Json) -> Result<()> {
         .validate(persistence)?;
     }
     Ok(())
+}
+
+pub(in crate::report::wire) fn comparator(v: &serde_json::Value) -> Result<()> {
+    COMPARATOR.validate(v)
 }
 
 #[cfg(test)]

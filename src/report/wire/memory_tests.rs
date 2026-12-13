@@ -225,6 +225,10 @@ fn amended_report_reservation_thresholds() {
         judges: 2,
         interactive: true,
         output_file: false,
+        overrides: false,
+        named_roles: 0,
+        groups: 0,
+        group_members: 0,
     };
     // Exercise equality at the cap as well as the first aggregate over it.
     assert_eq!(

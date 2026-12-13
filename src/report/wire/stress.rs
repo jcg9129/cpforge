@@ -142,6 +142,22 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
     Ok(obj([
         ("mode", s(mode)),
         (
+            "effective_judge",
+            obj([
+                (
+                    "kind",
+                    s(report
+                        .details
+                        .target
+                        .as_ref()
+                        .and_then(|t| t.check.as_ref())
+                        .map_or("compare", |c| c.kind.wire_token())),
+                ),
+                ("overrides_ignored", b(true)),
+                ("groups_applicable", b(false)),
+            ]),
+        ),
+        (
             "shape",
             s(if v.interactive {
                 "interactive"

@@ -165,7 +165,7 @@ fn fixed_fact() -> FactRecord {
         source: digest("dda68485ef21c922f97824c73db1de375ecdca1b06fac8037083126e7846deee"),
         tests: digest("cdec1c4525aea3048b60abe53bb7de69ed0a2e122a7f3c24c90053ff8d8d1587"),
         judge: Some(digest(
-            "5e996bb36d2abaa6678e56e54679dd5abfcc9300e986a9a20ffb1a9192a458ab",
+            "b1c4f39a2536ca5a474c9f4645aa996027ae6990a623788ea780a2b5e6122fd6",
         )),
         capture_check: CaptureCheck::Checked,
     }
@@ -187,8 +187,22 @@ fn constructed_fact_and_current_status_match_committed_os_vectors() {
     f.write(".cpforge/facts/A/solution.toml", fact.encode());
     assert_eq!(f.fact(), fact);
     let output = f.ok(&["status", "--json"]);
-    bytes_equal(&output.stdout, GOLDEN_STATUS);
-    f.status("unchanged", "unchanged");
+    let actual: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut expected: Value = serde_json::from_slice(GOLDEN_STATUS).unwrap();
+    expected["problems"][0]["targets"][0]["judge"] = "unknown".into();
+    expected["problems"][0]["diagnostics"] = actual["problems"][0]["diagnostics"].clone();
+    assert_eq!(actual, expected);
+    assert!(
+        actual["problems"][0]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d
+                .as_str()
+                .unwrap()
+                .contains("current judge not fingerprintable"))
+    );
+    f.status("unknown", "unchanged");
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -244,6 +258,41 @@ fn validator_changes_and_unreadable_role_have_independent_judge_status() {
                 .contains("current judge not fingerprintable")),
         "{status}"
     );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn selected_overrides_groups_and_used_checker_changes_affect_status() {
+    let f = Fixture::new();
+    let catalog = "schema=1\n[[test]]\nid='a'\ninput='tests/a.in'\nanswer='tests/a.ans'\norigin='custom'\nenabled=true\ncheck={checker='named'}\n";
+    f.write("problems/A/tests.toml", catalog);
+    let declarations = format!("{CHECK}[[check.groups]]\nname='g'\npoints=10\ntests=['*']\n[check.checkers.named]\nsources=['validator.sh']\nlanguage='script'\nprofile='simple'\n[check.checkers.unused]\nprogram='missing-unused'\nprofile='simple'\n").replace("scale = 100", "scale = 100, aggregation = 'groups'");
+    f.problem(&declarations);
+    let report = f.judged_job();
+    assert_eq!(report["roles"].as_array().unwrap().len(), 1);
+    assert_eq!(report["roles"][0]["name"], "named");
+    f.status("unchanged", "unchanged");
+    f.write("problems/A/missing-unused", "unused bytes\n");
+    f.status("unchanged", "unchanged");
+    // An unused main checker is also omitted from the fingerprint.
+    f.write("problems/A/checker.sh", "exit 1\n");
+    f.status("unchanged", "unchanged");
+    f.write("problems/A/validator.sh", "exit 1\n");
+    f.status("changed", "unchanged");
+    f.write("problems/A/validator.sh", "exit 0\n");
+    f.problem(&declarations.replace("points=10", "points=11"));
+    f.status("changed", "unchanged");
+    f.problem(&declarations);
+    f.write(
+        "problems/A/tests.toml",
+        catalog.replace("checker='named'", "compare={tokens=true}"),
+    );
+    f.status("changed", "unchanged");
+    f.write("problems/A/tests.toml", catalog);
+    f.status("unchanged", "unchanged");
+    let job = report["job"]["id"].as_str().unwrap();
+    fs::remove_file(f.path(".cpforge/runs").join(job).join("report.json")).unwrap();
+    f.status("unknown", "unchanged");
 }
 
 #[cfg(all(

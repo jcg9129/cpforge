@@ -682,7 +682,7 @@ fn primary_verdict(input: &JobInput<'_>) -> JobVerdict {
             .tests
             .iter()
             .any(|v| matches!(v, TestVerdict::InternalError { .. }))
-        || input.scoring == Scoring::PassFail
+        || matches!(input.scoring, Scoring::PassFail | Scoring::Groups)
             && input.tests.iter().any(|v| matches!(v, TestVerdict::Scored))
         || test_score(input.scoring, &TestVerdict::Passed, None).is_err()
         || input.kind != JobKind::Test && !input.tests.is_empty()
@@ -897,13 +897,19 @@ pub fn aggregate_score(
         return Err(Invariant::JobEvidence);
     }
     if scores.is_empty() {
-        return Ok(Some(AggregateScore::NoTests));
+        return Ok(Some(AggregateScore::NoTests {
+            selection: None,
+            groups: None,
+        }));
     }
     let missing = scores.iter().filter(|v| v.is_none()).count() as u32;
     if missing != 0 {
         return Ok(Some(AggregateScore::Incomplete {
             aggregation,
             missing,
+            selection: None,
+            groups: None,
+            full: None,
         }));
     }
     let (value, max) = match aggregation {
@@ -911,6 +917,7 @@ pub fn aggregate_score(
             scores.iter().flatten().map(|v| v.nanounits()).sum(),
             scale.nanounits() * scores.len() as i128,
         ),
+        Aggregation::Groups => return Err(Invariant::JobEvidence),
         Aggregation::Min => (
             scores
                 .iter()
@@ -926,6 +933,8 @@ pub fn aggregate_score(
         value: Score::new(value).ok_or(Invariant::JobEvidence)?,
         max: Score::new(max).ok_or(Invariant::JobEvidence)?,
         full: value == max,
+        selection: None,
+        groups: None,
     }))
 }
 
@@ -1109,7 +1118,7 @@ fn checker_outcome(checker: &JudgeInput, scoring: Scoring) -> (CheckOutcome, Tes
     if outcome == TestlibOutcome::Points
         && raw.is_none_or(|raw| match scoring {
             Scoring::Points { scale, .. } => raw > scale,
-            Scoring::PassFail => false,
+            Scoring::PassFail | Scoring::Groups => false,
         })
     {
         return failed(C::ReportInvalid, R::PointsInvalid);
@@ -1125,7 +1134,7 @@ fn checker_outcome(checker: &JudgeInput, scoring: Scoring) -> (CheckOutcome, Tes
     if outcome == TestlibOutcome::Unsupported {
         return failed(C::ProtocolUnsupported, R::OutcomeUnsupported);
     }
-    if outcome == TestlibOutcome::Points && scoring == Scoring::PassFail {
+    if outcome == TestlibOutcome::Points && matches!(scoring, Scoring::PassFail | Scoring::Groups) {
         return failed(C::ProtocolUnsupported, R::PointsNotEnabled);
     }
     const MATRIX: &[(i64, TestlibOutcome)] = &[

@@ -94,7 +94,7 @@ def check():
 
 
 def test(class_value, check_value):
-    return dict([("id", "x" * 64), ("origin", TOKEN), ("answer", TOKEN), ("input_sha256", HEX), ("answer_sha256", HEX), ("executions", dict(first=U32, count=U32)), ("class", class_value), ("check", check_value), ("diagnostic", False), ("verdict", dict(kind="internal_error", invariant=TOKEN)), ("score", None), ("validation", None), ("judges", []), ("session", None), ("rerun", None), ("output_file", None)])
+    return dict([("id", "x" * 64), ("origin", TOKEN), ("answer", TOKEN), ("input_sha256", HEX), ("answer_sha256", HEX), ("executions", dict(first=U32, count=U32)), ("class", class_value), ("check", check_value), ("diagnostic", False), ("verdict", dict(kind="internal_error", invariant=TOKEN)), ("score", None), ("validation", None), ("judges", []), ("session", None), ("rerun", None), ("check_override", None), ("output_file", None)])
 
 
 def aggregate():
@@ -329,7 +329,7 @@ def verify_judging():
     assert checks[-2:] == [dict(kind="unchecked", reason=r) for r in ["checking_unverified", "checking_interrupted"]]
     judges = fixture("batch_judges.json")
     for judge in judges:
-        assert list(judge) == ["role", "execution", "profile", "result", "message", "stderr", "report"]
+        assert list(judge) == ["role", "name", "execution", "profile", "result", "message", "stderr", "report"]
         assert judge["role"] in ["checker", "validator", "interactor"]
         assert judge["profile"] in ["simple", "testlib"]
         if judge["message"] is not None:
@@ -355,7 +355,7 @@ def verify_judging():
         assert list(value) == ["execution", "profile", "outcome", "stderr"]
         assert len(encode(value)) <= 2560
     scores = fixture("batch_scores.json")
-    assert scores == [dict(kind="points", aggregation="sum", value="12.5", max="100", full=False), dict(kind="incomplete", aggregation="min", missing=1), dict(kind="no_tests")]
+    assert scores == [dict(kind="points", aggregation="sum", value="12.5", max="100", full=False, selection=None, groups=None), dict(kind="incomplete", aggregation="min", missing=1, selection=None, groups=None), dict(kind="no_tests", selection=None, groups=None)]
     report = fixture("batch_scored_report.json")
     assert report["result"]["score"] == scores[0]
     assert report["tests"][0]["score"] == "12.5"
@@ -373,7 +373,7 @@ def verify_judging():
             data = char.encode() * n
             head = dict(bytes_b64=base64.b64encode(data).decode()) if char == "\0" else dict(utf8=data.decode())
             return dict(head=head, len=U64, truncated=True, sha256=HEX)
-        evidence = dict(role=longest(["checker", "validator", "interactor"]), execution=U32, profile=longest(["testlib", "simple"]), result=dict(kind="judge_failed", **{"class": longest(classes)}, reason=longest(reasons)), message=full_text(4096), stderr=full_text(1024), report=dict(path="r99999/judge/report", bytes="65536", encoding="windows_1251"))
+        evidence = dict(role=longest(["checker", "validator", "interactor"]), name=None, execution=U32, profile=longest(["testlib", "simple"]), result=dict(kind="judge_failed", **{"class": longest(classes)}, reason=longest(reasons)), message=full_text(4096), stderr=full_text(1024), report=dict(path="r99999/judge/report", bytes="65536", encoding="windows_1251"))
         validation = dict(execution=U32, profile="testlib", outcome=longest(["valid", "invalid", "validation_failed", "validator_failed", "not_run"]), stderr=full_text(1024))
         assert [list(v) for v in vectors[2 * index:2 * index + 2]] == [list(evidence), list(validation)]
         assert [evidence, validation] == vectors[2 * index:2 * index + 2]
@@ -386,7 +386,7 @@ def verify_judging():
 
 
 REPORT_MEMBERS = ["schema", "document", "platform", "outcome", "cpf_version", "command", "job", "workspace", "problem", "target", "capture", "fingerprints", "build", "roles", "executions", "tests", "aggregates", "result", "fact", "submission", "hooks", "hooks_dropped", "warnings", "warnings_dropped", "events", "timing", "refusal", "stress"]
-TEST_MEMBERS = ["id", "origin", "answer", "input_sha256", "answer_sha256", "executions", "class", "check", "diagnostic", "verdict", "score", "validation", "judges", "session", "rerun", "output_file"]
+TEST_MEMBERS = ["id", "origin", "answer", "input_sha256", "answer_sha256", "executions", "class", "check", "diagnostic", "verdict", "score", "validation", "judges", "session", "rerun", "check_override", "output_file"]
 BY_VERDICT = ["passed", "wrong_answer", "unchecked", "checker_failed", "wall_deadline", "output_budget", "memory_limit", "cpu_time_limit", "signal", "nonzero_exit", "cancelled", "infrastructure", "not_run", "internal_error", "presentation_error", "scored", "session_limit", "idle"]
 
 
@@ -408,7 +408,7 @@ def verify_roles():
         if not v["truncated"]:
             assert hashlib.sha256(data).hexdigest() == v["sha256"]
     def role(v):
-        assert list(v) == ["role", "profile", "origin", "build", "capture", "provenance"]
+        assert list(v) == ["role", "name", "profile", "origin", "build", "capture", "provenance"]
         assert v["role"] in ["checker", "validator", "interactor", "generator", "brute"]
         assert (v["profile"] is not None) == (v["role"] not in ["generator", "brute"])
         origin = v["origin"]
@@ -838,14 +838,14 @@ def verify():
     assert [n["state"] for n in notes] == ["created", "existing", "absent"]
     assert all(list(n) == ["schema", "document", "platform", "problem", "path", "state"] for n in notes)
     print(f"{len(files)} golden fixtures: compact UTF-8, unique members, canonical order/prefix")
-    assert 2868 + 35 + 13 + 22 + 18 + 12 + 15 + 19 + 13 == 3015 <= 3072
+    assert 2868 + 35 + 13 + 22 + 18 + 12 + 15 + 19 + 13 + 22 == 3037 <= 3072
     for binary in [False, True]:
         refusal = json.loads((ROOT / "refusal.json").read_bytes())
         head = header(binary)
         for key in ["job", "workspace", "problem", "result", "warnings", "warnings_dropped", "events", "timing", "persistence"]:
             refusal[key] = head[key]
         refusal["refusal"] = dict([("class", TOKEN), ("error", dict(kind=TOKEN, message=TEXT, path=native(256, binary))), ("diagnostics", [diagnostic(binary)] * 64), ("diagnostics_dropped", U32)])
-        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 482, 482), ("RunSummary", summary(), 8749, 9216), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 10826, 11264), ("tests entry with diagnostic", test(signal(), check()), 3015, 3072), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3015, 3072), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 6664, 6664), ("report header", head, 120954, 131072), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104018, 106496), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 8848, 9216), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
+        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 482, 482), ("RunSummary", summary(), 8749, 9216), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 10826, 11264), ("tests entry with diagnostic", test(signal(), check()), 3037, 3072), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3037, 3072), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 6664, 6664), ("report header", head, 120954, 131072), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104018, 106496), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 8848, 9216), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
         # Every shape uses the same header allowance.
         assert len(encode(head)) <= 131072
         for name, value, total, bound in rows:
@@ -1404,7 +1404,7 @@ def interactive_report_vector():
     report = json.loads((ROOT / "passing.json").read_bytes(), object_pairs_hook=unique)
     report.pop("persistence", None)
     session = session_vectors()[0]
-    report["tests"][0].update(check=None, judges=[dict(role="interactor", execution=0, profile="testlib", result=dict(kind="passed"), message=None, stderr=None, report=None)], session=session)
+    report["tests"][0].update(check=None, judges=[dict(role="interactor", name=None, execution=0, profile="testlib", result=dict(kind="passed"), message=None, stderr=None, report=None)], session=session)
     import copy
     report["target"] = dict(name="solution", language="python", profile=None, build_free=True, compare=None,
                             check=dict(kind="interactive", answer="file", scoring=dict(kind="pass_fail"), display="cpf",
@@ -1473,5 +1473,28 @@ def session_checker_coverage(fact):
     return None
 
 
+
+def verify_selected_judge_fingerprint():
+    # Independent encoding for cli_judge_facts' build-free script checker.
+    u = lambda n: n.to_bytes(8, "little")
+    b = lambda text: u(len(text)) + text
+    config = b'{"kind":"checker","answer":"file","scoring":{"kind":"points","scale":"100","aggregation":"sum"},"interactive":null}'
+    data = b(b"cpf-fp-judge-v1") + b(config)
+    data += bytes([1]) + b(b"checker") + b(b"simple") + bytes([0])
+    data += u(1) + b(b"checker.sh") + b(b"exit 0\n")
+    data += u(1) + b(b"checker.sh") + u(0) + u(0) + b(b"script")
+    data += bytes([0, 0, 0]) + u(2) + b(b"sh") + b(b"{source}")
+    data += bytes([0, 0]) + u(0) + u(0) + bytes([0, 0, 0]) + b(b"none") + bytes([0, 0])
+    assert hashlib.sha256(data).hexdigest() == "5e996bb36d2abaa6678e56e54679dd5abfcc9300e986a9a20ffb1a9192a458ab"
+    data += b(b'{"kind":"tokens"}') + u(0) + u(1) + b(b"a") + b(b"null") + u(0) + u(0)
+    expected = "b1c4f39a2536ca5a474c9f4645aa996027ae6990a623788ea780a2b5e6122fd6"
+    assert hashlib.sha256(data).hexdigest() == expected
+    for platform in ["linux", "macos", "windows"]:
+        fact = ROOT.parents[3] / "tests" / "fixtures" / "judge_facts" / (platform + ".toml")
+        assert 'judge = "' + expected + '"' in fact.read_text()
+    print("selected judge fingerprint: independent byte/SHA-256 vector and three OS facts")
+
+
 if __name__ == "__main__":
     verify()
+    verify_selected_judge_fingerprint()

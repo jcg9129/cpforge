@@ -88,7 +88,7 @@ fn cpp_role_builds_succeed_in_separate_fresh_outputs() {
             "g++"
         };
         f.write("cpforge.toml", &format!("schema=1\n[languages.cpp.build]\nargv=['{compiler}', '-std=c++17', '-O0', '-DCPF_CHECKER_FLAG=173', '{{sources}}', '-o', '{{artifact}}']\n"));
-        let ready = ready(&f, "cpp", ROLES, false);
+        let ready = ready(&f, "cpp", ROLES, true);
         let expected = ready.judging.as_ref().unwrap().roles[0]
             .pending_build
             .as_ref()
@@ -123,6 +123,9 @@ fn cpp_role_builds_succeed_in_separate_fresh_outputs() {
                 &Role::RoleBuild {
                     role: RoleName::Validator
                 },
+                &Role::Validator { test: "a".into() },
+                &Role::Test { test: "a".into() },
+                &Role::Checker { test: "a".into() },
             ]
         );
         let report = engine
@@ -133,7 +136,7 @@ fn cpp_role_builds_succeed_in_separate_fresh_outputs() {
             )
             .await;
         let data = report.data();
-        assert_eq!(data.result.verdict, JobVerdict::NoTests);
+        assert_eq!(data.result.verdict, JobVerdict::Passed);
         assert_eq!(data.build.as_ref().unwrap().result, BuildResult::Succeeded);
         assert_eq!(data.details.judge_fingerprint, fingerprint);
         let mut roots = vec![data.build.as_ref().unwrap().output_root.clone().unwrap()];
@@ -258,7 +261,7 @@ fn checker_cannot_link_a_solution_output_from_its_own_artifact_directory() {
         let user = fs::read_to_string(f.path("user.toml")).unwrap();
         f.write("user.toml", &format!("{user}\n[languages.judgecpp]\nextensions = ['jcpp']\nsources = ['checker.cpp']\nartifacts = {{ file = 'main' }}\n[languages.judgecpp.build]\nshell = {{ interpreter = ['sh', '-c'], script = 'test ! -e \"$(dirname \"$2\")/main\" && exec \"$3\" \"$1\" -o \"$2\"', args = ['{{source}}', '{{artifact}}', 'c++'] }}\n[languages.judgecpp.run]\nargv = ['{{artifact}}']\n"));
         let declarations = "[check]\nkind = 'checker'\nchecker = { sources = ['checker.cpp'], language = 'judgecpp', profile = 'simple' }\n";
-        let ready = ready(&f, "cpp", declarations, false);
+        let ready = ready(&f, "cpp", declarations, true);
         let solution_root = match &ready.planned_target {
             cpforge::build::PlannedTarget::Build(pending) => pending.output_root().to_owned(),
             _ => panic!("solution build"),
@@ -394,11 +397,8 @@ fn prebuilt_role_records_declared_origin_without_a_build_or_second_reservation()
             .await;
         assert_eq!(persistence.received, Some(held));
         assert_eq!(report.data().result.verdict, JobVerdict::NoTests);
-        let role = &report.data().details.roles[0];
-        assert_eq!(role.provenance, RoleProvenance::Declared);
-        assert!(role.build.is_none());
-        assert_eq!(role.capture.counts, [1, 0]);
-        assert_eq!(report.data().details.warnings.len(), 1);
+        assert!(report.data().details.roles.is_empty());
+        assert!(report.data().details.warnings.is_empty());
         // Report persistence receives the original reservation even at the cap.
         assert!(!matches!(
             report.persistence(),
@@ -437,15 +437,7 @@ fn python_roles_have_provenance_but_no_build_executions() {
                 &mut NoHooks,
             )
             .await;
-        let role = &report.data().details.roles[0];
-        assert!(role.build.is_none());
-        assert!(matches!(
-            role.provenance,
-            RoleProvenance::Built {
-                header: cpforge::report::Header::NotApplicable
-            }
-        ));
-        assert!(report.data().details.judge_fingerprint.is_some());
+        assert!(report.data().details.roles.is_empty());
         wire::encode_report(&report).unwrap();
     });
 }

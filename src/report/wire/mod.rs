@@ -84,6 +84,10 @@ pub struct ReportShape {
     pub judges: u8,
     pub interactive: bool,
     pub output_file: bool,
+    pub overrides: bool,
+    pub named_roles: u8,
+    pub groups: u8,
+    pub group_members: usize,
 }
 impl ReportShape {
     pub fn test_bound(self) -> Result<usize> {
@@ -94,7 +98,8 @@ impl ReportShape {
             + usize::from(self.validator) * 2560
             + usize::from(self.judges) * 11 * 1024
             + usize::from(self.interactive) * 19 * 1024
-            + usize::from(self.output_file) * 192)
+            + usize::from(self.output_file) * 192
+            + usize::from(self.overrides) * 1024)
     }
 }
 pub fn shaped_report_bound(
@@ -106,11 +111,18 @@ pub fn shaped_report_bound(
     if planned > 10_000
         || tests > planned
         || aggregates > planned
+        || shape.named_roles > 16
+        || shape.groups > 64
+        || shape.group_members > tests
+        || (shape.groups == 0 && shape.group_members != 0)
         || ((shape.validator || shape.judges != 0 || shape.interactive) && tests > 1000)
     {
         return Err(Error("report population exceeds plan cap"));
     }
     Ok(REPORT_HEADER_BOUND
+        + usize::from(shape.named_roles) * 22 * 1024
+        + usize::from(shape.groups) * 5 * 1024
+        + shape.group_members * 12
         + EXECUTION_ALLOWANCE * planned
         + shape.test_bound()? * tests
         + 256 * aggregates)
@@ -190,7 +202,7 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
         }
         if let Some(shape) = v.details.shape {
             if test.validation.is_some() != shape.validator
-                || test.judges.len() != usize::from(shape.judges)
+                || test.judges.len() > usize::from(shape.judges)
                 || (test.session.is_some() != shape.interactive && !pair_skipped)
             {
                 return Err(Error("judge evidence does not match planned shape"));
@@ -256,7 +268,14 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
                 check.scoring == crate::report::Scoring::PassFail
             })
     });
-    if pass_fail && (meta.score.is_some() || v.tests.iter().any(|test| test.score.is_some())) {
+    let compare_groups = meta
+        .target
+        .as_ref()
+        .and_then(|t| t.check.as_ref())
+        .is_some_and(|c| c.scoring == crate::report::Scoring::Groups);
+    if (pass_fail && meta.score.is_some())
+        || ((pass_fail || compare_groups) && v.tests.iter().any(|test| test.score.is_some()))
+    {
         return Err(Error("pass_fail report has a score"));
     }
     if v.schema != 1 || v.document != "job_report" || v.outcome != "finished" {
@@ -597,7 +616,10 @@ pub fn encode_capture_manifest(
     roles: &[crate::report::CaptureRole],
 ) -> Result<Vec<u8>> {
     // The report's `roles` order (§4.1), one entry per role.
-    if roles.windows(2).any(|pair| pair[0].role >= pair[1].role) {
+    if roles
+        .windows(2)
+        .any(|pair| (pair[0].role, &pair[0].name) >= (pair[1].role, &pair[1].name))
+    {
         return Err(Error("capture roles out of order or duplicated"));
     }
     Ok(encode(&document(
@@ -621,9 +643,17 @@ pub fn encode_capture_manifest(
             ("lists_sha256", hex(lists_sha256)),
             (
                 "roles",
-                checked_array(roles, 5, |v| -> Result<Value> {
+                checked_array(roles, 19, |v| -> Result<Value> {
                     Ok(obj([
                         ("role", s(v.role.wire_token())),
+                        (
+                            "name",
+                            v.name
+                                .as_deref()
+                                .map(ident)
+                                .transpose()?
+                                .unwrap_or(Value::Null),
+                        ),
                         (
                             "files",
                             array(&v.files, |v| {
@@ -653,6 +683,26 @@ pub(crate) fn encode_notes(
             ("state", token(state)?),
         ],
     )?))
+}
+
+/// Fully expanded per-test override, in report member order.
+pub fn encode_check_override(value: Option<&crate::config::CheckOverride>) -> Result<Vec<u8>> {
+    Ok(encode(&check_override(value)?))
+}
+pub(crate) fn check_override(value: Option<&crate::config::CheckOverride>) -> Result<Value> {
+    Ok(match value {
+        None => Value::Null,
+        Some(crate::config::CheckOverride::Compare(compare)) => obj([
+            ("kind", s("compare")),
+            ("compare", schema::comparator(compare)?),
+        ]),
+        Some(crate::config::CheckOverride::Checker(name)) => {
+            obj([("kind", s("checker")), ("name", ident(name)?)])
+        }
+    })
+}
+pub fn encode_fingerprint_comparator(compare: &crate::config::Comparator) -> Result<Vec<u8>> {
+    Ok(encode(&schema::comparator(compare)?))
 }
 
 #[cfg(test)]

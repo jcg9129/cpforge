@@ -1,5 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+#[path = "ready_support/group_judging.rs"]
+mod group_judging;
 #[allow(dead_code)]
 mod ready_support;
 #[path = "ready_support/role_builds.rs"]

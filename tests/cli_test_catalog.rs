@@ -137,6 +137,73 @@ fn register_infers_sibling_or_deliberately_omits_it_and_prints_only_id() {
 }
 
 #[test]
+fn add_group_persists_and_listing_shows_assignments_and_overrides() {
+    let workspace = Workspace::new();
+    fs::write(workspace.path("problems/A/problem.toml"), "[problem]\nid='local:A'\n[check]\nscoring={groups=true}\n[[check.groups]]\nname='first'\npoints=1\n").unwrap();
+    workspace.file("source.in", b"input\n");
+    workspace.file("source.ans", b"answer\n");
+    let added = success(workspace.test(&[
+        "add",
+        "--input",
+        "tests/source.in",
+        "--answer",
+        "tests/source.ans",
+        "--group",
+        "first",
+    ]));
+    let id = String::from_utf8(added.stdout).unwrap();
+    let id = id.trim();
+    let before = String::from_utf8(workspace.catalog_bytes()).unwrap();
+    assert!(before.contains("group = \"first\""), "{before}");
+    workspace.catalog(&format!(
+        "{before}check = {{ compare = {{ exact = true }} }}\n"
+    ));
+    let listed = success(workspace.test(&["ls"]));
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    assert!(
+        listed.contains(&format!("{id} enabled answer present")),
+        "{listed}"
+    );
+    assert!(listed.contains("group first"), "{listed}");
+    assert!(
+        listed.contains("check") && listed.contains("exact"),
+        "{listed}"
+    );
+    success(workspace.test(&["disable", id]));
+    let disabled = String::from_utf8(workspace.catalog_bytes()).unwrap();
+    assert!(disabled.contains("group = \"first\""));
+    assert!(disabled.contains("check = { compare = { exact = true } }"));
+    // Switch to the pattern form; listing obtains the resolved assignment.
+    workspace.catalog(&before.replace("group = \"first\"\n", ""));
+    fs::write(workspace.path("problems/A/problem.toml"), "[problem]\nid='local:A'\n[check]\nscoring={groups=true}\n[[check.groups]]\nname='pattern'\npoints=1\ntests=['*']\n").unwrap();
+    let listed = success(workspace.test(&["ls"]));
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("group pattern"));
+}
+
+#[test]
+fn add_group_refuses_unknown_and_pattern_assignment_before_publication() {
+    let workspace = Workspace::new();
+    workspace.file("source.in", b"input\n");
+    for declaration in [
+        "",
+        "[check]\nscoring={groups=true}\n[[check.groups]]\nname='other'\npoints=1\n",
+        "[check]\nscoring={groups=true}\n[[check.groups]]\nname='g'\npoints=1\ntests=['custom-*']\n",
+    ] {
+        fs::write(
+            workspace.path("problems/A/problem.toml"),
+            format!("[problem]\nid='local:A'\n{declaration}"),
+        )
+        .unwrap();
+        let output = workspace.test(&["add", "--input", "tests/source.in", "--group", "g"]);
+        assert_eq!(output.status.code(), Some(7), "{output:?}");
+        assert!(!workspace.path("problems/A/tests/custom-1.in").exists());
+        assert!(!workspace.path("problems/A/tests.toml").exists());
+    }
+    let output = workspace.test(&["add", "--input", "missing", "--group", "invalid/name"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
+#[test]
 fn default_stem_must_be_valid_and_free_and_explicit_id_works() {
     let workspace = Workspace::new();
     workspace.file("one.in", b"1");

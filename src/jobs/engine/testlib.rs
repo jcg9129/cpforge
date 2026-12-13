@@ -37,7 +37,7 @@ fn points(value: &str, scoring: Scoring) -> Option<Score> {
         // Stage 4 has no range under `pass_fail`: a grammatical value beyond
         // the score type still reaches stage 5 (`points_not_enabled`), where
         // its magnitude is never used.
-        Scoring::PassFail => Score::new(units.min(Score::MAX)),
+        Scoring::PassFail | Scoring::Groups => Score::new(units.min(Score::MAX)),
     }
 }
 

@@ -130,7 +130,7 @@ pub fn render_label(display: &DisplayLabel) -> String {
                     format!("{value}/{max} ({})", aggregation_text(*aggregation))
                 }
                 AggregateScore::Incomplete { missing, .. } => incomplete_score(*missing),
-                AggregateScore::NoTests => "no tests: nothing verified".into(),
+                AggregateScore::NoTests { .. } => "no tests: nothing verified".into(),
             },
             Qualifier::RoleBuild { role, cause } => {
                 format!("{} build: {}", role.wire_token(), role_build_cause(cause))
@@ -181,6 +181,7 @@ fn aggregation_text(aggregation: Aggregation) -> &'static str {
     match aggregation {
         Aggregation::Sum => "sum",
         Aggregation::Min => "min",
+        Aggregation::Groups => "groups",
     }
 }
 fn incomplete_score(missing: u32) -> String {

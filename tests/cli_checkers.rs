@@ -726,7 +726,7 @@ fn non_execution_keys_do_not_change_jobs() {
 }
 
 #[test]
-fn per_test_check_refuses_only_selected_entries_before_admission() {
+fn invalid_per_test_checks_refuse_the_whole_catalog_before_admission() {
     for value in ["{ kind = 'checker' }", "'x'", "false", "42"] {
         let fixture = Fixture::new();
         fixture.write("cpforge.toml", "schema = 1\n[commands.testing]\nfor_each_test = true\nargv = ['sh', '-c', 'printf ok']\n");
@@ -744,7 +744,7 @@ fn per_test_check_refuses_only_selected_entries_before_admission() {
             let output = fixture.run(&args);
             assert_eq!(output.status.code(), Some(7), "{args:?}: {output:?}");
             let message = String::from_utf8_lossy(&output.stderr);
-            assert!(message.contains("unsupported in this version"), "{message}");
+            assert!(message.contains("check override"), "{message}");
             assert!(message.contains("tests.toml"), "{message}");
             assert!(message.contains("test[0].check"), "{message}");
             fixture.no_admission(&sequence);
@@ -754,8 +754,7 @@ fn per_test_check_refuses_only_selected_entries_before_admission() {
         } else {
             10
         };
-        // Storage §8.1 refuses the reserved key for judged jobs only; a
-        // command run over the tests does not judge and leaves it inert.
+        // Raw commands leave catalog override declarations inert.
         let output = fixture.run(&["--problem", "A", "cmd", "testing", "--json"]);
         assert_eq!(output.status.code(), Some(expected), "{output:?}");
         let output = fixture.run(&["--problem", "A", "test", "ls"]);
@@ -777,12 +776,92 @@ fn per_test_check_refuses_only_selected_entries_before_admission() {
             vec!["--problem", "A", "cmd", "testing", "--json"],
         ] {
             let output = fixture.run(&args);
-            assert_eq!(output.status.code(), Some(expected), "{args:?}: {output:?}");
+            let code = if args.contains(&"test") { 7 } else { expected };
+            assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
         }
-        // Explicit selection of a disabled entry still selects its reserved key.
+        // Disabled entries still participate in override validation.
         let output = fixture.run(&["--problem", "A", "test", "--case", "a", "--json"]);
         assert_eq!(output.status.code(), Some(7), "{output:?}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported in this version"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("check override"));
+    }
+}
+
+#[test]
+fn grouped_disabled_selection_refuses_before_platform_and_admission() {
+    let f = Fixture::new();
+    f.problem(
+        "[check]\nscoring={groups=true}\n[[check.groups]]\nname='g'\npoints=1\ntests=['a']\n",
+    );
+    f.write("problems/A/tests.toml", "schema=1\n[[test]]\nid='a'\ninput='tests/a.in'\nanswer='tests/a.ans'\norigin='custom'\nenabled=true\n[[test]]\nid='disabled'\ninput='tests/disabled.in'\norigin='custom'\nenabled=false\n");
+    let sequence = fs::read(f.path(".cpforge/job-seq")).unwrap();
+    let output = f.run(&["--problem", "A", "test", "--case", "disabled", "--json"]);
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("disabled tests"));
+    f.no_admission(&sequence);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn maximal_blocked_groups_have_one_bounded_line_in_both_profiles() {
+    let f = Fixture::new();
+    let names: Vec<_> = (1..=64)
+        .map(|n| format!("g{n:02}{}", "x".repeat(61)))
+        .collect();
+    let mut catalog = String::from("schema=1\n");
+    let mut groups = String::new();
+    for (index, name) in names.iter().enumerate() {
+        writeln!(catalog, "[[test]]\nid='t{index}'\ninput='tests/t{index}.in'\nanswer='tests/t{index}.ans'\norigin='custom'\nenabled=true").unwrap();
+        f.write(&format!("problems/A/tests/t{index}.in"), "input\n");
+        f.write(
+            &format!("problems/A/tests/t{index}.ans"),
+            if index == 63 { "ok" } else { "wrong" },
+        );
+        writeln!(
+            groups,
+            "[[check.groups]]\nname='{name}'\npoints=1\ntests=['t{index}']"
+        )
+        .unwrap();
+    }
+    writeln!(
+        groups,
+        "requires=[{}]",
+        names[..63]
+            .iter()
+            .map(|name| format!("'{name}'"))
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+    .unwrap();
+    f.write("problems/A/tests.toml", &catalog);
+    for profile in ["cpf", "judge-cf"] {
+        f.problem(&format!(
+            "[check]\nscoring={{groups=true}}\ndisplay='{profile}'\n{groups}"
+        ));
+        let output = f.run(&["--problem", "A", "test"]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let text = String::from_utf8(output.stderr).unwrap();
+        let lines: Vec<_> = text
+            .lines()
+            .filter(|line| line.starts_with("group "))
+            .collect();
+        assert_eq!(lines.len(), 64, "{text}");
+        let line = lines[63];
+        assert!(line.len() < 512 && line.contains(&names[63]), "{line}");
+        let shown = names[..63]
+            .iter()
+            .filter(|name| line.contains(name.as_str()))
+            .count();
+        assert!(
+            line.ends_with(&format!("… (+{} more)", 63 - shown)),
+            "{line}"
+        );
+        let next = line.replace(
+            &format!("… (+{} more)", 63 - shown),
+            &format!("{}, … (+{} more)", names[shown], 62 - shown),
+        );
+        assert!(next.len() >= 512);
+        assert!(text.find(line).unwrap() < text.rfind("points (groups)").unwrap());
+        assert!(text.len() < 160 * 1024);
     }
 }
 

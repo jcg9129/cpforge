@@ -557,6 +557,21 @@ fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result<()> {
             .map_err(|_| Error("too many judges"))?,
         interactive: !v["target"]["check"]["interactive"].is_null(),
         output_file: !v["target"]["io"]["output"].is_null(),
+        overrides: tests.iter().any(|t| !t["check_override"].is_null()),
+        named_roles: v["roles"].as_array().map_or(0, |roles| {
+            roles.iter().filter(|r| !r["name"].is_null()).count()
+        }) as u8,
+        groups: v["result"]["score"]["groups"]
+            .as_array()
+            .map_or(0, Vec::len) as u8,
+        group_members: v["result"]["score"]["groups"]
+            .as_array()
+            .map_or(0, |groups| {
+                groups
+                    .iter()
+                    .map(|g| g["tests"].as_array().map_or(0, Vec::len))
+                    .sum()
+            }),
     };
     if command != crate::report::JobKind::Stress {
         let bound =
@@ -574,4 +589,8 @@ fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result<()> {
         return Err(Error("report evidence does not match job command"));
     }
     Ok(())
+}
+
+pub(super) fn validate_comparator(v: &serde_json::Value) -> Result<()> {
+    job::comparator(v)
 }

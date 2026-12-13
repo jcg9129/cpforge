@@ -468,6 +468,7 @@ fn prepare_job_inner<'probe>(
             .roles
             .iter()
             .map(|role| crate::report::CaptureRole {
+                name: role.captured.name.clone(),
                 role: role.captured.role,
                 files: role
                     .captured

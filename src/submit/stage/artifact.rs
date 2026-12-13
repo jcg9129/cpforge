@@ -46,12 +46,15 @@ impl Plan {
             .catalog()
             .map_err(Error::Workspace)?;
         let entries: Vec<_> = catalog.entries.iter().filter(|t| t.enabled).collect();
-        crate::job_command::refuse_test_overrides(entries.iter().copied())?;
-        let judging = loaded.judging().map_err(super::super::config_error)?;
+        let tests: Vec<_> = entries.iter().map(|t| t.id.clone()).collect();
+        let judging = loaded
+            .judging()
+            .map_err(super::super::config_error)?
+            .map(|check| check.selected(&tests));
         let io = loaded.file_io().map_err(super::super::config_error)?;
         let bounds = plan::validate_test_plan(
             target,
-            judging,
+            judging.as_ref(),
             entries.len(),
             0,
             io.as_ref().is_some_and(|io| io.value.output.is_some()),
@@ -75,11 +78,16 @@ impl Plan {
                 }
             })
             .map_err(super::super::config_error)?;
-        if let Some(check) = judging {
+        if let Some(check) = judging.as_ref() {
             plan::validate_answer_presence(
                 check,
                 entries
                     .iter()
+                    .filter(|t| match check.effective_override(t.id.as_str()) {
+                        Some(crate::config::CheckOverride::Compare(_)) => false,
+                        Some(crate::config::CheckOverride::Checker(_)) => true,
+                        None => check.kind.value != crate::report::CheckMode::Compare,
+                    })
                     .map(|t| (t.id.to_string(), !matches!(t.answer, Answer::Absent))),
             )
             .map_err(Error::Config)?;
@@ -135,7 +143,7 @@ impl Plan {
             Platform::host(),
         )
         .map_err(super::super::config_error)?;
-        if let Some(judging) = judging {
+        if let Some(judging) = judging.as_ref() {
             for (_, spec) in crate::storage::inputs::roles::declarations(judging) {
                 crate::storage::inputs::sources::validate_declarations(
                     &crate::storage::inputs::roles::files(spec),
@@ -161,7 +169,7 @@ impl Plan {
         }
         Ok(Self {
             external,
-            tests: entries.iter().map(|t| t.id.clone()).collect(),
+            tests,
             check,
         })
     }

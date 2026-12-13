@@ -57,6 +57,7 @@ pub struct Execution {
     pub stage: Stage,
     pub role: ExecutionRole,
     pub test: Option<usize>,
+    pub name: Option<String>,
     pub layout: RunLayout,
 }
 
@@ -103,9 +104,7 @@ pub fn validate_answer_presence(
     check: &CheckConfig,
     answers: impl IntoIterator<Item = (String, bool)>,
 ) -> Result<(), String> {
-    if check.kind.value == CheckMode::Compare
-        || check.answer.value != crate::report::AnswerPolicy::File
-    {
+    if check.answer.value != crate::report::AnswerPolicy::File {
         return Ok(());
     }
     let missing: Vec<_> = answers
@@ -143,13 +142,28 @@ pub fn validate_test_plan(
     output_file: bool,
 ) -> Result<PlanBounds, PlanError> {
     let interactive = check.is_some_and(|c| c.kind.value == CheckMode::Interactive);
-    let checker = check.is_some_and(|c| c.checker.is_some());
+    let checker =
+        check.is_some_and(|c| c.main_used() || c.checkers.keys().any(|n| c.named_used(n)));
     let validator = check.is_some_and(|c| c.validator.is_some());
     let builds = usize::from(target.build.is_some())
         + check.map_or(0, |c| declarations(c).filter(|(_, r)| has_build(r)).count());
-    let per_test = 1 + usize::from(checker) + usize::from(validator) + usize::from(interactive);
+    let checker_runs = check.map_or(0, |c| {
+        c.selected
+            .as_ref()
+            .map_or(tests * usize::from(checker), |ids| {
+                ids.iter()
+                    .filter(|id| match c.effective_override(id) {
+                        Some(crate::config::CheckOverride::Compare(_)) => false,
+                        Some(crate::config::CheckOverride::Checker(_)) => true,
+                        None => c.checker.is_some(),
+                    })
+                    .count()
+            })
+    });
+    let per_test = 1 + usize::from(validator) + usize::from(interactive);
     let planned = tests
         .checked_mul(per_test)
+        .and_then(|n| n.checked_add(checker_runs))
         .and_then(|n| n.checked_add(builds))
         .and_then(|n| n.checked_add(hooks))
         .filter(|&n| n <= 10_000)
@@ -164,6 +178,20 @@ pub fn validate_test_plan(
         judges: u8::from(checker) + u8::from(interactive),
         interactive,
         output_file,
+        overrides: check.is_some_and(|c| {
+            c.selected
+                .as_ref()
+                .is_some_and(|ids| ids.iter().any(|id| c.overrides.contains_key(id)))
+        }),
+        named_roles: check.map_or(0, |c| {
+            c.checkers.keys().filter(|n| c.named_used(n)).count() as u8
+        }),
+        groups: check.map_or(0, |c| c.groups.len() as u8),
+        group_members: if check.is_some_and(CheckConfig::grouped) {
+            tests
+        } else {
+            0
+        },
     };
     let report_bytes = wire::report_reservation(planned, tests, 0, Some(shape))
         .map_err(|_| PlanError::ReportCap)?;
@@ -195,23 +223,29 @@ pub fn plan_test_job(
         report_bytes,
     } = validate_test_plan(target, check, tests, hooks, output_file)?;
     let mut executions = Vec::with_capacity(planned);
-    let mut push = |stage, role, test| {
+    let mut push = |stage, role, test, name| {
         let index = executions.len();
         executions.push(Execution {
             index: index as u32,
             stage,
             role,
             test,
+            name,
             layout: RunLayout::new(job_dir, index),
         });
     };
     if target.build.is_some() {
-        push(Stage::Build, ExecutionRole::SolutionBuild, None);
+        push(Stage::Build, ExecutionRole::SolutionBuild, None, None);
     }
     if let Some(check) = check {
         for (name, spec) in declarations(check) {
             if has_build(spec) {
-                push(Stage::Build, ExecutionRole::RoleBuild(name), None);
+                push(
+                    Stage::Build,
+                    ExecutionRole::RoleBuild(name),
+                    None,
+                    crate::storage::inputs::roles::checker_name(check, spec),
+                );
             }
         }
     }
@@ -221,26 +255,43 @@ pub fn plan_test_job(
                 Stage::Validator,
                 ExecutionRole::Judge(RoleName::Validator),
                 Some(test),
+                None,
             );
         }
-        push(Stage::Run, ExecutionRole::Solution, Some(test));
+        push(Stage::Run, ExecutionRole::Solution, Some(test), None);
         if shape.interactive {
             push(
                 Stage::Interactor,
                 ExecutionRole::Judge(RoleName::Interactor),
                 Some(test),
+                None,
             );
         }
-        if check.is_some_and(|c| c.checker.is_some()) {
+        let effective = check.and_then(|c| {
+            c.selected
+                .as_ref()
+                .and_then(|ids| ids.get(test))
+                .and_then(|id| c.effective_override(id))
+        });
+        let checker = match effective {
+            Some(crate::config::CheckOverride::Compare(_)) => false,
+            Some(crate::config::CheckOverride::Checker(_)) => true,
+            None => check.is_some_and(|c| c.checker.is_some()),
+        };
+        if checker {
             push(
                 Stage::Checker,
                 ExecutionRole::Judge(RoleName::Checker),
                 Some(test),
+                match effective {
+                    Some(crate::config::CheckOverride::Checker(name)) => Some(name.clone()),
+                    _ => None,
+                },
             );
         }
     }
     for _ in 0..hooks {
-        push(Stage::Hook, ExecutionRole::Hook, None);
+        push(Stage::Hook, ExecutionRole::Hook, None, None);
     }
     Ok(TestJobPlan {
         executions,

@@ -711,7 +711,18 @@ impl<'probe> Engine<'probe> {
                 .iter_mut()
                 .map(|role| {
                     (
-                        role.captured.role,
+                        judging
+                            .plan
+                            .executions
+                            .iter()
+                            .find(|e| {
+                                e.role
+                                    == crate::jobs::plan::ExecutionRole::RoleBuild(
+                                        role.captured.role,
+                                    )
+                                    && e.name == role.captured.name
+                            })
+                            .map(|e| e.index),
                         TargetState {
                             pending: role.pending_build.take(),
                             free: None,
@@ -780,6 +791,18 @@ impl<'probe> Engine<'probe> {
         // Reserve report + replacement temporary before admitting any run.
         let (planned_tests, planned_aggregates) =
             report_populations(kind, &plan, ready.manifest.entries().len());
+        let judged = judging.is_some();
+        let score_groups = judging
+            .as_ref()
+            .filter(|j| j.check.grouped())
+            .map(|j| j.check.resolved_groups.clone());
+        let role_build_names: std::collections::BTreeMap<_, _> = judging
+            .as_ref()
+            .into_iter()
+            .flat_map(|j| &j.plan.executions)
+            .filter(|e| matches!(e.role, crate::jobs::plan::ExecutionRole::RoleBuild(_)))
+            .map(|e| (e.index, e.name.clone()))
+            .collect();
         let report_reservation = if let Some(judging) = judging.take() {
             Some(judging.report_reservation)
         } else if kind == JobKind::Stress {
@@ -829,7 +852,6 @@ impl<'probe> Engine<'probe> {
         if let Some(request) = &stress {
             generated.extend(request.generated());
         }
-        let judged = !details.roles.is_empty();
         let mut artifact_runs = 0_u32;
         let mut plan = plan.into_iter().peekable();
         while let Some(planned) = plan.next() {
@@ -849,10 +871,10 @@ impl<'probe> Engine<'probe> {
                 });
             }
             let active_target = match planned.role {
-                Role::RoleBuild { role } => {
+                Role::RoleBuild { .. } => {
                     &mut role_targets
                         .iter_mut()
-                        .find(|(name, _)| *name == role)
+                        .find(|(index, _)| *index == Some(planned.index))
                         .expect("prepared role build")
                         .1
                 }
@@ -1099,7 +1121,10 @@ impl<'probe> Engine<'probe> {
                     details
                         .roles
                         .iter_mut()
-                        .find(|r| r.role == *role)
+                        .find(|r| {
+                            r.role == *role
+                                && role_build_names.get(&execution.plan.index) == Some(&r.name)
+                        })
                         .expect("role report")
                         .build = Some(role_builds::skipped(execution.plan.index, reason));
                     builds_succeeded = false;
@@ -1119,33 +1144,9 @@ impl<'probe> Engine<'probe> {
                         })
                         .take(16)
                         .collect();
-                    let producer = &execution.plan.role;
                     let consumers = generated
                         .iter()
-                        .filter(|(role, _)| match (producer, role) {
-                            (Role::RoleBuild { role: a }, Role::RoleBuild { role: b }) => a == b,
-                            (Role::RoleBuild { role: name }, Role::Checker { .. }) => {
-                                *name == report::RoleName::Checker
-                            }
-                            (Role::RoleBuild { role: name }, Role::Validator { .. }) => {
-                                *name == report::RoleName::Validator
-                            }
-                            (Role::RoleBuild { role: name }, Role::Interactor { .. }) => {
-                                *name == report::RoleName::Interactor
-                            }
-                            // A stress role's run template waits for its own
-                            // role build, never for the candidate's build.
-                            (
-                                Role::Build,
-                                Role::Checker { .. }
-                                | Role::Validator { .. }
-                                | Role::Interactor { .. }
-                                | Role::RoleBuild { .. },
-                            )
-                            | (Role::RoleBuild { .. }, _) => false,
-                            (Role::Build, _) => true,
-                            _ => false,
-                        })
+                        .filter(|(_, stage)| stage.uses_output_root(pending.output_root()))
                         .map(|(_, stage)| stage.clone())
                         .collect();
                     if let Some(ExecutionRecord::Started(outcome)) = execution.evidence.as_deref() {
@@ -1187,7 +1188,10 @@ impl<'probe> Engine<'probe> {
                         let role_report = details
                             .roles
                             .iter_mut()
-                            .find(|r| r.role == role)
+                            .find(|r| {
+                                r.role == role
+                                    && role_build_names.get(&execution.plan.index) == Some(&r.name)
+                            })
                             .expect("role report");
                         role_report.build = Some(role_builds::report(built, artifact_count));
                     } else {
@@ -1466,10 +1470,31 @@ impl<'probe> Engine<'probe> {
             .as_ref()
             .and_then(|t| t.check.as_ref())
             .map_or(report::Scoring::PassFail, |c| c.scoring);
-        details.score =
+        let score = if !matches!(kind, JobKind::Test | JobKind::Submit) {
+            Ok(None)
+        } else if let Some(groups) = &score_groups {
+            report::aggregate_groups(
+                scoring,
+                groups,
+                &tests
+                    .iter()
+                    .map(|t| {
+                        (
+                            t.frozen.id.as_str(),
+                            t.verdict.as_ref().expect("test verdict"),
+                            t.score,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .map(Some)
+        } else {
             report::aggregate_score(scoring, &tests.iter().map(|t| t.score).collect::<Vec<_>>())
-                .ok()
-                .flatten();
+        };
+        match score {
+            Ok(score) => details.score = score,
+            Err(invariant) => record_internal(&cancel, invariant, InternalLocus::Job),
+        }
         let primary: Vec<_> = executions.iter().map(|e| e.result.clone()).collect();
         let test_verdicts: Vec<_> = tests.iter().filter_map(|t| t.verdict.clone()).collect();
         // Probe/selection failures have precedence over the deliberately skipped

@@ -1,1 +1,1 @@
-[{"kind":"points","aggregation":"sum","value":"12.5","max":"100","full":false},{"kind":"incomplete","aggregation":"min","missing":1},{"kind":"no_tests"}]
+[{"kind":"points","aggregation":"sum","value":"12.5","max":"100","full":false,"selection":null,"groups":null},{"kind":"incomplete","aggregation":"min","missing":1,"selection":null,"groups":null},{"kind":"no_tests","selection":null,"groups":null}]

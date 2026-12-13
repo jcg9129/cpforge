@@ -57,13 +57,21 @@ pub(super) fn select(
         if !command.cases.is_empty() && !command.cases.iter().any(|case| case == id) {
             continue;
         }
-        matched.insert(id.to_owned());
+        if !matched.insert(id.to_owned()) && check.is_some_and(|c| c.grouped()) {
+            return Err(Error::Config(
+                "group scoring for repeated interactive test ids is unspecified".into(),
+            ));
+        }
         let entry = catalog
             .entries
             .iter()
             .find(|e| e.id.as_str() == id)
             .ok_or_else(|| Error::Workspace(format!("rerun test {id:?} is missing")))?;
-        refuse_test_overrides(std::iter::once(entry))?;
+        if !entry.enabled && check.is_some_and(|c| c.grouped()) {
+            return Err(Error::Config(
+                "disabled tests cannot be selected with group scoring".into(),
+            ));
+        }
         verify_hash(&selected.dir, &entry.input, &test["input_sha256"])?;
         match &entry.answer {
             crate::tests_store::Answer::Absent if test["answer_sha256"].is_null() => {}

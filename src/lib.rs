@@ -202,7 +202,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
                     )
                     .into());
                 }
-                return test_commands::run(cli.problem.as_deref(), command, machine)
+                return test_commands::run(cli.problem.as_deref(), command, machine, cli.config)
                     .map(|()| exit::ExitCode::Success);
             }
             let command = job_command::TestRunCommand::with_rerun(cases, deadline, rerun)?;

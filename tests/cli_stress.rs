@@ -155,6 +155,51 @@ impl Fixture {
         assert_eq!(row["diagnostics"][0]["reason"], reason);
     }
 }
+
+#[test]
+fn stress_uses_own_comparison_and_ignores_catalog_groups_and_overrides() {
+    let f = Fixture::new();
+    let check = "[check]\nscoring={groups=true}\n[[check.groups]]\nname='g'\npoints=10\ntests=['*']\n[check.checkers.unused]\nprogram='missing-checker'\nprofile='simple'\n";
+    f.problem("", check, "");
+    f.write("problems/A/tests.toml", "schema=1\n[[test]]\nid='catalog'\ninput='tests/catalog.in'\norigin='custom'\nenabled=false\ncheck={checker='unknown'}\n");
+    let Some(doc) = f.search(&["--seed", "0", "--iterations", "1"], 0) else {
+        return;
+    };
+    assert_eq!(
+        doc["stress"]["effective_judge"],
+        serde_json::json!({"kind":"compare","overrides_ignored":true,"groups_applicable":false})
+    );
+    assert_eq!(doc["target"]["check"]["scoring"]["kind"], "pass_fail");
+    assert!(doc["result"]["score"].is_null());
+    assert!(
+        doc["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["name"].is_null() && r["role"] != "checker")
+    );
+    let human = f.run(&["stress", "--seed", "0", "--iterations", "1"], 0);
+    let human = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        human.contains("overrides ignored") && human.contains("groups not applicable"),
+        "{human}"
+    );
+    // Saved failures can be assigned explicitly when imported into the catalog.
+    f.program("main.py", "print('wrong')\n");
+    let saved = f.search(&["--seed", "0", "--iterations", "1"], 1).unwrap();
+    let id = saved["stress"]["failures"][0]["id"].as_str().unwrap();
+    f.problem("", &check.replace("tests=['*']", "tests=[]"), "");
+    f.run(&["test", "add", "--from-stress", id, "--group", "g"], 0);
+    let catalog = fs::read_to_string(f.path("problems/A/tests.toml")).unwrap();
+    let catalog: toml_edit::DocumentMut = catalog.parse().unwrap();
+    let entry = catalog["test"]
+        .as_array_of_tables()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["origin"].as_str() == Some("stress"))
+        .unwrap();
+    assert_eq!(entry["group"].as_str(), Some("g"));
+}
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);

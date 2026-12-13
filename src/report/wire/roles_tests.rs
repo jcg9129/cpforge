@@ -6,6 +6,7 @@ fn preview(bytes: &[u8]) -> r::JudgeText {
 }
 fn built(header: r::Header) -> r::RoleReport {
     r::RoleReport {
+        name: None,
         role: r::RoleName::Checker,
         profile: Some(r::JudgeProfile::Testlib),
         origin: r::RoleOrigin::Built {
@@ -430,6 +431,10 @@ fn all_report_shapes_use_the_contract_reservation() {
                         judges,
                         interactive,
                         output_file,
+                        overrides: false,
+                        named_roles: 0,
+                        groups: 0,
+                        group_members: 0,
                     };
                     if interactive && output_file {
                         assert!(shape.test_bound().is_err());
@@ -467,6 +472,10 @@ fn all_report_shapes_use_the_contract_reservation() {
         judges: 2,
         interactive: true,
         output_file: false,
+        overrides: false,
+        named_roles: 0,
+        groups: 0,
+        group_members: 0,
     };
     assert_eq!(
         report_reservation(4004, 1000, 0, Some(shape)).unwrap(),
@@ -493,6 +502,7 @@ fn all_report_shapes_use_the_contract_reservation() {
 fn capture_manifest_has_complete_role_file_lists() {
     let id = tests::identity();
     let roles = [r::CaptureRole {
+        name: None,
         role: r::RoleName::Checker,
         files: vec!["judge/é.cpp".into(), "judge/testlib.h".into()],
     }];
@@ -516,6 +526,7 @@ fn capture_manifest_has_complete_role_file_lists() {
     );
     let reversed = [
         r::CaptureRole {
+            name: None,
             role: r::RoleName::Validator,
             files: vec![],
         },

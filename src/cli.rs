@@ -227,6 +227,9 @@ pub enum TestCommand {
         /// Register the input and validated answer of a saved stress failure.
         #[arg(long, value_parser = failure_id, conflicts_with = "answer")]
         from_stress: Option<String>,
+        /// Assign this test to a declared scoring group.
+        #[arg(long, value_parser = group_name)]
+        group: Option<String>,
         /// Answer path, or - for stdin; omit for no reference answer.
         #[arg(long)]
         answer: Option<PathBuf>,
@@ -553,6 +556,12 @@ fn iteration_budget(value: &str) -> Result<u64, String> {
 }
 fn job_id(value: &str) -> Result<String, String> {
     crate::storage::job::JobId::parse(value)
+        .map(|_| value.to_owned())
+        .map_err(|e| e.to_string())
+}
+
+fn group_name(value: &str) -> Result<String, String> {
+    crate::names::Identifier::new(value)
         .map(|_| value.to_owned())
         .map_err(|e| e.to_string())
 }

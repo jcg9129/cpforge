@@ -54,6 +54,7 @@ pub(super) fn snapshot(role: &CapturedRole, check: &CaptureCheck) -> io::Result<
         ),
     };
     Ok(RoleReport {
+        name: role.name.clone(),
         role: role.role,
         profile: (!matches!(
             role.role,

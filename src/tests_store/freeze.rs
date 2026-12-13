@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 
 pub type TestId = Identifier;
 
-/// Extension point for resolved per-test settings, before any overrides exist.
+/// Catalog declarations frozen with each test's input and answer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct TestSettings {}
+pub struct TestSettings {
+    pub group: Option<String>,
+    pub check: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FrozenAnswer {
@@ -163,7 +166,10 @@ impl TestStore {
                 origin: entry.origin,
                 input,
                 answer,
-                settings: TestSettings::default(),
+                settings: TestSettings {
+                    group: entry.group.clone(),
+                    check: entry.check_value.clone(),
+                },
             });
         }
         Ok(FrozenManifest { entries })

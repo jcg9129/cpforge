@@ -146,7 +146,9 @@ pub(super) fn validate(
         if let Some(score) = n.get("min_score").filter(|n| clean(n)) {
             let value = score.string().and_then(points);
             match check.report_config().scoring {
-                Scoring::PassFail => error(v, score, "stress.min_score needs points scoring", None),
+                Scoring::PassFail | Scoring::Groups => {
+                    error(v, score, "stress.min_score needs points scoring", None)
+                }
                 Scoring::Points { scale, .. }
                     if value.is_none_or(|value| value.nanounits() == 0 || value > scale) =>
                 {

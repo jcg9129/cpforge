@@ -348,11 +348,16 @@ impl JobCommand for TestRunCommand {
         if let Some(job) = &self.rerun {
             return rerun::select(self, selected, config, job);
         }
-        if config
-            .judging()
-            .map_err(|e| Error::Config(e.to_string()))?
-            .is_none_or(|c| c.interactive.is_none())
-        {
+        let judging = config.judging().map_err(|e| Error::Config(e.to_string()))?;
+        if judging.is_some_and(|c| c.interactive.is_some() && c.grouped()) {
+            let mut seen = std::collections::BTreeSet::new();
+            if self.cases.iter().any(|id| !seen.insert(id)) {
+                return Err(Error::Config(
+                    "group scoring for repeated interactive test ids is unspecified".into(),
+                ));
+            }
+        }
+        if judging.is_none_or(|c| c.interactive.is_none()) {
             let mut seen = std::collections::BTreeSet::new();
             for id in &self.cases {
                 if !seen.insert(id) {
@@ -387,7 +392,16 @@ impl JobCommand for TestRunCommand {
             };
             self.cases.iter().map(find).collect::<Result<Vec<_>, _>>()?
         };
-        refuse_test_overrides(entries.iter().copied())?;
+        if config
+            .judging()
+            .map_err(|e| Error::Config(e.to_string()))?
+            .is_some_and(|c| c.grouped())
+            && entries.iter().any(|e| !e.enabled)
+        {
+            return Err(Error::Config(
+                "disabled tests cannot be selected with group scoring".into(),
+            ));
+        }
         Ok(entries.into_iter().map(|entry| entry.id.clone()).collect())
     }
     fn request(&self, target: &TargetPlan) -> JobRequest {
@@ -471,6 +485,27 @@ impl JobCommand for TestRunCommand {
                 comparator,
             }
         };
+        for test in &data.tests {
+            if let Some(raw) = &test.frozen.settings.check {
+                if let Ok(effective) = crate::config::parse_override(raw) {
+                    let name = match effective {
+                        crate::config::CheckOverride::Compare(compare) => {
+                            format!("compare {}", crate::report::comparator_token(&compare))
+                        }
+                        crate::config::CheckOverride::Checker(name) => format!("checker {name}"),
+                    };
+                    lines.push(format!("{}: override {name}", test.frozen.id));
+                }
+            }
+        }
+        if let Some(groups) = data
+            .details
+            .score
+            .as_ref()
+            .and_then(crate::report::AggregateScore::groups)
+        {
+            lines.extend(groups.iter().map(|g| crate::report::group_line(g, groups)));
+        }
         let completed = !matches!(
             data.result.verdict,
             JobVerdict::Cancelled | JobVerdict::Infrastructure | JobVerdict::InternalError
@@ -512,7 +547,17 @@ impl JobCommand for TestRunCommand {
         {
             summary = summary.with_file_io();
         }
-        lines.push(summary.render());
+        let mut rendered = summary.render();
+        if data
+            .details
+            .score
+            .as_ref()
+            .and_then(crate::report::AggregateScore::selection)
+            == Some(crate::report::GroupSelection::Partial)
+        {
+            rendered.push_str(" (partial selection)");
+        }
+        lines.push(rendered);
         lines
     }
 }
@@ -676,8 +721,8 @@ fn run_job(
             let check = config
                 .judging()
                 .map_err(|e| Error::Config(e.to_string()))?
-                .filter(|c| c.has_roles());
-            if let (Some(target), Some(check)) = (target.as_ref(), check) {
+                .map(|c| c.selected(&tests));
+            if let (Some(target), Some(check)) = (target.as_ref(), check.as_ref()) {
                 crate::jobs::plan::validate_test_plan(
                     target,
                     Some(check),
@@ -796,7 +841,7 @@ fn run_job(
                     let check = config
                         .judging()
                         .map_err(|e| Error::Config(e.to_string()))?
-                        .filter(|c| kind == JobKind::Test && c.has_roles());
+                        .filter(|_| kind == JobKind::Test);
                     let frozen = if kind == JobKind::Stress {
                         registered.inputs().freeze_stress(
                             &store,
@@ -1245,8 +1290,7 @@ fn plan_invocation(
             presentation.target_name = Some(format!("{list}-{}", index + 1));
         }
     }
-    // A reserved per-test declaration selected by a judged job (`cpf test`;
-    // storage §8.1) is an early configuration refusal, also on unsupported
+    // Group selection errors are phase-2 refusals, also on unsupported
     // platforms. Other catalog/selection failures keep their existing
     // precedence: Windows does not enter phase 3 or open test data.
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
@@ -1322,10 +1366,7 @@ fn plan_invocation(
         if let Some(check) = config
             .judging()
             .map_err(|e| Error::Config(e.to_string()))?
-            .filter(|check| {
-                check.kind.value != crate::report::CheckMode::Compare
-                    && check.answer.value == crate::report::AnswerPolicy::File
-            })
+            .filter(|check| check.answer.value == crate::report::AnswerPolicy::File)
         {
             let catalog = TestStore::new(selected.as_ref().expect("test selection").dir.clone())
                 .catalog()
@@ -1336,6 +1377,11 @@ fn plan_invocation(
                     .entries
                     .iter()
                     .filter(|entry| tests.contains(&entry.id))
+                    .filter(|entry| match check.effective_override(entry.id.as_str()) {
+                        Some(crate::config::CheckOverride::Compare(_)) => false,
+                        Some(crate::config::CheckOverride::Checker(_)) => true,
+                        None => check.kind.value != crate::report::CheckMode::Compare,
+                    })
                     .map(|entry| {
                         (
                             entry.id.to_string(),
@@ -1363,6 +1409,7 @@ fn plan_invocation(
     if command.kind() == JobKind::Test {
         if let Some(check) = config.judging().map_err(|e| Error::Config(e.to_string()))? {
             check
+                .selected(&tests)
                 .validate_test_count(tests.len())
                 .map_err(|e| Error::Config(e.into()))?;
         }
@@ -1372,7 +1419,8 @@ fn plan_invocation(
     // this against the frozen role plans.
     if command.kind() == JobKind::Test {
         if let Some(check) = config.judging().map_err(|e| Error::Config(e.to_string()))? {
-            for (name, spec) in crate::storage::inputs::roles::declarations(check) {
+            let check = check.selected(&tests);
+            for (name, spec) in crate::storage::inputs::roles::declarations(&check) {
                 let target = Box::new(TargetPlan::for_role(spec));
                 for stage in target.build.iter().chain(std::iter::once(&target.run)) {
                     let errors = crate::exec::limit_errors(&stage.limits);
@@ -1446,27 +1494,6 @@ fn plan_invocation(
         baseline,
         replay,
     }))
-}
-
-pub(crate) fn refuse_test_overrides<'a>(
-    entries: impl IntoIterator<Item = &'a crate::tests_store::TestEntry>,
-) -> Result<(), Error> {
-    let errors = entries
-        .into_iter()
-        .filter_map(|entry| {
-            entry.check.as_ref().map(|location| {
-                format!(
-                    "{location}: test {:?}: check: unsupported in this version",
-                    entry.id.as_str()
-                )
-            })
-        })
-        .collect::<Vec<_>>();
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(Error::Config(errors.join("\n")))
-    }
 }
 
 fn planned_command_runs(

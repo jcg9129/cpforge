@@ -8,8 +8,11 @@ pub(super) fn serialized<T: serde::Serialize>(v: &T) -> Result<Value> {
         .map_err(|_| Error("judging encoding failed"))
 }
 pub(super) fn config(v: &r::CheckConfig) -> Result<Value> {
-    if v.kind == r::CheckMode::Compare && v.scoring != r::Scoring::PassFail {
+    if v.kind == r::CheckMode::Compare && matches!(v.scoring, r::Scoring::Points { .. }) {
         return Err(Error("comparison cannot use points scoring"));
+    }
+    if v.scoring == r::Scoring::Groups && v.kind != r::CheckMode::Compare {
+        return Err(Error("groups-only scoring requires comparison"));
     }
     if (v.kind == r::CheckMode::Interactive) != v.interactive.is_some() {
         return Err(Error("interactive config does not match check kind"));
@@ -53,6 +56,9 @@ pub(super) fn validation(v: &r::Validation) -> Result<Value> {
     Ok(value)
 }
 pub(super) fn judge(v: &r::Judge) -> Result<Value> {
+    if v.name.is_some() && v.role != r::JudgeRole::Checker {
+        return Err(Error("only checker judges have names"));
+    }
     if let Some(r::JudgeResult::Scored { raw, scale }) = v.result {
         if raw > scale {
             return Err(Error("judge score exceeds scale"));
@@ -99,6 +105,14 @@ pub(super) fn judge(v: &r::Judge) -> Result<Value> {
         .unwrap_or(Value::Null);
     let value = obj([
         ("role", serialized(&v.role)?),
+        (
+            "name",
+            v.name
+                .as_deref()
+                .map(ident)
+                .transpose()?
+                .unwrap_or(Value::Null),
+        ),
         ("execution", n(v.execution)),
         ("profile", serialized(&v.profile)?),
         ("result", serialized(&v.result)?),
@@ -230,6 +244,11 @@ pub fn read_validation(v: &Json) -> Result<r::Validation> {
 }
 pub fn read_judge(v: &Json) -> Result<r::Judge> {
     let result = r::Judge {
+        name: optional(member(v, "name")?, |v| {
+            let name = v.as_str().ok_or(Error("invalid judge name"))?;
+            ident(name)?;
+            Ok(name.to_owned())
+        })?,
         role: parsed(member(v, "role")?)?,
         execution: super::read::read_u32(member(v, "execution")?)?,
         profile: parsed(member(v, "profile")?)?,
@@ -248,15 +267,160 @@ pub fn read_judge(v: &Json) -> Result<r::Judge> {
     Ok(result)
 }
 pub fn read_aggregate_score(v: &Json) -> Result<r::AggregateScore> {
-    let result = parsed(v)?;
-    match result {
+    let group_values = member(v, "groups")?;
+    member(v, "selection")?;
+    let result: r::AggregateScore = parsed(v)?;
+    let grouped = result.groups().is_some();
+    match &result {
         r::AggregateScore::Points {
-            value, max, full, ..
-        } if value > max || full != (value == max) => return Err(Error("invalid aggregate score")),
-        r::AggregateScore::Incomplete { missing: 0, .. } => {
-            return Err(Error("incomplete score has no missing tests"));
+            aggregation,
+            value,
+            max,
+            full,
+            selection,
+            ..
+        } => {
+            if value > max
+                || (!grouped && *full != (value == max))
+                || grouped != (*aggregation == r::Aggregation::Groups)
+                || grouped != selection.is_some()
+            {
+                return Err(Error("invalid aggregate score"));
+            }
         }
-        _ => {}
+        r::AggregateScore::Incomplete {
+            aggregation,
+            missing,
+            full,
+            selection,
+            ..
+        } => {
+            if (!grouped && (*missing == 0 || v.get("full").is_some()))
+                || (grouped && *full != Some(false))
+                || grouped != (*aggregation == r::Aggregation::Groups)
+                || grouped != selection.is_some()
+            {
+                return Err(Error("invalid incomplete score"));
+            }
+        }
+        r::AggregateScore::NoTests { selection, .. } => {
+            if grouped != selection.is_some() {
+                return Err(Error("invalid no_tests score"));
+            }
+        }
+    }
+    if let Some(groups) = result.groups() {
+        if groups.is_empty() || groups.len() > 64 {
+            return Err(Error("invalid group count"));
+        }
+        let mut names = std::collections::BTreeSet::new();
+        let mut indices = std::collections::BTreeSet::new();
+        for (group, json) in groups.iter().zip(
+            group_values
+                .as_array()
+                .ok_or(Error("invalid group array"))?,
+        ) {
+            ident(&group.name)?;
+            if !names.insert(crate::names::collision_key(&group.name))
+                || group.points > 1_000_000_000
+                || group.requires.len() > 63
+                || group.tests.windows(2).any(|p| p[0] >= p[1])
+                || group.tests.iter().any(|i| !indices.insert(*i))
+                || (group.state == r::GroupState::Incomplete) != group.value.is_none()
+                || (group.state == r::GroupState::Incomplete && json.get("value").is_some())
+                || group
+                    .value
+                    .is_some_and(|v| v.nanounits() > i128::from(group.points) * r::Score::UNIT)
+                || matches!(group.state, r::GroupState::Blocked | r::GroupState::Zero)
+                    && group.value != r::Score::new(0)
+                || group.state == r::GroupState::Full
+                    && group.value.map(r::Score::nanounits)
+                        != Some(i128::from(group.points) * r::Score::UNIT)
+            {
+                return Err(Error("invalid group row"));
+            }
+            let mut requires = std::collections::BTreeSet::new();
+            for name in &group.requires {
+                ident(name)?;
+                if name == &group.name
+                    || !requires.insert(name)
+                    || !groups.iter().any(|g| &g.name == name)
+                {
+                    return Err(Error("invalid group requirement"));
+                }
+            }
+        }
+        let mut done = std::collections::BTreeSet::new();
+        for _ in groups {
+            for group in groups {
+                if group.requires.iter().all(|n| done.contains(n)) {
+                    done.insert(group.name.clone());
+                }
+            }
+        }
+        if done.len() != groups.len() {
+            return Err(Error("group dependency cycle"));
+        }
+        for group in groups {
+            let required: Vec<_> = groups
+                .iter()
+                .filter(|g| group.requires.contains(&g.name))
+                .collect();
+            let incomplete = required
+                .iter()
+                .any(|g| g.state == r::GroupState::Incomplete);
+            let blocked = required.iter().any(|g| g.state != r::GroupState::Full);
+            if (group.state != r::GroupState::Incomplete && incomplete)
+                || (group.state == r::GroupState::Blocked && !blocked)
+                || (matches!(
+                    group.state,
+                    r::GroupState::Full | r::GroupState::Partial | r::GroupState::Zero
+                ) && blocked)
+                || (group.tests.is_empty() && group.state != r::GroupState::Incomplete)
+            {
+                return Err(Error("group state contradicts dependencies or selection"));
+            }
+        }
+        match &result {
+            r::AggregateScore::Points {
+                value,
+                max,
+                full,
+                selection,
+                ..
+            } => {
+                let counted: Vec<_> = groups
+                    .iter()
+                    .filter(|g| g.state != r::GroupState::Incomplete)
+                    .collect();
+                let sum = counted
+                    .iter()
+                    .map(|g| g.value.expect("complete group value").nanounits())
+                    .sum::<i128>();
+                let maximum = counted
+                    .iter()
+                    .map(|g| i128::from(g.points) * r::Score::UNIT)
+                    .sum::<i128>();
+                let complete = *selection == Some(r::GroupSelection::Complete);
+                if value.nanounits() != sum
+                    || max.nanounits() != maximum
+                    || *full != (complete && counted.iter().all(|g| g.state == r::GroupState::Full))
+                    || (complete && counted.len() != groups.len())
+                {
+                    return Err(Error("group total contradicts group rows"));
+                }
+            }
+            r::AggregateScore::NoTests { selection, .. } => {
+                if *selection != Some(r::GroupSelection::Partial)
+                    || groups
+                        .iter()
+                        .any(|g| !g.tests.is_empty() || g.state != r::GroupState::Incomplete)
+                {
+                    return Err(Error("no_tests contradicts group rows"));
+                }
+            }
+            r::AggregateScore::Incomplete { .. } => {}
+        }
     }
     Ok(result)
 }
@@ -280,6 +444,16 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
         return Err(Error("rerun job cannot publish a fact or run hooks"));
     }
     let stress = member(v, "command")?.as_str() == Some("stress");
+    if stress && !v["stress"].is_null() {
+        let effective = &v["stress"]["effective_judge"];
+        let kind = v["target"]["check"]["kind"].as_str().unwrap_or("compare");
+        if effective["kind"] != kind
+            || effective["overrides_ignored"] != true
+            || effective["groups_applicable"] != false
+        {
+            return Err(Error("invalid stress effective judge"));
+        }
+    }
     super::roles::read_roles(member(v, "roles")?, stress)?;
     for execution in member(v, "executions")?
         .as_array()
@@ -322,18 +496,32 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
         }
         member(target, "io")?;
     }
-    // Without a points `scoring` every score is `null` (report §2.13).
+    // Comparison groups have an aggregate but no per-test points (report §2.13).
     let pass_fail = scoring == Some(r::Scoring::PassFail);
+    let compare_groups = scoring == Some(r::Scoring::Groups);
     if pass_fail && score.is_some() {
         return Err(Error("pass_fail report has an aggregate score"));
+    }
+    if let Some(groups) = score.as_ref().and_then(r::AggregateScore::groups) {
+        let tests = member(v, "tests")?
+            .as_array()
+            .ok_or(Error("expected tests"))?;
+        let indices: std::collections::BTreeSet<_> =
+            groups.iter().flat_map(|g| &g.tests).copied().collect();
+        if indices.len() != tests.len() || indices.iter().copied().ne(0..tests.len() as u32) {
+            return Err(Error("group members do not partition selected tests"));
+        }
     }
     for test in member(v, "tests")?
         .as_array()
         .ok_or(Error("expected tests"))?
     {
-        if optional(member(test, "score")?, parsed::<r::Score>)?.is_some() && pass_fail {
+        if optional(member(test, "score")?, parsed::<r::Score>)?.is_some()
+            && (pass_fail || compare_groups)
+        {
             return Err(Error("pass_fail test has a score"));
         }
+        optional(member(test, "check_override")?, read_override)?;
         optional(member(test, "validation")?, read_validation)?;
         let judges = member(test, "judges")?
             .as_array()
@@ -405,6 +593,23 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
         }) {
             read_judged_check(check)?;
         }
+    }
+    Ok(())
+}
+
+pub(super) fn read_override(v: &Json) -> Result<()> {
+    match member(v, "kind")?.as_str() {
+        Some("compare") => {
+            super::read::validate_comparator(member(v, "compare")?)?;
+        }
+        Some("checker") => {
+            ident(
+                member(v, "name")?
+                    .as_str()
+                    .ok_or(Error("invalid checker name"))?,
+            )?;
+        }
+        _ => return Err(Error("invalid check override")),
     }
     Ok(())
 }

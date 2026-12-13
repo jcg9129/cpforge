@@ -89,6 +89,7 @@ mod judging;
 mod load;
 mod stages;
 mod stress;
+mod subtasks;
 pub(crate) mod syntax;
 mod validate;
 
@@ -123,6 +124,7 @@ pub use stages::{
     PublishedLimit, Selection, StageHistory, StageKind, TargetSettings,
 };
 pub use stress::StressConfig;
+pub use subtasks::parse_override;
 pub use syntax::{Placeholder, Token, tokenize};
 pub use validate::parse_deadline;
 pub use validate::surfaces::{

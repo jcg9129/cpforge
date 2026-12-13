@@ -343,6 +343,7 @@ fn max_test(class: Value, check: Value) -> Value {
         ("judges", Value::Array(vec![])),
         ("session", Value::Null),
         ("rerun", Value::Null),
+        ("check_override", Value::Null),
         ("output_file", Value::Null),
     ])
 }
@@ -687,13 +688,13 @@ fn every_arithmetic_row_in_both_native_forms() {
         row(
             "tests entry with diagnostic",
             &max_test(max_signal(), max_diag_check()),
-            3015,
+            3037,
             3 * 1024,
         );
         row(
             "tests entry infrastructure",
             &max_test(max_class(), kind("passed")),
-            3015,
+            3037,
             3 * 1024,
         );
         row("aggregate", &max_aggregate(), 224, 256);
@@ -1582,6 +1583,10 @@ fn serialized_session_rows_and_interactive_shapes_fit_bounds() {
                     judges,
                     interactive: true,
                     output_file: false,
+                    overrides: false,
+                    named_roles: 0,
+                    groups: 0,
+                    group_members: 0,
                 };
                 let test = maximal_interactive_test(shape, binary);
                 let entry = max_entry(binary);

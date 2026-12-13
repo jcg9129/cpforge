@@ -113,6 +113,8 @@ macro_rules! checker {
                             value: raw,
                             max: scale,
                             full: raw == scale,
+                            selection: None,
+                            groups: None,
                         })
                     );
                 }
@@ -480,6 +482,8 @@ fn aggregation_and_empty_selection() {
                         .unwrap(),
                     max: r::Score::parse(if aggregation == "sum" { "300" } else { "100" }).unwrap(),
                     full: false,
+                    selection: None,
+                    groups: None,
                 })
             );
             let report = run(*reload(&f, &["a", "d"])).await;
@@ -492,12 +496,18 @@ fn aggregation_and_empty_selection() {
                         r::Aggregation::Min
                     },
                     missing: 1,
+                    selection: None,
+                    groups: None,
+                    full: None,
                 })
             );
             let report = run(*reload(&f, &[])).await;
             assert_eq!(
                 report.data().details.score,
-                Some(r::AggregateScore::NoTests)
+                Some(r::AggregateScore::NoTests {
+                    selection: None,
+                    groups: None
+                })
             );
             assert_eq!(report.data().result.verdict, r::JobVerdict::NoTests);
         }

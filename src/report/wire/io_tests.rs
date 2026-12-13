@@ -573,6 +573,10 @@ fn shape_formula_and_reservation_caps_match_contract_vectors() {
         judges: 2,
         interactive: true,
         output_file: false,
+        overrides: false,
+        named_roles: 0,
+        groups: 0,
+        group_members: 0,
     };
     assert_eq!(interactive.test_bound().unwrap(), 47_616);
     assert_eq!(

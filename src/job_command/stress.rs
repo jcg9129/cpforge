@@ -110,6 +110,15 @@ impl JobCommand for StressSearch {
         };
         // The verdict token: a test-job label would call a harness failure
         // an invalid answer.
+        let judge = data
+            .details
+            .target
+            .as_ref()
+            .and_then(|t| t.check.as_ref())
+            .map_or("compare", |c| c.kind.wire_token());
+        lines.push(format!(
+            "effective judge: {judge}; catalog overrides ignored; groups not applicable"
+        ));
         lines.push(format!("stress: {}", data.result.verdict.wire_token()));
         lines
     }
@@ -134,7 +143,8 @@ pub(super) fn preflight_roles(
     let check = config
         .judging()
         .map_err(|e| Error::Config(e.to_string()))?
-        .expect("judging defaults");
+        .expect("judging defaults")
+        .for_stress();
     let baseline = Baseline::capture();
     let retention = config
         .retention()
@@ -152,7 +162,7 @@ pub(super) fn preflight_roles(
     ]
     .into_iter()
     .filter_map(|(name, role)| role.map(|role| (name, role)));
-    for (name, spec) in crate::storage::inputs::roles::declarations(check).chain(extra) {
+    for (name, spec) in crate::storage::inputs::roles::declarations(&check).chain(extra) {
         let target = TargetPlan::for_role(spec);
         crate::storage::inputs::sources::validate_declarations(
             &crate::storage::inputs::roles::files(spec),

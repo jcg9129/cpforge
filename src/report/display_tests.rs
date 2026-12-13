@@ -3,6 +3,7 @@ use std::time::Duration;
 
 fn judge(profile: JudgeProfile, role: JudgeRole) -> Judge {
     Judge {
+        name: None,
         role,
         execution: 1,
         profile,
@@ -415,6 +416,8 @@ fn test_and_job_points_include_incomplete_scores() {
                 value: points("12.5"),
                 max: points("100"),
                 full: false,
+                selection: None,
+                groups: None,
             }),
             ..Default::default()
         };
@@ -426,6 +429,9 @@ fn test_and_job_points_include_incomplete_scores() {
             job_score: Some(AggregateScore::Incomplete {
                 aggregation,
                 missing: 2,
+                selection: None,
+                groups: None,
+                full: None,
             }),
             ..Default::default()
         };

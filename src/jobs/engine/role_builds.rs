@@ -40,7 +40,7 @@ pub(super) fn plan(
                     let run = judging
                         .roles
                         .iter()
-                        .find(|r| r.captured.role == name)
+                        .find(|r| r.captured.role == name && r.captured.name == e.name)
                         .and_then(|r| r.runs.iter().find(|r| r.execution == e.index))
                         .ok_or(PlanError::InvalidIteration)?;
                     let id = test.as_ref().expect("judge test").id.to_string();

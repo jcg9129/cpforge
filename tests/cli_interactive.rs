@@ -1198,6 +1198,29 @@ fn declared_expectations_run_good_then_bad_without_facts_or_hooks() {
 }
 
 #[test]
+fn declared_good_uses_per_test_full_credit_with_partial_groups() {
+    let f = Fixture::new();
+    f.problem(
+        "interactor",
+        "scoring={points=true,scale=3,aggregation='groups'}",
+        "",
+    );
+    f.append("problems/A/tests.toml", "\n[[test]]\nid='b'\ninput='tests/b.in'\nanswer='tests/b.ans'\norigin='custom'\nenabled=true\n");
+    f.write("problems/A/tests/b.in", "input\n");
+    f.write("problems/A/tests/b.ans", "answer\n");
+    f.append("problems/A/problem.toml", "\n[[check.groups]]\nname='a'\npoints=1\ntests=['a']\n[[check.groups]]\nname='b'\npoints=2\ntests=['b']\nrequires=['a']\n");
+    f.declare(&["sol"], &[]);
+    let output = f.interactor_test(0, &["--case", "b"], &[]);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("expectation met"));
+    let reports = f.reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0]["tests"][0]["score"], "3");
+    assert_eq!(reports[0]["result"]["score"]["kind"], "incomplete");
+    assert_eq!(reports[0]["result"]["score"]["selection"], "partial");
+    assert_eq!(reports[0]["result"]["pre_delivery_exit"]["code"], 1);
+}
+
+#[test]
 fn contradicted_expectations_do_not_stop_later_solutions() {
     // A passing bad solution contradicts its declaration; a failing good
     // solution does too. Neither is an inability to judge.

@@ -32,6 +32,7 @@ pub(crate) fn run(
     problem: Option<&str>,
     command: TestCommand,
     machine: crate::cli::MachineArgs,
+    config_path: Option<std::path::PathBuf>,
 ) -> Result<(), Error> {
     if machine.mode().requested() {
         return Err(clap::Error::raw(
@@ -69,6 +70,13 @@ pub(crate) fn run(
             &listing.catalog,
             crate::storage::Record::Missing | crate::storage::Record::Valid(_)
         );
+        let loaded = crate::config::load_config(&crate::workspace_files::request(
+            &root,
+            &cwd,
+            &selected.dir,
+            config_path.clone(),
+        ));
+        let assignments = loaded.judging().ok().flatten().map(|c| &c.assignments);
         for entry in &listing.registered {
             print!(
                 "{} {} answer {}",
@@ -87,6 +95,19 @@ pub(crate) fn run(
                 if !matches!(health, Health::Ok { .. }) {
                     print!("; {path}: {health}");
                 }
+            }
+            let group = entry.entry.group.as_deref().or_else(|| {
+                assignments.and_then(|a| {
+                    a.iter()
+                        .find(|(id, _)| id == entry.entry.id.as_str())
+                        .map(|(_, group)| group.as_str())
+                })
+            });
+            if let Some(group) = group {
+                print!(" group {group}");
+            }
+            if let Some(check) = &entry.entry.check_value {
+                print!(" check {}", check.trim());
             }
             println!();
         }
@@ -163,10 +184,13 @@ pub(crate) fn run(
         }
     }
     match command {
-        TestCommand::Add { from_stress, .. } => {
+        TestCommand::Add {
+            from_stress, group, ..
+        } => {
             let (input, answer) = captures.as_ref().expect("pre-lock captures");
+            let config_error = std::cell::Cell::new(false);
             let outcome = store
-                .add(
+                .add_validated(
                     &guard,
                     input,
                     answer.as_ref(),
@@ -175,8 +199,43 @@ pub(crate) fn run(
                     } else {
                         Origin::Custom
                     },
+                    group.as_deref(),
+                    |entry| {
+                        let Some(name) = entry.group.as_deref() else {
+                            return Ok(());
+                        };
+                        let mut request = crate::workspace_files::request(
+                            &root,
+                            &cwd,
+                            &selected.dir,
+                            config_path.clone(),
+                        );
+                        // The proposed entry may fill a previously empty group.
+                        // Validate definitions here and its assignment on every replay.
+                        request.operation = crate::config::Operation::Other;
+                        let loaded = crate::config::load_config(&request);
+                        let result =
+                            loaded
+                                .judging()
+                                .map_err(|e| e.to_string())
+                                .and_then(|check| {
+                                    check
+                                        .ok_or_else(|| "--group requires group scoring".to_owned())?
+                                        .validate_new_group(entry.id.as_str(), name)
+                                });
+                        if result.is_err() {
+                            config_error.set(true);
+                        }
+                        result
+                    },
                 )
-                .map_err(store_error)?;
+                .map_err(|error| {
+                    if config_error.get() {
+                        Error::Config(error.to_string())
+                    } else {
+                        store_error(error)
+                    }
+                })?;
             for warning in outcome.warnings {
                 crate::stderrln!("cpf: warning: {warning}");
             }

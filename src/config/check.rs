@@ -22,8 +22,8 @@ pub struct ComposedUniverse {
 /// when the complete phase-1/2 report has no errors; warnings do not block it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckReport {
-    diagnostics: Vec<Diagnostic>,
-    universe: ComposedUniverse,
+    pub(super) diagnostics: Vec<Diagnostic>,
+    pub(super) universe: ComposedUniverse,
 }
 
 impl CheckReport {

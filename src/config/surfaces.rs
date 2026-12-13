@@ -16,6 +16,8 @@ pub(super) enum Surface {
     Atcoder,
     Check,
     Scoring,
+    Groups,
+    Checkers,
     Interactive,
     InteractorTest,
     Role,
@@ -108,6 +110,7 @@ impl Validator<'_> {
             (S::Sites, "atcoder") => Some(S::Atcoder),
             (S::SubmitStage, "version") => Some(S::Version),
             (S::Check, "checker" | "validator") => Some(S::Role),
+            (S::Check, "checkers") => Some(S::Checkers),
             (S::Check, "interactive") => Some(S::Interactive),
             (S::Check, "interactor_test") => Some(S::InteractorTest),
             (S::Interactive, "interactor") => Some(S::Interactor),
@@ -225,13 +228,60 @@ impl Validator<'_> {
                     self.table(n, Context::Surface(S::Scoring), active, overlaid);
                 }
             }
-            (S::Scoring, "points") => {
+            (S::Check, "groups") => {
+                if let RawValue::Array(values) = &mut n.value {
+                    for group in values {
+                        self.table(group, Context::Surface(S::Groups), active, overlaid);
+                    }
+                } else {
+                    self.error(n, "expected an array of group tables");
+                }
+            }
+            (S::Checkers, _) => {
+                if crate::names::Identifier::new(key).is_err() {
+                    self.error(n, "invalid checker identifier");
+                }
+                self.table(n, Context::Surface(S::Role), active, overlaid);
+            }
+            (S::Groups, "name") => {
+                if let Some(name) = self.string(n) {
+                    if crate::names::Identifier::new(name).is_err() {
+                        self.error(n, "invalid group identifier");
+                    }
+                }
+            }
+            (S::Groups, "points") => self.integer(n, 0, 1_000_000_000),
+            (S::Groups, "policy") => self.choice(n, &["min", "mean"]),
+            (S::Groups, "requires" | "tests") => {
+                if let RawValue::Array(values) = &mut n.value {
+                    for value in values {
+                        if let Some(text) = self.string(value) {
+                            let valid = if key == "requires" {
+                                crate::names::Identifier::new(text).is_ok()
+                            } else {
+                                !text.is_empty()
+                                    && text.bytes().all(|b| {
+                                        b == b'*'
+                                            || b.is_ascii_alphanumeric()
+                                            || b"._-".contains(&b)
+                                    })
+                            };
+                            if !valid {
+                                self.error(value, "invalid group test pattern or requirement");
+                            }
+                        }
+                    }
+                } else {
+                    self.error(n, "expected an array of strings");
+                }
+            }
+            (S::Scoring, "points" | "groups") => {
                 if !matches!(n.value, RawValue::Boolean(true)) {
                     self.error(n, "points must be true (or use scoring = 'pass_fail')");
                 }
             }
             (S::Scoring, "scale") => self.integer(n, 1, 1_000_000_000),
-            (S::Scoring, "aggregation") => self.choice(n, &["sum", "min"]),
+            (S::Scoring, "aggregation") => self.choice(n, &["sum", "min", "groups"]),
             (S::Interactive, "checking") => {
                 self.choice(n, &["interactor", "checker", "interactor+checker"])
             }

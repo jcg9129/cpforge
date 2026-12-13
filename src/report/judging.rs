@@ -82,7 +82,38 @@ pub enum JudgeEncoding {
     #[serde(rename = "utf_8")]
     Utf8,
 }
-tokens!(Aggregation { Sum, Min });
+tokens!(Aggregation { Sum, Min, Groups });
+tokens!(GroupPolicy { Min, Mean });
+tokens!(GroupState {
+    Incomplete,
+    Blocked,
+    Full,
+    Partial,
+    Zero
+});
+tokens!(GroupSelection { Complete, Partial });
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupScore {
+    pub name: String,
+    pub points: u64,
+    pub policy: GroupPolicy,
+    pub requires: Vec<String>,
+    pub tests: Vec<u32>,
+    pub state: GroupState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<Score>,
+}
+
+/// Resolved against the entire enabled catalog, before case selection.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ScoreGroup {
+    pub name: String,
+    pub points: u64,
+    pub policy: GroupPolicy,
+    pub requires: Vec<String>,
+    pub tests: Vec<String>,
+}
 
 /// Nonnegative nanounits, bounded by the schema's fourteen integer digits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -144,6 +175,7 @@ impl<'de> Deserialize<'de> for Score {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Scoring {
     PassFail,
+    Groups,
     Points {
         scale: Score,
         aggregation: Aggregation,
@@ -157,12 +189,21 @@ pub enum AggregateScore {
         value: Score,
         max: Score,
         full: bool,
+        selection: Option<GroupSelection>,
+        groups: Option<Vec<GroupScore>>,
     },
     Incomplete {
         aggregation: Aggregation,
         missing: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        full: Option<bool>,
+        selection: Option<GroupSelection>,
+        groups: Option<Vec<GroupScore>>,
     },
-    NoTests,
+    NoTests {
+        selection: Option<GroupSelection>,
+        groups: Option<Vec<GroupScore>>,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -255,6 +296,7 @@ pub struct JudgeReport {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Judge {
+    pub name: Option<String>,
     pub role: JudgeRole,
     pub execution: u32,
     pub profile: JudgeProfile,
@@ -310,6 +352,15 @@ tokens!(CheckMode {
     Checker,
     Interactive
 });
+impl CheckMode {
+    pub const fn wire_token(self) -> &'static str {
+        match self {
+            Self::Compare => "compare",
+            Self::Checker => "checker",
+            Self::Interactive => "interactive",
+        }
+    }
+}
 tokens!(InteractiveChecking {
     Interactor,
     Checker,

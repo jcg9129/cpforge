@@ -31,7 +31,9 @@ fn needed(config: &LoadedConfig, candidate: &TargetPlan) -> Result<Vec<Needed>, 
     ]
     .into_iter()
     .filter_map(|(name, spec)| spec.map(|spec| (name, spec)));
-    for (role, spec) in crate::storage::inputs::roles::declarations(check).chain(extra) {
+    for (role, spec) in
+        crate::storage::inputs::roles::declarations(&check.for_stress()).chain(extra)
+    {
         roles.push(Needed {
             name: role.wire_token(),
             role: Some(role),
@@ -315,6 +317,7 @@ pub(super) fn prepare(
                 _ => None,
             });
             reports.push(RoleReport {
+                name: None,
                 role: name,
                 profile: role
                     .spec

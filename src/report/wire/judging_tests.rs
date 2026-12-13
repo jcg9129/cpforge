@@ -14,6 +14,7 @@ fn judge(result: Option<r::JudgeResult>) -> r::Judge {
         )
     );
     r::Judge {
+        name: None,
         role: r::JudgeRole::Checker,
         execution: 1,
         profile: r::JudgeProfile::Testlib,
@@ -101,12 +102,20 @@ fn all_batch_evidence_encoder_vectors_round_trip() {
             value: score,
             max: scale,
             full: false,
+            selection: None,
+            groups: None,
         },
         r::AggregateScore::Incomplete {
             aggregation: r::Aggregation::Min,
             missing: 1,
+            selection: None,
+            groups: None,
+            full: None,
         },
-        r::AggregateScore::NoTests,
+        r::AggregateScore::NoTests {
+            selection: None,
+            groups: None,
+        },
     ];
     let bytes = encode(&judging::serialized(&scores).unwrap());
     assert_eq!(bytes, include_bytes!("fixtures/batch_scores.json"));
@@ -150,6 +159,8 @@ fn judged_report_encoder_vector_and_reader() {
         value: r::Score::parse("12.5").unwrap(),
         max: r::Score::parse("100").unwrap(),
         full: false,
+        selection: None,
+        groups: None,
     });
     let bytes = encode_report_data(&report).unwrap();
     assert_eq!(bytes, include_bytes!("fixtures/batch_scored_report.json"));
@@ -273,6 +284,57 @@ fn invalid_judging_members_are_rejected() {
     assert!(read::read_document_kind(&serde_json::to_vec(&report).unwrap()).is_ok());
     report["tests"][0].as_object_mut().unwrap().remove("judges");
     assert!(read::read_document_kind(&serde_json::to_vec(&report).unwrap()).is_err());
+}
+
+#[test]
+fn grouped_metadata_vectors_fit_the_amended_size_rows() {
+    let vectors = read::read_json(include_bytes!("fixtures/subtask_size_vectors.json")).unwrap();
+    let role = read::read_role(&vectors["role"]).unwrap();
+    assert_eq!(
+        read::read_json(&encode(&roles::role(&role).unwrap())).unwrap(),
+        vectors["role"]
+    );
+    assert!(encode(&roles::role(&role).unwrap()).len() <= 22 * 1024);
+    let judge = read::read_judge(&vectors["judge"]).unwrap();
+    assert_eq!(
+        read::read_json(&encode(&judging::judge(&judge).unwrap())).unwrap(),
+        vectors["judge"]
+    );
+    assert!(encode(&judging::judge(&judge).unwrap()).len() <= 11 * 1024);
+    judging::read_override(&vectors["override"]).unwrap();
+    assert!(serde_json::to_vec(&vectors["override"]).unwrap().len() <= 1024);
+    let group: r::GroupScore = serde_json::from_value(vectors["group"].clone()).unwrap();
+    let size = serde_json::to_vec(&group).unwrap().len();
+    assert!(size <= 5 * 1024 + 12 * group.tests.len());
+    for vector in vectors["bounds"].as_array().unwrap() {
+        let shape = ReportShape {
+            validator: vector["validator"].as_bool().unwrap(),
+            judges: vector["judges"].as_u64().unwrap() as u8,
+            interactive: vector["interactive"].as_bool().unwrap(),
+            output_file: vector["output_file"].as_bool().unwrap(),
+            overrides: vector["overrides"].as_bool().unwrap(),
+            named_roles: vector["named_roles"].as_u64().unwrap() as u8,
+            groups: vector["groups"].as_u64().unwrap() as u8,
+            group_members: vector["group_members"].as_u64().unwrap() as usize,
+        };
+        let (planned, tests, aggregates) = (
+            vector["planned"].as_u64().unwrap() as usize,
+            vector["tests"].as_u64().unwrap() as usize,
+            vector["aggregates"].as_u64().unwrap() as usize,
+        );
+        assert_eq!(
+            shaped_report_bound(planned, tests, aggregates, shape).unwrap() as u64,
+            vector["bound"].as_u64().unwrap()
+        );
+        assert_eq!(
+            report_reservation(planned, tests, aggregates, Some(shape)).unwrap(),
+            vector["reservation"].as_u64().unwrap()
+        );
+    }
+    let mut report = read::read_json(include_bytes!("fixtures/passing.json")).unwrap();
+    report["target"]["check"]["scoring"] = serde_json::json!({"kind":"groups"});
+    report["tests"][0]["score"] = "1".into();
+    assert!(judging::validate_members(&report).is_err());
 }
 
 #[test]
@@ -448,6 +510,8 @@ fn nanounit_aggregation_and_score_wire_edges() {
             value: scale,
             max: r::Score::parse("2").unwrap(),
             full: false,
+            selection: None,
+            groups: None,
         }
     );
     let value = read::read_json(&encode(&judging::serialized(&aggregate).unwrap())).unwrap();
@@ -508,6 +572,7 @@ fn display_profiles_change_only_target_check_display() {
         None,
     );
     report.details.roles = vec![r::RoleReport {
+        name: None,
         role: r::RoleName::Checker,
         profile: Some(r::JudgeProfile::Testlib),
         origin: r::RoleOrigin::Prebuilt {

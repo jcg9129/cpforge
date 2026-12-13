@@ -380,6 +380,17 @@ pub(super) fn interactive_test_fields(
     Ok(())
 }
 pub(super) fn test(v: &e::TestReport) -> Result<Value> {
+    let check_override = if v.verdict.is_some() {
+        v.frozen
+            .settings
+            .check
+            .as_deref()
+            .map(crate::config::parse_override)
+            .transpose()
+            .map_err(|_| Error("invalid frozen override"))?
+    } else {
+        None
+    };
     let diagnostic = v.check.as_ref().is_some_and(|v| v.diagnostic);
     interactive_test_fields(
         v.session.is_some() || v.rerun.is_some(),
@@ -479,6 +490,10 @@ pub(super) fn test(v: &e::TestReport) -> Result<Value> {
                 .unwrap_or(Value::Null),
         ),
         (
+            "check_override",
+            super::check_override(check_override.as_ref())?,
+        ),
+        (
             "output_file",
             v.output_file
                 .as_ref()
@@ -492,6 +507,10 @@ pub(super) fn test(v: &e::TestReport) -> Result<Value> {
         judges: v.judges.len() as u8,
         interactive: v.session.is_some() || v.rerun.is_some(),
         output_file: v.output_file.is_some(),
+        overrides: check_override.is_some(),
+        named_roles: 0,
+        groups: 0,
+        group_members: 0,
     };
     bounded(&value, shape.test_bound()?)?;
     Ok(value)

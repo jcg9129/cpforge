@@ -568,7 +568,9 @@ fn j_b51_scores_and_aggregation() {
                 aggregation,
                 value: score(value),
                 max: score(max),
-                full: false
+                full: false,
+                selection: None,
+                groups: None,
             })
         );
         assert_eq!(
@@ -577,19 +579,27 @@ fn j_b51_scores_and_aggregation() {
                 aggregation,
                 value: score(max),
                 max: score(max),
-                full: true
+                full: true,
+                selection: None,
+                groups: None,
             })
         );
         assert_eq!(
             aggregate_score(scoring, &[scores[0], None]).unwrap(),
             Some(AggregateScore::Incomplete {
                 aggregation,
-                missing: 1
+                missing: 1,
+                selection: None,
+                groups: None,
+                full: None,
             })
         );
         assert_eq!(
             aggregate_score(scoring, &[]).unwrap(),
-            Some(AggregateScore::NoTests)
+            Some(AggregateScore::NoTests {
+                selection: None,
+                groups: None
+            })
         );
     }
     for verdict in [
@@ -711,6 +721,8 @@ fn judge_cf_display_and_judged_exits() {
         value: score("100"),
         max: score("100"),
         full: true,
+        selection: None,
+        groups: None,
     };
     assert_eq!(
         crate::jobs::engine::pre_delivery_exit(

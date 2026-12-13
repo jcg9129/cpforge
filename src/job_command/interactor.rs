@@ -31,7 +31,7 @@ impl JobCommand for Solution<'_> {
     fn operation(&self) -> Operation {
         // The workspace target is not required. interactor_target resolves the
         // declaration with Operation::Test after full-universe validation.
-        Operation::Other
+        Operation::Inspect
     }
     fn declared_solution(&self) -> Option<(&str, usize)> {
         Some((self.list, self.index))
@@ -73,14 +73,22 @@ impl JobCommand for Solution<'_> {
 }
 
 fn evaluate(good: bool, report: &FinalizedReport) -> Expectation {
-    use crate::report::{AggregateScore, Scoring, TestVerdict as T};
+    use crate::report::{Scoring, TestVerdict as T};
     let data = report.data();
-    let passed = data.result.verdict == JobVerdict::Passed
-        || (data.result.verdict == JobVerdict::Scored
-            && matches!(
-                data.details.score,
-                Some(AggregateScore::Points { full: true, .. })
-            ));
+    let passed = matches!(data.result.verdict, JobVerdict::Passed | JobVerdict::Scored)
+        && !data.tests.is_empty()
+        && data.tests.iter().all(|test| {
+            matches!(test.verdict, Some(T::Passed))
+                || (matches!(test.verdict, Some(T::Scored))
+                    && data
+                        .details
+                        .target
+                        .as_ref()
+                        .and_then(|target| target.check.as_ref())
+                        .is_some_and(|check| {
+                            matches!(check.scoring, Scoring::Points { scale, .. } if test.score == Some(scale))
+                        }))
+        });
     let solution_failure = data.tests.iter().any(|test| {
         matches!(
             test.verdict,

@@ -186,6 +186,9 @@ fn build(v: &r::RoleBuild) -> Result<Value> {
     Ok(value)
 }
 pub(super) fn role(v: &r::RoleReport) -> Result<Value> {
+    if v.name.is_some() && v.role != r::RoleName::Checker {
+        return Err(Error("only checker roles have names"));
+    }
     let judge = matches!(
         v.role,
         r::RoleName::Checker | r::RoleName::Validator | r::RoleName::Interactor
@@ -229,6 +232,14 @@ pub(super) fn role(v: &r::RoleReport) -> Result<Value> {
     };
     let value = obj([
         ("role", s(v.role.wire_token())),
+        (
+            "name",
+            v.name
+                .as_deref()
+                .map(ident)
+                .transpose()?
+                .unwrap_or(Value::Null),
+        ),
         ("profile", serialized(&v.profile)?),
         ("origin", origin),
         (
@@ -242,13 +253,17 @@ pub(super) fn role(v: &r::RoleReport) -> Result<Value> {
         ("capture", capture(&v.capture)?),
         ("provenance", provenance),
     ]);
-    bounded(&value, 21 * 1024)?;
+    bounded(&value, 22 * 1024)?;
     Ok(value)
 }
 /// §4.1: at most one entry per role, in the order checker, validator,
 /// interactor, then generator and brute, which only a stress job has.
 pub(super) fn roles(v: &[r::RoleReport], stress: bool) -> Result<Value> {
-    if v.windows(2).any(|pair| pair[0].role >= pair[1].role) {
+    if v.windows(2)
+        .any(|pair| (pair[0].role, &pair[0].name) >= (pair[1].role, &pair[1].name))
+        || v.iter()
+            .any(|r| r.name.is_some() && (r.role != r::RoleName::Checker || stress))
+    {
         return Err(Error("roles out of order or duplicated"));
     }
     if !stress
@@ -257,7 +272,13 @@ pub(super) fn roles(v: &[r::RoleReport], stress: bool) -> Result<Value> {
     {
         return Err(Error("generator and brute roles belong to stress jobs"));
     }
-    checked_array(v, 5, role)
+    let mut names = std::collections::BTreeSet::new();
+    for name in v.iter().filter_map(|r| r.name.as_deref()) {
+        if !names.insert(crate::names::collision_key(name)) || names.len() > 16 {
+            return Err(Error("invalid named role count or duplicate name"));
+        }
+    }
+    checked_array(v, if stress { 5 } else { 19 }, role)
 }
 
 fn member<'a>(v: &'a Json, key: &str) -> Result<&'a Json> {
@@ -497,6 +518,11 @@ pub fn read_role(v: &Json) -> Result<r::RoleReport> {
         _ => return Err(Error("unknown role provenance")),
     };
     let out = r::RoleReport {
+        name: optional(member(v, "name")?, |v| {
+            let name = string(v)?;
+            ident(name)?;
+            Ok(name.to_owned())
+        })?,
         role: parsed(member(v, "role")?)?,
         profile: optional(member(v, "profile")?, parsed)?,
         origin,
