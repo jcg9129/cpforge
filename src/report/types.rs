@@ -524,6 +524,7 @@ pub enum CheckKind {
     NotAdmitted { reason: CheckNotAdmitted },
     Unchecked,
     Passed,
+    MissingOutput,
     Failed { diag: Box<Diag> },
     CheckerFailed { diag: Box<Diag> },
     CheckError { os_error: Option<i32> },
@@ -542,7 +543,7 @@ impl CheckKind {
             Self::NotAdmitted { .. } => "not_admitted",
             Self::Unchecked => "unchecked",
             Self::Passed => "passed",
-            Self::Failed { .. } => "failed",
+            Self::MissingOutput | Self::Failed { .. } => "failed",
             Self::CheckerFailed { .. } => "checker_failed",
             Self::CheckError { .. } => "check_error",
             Self::OutputRejected { .. } => "output_rejected",
@@ -554,6 +555,7 @@ impl CheckKind {
         match self {
             Self::NotAdmitted { reason } => Some(reason.wire_token()),
             Self::Unchecked => Some("no_answer"),
+            Self::MissingOutput => Some("missing_output"),
             Self::OutputRejected { reason } => Some(reason.wire_token()),
             Self::Failed { diag } => Some(ComparisonReason::from(diag.as_ref()).wire_token()),
             Self::CheckerFailed { .. } => Some("invalid_answer"),
@@ -561,7 +563,7 @@ impl CheckKind {
         }
     }
     pub const fn fail_token(&self) -> Option<&'static str> {
-        if matches!(self, Self::Failed { .. }) {
+        if matches!(self, Self::Failed { .. } | Self::MissingOutput) {
             Some("wrong_answer")
         } else {
             None
@@ -621,6 +623,8 @@ pub enum TestVerdict {
     Idle,
     Passed,
     WrongAnswer,
+    MissingOutput,
+    OutputRejected,
     Unchecked,
     CheckerFailed,
     WallDeadline,
@@ -642,7 +646,8 @@ impl TestVerdict {
             Self::SessionLimit => "session_limit",
             Self::Idle => "idle",
             Self::Passed => "passed",
-            Self::WrongAnswer => "wrong_answer",
+            Self::WrongAnswer | Self::MissingOutput => "wrong_answer",
+            Self::OutputRejected => "output_rejected",
             Self::Unchecked => "unchecked",
             Self::CheckerFailed => "checker_failed",
             Self::WallDeadline => "wall_deadline",
@@ -689,7 +694,7 @@ tokens! {
         ValidatorFailure => "validator_failure", GeneratorFailure => "generator_failure",
         NoIterations => "no_iterations",
         BuildFailed => "build_failed", WallDeadline => "wall_deadline", OutputBudget => "output_budget", MemoryLimit => "memory_limit", CpuTimeLimit => "cpu_time_limit", Signal => "signal",
-        NonzeroExit => "nonzero_exit", CheckerFailed => "checker_failed", WrongAnswer => "wrong_answer",
+        NonzeroExit => "nonzero_exit", CheckerFailed => "checker_failed", OutputRejected => "output_rejected", WrongAnswer => "wrong_answer",
         PresentationError => "presentation_error", Scored => "scored",
         SessionLimit => "session_limit", Idle => "idle", Unchecked => "unchecked", NoTests => "no_tests", Passed => "passed", Succeeded => "succeeded"
     }
@@ -751,6 +756,7 @@ pub struct ByClass {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ByVerdict {
+    pub output_rejected: u32,
     pub presentation_error: u32,
     pub scored: u32,
     pub session_limit: u32,

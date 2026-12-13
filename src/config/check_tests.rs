@@ -1185,6 +1185,7 @@ fn unreadable_input_suppresses_references_but_independent_errors_continue() {
         state: LayerState::Invalid(origin.clone()),
         problem_check: None,
         problem_stress: None,
+        problem_outputs: None,
         problem_kind: None,
         diagnostics: vec![Diagnostic {
             severity: Severity::Error,
@@ -1493,6 +1494,7 @@ fn unreadable_problem_file_leaves_the_target_unresolved() {
         state: LayerState::Invalid(origin.clone()),
         problem_check: None,
         problem_stress: None,
+        problem_outputs: None,
         problem_kind: None,
         diagnostics: vec![Diagnostic {
             severity: Severity::Error,

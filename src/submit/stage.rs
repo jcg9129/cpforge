@@ -165,7 +165,7 @@ impl State {
                         write!(&mut tool.spec_sha256, "{byte:02x}").expect("string write");
                     }
                 }
-                match select(&self.out, Some(budget)) {
+                match select(&self.out, Some(budget), self.report.files_pattern.is_some()) {
                     Ok(files) => {
                         self.manifest.files = files;
                         if let Some(primary) = &tool.primary {
@@ -365,17 +365,18 @@ impl State {
     ) -> Result<(), Error> {
         // The test consumed a copy. The source tree can have been changed by
         // the artifact itself; publish only the complete selected byte set.
-        let unchanged = select(&self.out, None).is_ok_and(|files| {
-            files.len() == self.manifest.files.len()
-                && files
-                    .iter()
-                    .zip(&self.manifest.files)
-                    .all(|(actual, expected)| {
-                        actual.path == expected.path
-                            && actual.bytes == expected.bytes
-                            && actual.sha256 == expected.sha256
-                    })
-        });
+        let unchanged =
+            select(&self.out, None, self.report.files_pattern.is_some()).is_ok_and(|files| {
+                files.len() == self.manifest.files.len()
+                    && files
+                        .iter()
+                        .zip(&self.manifest.files)
+                        .all(|(actual, expected)| {
+                            actual.path == expected.path
+                                && actual.bytes == expected.bytes
+                                && actual.sha256 == expected.sha256
+                        })
+            });
         if !unchanged {
             self.report.publication = Publication::NotPublished {
                 reason: "io",
@@ -446,6 +447,9 @@ impl State {
         let manifest = std::mem::replace(
             &mut self.manifest,
             Manifest {
+                files_pattern: None,
+                mapping: Vec::new(),
+                mapping_cap: 64 * 1024 * 1024,
                 id: String::new(),
                 problem: String::new(),
                 created_at: String::new(),
@@ -539,7 +543,11 @@ enum SelectionError {
     Io,
 }
 
-fn select(root: &Path, budget: Option<&Arc<JobBudget>>) -> Result<Vec<File>, SelectionError> {
+fn select(
+    root: &Path,
+    budget: Option<&Arc<JobBudget>>,
+    files_target: bool,
+) -> Result<Vec<File>, SelectionError> {
     let metadata = fs::symlink_metadata(root).map_err(|_| SelectionError::Io)?;
     if !metadata.is_dir() || storage::is_link(&metadata) {
         return Err(SelectionError::Invalid("not_regular", None));
@@ -599,7 +607,14 @@ fn select(root: &Path, budget: Option<&Arc<JobBudget>>) -> Result<Vec<File>, Sel
             "too_large",
             Some(name.clone().into()),
         ))?;
-        if total > 64 * 1024 * 1024 {
+        if (files_target && bytes > 64 * 1024 * 1024)
+            || total
+                > if files_target {
+                    256 * 1024 * 1024
+                } else {
+                    64 * 1024 * 1024
+                }
+        {
             return Err(SelectionError::Invalid("too_large", Some(name.into())));
         }
         if let Some(budget) = budget {

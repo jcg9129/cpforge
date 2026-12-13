@@ -75,6 +75,42 @@ pub(crate) fn status(
         diagnostics.push("submission: configuration cannot be loaded".into());
         return result;
     };
+    if let Some(pattern) = &target.output_only {
+        let observed = (|| -> Result<Option<[u8; 32]>, String> {
+            let store = crate::tests_store::TestStore::new(problem.to_owned());
+            let catalog = store.catalog()?;
+            let mapping = storage::outputs::mapping(target, &catalog).map_err(|e| e.to_string())?;
+            storage::outputs::preflight(problem, &mapping, &catalog, target.run.stdout.bytes.value)
+                .map_err(|e| e.to_string())?;
+            let outputs = storage::outputs::capture(
+                problem,
+                &mapping,
+                target.run.stdout.bytes.value,
+                None,
+                None,
+            );
+            Ok(storage::outputs::fingerprint(
+                pattern,
+                target.run.stdout.bytes.value,
+                &outputs,
+            ))
+        })();
+        match observed {
+            Ok(Some(hash))
+                if manifest.files_pattern.as_ref() == Some(pattern)
+                    && manifest.mapping_hash.as_deref()
+                        == Some(super::copy::digest_hex(&hash).as_str()) =>
+            {
+                result.state = "current"
+            }
+            Ok(_) => {
+                result.state = "stale";
+                diagnostics.push("submission: output files changed".into());
+            }
+            Err(error) => diagnostics.push(format!("submission: {error}")),
+        }
+        return result;
+    }
     let paths: Vec<_> = if manifest.mode == "source_copy" {
         target.solution_files.iter().collect()
     } else {

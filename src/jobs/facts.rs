@@ -15,6 +15,7 @@ pub(crate) struct TestFacts {
     target_name: Identifier,
     target: crate::config::TargetPlan,
     files: Vec<SourceFile>,
+    outputs: Vec<crate::storage::outputs::Output>,
     tests: Vec<crate::tests_store::FrozenTest>,
     record: FactRecord,
     fingerprints: Option<([u8; 32], [u8; 32])>,
@@ -39,6 +40,7 @@ impl TestFacts {
             )
             .expect("validated target name"),
             target: ready.target.clone(),
+            outputs: ready.capture_report.outputs.clone(),
             files: ready.sources.files().iter().map(SourceFile::from).collect(),
             tests: ready.manifest.entries().to_vec(),
             record: FactRecord {
@@ -72,8 +74,18 @@ impl TestFacts {
 }
 impl PhaseHooks for TestFacts {
     fn fingerprints(&mut self) -> Option<([u8; 32], [u8; 32])> {
-        let result = source_fingerprint(&self.files, &self.target)
-            .and_then(|source| tests_fingerprint(&self.tests).map(|tests| (source, tests)));
+        let source = if let Some(pattern) = &self.target.output_only {
+            crate::storage::outputs::fingerprint(
+                pattern,
+                self.target.run.stdout.bytes.value,
+                &self.outputs,
+            )
+            .ok_or_else(|| std::io::Error::other("output capture I/O failure"))
+        } else {
+            source_fingerprint(&self.files, &self.target)
+        };
+        let result =
+            source.and_then(|source| tests_fingerprint(&self.tests).map(|tests| (source, tests)));
         match result {
             Ok((source, tests)) => {
                 self.record.source = source;
@@ -92,6 +104,18 @@ impl PhaseHooks for TestFacts {
         Box::pin(async move {
             if let Some(error) = self.fingerprint_error.take() {
                 self.failed(error);
+                return;
+            }
+            if self.outputs.iter().any(|o| {
+                matches!(
+                    o.state,
+                    crate::report::SubmittedOutput::TooLarge { .. }
+                        | crate::report::SubmittedOutput::IoError { .. }
+                )
+            }) {
+                self.fact.outcome = FactOutcome::NotAttempted {
+                    reason: "not_completed",
+                };
                 return;
             }
             self.record.verdict = primary;

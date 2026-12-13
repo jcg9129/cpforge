@@ -24,7 +24,7 @@ fn request_captures(
     stdout: u64,
     stderr: u64,
 ) -> StressRequest {
-    let free = match &ready.planned_target {
+    let free = match ready.planned_target.as_ref().unwrap() {
         PlannedTarget::BuildFree(free) => free,
         PlannedTarget::Build(_) => panic!("build-free fixture"),
     };
@@ -1720,7 +1720,7 @@ fn human_executor(real: bool) -> Box<dyn Executor> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn shell_templates(ready: &ReadyJob<'_>) -> BatchTemplates<Box<crate::exec::ResolvedStage>> {
-    let PlannedTarget::BuildFree(free) = &ready.planned_target else {
+    let Some(PlannedTarget::BuildFree(free)) = &ready.planned_target else {
         panic!("build-free fixture");
     };
     let base = free.run(ready.dir.join("template").join("cwd")).unwrap();
@@ -1814,7 +1814,7 @@ fn st_r16_real_batch_plateau_two_thousand_iterations() {
         supervisor::init_process().unwrap();
         let f = Fixture::new();
         let ready = ready(&f, "python", 0, &Tools);
-        let PlannedTarget::BuildFree(free) = &ready.planned_target else {
+        let Some(PlannedTarget::BuildFree(free)) = &ready.planned_target else {
             panic!("build-free fixture")
         };
         let mut stage = free.run(ready.dir.join("template").join("cwd")).unwrap();

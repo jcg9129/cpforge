@@ -358,6 +358,7 @@ pub struct JobIdentity {
 }
 #[derive(Clone, Debug)]
 pub struct CaptureReport {
+    pub outputs: Vec<crate::storage::outputs::Output>,
     pub check: CaptureCheck,
     pub sources: Vec<PathBuf>,
     pub support_files: Vec<PathBuf>,
@@ -393,6 +394,7 @@ impl CaptureReport {
         }
         let [sources, support_files] = lists;
         Self {
+            outputs: Vec::new(),
             check,
             sources,
             support_files,

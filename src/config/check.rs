@@ -684,6 +684,7 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
         check: super::judging::validate(&mut validator, selection),
         ..ComposedUniverse::default()
     };
+    super::output_only::validate(&mut validator);
     universe.stress = super::stress::validate(&mut validator, selection, universe.check.as_deref());
     if let Some(languages) = merged.languages() {
         for name in languages.keys() {
@@ -762,7 +763,7 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
     } else {
         merged.default_language()
     };
-    let selected_language = if problem_unknown {
+    let selected_language = if problem_unknown || super::output_only::is_files(merged) {
         None
     } else if problem {
         selected_node.and_then(EffectiveNode::string)

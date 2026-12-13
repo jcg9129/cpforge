@@ -21,7 +21,7 @@ def expected():
         encoded += len(field).to_bytes(8, "little") + field
     encoded += (7).to_bytes(8, "little")
     return dict(schema=1, document="submit", platform="unix", problem="local:p", submission=dict(
-        mode="source_copy", id=VID, publication=dict(kind="published", current=True),
+        target_kind="program", files_pattern=None, mode="source_copy", id=VID, publication=dict(kind="published", current=True),
         preparation=dict(kind="selected"), path=summary(PATH, 1024), primary=summary("main.cpp", 128),
         files=[dict(path=summary("main.cpp", 128), sha256=digest, bytes="7")], files_count=1,
         bytes="7", inputs_sha256=hashlib.sha256(encoded).hexdigest(), tested=False,
@@ -37,7 +37,7 @@ def expected_stage():
     value["command"] = "submit_prep"
     value["job"]["kind"] = "submit"
     value["fact"] = None
-    value["target"] = dict(name="solution", language="python", profile=None, build_free=True,
+    value["target"] = dict(kind="program", pattern=None, name="solution", language="python", profile=None, build_free=True,
         compare=dict(kind="tokens"), check=dict(kind="compare", answer="file",
         scoring=dict(kind="pass_fail"), display="cpf", interactive=None), io=None,
         run_deadline=dict(us="3", source="configured"), published_limits=None, local_limits=[])
@@ -63,12 +63,13 @@ def expected_stage():
         executions.append(execution)
     value["executions"] = executions
     value["tests"][0]["executions"]["first"] = 2
+    value["tests"][0]["solution"] = 2
     value["result"]["counts"]["primary"].update(planned=3, started=3)
     value["result"]["counts"]["by_class"]["exited_zero"] = 3
     value["submission"] = dict(mode="stage", id=VID, publication=dict(kind="published", current=True),
         preparation=dict(kind="selected"), path=summary(f"/workspace/.cpforge/submit/a/{VID}/files/main.py", 1024),
         primary=summary("main.py", 128), files=[file], files_count=1, bytes="5",
-        inputs_sha256=hashlib.sha256(encoded).hexdigest(), tested=True,
+        target_kind="program", files_pattern=None, inputs_sha256=hashlib.sha256(encoded).hexdigest(), tested=True,
         tool_version=dict(kind="pinned", line=summary("distill 1.4.2", 256)), judge=None, submit_url=None,
         clipboard=dict(kind="not_requested"), test_check=dict(kind="checked"),
         external_dir=dict(path=summary("/tmp/cpforge-submit-0123456789abcdef0123456789abcdef", 1024), state="removed"))
@@ -80,7 +81,7 @@ def verify_stage():
     value = expected_stage()
     assert json.loads(raw) == value
     assert json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode() == raw
-    assert len(json.dumps(value["submission"], separators=(",", ":")).encode()) <= 17408
+    assert len(json.dumps(value["submission"], separators=(",", ":")).encode()) <= 20 * 1024
     assert value["fact"] is None
     assert value["tests"][0]["executions"] == dict(first=2, count=1)
     print("submit_stage: canonical job report, stage populations, capture and artifact hashes, external state")
@@ -93,6 +94,7 @@ def verify_manifest_size():
               'created_at = "2026-11-24T15:30:12.345Z"\n'
               'mode = "source_copy"\n'
               'tested = false\n'
+              'target_kind = "program"\n'
               'language = "cpp"\n')
     directories = "/".join(f"d{k}" + "x" * 238 for k in range(9))
     paths = [f"{directories}/f{i:03}" + "y" * 247 for i in range(256)]
@@ -102,8 +104,8 @@ def verify_manifest_size():
         for path in paths:
             rendered += f'\n[[ {key} ]]\npath = "{path}"\nsha256 = "' + "f" * 64 + '"\nbytes = 1\n'
     rendered += "\n"
-    assert len(rendered.encode()) == 1294755 > 1048576
-    print("submission manifest: exact reference layout 1294755 > 1048576 bytes")
+    assert len(rendered.encode()) == 1294779 > 1048576
+    print("submission manifest: exact reference layout 1294779 > 1048576 bytes")
 
 
 def verify_structural_bound():
@@ -113,7 +115,7 @@ def verify_structural_bound():
         return dict(head=dict(utf8='"' * cap), len=str(2**64 - 1),
                     truncated=False, sha256="f" * 64)
     file = dict(path=native(128), sha256="f" * 64, bytes=str(2**64 - 1))
-    value = dict(mode=token, id=VID,
+    value = dict(target_kind=token, files_pattern=native(1024), mode=token, id=VID,
                  publication=dict(kind=token, reason=token, message=text),
                  preparation=dict(kind=token, reason=token, path=native(128)),
                  path=native(1024), primary=native(128), files=[file] * 16,
@@ -125,11 +127,11 @@ def verify_structural_bound():
                  external_dir=dict(path=native(1024), state=token))
     size = lambda item: len(json.dumps(item, separators=(",", ":")).encode())
     assert size(file) == 515
-    assert size(value) == 16809
-    assert size(value) <= 16942 <= 17408
-    reservation = 2 * (145 * 1024 + 10000 * 11264 + 9997 * 3264)
-    assert reservation == 290837376 > 272 * 1024**2
-    print("Submission: structural maximum 16809 <= contract sum 16942 <= bound 17408")
+    assert size(value) == 19066
+    assert size(value) <= 20 * 1024
+    reservation = 2 * (180 * 1024 + 10000 * 11264 + 9997 * 3776)
+    assert reservation == 301145984 > 272 * 1024**2
+    print("Submission: structural maximum 19066 <= bound 20480")
 
 
 def verify():
@@ -137,7 +139,7 @@ def verify():
     value = expected()
     assert json.loads(raw) == value
     assert json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode() == raw
-    assert len(json.dumps(value["submission"], separators=(",", ":")).encode()) <= 17408
+    assert len(json.dumps(value["submission"], separators=(",", ":")).encode()) <= 20 * 1024
     print("submit: canonical source-copy document, native summaries, hashes, bounds")
 
 

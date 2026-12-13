@@ -409,7 +409,12 @@ fn empty(name: &str) -> EffectiveNode {
 pub(crate) fn archive_config_document(loaded: &LoadedConfig) -> Result<Vec<u8>, Error> {
     let tree = effective_tree(loaded);
     let mut inspection = Inspection::default();
-    let value = inspection.node(&tree, &mut Vec::new());
+    let mut value = inspection.node(&tree, &mut Vec::new());
+    if loaded.problem_kind().ok() != Some("output_only") {
+        if let Value::Table(members) = &mut value {
+            members.push(("output_only".into(), Value::Null));
+        }
+    }
     inspection.histories(loaded);
     let metadata = vec![
         ("origins".into(), Value::Array(inspection.origins)),
@@ -620,6 +625,25 @@ fn effective_tree(loaded: &LoadedConfig) -> EffectiveNode {
         insert(&mut commands, name, stage.node.clone());
     }
     insert(&mut root, "commands", commands);
+    if loaded.problem_kind().ok() == Some("output_only") {
+        if let Ok(plan) = loaded.target() {
+            let mut outputs = empty("output_only");
+            let mut files = empty("files");
+            files.value = EffectiveValue::Scalar(RawValue::String(
+                plan.output_only.clone().expect("file pattern"),
+            ));
+            insert(&mut outputs, "files", files);
+            if let Some(submit) = loaded.merged().at(&["output_only", "submit"]) {
+                insert(&mut outputs, "submit", submit.clone());
+            }
+            insert(&mut root, "output_only", outputs);
+            let mut target = empty("target");
+            let mut kind = empty("kind");
+            kind.value = EffectiveValue::Scalar(RawValue::String("files".into()));
+            insert(&mut target, "kind", kind);
+            insert(&mut root, "target", target);
+        }
+    }
     if let Some(target) = &loaded.universe().selected {
         let mut node = empty("target");
         set_stages(&mut node, target);
@@ -1205,6 +1229,16 @@ pub(crate) fn doctor(
         "configuration: {} (phases 1–2)\n",
         if invalid { "invalid" } else { "valid" }
     );
+    if loaded.problem_kind().ok() == Some("output_only") {
+        if let Ok(target) = loaded.target() {
+            let _ = writeln!(
+                output,
+                "target: files; pattern {}; capture cap {} bytes; no solution tool",
+                target.output_only.as_deref().unwrap_or_default(),
+                target.run.stdout.bytes.value
+            );
+        }
+    }
     if !invalid {
         output.push_str(&tool_lines(&loaded, &request, selected.as_ref()));
     }

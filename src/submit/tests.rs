@@ -8,6 +8,9 @@ fn source_copy_document_matches_independent_vector() {
     let id = "v-20261124T153012345Z-1a2b3c4d";
     let outcome = Outcome {
         manifest: Manifest {
+            files_pattern: None,
+            mapping: Vec::new(),
+            mapping_cap: 64 * 1024 * 1024,
             stage: None,
             id: id.into(),
             problem: "local:p".into(),
@@ -64,6 +67,9 @@ fn long_portable_paths_exceed_the_manifest_cap_in_both_modes() {
         })
         .collect();
     let mut manifest = Manifest {
+        files_pattern: None,
+        mapping: Vec::new(),
+        mapping_cap: 64 * 1024 * 1024,
         id: "v-20261124T153012345Z-1a2b3c4d".into(),
         problem: "local:p".into(),
         created_at: "2026-11-24T15:30:12.345Z".into(),
@@ -72,7 +78,7 @@ fn long_portable_paths_exceed_the_manifest_cap_in_both_modes() {
         stage: None,
     };
     let source_bytes = manifest.render().len();
-    assert_eq!(source_bytes, 1_294_755);
+    assert_eq!(source_bytes, 1_294_779);
     assert_eq!(
         manifest.render_bounded(),
         Err("submission manifest too large")
@@ -132,6 +138,9 @@ fn manifest_rejects_unknown_keys() {
     std::fs::create_dir_all(directory.join("files")).unwrap();
     std::fs::write(directory.join("files").join("main.cpp"), b"source\n").unwrap();
     let mut manifest = Manifest {
+        files_pattern: None,
+        mapping: Vec::new(),
+        mapping_cap: 64 * 1024 * 1024,
         id,
         created_at,
         problem: "local:p".into(),

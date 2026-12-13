@@ -160,7 +160,9 @@ pub fn validate_test_plan(
                     .count()
             })
     });
-    let per_test = 1 + usize::from(validator) + usize::from(interactive);
+    let per_test = usize::from(target.output_only.is_none())
+        + usize::from(validator)
+        + usize::from(interactive);
     let planned = tests
         .checked_mul(per_test)
         .and_then(|n| n.checked_add(checker_runs))
@@ -179,7 +181,7 @@ pub fn validate_test_plan(
         validator,
         judges: u8::from(checker) + u8::from(interactive),
         interactive,
-        output_file,
+        output_file: output_file || target.output_only.is_some(),
         overrides: check.is_some_and(|c| {
             c.selected
                 .as_ref()
@@ -260,7 +262,9 @@ pub fn plan_test_job(
                 None,
             );
         }
-        push(Stage::Run, ExecutionRole::Solution, Some(test), None);
+        if target.output_only.is_none() {
+            push(Stage::Run, ExecutionRole::Solution, Some(test), None);
+        }
         if shape.interactive {
             push(
                 Stage::Interactor,

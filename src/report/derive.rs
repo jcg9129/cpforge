@@ -520,6 +520,7 @@ pub fn test_verdict(execution: &ExecutionResult, check: &CheckOutcome) -> TestVe
         CheckKind::Unchecked
         | CheckKind::Passed
         | CheckKind::CheckError { .. }
+        | CheckKind::MissingOutput
         | CheckKind::OutputRejected { .. } => true,
         CheckKind::Failed { diag } => !matches!(**diag, Diag::InvalidAnswer { .. }),
         CheckKind::CheckerFailed { diag } => matches!(**diag, Diag::InvalidAnswer { .. }),
@@ -541,7 +542,9 @@ pub fn test_verdict(execution: &ExecutionResult, check: &CheckOutcome) -> TestVe
             CheckKind::Failed { diag } if matches!(**diag, Diag::IncompleteOutput) => {
                 internal(Invariant::IncompleteZeroExit)
             }
-            CheckKind::Failed { .. } | CheckKind::OutputRejected { .. } => TestVerdict::WrongAnswer,
+            CheckKind::MissingOutput
+            | CheckKind::Failed { .. }
+            | CheckKind::OutputRejected { .. } => TestVerdict::WrongAnswer,
             CheckKind::Unchecked => TestVerdict::Unchecked,
             CheckKind::Passed => TestVerdict::Passed,
             _ => internal(Invariant::TestCheck),
@@ -747,6 +750,7 @@ fn primary_verdict(input: &JobInput<'_>) -> JobVerdict {
         ("signal", JobVerdict::Signal),
         ("nonzero_exit", JobVerdict::NonzeroExit),
         ("checker_failed", JobVerdict::CheckerFailed),
+        ("output_rejected", JobVerdict::OutputRejected),
         ("wrong_answer", JobVerdict::WrongAnswer),
         ("presentation_error", JobVerdict::PresentationError),
         ("unchecked", JobVerdict::Unchecked),
@@ -831,7 +835,10 @@ pub fn coverage_counts(
             TestVerdict::SessionLimit => &mut counts.by_verdict.session_limit,
             TestVerdict::Idle => &mut counts.by_verdict.idle,
             TestVerdict::Passed => &mut counts.by_verdict.passed,
-            TestVerdict::WrongAnswer => &mut counts.by_verdict.wrong_answer,
+            TestVerdict::WrongAnswer | TestVerdict::MissingOutput => {
+                &mut counts.by_verdict.wrong_answer
+            }
+            TestVerdict::OutputRejected => &mut counts.by_verdict.output_rejected,
             TestVerdict::Unchecked => &mut counts.by_verdict.unchecked,
             TestVerdict::CheckerFailed => &mut counts.by_verdict.checker_failed,
             TestVerdict::WallDeadline => &mut counts.by_verdict.wall_deadline,
@@ -872,6 +879,8 @@ pub fn test_score(
                 .ok_or(Invariant::CheckEvidence)?,
         ),
         TestVerdict::WrongAnswer
+        | TestVerdict::MissingOutput
+        | TestVerdict::OutputRejected
         | TestVerdict::PresentationError
         | TestVerdict::WallDeadline
         | TestVerdict::SessionLimit
@@ -1176,30 +1185,8 @@ pub fn batch_outcome(input: &BatchInput<'_>) -> (CheckOutcome, TestVerdict) {
     {
         return batch_internal();
     }
-    if let Some(validator) = input.validator {
-        // A transferred validator has class `cancelled`: B4.
-        if let Some(pair) = batch_coverage(&validator.execution) {
-            return pair;
-        }
-        match validator.execution.class.as_ref() {
-            Some(RunClass::ExitedZero) => {}
-            Some(class) => {
-                let (failure, reason) = if validator.profile == JudgeProfile::Testlib {
-                    (JudgeFailClass::TestDataError, JudgeReason::ValidationFailed)
-                } else if matches!(class, RunClass::NonzeroExit { code: 1 }) {
-                    (JudgeFailClass::TestDataError, JudgeReason::InvalidInput)
-                } else if let Some(reason) = JudgeReason::from_class(class) {
-                    (JudgeFailClass::Crashed, reason)
-                } else {
-                    return batch_internal();
-                };
-                return batch_pair(
-                    judge_failure(failure, JudgeRole::Validator, reason),
-                    TestVerdict::CheckerFailed,
-                );
-            }
-            None => return batch_internal(),
-        }
+    if let Some(pair) = input.validator.and_then(validation_outcome) {
+        return pair;
     }
     let Some(checker) = input.checker else {
         // B8: kind `compare` keeps §§2.4, 2.5 and 2.15 unchanged.
@@ -1324,4 +1311,107 @@ pub fn batch_outcome(input: &BatchInput<'_>) -> (CheckOutcome, TestVerdict) {
         };
     }
     pair
+}
+
+fn validation_outcome(validator: &JudgeInput) -> Option<(CheckOutcome, TestVerdict)> {
+    // A transferred validator has class `cancelled`: B4.
+    if let Some(pair) = batch_coverage(&validator.execution) {
+        return Some(pair);
+    }
+    match validator.execution.class.as_ref() {
+        Some(RunClass::ExitedZero) => {}
+        Some(class) => {
+            let (failure, reason) = if validator.profile == JudgeProfile::Testlib {
+                (JudgeFailClass::TestDataError, JudgeReason::ValidationFailed)
+            } else if matches!(class, RunClass::NonzeroExit { code: 1 }) {
+                (JudgeFailClass::TestDataError, JudgeReason::InvalidInput)
+            } else if let Some(reason) = JudgeReason::from_class(class) {
+                (JudgeFailClass::Crashed, reason)
+            } else {
+                return Some(batch_internal());
+            };
+            return Some(batch_pair(
+                judge_failure(failure, JudgeRole::Validator, reason),
+                TestVerdict::CheckerFailed,
+            ));
+        }
+        None => return Some(batch_internal()),
+    }
+    None
+}
+
+/// File-set derivation has no solution result or execution class.
+pub fn submitted_outcome(
+    output: &super::SubmittedOutput,
+    validator: Option<&JudgeInput>,
+    checker: Option<&JudgeInput>,
+    scoring: Scoring,
+    comparison: &Comparison,
+    answer: bool,
+    skip: Option<SkipReason>,
+) -> (CheckOutcome, TestVerdict) {
+    if let Some(reason) = skip {
+        return batch_pair(
+            CheckKind::NotAdmitted {
+                reason: CheckNotAdmitted::RunNotEligible,
+            },
+            if reason == SkipReason::Cancelled {
+                TestVerdict::Cancelled
+            } else {
+                TestVerdict::NotRun { reason }
+            },
+        );
+    }
+    if let super::SubmittedOutput::IoError { os_error } = output {
+        return batch_pair(
+            CheckKind::CheckError {
+                os_error: *os_error,
+            },
+            TestVerdict::Infrastructure,
+        );
+    }
+    if let Some(pair) = validator.and_then(validation_outcome) {
+        return pair;
+    }
+    match output {
+        super::SubmittedOutput::Missing => {
+            return batch_pair(CheckKind::MissingOutput, TestVerdict::MissingOutput);
+        }
+        super::SubmittedOutput::TooLarge { .. } => {
+            return batch_pair(
+                CheckKind::OutputRejected {
+                    reason: super::OutputRejectReason::TooLarge,
+                },
+                TestVerdict::OutputRejected,
+            );
+        }
+        _ => {}
+    }
+    if let Some(checker) = checker {
+        return batch_coverage(&checker.execution)
+            .unwrap_or_else(|| checker_outcome(checker, scoring));
+    }
+    if !answer {
+        return batch_pair(CheckKind::Unchecked, TestVerdict::Unchecked);
+    }
+    match comparison {
+        Comparison::Outcome(compare::CheckOutcome::Passed) => {
+            batch_pair(CheckKind::Passed, TestVerdict::Passed)
+        }
+        Comparison::Outcome(compare::CheckOutcome::Failed(diag)) => batch_pair(
+            CheckKind::Failed { diag: diag.clone() },
+            TestVerdict::WrongAnswer,
+        ),
+        Comparison::Outcome(compare::CheckOutcome::CheckerFailed(diag)) => batch_pair(
+            CheckKind::CheckerFailed { diag: diag.clone() },
+            TestVerdict::CheckerFailed,
+        ),
+        Comparison::IoError { os_error } => batch_pair(
+            CheckKind::CheckError {
+                os_error: *os_error,
+            },
+            TestVerdict::Infrastructure,
+        ),
+        _ => batch_internal(),
+    }
 }

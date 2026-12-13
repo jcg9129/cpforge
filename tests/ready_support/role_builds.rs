@@ -262,7 +262,7 @@ fn checker_cannot_link_a_solution_output_from_its_own_artifact_directory() {
         f.write("user.toml", &format!("{user}\n[languages.judgecpp]\nextensions = ['jcpp']\nsources = ['checker.cpp']\nartifacts = {{ file = 'main' }}\n[languages.judgecpp.build]\nshell = {{ interpreter = ['sh', '-c'], script = 'test ! -e \"$(dirname \"$2\")/main\" && exec \"$3\" \"$1\" -o \"$2\"', args = ['{{source}}', '{{artifact}}', 'c++'] }}\n[languages.judgecpp.run]\nargv = ['{{artifact}}']\n"));
         let declarations = "[check]\nkind = 'checker'\nchecker = { sources = ['checker.cpp'], language = 'judgecpp', profile = 'simple' }\n";
         let ready = ready(&f, "cpp", declarations, true);
-        let solution_root = match &ready.planned_target {
+        let solution_root = match ready.planned_target.as_ref().unwrap() {
             cpforge::build::PlannedTarget::Build(pending) => pending.output_root().to_owned(),
             _ => panic!("solution build"),
         };

@@ -63,6 +63,7 @@ pub(super) fn prepare_roles<'probe>(
     registered: &crate::storage::admission::RegisteredJob,
     inputs: &PrepareJobInputs<'probe>,
     prefix: usize,
+    outputs: &[crate::storage::outputs::Output],
 ) -> Result<ReadyJudging<'probe>, ReadyError> {
     let stress = frozen.roles.iter().any(|r| r.role == RoleName::Generator);
     let mut plan = plan::plan_test_job(
@@ -115,6 +116,16 @@ pub(super) fn prepare_roles<'probe>(
         manifest
             .entries()
             .iter()
+            .filter(|test| {
+                target.output_only.is_none()
+                    || outputs.iter().any(|output| {
+                        output.test == test.id
+                            && matches!(
+                                output.state,
+                                crate::report::SubmittedOutput::Captured { .. }
+                            )
+                    })
+            })
             .filter(
                 |test| match frozen.check.effective_override(test.id.as_str()) {
                     Some(crate::config::CheckOverride::Compare(_)) => false,
@@ -253,17 +264,28 @@ pub(super) fn prepare_roles<'probe>(
                     }
                     Some(cwd.join("input"))
                 } else {
-                    let solution = plan
-                        .executions
-                        .iter()
-                        .find(|e| e.test == Some(test_index) && e.role == ExecutionRole::Solution)
-                        .expect("solution run");
-                    staged.push(StagedFile {
-                        source: Some(if plan.shape.output_file {
+                    let source = if target.output_only.is_some() {
+                        registered
+                            .dir
+                            .join("inputs")
+                            .join("outputs")
+                            .join(format!("{}.out", test.id))
+                    } else {
+                        let solution = plan
+                            .executions
+                            .iter()
+                            .find(|e| {
+                                e.test == Some(test_index) && e.role == ExecutionRole::Solution
+                            })
+                            .expect("solution run");
+                        if plan.shape.output_file {
                             solution.layout.output.clone()
                         } else {
                             solution.layout.stdout.clone()
-                        }),
+                        }
+                    };
+                    staged.push(StagedFile {
+                        source: Some(source),
                         destination: cwd.join("output"),
                         bytes: None,
                     });

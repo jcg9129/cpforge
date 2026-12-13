@@ -87,6 +87,7 @@ mod compose;
 mod env;
 mod judging;
 mod load;
+pub(crate) mod output_only;
 mod stages;
 mod stress;
 mod subtasks;
@@ -239,6 +240,7 @@ pub struct RawLayer {
     /// Record-owned judging declarations, read only from local problem.toml.
     pub problem_check: Option<Box<RawNode>>,
     pub problem_stress: Option<Box<RawNode>>,
+    pub problem_outputs: Option<Box<RawNode>>,
     pub problem_kind: Option<Box<RawNode>>,
     pub diagnostics: Vec<Diagnostic>,
 }

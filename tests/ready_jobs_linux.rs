@@ -190,7 +190,7 @@ fn prepared_argv_build_and_build_free_run_execute_captured_bytes_after_edit() {
             f.write(&format!("problem/{name}"), edited);
             let cwd = ready.dir.join("r1").join("cwd");
             fs::create_dir_all(&cwd).unwrap();
-            let stage = match ready.planned_target {
+            let stage = match ready.planned_target.unwrap() {
                 PlannedTarget::Build(pending) => compile(pending).await.run(cwd).unwrap(),
                 PlannedTarget::BuildFree(run) => run.run(cwd).unwrap(),
             };
@@ -237,7 +237,7 @@ fn literal_original_path_in_shell_script_observes_edit_and_is_unchecked() {
             "problem/main.cpp",
             "#include <iostream>\nint main() { std::cout << \"new\\n\"; }\n",
         );
-        let PlannedTarget::Build(pending) = ready.planned_target else {
+        let Some(PlannedTarget::Build(pending)) = ready.planned_target else {
             panic!()
         };
         let build = compile(pending).await;

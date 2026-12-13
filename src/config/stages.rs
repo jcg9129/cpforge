@@ -483,6 +483,29 @@ fn submit(merged: &MergedConfig, language: &str) -> Option<Box<ComposedStage>> {
     )))
 }
 
+pub(super) fn output_submit(merged: &MergedConfig) -> Option<Box<ComposedStage>> {
+    let input = path(&["output_only", "submit"]);
+    let row = merged.at(&["output_only", "submit"])?;
+    let explicit = row.table()?.keys().cloned().collect();
+    let mut node = defaults(StageKind::Submit, false);
+    let mut history = BTreeMap::new();
+    node_history(&node, &[], &mut history);
+    apply_row(&mut node, &mut history, merged, &input, ResetMode::Preserve);
+    node.origin = row.origin.clone();
+    node.provenance = row.provenance.clone();
+    if node.get("test").is_none() {
+        insert(&mut node, scalar("test", RawValue::Boolean(false), None));
+    }
+    Some(Box::new(finish(
+        node,
+        history,
+        StageKind::Submit,
+        explicit,
+        vec![input],
+        merged,
+    )))
+}
+
 /// Returns a checked derivation rather than a saturated or fallback deadline.
 pub(super) fn derived_deadline(limit: &PublishedLimit) -> Option<u64> {
     limit

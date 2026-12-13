@@ -184,6 +184,8 @@
 //! evidence extraction, before its verdict is derived. `CPF_STORAGE_JUDGE_FAULT`
 //! selects `output_write` (ENOSPC after a partial checker output copy) or
 //! `scratch_remove` (permission denied removing judge staging copies).
+//! Submitted file captures also accept `submitted_permission`, `submitted_read`,
+//! `submitted_write` and `submitted_reserve` at their corresponding boundaries.
 //! File-I/O workers share this barrier protocol at `file_io.before_listing`,
 //! `file_io.listing`, `file_io.listing.entry`, `file_io.type_check`,
 //! `file_io.open`, `file_io.read`, `file_io.write`, `file_io.staging.write`,
@@ -437,7 +439,7 @@ pub(crate) fn judge_fault(point: &str) -> std::io::Result<()> {
         return Ok(());
     }
     match point {
-        "report_read" => {
+        "report_read" | "submitted_read" => {
             #[cfg(unix)]
             let code = libc::EIO;
             #[cfg(not(unix))]
@@ -448,6 +450,8 @@ pub(crate) fn judge_fault(point: &str) -> std::io::Result<()> {
         | "report_write"
         | "tout_write"
         | "tout_reserve"
+        | "submitted_write"
+        | "submitted_reserve"
         | "checker_report_write" => {
             #[cfg(unix)]
             let code = libc::ENOSPC;
@@ -455,7 +459,7 @@ pub(crate) fn judge_fault(point: &str) -> std::io::Result<()> {
             let code = 112; // Windows ERROR_DISK_FULL.
             Err(std::io::Error::from_raw_os_error(code))
         }
-        "scratch_remove" => Err(std::io::Error::new(
+        "scratch_remove" | "submitted_permission" => Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             "judge scratch removal fault",
         )),

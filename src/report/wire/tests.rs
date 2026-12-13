@@ -726,6 +726,7 @@ fn spec_record_manifest_and_global_config_mapping() {
         &[],
         &[0; 32],
         &[],
+        &[],
     )
     .unwrap();
     let value = read::read_json(&encoded).unwrap();
@@ -1140,6 +1141,7 @@ fn stage_submission_report_matches_independent_vector() {
     report.details.fact = None;
     report.target = Some(fixture.target("python", ""));
     report.details.target = Some(e::Target {
+        pattern: None,
         name: Some("solution".into()),
         language: Some("python".into()),
         profile: None,
@@ -1169,6 +1171,7 @@ fn stage_submission_report_matches_independent_vector() {
     lists.update(b"main.py");
     lists.update(0_u64.to_le_bytes());
     report.capture = Some(e::CaptureReport {
+        outputs: Vec::new(),
         check: CaptureCheck::Checked,
         sources: vec!["main.py".into()],
         support_files: Vec::new(),
@@ -1201,6 +1204,7 @@ fn stage_submission_report_matches_independent_vector() {
     report.result.counts.by_class.exited_zero = 3;
     let id = "v-20261124T153012345Z-1a2b3c4d";
     report.details.submission = Some(Box::new(e::Submission {
+        files_pattern: None,
         tested: true,
         test_check: Some(CaptureCheck::Checked),
         external_dir: Some((

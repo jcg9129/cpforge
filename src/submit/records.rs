@@ -9,6 +9,9 @@ pub(crate) use crate::jobs::engine::SubmissionFile as File;
 
 #[derive(Debug)]
 pub(crate) struct Manifest {
+    pub files_pattern: Option<String>,
+    pub mapping: Vec<crate::storage::outputs::Output>,
+    pub mapping_cap: u64,
     pub id: String,
     pub problem: String,
     pub created_at: String,
@@ -138,7 +141,39 @@ impl Manifest {
             "source_copy"
         });
         doc["tested"] = value(self.stage.as_ref().is_some_and(|s| s.test.is_some()));
-        doc["language"] = value(&self.language);
+        doc["target_kind"] = value(if self.files_pattern.is_some() {
+            "files"
+        } else {
+            "program"
+        });
+        if let Some(pattern) = &self.files_pattern {
+            doc["files_pattern"] = value(pattern);
+            let fingerprint =
+                crate::storage::outputs::fingerprint(pattern, self.mapping_cap, &self.mapping)
+                    .expect("complete submission mapping");
+            doc["inputs_sha256"] = value(super::copy::digest_hex(&fingerprint));
+            let mut rows = ArrayOfTables::new();
+            for output in &self.mapping {
+                let crate::report::SubmittedOutput::Captured { bytes, sha256, .. } = &output.state
+                else {
+                    unreachable!("complete mapping")
+                };
+                let mut row = Table::new();
+                row["test"] = value(output.test.as_str());
+                row["path"] = value(&output.path);
+                row["state"] = value("captured");
+                row["bytes"] = value(*bytes as i64);
+                row["sha256"] = value(super::copy::digest_hex(sha256));
+                rows.push(row);
+            }
+            doc["mapping"] = if rows.is_empty() {
+                value(toml_edit::Array::new())
+            } else {
+                Item::ArrayOfTables(rows)
+            };
+        } else {
+            doc["language"] = value(&self.language);
+        }
         if let Some(primary) = self.primary() {
             doc["primary"] = value(primary);
         }
@@ -251,6 +286,8 @@ pub(super) fn native(path: &Path) -> Item {
 
 #[derive(Debug)]
 pub(crate) struct Stored {
+    pub files_pattern: Option<String>,
+    pub mapping_hash: Option<String>,
     pub id: String,
     pub problem: String,
     pub mode: String,
@@ -282,6 +319,10 @@ pub(crate) fn read_manifest(directory: &Path) -> Record<Stored, String> {
                 "file",
                 "primary",
                 "test",
+                "target_kind",
+                "files_pattern",
+                "mapping",
+                "inputs_sha256",
             ],
         )?;
         let id = string(root, "id")?;
@@ -294,7 +335,32 @@ pub(crate) fn read_manifest(directory: &Path) -> Record<Stored, String> {
         if !valid_time(&time) {
             return Err("created_at must be a UTC millisecond timestamp".into());
         }
-        crate::names::Identifier::new(string(root, "language")?).map_err(|e| e.to_string())?;
+        let target_kind = match root.get("target_kind") {
+            None => "program",
+            Some(item) => item.as_str().ok_or("invalid target kind")?,
+        };
+        if !matches!(target_kind, "program" | "files") {
+            return Err("invalid target kind".into());
+        }
+        let files_target = target_kind == "files";
+        let files_pattern = if files_target {
+            let pattern = string(root, "files_pattern")?;
+            crate::config::output_only::validate_pattern(&pattern).map_err(str::to_owned)?;
+            if root.contains_key("language") || root.contains_key("profile") {
+                return Err("file target has a language/profile".into());
+            }
+            Some(pattern)
+        } else {
+            crate::names::Identifier::new(string(root, "language")?).map_err(|e| e.to_string())?;
+            None
+        };
+        let mapping_hash = if files_target {
+            let hash = string(root, "inputs_sha256")?;
+            digest(&hash)?;
+            Some(hash)
+        } else {
+            None
+        };
         let mode = string(root, "mode")?;
         let tested = root
             .get("tested")
@@ -304,10 +370,17 @@ pub(crate) fn read_manifest(directory: &Path) -> Record<Stored, String> {
         let files = file_list(root, "file")?;
         if files.is_empty()
             || files.len() > 256
+            || (files_target && files.iter().any(|f| f.bytes > 64 * 1024 * 1024))
             || files
                 .iter()
                 .try_fold(0_u64, |a, f| a.checked_add(f.bytes))
-                .is_none_or(|n| n > 64 * 1024 * 1024)
+                .is_none_or(|n| {
+                    n > if files_target {
+                        256 * 1024 * 1024
+                    } else {
+                        64 * 1024 * 1024
+                    }
+                })
         {
             return Err("invalid artifact count or size".into());
         }
@@ -428,7 +501,56 @@ pub(crate) fn read_manifest(directory: &Path) -> Record<Stored, String> {
             }
             _ => return Err("invalid submission mode".into()),
         }
+        if files_target {
+            if inputs.len() > 256
+                || inputs.iter().any(|input| {
+                    input.bytes > 64 * 1024 * 1024
+                        || input.path.len() > 1024
+                        || crate::config::output_only::reserved(&input.path)
+                })
+                || inputs
+                    .iter()
+                    .try_fold(0_u64, |total, input| total.checked_add(input.bytes))
+                    .is_none_or(|total| total > 256 * 1024 * 1024)
+            {
+                return Err("invalid captured file-set limits".into());
+            }
+            let rows = match root.get("mapping") {
+                Some(Item::ArrayOfTables(rows)) => Some(rows),
+                Some(item) if item.as_array().is_some_and(|array| array.is_empty()) => None,
+                _ => return Err("missing mapping".into()),
+            };
+            if rows.map_or(0, ArrayOfTables::len) != inputs.len() || tested || !solutions.is_empty()
+            {
+                return Err("invalid file-set manifest".into());
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for (row, input) in rows.into_iter().flatten().zip(&inputs) {
+                keys(row, &["test", "path", "state", "bytes", "sha256"])?;
+                let test = string(row, "test")?;
+                crate::names::Identifier::new(&test).map_err(|e| e.to_string())?;
+                if !seen.insert(crate::names::collision_key(&input.path))
+                    || string(row, "state")? != "captured"
+                    || string(row, "path")?
+                        != files_pattern
+                            .as_ref()
+                            .expect("files pattern")
+                            .replace("{test}", &test)
+                    || string(row, "path")? != input.path
+                    || string(row, "sha256")? != input.sha256
+                    || row
+                        .get("bytes")
+                        .and_then(Item::as_integer)
+                        .and_then(|n| u64::try_from(n).ok())
+                        != Some(input.bytes)
+                {
+                    return Err("invalid captured mapping row".into());
+                }
+            }
+        }
         Ok(Stored {
+            files_pattern,
+            mapping_hash,
             id,
             problem,
             mode,

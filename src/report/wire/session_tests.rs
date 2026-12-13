@@ -1140,6 +1140,7 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
     let fixture = tests::ready_support::Fixture::new();
     report.target = Some(fixture.target("python", ""));
     report.details.target = Some(crate::jobs::engine::Target {
+        pattern: None,
         name: Some("solution".into()),
         language: Some("python".into()),
         profile: None,

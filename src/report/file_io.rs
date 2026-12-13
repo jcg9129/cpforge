@@ -18,6 +18,10 @@ impl FileIo {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OutputFile {
+    Submitted {
+        state: Box<SubmittedOutput>,
+        budget: u64,
+    },
     Collected {
         bytes: u64,
         sha256: [u8; 32],
@@ -54,8 +58,9 @@ impl OutputFile {
             _ => None,
         }
     }
-    pub const fn wire_token(&self) -> &'static str {
+    pub fn wire_token(&self) -> &'static str {
         match self {
+            Self::Submitted { state, .. } => state.wire_token(),
             Self::Collected { .. } => "collected",
             Self::Missing => "missing",
             Self::Misnamed => "misnamed",
@@ -91,3 +96,30 @@ tokens!(IoScratchDetail {
     StagedInputKept => "staged_input_kept", OutputKept => "output_kept",
     PartialCopyKept => "partial_copy_kept", NotMeasured => "not_measured",
 });
+
+/// Capture observation without any solution execution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SubmittedOutput {
+    Captured {
+        bytes: u64,
+        sha256: [u8; 32],
+        path: String,
+    },
+    Missing,
+    TooLarge {
+        bytes: u64,
+    },
+    IoError {
+        os_error: Option<i32>,
+    },
+}
+impl SubmittedOutput {
+    pub const fn wire_token(&self) -> &'static str {
+        match self {
+            Self::Captured { .. } => "captured",
+            Self::Missing => "missing",
+            Self::TooLarge { .. } => "too_large",
+            Self::IoError { .. } => "io_error",
+        }
+    }
+}

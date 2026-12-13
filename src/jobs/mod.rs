@@ -105,7 +105,7 @@ pub struct ReadyJob<'probe> {
     pub sources: CapturedSources,
     pub capture_check: CaptureCheck,
     pub capture_report: engine::CaptureReport,
-    pub planned_target: PlannedTarget<'probe>,
+    pub planned_target: Option<PlannedTarget<'probe>>,
     pub judging: Option<Box<roles::ReadyJudging<'probe>>>,
     pub budget: Arc<JobBudget>,
     pub prune_report: AdmissionReport,
@@ -151,7 +151,7 @@ impl<'probe> From<ReadyJob<'probe>> for ReadyExecutionJob<'probe> {
             sequence: ready.sequence,
             manifest: ready.manifest,
             capture_report: Some(ready.capture_report),
-            planned_target: Some(ready.planned_target),
+            planned_target: ready.planned_target,
             judging: ready.judging,
             budget: ready.budget,
             prune_report: ready.prune_report,
@@ -370,70 +370,75 @@ fn prepare_job_inner<'probe>(
     } else {
         None
     };
-    let planned_target = build::plan_target(
-        target,
-        PlanInputs {
-            sources: submission.map_or_else(
-                || frozen.sources().source_bindings(),
-                |(external, _, _)| {
-                    target
-                        .sources
-                        .iter()
-                        .map(|f| {
-                            f.value
-                                .components()
-                                .iter()
-                                .fold(external.to_owned(), |p, c| p.join(c))
-                        })
-                        .collect()
-                },
-            ),
-            dirs: InvocationDirs {
-                run_cwd: cwd.clone(),
-                problem: Some(inputs.problem.clone()),
-                workspace: Some(inputs.workspace_root.clone()),
-            },
-            baseline: inputs.baseline.clone(),
-            platform: inputs.platform,
-            build_bytes: inputs.build_bytes,
-            probe: inputs.probe,
-        },
-        outputs,
-    )
-    .map_err(ReadyError::Plan)?;
-    let (stage, arguments, stage_cwd) = match &planned_target {
-        PlannedTarget::Build(pending) => (
-            target.build.as_ref().expect("build stage"),
-            pending.expanded_arguments(),
-            pending.build_stage().cwd.clone(),
-        ),
-        PlannedTarget::BuildFree(run) => (
-            &target.run,
-            run.expanded_arguments(),
-            run.run(cwd)
-                .map_err(|error| {
-                    ReadyError::Plan(build::PlanErrors {
-                        errors: vec![build::PlanError::Prepare(error)],
-                    })
-                })?
-                .cwd,
-        ),
-    };
-    let check = if submission.is_some() {
-        guard::check_artifact_capture
+    let (planned_target, capture_check) = if target.output_only.is_some() {
+        (None, CaptureCheck::Checked)
     } else {
-        guard::check_capture
+        let planned_target = build::plan_target(
+            target,
+            PlanInputs {
+                sources: submission.map_or_else(
+                    || frozen.sources().source_bindings(),
+                    |(external, _, _)| {
+                        target
+                            .sources
+                            .iter()
+                            .map(|f| {
+                                f.value
+                                    .components()
+                                    .iter()
+                                    .fold(external.to_owned(), |p, c| p.join(c))
+                            })
+                            .collect()
+                    },
+                ),
+                dirs: InvocationDirs {
+                    run_cwd: cwd.clone(),
+                    problem: Some(inputs.problem.clone()),
+                    workspace: Some(inputs.workspace_root.clone()),
+                },
+                baseline: inputs.baseline.clone(),
+                platform: inputs.platform,
+                build_bytes: inputs.build_bytes,
+                probe: inputs.probe,
+            },
+            outputs,
+        )
+        .map_err(ReadyError::Plan)?;
+        let (stage, arguments, stage_cwd) = match &planned_target {
+            PlannedTarget::Build(pending) => (
+                target.build.as_ref().expect("build stage"),
+                pending.expanded_arguments(),
+                pending.build_stage().cwd.clone(),
+            ),
+            PlannedTarget::BuildFree(run) => (
+                &target.run,
+                run.expanded_arguments(),
+                run.run(cwd)
+                    .map_err(|error| {
+                        ReadyError::Plan(build::PlanErrors {
+                            errors: vec![build::PlanError::Prepare(error)],
+                        })
+                    })?
+                    .cwd,
+            ),
+        };
+        let check = if submission.is_some() {
+            guard::check_artifact_capture
+        } else {
+            guard::check_capture
+        };
+        let capture_check = check(
+            stage,
+            arguments,
+            &stage_cwd,
+            &inputs.workspace_root,
+            &registered.dir,
+            inputs.platform,
+        )
+        .map_err(ReadyError::Guard)?;
+        let capture_check = submission.map_or(capture_check, |(_, _, check)| check.clone());
+        (Some(planned_target), capture_check)
     };
-    let capture_check = check(
-        stage,
-        arguments,
-        &stage_cwd,
-        &inputs.workspace_root,
-        &registered.dir,
-        inputs.platform,
-    )
-    .map_err(ReadyError::Guard)?;
-    let capture_check = submission.map_or(capture_check, |(_, _, check)| check.clone());
     let (manifest, sources, frozen_judging) = frozen.into_parts();
     let mut judging = frozen_judging
         .map(|frozen| {
@@ -444,6 +449,7 @@ fn prepare_job_inner<'probe>(
                 &registered,
                 &inputs,
                 submission.map_or(0, |(_, n, _)| n),
+                &sources.outputs,
             )
         })
         .transpose()?
@@ -494,6 +500,15 @@ fn prepare_job_inner<'probe>(
             .map(|file| file.problem_path.components().iter().collect::<PathBuf>())
             .collect::<Vec<_>>()
     });
+    capture_report.outputs = sources.outputs.clone();
+    capture_report.bytes += sources
+        .outputs
+        .iter()
+        .filter_map(|o| match o.state {
+            crate::report::SubmittedOutput::Captured { bytes, .. } => Some(bytes),
+            _ => None,
+        })
+        .sum::<u64>();
     let bytes = crate::report::wire::encode_capture_manifest(
         persist::platform(),
         &registered.id,
@@ -502,6 +517,7 @@ fn prepare_job_inner<'probe>(
         &lists[1],
         &capture_report.lists_sha256,
         &capture_roles,
+        &sources.outputs,
     )
     .map_err(|error| {
         ReadyError::Storage(StorageError::io(

@@ -23,6 +23,10 @@ pub const fn comparator_token(comparator: &crate::config::Comparator) -> &'stati
 /// Render typed labels using bounded, escaped comparator diagnostics.
 pub fn render_label(display: &DisplayLabel) -> String {
     let mut parts = vec![display.token.map_or("", LabelToken::wire_token).to_owned()];
+    let submitted_failure = display.qualifiers.iter().any(|q| matches!(q, Qualifier::OutputFile { outcome, .. } if matches!(outcome.as_ref(), OutputFile::Submitted { .. }))) && matches!(display.token, Some(LabelToken::WrongAnswer | LabelToken::OutputRejected));
+    if submitted_failure {
+        parts[0].push(':');
+    }
     for qualifier in &display.qualifiers {
         let text = match qualifier {
             Qualifier::Comparator(mode) => format!("{mode} comparison"),
@@ -36,6 +40,15 @@ pub fn render_label(display: &DisplayLabel) -> String {
             } => {
                 let text = match outcome.as_ref() {
                     // Report §2.8 spells the diagnostic form without the name.
+                    OutputFile::Submitted { state, budget } => match state.as_ref() {
+                        super::SubmittedOutput::Missing => {
+                            format!("missing submitted output {name}")
+                        }
+                        super::SubmittedOutput::TooLarge { .. } => {
+                            format!("submitted output exceeds {budget} bytes")
+                        }
+                        _ => format!("submitted output {name}"),
+                    },
                     OutputFile::Missing if *diagnostic => "no output file".to_owned(),
                     OutputFile::Missing => format!("no output file {name}"),
                     OutputFile::Misnamed => {
@@ -174,7 +187,7 @@ pub fn render_label(display: &DisplayLabel) -> String {
         };
         parts.push(text);
     }
-    parts.join("  ")
+    parts.join(if submitted_failure { " " } else { "  " })
 }
 
 fn aggregation_text(aggregation: Aggregation) -> &'static str {
@@ -321,6 +334,7 @@ impl JudgedDisplayEvidence {
 pub enum LabelToken {
     Ok,
     WrongAnswer,
+    OutputRejected,
     Unchecked,
     CheckerFailed,
     TimeLimit,
@@ -343,6 +357,7 @@ impl LabelToken {
         match self {
             Self::Ok => "OK",
             Self::WrongAnswer => "WA",
+            Self::OutputRejected => "OUTPUT-REJECTED",
             Self::Unchecked => "UNCHECKED",
             Self::CheckerFailed => "CHECKER-FAILED",
             Self::TimeLimit => "TLE",
@@ -521,7 +536,10 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
                 TestVerdict::SessionLimit => (LabelToken::SessionLimit, None, None),
                 TestVerdict::Idle => (LabelToken::Idle, None, None),
                 TestVerdict::Passed => (LabelToken::Ok, None, None),
-                TestVerdict::WrongAnswer => (LabelToken::WrongAnswer, None, None),
+                TestVerdict::WrongAnswer | TestVerdict::MissingOutput => {
+                    (LabelToken::WrongAnswer, None, None)
+                }
+                TestVerdict::OutputRejected => (LabelToken::OutputRejected, None, None),
                 TestVerdict::Unchecked => (LabelToken::Unchecked, None, None),
                 TestVerdict::CheckerFailed => (LabelToken::CheckerFailed, None, None),
                 TestVerdict::WallDeadline => (LabelToken::TimeLimit, None, None),
@@ -668,6 +686,7 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
                 JobVerdict::WrongAnswer | JobVerdict::CandidateFailure => {
                     Some(LabelToken::WrongAnswer)
                 }
+                JobVerdict::OutputRejected => Some(LabelToken::OutputRejected),
                 JobVerdict::Unchecked => Some(LabelToken::Unchecked),
                 JobVerdict::NoTests
                 | JobVerdict::NoIterations
@@ -837,9 +856,11 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
             _ => {}
         }
         if let Some((name, outcome)) = &context.output_file {
-            if matches!(check.kind, CheckKind::OutputRejected { .. })
-                || (matches!(check.kind, CheckKind::Passed | CheckKind::Failed { .. })
-                    && !check.diagnostic)
+            if matches!(
+                check.kind,
+                CheckKind::MissingOutput | CheckKind::OutputRejected { .. }
+            ) || (matches!(check.kind, CheckKind::Passed | CheckKind::Failed { .. })
+                && !check.diagnostic)
             {
                 qualifiers.push(Qualifier::OutputFile {
                     name: name.clone(),

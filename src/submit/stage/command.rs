@@ -56,6 +56,16 @@ pub(crate) fn run(
         kind: crate::report::JobKind::Submit,
     });
     refusal.timing.started_at = registered.started_at;
+    let outputs = if target.output_only.is_some() {
+        storage::outputs::submission(
+            &selected.dir,
+            target,
+            &registered.dir.join("inputs").join("outputs"),
+            Some(&registered.budget),
+        )?
+    } else {
+        Vec::new()
+    };
     let store = crate::tests_store::TestStore::new(selected.dir.clone());
     let frozen = if let Some(artifact) = &artifact {
         if let Some(check) = loaded.judging().map_err(super::super::config_error)? {
@@ -76,7 +86,7 @@ pub(crate) fn run(
             .freeze_sources(&CapturedSource::from_target(target), &selected.dir)
     }
     .map_err(|e| Error::Workspace(e.to_string()))?;
-    let inputs: Vec<_> = frozen
+    let mut inputs: Vec<_> = frozen
         .sources()
         .files()
         .iter()
@@ -86,6 +96,15 @@ pub(crate) fn run(
             sha256: digest_hex(&file.sha256),
         })
         .collect();
+    for output in &outputs {
+        if let crate::report::SubmittedOutput::Captured { bytes, sha256, .. } = &output.state {
+            inputs.push(File {
+                path: output.path.clone(),
+                bytes: *bytes,
+                sha256: digest_hex(sha256),
+            });
+        }
+    }
     let index = usize::from(submit.version.is_some());
     let context = super::super::stage_context(
         target,
@@ -227,6 +246,14 @@ pub(crate) fn run(
                 .map(|f| f.problem_path.components().iter().collect::<PathBuf>())
                 .collect::<Vec<_>>()
         };
+        capture.outputs = outputs.clone();
+        capture.bytes += outputs
+            .iter()
+            .filter_map(|o| match o.state {
+                crate::report::SubmittedOutput::Captured { bytes, .. } => Some(bytes),
+                _ => None,
+            })
+            .sum::<u64>();
         let bytes = crate::report::wire::encode_capture_manifest(
             transport::platform(),
             &ready.id,
@@ -235,6 +262,7 @@ pub(crate) fn run(
             &source_paths(storage::inputs::SourceRole::Support),
             &capture.lists_sha256,
             &[],
+            &outputs,
         )
         .map_err(|e| Error::Internal(e.to_string()))?;
         let mut reservation = ready
@@ -257,6 +285,20 @@ pub(crate) fn run(
     let guard = WorkspaceGuard::leased(&ready.owner);
     let out = ready.dir.join("submit").join("out");
     guard.create_dir_all(&out)?;
+    for output in &outputs {
+        let crate::report::SubmittedOutput::Captured {
+            path,
+            bytes,
+            sha256,
+        } = &output.state
+        else {
+            unreachable!("complete submission")
+        };
+        let source = storage::outputs::relative(&ready.dir, path);
+        let destination = storage::outputs::relative(&out, &output.path);
+        guard.create_dir_all(destination.parent().expect("output parent"))?;
+        copy_output(&ready, &source, &destination, *bytes, sha256)?;
+    }
     let primary = if uses(&submit.stage, Placeholder::SubmitFile) {
         let solutions: Vec<_> = target
             .sources
@@ -305,6 +347,7 @@ pub(crate) fn run(
     let tested = artifact.is_some();
     let state = Box::new(State {
         report: Submission {
+            files_pattern: target.output_only.clone(),
             tested: false,
             test_check: artifact.as_ref().map(|a| a.check.clone()),
             external_dir: None,
@@ -316,7 +359,12 @@ pub(crate) fn run(
             path: None,
             primary: None,
             files: Vec::new(),
-            inputs_sha256: inputs_digest(&inputs),
+            inputs_sha256: if let Some(pattern) = &target.output_only {
+                storage::outputs::fingerprint(pattern, target.run.stdout.bytes.value, &outputs)
+                    .expect("complete submission")
+            } else {
+                inputs_digest(&inputs)
+            },
             tool_version: submit.version.is_none().then_some(ToolVersion::Unpinned),
             judge: judge.clone(),
             submit_url: super::super::submit_url(
@@ -331,6 +379,9 @@ pub(crate) fn run(
         },
         warnings,
         manifest: Manifest {
+            files_pattern: target.output_only.clone(),
+            mapping: outputs.clone(),
+            mapping_cap: target.run.stdout.bytes.value,
             id,
             problem: identity,
             created_at,
@@ -496,4 +547,62 @@ fn digest_hex(bytes: &[u8; 32]) -> String {
         write!(&mut out, "{byte:02x}").expect("string write");
     }
     out
+}
+
+fn copy_output(
+    ready: &ReadyExecutionJob<'_>,
+    source: &Path,
+    destination: &Path,
+    bytes: u64,
+    digest: &[u8; 32],
+) -> Result<(), Error> {
+    use std::io::Write;
+    let mut reservation = ready
+        .budget
+        .reserve(bytes)
+        .map_err(|e| Error::Infrastructure(e.to_string()))?;
+    let mut written = 0;
+    let result = (|| -> std::io::Result<()> {
+        let mut input = storage::stress_failures::open_regular(source)?.take(bytes + 1);
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(destination)?;
+        let mut hash = Sha256::new();
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let count = match input.read(&mut buffer) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                value => value?,
+            };
+            if count == 0 {
+                break;
+            }
+            if written + count as u64 > bytes {
+                return Err(std::io::Error::other("submitted staging copy grew"));
+            }
+            let mut offset = 0;
+            while offset < count {
+                let count = match output.write(&buffer[offset..count]) {
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    value => value?,
+                };
+                if count == 0 {
+                    return Err(std::io::ErrorKind::WriteZero.into());
+                }
+                written += count as u64;
+                offset += count;
+            }
+            hash.update(&buffer[..count]);
+        }
+        let observed: [u8; 32] = hash.finalize().into();
+        if written != bytes || &observed != digest {
+            return Err(std::io::Error::other("submitted staging copy differs"));
+        }
+        output.sync_all()
+    })();
+    reservation
+        .commit(written)
+        .map_err(|e| Error::Internal(e.to_string()))?;
+    result.map_err(|e| Error::Infrastructure(e.to_string()))
 }

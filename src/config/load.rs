@@ -272,6 +272,7 @@ fn finish(
         state: LayerState::Empty,
         problem_check: None,
         problem_stress: None,
+        problem_outputs: None,
         problem_kind: None,
         diagnostics: vec![],
     };
@@ -313,6 +314,12 @@ fn finish(
                     .and_then(|p| p.get("kind"))
                     .cloned()
                     .map(Box::new);
+                result.problem_outputs = entries.remove("output_only").map(Box::new);
+                if let Some(outputs) = &mut result.problem_outputs {
+                    let mut validator = super::validate::Validator::new(env, platform, source.kind);
+                    validator.output_table(outputs);
+                    result.diagnostics.extend(validator.diagnostics);
+                }
                 result.problem_stress = entries.remove("stress").map(Box::new);
                 if let Some(stress) = &mut result.problem_stress {
                     let mut validator = super::validate::Validator::new(env, platform, source.kind);

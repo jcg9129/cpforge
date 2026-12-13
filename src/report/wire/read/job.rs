@@ -291,6 +291,8 @@ const INSTALLED_LIMIT: Schema = Read(|v| {
     Ok(())
 });
 const TARGET: Schema = Object(&[
+    ("kind", Enum(&["program", "files"])),
+    ("pattern", Nullable(&Read(summary::<1024>))),
     ("name", Nullable(&IDENT)),
     ("language", Nullable(&IDENT)),
     ("profile", Nullable(&IDENT)),
@@ -809,6 +811,9 @@ const U128: Schema = Read(|v| {
 });
 const CHECK: Schema = Read(|v| match string(member(v, "kind")?)? {
     "passed" => Ok(()),
+    "failed" if v.get("reason").and_then(Json::as_str) == Some("missing_output") => {
+        Object(&[("fail", Enum(&["wrong_answer"])), ("diag", NULL)]).validate(v)
+    }
     "failed" => Object(&[
         ("fail", Enum(&["wrong_answer"])),
         ("reason", Read(token::<r::ComparisonReason>)),
@@ -836,6 +841,10 @@ const TEST_VERDICT: Schema = Variant(&[
     ("cpu_time_limit", EMPTY),
     ("passed", EMPTY),
     ("wrong_answer", EMPTY),
+    (
+        "output_rejected",
+        Object(&[("reason", Enum(&["output_too_large"]))]),
+    ),
     ("unchecked", EMPTY),
     ("checker_failed", EMPTY),
     ("wall_deadline", EMPTY),
@@ -852,6 +861,8 @@ const TEST_VERDICT: Schema = Variant(&[
     ("internal_error", Object(&[("invariant", INVARIANT)])),
 ]);
 const TEST: Schema = Object(&[
+    ("solution", Nullable(&U32)),
+    ("passes", NULL),
     ("id", IDENT),
     ("origin", Enum(&["sample", "custom", "stress", "imported"])),
     ("answer", Enum(&["absent", "empty", "present"])),
@@ -1100,6 +1111,8 @@ const WARNING: Schema = Read(|v| {
     .validate(v)
 });
 const SUBMISSION: Schema = Object(&[
+    ("target_kind", Enum(&["program", "files"])),
+    ("files_pattern", Nullable(&Read(summary::<1024>))),
     ("mode", Enum(&["stage", "source_copy"])),
     (
         "id",
@@ -1436,7 +1449,7 @@ const REPORT: Schema = Object(&[
     (
         "fingerprints",
         Nullable(&Object(&[
-            ("source", HASH),
+            ("source", Nullable(&HASH)),
             ("tests", HASH),
             ("judge", Nullable(&HASH)),
         ])),

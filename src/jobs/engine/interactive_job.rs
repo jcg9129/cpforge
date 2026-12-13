@@ -1582,7 +1582,8 @@ pub(super) fn finish_test(
             rerun: None,
         }
     } else {
-        let mut result = judging::finish_test(context, test, executions, comparator, config, roles);
+        let mut result =
+            judging::finish_test(context, test, executions, comparator, config, roles, None);
         result.check = None;
         result.judges.clear();
         result

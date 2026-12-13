@@ -381,6 +381,7 @@ fn record_stream(v: Option<&p::StreamCapture>, file: Option<&std::path::Path>) -
 /// TOML strings. No inherited process environment is read by this encoder.
 #[derive(Clone, Debug)]
 pub enum ConfigValue {
+    Null,
     String(String),
     Integer(i64),
     /// Metadata coordinates, rather than a TOML integer.
@@ -426,6 +427,7 @@ pub fn encode_config_inspection(
 
 fn config(v: &ConfigValue, out: &mut Vec<u8>) -> Result<()> {
     match v {
+        ConfigValue::Null => out.extend_from_slice(b"null"),
         ConfigValue::String(v) => out.extend(encode(&s(v))),
         ConfigValue::Integer(v) => out.extend(encode(&s(v.to_string()))),
         ConfigValue::U32(v) => out.extend(encode(&n(*v))),

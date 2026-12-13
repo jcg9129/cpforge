@@ -94,7 +94,7 @@ def check():
 
 
 def test(class_value, check_value):
-    return dict([("id", "x" * 64), ("origin", TOKEN), ("answer", TOKEN), ("input_sha256", HEX), ("answer_sha256", HEX), ("executions", dict(first=U32, count=U32)), ("class", class_value), ("check", check_value), ("diagnostic", False), ("verdict", dict(kind="internal_error", invariant=TOKEN)), ("score", None), ("validation", None), ("judges", []), ("session", None), ("rerun", None), ("check_override", None), ("output_file", None)])
+    return dict([("id", "x" * 64), ("solution", U32), ("passes", None), ("origin", TOKEN), ("answer", TOKEN), ("input_sha256", HEX), ("answer_sha256", HEX), ("executions", dict(first=U32, count=U32)), ("class", class_value), ("check", check_value), ("diagnostic", False), ("verdict", dict(kind="internal_error", invariant=TOKEN)), ("score", None), ("validation", None), ("judges", []), ("session", None), ("rerun", None), ("check_override", None), ("output_file", None)])
 
 
 def aggregate():
@@ -129,7 +129,7 @@ def header(binary=False):
     compare = dict(kind="float")
     for key in ["abs", "rel", "rel_base", "combine", "ulps", "int_exact", "reserved_a", "reserved_b"]:
         compare[key] = dict(text="x" * 32, bits="f" * 16)
-    value["target"] = dict(name="x" * 64, language="x" * 64, profile="x" * 64, build_free=False, compare=compare, check=dict(kind=TOKEN, answer=TOKEN, scoring=dict(kind=TOKEN, scale=SCORE, aggregation=TOKEN), display=TOKEN, interactive=dict(checking=TOKEN, mode=TOKEN, idle_us=U64, early_reader_close=False, interactor_allowance_us=U64, peer_allowance_us=U64, solution_seed=TOKEN, interactor_seed=TOKEN)), io=None, run_deadline=dict(us=U64, source=TOKEN), published_limits=dict(time_ms=U32, memory_bytes=U64), local_limits=[limit()] * 4)
+    value["target"] = dict(kind="program", pattern=None, name="x" * 64, language="x" * 64, profile="x" * 64, build_free=False, compare=compare, check=dict(kind=TOKEN, answer=TOKEN, scoring=dict(kind=TOKEN, scale=SCORE, aggregation=TOKEN), display=TOKEN, interactive=dict(checking=TOKEN, mode=TOKEN, idle_us=U64, early_reader_close=False, interactor_allowance_us=U64, peer_allowance_us=U64, solution_seed=TOKEN, interactor_seed=TOKEN)), io=None, run_deadline=dict(us=U64, source=TOKEN), published_limits=dict(time_ms=U32, memory_bytes=U64), local_limits=[limit()] * 4)
     value["capture"] = capture(binary)
     value["fingerprints"] = dict(source=HEX, tests=HEX, judge=HEX)
     value["build"] = build(binary)
@@ -206,7 +206,7 @@ def output_file(value):
         "not_collected": ["reason", "os_error"], "missing": [], "misnamed": [],
         "too_many_entries": [], "not_attempted": [],
     }
-    assert kind in members and list(value) == ["kind"] + members[kind]
+    assert kind in members and list(value) == ["source", "kind"] + members[kind] and value["source"] == "collected"
     if kind == "collected":
         decimal(value["bytes"])
         assert re.fullmatch("[0-9a-f]{64}", value["sha256"])
@@ -233,12 +233,12 @@ def budget_streams(value, is_test):
 
 
 def shaped_bound(planned, tests, aggregates, validator=False, judges=0, interactive=False, output=False):
-    assert 0 <= planned <= 10_000 and 0 <= tests <= planned and 0 <= aggregates <= planned
+    assert 0 <= planned <= 10_000 and 0 <= tests <= 10_000 and 0 <= aggregates <= planned
     assert 0 <= judges <= 2 and not (interactive and output)
     if validator or judges or interactive:
         assert tests <= 1000
-    per_test = 3072 + validator * 2560 + judges * 11264 + interactive * 19456 + output * 192
-    return 131072 + planned * 11264 + per_test * tests + aggregates * 256
+    per_test = 3584 + validator * 2560 + judges * 11264 + interactive * 19456 + output * 192
+    return 163840 + planned * 11264 + per_test * tests + aggregates * 256
 
 
 def verify_file_io():
@@ -250,7 +250,7 @@ def verify_file_io():
     outputs = fixture("file_io_variants.json")
     for output in outputs:
         output_file(output)
-        assert len(encode(output)) + 15 <= 169
+        assert len(encode(output)) + 15 <= 190
     checks = fixture("file_io_checks.json")
     for check_value in checks:
         assert list(check_value) == ["kind", "reason"] and check_value["kind"] == "output_rejected"
@@ -264,7 +264,7 @@ def verify_file_io():
         assert len(encode(warning["message"])) == 260
         assert len(encode(warning)) <= 351
     report = fixture("file_io_report.json")
-    assert list(report["target"]) == ["name", "language", "profile", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"]
+    assert list(report["target"]) == ["kind", "pattern", "name", "language", "profile", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"]
     file_io_config(report["target"]["io"])
     output_file(report["tests"][0]["output_file"])
     assert list(report["tests"][0])[-1] == "output_file"
@@ -281,9 +281,9 @@ def verify_file_io():
     budget_streams(vectors["class"], True)
     assert vectors["class"]["streams"] == ["stdout", "stderr", "output_file"]
     for name, value, bound in [("target.io (member)", vectors["io"], 562),
-                               ("output_file (member)", outputs[0], 169),
+                               ("output_file (member)", outputs[0], 190),
                                ("test class (3 streams)", vectors["class"], 204),
-                               ("test entry with output file", test_value, 3264)]:
+                               ("test entry with output file", test_value, 3776)]:
         size = len(encode(value)) + (6 if name.startswith("target") else 15 if name.startswith("output_file") else 0)
         assert size <= bound
         print(f"file I/O {name}: {size} <= bound {bound}")
@@ -292,12 +292,12 @@ def verify_file_io():
         head["target"]["io"] = vectors["io"]
         actual = len(encode(head)) + 10_000 * sum(len(encode(v)) for v in [entry(binary), test_value, aggregate()]) + 3 * 9999
         bound = shaped_bound(10_000, 10_000, 10_000, output=True)
-        assert actual <= bound == 147_971_072
-        assert 2 * bound == 295_942_144 > 272 * 1024**2
+        assert actual <= bound == 153_123_840
+        assert 2 * bound == 306_247_680 > 272 * 1024**2
         print(f"file I/O {'base64' if binary else 'utf8'} 10000 full entries: {actual} <= bound {bound}; reservation {2 * bound}")
-    assert shaped_bound(4004, 1000, 0, validator=True, judges=2, interactive=True) == 92_848_128
-    assert 2 * shaped_bound(8421, 1000, 0, validator=True, judges=2, interactive=True) == 285_202_432
-    assert 2 * shaped_bound(8422, 1000, 0, validator=True, judges=2, interactive=True) > 272 * 1024**2
+    assert shaped_bound(4004, 1000, 0, validator=True, judges=2, interactive=True) == 93_392_896
+    assert 2 * shaped_bound(8373, 1000, 0, validator=True, judges=2, interactive=True) == 285_210_624
+    assert 2 * shaped_bound(8374, 1000, 0, validator=True, judges=2, interactive=True) > 272 * 1024**2
 
 
 def score(value):
@@ -380,14 +380,14 @@ def verify_judging():
         assert len(encode(evidence)) <= 10928 and len(encode(validation)) <= 2321
         test_value = test(signal(), check())
         test_value.update(validation=validation, judges=[evidence])
-        assert len(encode(test_value)) <= 3072 + 2560 + 11264
+        assert len(encode(test_value)) <= 3584 + 2560 + 11264
     assert fixture("judge_cf_display.json") == ["PE  presentation error", "WA  presentation error"]
     print("batch judging: result/validation/score vectors; full 4 KiB message + 1 KiB diagnostic fit T")
 
 
 REPORT_MEMBERS = ["schema", "document", "platform", "outcome", "cpf_version", "command", "job", "workspace", "problem", "target", "capture", "fingerprints", "build", "roles", "executions", "tests", "aggregates", "result", "fact", "submission", "hooks", "hooks_dropped", "warnings", "warnings_dropped", "events", "timing", "refusal", "stress"]
-TEST_MEMBERS = ["id", "origin", "answer", "input_sha256", "answer_sha256", "executions", "class", "check", "diagnostic", "verdict", "score", "validation", "judges", "session", "rerun", "check_override", "output_file"]
-BY_VERDICT = ["passed", "wrong_answer", "unchecked", "checker_failed", "wall_deadline", "output_budget", "memory_limit", "cpu_time_limit", "signal", "nonzero_exit", "cancelled", "infrastructure", "not_run", "internal_error", "presentation_error", "scored", "session_limit", "idle"]
+TEST_MEMBERS = ["id", "solution", "passes", "origin", "answer", "input_sha256", "answer_sha256", "executions", "class", "check", "diagnostic", "verdict", "score", "validation", "judges", "session", "rerun", "check_override", "output_file"]
+BY_VERDICT = ["passed", "output_rejected", "wrong_answer", "unchecked", "checker_failed", "wall_deadline", "output_budget", "memory_limit", "cpu_time_limit", "signal", "nonzero_exit", "cancelled", "infrastructure", "not_run", "internal_error", "presentation_error", "scored", "session_limit", "idle"]
 
 
 def verify_roles():
@@ -586,7 +586,7 @@ def verify_stress():
     assert gaps > 0 and len(delivered) + gaps == attempts
     # R-S07: the maximum final composition, including stress result lines,
     # remains inside the lossless stderr allowance even with progress stalled.
-    assert (64 + 29 + 16 + 128) * 512 == 121344 <= 131072
+    assert (64 + 29 + 16 + 128) * 512 == 121344 <= 163840
     print("stress: irid/fid widths, stress member and B_S, iteration event order and identities")
 
 
@@ -610,7 +610,7 @@ def job_report_members(report, path):
     members = list(report)
     assert members in [REPORT_MEMBERS, REPORT_MEMBERS + ["persistence"]], path
     if report["target"] is not None:
-        assert list(report["target"]) == ["name", "language", "profile", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"], path
+        assert list(report["target"]) == ["kind", "pattern", "name", "language", "profile", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"], path
     if report["fingerprints"] is not None:
         assert list(report["fingerprints"]) == ["source", "tests", "judge"], path
     if any(t["rerun"] is not None for t in report["tests"]):
@@ -838,16 +838,16 @@ def verify():
     assert [n["state"] for n in notes] == ["created", "existing", "absent"]
     assert all(list(n) == ["schema", "document", "platform", "problem", "path", "state"] for n in notes)
     print(f"{len(files)} golden fixtures: compact UTF-8, unique members, canonical order/prefix")
-    assert 2868 + 35 + 13 + 22 + 18 + 12 + 15 + 19 + 13 + 22 == 3037 <= 3072
+    assert 2868 + 35 + 13 + 22 + 18 + 12 + 15 + 19 + 13 + 22 == 3037 <= 3584
     for binary in [False, True]:
         refusal = json.loads((ROOT / "refusal.json").read_bytes())
         head = header(binary)
         for key in ["job", "workspace", "problem", "result", "warnings", "warnings_dropped", "events", "timing", "persistence"]:
             refusal[key] = head[key]
         refusal["refusal"] = dict([("class", TOKEN), ("error", dict(kind=TOKEN, message=TEXT, path=native(256, binary))), ("diagnostics", [diagnostic(binary)] * 64), ("diagnostics_dropped", U32)])
-        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 482, 482), ("RunSummary", summary(), 8749, 9216), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 10826, 11264), ("tests entry with diagnostic", test(signal(), check()), 3037, 3072), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3037, 3072), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 6664, 6664), ("report header", head, 120954, 131072), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104018, 106496), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 8848, 9216), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
+        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 482, 482), ("RunSummary", summary(), 8749, 9216), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 10826, 11264), ("tests entry with diagnostic", test(signal(), check()), 3037, 3584), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3037, 3584), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 6664, 6664), ("report header", head, 120954, 163840), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104018, 106496), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 8848, 9216), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
         # Every shape uses the same header allowance.
-        assert len(encode(head)) <= 131072
+        assert len(encode(head)) <= 163840
         for name, value, total, bound in rows:
             actual = len(encode(value))
             assert actual <= total and actual <= bound, (name, binary, actual, total, bound)
@@ -866,7 +866,7 @@ def verify():
     table = 120954 + 14344 * 10_000
     bound = shaped_bound(10_000, 10_000, 10_000)
     assert actual <= table <= bound
-    assert 2 * bound == 292_102_144 > 272 * 1024**2
+    assert 2 * bound == 302_407_680 > 272 * 1024**2
     print(f"10000 full entries: {actual} <= table {table} <= reservation {bound}")
     verify_file_io()
     verify_judging()
@@ -1364,16 +1364,16 @@ def verify_sessions():
                 value = test(signal(), None)
                 index = 4 if binary else 0
                 value.update(score=SCORE, session=maximum, rerun=dict(of_job="9" * 17 + "-" + "f" * 16, of_index=U32, of_test="x" * 64, reproduced=False), judges=[judge_sizes[index]] * judges, validation=judge_sizes[index + 1] if validator else None)
-                t = 3072 + validator * 2560 + judges * 11264 + 19456
+                t = 3584 + validator * 2560 + judges * 11264 + 19456
                 assert len(encode(value)) < t
-                n = min(10000, (136 * 1024 * 1024 - 131072 - t * 1000) // 11264)
+                n = min(10000, (136 * 1024 * 1024 - 163840 - t * 1000) // 11264)
                 actual = len(encode(header(binary))) + n * (len(encode(entry(binary))) + 1) - 1 + 1000 * (len(encode(value)) + 1) - 1
                 bound = shaped_bound(n, 1000, 0, validator, judges, True)
                 assert actual <= bound and 2 * bound <= 285212672
-    assert 2 * shaped_bound(8421, 1000, 0, True, 2, True) == 285202432
-    assert 2 * shaped_bound(8422, 1000, 0, True, 2, True) == 285224960 > 285212672
-    assert 2 * shaped_bound(8421, 1000, 20, True, 2, True) == 285212672
-    assert 2 * shaped_bound(8421, 1000, 21, True, 2, True) == 285213184 > 285212672
+    assert 2 * shaped_bound(8373, 1000, 0, True, 2, True) == 285210624
+    assert 2 * shaped_bound(8374, 1000, 0, True, 2, True) == 285233152 > 285212672
+    assert 2 * shaped_bound(8373, 1000, 4, True, 2, True) == 285212672
+    assert 2 * shaped_bound(8373, 1000, 5, True, 2, True) == 285213184 > 285212672
     print("sessions: all verdicts, decisions, ten fact kinds, canonical scores and escaped text bounds")
 
 
@@ -1406,7 +1406,7 @@ def interactive_report_vector():
     session = session_vectors()[0]
     report["tests"][0].update(check=None, judges=[dict(role="interactor", name=None, execution=0, profile="testlib", result=dict(kind="passed"), message=None, stderr=None, report=None)], session=session)
     import copy
-    report["target"] = dict(name="solution", language="python", profile=None, build_free=True, compare=None,
+    report["target"] = dict(kind="program", pattern=None, name="solution", language="python", profile=None, build_free=True, compare=None,
                             check=dict(kind="interactive", answer="file", scoring=dict(kind="pass_fail"), display="cpf",
                                        interactive=dict(checking="interactor", mode="relay", idle_us=None, early_reader_close=False,
                                                         interactor_allowance_us="1000000", peer_allowance_us="1000000", solution_seed="none", interactor_seed="env")),
@@ -1497,3 +1497,5 @@ def verify_cli_judge_fingerprint():
 if __name__ == "__main__":
     verify()
     verify_cli_judge_fingerprint()
+    from output_only_oracle import verify as verify_output_only
+    verify_output_only()

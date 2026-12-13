@@ -70,6 +70,9 @@ fn inspect(problem: Option<&str>, json: bool) -> Result<(Vec<u8>, String), Error
     let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
     let root = crate::workspace::find_root(&cwd)?;
     let selected = crate::selection::resolve(&root, &cwd, problem)?;
+    if crate::job_command::problem_metadata(&selected)?.problem_kind == "output_only" {
+        return Err(Error::Config("the problem is output-only".into()));
+    }
     let identity = selected.identity.to_string();
     let paths = failures::entries(&selected.dir)
         .map_err(|(path, e)| Error::Workspace(format!("{}: {e}", path.display())))?;

@@ -113,6 +113,9 @@ pub(super) fn validate(
     selection: &Selection,
     check: Option<&CheckConfig>,
 ) -> Option<Box<StressConfig>> {
+    if super::output_only::is_files(v.merged) {
+        return None;
+    }
     let Some(n) = v.merged.at(&["stress"]) else {
         // A missing table is reported only for a selected problem's record:
         // without one there is no problem.toml that could declare it.

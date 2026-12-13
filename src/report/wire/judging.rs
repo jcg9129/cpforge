@@ -663,6 +663,7 @@ fn validate_group_evidence(score: &r::AggregateScore, compare: bool, tests: &[Js
                     Some(
                         "passed"
                             | "wrong_answer"
+                            | "output_rejected"
                             | "presentation_error"
                             | "wall_deadline"
                             | "cpu_time_limit"

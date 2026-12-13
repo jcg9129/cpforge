@@ -61,6 +61,8 @@ pub fn aggregate_groups(
                 match verdict {
                     TestVerdict::Passed => Some(Score::UNIT),
                     TestVerdict::WrongAnswer
+                    | TestVerdict::MissingOutput
+                    | TestVerdict::OutputRejected
                     | TestVerdict::PresentationError
                     | TestVerdict::WallDeadline
                     | TestVerdict::CpuTimeLimit

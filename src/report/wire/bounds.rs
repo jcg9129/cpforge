@@ -323,6 +323,8 @@ fn max_diagnostic(binary: bool) -> Value {
 fn max_test(class: Value, check: Value) -> Value {
     obj([
         ("id", s("x".repeat(64))),
+        ("solution", n(u32::MAX)),
+        ("passes", Value::Null),
         ("origin", tok()),
         ("answer", tok()),
         ("input_sha256", hex(&[0xff; 32])),
@@ -380,7 +382,7 @@ fn file_io_structural_maxima_and_ten_thousand_entries_fit_the_shape_formula() {
         path: "r99999/out/output".into(),
     })
     .unwrap();
-    assert!(encode(&collected).len() + 15 <= 169);
+    assert!(encode(&collected).len() + 15 <= 190);
     let mut check = max_diag_check();
     replace(
         &mut check,
@@ -477,6 +479,8 @@ fn max_header(binary: bool) -> Value {
         &mut value,
         "target",
         obj([
+            ("kind", s("program")),
+            ("pattern", Value::Null),
             ("name", s("x".repeat(64))),
             ("language", s("x".repeat(64))),
             ("profile", s("x".repeat(64))),
@@ -702,7 +706,12 @@ fn every_arithmetic_row_in_both_native_forms() {
         row("hook", &max_hook(), 244, 244);
         row("capture", &max_capture(binary), 13311, 13311);
         row("build", &max_build(binary), 6664, 6664);
-        row("report header", &max_header(binary), 120954, 128 * 1024);
+        row(
+            "report header",
+            &max_header(binary),
+            120954,
+            REPORT_HEADER_BOUND,
+        );
         // Every shape uses the same header allowance.
         assert!(encode(&max_header(binary)).len() <= REPORT_HEADER_BOUND);
         row("Diagnostic", &max_diagnostic(binary), 1237, 1237);
@@ -1100,6 +1109,7 @@ fn actual_engine_values_fill_every_available_cap() {
         let value = super::schema::build(&build, std::path::Path::new(".")).unwrap();
         assert!(encode(&value).len() <= 6664);
         let capture = e::CaptureReport {
+            outputs: Vec::new(),
             check: crate::jobs::CaptureCheck::Unchecked {
                 reasons: vec![crate::jobs::CaptureCheckReason::ShellStage; 4],
             },
@@ -1307,6 +1317,8 @@ fn maximal_submission(binary: bool) -> Value {
     assert_eq!(encode(&file).len(), if binary { 436 } else { 515 });
     assert!(encode(&file).len() <= 521);
     obj([
+        ("target_kind", tok()),
+        ("files_pattern", native(1024)),
         ("mode", tok()),
         ("id", s("v-20261124T153012345Z-1a2b3c4d")),
         (
@@ -1345,13 +1357,10 @@ fn maximal_submission(binary: bool) -> Value {
     ])
 }
 #[test]
-fn submission_structural_maximum_fits_seventeen_kib() {
+fn submission_structural_maximum_fits_twenty_kib() {
     let value = maximal_submission(false);
-    assert_eq!(encode(&value).len(), 16_809);
-    // The contract's 16,942 is a conservative sum with older nsum slack;
-    // it cannot be reached by the current canonical native-summary encoder.
-    assert!(encode(&value).len() <= 16_942);
-    bounded(&value, 17 * 1024).unwrap();
+    assert_eq!(encode(&value).len(), 19_066);
+    bounded(&value, 20 * 1024).unwrap();
 }
 
 #[test]
@@ -1372,7 +1381,7 @@ fn document_kind_maxima_and_submit_reservation() {
             .1;
         replace(target, "io", super::io::config(&maximal_file_io()).unwrap());
         replace(&mut submit_header, "submission", submission.clone());
-        assert!(encode(&submit_header).len() <= 145 * 1024);
+        assert!(encode(&submit_header).len() <= 180 * 1024);
         let mut stress_header = max_header(binary);
         replace(&mut stress_header, "command", s("stress"));
         let Value::Object(fields) = &mut stress_header else {
@@ -1452,7 +1461,7 @@ fn document_kind_maxima_and_submit_reservation() {
             ],
         )
         .unwrap();
-        let bytes = bounded(&submit, 35 * 1024).unwrap();
+        let bytes = bounded(&submit, 39 * 1024).unwrap();
         assert_eq!(
             read::read_json(&bytes).unwrap()["warnings"]
                 .as_array()
@@ -1500,22 +1509,22 @@ fn document_kind_maxima_and_submit_reservation() {
     let ordinary = report_bound(1, 1, 0).unwrap();
     assert_eq!(
         super::report_data_bound(&data).unwrap(),
-        ordinary + 17 * 1024
+        ordinary + 20 * 1024
     );
     let reservation = report_reservation(1, 1, 0, None).unwrap() + 2 * SUBMISSION_ALLOWANCE as u64;
     assert_eq!(
         reservation,
         2 * super::report_data_bound(&data).unwrap() as u64
     );
-    // §3.7.2: 2 × (145 KiB submit header + 11 KiB execution + 3 KiB test).
-    assert_eq!(reservation, 325_632);
+    // §3.7.2: submit header, execution and amended test-row allowances.
+    assert_eq!(reservation, 398_336);
     let shape = ReportShape {
         output_file: true,
         ..ReportShape::default()
     };
     let reservation =
         2 * (shaped_report_bound(10_000, 9997, 0, shape).unwrap() + SUBMISSION_ALLOWANCE) as u64;
-    assert_eq!(reservation, 290_837_376);
+    assert_eq!(reservation, 301_145_984);
     assert!(reservation > REPORT_RESERVATION_CAP);
     assert!(report_reservation(10_000, 9997, 0, Some(shape)).is_err());
 }

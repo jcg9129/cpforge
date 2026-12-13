@@ -438,6 +438,14 @@ impl<'probe> Engine<'probe> {
         }
         self.kind = JobKind::Submit;
         self.capture_enabled = true;
+        if let Some(target) = self
+            .ready
+            .target
+            .as_ref()
+            .filter(|t| t.output_only.is_some())
+        {
+            self.comparator = Some(target.compare.value.clone());
+        }
         self.submission = Some(state);
         self.validate_report_reservation()?;
         Ok(self)
@@ -785,7 +793,12 @@ impl<'probe> Engine<'probe> {
         let mut executions = Vec::with_capacity(plan.len() + after_test.len());
         let mut tests = Vec::new();
         let mut build = None;
+        let submitted = ready
+            .capture_report
+            .as_ref()
+            .map_or(&[][..], |c| c.outputs.as_slice());
         let mut admission_closed = false;
+        let mut admission_closed_from_test = None;
         let mut stopped = false;
         let mut builds_succeeded = true;
         // Reserve report + replacement temporary before admitting any run.
@@ -858,7 +871,14 @@ impl<'probe> Engine<'probe> {
             if kind == JobKind::Cmd && executions.len() == 1 {
                 crate::storage::crash::barrier("command.between_iterations");
             }
-            let earlier_retention_refusal = admission_closed;
+            let capture_closed = planned.test.as_ref().is_some_and(|test| {
+                submitted
+                    .iter()
+                    .take_while(|o| o.test != test.id)
+                    .chain(submitted.iter().find(|o| o.test == test.id))
+                    .any(|o| matches!(o.state, report::SubmittedOutput::IoError { .. }))
+            });
+            let earlier_retention_refusal = admission_closed || capture_closed;
             #[cfg(any(test, feature = "storage-test-hooks"))]
             context.phase_point(Point::BeforeAdmission(planned.index));
             if kind == JobKind::Submit
@@ -881,11 +901,27 @@ impl<'probe> Engine<'probe> {
                 _ => &mut target,
             };
             let input_not_validated = judging::input_not_validated(&planned, &executions);
-            let checker_not_eligible = judging::checker_not_eligible(
-                &planned,
-                &executions,
-                file_io.as_ref().is_some_and(|io| io.output.is_some()),
-            );
+            let checker_not_eligible = if ready
+                .target
+                .as_ref()
+                .is_some_and(|t| t.output_only.is_some())
+            {
+                matches!(planned.role, Role::Checker { .. })
+                    && planned.test.as_ref().is_some_and(|test| {
+                        submitted
+                            .iter()
+                            .find(|o| o.test == test.id)
+                            .is_none_or(|o| {
+                                !matches!(o.state, report::SubmittedOutput::Captured { .. })
+                            })
+                    })
+            } else {
+                judging::checker_not_eligible(
+                    &planned,
+                    &executions,
+                    file_io.as_ref().is_some_and(|io| io.output.is_some()),
+                )
+            };
             // Report §2.1 order: cancelled, build_not_succeeded, admission_closed.
             let skip = if cancel.lock().intent.is_some() {
                 Some(SkipReason::Cancelled)
@@ -896,7 +932,7 @@ impl<'probe> Engine<'probe> {
                 Some(SkipReason::SubmitNotSucceeded)
             } else if planned.depends_on_build && !builds_succeeded {
                 Some(SkipReason::BuildNotSucceeded)
-            } else if admission_closed {
+            } else if earlier_retention_refusal {
                 Some(SkipReason::AdmissionClosed)
             } else if input_not_validated {
                 Some(SkipReason::InputNotValidated)
@@ -1357,8 +1393,23 @@ impl<'probe> Engine<'probe> {
             }
             let test = execution.plan.test.clone();
             executions.push(execution);
+            if admission_closed && admission_closed_from_test.is_none() {
+                admission_closed_from_test = Some(test.as_ref().map_or(0, |test| {
+                    ready
+                        .manifest
+                        .entries()
+                        .iter()
+                        .position(|entry| entry.id == test.id)
+                        .expect("planned catalog test")
+                        + 1
+                }));
+            }
             if let Some(test) = test.filter(|t| {
                 judged
+                    && ready
+                        .target
+                        .as_ref()
+                        .is_none_or(|t| t.output_only.is_none())
                     && plan
                         .peek()
                         .is_none_or(|next| next.test.as_ref().is_none_or(|next| next.id != t.id))
@@ -1374,6 +1425,7 @@ impl<'probe> Engine<'probe> {
                         .and_then(|t| t.check.as_ref())
                         .expect("judged config"),
                     &details.roles,
+                    None,
                 );
                 if let Some(report::TestVerdict::InternalError { invariant }) = test_report.verdict
                 {
@@ -1400,6 +1452,95 @@ impl<'probe> Engine<'probe> {
                                 .and_then(|t| t.check.as_ref())
                                 .expect("judged config"),
                             file_io.as_ref(),
+                        ))
+                    ));
+                }
+                tests.push(test_report);
+            }
+        }
+        if let Some(target) = ready
+            .target
+            .as_ref()
+            .filter(|t| judged && t.output_only.is_some())
+        {
+            let config = details
+                .target
+                .as_ref()
+                .and_then(|t| t.check.as_ref())
+                .expect("file-set check");
+            let mut first = executions.iter().filter(|e| e.plan.test.is_none()).count() as u32;
+            for (ordinal, test) in ready.manifest.entries().iter().enumerate() {
+                let output = submitted
+                    .iter()
+                    .find(|o| o.test == test.id)
+                    .expect("selected output capture");
+                let own_runs: Vec<_> = executions
+                    .iter()
+                    .filter(|e| e.plan.test.as_ref().is_some_and(|t| t.id == test.id))
+                    .collect();
+                // The first capture failure is infrastructure evidence even if
+                // cancellation or a judge build failure subsequently occurs.
+                let capture_failure = submitted.iter().position(|output| {
+                    matches!(output.state, report::SubmittedOutput::IoError { .. })
+                });
+                let infrastructure =
+                    own_runs
+                        .iter()
+                        .any(|execution| match execution.result.coverage {
+                            Coverage::NotStarted {
+                                reason: NotStartedReason::CancelledBeforeStart,
+                            } => false,
+                            Coverage::NotStarted { .. } => true,
+                            _ => matches!(
+                                execution.result.class,
+                                Some(RunClass::Infrastructure { .. })
+                            ),
+                        });
+                let skip = if capture_failure == Some(ordinal) || infrastructure {
+                    None
+                } else if cancel.lock().intent.is_some() {
+                    Some(SkipReason::Cancelled)
+                } else if !builds_succeeded {
+                    Some(SkipReason::BuildNotSucceeded)
+                } else if admission_closed_from_test.is_some_and(|first| ordinal >= first)
+                    || submitted
+                        .iter()
+                        .take_while(|o| o.test != test.id)
+                        .any(|o| matches!(o.state, report::SubmittedOutput::IoError { .. }))
+                {
+                    Some(SkipReason::AdmissionClosed)
+                } else {
+                    own_runs.first().and_then(|e| match e.result.coverage {
+                        Coverage::Skipped {
+                            reason:
+                                reason @ (SkipReason::BuildNotSucceeded
+                                | SkipReason::AdmissionClosed
+                                | SkipReason::Cancelled),
+                        } => Some(reason),
+                        _ => None,
+                    })
+                };
+                let test_report = judging::finish_test(
+                    &context,
+                    test.clone(),
+                    &executions,
+                    comparator.as_ref().expect("file comparator"),
+                    config,
+                    &details.roles,
+                    Some((output, first, skip)),
+                );
+                first += own_runs.len() as u32;
+                if let Some(progress) = &progress {
+                    progress.result(&format!(
+                        "{}  {}",
+                        test.id,
+                        report::render_label(&judging::display(
+                            &test_report,
+                            &executions,
+                            comparator.as_ref().expect("file comparator"),
+                            target,
+                            config,
+                            None
                         ))
                     ));
                 }
@@ -1568,9 +1709,21 @@ impl<'probe> Engine<'probe> {
         }
         if kind == JobKind::Test {
             let eligible = eligible(result.primary_verdict);
-            if caught(async { details.fingerprints = hooks.fingerprints() })
-                .await
-                .is_err()
+            if caught(async {
+                let fingerprints = hooks
+                    .fingerprints()
+                    .map(|(source, tests)| (Some(source), tests));
+                if fingerprints.is_some()
+                    || details
+                        .target
+                        .as_ref()
+                        .is_none_or(|target| target.pattern.is_none())
+                {
+                    details.fingerprints = fingerprints;
+                }
+            })
+            .await
+            .is_err()
             {
                 record_internal(
                     &cancel,
@@ -3093,17 +3246,28 @@ fn report_details(
                 _ => "configured",
             };
             Target {
-                name: ready
-                    .report
-                    .as_ref()
-                    .and_then(|report| report.target_name.clone()),
-                language: Some(target.language.value.clone()),
+                name: if target.output_only.is_some() {
+                    Some("solution".into())
+                } else {
+                    ready
+                        .report
+                        .as_ref()
+                        .and_then(|report| report.target_name.clone())
+                },
+                pattern: target.output_only.clone(),
+                language: target
+                    .output_only
+                    .is_none()
+                    .then(|| target.language.value.clone()),
                 profile: target.profile.as_ref().map(|p| p.value.clone()),
                 build_free: target.build.is_none(),
                 compare: comparator,
                 check: ready.judging.as_ref().map(|j| j.check.report_config()),
                 io: None,
-                run_deadline: Some((deadline.value.saturating_mul(1000), source)),
+                run_deadline: target
+                    .output_only
+                    .is_none()
+                    .then_some((deadline.value.saturating_mul(1000), source)),
                 published_limits: ready
                     .report
                     .as_ref()
@@ -3113,7 +3277,29 @@ fn report_details(
         }),
         score: None,
         judge_fingerprint: ready.judging.as_ref().and_then(|j| j.judge_fingerprint),
-        fingerprints: ready.judging.as_ref().and_then(|j| j.fingerprints),
+        fingerprints: if let Some(target) = target.filter(|target| target.output_only.is_some()) {
+            crate::storage::facts::fingerprint::tests_fingerprint(ready.manifest.entries())
+                .ok()
+                .map(|tests| {
+                    (
+                        crate::storage::outputs::fingerprint(
+                            target.output_only.as_deref().expect("file target pattern"),
+                            target.run.stdout.bytes.value,
+                            ready
+                                .capture_report
+                                .as_ref()
+                                .map_or(&[][..], |capture| &capture.outputs),
+                        ),
+                        tests,
+                    )
+                })
+        } else {
+            ready
+                .judging
+                .as_ref()
+                .and_then(|j| j.fingerprints)
+                .map(|(source, tests)| (Some(source), tests))
+        },
         fact: (kind == JobKind::Test).then_some(Fact {
             outcome: FactOutcome::NotAttempted {
                 reason: "not_completed",

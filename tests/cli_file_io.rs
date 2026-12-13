@@ -1511,8 +1511,8 @@ fn file_io_compare_plan_uses_the_full_report_reservation() {
         ..Default::default()
     };
     assert_eq!(
-        cpforge::report::wire::report_reservation(9_637, 9_637, 9_637, Some(shape)).unwrap(),
-        285_208_960
+        cpforge::report::wire::report_reservation(9_312, 9_312, 9_312, Some(shape)).unwrap(),
+        285_200_384
     );
 }
 

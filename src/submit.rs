@@ -134,12 +134,37 @@ fn preflight(
         loaded.target().map_err(config_error)?;
     }
     let kind = loaded.problem_kind().map_err(config_error)?;
-    if !matches!(kind, "batch" | "interactive") {
+    if !matches!(kind, "batch" | "interactive" | "output_only") {
         return Err(Error::Config(format!(
             "problem kind {kind:?}: submit-prep unsupported in this version"
         )));
     }
     let target = loaded.target().map_err(config_error)?;
+    if target.output_only.is_some() {
+        if !selected.identity.to_string().starts_with("local:") {
+            return Err(Error::Config("output-only submission is local only".into()));
+        }
+        let catalog = crate::tests_store::TestStore::new(selected.dir.clone())
+            .catalog()
+            .map_err(Error::Workspace)?;
+        let mapping = storage::outputs::mapping(&target, &catalog)?;
+        if mapping.is_empty() && mode == SubmitMode::SourceCopy {
+            return Err(Error::Config(
+                "nothing to submit: output file set is empty".into(),
+            ));
+        }
+        if mapping.len() > 256 {
+            return Err(Error::Config(
+                "submission has more than 256 output files".into(),
+            ));
+        }
+        storage::outputs::preflight(
+            &selected.dir,
+            &mapping,
+            &catalog,
+            target.run.stdout.bytes.value,
+        )?;
+    }
     let (artifact, stages) = if mode == SubmitMode::Stage {
         let submit = loaded
             .submit()
@@ -175,7 +200,7 @@ fn preflight(
         let stages = stage_preflight(&target, &submit, &selected, args)?;
         (artifact, Some(stages))
     } else {
-        if target.solution_files.is_empty() {
+        if target.solution_files.is_empty() && target.output_only.is_none() {
             return Err(Error::Config(
                 "nothing to submit: `solution_files` is empty".into(),
             ));

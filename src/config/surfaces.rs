@@ -25,6 +25,7 @@ pub(super) enum Surface {
     Solution,
     Stress,
     StressRole,
+    Outputs,
 }
 
 /// Registered defaults. Consumers inject only the surfaces they implement;
@@ -77,6 +78,10 @@ pub const SUBMIT_STAGE_DEFAULTS: &str = "test = true\ndeadline_s = 60\n";
 // caps of submit stages use the existing build caps (execution §5.5).
 
 impl Validator<'_> {
+    pub(in crate::config) fn output_table(&mut self, n: &mut RawNode) {
+        self.table(n, Context::Surface(Surface::Outputs), true, false);
+    }
+
     pub(in crate::config) fn record_table(&mut self, n: &mut RawNode, stress: bool) {
         self.table(
             n,
@@ -109,6 +114,7 @@ impl Validator<'_> {
             (S::Archive, "quarantine") => Some(S::Quarantine),
             (S::Sites, "atcoder") => Some(S::Atcoder),
             (S::SubmitStage, "version") => Some(S::Version),
+            (S::Outputs, "submit") => Some(S::SubmitStage),
             (S::Check, "checker" | "validator") => Some(S::Role),
             (S::Check, "checkers") => Some(S::Checkers),
             (S::Check, "interactive") => Some(S::Interactive),
@@ -122,6 +128,13 @@ impl Validator<'_> {
             return;
         }
         match (surface, key) {
+            (S::Outputs, "files") => {
+                if let Some(s) = self.string(n) {
+                    if let Err(message) = super::super::output_only::validate_pattern(&s) {
+                        self.error(n, message);
+                    }
+                }
+            }
             (S::Status, "values") => self.surface_strings(
                 n,
                 32,

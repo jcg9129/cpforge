@@ -806,6 +806,7 @@ fn display_profiles_change_only_target_check_display() {
     report.result.counts.primary.started = 2;
     report.result.counts.by_class.nonzero_exit = 1;
     report.details.target = Some(crate::jobs::engine::Target {
+        pattern: None,
         name: Some("solution".into()),
         language: Some("python".into()),
         profile: None,

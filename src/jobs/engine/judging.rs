@@ -122,6 +122,7 @@ pub(super) fn own_result(judge: &r::JudgeInput, scoring: r::Scoring) -> Option<r
     })
 }
 
+#[allow(clippy::too_many_arguments)] // Optional file capture replaces the solution execution.
 pub(super) fn finish_test(
     context: &Context<'_>,
     test: FrozenTest,
@@ -129,6 +130,7 @@ pub(super) fn finish_test(
     comparator: &Comparator,
     config: &r::CheckConfig,
     roles: &[r::RoleReport],
+    submitted: Option<(&crate::storage::outputs::Output, u32, Option<r::SkipReason>)>,
 ) -> TestReport {
     let effective = test
         .settings
@@ -147,17 +149,24 @@ pub(super) fn finish_test(
     };
     // A test's executions are contiguous and this is called at its boundary.
     // Inspect only that suffix, including for comparison-only jobs.
-    let mut runs: Vec<_> = executions
-        .iter()
-        .rev()
-        .take_while(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
-        .collect();
-    runs.reverse();
+    let runs: Vec<_> = if submitted.is_some() {
+        executions
+            .iter()
+            .filter(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
+            .collect()
+    } else {
+        let mut runs: Vec<_> = executions
+            .iter()
+            .rev()
+            .take_while(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
+            .collect();
+        runs.reverse();
+        runs
+    };
     let solution = runs
         .iter()
         .find(|e| matches!(e.plan.role, Role::Test { .. }))
-        .copied()
-        .expect("planned solution");
+        .copied();
     let validator = runs
         .iter()
         .find(|e| matches!(e.plan.role, Role::Validator { .. }))
@@ -210,24 +219,73 @@ pub(super) fn finish_test(
     });
     let v = validator.map(|v| input(v, profile(r::RoleName::Validator)));
     let c = checker.map(|c| input(c, profile(r::RoleName::Checker)));
-    let output_file = context.output_file(solution);
+    let output_file = submitted
+        .map(|(o, _, _)| o.report())
+        .or_else(|| solution.and_then(|s| context.output_file(s)));
     let (admission, comparison) = if checker.is_none()
+        && submitted.is_none_or(|(_, _, skip)| skip.is_none())
         && v.as_ref()
             .is_none_or(|v| v.execution.class == Some(RunClass::ExitedZero))
     {
-        context.comparison(solution, &test.answer, comparator)
+        if let Some((output, _, _)) = submitted {
+            let comparison = match (&output.state, &test.answer) {
+                (
+                    r::SubmittedOutput::Captured { path, .. },
+                    FrozenAnswer::Present { path: answer, .. },
+                ) => {
+                    let read = || -> std::io::Result<_> {
+                        let bytes =
+                            std::fs::read(crate::storage::outputs::relative(context.dir, path))?;
+                        let answer = std::fs::read(answer)?;
+                        Ok(crate::compare::check(
+                            comparator,
+                            &bytes,
+                            Some(&answer),
+                            true,
+                        ))
+                    };
+                    match read() {
+                        Ok(outcome) => r::Comparison::Outcome(outcome),
+                        Err(error) => r::Comparison::IoError {
+                            os_error: error.raw_os_error(),
+                        },
+                    }
+                }
+                _ => r::Comparison::NotRun,
+            };
+            (r::CheckAdmission::NoIntent, comparison)
+        } else {
+            context.comparison(
+                solution.expect("planned solution"),
+                &test.answer,
+                comparator,
+            )
+        }
     } else {
         (r::CheckAdmission::NoIntent, r::Comparison::NotRun)
     };
     #[cfg(feature = "storage-test-hooks")]
     crate::storage::crash::barrier("judge.before_test_verdict");
     #[cfg(any(test, feature = "storage-test-hooks"))]
-    context.phase_point(super::Point::BeforeTestVerdict(solution.plan.index));
+    context.phase_point(super::Point::BeforeTestVerdict(
+        solution.map_or_else(|| submitted.expect("file capture").1, |s| s.plan.index),
+    ));
     let (check, verdict) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _state = context.cancel.lock();
+        if let Some((output, _, skip)) = submitted {
+            return r::submitted_outcome(
+                &output.state,
+                v.as_ref(),
+                c.as_ref(),
+                config.scoring,
+                &comparison,
+                matches!(test.answer, FrozenAnswer::Present { .. }),
+                skip,
+            );
+        }
         r::batch_outcome(&r::BatchInput {
             validator: v.as_ref(),
-            solution: &solution.result,
+            solution: &solution.expect("planned solution").result,
             checker: c.as_ref(),
             scoring: config.scoring,
             admission,
@@ -274,9 +332,12 @@ pub(super) fn finish_test(
     let score = r::test_score(config.scoring, &verdict, raw).ok().flatten();
     TestReport {
         frozen: test,
-        first_execution: runs[0].plan.index,
+        first_execution: runs.first().map_or_else(
+            || submitted.expect("file insertion index").1,
+            |e| e.plan.index,
+        ),
         execution_count: runs.len() as u32,
-        class: context.test_result(solution).class,
+        class: solution.and_then(|s| context.test_result(s).class),
         check: Some(check),
         verdict: Some(verdict),
         output_file,
@@ -367,7 +428,19 @@ pub(super) fn display(
             output_file: io
                 .and_then(|io| io.output.as_ref())
                 .zip(test.output_file.as_ref())
-                .map(|(name, output)| (name.as_str().into(), output.clone())),
+                .map(|(name, output)| (name.as_str().into(), output.clone()))
+                .or_else(|| {
+                    target
+                        .output_only
+                        .as_ref()
+                        .zip(test.output_file.as_ref())
+                        .map(|(pattern, output)| {
+                            (
+                                pattern.replace("{test}", test.frozen.id.as_str()),
+                                output.clone(),
+                            )
+                        })
+                }),
             judged,
             comparator: (config.kind == r::CheckMode::Compare)
                 .then(|| r::comparator_token(comparator)),

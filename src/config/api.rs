@@ -498,6 +498,7 @@ pub enum Artifacts {
 /// Effective language settings and stages, obtained only after target resolution.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TargetPlan {
+    pub output_only: Option<String>,
     pub language: Sourced<String>,
     pub language_source: LanguageSource,
     pub profile: Option<Sourced<String>>,
@@ -573,6 +574,7 @@ impl TargetPlan {
             ),
         };
         Self {
+            output_only: None,
             language,
             language_source: LanguageSource::Problem,
             profile: None,
@@ -649,6 +651,7 @@ impl TargetPlan {
         };
         let settings = &target.settings;
         Self {
+            output_only: None,
             language,
             language_source,
             profile: target.profile.as_ref().map(|value| Sourced {
@@ -887,7 +890,12 @@ impl LoadedConfig {
                 }
             }
         };
-        for ((language, profile), target) in &self.universe().languages {
+        for ((language, profile), target) in self
+            .universe()
+            .languages
+            .iter()
+            .filter(|_| !super::output_only::is_files(&self.merged))
+        {
             let name = profile.as_ref().map_or_else(
                 || format!("languages.{language}"),
                 |p| format!("languages.{language}.profiles.{p}"),
@@ -896,6 +904,45 @@ impl LoadedConfig {
         }
         if let Some(target) = &self.universe().selected {
             target_stages("target".into(), target);
+        }
+        if super::output_only::is_files(&self.merged) {
+            if let Some(check) = self.judging()? {
+                for (role, spec) in crate::storage::inputs::roles::declarations(check) {
+                    let target = TargetPlan::for_role(spec);
+                    let name = crate::storage::inputs::roles::checker_name(check, spec)
+                        .map_or_else(
+                            || format!("check.{}", role.wire_token()),
+                            |name| format!("check.checkers.{name}"),
+                        );
+                    let entry = target.entry.as_ref().map(|e| e.value.clone());
+                    if let Some(build) = target.build {
+                        stages.push(InspectionStage {
+                            name: format!("{name}.build"),
+                            stage: build,
+                            entry: entry.clone(),
+                        });
+                    }
+                    stages.push(InspectionStage {
+                        name: format!("{name}.run"),
+                        stage: target.run,
+                        entry,
+                    });
+                }
+            }
+            if let Some(submit) = self.submit()? {
+                stages.push(InspectionStage {
+                    name: "output_only.submit".into(),
+                    stage: submit.stage,
+                    entry: None,
+                });
+                if let Some(probe) = submit.version {
+                    stages.push(InspectionStage {
+                        name: "output_only.submit.version".into(),
+                        stage: probe.stage,
+                        entry: None,
+                    });
+                }
+            }
         }
         for (name, stage) in &self.universe().commands {
             stages.push(InspectionStage {
@@ -924,9 +971,76 @@ impl LoadedConfig {
             .unwrap_or("batch"))
     }
 
+    fn file_target(&self) -> TargetPlan {
+        // Retain the capture policy in the existing target carrier. This stage
+        // has no command and is never planned, probed or executed.
+        let cap = self
+            .merged
+            .at(&["run", "stdout_cap"])
+            .map_or_else(|| built_in("run.stdout_cap", 64 * 1024 * 1024), quantity);
+        TargetPlan {
+            output_only: Some(super::output_only::pattern(&self.merged).into()),
+            language: built_in("language", String::new()),
+            language_source: LanguageSource::Problem,
+            profile: None,
+            build: None,
+            run: StagePlan {
+                kind: StageKind::Run,
+                command: StageCommand::Argv(Vec::new()),
+                cwd: built_in("cwd", Cwd::Run),
+                environment: Vec::new(),
+                deadline: Deadline {
+                    milliseconds: built_in("deadline_s", 10_000),
+                    explicit: false,
+                },
+                stdout: StreamCap {
+                    bytes: cap,
+                    policy: CapPolicy::Kill,
+                },
+                stderr: StreamCap {
+                    bytes: built_in("stderr_cap", 1024 * 1024),
+                    policy: CapPolicy::Kill,
+                },
+                limits: Limits::default(),
+                context: ContextRequirements::default(),
+                deferred: Vec::new(),
+                explicit_fields: BTreeSet::new(),
+                history: StageHistory::default(),
+                _validated: Validated,
+            },
+            sources: Vec::new(),
+            support_files: Vec::new(),
+            solution_files: Vec::new(),
+            artifacts: None,
+            entry: None,
+            template: None,
+            compare: self
+                .merged
+                .at(&["config", "compare"])
+                .or_else(|| self.merged.at(&["compare"]))
+                .map_or_else(
+                    || built_in("compare", Comparator::Tokens),
+                    |node| {
+                        let Some(TypedValue::Compare(value)) = &node.typed else {
+                            unreachable!("validated comparator")
+                        };
+                        sourced(node, value.clone())
+                    },
+                ),
+            ignored: StageHistory::default(),
+            build_history: StageHistory::default(),
+            _validated: Validated,
+        }
+    }
+
     /// Obtain the selected language's submit table after complete validation.
     pub fn submit(&self) -> Result<Option<SubmitPlan>, ConfigErrors> {
         self.target()?;
+        if super::output_only::is_files(&self.merged) {
+            return Ok(super::stages::output_submit(&self.merged)
+                .as_deref()
+                .map(SubmitPlan::from_composed));
+        }
         Ok(self
             .universe()
             .selected
@@ -936,20 +1050,11 @@ impl LoadedConfig {
     }
 
     pub fn submit_mode(&self, source_copy: bool) -> Result<SubmitMode, ConfigErrors> {
-        self.target()?;
-        Ok(
-            if !source_copy
-                && self
-                    .universe()
-                    .selected
-                    .as_ref()
-                    .is_some_and(|target| target.submit.is_some())
-            {
-                SubmitMode::Stage
-            } else {
-                SubmitMode::SourceCopy
-            },
-        )
+        Ok(if !source_copy && self.submit()?.is_some() {
+            SubmitMode::Stage
+        } else {
+            SubmitMode::SourceCopy
+        })
     }
 
     pub fn submit_settings(&self) -> Result<SubmitSettings, ConfigErrors> {
@@ -987,6 +1092,9 @@ impl LoadedConfig {
     /// an unresolved language. Uses C1c's resolution capability.
     pub fn target(&self) -> Result<TargetPlan, ConfigErrors> {
         self.clean()?;
+        if super::output_only::is_files(&self.merged) {
+            return Ok(self.file_target());
+        }
         let resolved = resolve(&self.merged, &self.selection)
             .map_err(|diagnostics| ConfigErrors { diagnostics })?;
         Ok(TargetPlan::from_resolved(
@@ -1187,6 +1295,7 @@ pub fn load_config(request: &ConfigRequest) -> LoadedConfig {
                 state: LayerState::Invalid(origin.clone()),
                 problem_check: None,
                 problem_stress: None,
+                problem_outputs: None,
                 problem_kind: None,
                 diagnostics: vec![Diagnostic {
                     severity: Severity::Error,
@@ -1279,7 +1388,9 @@ pub fn load_config(request: &ConfigRequest) -> LoadedConfig {
             }
         }
     }
-    let mut diagnostics = if matches!(request.operation, Operation::Test | Operation::Run) {
+    let mut diagnostics = if matches!(request.operation, Operation::Test | Operation::Run)
+        && !super::output_only::is_files(&merged)
+    {
         match resolve(&merged, &selection) {
             Ok(resolved) => resolved.diagnostics().to_vec(),
             Err(diagnostics) => diagnostics,
@@ -1292,13 +1403,39 @@ pub fn load_config(request: &ConfigRequest) -> LoadedConfig {
             diagnostics.push(diagnostic.clone());
         }
     }
-    LoadedConfig {
+    let mut loaded = LoadedConfig {
         merged,
         report,
         selection,
         diagnostics,
         hook_settings,
+    };
+    if super::output_only::is_files(&loaded.merged) && !loaded.has_errors() {
+        if let Some(file) = &request.problem_file {
+            let store = crate::tests_store::TestStore::new(
+                file.parent().expect("problem parent").to_owned(),
+            );
+            if let Ok(catalog) = store.catalog() {
+                if let Err(error) =
+                    crate::storage::outputs::mapping(&loaded.file_target(), &catalog)
+                {
+                    loaded.diagnostics.push(Diagnostic {
+                        severity: Severity::Error,
+                        message: error.to_string(),
+                        origin: Origin {
+                            file: file.clone(),
+                            key_path: "output_only.files".into(),
+                            line: None,
+                            col: None,
+                            span: None,
+                        },
+                        second_origin: None,
+                    });
+                }
+            }
+        }
     }
+    loaded
 }
 
 fn raw_hook_settings(layers: &[RawLayer], user_file_replaced: bool) -> HookSettings {

@@ -1322,6 +1322,7 @@ pub fn compose(layers: &[RawLayer], platform: Platform) -> MergedConfig {
             for (name, raw) in [
                 ("check", &layer.problem_check),
                 ("stress", &layer.problem_stress),
+                ("output_only", &layer.problem_outputs),
             ] {
                 if let Some(raw) = raw {
                     let path = vec![name.into()];

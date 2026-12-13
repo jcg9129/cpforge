@@ -115,8 +115,34 @@ pub(super) fn comparator(v: &Comparator) -> Result<Value> {
     })
 }
 pub(super) fn target(v: &Target) -> Result<Value> {
+    if let Some(pattern) = &v.pattern {
+        crate::config::output_only::validate_pattern(pattern).map_err(Error)?;
+        if v.language.is_some()
+            || v.profile.is_some()
+            || v.io.is_some()
+            || v.run_deadline.is_some()
+            || !v.local_limits.is_empty()
+            || !v.build_free
+        {
+            return Err(Error("file target has program evidence"));
+        }
+    }
     let default_check = v.compare.as_ref().map(|_| r::CheckConfig::default());
     let value = obj([
+        (
+            "kind",
+            s(if v.pattern.is_some() {
+                "files"
+            } else {
+                "program"
+            }),
+        ),
+        (
+            "pattern",
+            v.pattern
+                .as_ref()
+                .map_or(Value::Null, |p| nsum(p.as_bytes(), 1024)),
+        ),
         (
             "name",
             v.name
@@ -341,6 +367,7 @@ pub(super) fn check(v: &r::CheckKind) -> Result<Value> {
         fields.push(("reason", s(reason)));
     }
     match v {
+        r::CheckKind::MissingOutput => fields.push(("diag", Value::Null)),
         r::CheckKind::Failed { diag } | r::CheckKind::CheckerFailed { diag } => {
             let bytes =
                 serde_json::to_vec(diag).map_err(|_| Error("diagnostic encoding failed"))?;
@@ -360,6 +387,8 @@ pub(super) fn check(v: &r::CheckKind) -> Result<Value> {
 pub(super) fn verdict(v: &r::TestVerdict) -> Value {
     let mut fields = vec![("kind", s(v.wire_token()))];
     match v {
+        r::TestVerdict::MissingOutput => fields.push(("reason", s("missing_output"))),
+        r::TestVerdict::OutputRejected => fields.push(("reason", s("output_too_large"))),
         r::TestVerdict::NotRun { reason } => fields.push(("reason", s(reason.wire_token()))),
         r::TestVerdict::InternalError { invariant } => {
             fields.push(("invariant", s(invariant.wire_token())))
@@ -423,6 +452,16 @@ pub(super) fn test(v: &e::TestReport) -> Result<Value> {
     };
     let value = obj([
         ("id", ident(v.frozen.id.as_str())?),
+        (
+            "solution",
+            if matches!(v.output_file, Some(r::OutputFile::Submitted { .. })) || v.verdict.is_none()
+            {
+                Value::Null
+            } else {
+                n(v.first_execution + u32::from(v.validation.is_some()))
+            },
+        ),
+        ("passes", Value::Null),
         (
             "origin",
             s(match v.frozen.origin {
@@ -553,7 +592,7 @@ pub(super) fn counts(v: r::Counts) -> Value {
         ("tests", n(v.tests)),
         (
             "by_verdict",
-            counts_object!(v.by_verdict;passed,wrong_answer,unchecked,checker_failed,wall_deadline,output_budget,memory_limit,cpu_time_limit,signal,nonzero_exit,cancelled,infrastructure,not_run,internal_error,presentation_error,scored,session_limit,idle),
+            counts_object!(v.by_verdict;passed,output_rejected,wrong_answer,unchecked,checker_failed,wall_deadline,output_budget,memory_limit,cpu_time_limit,signal,nonzero_exit,cancelled,infrastructure,not_run,internal_error,presentation_error,scored,session_limit,idle),
         ),
         (
             "by_class",

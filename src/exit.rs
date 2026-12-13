@@ -88,6 +88,7 @@ pub fn exit_status(input: &ExitInputs) -> ExitCode {
                     | V::CpuTimeLimit
                     | V::Signal
                     | V::NonzeroExit
+                    | V::OutputRejected
                     | V::WrongAnswer
                     | V::PresentationError
                     | V::SessionLimit

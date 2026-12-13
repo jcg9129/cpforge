@@ -55,11 +55,11 @@ use value::*;
 
 /// Config §8.2: the report and its replacement temporary must fit together.
 pub(crate) const REPORT_RESERVATION_CAP: u64 = 272 * 1024 * 1024;
-pub const REPORT_HEADER_BOUND: usize = 128 * 1024;
+pub const REPORT_HEADER_BOUND: usize = 160 * 1024;
 pub const EXECUTION_ALLOWANCE: usize = 11 * 1024;
 pub const REFUSAL_BOUND: usize = 104 * 1024;
 pub const EVENT_BOUND: usize = 9 * 1024;
-pub const SUBMISSION_ALLOWANCE: usize = 17 * 1024;
+pub const SUBMISSION_ALLOWANCE: usize = 20 * 1024;
 
 /// Configuration contribution to the judge fingerprint (config §9.1.3).
 /// Keep Appendix A order while excluding the presentation-only member.
@@ -95,6 +95,7 @@ impl ReportShape {
             return Err(Error("invalid report shape"));
         }
         Ok(3 * 1024
+            + 512
             + usize::from(self.validator) * 2560
             + usize::from(self.judges) * 11 * 1024
             + usize::from(self.interactive) * 19 * 1024
@@ -109,7 +110,7 @@ pub fn shaped_report_bound(
     shape: ReportShape,
 ) -> Result<usize> {
     if planned > 10_000
-        || tests > planned
+        || tests > 10_000
         || aggregates > planned
         || shape.named_roles > 16
         || shape.groups > 64
@@ -220,10 +221,14 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
     if io.is_some() && v.details.shape.is_none() {
         return Err(Error("file-I/O report has no planned shape"));
     }
-    if v.details
-        .shape
-        .is_some_and(|shape| shape.output_file != io.is_some_and(|io| io.output.is_some()))
-    {
+    if v.details.shape.is_some_and(|shape| {
+        shape.output_file
+            != (io.is_some_and(|io| io.output.is_some())
+                || v.details
+                    .target
+                    .as_ref()
+                    .is_some_and(|t| t.pattern.is_some()))
+    }) {
         return Err(Error("report shape does not match target I/O"));
     }
     let ordinary = match v.details.shape {
@@ -257,8 +262,25 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
     {
         return Err(Error("file I/O is only applied to test jobs"));
     }
+    if meta
+        .target
+        .as_ref()
+        .is_some_and(|target| target.pattern.is_some())
+        && (v.build.is_some()
+            || v.executions.iter().any(|execution| {
+                matches!(execution.plan.role, e::Role::Build | e::Role::Test { .. })
+            }))
+    {
+        return Err(Error("file target has a solution execution"));
+    }
     for test in &v.tests {
-        if test.output_file.is_some() != io.is_some_and(|io| io.output.is_some()) {
+        if test.output_file.is_some()
+            != (io.is_some_and(|io| io.output.is_some())
+                || meta
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| target.pattern.is_some()))
+        {
             return Err(Error("output-file evidence does not match target I/O"));
         }
     }
@@ -363,7 +385,7 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
             "fingerprints",
             opt(meta.fingerprints.as_ref(), |(source, tests)| {
                 obj([
-                    ("source", hex(source)),
+                    ("source", opt(source.as_ref(), |source| hex(source))),
                     ("tests", hex(tests)),
                     ("judge", opt(meta.judge_fingerprint.as_ref(), |v| hex(v))),
                 ])
@@ -610,6 +632,7 @@ pub fn encode_error(v: &ErrorDocument) -> Result<Vec<u8>> {
 }
 
 /// Complete, uncapped capture lists. Publication and reservation are separate.
+#[allow(clippy::too_many_arguments)] // Capture records share one ordered manifest.
 pub fn encode_capture_manifest(
     platform: &str,
     job: &crate::storage::job::JobId,
@@ -618,6 +641,7 @@ pub fn encode_capture_manifest(
     support_files: &[std::path::PathBuf],
     lists_sha256: &[u8; 32],
     roles: &[crate::report::CaptureRole],
+    outputs: &[crate::storage::outputs::Output],
 ) -> Result<Vec<u8>> {
     // The report's `roles` order (§4.1), one entry per role.
     if roles
@@ -631,6 +655,42 @@ pub fn encode_capture_manifest(
         platform,
         vec![
             ("job", s(job.as_str())),
+            (
+                "outputs",
+                checked_array(outputs, 10_000, |v| {
+                    Ok(obj([
+                        ("test", ident(v.test.as_str())?),
+                        (
+                            "path",
+                            native::ns(&native::native_bytes(
+                                crate::storage::outputs::relative(
+                                    std::path::Path::new(""),
+                                    &v.path,
+                                )
+                                .as_os_str(),
+                            )),
+                        ),
+                        ("state", s(v.state.wire_token())),
+                        (
+                            "bytes",
+                            match v.state {
+                                crate::report::SubmittedOutput::Captured { bytes, .. }
+                                | crate::report::SubmittedOutput::TooLarge { bytes } => u(bytes),
+                                _ => Value::Null,
+                            },
+                        ),
+                        (
+                            "sha256",
+                            match &v.state {
+                                crate::report::SubmittedOutput::Captured { sha256, .. } => {
+                                    hex(sha256)
+                                }
+                                _ => Value::Null,
+                            },
+                        ),
+                    ]))
+                })?,
+            ),
             ("check", capture_check(check)?),
             (
                 "sources",
@@ -717,6 +777,8 @@ mod io_tests;
 mod judging_tests;
 #[cfg(test)]
 mod memory_tests;
+#[cfg(test)]
+mod output_only_tests;
 #[cfg(test)]
 mod resource_tests;
 #[cfg(test)]

@@ -21,7 +21,7 @@ def evaluate(case):
         if case["scale"] is not None:
             fractions.append(None if test["score"] is None else Fraction(test["score"]) / case["scale"])
         else:
-            fractions.append(Fraction(1) if test["verdict"] == "passed" else Fraction(0) if test["verdict"] in ["wrong_answer", "presentation_error", "wall_deadline", "cpu_time_limit", "session_limit", "idle", "output_budget", "memory_limit", "signal", "nonzero_exit"] else None)
+            fractions.append(Fraction(1) if test["verdict"] == "passed" else Fraction(0) if test["verdict"] in ["wrong_answer", "output_rejected", "presentation_error", "wall_deadline", "cpu_time_limit", "session_limit", "idle", "output_budget", "memory_limit", "signal", "nonzero_exit"] else None)
     rows = {}
     counted = {}
 
@@ -77,10 +77,10 @@ def verify_sizes():
     assert group["tests"] == list(range(10000))
     assert size(group) <= 5 * 1024 + 12 * len(group["tests"])
     for vector in vectors["bounds"]:
-        per_test = (3 * 1024 + vector["overrides"] * 1024
+        per_test = (3 * 1024 + 512 + vector["overrides"] * 1024
                     + vector["validator"] * 2560 + vector["judges"] * 11 * 1024
                     + vector["interactive"] * 19 * 1024 + vector["output_file"] * 192)
-        bound = (128 * 1024 + vector["named_roles"] * 22 * 1024
+        bound = (160 * 1024 + vector["named_roles"] * 22 * 1024
                  + vector["groups"] * 5 * 1024 + vector["group_members"] * 12
                  + vector["planned"] * 11 * 1024 + vector["tests"] * per_test
                  + vector["aggregates"] * 256)
@@ -101,10 +101,10 @@ def verify():
             assert f"(+{63-keep} more)" in line
             break
     # Exact report reservation vector, independent of execution and judged-test caps.
-    bound = 128 * 1024 + 64 * 5 * 1024 + 12 * 10000 + 10000 * (11 * 1024 + 4 * 1024 + 256)
-    assert bound == 156738752
-    assert 2 * bound == 313477504 > 272 * 1024**2
-    assert bound + 16 * 22 * 1024 == 157099200
+    bound = 160 * 1024 + 64 * 5 * 1024 + 12 * 10000 + 10000 * (11 * 1024 + 4 * 1024 + 512 + 256)
+    assert bound == 161891520
+    assert 2 * bound == 323783040 > 272 * 1024**2
+    assert bound + 16 * 22 * 1024 == 162251968
     assert 64 * 10**9 * UNIT == 64_000_000_000_000_000_000
     verify_sizes()
     print(f"groups: {len(vectors)} exact rational/state/selection vectors; bounded 63-prerequisite line; metadata sizes and report reservation")

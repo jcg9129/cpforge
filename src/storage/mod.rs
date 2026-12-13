@@ -31,6 +31,7 @@ pub mod inputs;
 pub mod job;
 pub mod job_seq;
 mod lock;
+pub mod outputs;
 pub mod paths;
 pub mod prune;
 mod publish;

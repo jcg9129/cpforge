@@ -13,7 +13,7 @@ fn interactive_request(ready: &ReadyJob<'_>, f: &Fixture, iterations: u64) -> St
         ..crate::config::ConfigRequest::default()
     });
     let check = config.judging().unwrap().unwrap();
-    let PlannedTarget::BuildFree(free) = &ready.planned_target else {
+    let Some(PlannedTarget::BuildFree(free)) = &ready.planned_target else {
         panic!("build-free fixture");
     };
     let base = free.run(ready.dir.join("template").join("cwd")).unwrap();

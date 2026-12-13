@@ -70,14 +70,59 @@ pub(crate) fn run(selected: &Selected, target: &TargetPlan) -> Result<Outcome, E
     fs::create_dir(&staging).map_err(|e| storage::StorageError::io(&staging, e))?;
     guard.create_dir_all(staging.join("files"))?;
     storage::crash::point("submit.staging_created");
-    let files = match copy_files(&guard, &staging.join("files"), selected, target) {
-        Ok(files) => files,
-        Err(error) => {
-            discard(&guard, &staging);
-            return Err(error);
+    let (files, outputs) = if target.output_only.is_some() {
+        let outputs_dir = staging.join("outputs");
+        let outputs = match storage::outputs::submission(&selected.dir, target, &outputs_dir, None)
+        {
+            Ok(outputs) => outputs,
+            Err(error) => {
+                discard(&guard, &staging);
+                return Err(error);
+            }
+        };
+        let result = (|| -> Result<Vec<super::records::File>, Error> {
+            let mut files = Vec::new();
+            for output in &outputs {
+                let crate::report::SubmittedOutput::Captured { bytes, sha256, .. } = &output.state
+                else {
+                    unreachable!("complete submission capture")
+                };
+                let destination = relative(&staging.join("files"), &output.path);
+                guard.create_dir_all(destination.parent().expect("file parent"))?;
+                fs::rename(
+                    outputs_dir.join(format!("{}.out", output.test)),
+                    &destination,
+                )
+                .map_err(|e| Error::Infrastructure(e.to_string()))?;
+                files.push(super::records::File {
+                    path: output.path.clone(),
+                    bytes: *bytes,
+                    sha256: digest_hex(sha256),
+                });
+            }
+            fs::remove_dir(outputs_dir).map_err(|e| Error::Infrastructure(e.to_string()))?;
+            Ok(files)
+        })();
+        match result {
+            Ok(files) => (files, outputs),
+            Err(error) => {
+                discard(&guard, &staging);
+                return Err(error);
+            }
+        }
+    } else {
+        match copy_files(&guard, &staging.join("files"), selected, target) {
+            Ok(files) => (files, Vec::new()),
+            Err(error) => {
+                discard(&guard, &staging);
+                return Err(error);
+            }
         }
     };
     let manifest = Manifest {
+        files_pattern: target.output_only.clone(),
+        mapping: outputs,
+        mapping_cap: target.run.stdout.bytes.value,
         id,
         problem: selected.identity.to_string(),
         created_at,
@@ -375,4 +420,13 @@ fn replace_current(
         storage::crash::point("submit.current_validated");
         Ok(())
     })
+}
+
+pub(super) fn digest_hex(hash: &[u8; 32]) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::with_capacity(64);
+    for byte in hash {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
 }

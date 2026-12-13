@@ -51,6 +51,7 @@ pub struct CapturedSourceCopy {
 
 #[derive(Debug)]
 pub struct CapturedSources {
+    pub(crate) outputs: Vec<crate::storage::outputs::Output>,
     files: Vec<CapturedSourceCopy>,
 }
 impl CapturedSources {
@@ -166,7 +167,10 @@ fn capture_checked(
             sha256: copy.sha256,
         });
     }
-    Ok(CapturedSources { files })
+    Ok(CapturedSources {
+        files,
+        outputs: Vec::new(),
+    })
 }
 
 pub(crate) fn validate_declarations(

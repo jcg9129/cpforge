@@ -23,6 +23,21 @@ pub(crate) fn encode_submit(
         hash.update(file.bytes.to_le_bytes());
     }
     let submission = obj([
+        (
+            "target_kind",
+            s(if manifest.files_pattern.is_some() {
+                "files"
+            } else {
+                "program"
+            }),
+        ),
+        (
+            "files_pattern",
+            manifest
+                .files_pattern
+                .as_ref()
+                .map_or(Value::Null, |p| nsum(p.as_bytes(), 1024)),
+        ),
         ("mode", s("source_copy")),
         ("id", s(&manifest.id)),
         (
@@ -53,7 +68,19 @@ pub(crate) fn encode_submit(
             "bytes",
             u(manifest.files.iter().map(|file| file.bytes).sum()),
         ),
-        ("inputs_sha256", hex(&hash.finalize())),
+        (
+            "inputs_sha256",
+            if let Some(pattern) = &manifest.files_pattern {
+                hex(&crate::storage::outputs::fingerprint(
+                    pattern,
+                    manifest.mapping_cap,
+                    &manifest.mapping,
+                )
+                .ok_or(Error("incomplete submitted mapping"))?)
+            } else {
+                hex(&hash.finalize())
+            },
+        ),
         ("tested", b(false)),
         ("tool_version", Value::Null),
         ("judge", Value::Null),
@@ -62,7 +89,7 @@ pub(crate) fn encode_submit(
         ("test_check", Value::Null),
         ("external_dir", Value::Null),
     ]);
-    bounded(&submission, 17 * 1024)?;
+    bounded(&submission, 20 * 1024)?;
     Ok(encode(&document(
         "submit",
         platform,
@@ -179,6 +206,21 @@ pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
         ),
         ("files_count", n(value.files.len() as u32)),
         ("bytes", u(value.files.iter().map(|file| file.bytes).sum())),
+        (
+            "target_kind",
+            s(if value.files_pattern.is_some() {
+                "files"
+            } else {
+                "program"
+            }),
+        ),
+        (
+            "files_pattern",
+            value
+                .files_pattern
+                .as_ref()
+                .map_or(Value::Null, |p| nsum(p.as_bytes(), 1024)),
+        ),
         ("inputs_sha256", hex(&value.inputs_sha256)),
         ("tested", b(value.tested)),
         ("tool_version", tool),
@@ -205,7 +247,7 @@ pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
             }),
         ),
     ]);
-    bounded(&submission, 17 * 1024)?;
+    bounded(&submission, 20 * 1024)?;
     Ok(submission)
 }
 

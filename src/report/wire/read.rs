@@ -138,6 +138,47 @@ pub fn read_file_io(value: &serde_json::Value) -> Result<crate::report::FileIo> 
 }
 pub fn read_output_file(value: &serde_json::Value) -> Result<crate::report::OutputFile> {
     use crate::report::OutputFile as O;
+    if value.get("source").and_then(serde_json::Value::as_str) == Some("submitted") {
+        use crate::report::SubmittedOutput as S;
+        for key in ["path", "bytes", "sha256", "budget", "os_error"] {
+            member(value, key)?;
+        }
+        let state = match string(member(value, "kind")?)? {
+            "captured" => S::Captured {
+                bytes: read_u64(member(value, "bytes")?)?,
+                sha256: super::roles::read_hash(member(value, "sha256")?)?,
+                path: string(member(value, "path")?)?.into(),
+            },
+            "missing" => S::Missing,
+            "too_large" => S::TooLarge {
+                bytes: read_u64(member(value, "bytes")?)?,
+            },
+            "io_error" => S::IoError {
+                os_error: if member(value, "os_error")?.is_null() {
+                    None
+                } else {
+                    Some(os_error(member(value, "os_error")?)?)
+                },
+            },
+            _ => return Err(Error("invalid submitted output kind")),
+        };
+        let output = O::Submitted {
+            state: Box::new(state),
+            budget: read_u64(member(value, "budget")?)?,
+        };
+        let encoded = super::io::output_file(&output)?;
+        let expected: serde_json::Value = serde_json::from_slice(&super::value::encode(&encoded))
+            .map_err(|_| Error("invalid submitted output"))?;
+        for key in ["path", "bytes", "sha256", "os_error"] {
+            if value.get(key) != expected.get(key) {
+                return Err(Error("invalid submitted output fields"));
+            }
+        }
+        return Ok(output);
+    }
+    if string(member(value, "source")?)? != "collected" {
+        return Err(Error("invalid output source"));
+    }
     let output = match string(member(value, "kind")?)? {
         "collected" => {
             let hex = string(member(value, "sha256")?)?;
@@ -269,6 +310,38 @@ fn validate_file_io_members(value: &serde_json::Value) -> Result<()> {
     {
         return Err(Error("file I/O is only applied to test jobs"));
     }
+    let files = value["target"]["kind"] == "files";
+    if files {
+        let target = &value["target"];
+        let pattern = super::judging::read_text(member(target, "pattern")?, 1024, false)?;
+        if pattern.len != pattern.head.len() as u64 {
+            return Err(Error("truncated file target pattern"));
+        }
+        crate::config::output_only::validate_pattern(
+            std::str::from_utf8(&pattern.head).map_err(|_| Error("invalid file target pattern"))?,
+        )
+        .map_err(Error)?;
+        if target["name"] != "solution"
+            || value["problem"]["kind"] != "output_only"
+            || !value["build"].is_null()
+            || target["build_free"] != true
+            || ["language", "profile", "run_deadline", "io"]
+                .iter()
+                .any(|key| !target[*key].is_null())
+            || target["local_limits"]
+                .as_array()
+                .is_none_or(|v| !v.is_empty())
+        {
+            return Err(Error("file target has program evidence"));
+        }
+        if value["executions"].as_array().is_some_and(|executions| {
+            executions.iter().any(|execution| {
+                matches!(execution["role"]["kind"].as_str(), Some("test" | "build"))
+            })
+        }) {
+            return Err(Error("file target has a solution execution"));
+        }
+    }
     if let Some(tests) = value.get("tests").and_then(serde_json::Value::as_array) {
         for test in tests {
             let output = test
@@ -276,11 +349,51 @@ fn validate_file_io_members(value: &serde_json::Value) -> Result<()> {
                 .filter(|v| !v.is_null())
                 .map(read_output_file)
                 .transpose()?;
-            if output.is_some() != io.as_ref().is_some_and(|io| io.output.is_some()) {
+            if output.is_some() != (files || io.as_ref().is_some_and(|io| io.output.is_some())) {
                 return Err(Error("output-file evidence does not match target I/O"));
             }
-            if io.is_some() {
+            if files {
+                if !member(test, "class")?.is_null()
+                    || !member(test, "solution")?.is_null()
+                    || !matches!(output, Some(crate::report::OutputFile::Submitted { .. }))
+                {
+                    return Err(Error(
+                        "file target has solution evidence or collected output",
+                    ));
+                }
+                if let Some(crate::report::OutputFile::Submitted { state, .. }) = &output {
+                    if let crate::report::SubmittedOutput::Captured { path, .. } = state.as_ref() {
+                        if path.as_str()
+                            != format!("inputs/outputs/{}.out", string(member(test, "id")?)?)
+                        {
+                            return Err(Error("submitted output belongs to another test"));
+                        }
+                    }
+                }
+            } else if matches!(output, Some(crate::report::OutputFile::Submitted { .. })) {
+                return Err(Error("submitted output requires file target"));
+            }
+            if io.is_some() || files {
                 member(test, "output_file")?;
+            }
+            let missing_check =
+                test["check"]["kind"] == "failed" && test["check"]["reason"] == "missing_output";
+            let missing_verdict = test["verdict"]["kind"] == "wrong_answer"
+                && test["verdict"]["reason"] == "missing_output";
+            if missing_check != missing_verdict
+                || (missing_check
+                    && !matches!(&output,
+                    Some(crate::report::OutputFile::Submitted { state, .. })
+                        if matches!(state.as_ref(), crate::report::SubmittedOutput::Missing)))
+            {
+                return Err(Error("missing submitted output does not match verdict"));
+            }
+            if test["verdict"]["kind"] == "output_rejected"
+                && (!files || test["check"]["kind"] != "output_rejected")
+            {
+                return Err(Error(
+                    "output rejection verdict does not match submitted capture",
+                ));
             }
             if let Some(check) = test.get("check").filter(|v| {
                 v.get("kind").and_then(serde_json::Value::as_str) == Some("output_rejected")
@@ -288,11 +401,18 @@ fn validate_file_io_members(value: &serde_json::Value) -> Result<()> {
                 if let crate::report::CheckKind::OutputRejected { reason } =
                     read_output_rejected(check)?
                 {
-                    if output
-                        .as_ref()
-                        .and_then(crate::report::OutputFile::rejection_reason)
-                        != Some(reason)
-                    {
+                    let rejected = match output.as_ref() {
+                        Some(crate::report::OutputFile::Submitted { state, .. })
+                            if matches!(
+                                state.as_ref(),
+                                crate::report::SubmittedOutput::TooLarge { .. }
+                            ) =>
+                        {
+                            Some(crate::report::OutputRejectReason::TooLarge)
+                        }
+                        other => other.and_then(crate::report::OutputFile::rejection_reason),
+                    };
+                    if rejected != Some(reason) {
                         return Err(Error("output rejection does not match collection"));
                     }
                 }
@@ -502,7 +622,7 @@ pub(crate) fn read_job_report(
     Ok(value)
 }
 
-fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result<()> {
+pub(super) fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result<()> {
     job::validate(v)?;
     validate_file_io_members(v)?;
     super::judging::validate_members(v)?;
@@ -538,7 +658,10 @@ fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result<()> {
         }
         let first = read_u32(&test["executions"]["first"])? as usize;
         let count = read_u32(&test["executions"]["count"])? as usize;
-        if count == 0 || first > executions.len() || count > executions.len() - first {
+        if (count == 0 && v["target"]["kind"] != "files")
+            || first > executions.len()
+            || count > executions.len() - first
+        {
             return Err(Error("invalid test execution range"));
         }
     }
@@ -556,7 +679,7 @@ fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result<()> {
             .try_into()
             .map_err(|_| Error("too many judges"))?,
         interactive: !v["target"]["check"]["interactive"].is_null(),
-        output_file: !v["target"]["io"]["output"].is_null(),
+        output_file: v["target"]["kind"] == "files" || !v["target"]["io"]["output"].is_null(),
         overrides: tests.iter().any(|t| !t["check_override"].is_null()),
         named_roles: v["roles"].as_array().map_or(0, |roles| {
             roles.iter().filter(|r| !r["name"].is_null()).count()

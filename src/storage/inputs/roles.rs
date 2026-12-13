@@ -144,6 +144,24 @@ impl JobInputs<'_> {
                 problem_dir,
             )?
         };
+        if target.output_only.is_some() {
+            let catalog = store
+                .catalog()
+                .map_err(|e| FreezeInputsError::Tests(FreezeError::Catalog(e)))?;
+            let mapping = crate::storage::outputs::mapping(target, &catalog)
+                .map_err(|e| FreezeInputsError::Tests(FreezeError::Catalog(e.to_string())))?;
+            let selected: Vec<_> = mapping
+                .into_iter()
+                .filter(|(id, _)| ids.contains(id))
+                .collect();
+            frozen.sources.outputs = crate::storage::outputs::capture(
+                problem_dir,
+                &selected,
+                target.run.stdout.bytes.value,
+                Some(&self.job.dir.join("inputs").join("outputs")),
+                Some(&self.job.budget),
+            );
+        }
         let result = (|| {
             for test in frozen.manifest.entries() {
                 let parsed = test

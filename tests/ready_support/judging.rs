@@ -170,10 +170,10 @@ fn caps_are_phase_three_exit_seven_in_required_precedence() {
             bounds.report_bytes,
             wire::report_reservation(bounds.planned, 1001, 0, None).unwrap()
         );
-        // No aggregates in this plan: 2 * (128 KiB + N * (11 KiB + T)).
+        // No aggregates in this plan: 2 * (160 KiB + N * (11 KiB + T)).
         // The 272 MiB report cap now binds before the execution cap.
         for (output_file, count, expected) in
-            [(false, 9_938, 285_204_480), (true, 9_806, 285_185_280)]
+            [(false, 9_593, 285_201_408), (true, 9_470, 285_185_280)]
         {
             let bounds = plan::validate_test_plan(&target, check, count, 0, output_file).unwrap();
             assert_eq!(bounds.planned, count);
@@ -282,14 +282,14 @@ fn interactive_plans_include_the_connected_pair_and_follow_up_checker() {
     // Four runs per test once a validator is declared, plus the role build.
     let mut with_validator = check.clone();
     with_validator.validator = with_validator.checker.clone();
-    // This fixture has one build, so 4 420 hooks reach the same 8 421-run
-    // boundary as the contract's four-build fixture with 4 417 hooks.
+    // This fixture has one build, so 4 372 hooks reach the same 8 373-run
+    // boundary as the contract's four-build fixture with 4 369 hooks.
     let bounds =
-        plan::validate_test_plan(&target, Some(&with_validator), 1000, 4420, false).unwrap();
-    assert_eq!(bounds.planned, 8421);
-    assert_eq!(bounds.report_bytes, 285_202_432);
+        plan::validate_test_plan(&target, Some(&with_validator), 1000, 4372, false).unwrap();
+    assert_eq!(bounds.planned, 8373);
+    assert_eq!(bounds.report_bytes, 285_210_624);
     assert_eq!(
-        plan::validate_test_plan(&target, Some(&with_validator), 1000, 4421, false).unwrap_err(),
+        plan::validate_test_plan(&target, Some(&with_validator), 1000, 4373, false).unwrap_err(),
         plan::PlanError::ReportCap
     );
     assert_eq!(

@@ -24,6 +24,7 @@ pub struct Problem {
 }
 #[derive(Clone, Debug)]
 pub struct Target {
+    pub pattern: Option<String>,
     pub name: Option<String>,
     pub language: Option<String>,
     pub profile: Option<String>,
@@ -143,7 +144,7 @@ pub struct ReportDetails {
     pub target: Option<Target>,
     pub score: Option<crate::report::AggregateScore>,
     pub judge_fingerprint: Option<[u8; 32]>,
-    pub fingerprints: Option<([u8; 32], [u8; 32])>,
+    pub fingerprints: Option<(Option<[u8; 32]>, [u8; 32])>,
     /// None for jobs that publish no run fact; unfinished ordinary tests use NotAttempted.
     pub fact: Option<Fact>,
     pub hooks: Vec<Hook>,
@@ -205,6 +206,7 @@ pub enum ToolVersion {
 /// Frozen stage submission evidence; artifact testing adds its own evidence.
 #[derive(Clone, Debug)]
 pub struct Submission {
+    pub files_pattern: Option<String>,
     pub tested: bool,
     pub test_check: Option<crate::jobs::CaptureCheck>,
     pub external_dir: Option<(PathBuf, &'static str)>,

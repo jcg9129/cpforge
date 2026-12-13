@@ -538,7 +538,7 @@ fn fixture_command_job(f: &Fixture, count: u32, budget: u64) -> (ReadyJob<'stati
         )
         .unwrap();
     let ready = prepare_job(registered, frozen, &target, f.inputs(&ready_support::Tools)).unwrap();
-    let PlannedTarget::BuildFree(free) = &ready.planned_target else {
+    let Some(PlannedTarget::BuildFree(free)) = &ready.planned_target else {
         panic!("expected a build-free fixture");
     };
     let mut stage = free.run(ready.dir.join("cwd")).unwrap();

@@ -440,7 +440,7 @@ fn all_report_shapes_use_the_contract_reservation() {
                         assert!(shape.test_bound().is_err());
                         continue;
                     }
-                    let t = 3072
+                    let t = 3584
                         + usize::from(validator) * 2560
                         + usize::from(judges) * 11264
                         + usize::from(interactive) * 19456
@@ -454,7 +454,7 @@ fn all_report_shapes_use_the_contract_reservation() {
                     for (n, nt, na) in
                         [(0, 0, 0), (1, 1, 0), (1000, 1000, 1000), (10000, 1000, 999)]
                     {
-                        let bound = 131072 + 11264 * n + t * nt + 256 * na;
+                        let bound = 163840 + 11264 * n + t * nt + 256 * na;
                         assert_eq!(shaped_report_bound(n, nt, na, shape).unwrap(), bound);
                         let reserved = report_reservation(n, nt, na, Some(shape));
                         if 2 * bound > 272 * 1024 * 1024 {
@@ -479,13 +479,13 @@ fn all_report_shapes_use_the_contract_reservation() {
     };
     assert_eq!(
         report_reservation(4004, 1000, 0, Some(shape)).unwrap(),
-        185696256
+        186785792
     );
     assert_eq!(
-        report_reservation(8421, 1000, 0, Some(shape)).unwrap(),
-        285202432
+        report_reservation(8373, 1000, 0, Some(shape)).unwrap(),
+        285210624
     );
-    assert!(report_reservation(8422, 1000, 0, Some(shape)).is_err());
+    assert!(report_reservation(8374, 1000, 0, Some(shape)).is_err());
     for populations in [(0, 0, 0), (1, 1, 0), (10000, 10000, 10000)] {
         let (n, nt, na) = populations;
         assert_eq!(
@@ -494,8 +494,8 @@ fn all_report_shapes_use_the_contract_reservation() {
         );
     }
     assert_eq!(
-        report_reservation(9763, 9763, 9763, None).unwrap(),
-        285_185_536
+        report_reservation(9430, 9430, 9430, None).unwrap(),
+        285_189_120
     );
 }
 #[test]
@@ -514,6 +514,7 @@ fn capture_manifest_has_complete_role_file_lists() {
         &[],
         &[0; 32],
         &roles,
+        &[],
     )
     .unwrap();
     let v = read::read_json(&bytes).unwrap();
@@ -541,6 +542,7 @@ fn capture_manifest_has_complete_role_file_lists() {
             &[],
             &[0; 32],
             &reversed,
+            &[],
         )
         .is_err()
     );

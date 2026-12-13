@@ -397,6 +397,23 @@ impl JobCommand for TestRunCommand {
             self.cases.iter().map(find).collect::<Result<Vec<_>, _>>()?
         };
         if config
+            .problem_kind()
+            .map_err(|e| Error::Config(e.to_string()))?
+            == "output_only"
+        {
+            let selected: std::collections::BTreeSet<_> = entries
+                .iter()
+                .filter(|e| e.enabled)
+                .map(|e| e.id.as_str())
+                .collect();
+            return Ok(catalog
+                .entries
+                .iter()
+                .filter(|e| e.enabled && selected.contains(e.id.as_str()))
+                .map(|e| e.id.clone())
+                .collect());
+        }
+        if config
             .judging()
             .map_err(|e| Error::Config(e.to_string()))?
             .is_some_and(|c| c.grouped())
@@ -552,6 +569,14 @@ impl JobCommand for TestRunCommand {
             summary = summary.with_file_io();
         }
         let mut rendered = summary.render();
+        if data
+            .details
+            .target
+            .as_ref()
+            .is_some_and(|t| t.pattern.is_some())
+        {
+            rendered.push_str(" (output-only)");
+        }
         if data
             .details
             .score
@@ -1237,10 +1262,21 @@ fn plan_invocation(
         .as_ref()
         .is_none_or(|p| p.needs_build.value || p.for_each_test.value)
     {
-        if let Some(presentation) = presentation
+        if presentation
             .as_ref()
-            .filter(|r| !matches!(r.problem_kind.as_str(), "batch" | "interactive"))
+            .is_some_and(|r| r.problem_kind == "output_only")
+            && (command.kind() != JobKind::Test
+                || command.declared_solution().is_some()
+                || named.is_some())
         {
+            return Err(Error::Config("the problem is output-only".into()));
+        }
+        if let Some(presentation) = presentation.as_ref().filter(|r| {
+            !matches!(
+                r.problem_kind.as_str(),
+                "batch" | "interactive" | "output_only"
+            )
+        }) {
             return Err(Error::Config(format!(
                 "problem kind {:?}: build/test/run unsupported in this version",
                 presentation.problem_kind
@@ -1364,9 +1400,14 @@ fn plan_invocation(
             Vec::new(),
         )
     };
-    // Config §9.1.4 under `answer = "file"`, before admission: a refusal
-    // allocates nothing. Preparation repeats the check on the frozen data.
-    if command.kind() == JobKind::Test {
+    // File-set failures decide before answer absence, so their answer policy
+    // is checked against successful captures during preparation.
+    // Other targets retain the ordinary pre-admission answer check.
+    if command.kind() == JobKind::Test
+        && target
+            .as_ref()
+            .is_none_or(|target| target.output_only.is_none())
+    {
         if let Some(check) = config
             .judging()
             .map_err(|e| Error::Config(e.to_string()))?
@@ -1441,12 +1482,26 @@ fn plan_invocation(
             }
         }
     }
+    if let Some(target) = target.as_ref().filter(|t| t.output_only.is_some()) {
+        let selected = selected.as_ref().expect("file target selection");
+        let catalog = TestStore::new(selected.dir.clone())
+            .catalog()
+            .map_err(Error::Workspace)?;
+        let mapping = crate::storage::outputs::mapping(target, &catalog)?;
+        crate::storage::outputs::preflight(
+            &selected.dir,
+            &mapping,
+            &catalog,
+            target.run.stdout.bytes.value,
+        )?;
+    }
     let baseline = Baseline::capture();
     let retention = config
         .retention()
         .map_err(|e| Error::Config(e.to_string()))?;
-    let bindings = if let Some(target) = target.as_ref().filter(|_| {
-        named.as_ref().is_none_or(|p| p.needs_build.value)
+    let bindings = if let Some(target) = target.as_ref().filter(|target| {
+        target.output_only.is_none()
+            && named.as_ref().is_none_or(|p| p.needs_build.value)
             && !replay.as_ref().is_some_and(|r| r.binaries)
     }) {
         let selected = selected.as_ref().expect("target selection");
@@ -1620,7 +1675,7 @@ fn command_request(
     })
 }
 
-fn problem_metadata(selected: &Selected) -> Result<ReportPresentation, Error> {
+pub(crate) fn problem_metadata(selected: &Selected) -> Result<ReportPresentation, Error> {
     let path = selected.dir.join("problem.toml");
     let record = crate::storage::read_user_record(&path, 1, |document| {
         let kind = document.get("problem").and_then(|p| p.get("kind"));

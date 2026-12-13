@@ -598,7 +598,24 @@ pub(crate) fn current_fingerprints(
     store: &TestStore,
 ) -> Result<([u8; 32], [u8; 32]), String> {
     let files = storage::inputs::current_source_files(target, dir).map_err(|e| e.to_string())?;
-    let source = source_fingerprint(&files, target).map_err(|e| e.to_string())?;
+    let source = if let Some(pattern) = &target.output_only {
+        let catalog = store.catalog()?;
+        let mapping = storage::outputs::mapping(target, &catalog).map_err(|e| e.to_string())?;
+        storage::outputs::preflight(dir, &mapping, &catalog, target.run.stdout.bytes.value)
+            .map_err(|e| e.to_string())?;
+        let outputs =
+            storage::outputs::capture(dir, &mapping, target.run.stdout.bytes.value, None, None);
+        if outputs
+            .iter()
+            .any(|o| matches!(o.state, crate::report::SubmittedOutput::TooLarge { .. }))
+        {
+            return Err("submitted output exceeds capture limit".into());
+        }
+        storage::outputs::fingerprint(pattern, target.run.stdout.bytes.value, &outputs)
+            .ok_or("output capture I/O failure")?
+    } else {
+        source_fingerprint(&files, target).map_err(|e| e.to_string())?
+    };
     let mut tests = Vec::new();
     for entry in store.catalog()?.entries.into_iter().filter(|e| e.enabled) {
         let input = dir.join(relative(&entry.input).map_err(|e| e.to_string())?);

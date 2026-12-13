@@ -51,7 +51,7 @@ fn managed_build_and_build_free_bind_only_copies_and_keep_order() {
         f.write("problem/second", "new second");
         assert_eq!(fs::read(&copies[0]).unwrap(), b"old second");
         assert_eq!(fs::read(&copies[1]).unwrap(), b"old first");
-        let args = match &ready.planned_target {
+        let args = match ready.planned_target.as_ref().unwrap() {
             PlannedTarget::Build(pending) => {
                 assert!(pending.output_root().starts_with(dir.join("builds")));
                 pending.expanded_arguments()
@@ -317,7 +317,7 @@ fn build_backed_consumer_also_uses_captured_bindings() {
     .unwrap();
     let copy = ready.sources.source_bindings().remove(0).into_os_string();
     f.write("problem/main.cpp", "edited");
-    let PlannedTarget::Build(pending) = ready.planned_target else {
+    let Some(PlannedTarget::Build(pending)) = ready.planned_target else {
         panic!()
     };
     // Feed build planning a successful producer observation and a real regular output;
@@ -343,7 +343,7 @@ fn managed_build_output_limit_failure_exposes_no_consumer_and_removes_outputs() 
     let mut inputs = f.inputs(&Tools);
     inputs.build_bytes = 1;
     let ready = prepare_build_job(f.job(1 << 20, PrunePolicy::default()), &target, inputs).unwrap();
-    let PlannedTarget::Build(pending) = ready.planned_target else {
+    let Some(PlannedTarget::Build(pending)) = ready.planned_target else {
         panic!()
     };
     let root = pending.output_root().to_owned();

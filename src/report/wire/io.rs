@@ -4,6 +4,36 @@ use crate::report::{CollectionFailure, FileIo, OutputFile};
 
 pub(super) fn test(v: &crate::jobs::engine::TestReport) -> Result<()> {
     use crate::report::{CheckKind, RunClass};
+    if let Some(OutputFile::Submitted { state, .. }) = &v.output_file {
+        if v.class.is_some() {
+            return Err(Error("file target has a solution class"));
+        }
+        if let crate::report::SubmittedOutput::Captured { path, .. } = state.as_ref() {
+            if path.as_str() != format!("inputs/outputs/{}.out", v.frozen.id) {
+                return Err(Error("submitted output belongs to another test"));
+            }
+        }
+    }
+    let missing_check = v
+        .check
+        .as_ref()
+        .is_some_and(|check| matches!(check.kind, CheckKind::MissingOutput));
+    let missing_verdict = v.verdict == Some(crate::report::TestVerdict::MissingOutput);
+    if missing_check != missing_verdict
+        || (missing_check
+            && !matches!(&v.output_file, Some(OutputFile::Submitted { state, .. })
+            if matches!(state.as_ref(), crate::report::SubmittedOutput::Missing)))
+    {
+        return Err(Error("missing submitted output does not match verdict"));
+    }
+    if v.verdict == Some(crate::report::TestVerdict::OutputRejected)
+        && !matches!(&v.output_file, Some(OutputFile::Submitted { state, .. })
+            if matches!(state.as_ref(), crate::report::SubmittedOutput::TooLarge { .. }))
+    {
+        return Err(Error(
+            "output rejection verdict does not match submitted capture",
+        ));
+    }
     let large = matches!(v.output_file, Some(OutputFile::TooLarge { .. }));
     match &v.class {
         Some(RunClass::OutputBudget { streams }) if streams.output_file != large => {
@@ -21,6 +51,18 @@ pub(super) fn test(v: &crate::jobs::engine::TestReport) -> Result<()> {
         ..
     }) = &v.check
     {
+        if let Some(OutputFile::Submitted { state, .. }) = &v.output_file {
+            if v.class.is_some()
+                || !matches!(
+                    state.as_ref(),
+                    crate::report::SubmittedOutput::TooLarge { .. }
+                )
+                || *reason != crate::report::OutputRejectReason::TooLarge
+            {
+                return Err(Error("submitted rejection does not match capture"));
+            }
+            return Ok(());
+        }
         if v.output_file
             .as_ref()
             .and_then(OutputFile::rejection_reason)
@@ -51,7 +93,47 @@ pub(super) fn config(v: &FileIo) -> Result<Value> {
 }
 
 pub(super) fn output_file(v: &OutputFile) -> Result<Value> {
-    let mut fields = vec![("kind", s(v.wire_token()))];
+    if let OutputFile::Submitted { state, budget } = v {
+        use crate::report::SubmittedOutput as S;
+        if *budget == u64::MAX {
+            return Err(Error("submitted capture cap cannot overflow its probe"));
+        }
+        let (path, bytes, hash, error) = match state.as_ref() {
+            S::Captured {
+                path,
+                bytes,
+                sha256,
+            } => {
+                let test = path
+                    .strip_prefix("inputs/outputs/")
+                    .and_then(|s| s.strip_suffix(".out"))
+                    .ok_or(Error("invalid submitted output path"))?;
+                ident(test)?;
+                if *bytes > *budget {
+                    return Err(Error("captured output exceeds cap"));
+                }
+                (s(path), u(*bytes), hex(sha256), Value::Null)
+            }
+            S::TooLarge { bytes } => {
+                if budget.checked_add(1) != Some(*bytes) {
+                    return Err(Error("invalid output oversize probe"));
+                }
+                (Value::Null, u(*bytes), Value::Null, Value::Null)
+            }
+            S::IoError { os_error } => (Value::Null, Value::Null, Value::Null, opt(*os_error, i)),
+            S::Missing => (Value::Null, Value::Null, Value::Null, Value::Null),
+        };
+        return Ok(obj([
+            ("source", s("submitted")),
+            ("kind", s(state.wire_token())),
+            ("path", path),
+            ("bytes", bytes),
+            ("sha256", hash),
+            ("budget", u(*budget)),
+            ("os_error", error),
+        ]));
+    }
+    let mut fields = vec![("source", s("collected")), ("kind", s(v.wire_token()))];
     match v {
         OutputFile::Collected {
             bytes,

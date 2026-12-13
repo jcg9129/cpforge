@@ -81,7 +81,7 @@ async fn records(
     fake: &mut Injected,
 ) -> Vec<RetirementRun> {
     let mut records = Vec::new();
-    let free = match &ready.planned_target {
+    let free = match ready.planned_target.as_ref().unwrap() {
         PlannedTarget::BuildFree(free) => free,
         PlannedTarget::Build(_) => panic!("injected Python role needs no build"),
     };
