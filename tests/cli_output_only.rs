@@ -623,7 +623,7 @@ fn judge_builds_use_frozen_files_and_compare_overrides_do_not_run_checkers() {
     // unsandboxed; use it only to mutate the live output after capture.
     let live_path = f.path("problems/p/outputs/b.out");
     let live = toml_edit::Value::from(live_path.to_str().unwrap());
-    f.write("cpforge.toml", format!("{workspace}\n[languages.judge]\nextensions=['judge']\nsources=['judge.sh']\nartifacts={{file='judge.sh'}}\n[languages.judge.build]\nargv=['sh','-c','cp \"$1\" \"$2\" && printf no > \"$CPF_TEST_LIVE_OUTPUT\"','copy','{{source}}','{{artifact}}']\nenv={{CPF_TEST_LIVE_OUTPUT={live}}}\n[languages.judge.run]\nargv=['sh','{{artifact}}']\n"));
+    f.write("cpforge.toml", format!("{workspace}\n[languages.judge]\nextensions=['judge']\nsources=['judge.sh']\nartifacts={{file='judge.sh'}}\n[languages.judge.build]\nargv=['sh','-c','cp \"$1\" \"$2\" && printf no > \"$TEST_LIVE_OUTPUT\"','copy','{{source}}','{{artifact}}']\nenv={{TEST_LIVE_OUTPUT={live}}}\n[languages.judge.run]\nargv=['sh','{{artifact}}']\n"));
     f.write("problems/p/judge.sh", "cmp \"$2\" \"$3\"\n");
     f.catalog("check={compare={exact=true}}");
     let report = f.test(0).unwrap();
