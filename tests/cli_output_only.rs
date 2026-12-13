@@ -345,6 +345,49 @@ fn disabled_files_are_ignored_and_custom_mapping_captures_only_the_selection() {
     assert_eq!(report["tests"][0]["id"], "b");
 }
 
+#[test]
+fn selecting_disabled_output_only_tests_refuses_before_admission() {
+    for cases in [&["a"][..], &["b", "a"], &["a", "b"]] {
+        let f = Fixture::new("");
+        let catalog = fs::read_to_string(f.path("problems/p/tests.toml")).unwrap();
+        f.write(
+            "problems/p/tests.toml",
+            catalog.replace("enabled=true", "enabled=false"),
+        );
+        let mut args = vec!["test", "--json"];
+        for &case in cases {
+            args.extend(["--case", case]);
+        }
+        let out = f.run(&args, if cfg!(windows) { 10 } else { 7 });
+        let refusal: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(refusal["job"].is_null());
+        assert_eq!(refusal["outcome"], "refused");
+        f.no_job();
+        if cfg!(windows) {
+            continue;
+        }
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert!(message.contains("disabled output-only tests"), "{message}");
+        assert!(message.contains("no output path to judge"), "{message}");
+        let disabled = if cases.len() == 1 { "a" } else { "a, b" };
+        assert!(message.contains(&format!(": {disabled}")), "{message}");
+    }
+    let f = Fixture::new("");
+    let catalog = fs::read_to_string(f.path("problems/p/tests.toml")).unwrap();
+    f.write(
+        "problems/p/tests.toml",
+        catalog.replacen("enabled=true", "enabled=false", 1),
+    );
+    let out = f.run(
+        &["test", "--case", "b", "--case", "a", "--json"],
+        if cfg!(windows) { 10 } else { 7 },
+    );
+    if !cfg!(windows) {
+        assert!(String::from_utf8_lossy(&out.stderr).contains(": a"));
+    }
+    f.no_job();
+}
+
 #[cfg(unix)]
 #[test]
 fn links_and_hard_link_aliases_are_refused_even_outside_the_selection() {

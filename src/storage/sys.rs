@@ -128,7 +128,7 @@ pub(super) fn open_pinned_dir(path: &Path) -> io::Result<File> {
 }
 
 /// Identity read from an opened object, independent of its current name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Identity(pub(super) u64, pub(super) u64);
 
 pub(super) fn identity(file: &File) -> io::Result<Identity> {

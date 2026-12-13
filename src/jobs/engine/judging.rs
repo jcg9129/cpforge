@@ -147,34 +147,17 @@ pub(super) fn finish_test(
         Some(crate::config::CheckOverride::Checker(name)) => Some(name.as_str()),
         _ => None,
     };
-    // A test's executions are contiguous and this is called at its boundary.
-    // Inspect only that suffix, including for comparison-only jobs.
-    let runs: Vec<_> = if submitted.is_some() {
-        executions
-            .iter()
-            .filter(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
-            .collect()
-    } else {
-        let mut runs: Vec<_> = executions
-            .iter()
-            .rev()
-            .take_while(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
-            .collect();
-        runs.reverse();
-        runs
-    };
+    // The caller supplies only this test's contiguous executions.
+    let runs = executions;
     let solution = runs
         .iter()
-        .find(|e| matches!(e.plan.role, Role::Test { .. }))
-        .copied();
+        .find(|e| matches!(e.plan.role, Role::Test { .. }));
     let validator = runs
         .iter()
-        .find(|e| matches!(e.plan.role, Role::Validator { .. }))
-        .copied();
+        .find(|e| matches!(e.plan.role, Role::Validator { .. }));
     let checker = runs
         .iter()
-        .find(|e| matches!(e.plan.role, Role::Checker { .. }))
-        .copied();
+        .find(|e| matches!(e.plan.role, Role::Checker { .. }));
     let profile = |role| {
         roles
             .iter()
@@ -392,7 +375,7 @@ pub(super) fn display(
         .and_then(|judge| {
             r::JudgedDisplayEvidence::from_judge(
                 judge,
-                executions
+                executions[first..first + count]
                     .iter()
                     .find(|e| e.plan.index == judge.execution)
                     .and_then(|e| e.result.class.clone()),

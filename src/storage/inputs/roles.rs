@@ -150,9 +150,11 @@ impl JobInputs<'_> {
                 .map_err(|e| FreezeInputsError::Tests(FreezeError::Catalog(e)))?;
             let mapping = crate::storage::outputs::mapping(target, &catalog)
                 .map_err(|e| FreezeInputsError::Tests(FreezeError::Catalog(e.to_string())))?;
+            let selected_ids: std::collections::BTreeSet<_> =
+                ids.iter().map(|id| id.as_str()).collect();
             let selected: Vec<_> = mapping
                 .into_iter()
-                .filter(|(id, _)| ids.contains(id))
+                .filter(|(id, _)| selected_ids.contains(id.as_str()))
                 .collect();
             frozen.sources.outputs = crate::storage::outputs::capture(
                 problem_dir,

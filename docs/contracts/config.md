@@ -1761,8 +1761,9 @@ component, no same-file aliases among existing outputs (including hard
 links), and the selected test/report caps; the capture cap must be ≤u64::MAX−1
 so its one-byte oversize probe cannot overflow. It does not require outputs to
 exist: absence is a judged failure. There is no fallback basename lookup.
-Unregistered or disabled tests add no file to the captured set. Capture
-occurs once, before any role build/run, under E §5.7 / S §7; the per-file
+Unregistered or disabled tests add no file to the captured set.
+Selecting a disabled test of an output-only problem with `--case` refuses before admission (7), naming the disabled tests; it has no output path to judge.
+Capture occurs once, before any role build/run, under E §5.7 / S §7; the per-file
 limit is the effective run stdout cap (default 64 MiB), even though no
 solution runs. Compute it from global `[run] stdout_cap` (CLI has no
 output-cap flag), or the run default when absent; no unused language stage

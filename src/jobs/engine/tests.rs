@@ -137,6 +137,7 @@ struct Fake {
     behavior: VecDeque<Behavior>,
     runs: Vec<RunId>,
     entered: Option<oneshot::Sender<()>>,
+    entered_run: Option<&'static str>,
     resume: Option<oneshot::Receiver<()>>,
     /// Cancel the job and report preparation as interrupted, as the creation
     /// thread does when cancellation stops it before the first mkdir.
@@ -181,8 +182,10 @@ impl Executor for Fake {
                 self.runs.push(run.clone());
             }
             assert_eq!(spec.resolved.cwd, spec.directory.join("cwd"));
-            if let Some(entered) = self.entered.take() {
-                let _ = entered.send(());
+            if self.entered_run.is_none_or(|run| spec.run.as_str() == run) {
+                if let Some(entered) = self.entered.take() {
+                    let _ = entered.send(());
+                }
             }
             if let Some(resume) = self.resume.take() {
                 resume.await.unwrap();
@@ -449,6 +452,95 @@ fn cancellation_between_tests_preserves_finalized_first_test() {
         }
     );
     assert_eq!(report.data().result.verdict, JobVerdict::Cancelled);
+}
+
+#[test]
+fn output_only_cancellation_preserves_completed_checker_and_captured_comparison() {
+    run_test(move || async move {
+        let f = Fixture::new();
+        f.write("cpforge.toml", "schema=1\n[languages.judge]\nextensions=['judge']\nbuild=false\n[languages.judge.run]\nargv=['unused','{source}']\n");
+        f.write("problem/checker.judge", "checker source\n");
+        f.write("problem/problem.toml", "schema=1\n[problem]\nid='local:p'\nkind='output_only'\n[check]\nkind='checker'\nchecker={sources=['checker.judge'],language='judge',profile='simple'}\nscoring={points=true,scale=100}\n");
+        let mut catalog = String::from("schema=1\n");
+        let mut ids = Vec::new();
+        for id in ["a", "b", "c", "d"] {
+            catalog.push_str(&format!("[[test]]\nid='{id}'\ninput='tests/{id}.in'\nanswer='tests/{id}.ans'\norigin='custom'\nenabled=true\n"));
+            if id == "c" {
+                catalog.push_str("check={compare={exact=true}}\n");
+            }
+            f.write(&format!("problem/tests/{id}.in"), "input\n");
+            f.write(&format!("problem/tests/{id}.ans"), "yes\n");
+            f.write(&format!("problem/outputs/{id}.out"), "yes\n");
+            ids.push(crate::names::Identifier::new(id).unwrap());
+        }
+        f.write("problem/tests.toml", &catalog);
+        let config = crate::config::load_config(&crate::config::ConfigRequest {
+            environment: crate::config::Environment::default(),
+            platform: crate::config::Platform::host(),
+            current_dir: f.0.clone(),
+            config_path: Some(f.path("user.toml")),
+            workspace_root: Some(f.0.clone()),
+            problem_file: Some(f.path("problem/problem.toml")),
+            operation: crate::config::Operation::Test,
+            ..crate::config::ConfigRequest::default()
+        });
+        let target = Box::new(config.target().unwrap());
+        let registered = f.job(256 << 20, PrunePolicy::default());
+        let frozen = registered
+            .inputs()
+            .freeze_judged(
+                &f.store(),
+                &ids,
+                &target,
+                config.judging().unwrap().unwrap(),
+                &f.path("problem"),
+            )
+            .unwrap();
+        let mut inputs = f.inputs(&Tools);
+        inputs.report.problem_kind = "output_only".into();
+        let ready = Box::new(prepare_job(registered, frozen, &target, inputs).unwrap());
+        let engine = Engine::new(
+            *ready,
+            JobRequest::Test {
+                comparator: Comparator::Exact,
+            },
+        )
+        .unwrap();
+        let cancel = engine.cancellation();
+        let (entered, second_checker) = oneshot::channel();
+        let mut fake = Fake {
+            entered: Some(entered),
+            entered_run: Some("r00001"),
+            ..Fake::with([Behavior::Exit(0), Behavior::WaitCancel])
+        };
+        let (report, ()) = tokio::join!(run(engine, &mut fake), async {
+            second_checker.await.unwrap();
+            cancel.request_cancel(CancelSource::Api);
+        });
+        let data = report.data();
+        assert_eq!(data.result.verdict, JobVerdict::Cancelled);
+        assert_eq!(data.executions[0].result.class, Some(RunClass::ExitedZero));
+        assert_eq!(data.executions[1].result.class, Some(RunClass::Cancelled));
+        assert_eq!(
+            data.executions[2].result.coverage,
+            Coverage::Skipped {
+                reason: SkipReason::Cancelled,
+            }
+        );
+        assert_eq!(data.tests.len(), 4);
+        for (test, (first, count, verdict, score)) in data.tests.iter().zip([
+            (0, 1, report::TestVerdict::Passed, Some("100")),
+            (1, 1, report::TestVerdict::Cancelled, None),
+            (2, 0, report::TestVerdict::Passed, Some("100")),
+            (2, 1, report::TestVerdict::Cancelled, None),
+        ]) {
+            assert_eq!(test.first_execution, first);
+            assert_eq!(test.execution_count, count);
+            assert_eq!(test.verdict.as_ref(), Some(&verdict));
+            assert_eq!(test.score.map(|score| score.to_string()).as_deref(), score);
+            assert!(test.class.is_none());
+        }
+    });
 }
 
 #[test]

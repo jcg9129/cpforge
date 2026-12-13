@@ -401,15 +401,12 @@ impl JobCommand for TestRunCommand {
             .map_err(|e| Error::Config(e.to_string()))?
             == "output_only"
         {
-            let selected: std::collections::BTreeSet<_> = entries
-                .iter()
-                .filter(|e| e.enabled)
-                .map(|e| e.id.as_str())
-                .collect();
+            let selected: std::collections::BTreeSet<_> =
+                entries.iter().map(|e| e.id.as_str()).collect();
             return Ok(catalog
                 .entries
                 .iter()
-                .filter(|e| e.enabled && selected.contains(e.id.as_str()))
+                .filter(|e| selected.contains(e.id.as_str()))
                 .map(|e| e.id.clone())
                 .collect());
         }
@@ -1488,6 +1485,22 @@ fn plan_invocation(
             .catalog()
             .map_err(Error::Workspace)?;
         let mapping = crate::storage::outputs::mapping(target, &catalog)?;
+        if command.kind() == JobKind::Test {
+            let selected_ids: std::collections::BTreeSet<_> =
+                tests.iter().map(Identifier::as_str).collect();
+            let disabled: Vec<_> = catalog
+                .entries
+                .iter()
+                .filter(|entry| !entry.enabled && selected_ids.contains(entry.id.as_str()))
+                .map(|entry| entry.id.to_string())
+                .collect();
+            if !disabled.is_empty() {
+                return Err(Error::Config(format!(
+                    "disabled output-only tests have no output path to judge: {}",
+                    disabled.join(", ")
+                )));
+            }
+        }
         crate::storage::outputs::preflight(
             &selected.dir,
             &mapping,

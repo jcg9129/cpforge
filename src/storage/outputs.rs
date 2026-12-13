@@ -1,4 +1,5 @@
 //! Bounded, no-follow submitted file capture shared by judging and submission.
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -87,7 +88,7 @@ pub(crate) fn preflight(
             "output capture cap must be at most u64::MAX - 1".into(),
         ));
     }
-    let mut seen = Vec::new();
+    let mut seen = BTreeMap::new();
     for (test, path) in mapping {
         let mut current = root.to_owned();
         let components: Vec<_> = path.split('/').collect();
@@ -113,7 +114,7 @@ pub(crate) fn preflight(
         }
         if let Ok(file) = open(root, path) {
             if let Ok(identity) = super::sys::identity(&file) {
-                if let Some((_, first)) = seen.iter().find(|(other, _)| *other == identity) {
+                if let Some(first) = seen.get(&identity) {
                     let origin = |id: &Identifier| {
                         catalog
                             .entries
@@ -129,7 +130,7 @@ pub(crate) fn preflight(
                         origin(test)
                     )));
                 }
-                seen.push((identity, test.clone()));
+                seen.insert(identity, test.clone());
             }
         }
     }
@@ -204,7 +205,7 @@ pub(crate) fn capture(
     budget: Option<&Arc<JobBudget>>,
 ) -> Vec<Output> {
     let mut stopped = false;
-    let mut identities = Vec::new();
+    let mut identities = BTreeSet::new();
     mapping
         .iter()
         .map(|(test, path)| {
@@ -238,7 +239,7 @@ fn capture_one(
     cap: u64,
     destination: Option<&Path>,
     budget: Option<&Arc<JobBudget>>,
-    identities: &mut Vec<super::sys::Identity>,
+    identities: &mut BTreeSet<super::sys::Identity>,
 ) -> io::Result<SubmittedOutput> {
     #[cfg(feature = "storage-test-hooks")]
     super::crash::judge_fault("submitted_permission")?;
@@ -248,12 +249,11 @@ fn capture_one(
         Err(e) => return Err(e),
     };
     let identity = super::sys::identity(&input)?;
-    if identities.contains(&identity) {
+    if !identities.insert(identity) {
         return Err(io::Error::other(
             "submitted outputs became aliases during capture",
         ));
     }
-    identities.push(identity);
     capture_opened(input, root, path, test, cap, destination, budget)
 }
 
@@ -412,7 +412,7 @@ pub(crate) fn submission(
     preflight(root, &mapping, &catalog, target.run.stdout.bytes.value)?;
     let mut outputs = Vec::with_capacity(mapping.len());
     let mut total = 0;
-    let mut identities = Vec::new();
+    let mut identities = BTreeSet::new();
     for (test, path) in &mapping {
         // Include the total artifact cap in the streaming probe as well. A
         // rejected submission never fingerprints this smaller probe limit.
@@ -570,6 +570,43 @@ mod tests {
     }
 
     #[test]
+    fn ten_thousand_outputs_keep_mapping_order_and_reject_a_late_alias() {
+        let root = Directory::new();
+        let mapping: Vec<_> = (0..10_000)
+            .map(|index| {
+                let test = Identifier::new(format!("t{index}")).unwrap();
+                let path = format!("{test}.out");
+                fs::write(root.0.join(&path), b"ok").unwrap();
+                (test, path)
+            })
+            .collect();
+        let outputs = capture(&root.0, &mapping, 4, None, None);
+        assert_eq!(outputs.len(), mapping.len());
+        for (output, (test, path)) in outputs.iter().zip(&mapping) {
+            assert_eq!(&output.test, test);
+            assert_eq!(&output.path, path);
+            assert!(matches!(
+                output.state,
+                SubmittedOutput::Captured { bytes: 2, .. }
+            ));
+        }
+        let last = root.0.join(&mapping[9_999].1);
+        fs::remove_file(&last).unwrap();
+        fs::hard_link(root.0.join(&mapping[0].1), last).unwrap();
+        let outputs = capture(&root.0, &mapping, 4, None, None);
+        assert!(
+            outputs[..9_999]
+                .iter()
+                .all(|output| matches!(output.state, SubmittedOutput::Captured { .. }))
+        );
+        assert!(matches!(
+            outputs[9_999].state,
+            SubmittedOutput::IoError { .. }
+        ));
+        assert!(fingerprint("{test}.out", 4, &outputs).is_none());
+    }
+
+    #[test]
     fn unchecked_capture_cap_fails_without_a_partial_copy() {
         let root = Directory::new();
         fs::write(root.0.join("a.out"), b"ok").unwrap();
@@ -649,7 +686,7 @@ mod tests {
     fn files_becoming_aliases_during_capture_are_infrastructure() {
         let root = Directory::new();
         fs::write(root.0.join("a.out"), b"ok").unwrap();
-        let mut identities = Vec::new();
+        let mut identities = BTreeSet::new();
         assert!(matches!(
             capture_one(
                 &root.0,

@@ -1105,8 +1105,9 @@ cancellation arbitration:
 | captured output, effective compare/checker | ordinary batch final check | `passed`, `wrong_answer`, `presentation_error`, `scored`, `checker_failed`, `unchecked` or infrastructure as usual |
 
 Missing/oversized observations decide before answer absence. `output_rejected`
-is a new **test verdict only**, distinct from §2.15's file-I/O check outcome
-and its solution `output_budget` class. It is a complete judged failure,
+is a new verdict (a test verdict, and a job verdict by precedence 11a of
+§2), distinct from §2.15's file-I/O check kind and from the solution
+`output_budget` class. It is a complete judged failure,
 exits 1 and contributes fraction zero to groups; missing WA does likewise.
 For points, these two failures have `score: "0"`, not a missing score.
 Other missing-score/incomplete rules are unchanged. A checker is skipped

@@ -797,6 +797,16 @@ impl<'probe> Engine<'probe> {
             .capture_report
             .as_ref()
             .map_or(&[][..], |c| c.outputs.as_slice());
+        let submitted_by_test: std::collections::BTreeMap<_, _> = submitted
+            .iter()
+            .enumerate()
+            .map(|(ordinal, output)| (output.test.as_str(), (ordinal, output)))
+            .collect();
+        // Capture stops at its first I/O failure; later observations only
+        // carry the closed-admission marker.
+        let capture_failure = submitted
+            .iter()
+            .position(|output| matches!(output.state, report::SubmittedOutput::IoError { .. }));
         let mut admission_closed = false;
         let mut admission_closed_from_test = None;
         let mut stopped = false;
@@ -872,11 +882,11 @@ impl<'probe> Engine<'probe> {
                 crate::storage::crash::barrier("command.between_iterations");
             }
             let capture_closed = planned.test.as_ref().is_some_and(|test| {
-                submitted
-                    .iter()
-                    .take_while(|o| o.test != test.id)
-                    .chain(submitted.iter().find(|o| o.test == test.id))
-                    .any(|o| matches!(o.state, report::SubmittedOutput::IoError { .. }))
+                capture_failure.is_some_and(|failure| {
+                    submitted_by_test
+                        .get(test.id.as_str())
+                        .is_none_or(|(ordinal, _)| *ordinal >= failure)
+                })
             });
             let earlier_retention_refusal = admission_closed || capture_closed;
             #[cfg(any(test, feature = "storage-test-hooks"))]
@@ -908,11 +918,10 @@ impl<'probe> Engine<'probe> {
             {
                 matches!(planned.role, Role::Checker { .. })
                     && planned.test.as_ref().is_some_and(|test| {
-                        submitted
-                            .iter()
-                            .find(|o| o.test == test.id)
-                            .is_none_or(|o| {
-                                !matches!(o.state, report::SubmittedOutput::Captured { .. })
+                        submitted_by_test
+                            .get(test.id.as_str())
+                            .is_none_or(|(_, output)| {
+                                !matches!(output.state, report::SubmittedOutput::Captured { .. })
                             })
                     })
             } else {
@@ -1414,10 +1423,15 @@ impl<'probe> Engine<'probe> {
                         .peek()
                         .is_none_or(|next| next.test.as_ref().is_none_or(|next| next.id != t.id))
             }) {
+                let own_count = executions
+                    .iter()
+                    .rev()
+                    .take_while(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
+                    .count();
                 let test_report = judging::finish_test(
                     &context,
                     test,
-                    &executions,
+                    &executions[executions.len() - own_count..],
                     comparator.as_ref().expect("test comparator"),
                     details
                         .target
@@ -1468,21 +1482,25 @@ impl<'probe> Engine<'probe> {
                 .as_ref()
                 .and_then(|t| t.check.as_ref())
                 .expect("file-set check");
-            let mut first = executions.iter().filter(|e| e.plan.test.is_none()).count() as u32;
+            let mut runs_by_test = std::collections::BTreeMap::new();
+            let mut first = 0;
+            for (index, execution) in executions.iter().enumerate() {
+                if let Some(test) = &execution.plan.test {
+                    let range = runs_by_test.entry(test.id.as_str()).or_insert(index..index);
+                    range.end = index + 1;
+                } else {
+                    first += 1;
+                }
+            }
             for (ordinal, test) in ready.manifest.entries().iter().enumerate() {
-                let output = submitted
-                    .iter()
-                    .find(|o| o.test == test.id)
+                let (_, output) = submitted_by_test
+                    .get(test.id.as_str())
                     .expect("selected output capture");
-                let own_runs: Vec<_> = executions
-                    .iter()
-                    .filter(|e| e.plan.test.as_ref().is_some_and(|t| t.id == test.id))
-                    .collect();
+                let own_runs = runs_by_test
+                    .get(test.id.as_str())
+                    .map_or(&[][..], |range| &executions[range.clone()]);
                 // The first capture failure is infrastructure evidence even if
                 // cancellation or a judge build failure subsequently occurs.
-                let capture_failure = submitted.iter().position(|output| {
-                    matches!(output.state, report::SubmittedOutput::IoError { .. })
-                });
                 let infrastructure =
                     own_runs
                         .iter()
@@ -1498,15 +1516,17 @@ impl<'probe> Engine<'probe> {
                         });
                 let skip = if capture_failure == Some(ordinal) || infrastructure {
                     None
-                } else if cancel.lock().intent.is_some() {
+                } else if own_runs.first().is_some_and(|execution| {
+                    execution.result.coverage
+                        == Coverage::Skipped {
+                            reason: SkipReason::Cancelled,
+                        }
+                }) {
                     Some(SkipReason::Cancelled)
                 } else if !builds_succeeded {
                     Some(SkipReason::BuildNotSucceeded)
                 } else if admission_closed_from_test.is_some_and(|first| ordinal >= first)
-                    || submitted
-                        .iter()
-                        .take_while(|o| o.test != test.id)
-                        .any(|o| matches!(o.state, report::SubmittedOutput::IoError { .. }))
+                    || capture_failure.is_some_and(|failure| ordinal > failure)
                 {
                     Some(SkipReason::AdmissionClosed)
                 } else {
@@ -1523,7 +1543,7 @@ impl<'probe> Engine<'probe> {
                 let test_report = judging::finish_test(
                     &context,
                     test.clone(),
-                    &executions,
+                    own_runs,
                     comparator.as_ref().expect("file comparator"),
                     config,
                     &details.roles,
@@ -1547,6 +1567,7 @@ impl<'probe> Engine<'probe> {
                 tests.push(test_report);
             }
         }
+        drop(submitted_by_test);
         if let Some(mut request) = stress {
             if let Some(saver) = &mut request.saver {
                 saver.builds(&executions);
