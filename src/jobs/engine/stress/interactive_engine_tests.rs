@@ -53,11 +53,12 @@ fn interactive_request_for(
         "printf '0\\n'"
     });
     if shrinking {
-        let crate::exec::ResolvedCommand::Argv { args, .. } = &mut generator.value.command else {
+        let crate::exec::ResolvedCommand::Argv { args, .. } = &mut generator.value_mut().command
+        else {
             panic!("argv");
         };
         args.push("0".into());
-        generator.value.size_arguments = vec![(3, vec![None])];
+        generator.value_mut().size_arguments = vec![(3, vec![None])];
     }
     let templates = BatchTemplates::new(
         generator,

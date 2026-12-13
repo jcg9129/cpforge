@@ -213,6 +213,12 @@ pub struct RunTemplate<T> {
 }
 
 impl<T> RunTemplate<T> {
+    /// Engine tests adjust a resolved template's command after construction.
+    #[cfg(test)]
+    pub(crate) fn value_mut(&mut self) -> &mut T {
+        &mut self.value
+    }
+
     pub fn new(value: T, stdout_cap: u64, stderr_cap: u64) -> Result<Self, AdmissionError> {
         Ok(Self {
             value,
