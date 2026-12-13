@@ -120,7 +120,6 @@ fn size_configuration_refusals_create_no_job() {
         "size={min=1}",
         "size={min=1,max=2,extra=1}",
         "size={min='1',max=2}",
-        "size={min=1,max=9223372036854775808}",
         "shrink_seeds=65",
         "shrink_attempts=0",
         "shrink_attempts=1001",
@@ -134,6 +133,13 @@ fn size_configuration_refusals_create_no_job() {
         f.run(&["stress", "--json"], 7);
         f.unchanged(&seq);
     }
+    // 2^63 is not a TOML integer: the problem file itself is malformed, a
+    // workspace error before any configuration phase runs.
+    let f = Fixture::new();
+    configure(&f, "size={min=1,max=9223372036854775808}");
+    let seq = fs::read(f.path(".cpforge/job-seq")).unwrap();
+    f.run(&["stress", "--json"], 8);
+    f.unchanged(&seq);
     let f = Fixture::new();
     f.problem("", "", "size={min=1,max=100}"); // generator has no placeholder
     f.run(&["stress", "--json"], 7);

@@ -214,7 +214,7 @@ pub struct RunTemplate<T> {
 
 impl<T> RunTemplate<T> {
     /// Engine tests adjust a resolved template's command after construction.
-    #[cfg(test)]
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn value_mut(&mut self) -> &mut T {
         &mut self.value
     }
