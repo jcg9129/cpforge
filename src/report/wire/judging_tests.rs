@@ -338,6 +338,211 @@ fn grouped_metadata_vectors_fit_the_amended_size_rows() {
 }
 
 #[test]
+fn grouped_reports_require_aggregates_for_nonempty_and_empty_selections() {
+    let groups = [score_group("g", &["a"], &[])];
+    for scoring in group_scoring_modes() {
+        for selected in [true, false] {
+            let valid = group_report(scoring, &groups, selected);
+            read::read_document_kind(&serde_json::to_vec(&valid).unwrap()).unwrap();
+
+            let mut invalid = valid.clone();
+            invalid["result"]["score"] = serde_json::Value::Null;
+            assert!(read::read_document_kind(&serde_json::to_vec(&invalid).unwrap()).is_err());
+
+            // A non-group aggregate cannot stand in for the required rows.
+            let mut invalid = valid.clone();
+            invalid["result"]["score"]["groups"] = serde_json::Value::Null;
+            invalid["result"]["score"]["selection"] = serde_json::Value::Null;
+            if selected {
+                invalid["result"]["score"]["aggregation"] = "sum".into();
+            }
+            assert!(read::read_document_kind(&serde_json::to_vec(&invalid).unwrap()).is_err());
+
+            for aggregation in [r::Aggregation::Sum, r::Aggregation::Min] {
+                let mut invalid = valid.clone();
+                let non_group = match scoring {
+                    r::Scoring::Groups => r::Scoring::PassFail,
+                    r::Scoring::Points { scale, .. } => r::Scoring::Points { scale, aggregation },
+                    _ => unreachable!(),
+                };
+                invalid["target"]["check"]["scoring"] = serde_json::to_value(non_group).unwrap();
+                assert!(read::read_document_kind(&serde_json::to_vec(&invalid).unwrap()).is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn grouped_incomplete_totals_require_support_and_exact_selected_missing_counts() {
+    let complete = [score_group("g", &["a"], &[])];
+    let cut = [score_group("g", &["a", "b"], &[])];
+    let dependency = [
+        score_group("gate", &["b"], &[]),
+        score_group("dependent", &["a"], &["gate"]),
+    ];
+    for scoring in group_scoring_modes() {
+        let valid = group_report(scoring, &complete, true);
+        // Full rows cannot produce an incomplete total, regardless of count.
+        for missing in [0, 1] {
+            let mut invalid = valid.clone();
+            make_incomplete(&mut invalid, missing);
+            assert!(read::read_aggregate_score(&invalid["result"]["score"]).is_err());
+        }
+
+        // A cut group alone is excluded from the total, not counted incomplete.
+        let mut invalid = group_report(scoring, &cut, true);
+        read::read_document_kind(&serde_json::to_vec(&invalid).unwrap()).unwrap();
+        make_incomplete(&mut invalid, 0);
+        assert!(read::read_aggregate_score(&invalid["result"]["score"]).is_err());
+
+        // A counted group depending on an untouched group legitimately gives
+        // an incomplete total with no missing selected fractions (N0-G06).
+        let valid_dependency = group_report(scoring, &dependency, true);
+        assert_eq!(valid_dependency["result"]["score"]["missing"], 0);
+        read::read_document_kind(&serde_json::to_vec(&valid_dependency).unwrap()).unwrap();
+        let mut invalid = valid_dependency;
+        invalid["result"]["score"]["missing"] = 1.into();
+        read::read_aggregate_score(&invalid["result"]["score"]).unwrap();
+        assert!(read::read_document_kind(&serde_json::to_vec(&invalid).unwrap()).is_err());
+
+        // Selected score-less evidence must belong to an incomplete row.
+        let mut missing = valid;
+        missing["tests"][0]["answer"] = "absent".into();
+        missing["tests"][0]["answer_sha256"] = serde_json::Value::Null;
+        missing["tests"][0]["check"] = serde_json::json!({"kind":"unchecked","reason":"no_answer"});
+        missing["tests"][0]["verdict"] = serde_json::json!({"kind":"unchecked"});
+        missing["tests"][0]["score"] = serde_json::Value::Null;
+        for key in ["verdict", "primary_verdict"] {
+            missing["result"][key] = "unchecked".into();
+        }
+        missing["result"]["pre_delivery_exit"]["code"] = 4.into();
+        missing["result"]["counts"]["by_verdict"]["passed"] = 0.into();
+        missing["result"]["counts"]["by_verdict"]["unchecked"] = 1.into();
+        assert!(read::read_document_kind(&serde_json::to_vec(&missing).unwrap()).is_err());
+        make_incomplete(&mut missing, 1);
+        missing["result"]["score"]["groups"][0]["state"] = "incomplete".into();
+        missing["result"]["score"]["groups"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("value");
+        read::read_document_kind(&serde_json::to_vec(&missing).unwrap()).unwrap();
+
+        let mut missing_dependency = group_report(scoring, &dependency, true);
+        missing_dependency["tests"] = missing["tests"].clone();
+        for key in ["verdict", "primary_verdict", "pre_delivery_exit", "counts"] {
+            missing_dependency["result"][key] = missing["result"][key].clone();
+        }
+        missing_dependency["result"]["score"]["missing"] = 1.into();
+        read::read_document_kind(&serde_json::to_vec(&missing_dependency).unwrap()).unwrap();
+        missing_dependency["result"]["score"]["missing"] = 0.into();
+        read::read_aggregate_score(&missing_dependency["result"]["score"]).unwrap();
+        assert!(
+            read::read_document_kind(&serde_json::to_vec(&missing_dependency).unwrap()).is_err()
+        );
+
+        // The aggregate shape alone permits one missing test, but this
+        // complete selection cannot claim an incomplete row with full evidence.
+        let mut invalid = group_report(scoring, &complete, true);
+        invalid["result"]["score"] = missing["result"]["score"].clone();
+        read::read_aggregate_score(&invalid["result"]["score"]).unwrap();
+        assert!(read::read_document_kind(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+}
+
+fn score_group(name: &str, tests: &[&str], requires: &[&str]) -> r::ScoreGroup {
+    r::ScoreGroup {
+        name: name.into(),
+        points: 1,
+        policy: r::GroupPolicy::Min,
+        tests: tests.iter().map(|s| (*s).into()).collect(),
+        requires: requires.iter().map(|s| (*s).into()).collect(),
+    }
+}
+
+fn group_scoring_modes() -> [r::Scoring; 2] {
+    [
+        r::Scoring::Groups,
+        r::Scoring::Points {
+            scale: r::Score::parse("100").unwrap(),
+            aggregation: r::Aggregation::Groups,
+        },
+    ]
+}
+
+fn group_report(
+    scoring: r::Scoring,
+    groups: &[r::ScoreGroup],
+    selected: bool,
+) -> serde_json::Value {
+    let mut report = read::read_json(include_bytes!("fixtures/passing.json")).unwrap();
+    let points = matches!(scoring, r::Scoring::Points { .. });
+    let test_score = points.then(|| r::Score::parse("100").unwrap());
+    let selected_tests = [("a", &r::TestVerdict::Passed, test_score)];
+    let score = r::aggregate_groups(
+        scoring,
+        groups,
+        if selected { &selected_tests } else { &[] },
+    )
+    .unwrap();
+    report["target"] = serde_json::json!({
+        "name": "solution", "language": "python", "profile": null,
+        "build_free": true, "compare": if points { serde_json::Value::Null } else { serde_json::json!({"kind":"tokens"}) },
+        "check": r::CheckConfig {
+            kind: if points { r::CheckMode::Checker } else { r::CheckMode::Compare },
+            scoring,
+            ..r::CheckConfig::default()
+        },
+        "io": null, "run_deadline": null, "published_limits": null, "local_limits": []
+    });
+    report["fingerprints"] = serde_json::json!({
+        "source": "0".repeat(64), "tests": "0".repeat(64), "judge": "0".repeat(64)
+    });
+    report["result"]["score"] = serde_json::to_value(&score).unwrap();
+    if selected {
+        report["tests"][0]["score"] = serde_json::to_value(test_score).unwrap();
+        if points {
+            report["tests"][0]["check_override"] =
+                serde_json::json!({"kind":"compare","compare":{"kind":"tokens"}});
+            for key in ["verdict", "primary_verdict"] {
+                report["result"][key] = "scored".into();
+            }
+            report["result"]["pre_delivery_exit"]["code"] =
+                if matches!(score, r::AggregateScore::Points { full: true, .. }) {
+                    0.into()
+                } else {
+                    1.into()
+                };
+        }
+    } else {
+        report["tests"] = serde_json::json!([]);
+        report["executions"] = serde_json::json!([]);
+        for key in ["verdict", "primary_verdict"] {
+            report["result"][key] = "no_tests".into();
+        }
+        report["result"]["pre_delivery_exit"]["code"] = 4.into();
+        report["result"]["counts"]["tests"] = 0.into();
+        for counts in ["primary", "by_verdict", "by_class"] {
+            for value in report["result"]["counts"][counts]
+                .as_object_mut()
+                .unwrap()
+                .values_mut()
+            {
+                *value = 0.into();
+            }
+        }
+    }
+    report
+}
+
+fn make_incomplete(report: &mut serde_json::Value, missing: u32) {
+    let score = &mut report["result"]["score"];
+    *score = serde_json::json!({
+        "kind":"incomplete", "aggregation":"groups", "missing":missing, "full":false,
+        "selection":score["selection"], "groups":score["groups"]
+    });
+}
+
+#[test]
 fn batch_check_configs_round_trip() {
     let mut configs = vec![r::CheckConfig::default()];
     for aggregation in [r::Aggregation::Sum, r::Aggregation::Min] {

@@ -208,6 +208,53 @@ fn caps_are_phase_three_exit_seven_in_required_precedence() {
 }
 
 #[test]
+fn common_planner_caps_declared_checker_with_only_compare_overrides() {
+    use std::fmt::Write as _;
+
+    let f = fixture();
+    let mut catalog = String::from("schema = 1\n");
+    for i in 0..1001 {
+        writeln!(catalog, "[[test]]\nid = 't{i}'\ninput = 'tests/t{i}.in'\nanswer = 'tests/t{i}.ans'\norigin = 'custom'\nenabled = true\ncheck = {{ compare = {{ tokens = true }} }}").unwrap();
+        f.write(&format!("problem/tests/t{i}.in"), "input");
+        f.write(&format!("problem/tests/t{i}.ans"), "answer");
+    }
+    f.write("problem/tests.toml", &catalog);
+    let (target, mut check) = config(
+        &f,
+        "python",
+        "[check]\nkind = 'checker'\nchecker = { program = 'validator.exe', profile = 'simple' }",
+    );
+    let catalog = f.store().catalog().unwrap();
+    check.resolve_catalog(&catalog).unwrap();
+    let ids: Vec<_> = catalog.entries.iter().map(|t| t.id.clone()).collect();
+    let job = f.path("never-allocated");
+
+    let at_cap = check.selected(&ids[..1000]);
+    assert!(!at_cap.main_used());
+    let bounds = plan::validate_test_plan(&target, Some(&at_cap), 1000, 0, false).unwrap();
+    assert_eq!(bounds.planned, 1000);
+    assert_eq!(bounds.shape.judges, 0);
+    assert!(bounds.shape.overrides);
+
+    let over_cap = check.selected(&ids);
+    assert!(!over_cap.has_roles());
+    assert_eq!(
+        plan::validate_test_plan(&target, Some(&over_cap), 1001, 0, false).unwrap_err(),
+        plan::PlanError::JudgedTestCap
+    );
+    assert_eq!(
+        plan::plan_test_job(&target, Some(&over_cap), 1001, 0, false, &job).unwrap_err(),
+        plan::PlanError::JudgedTestCap
+    );
+    assert_eq!(
+        plan::validate_test_plan(&target, Some(&over_cap), 1001, 9000, false).unwrap_err(),
+        plan::PlanError::ExecutionCap
+    );
+    assert!(!job.exists());
+    assert!(!f.path(".cpforge/runs").exists());
+}
+
+#[test]
 fn interactive_plans_include_the_connected_pair_and_follow_up_checker() {
     let f = fixture();
     let (target, check) = config(

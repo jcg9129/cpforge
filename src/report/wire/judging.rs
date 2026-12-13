@@ -419,7 +419,33 @@ pub fn read_aggregate_score(v: &Json) -> Result<r::AggregateScore> {
                     return Err(Error("no_tests contradicts group rows"));
                 }
             }
-            r::AggregateScore::Incomplete { .. } => {}
+            r::AggregateScore::Incomplete {
+                missing, selection, ..
+            } => {
+                let incomplete_members = groups
+                    .iter()
+                    .filter(|g| g.state == r::GroupState::Incomplete)
+                    .map(|g| g.tests.len())
+                    .sum::<usize>();
+                let supported = groups.iter().any(|g| {
+                    g.state == r::GroupState::Incomplete
+                        && !g.tests.is_empty()
+                        && (*missing > 0
+                            || g.requires.iter().any(|name| {
+                                groups.iter().any(|required| {
+                                    &required.name == name
+                                        && required.state == r::GroupState::Incomplete
+                                })
+                            }))
+                });
+                if !supported
+                    || *missing as usize > incomplete_members
+                    || (*selection == Some(r::GroupSelection::Complete)
+                        && (*missing == 0 || groups.iter().any(|g| g.tests.is_empty())))
+                {
+                    return Err(Error("incomplete total contradicts group rows"));
+                }
+            }
         }
     }
     Ok(result)
@@ -499,6 +525,25 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
     // Comparison groups have an aggregate but no per-test points (report §2.13).
     let pass_fail = scoring == Some(r::Scoring::PassFail);
     let compare_groups = scoring == Some(r::Scoring::Groups);
+    let grouped = compare_groups
+        || matches!(
+            scoring,
+            Some(r::Scoring::Points {
+                aggregation: r::Aggregation::Groups,
+                ..
+            })
+        );
+    let test_job = v["command"] == "test"
+        || (v["command"] == "submit_prep" && !v["submission"]["test_check"].is_null());
+    let group_score = score.as_ref().and_then(r::AggregateScore::groups);
+    if grouped && test_job && group_score.is_none() {
+        return Err(Error("group scoring requires a grouped aggregate"));
+    }
+    if group_score.is_some() && !(grouped && test_job) {
+        return Err(Error(
+            "grouped aggregate requires group scoring on a test job",
+        ));
+    }
     if pass_fail && score.is_some() {
         return Err(Error("pass_fail report has an aggregate score"));
     }
@@ -511,6 +556,11 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
         if indices.len() != tests.len() || indices.iter().copied().ne(0..tests.len() as u32) {
             return Err(Error("group members do not partition selected tests"));
         }
+        validate_group_evidence(
+            score.as_ref().expect("grouped aggregate"),
+            compare_groups,
+            tests,
+        )?;
     }
     for test in member(v, "tests")?
         .as_array()
@@ -592,6 +642,60 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
                 && v.get("reason").and_then(Json::as_str) != Some("no_answer"))
         }) {
             read_judged_check(check)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_group_evidence(score: &r::AggregateScore, compare: bool, tests: &[Json]) -> Result<()> {
+    let groups = score.groups().expect("grouped aggregate");
+    if tests.is_empty() != matches!(score, r::AggregateScore::NoTests { .. }) {
+        return Err(Error("group aggregate does not match selected test count"));
+    }
+    let missing = tests
+        .iter()
+        .map(|test| -> Result<bool> {
+            if compare {
+                // Report §2.13: comparison fractions come from verdicts,
+                // never from the (necessarily null) per-test score.
+                Ok(!matches!(
+                    member(test, "verdict")?["kind"].as_str(),
+                    Some(
+                        "passed"
+                            | "wrong_answer"
+                            | "presentation_error"
+                            | "wall_deadline"
+                            | "cpu_time_limit"
+                            | "session_limit"
+                            | "idle"
+                            | "output_budget"
+                            | "memory_limit"
+                            | "signal"
+                            | "nonzero_exit"
+                    )
+                ))
+            } else {
+                Ok(optional(member(test, "score")?, parsed::<r::Score>)?.is_none())
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if let r::AggregateScore::Incomplete { missing: count, .. } = score {
+        if *count as usize != missing.iter().filter(|v| **v).count() {
+            return Err(Error("aggregate missing count contradicts selected tests"));
+        }
+    }
+    for group in groups {
+        let incomplete = group.tests.iter().any(|&i| missing[i as usize])
+            || group.requires.iter().any(|name| {
+                groups.iter().any(|required| {
+                    &required.name == name && required.state == r::GroupState::Incomplete
+                })
+            });
+        // With partial selection an incomplete row may also describe a cut
+        // group; the report does not contain its unselected catalog members.
+        let must_match = incomplete || score.selection() == Some(r::GroupSelection::Complete);
+        if must_match && (group.state == r::GroupState::Incomplete) != incomplete {
+            return Err(Error("group state contradicts selected test evidence"));
         }
     }
     Ok(())

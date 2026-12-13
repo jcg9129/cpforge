@@ -169,6 +169,8 @@ pub fn validate_test_plan(
         .filter(|&n| n <= 10_000)
         .ok_or(PlanError::ExecutionCap)?;
     if let Some(check) = check {
+        // The cap follows declared roles, even when every selected override
+        // compares and the report shape consequently contains no judge runs.
         check
             .validate_test_count(tests)
             .map_err(|_| PlanError::JudgedTestCap)?;
