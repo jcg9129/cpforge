@@ -1,5 +1,9 @@
 # Storage contract
 
+The combined cache, file-set, shrinking, transcript-playback and two-pass
+amendment specifies release behavior; its fixture rows are requirements,
+not a claim of implementation.
+
 Status: v5. Normative for the `workspace` module and the storage side of
 `jobs`: problems and tests, job directories, retention, and the
 managed-workspace transactions of `../design-workspace.md` §9 (admission
@@ -1965,10 +1969,10 @@ For a judge run, `<run-id>/cwd/` is its private directory with the staged
 contract §2.1).
 
 `<run-id>` is `r` + the five-digit admission index (report contract §3.4);
-`<build-id>` is the build's run id.
-
-Builds live inside their job (every test rebuilds, design §6.6), so nothing
-is shared between jobs.
+`<build-id>` is `b` plus the five-digit build plan index, independent of
+run ids. Every successful build has a verified job-local copy, including
+cache hits. Opt-in cache entries and stable cache build paths live outside
+`runs/` (§6.6); ordinary job pruning does not remove them.
 
 ### 6.2 Admission and lifetime
 
@@ -2057,8 +2061,9 @@ its own directory creation) and in `cpf clean` (steps 1–3 directly).
 `cpf clean` plans by default and with `--apply` prunes with a **zero**
 retention budget (`keep_jobs = 0`, `workspace_bytes = 0`): every inactive
 job directory is a candidate except newer-schema ones (§9, reported);
-active ones are skipped by the lease probe. In the initial feature release it also deletes
-`.cpforge/cache/`, and the unreferenced submission
+active ones are skipped by the lease probe. Cache contents are removed
+with the key locking rules of §6.6, never by deleting the root around a
+live builder. It also removes unreferenced submission
 versions (submission contract §11.1). The plan mode takes the lock and so performs the
 universal §4.5 leftover recovery, but selects and renames nothing.
 It never touches anything else.
@@ -2228,6 +2233,126 @@ It never touches anything else.
   committed fact is never rolled back; `status` calls it the last
   completed run. Nothing is recovered from interrupted jobs.
 
+### 6.6 Build-cache entries and locks
+
+The build cache is tool-owned, workspace-local, independent of job pruning:
+
+```
+.cpforge/cache/builds/<key>/
+    build/inputs/...             stable captured input paths (E §2.2)
+    build/cwd/                   fresh build working directory
+    build/output/...             fresh declared build output
+    entry/manifest.json          immutable, written last in staging
+    entry/artifact/...           file or complete directory tree
+    usage.json                   last successful use (atomic replace)
+.cpforge/cache/builds/.locks/<key>.lock
+.cpforge/cache/builds/.staging-<key>-<nonce>/
+.cpforge/cache/builds/.reclaim-<key>-<nonce>/
+```
+
+Key is exactly 64 lowercase hex characters. `entry/` is published by §4.3
+no-clobber directory publication. A live build owns its key lock, its stable
+working tree and job lease; the stable tree is cleared after copying and
+publication, including on failure, while holding the lock. It is not an
+entry and is never eligible for a hit. Program-created scratch has the same
+absence of a live quota guarantee as ordinary build scratch. Cache entry
+bytes do not consume job quota, but all job copies, stable captured-input
+copies and in-flight publication copies reserve bytes while the job owns
+them. Their temporary charge is released only after confirmed removal or
+committed transfer into the cache. Job output copies remain charged.
+
+`manifest.json` is tool-only canonical JSON, schema 1, at most 1 MiB,
+unknown/duplicate keys malformed. It holds `key`, `key_version`
+(`cpf-build-cache-v1`), `os`, `arch`, `source_job` (jid), `created_at`
+(report time), `recipe_sha256`, `program` (full ns), `program_sha256`,
+`salt_sha256`, `inputs` (path ns, mode u32, bytes u64, sha256 hex64, in
+key order), `declaration` (canonical artefact declaration), `artifact`
+(`kind` file/tree, `bytes` u64, `sha256` hex64), and `tree` (E §2.2 rows,
+empty for a file; a file also records its mode). Full key inputs are stored
+in `recipe` using the typed slot encoding of E §2.2 (complete argv/env,
+policies and ordered declarations, not merely previews). The manifest size
+check includes it. An eligible successful build whose complete manifest
+does not fit is simply not stored. `usage.json` is ≤ 1 KiB, schema 1,
+`last_used_at: time`, `key: hex64`; its failure only warns. Creation time
+is the fallback LRU time. Cached environments are local config data with
+the same rights as job specs; doctor never prints them.
+
+Source capture records the permission mode on the opened source handle;
+copying into the stable tree preserves that captured mode, not a later
+stat of the live file. Windows uses a fixed portable executable/read-only
+mode representation (read-only bit plus executable declaration), not ACLs.
+
+The key lock is an OS advisory exclusive lock, no-follow regular file,
+held for lookup verification, copy, build, publication, use-time update and
+eviction of that key. Lock files are never unlinked (avoids two lock
+inodes). A waiter waits at most 5 s, cancellably, then does a fresh job-local
+uncached build with `cache_busy` warning. It never races a stable build
+directory. Distinct keys may proceed independently. Cache operations do
+not acquire the workspace lock while holding a key lock; if a caller owns
+the workspace lock it releases it before cache work. Job pruning never
+waits for a cache key lock.
+
+Hit readers are pinned until the copied job artefact passes complete
+digest/mode verification, current declaration/generated-program checks and
+the current `build_bytes` bound. Entries are untrusted input: no links or
+special files/components, no path escape, no unexpected tree entries;
+reads bounded by declared lengths/current caps plus one byte. Mismatch
+removes that entry under the lock and becomes a miss. Never copy a partial
+entry or accept only the manifest's digest without hashing job copies.
+If deletion fails, quarantine the unusable entry if possible and fall back
+uncached, warning; no loop repeatedly consuming the bad entry.
+
+Publication losers verify the winner under the key lock before using it;
+never overwrite it with their own tree. An entry larger than `cache_bytes`
+(manifest, usage and logical artefact bytes included) is not stored. At
+job end and by `cpf prune`, evict least-recently-used entries until the
+retained total is within the effective cap: timestamp ascending, then key
+bytes. Recheck usage and obtain the key lock nonblocking before renaming
+to `.reclaim-…` and deleting. Locked keys are skipped; the cap is a soft
+target during active use/concurrent publication, never a reason to disrupt
+a running job. Copy workers keep their pins/reservations until they return;
+a timed-out worker cannot release them early. Crash leftovers are reclaimed
+only after obtaining the corresponding lock; an unknown/newer manifest is
+reported and kept, never used or silently deleted by prune. Clear also
+keeps newer entries and returns 8 with errors incremented.
+
+`cpf cache clear` works on every platform, needs a workspace but no problem,
+and removes all supported build entries and unlocked working/staging/reclaim
+leftovers, leaving HTTP cache and job copies intact. It uses the same locks,
+skips busy keys, prints `build cache: cleared <n> entries (<bytes> bytes)`
+and `build cache: busy <n> entries` when applicable. Busy or deletion error
+returns 8 with counts; rerunning is safe. Success/empty cache returns 0;
+bad arguments 2, invalid relevant config 7, delivery 11, cancellation as
+report §5.3. It creates no job and has no `--events`; `--json` emits the
+report §4.16 `cache_clear` document. No arbitrary cache path is accepted.
+
+Doctor prints `build cache: opt-in (enabled|disabled)`,
+`build cache location: <absolute path>`, `build cache size: <bytes> bytes`,
+`build cache entries: <n>`, `build cache cap: <bytes> bytes`, and
+`build cache eligibility: eligible` or `ineligible (<reason>)` for a
+selected target (`no_target` otherwise). An inaccessible cache prints
+`unavailable (<reason>)` for size/count; it never claims zero. Doctor does
+not populate, evict or create the cache, and exits 0 for diagnostic
+unavailability. Reasons are `shell_stage`, `cwd`, `external_artifact_test`,
+`build_free`, `prebuilt`, `no_target`, `io`, `no_workspace`. Outside a
+workspace, cache location/size/entries are `unavailable (no_workspace)`;
+cap/enablement can still reflect user/default policy. Fsck reports corrupt entries
+and crash leftovers; repair follows the same lock/verification rules.
+
+`cpf prune` is explicit retention maintenance: no problem selector,
+`--apply`, JSON or events options. It needs a workspace, loads retention
+and cache policy, then applies the same eligible-job pruning as job end
+(§6.3: keep_jobs/workspace target, not clean's remove-all selection), followed
+by cache LRU eviction to `cache_bytes`. Leased/busy/newer records are kept
+and reported. It returns 0 when the pass completes (busy entries may leave
+a soft target unmet), 2 for usage, 7 for invalid relevant config, 8 for
+enumeration/lock/removal errors and ordinary cancellation. It creates no
+job, never removes saved failures, tests, sources or submit versions.
+`clean --apply` still removes all eligible jobs/cache entries, but its
+build-cache part must enumerate and lock keys as above, never recursively
+delete the cache root around a pinned builder. HTTP cleanup keeps its
+existing rules. Its report/partial status policy remains §6.3's.
+
 ## 7. Frozen inputs and execution directories
 
 A stress job freezes no tests (its frozen manifest is
@@ -2278,7 +2403,8 @@ capture failure (class `workspace`, exit 8).
   current files.
 - **Sources come from the copy**: in **every** stage of the job (build,
   run, command with `needs_build`), `{sources}` and `{source}`
-  (configuration contract §5.2) expand to the `inputs/src/` paths, in the
+  (configuration contract §5.2) expand to the `inputs/src/` paths (or the
+  verified stable copies of an eligible cached build, E §2.2), in the
   configured order. The **source-consuming stage** is the build stage, or
   the run stage of a build-free target (e.g. Python). Helper files a
   solution needs (headers, modules) are declared as sources of its target,
@@ -2300,7 +2426,8 @@ capture failure (class `workspace`, exit 8).
      workspace root as `cpf` located it (ASCII case-insensitive on Windows
      and macOS). A path operand inside the workspace but outside the job's
      own directory is rejected. Paths inside the job directory (its
-     `inputs/src/`, build output root, `cwd`) and paths outside the
+     `inputs/src/`, build output root, `cwd`), exactly the locked cache key
+     working tree for an eligible cached build (E §2.2), and paths outside the
      workspace are accepted. **Every** candidate of an element is checked
      and one rejected candidate rejects the element. This is deliberately
      conservative: the whole-element candidate of `-I../../../../../ext`
@@ -2329,6 +2456,60 @@ capture failure (class `workspace`, exit 8).
 - Literal paths in a command that point outside the workspace (compilers,
   system headers, libraries) are external inputs, like the toolchain, and
   are not covered by any fingerprint.
+
+### 7.1 File-set capture and fingerprints
+
+Output-only replaces solution capture with a selected resolved mapping:
+`inputs/outputs/<test-id>.out` for each successfully captured file; missing
+and oversized observations have no retained partial output. The capture
+manifest gains `outputs` (empty for other targets), an array in selected
+catalog order of `{test: ident, path: ns, state: token, bytes: u64?,
+sha256: hex64?}`. States are `captured`, `missing`, `too_large`, `io_error`;
+byte count/digest are present only for `captured`, except that `too_large`
+records cap + 1 observed bytes and null digest. Files are copied and limited
+during capture, E §5.7; no build can read a live submitted output.
+The source lists are empty, capture check is `checked` for the managed
+file capture, and roles still have their complete capture rows. A complete
+mapping can include missing markers; I/O error is never fingerprintable.
+
+The `source` fingerprint for this target is SHA-256 over
+`cpf-fp-output-only-v1`, pattern bytes, effective output byte cap, count,
+then each selected test's id, resolved problem-relative native path and
+state tag in catalog order. Use the workspace §3.2 framing: length-prefixed
+strings, little-endian `u64` counts/sizes. Tags: 0 missing, 1 captured
+(bytes then content SHA-256 raw 32 bytes), 2 too-large (cap + 1; no partial
+digest). Successful content hashes are hashes of the frozen bytes. All
+resolved paths and missing markers participate; pattern alone never
+identifies a file set. Oversized contents are deliberately not fully
+fingerprinted: a fact containing too-large observations is not reusable
+as `unchanged` by status. Status uses the same selected mapping/limit;
+ordinary default status selects all enabled tests, so a subset fact can
+be stale. Tests fingerprint retains its existing encoding; judges and
+groups retain theirs. Fingerprint is null after I/O error, and no run fact
+is published for that job. Missing-file WA may publish a fact normally.
+
+### 7.2 Additional retained paths
+
+| Path under a job | Contents and lifetime |
+|---|---|
+| `inputs/outputs/<test-id>.out` | output-only frozen output, independently of any execution |
+| `inputs/transcript/{meta.json,events.jsonl,s_to_i.bin,i_to_s.bin}` | verified playback source files; exact reservations before copy |
+| `<run-id>/transcript/…` | format-2 playback trace, E §9b; never a new session source |
+| `shrink/<n>.<role>/` | one size-guided attempt's ordinary run layout; n starts at 0, stress §8.1 |
+| `builds/<build-id>/` | job-local verified artefact even on cache hit; independent build id |
+
+Two-pass pass workspaces are separate `<run-id>/cwd/` directories. Only
+the immutable stdout/input copies connect them; bridge and final checker
+use ordinary judge extraction directories. A declared final `run1` file
+is staged judge scratch, removed under E §2.1 rules. Stress's two-pass
+run-role tokens and saved failure paths are stress §8.2; the saved input
+always remains the generator input, never pass 1/bridge output.
+
+`transcript/` files use E §9b format 2, complete forward-prefix event order,
+EOF/close events and hashes. Old formats are diagnostic-only. Saved stress
+transcripts copy these files byte-for-byte with their `[[file]]` rows;
+pruning their source job cannot affect a promoted failure. The transcript's
+own schema changes independently of the enclosing schema-1 report/manifest.
 
 ## 8. Test-store interface
 
@@ -2465,6 +2646,9 @@ finalizes them (execution contract §6.2).
   `malformed`, absent `schema` `malformed`), never mutated by cpf in any
   classification; a `too_new` manifest is listed raw and its failure is
   never replayed.
+- Build-cache `entry/manifest.json` and `usage.json` are tool-only schema 1
+  with the bounds/read rules of §6.6. Transcript files use their own format
+  2 codec (E §9b), not the generic TOML record cap.
 - Governed formats: `cpforge.toml`, `problem.toml`, `tests.toml`,
   `contest.toml` (user-editable, ordered `[[problem]]` membership, §5.2);
   `state.toml`, `spec.json`, `record.json`, `report.json`, `job-seq`, `job.toml`, `facts/*.toml` (tool-only).
@@ -2555,6 +2739,9 @@ finalizes them (execution contract §6.2).
   `"01"`, `"+1"`, an integer `5` (all `malformed`).
 
 ## 10. Allowed states and tests
+
+The combined amendment fixtures are report contract §9.10; their owner
+rules in this document apply to those rows as well as the existing cases.
 
 | Commit point | Crash before it | Crash after it |
 |---|---|---|

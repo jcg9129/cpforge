@@ -59,10 +59,10 @@ sandbox), redistributing statements, judge-equivalent timing.
    submission and archiving need no process and work on all three. A
    draft pre-release comes first, once fetching and batch checkers work on
    Linux and macOS; its report schema already holds every variant of the
-   release, so later parts only fill them in. Build cache, stress shrinking,
-   output-only, byte-stream replay, multi-case persistent sessions and
-   run-twice/communication are approved first-release scope, pending separate
-   contract amendments; existing refusals remain until those land. `--jobs N`
+   release, including opt-in build cache, output-only file sets, bounded
+   size-guided stress shrinking, diagnostic solution-side transcript playback
+   and two-pass run-twice. Their combined schema-1 contracts are configuration
+   §§9.3–9.7 and report §4.16. Persistent multi-case sessions remain refused. `--jobs N`
    remains outside this milestone and is refused explicitly.
 3. **TUI** over the same job API: problem navigation, tests, bounded logs,
    diff, cancellation, stress status.
@@ -387,15 +387,48 @@ problems a checker decides validity instead of comparing outputs.
 A stress job keeps one live iteration and releases its resources before the
 next is admitted, so its memory, files and slots stay bounded however many
 iterations it runs; only counters grow. The exact lifecycle, outcome classes
-and the saved-failure format are the stress contract. Shrinking and stress
-of file-based I/O problems are not in this version.
+and the saved-failure format are the stress contract. Opt-in shrinking
+requires generator `{size}` and candidate failure: save the original first,
+then a fixed descending size/seed schedule under separate 30 s / 64-attempt
+default budgets. The best observed matching verdict is ordered by size,
+then input bytes; a passing size never excludes smaller ones. Replay uses
+the committed shrunk result when present. It is not a minimiser; transcripts
+are never edited. Stress of file-based I/O remains refused.
 
 ### 6.6 Builds
 
-Every `test` rebuilds by default (an unsound cache is worse than none).
-Later: a cache keyed by command, profile, toolchain identity, relevant
-environment and compiler dependency files. A failed build never runs a stale
-binary.
+Builds run afresh by default. `[build] cache = true` or `--cache` opts in
+to best-effort reuse for deterministic argv builds; `--no-cache` wins.
+The versioned key covers captured paths/bytes/modes, composed stage/env,
+OS/arch, resolved build-program digest, artefact declaration and user salt.
+Eligible misses build at a stable per-key path. Hits are successful builds
+with provenance and independently allocated build ids, copied and verified
+into the job before use. Failed builds are never cached. Complete tree
+manifests reject links/special files; locks pin copies against eviction.
+The workspace cache has a default 1 GiB LRU target, is pruned independently
+of jobs, and has `cpf cache clear` plus doctor diagnostics (C §9.3, E §2.2,
+S §6.6). Undeclared external headers, tools/configuration, time and host
+state are outside the key; changing those requires bypass, clearing or salt.
+
+Output-only (`kind = "output_only"`) captures an injective test-to-file
+mapping, default `outputs/{test}.out`, before judges run. It never runs a
+solution: missing is zero-credit WA, oversize is output rejection, I/O is
+infrastructure. Sources are a file-set fingerprint including missing markers.
+Local submit copies or packages that captured set through `{submit_dir}`
+(C §9.4, submission §17).
+
+Two-pass (`kind = "run_twice"`) runs fresh S processes with `CPF_RUN=1|2`.
+Pass 1 output, optionally transformed by a declared testlib bridge judge,
+feeds pass 2; final judging uses original input/answer and pass 2 output.
+The first failing eligible stage decides, with independent limits and usage.
+Stress uses the same shape separately for brute and candidate (C §9.7,
+E §2.3, stress §8.2). File I/O and persistent sessions remain refused.
+
+Solution-side transcript playback uses complete format-2 partial-forward
+and close events to gate recorded I bytes on observed S byte counts; `--eager`
+removes the gates. Byte matches and S termination are reported separately,
+as a diagnostic heuristic, without an interactor or acceptance claim
+(E §9b, report §4.16). Interactor-side replay remains refused.
 
 ### 6.7 Submission artifacts
 
@@ -717,6 +750,60 @@ Design decisions:
   copy-only export chosen before retirement. The other modes run only after
   the snapshot is verified and published, and only on the retired tree.
   `retention_days` applies only to an explicit `cpf quarantine purge`.
+
+The combined contract amendment makes these conservative choices where
+the proposal left mechanics open:
+
+- Cache eligibility is argv plus managed cwd only; shell and external
+  artifact-test builds fall back uncached. Cache policy is global, role
+  builds included; no per-role override. Keys encode typed path slots before
+  rendering stable paths, and the cache root/modes are inputs. Per-key locks
+  wait at most 5 s before uncached fallback. Tree manifests cap at 4 096 rows
+  / 1 MiB; unmanifestable results remain successful but uncacheable, with no
+  claimed complete digest. Cache errors warn and rebuild, job-copy errors
+  are infrastructure. Busy eviction is skipped; cache clear reports 8.
+- Output-only uses global run stdout cap (64 MiB default), 1 024-byte pattern
+  and path bounds, whole-enabled-catalog injectivity and no-follow regular
+  files. Nonregular/aliased paths refuse; capture I/O is infrastructure.
+  Oversize has an explicit output_rejected test verdict, no invented OLE
+  execution, and no reusable oversized fingerprint. Local submission has
+  a problem-owned output_only.submit stage, initially populated submit_dir,
+  and no generic packaged-artifact test; file-count/size submission caps
+  remain the existing 256 / 64 MiB / 256 MiB limits.
+- Shrinking uses fixed halving down to min, original seed then 8 deterministic
+  extra seeds, at most 1 000 configured attempts, size/bytes/earliest tie
+  order, and separate admission-only budgets. It conflicts with keep-going.
+  A committed original is required; improved results use an immutable -s
+  sibling, consuming a second save slot and ordinary binary caps. Replay
+  prefers the verified committed child; malformed children refuse.
+- Playback requires new transcript format 2, atomic partial-forward order,
+  explicit closes and hashed files; old traces are diagnostic-only. Source
+  selection is a retained failed test or saved candidate session. It compares
+  all observed S output, feeds only forwarded I prefixes, and uses the source
+  idle bound or 1 s. Eager still respects backpressure/close. A mismatch
+  closes stdin then supervises to completion; idle terminates ordinarily.
+  Exit 0 requires both matched bytes and raw termination, with no run fact.
+  Playback traces cannot themselves be sources.
+- Two-pass raw run is refused. Bridge is testlib-only; PE stays PE, bridge
+  points are unsupported, unverified handoff gives unchecked, and stage
+  failure skips later stages. A declared checker_run1 boolean adds a wrapper
+  argument after normal profile args. Bridges get an empty testlib
+  compatibility answer; brute final checker uses its own pass-2 output as
+  provisional answer (empty under answer=none), explicitly a self-check.
+  Brute bridge rejection is oracle
+  failure; bridge crash/protocol failure is judge failure. Limits are per
+  stage, and persistent sessions and file I/O stay refused.
+- Reports retain schema 1 before its freeze, with independent build ids,
+  explicit optional execution relationships and bounded summaries. Ordinary
+  report bounds add 32 KiB plus 512 bytes per test; stress uses 2 MiB, and
+  format-2 transcripts reserve 69 273 600 bytes per session. These are
+  conservative reservations, not larger live output quotas.
+
+The former schema-freeze wording, run-id/build-id identity, shared-build
+prohibition and deferred-feature refusals conflicted with the approved
+scope; this amendment replaces them. No contract choice remains open for
+these five features. Implementation and review remain separate work;
+persistent-session protocol and interactor-side replay remain deferred.
 
 Additional decisions: name **cpforge**, command `cpf`; default
 cleanup mode `trash`; float comparison methods configurable, integer answers

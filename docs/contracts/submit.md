@@ -1,5 +1,9 @@
 # Submission contract
 
+The combined cache, file-set, shrinking, transcript-playback and two-pass
+amendment specifies release behavior; its fixture rows are requirements,
+not a claim of implementation.
+
 Status: v1. Normative for `cpf submit-prep`: the source-copy mode, the
 generic `submit` stage with its optional version probe, the artifact test
 in a directory outside the workspace, the submission versions under
@@ -241,7 +245,9 @@ other check. `cpf config show` reports the same decision.
 | Effective kind (C §9) | Source copy | Stage mode |
 |---|---|---|
 | `batch` | ✓ | ✓; with a `[check]` role the artifact test is supported exactly when `cpf test` supports the problem's `[check]` (profiles `simple`, `testlib` once implemented) |
-| `interactive` | ✓ | ✓ once interactive judging is implemented (the artifact test runs sessions with the interactor); until then refused like `cpf test` |
+| `interactive` | ✓ | ✓; artifact test runs sessions with interactor |
+| `run_twice` | ✓ | ✓; full two-pass artifact test (§17) |
+| `output_only` | local file copy (§17) | local file-set stage, untested (§17) |
 | `answer`, `multi-file`, unknown | refused, 7, "unsupported in this version" | refused, 7 |
 
 With `--no-test` or `test = false` the artifact test is not planned, so
@@ -880,6 +886,9 @@ plan; `current` and its version untouched.
 
 ## 14. Tests
 
+The combined amendment fixtures are report contract §9.10; their owner
+rules in this document apply to those rows as well as the existing cases.
+
 Ids `SB-<area><n>`. Counts and contents are part of each expectation.
 *Counters* (feature `storage-test-hooks`): the **spawn counter** counts
 process creations by cpf (job executions and clipboard helpers), the
@@ -1080,3 +1089,76 @@ Settled by the user:
 - The external test directory defaults to the OS temporary directory.
 - `.cpforge/submit/` is gitignored.
 - The artifact test uses the same `--profile` as `cpf test`.
+
+## 17. File-set and two-pass submission amendment
+
+`cpf submit` is an alias of `cpf submit-prep` in every mode, with the same
+wire command `submit_prep`, reports, versions and exit precedence.
+`output_only` and `run_twice` are supported kinds; `answer`, persistent
+multi-case, `multi-file` and unknown kinds retain their refusals.
+
+For `run_twice`, source-copy mode is unchanged. Stage artifact testing
+builds the selected artefact once and runs validator, pass 1, optional
+bridge, pass 2 and final judging as C §9.7 / E §2.3. It reports each stage,
+per-pass limits and the bridge role. The external artifact-test isolation
+guard still applies; those artifact builds are cache-ineligible (C §9.3),
+while eligible judge builds may use the opt-in cache.
+
+Output-only submission is local (`[problem] id` starts `local:`); a remote
+identity refuses (7, "output-only submission is local only"). It captures
+all enabled tests' resolved outputs using C §9.4 / E §5.7 with the same
+injectivity, no-follow and streaming byte limits. Missing/oversized files
+refuse submission (7, naming tests), I/O/reservation failure is
+infrastructure (10); neither publishes an incomplete submission version.
+The captured mapping fingerprint is the staleness basis. Non-job file
+copy captures under `.cpforge/staging/submit-<nonce>/outputs/` while holding
+the workspace lock, using §5.3's staged no-clobber transaction; it creates
+no job or job capture manifest. E §5.7's stream/no-follow rules apply to
+those temporary copies, bounded additionally by submission caps. Stage
+mode uses the ordinary admitted job's inputs/outputs paths. Source-copy mode
+publishes the complete frozen set with their resolved relative paths;
+no solution language, source, build or execution is fabricated. It is
+untested just like ordinary source copy. The existing ≤256 artifact files,
+64 MiB per file, 256 MiB total, manifest and path bounds apply also here;
+too many enabled outputs refuses submission 7 before publication.
+
+Output-only stage mode is configured by `[output_only.submit]` in
+`problem.toml`, using §3.2 stage fields, `version`, `judge` and `test`,
+not a language's submit stage. Its default `test = false`; `test = true`
+is phase-2 refusal (7, "packaged output-only artifact testing is unsupported").
+There is no generic way to unpack an adapter's archive into judged files.
+Use `cpf test` to judge the captured file set before packaging. Phase 1
+validates keys/types/stage grammar; phase 2 checks completeness and this
+test restriction; phase 3 resolves only probe/submit tools, selected paths
+and limits. An absent table selects file-copy mode. `--no-test` is allowed.
+
+Before the stage is admitted, its `{submit_dir}` (`<job>/submit/out/`) is
+populated with verified copies of **all** captured outputs at resolved
+paths (e.g. `outputs/01.out`). This is an explicit exception to §3.4 /
+§6.3's empty-directory rule for program targets. They are input copies
+owned by this stage; it may replace/remove/package them. The original
+frozen copies in `inputs/outputs/` stay immutable. Capture and staging
+reserve bytes independently; no live file is handed to the stage. Stdin
+is null. Available placeholders are `{submit_dir}`, `{problem_id}` and
+`{judge}` only; `{source}`, `{sources}`, `{solution_sources}`,
+`{submit_file}` and `{entry}` are phase-2 errors in this file-set stage.
+The version probe remains placeholder-free. The accident guard applies
+to its operands as for a source-consuming stage.
+
+After success, the ordinary §6.4 selection and no-clobber version publication
+apply to the resulting file set; no implicit zip, remote upload or site
+adapter is added. The manifest's language and profile become nullable
+for files, `tested` is false, and a job target has `kind: "files"` and
+`pattern` under report §4.16. Submission wire objects additionally require
+`target_kind: token` (program/files) and `files_pattern: nsum(1024)?`
+(null for programs); their bound is 20 KiB, standalone submit document
+39 KiB (report §3.7.2a). `inputs_sha256` for files is the S §7.1 mapping
+fingerprint, not merely a hash of the input-list preview. The submission manifest gains `target_kind`
+(`program` or `files`, required on new versions; absent in an old
+manifest means program) and optional `mapping`
+rows `{test, path, state, bytes, sha256}` for files. Every submitted row is
+captured, never missing. `[[input]]` lists captured outputs instead of
+sources, `[[solution]]` is empty. Staleness uses S §7.1's resolved mapping,
+not just the stage-produced package digest; status labels it
+`output files changed` when that fingerprint differs. Existing immutable
+manifest/schema caps, durability and publication exit rules still apply.

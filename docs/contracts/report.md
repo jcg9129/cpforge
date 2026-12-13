@@ -1,5 +1,9 @@
 # Report contract
 
+The combined cache, file-set, shrinking, transcript-playback and two-pass
+amendment specifies release behavior; its fixture rows are requirements,
+not a claim of implementation.
+
 Status: v1 (decisions of 2026-11-21, §11), schema 1 reconciled with
 every gate-2 addition (Appendix A). Normative for the `report` module, the
 result derivation in `jobs`, and the process exit status of every `cpf`
@@ -22,6 +26,9 @@ the exit codes of §5.
 **Scope of schema 1.** Every value a schema-1 reader must know is in this
 contract; Appendix A lists them all. Schema 1 covers:
 
+- opt-in build-cache provenance/digests, output-only file sets, bounded
+  stress shrinking, diagnostic solution transcript playback and two-pass
+  run-twice with bridge (§§2.16–2.17, 3.7.2a, 4.16, 9.10; Appendix A.7);
 - built-in batch comparison (compare spec): `batch` problems, comparators
   `exact`, `tokens`, `lines`, `float`;
 - judged problems (configuration contract §9.1): checkers and validators
@@ -96,7 +103,8 @@ are not `--json` documents.
   (§2.9); `report.json` is its persisted copy (S §6.1); the **stdout
   document** is the report plus `persistence` (§4.11).
 - **Command failure class** of any command (job or not): `usage`,
-  `config`, `workspace`, `partial`, `cancelled`, `internal`, `site` (`cpf fetch` only, §5.1), or none.
+  `config`, `workspace`, `partial`, `cancelled`, `internal`, `site` (`cpf fetch` only, §5.1),
+  `infrastructure` (non-job output-only submit capture, submission §17), or none.
   A **refusal** is a job command that fails with class `config`,
   `workspace`, `cancelled` or `internal` before its job is **ready**
   (S §6.2); it has no report file and, in machine mode, writes a refusal
@@ -430,10 +438,13 @@ only**, first matching value:
    and test verdicts).
 4. `build_failed`: the build result, or any role build
    result, is `failed`.
+   4a. Transcript playback uses `diagnostic` after these checks; S classes
+   participate in infrastructure/cancellation checks even with no tests
+   (§4.16). Ordinary solution/no-tests reduction below does not apply.
 5. `wall_deadline`; 6. `session_limit`, 7. `idle`;
    8. `output_budget`, 8a. `memory_limit`, 8b. `cpu_time_limit`, 9. `signal`, 10. `nonzero_exit`: the first present
    among test verdicts (`test`) or classes (other kinds), in this order.
-11. `checker_failed`, 12. `wrong_answer`, 13.
+11. `checker_failed`, 11a. `output_rejected`, 12. `wrong_answer`, 13.
     `presentation_error`, 14. `unchecked`: among test verdicts.
 15. `no_tests`: a `test` job with zero selected tests (decision D7: still
     built; a build failure gives `build_failed`).
@@ -466,7 +477,9 @@ Human output uses these labels; the report stores tokens, never labels.
 | Verdict / result | Label | Qualifier |
 |---|---|---|
 | `passed` | `OK` | comparator; "cleanup not verified" when noted |
-| `wrong_answer` | `WA` | first difference from `diag` |
+| `wrong_answer` | `WA` | first difference from `diag`; missing submitted output (§4.16) |
+| `output_rejected` (test verdict) | `OUTPUT-REJECTED` | submitted output exceeds byte cap (§2.16) |
+| `diagnostic` | `DIAGNOSTIC` | transcript playback outcome and separate termination comparison (§4.16) |
 | `unchecked` | `UNCHECKED` | "no answer" |
 | `checker_failed` | `CHECKER-FAILED` | "invalid answer" |
 | `cpu_time_limit` | `TLE` (both profiles) | "time limit (cpu)", installed soft/hard seconds and signal/CPU-usage evidence |
@@ -970,6 +983,9 @@ on the total; zero points never hides a non-full state.
 
 ### 2.14 Stress jobs
 
+Mode `replay_transcript` uses the diagnostic reduction/exit of §4.16,
+including its S class. The iteration-based rules below apply to other modes.
+
 Iteration classes are derived by stress contract §4 (batch rows S1–S8,
 interactive rows T1–T7) from the iteration's records, using §2.2 classes,
 §2.4 comparisons, §2.11 check rows and the §2.12 session verdicts. They
@@ -1070,6 +1086,60 @@ the derivations of §§2.4, 2.5 and 2.11 in three ways:
    `<run>/out/stdout`). A `not_attempted` collection (s not eligible) adds
    nothing: the existing rows decide.
 
+### 2.16 Output-only derivation
+
+Output-only has a file-set target and no solution build or execution. Do
+not invent an `exited_zero` class or a solution run to reuse §2.5. Tests
+have `class: null`; judge/validator records still use ordinary run classes.
+Apply these rows in order after ordinary internal/infrastructure and
+cancellation arbitration:
+
+| Condition | Check | Verdict / score |
+|---|---|---|
+| judge build did not succeed / admission closed | `not_admitted{run_not_eligible}` | `not_run` with existing reason |
+| output capture I/O/reservation failure | `check_error` | `infrastructure`, no score |
+| validator failed | ordinary validation result (§2.11) | same validator verdict, no fabricated WA |
+| captured file missing | `failed{wrong_answer, missing_output}` | `wrong_answer{missing_output}`, zero credit |
+| captured file exceeds cap | `output_rejected{output_too_large}` | `output_rejected`, zero credit |
+| captured output, no answer for compare | `unchecked{no_answer}` | `unchecked` |
+| captured output, effective compare/checker | ordinary batch final check | `passed`, `wrong_answer`, `presentation_error`, `scored`, `checker_failed`, `unchecked` or infrastructure as usual |
+
+Missing/oversized observations decide before answer absence. `output_rejected`
+is a new **test verdict only**, distinct from §2.15's file-I/O check outcome
+and its solution `output_budget` class. It is a complete judged failure,
+exits 1 and contributes fraction zero to groups; missing WA does likewise.
+For points, these two failures have `score: "0"`, not a missing score.
+Other missing-score/incomplete rules are unchanged. A checker is skipped
+`not_eligible` for missing/oversized output. Validator runs precede these
+decisions; invalid input remains judge/data failure. `executions[]` may be
+empty for a completed compare-only job, so zero executions does not imply
+`no_tests`/`no_iterations`: nonempty judged `tests[]` decides.
+
+### 2.17 Two-pass derivation
+
+Use §2.11 validator reduction, then the following first eligible failing
+stage; ordinary infrastructure/internal/cancellation precedence is retained.
+
+| Stage | Success required to advance | Failure decides |
+|---|---|---|
+| pass 1 | `exited_zero`, complete capture and eligible cleanup | its ordinary solution class/verdict; unverified output cannot advance (`unchecked{checking_unverified}`) |
+| bridge if declared | testlib `passed`, complete stdout and confirmed cleanup | WA/PE rejection with bridge message; protocol/crash/own-limit → `checker_failed` with role `bridge`; unverified → `unchecked` |
+| pass 2 | same as pass 1 | its ordinary solution class/verdict |
+| final judge | ordinary batch final check | ordinary batch verdict/points |
+
+Absent bridge copies pass 1 stdout verbatim as pass 2 input. A successful
+bridge is a transport authorisation, never an independent score. The final
+score is awarded only by final judging; WA/PE at bridge has score zero
+under points, while judge failure has no score. Later stages are skipped
+`not_eligible`. Test `class` is the deciding solution pass's class if one
+fails, otherwise pass 2's class when available, otherwise null (e.g. bridge
+rejection). `check` records the deciding judge/check; `judges[]` includes
+bridge then final checker, with skipped judges retained as null-result
+entries. Validator remains the separate `validation`. No session is formed.
+Per-stage resource usage stays on the individual executions, not a
+synthetic aggregate used to enforce a combined limit. Human lines identify
+`run 1`, `bridge` or `run 2` when that stage decides.
+
 ## 3. JSON encoding
 
 Applies to `report.json`, the capture manifest (§4.2), every `--json`
@@ -1110,9 +1180,10 @@ Serialized maxima include quotes; they feed §3.7.
 | `hex64` / `hex32` | lowercase hex SHA-256 / epoch | 66 / 34 |
 | `token` | snake_case `[a-z0-9_]`, 1–32 bytes | 34 |
 | memory measurement `method` | `token`, except `rusage_lifetime_max_phys_footprint` (34 ASCII bytes, 36 including quotes) | 36 |
+| `bid` | build id `b` + 5 digits (§4.16) | 8 |
 | `rid` | run id `r` + 5 digits (§3.4) | 8 |
 | `irid` | iteration run id `<iteration>.<role>`: the iteration a `u64` in decimal without leading zero, `.`, a stress contract §3.1 run-role token | 43 |
-| `fid` | saved-failure id (stress contract §7.1) | 78 |
+| `fid` | saved-failure id, optionally one `-s` suffix (stress contract §§7.1, 8.1) | 80 |
 | `jid` | job id (S §6.2) | 36 |
 | `ident` | Identifier (S §2.1, ≤ 64) | 66 |
 | `pident` | problem identity: `local:` + Identifier, or a remote identity `<site>:<native>` (S §2.1; ≤ 64 bytes, since its directory name `<site>-<native>` is an Identifier) | 72 |
@@ -1161,8 +1232,8 @@ List of n items: 2 + Σ items + (n − 1).
   is distinct from the plan index. The run directory is created with
   `create_dir`; an existing entry is never reused or written: that
   execution becomes `not_started{setup}` with the OS error (class
-  `infrastructure`), and its run id is consumed. A build's `build_id` is its
-  run id (`builds/r00000/`).
+  `infrastructure`), and its run id is consumed. Build ids are independent `bid` values, `b` plus the build plan index
+  (`builds/b00000/`); a hit has no run id (§4.16).
 - In a `stress` job only builds are admitted executions
   with run ids (≤ 6). Iteration runs are identified by `irid` (§3.2),
   which is disjoint from `rid` (it contains `.`), unbounded in its
@@ -1193,10 +1264,11 @@ List of n items: 2 + Σ items + (n − 1).
 - Within schema 1 a writer may add members. Removing or renaming a member,
   changing a type or meaning, or adding an enum value is a new schema
   version. Before the first release, schema 1 is still being defined and
-  may change in place; it has been reconciled once with every gate-2
-  addition, and Appendix A lists its complete content. After that
-  reconciliation no contract adds a schema-1 enum value or changes a
-  meaning within schema 1 (members may still be added, as above). A reader meeting a newer `schema` uses only `schema`,
+  may change in place. The combined cache/file-set/shrinking/playback/
+  two-pass amendment (§4.16) completes the pre-freeze reconciliation and
+  extends Appendix A. The earlier gate-2 reconciliation was not the freeze.
+  After the schema-1 freeze no contract adds enum values or changes meanings
+  within schema 1 (members may still be added, as above). A reader meeting a newer `schema` uses only `schema`,
   `document`, `platform` (S §9: raw display only); cpf never prunes a job
   directory whose `report.json` is newer.
 
@@ -1275,9 +1347,9 @@ bytes to a role or judge; judge entries still fit 11 KiB, role entries need
 
 | Document kind | Derivation | Bound |
 |---|---|---|
-| `job_report`, kinds `build`, `test`, `run`, `cmd`, `hook` | base header ≤ 120 838 + target.io 562 + stress/submission null 32 = 121 432 ≤ 128 KiB; add used named roles/group rows and indices; per execution entry + comma ≤ 11 KiB | **B = 128 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
-| `job_report`, kind `submit` | base header 121 432 − 4 + Submission 16 942 = 138 370 ≤ 145 KiB; same variable terms | **B = 145 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
-| `job_report`, kind `stress` | header prior 162 478 + 1 180 base increase + 5 × 74 names + 256 score metadata = 164 284 ≤ 164 KiB; report 167 936 + 6 × (11 264 + 1) + stress 605 845 + key 10 = 841 381 ≤ 1 048 576 | **B_S = 1 MiB** (fixed; R = G = I = 0) |
+| `job_report`, kinds `build`, `test`, `run`, `cmd`, `hook` | base header ≤ 120 838 + target.io 562 + stress/submission null 32 = 121 432 ≤ 128 KiB; add used named roles/group rows and indices; per execution entry + comma ≤ 11 KiB | **B_base = 128 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
+| `job_report`, kind `submit` | base header 121 432 − 4 + Submission 16 942 = 138 370 ≤ 145 KiB; same variable terms | **B_base = 145 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
+| `job_report`, kind `stress` | header prior 162 478 + 1 180 base increase + 5 × 74 names + 256 score metadata = 164 284 ≤ 164 KiB; report 167 936 + 6 × (11 264 + 1) + stress 605 845 + key 10 = 841 381 before the additions of §3.7.2a | **B_S = 2 MiB** (fixed; R = G = I = 0) |
 | `job_report`, refusal (§4.12) | header members a refusal can carry (job, workspace, problem, result, 24 warnings, events, timing, persistence) + refusal (class, error with `nsum(256)`, 64 × 1 237 + dropped) | prior 103 966 + 2 × 26 = 104 018 ≤ **104 KiB** |
 | `capture_manifest` (§4.2) | exact size computed before it is written | exact |
 | `event_stream` | header line: a few tokens and `cpf_version` (< 400); each event line: max of `run_finished` (summary + 99) 8 848, `iteration_run_finished` (summary + 124) 8 873, `output_chunk` (4 096 bytes → 5 464 base64 + 157) 5 621, with an `irid` 5 656, others ≤ 400; final envelope: the embedded document's bound + 28 (29 with the line feed) | **9 KiB** per line; final envelope B + 28 or B_S + 28 |
@@ -1287,7 +1359,7 @@ bytes to a role or judge; judge entries still fit 11 KiB, role entries need
 | `config_show`, `status`, `ls`, `search`, `notes`, `archive_plan`, `archive`, `restore`, `fetch` | lists workspace-sized and uncapped (the archive documents bounded by the archive contract's limits); written only to stdout, never persisted or reserved | no fixed bound |
 
 N is the number of planned executions (≤ 10 000, C §8.2), N_t the number
-of `tests[]` entries (selected tests, ≤ N), N_a the number of
+of `tests[]` entries (selected tests, ≤ 10 000; may exceed N for output-only), N_a the number of
 `aggregates[]` entries (≤ N), and T the per-test bound of the job's
 **shape**: x = 1 iff any selected test has an override, else 0; v = 1
 iff a validator is declared; j is the maximum effective judges per selected
@@ -1300,33 +1372,70 @@ group scoring), I selected members across group rows (zero without groups).
 The comparator value is budgeted at 8 `dec`-sized members
 (the float comparator has 6, compare spec §5.1).
 
-Worst cases (272 MiB = 285 212 672 B cap, applied to 2 × B):
+Amended examples (using §3.7.2a, 272 MiB = 285,212,672 B cap on 2 × B):
 
-- comparison only, R = G = I = x = 0, N = N_t = N_a:
-  at 10 000, `B = 131072 + 10000 * (11264 + 3072 + 256) =
-  146051072`, `2 * B = 292102144`, refused despite the execution cap.
-  At 9 764, `2 * B = 285214720`, refused; at 9 763,
-  `2 * B = 285185536`, admitted.
-- comparison with io.output (T = 3264), same counts: at 10 000,
-  `B = 147971072`, `2 * B = 295942144`, refused; at 9 637,
-  `2 * B = 285208960`, admitted; at 9 638, `285238528`, refused.
-- 1 000 interactive tests, validator and follow-up checker, four builds,
-  R = G = I = x = 0, N = 4004, T = 47616:
-  `B = 131072 + 4004 * 11264 + 1000 * 47616 = 92848128`,
-  `2 * B = 185696256`. With 4 417 hooks N = 8421,
-  `2 * B = 285202432`, admitted; one more gives `285224960`, refused.
-- comparison with 64 groups, 10 000 selected members and overrides,
-  no checker roles: R = 0, G = 64, I = N = N_t = N_a = 10000,
-  x = 1, T = 4096: `B = 131072 + 64 * 5120 + 12 * 10000 +
-  10000 * (11264 + 4096 + 256) = 156738752`,
-  `2 * B = 313477504`, refused. Named roles add `22528 * R` before
-  doubling; they never bypass either the run or judged-test cap.
-- submit comparison with io.output, 10 000 executions (probe, submit,
-  build and 9 997 tests), no groups/overrides/roles/aggregates:
-  `B = 148480 + 10000 * 11264 + 9997 * 3264 = 145418688`,
-  `2 * B = 290837376`, refused.
-- stress: B_S = 1048576, reservation 2097152, independent of iteration
-  count; at most six builds and no tests/groups/named checkers.
+- Comparison only, no roles/groups/overrides, N = N_t = N_a:
+  `B = 163840 + N * (11264 + 3584 + 256)`.
+  N = 9430 reserves 285189120 B and is admitted;
+  N = 9431 reserves 285219328 B and is refused.
+- Comparison with io.output, same counts, T = 3776:
+  N = 9312 reserves 285200384 B; N = 9313 reserves
+  285230976 B and is refused.
+- 1 000 interactive tests, validator/follow-up checker, four builds:
+  N = 4004, T = 48128, `2 * B = 186785792` B.
+  With hooks the largest admitted N is 8373; one more is refused.
+- 10 000 output-only compare tests, no roles/groups/hooks: N = 0,
+  T = 3776, `2 * B = 75847680` B. Tests are independent of
+  execution count; this is not a no-tests job.
+- 1 000 two-pass tests, validator, bridge and final checker, four builds:
+  N = 5004, j = 2, T = 28672, `2 * B = 170401792` B.
+- Stress: B_S = 2097152, reservation 4194304, independent of iteration
+  or shrink attempt count. Transcript playback includes one S execution;
+  it does not create an iteration or a judged test.
+
+#### 3.7.2a Additional schema-1 bounds
+
+The following deltas amend the preceding base rows and **replace their
+document bounds**. All arithmetic is checked before admission; an actual
+cache hit never lowers a reservation already promised to a plan.
+
+| Item | Composition / maximum | Bound |
+|---|---|---|
+| build provenance/digest | cache object (hit, 66-byte key, 36-byte jid), digest object (token, hex64, u64), keys/nullability | 512 additional bytes per build object |
+| amended role | previous 21 528 + 512 = 22 040 | unchanged 22 KiB |
+| file target header | kind, pattern `nsum(1024)` ≤ 2 191, keys | 3 KiB additional |
+| file output row | source, kind, path ≤83 (≤168 encoded), bytes/hash/budget/error and keys | 512, including old row allowance |
+| pass references / solution | three u32/null indices, nullable solution index, keys; no output row on same shape | 256 |
+| transcript replay section | source (jid/test/fid/hash), 2 counters, outcome, byte/offset fields, recorded termination ≤108, transcript status ≤400, keys | 2 KiB |
+| amended session transcript format | nullable u32 plus key | 32 additional; within per-test delta below |
+| shrink summary | two tuples (3 u64 each), budgets, stop, times, two fid, attempt and summary path, keys | 2 KiB |
+| amended failure ref | prior 14 186 + two extra runs ×1 681 + suffix/ref deltas ≤512 | 18 KiB |
+| amended stress member | prior 605 845 + 20 × (18 432 − 14 186) + two timing rows ≤512 + shrink 2 048 + replay ids ≤256 + keys | 704 KiB |
+| amended Submission | prior 16 942 + target_kind/files_pattern ≤2 300 | 20 KiB |
+| amended standalone submit | prior 35 003 + ≤2 300; file-set target metadata included | 39 KiB |
+| cache_clear document | six u64/u32 fields, fixed tokens/keys | 256 |
+
+For ordinary jobs use **B = B_base + 32 KiB + 512 × N_t** with B_base
+from §3.7.2 (same potential N and R/G/I/N_a). Thus ordinary header is
+160 KiB, submit header 177 KiB and each T increases by 512. The 32 KiB
+covers main/base-role build provenance, file target, new nullable members,
+playback and submission metadata; named-role deltas fit their 22 KiB row.
+Output-only N_t is independent of N (a compare-only job may have N = 0);
+cap N_t at 10 000 and use T's file-output increment in place of `io.output`.
+Every two-pass test uses j ≤2 and its pass refs fit the same 512 delta.
+Judge/test caps and the 272 MiB **2 × B** ceiling remain unchanged.
+
+The new stress bound is **B_S = 2 MiB**, reservation **4 MiB**. A 704 KiB
+stress member plus the previous 164 KiB header, six 11 KiB executions,
+32 KiB amendment allowance and 2 KiB playback remain below it. It is
+independent of the attempt count; summaries stay outside the report.
+`stress_failures` keeps 1.5 KiB per entry and 14 MiB overall: two suffix
+bytes and optional relationship fields fit its slack; listing can read
+id/size/from without materialising attempt history. New event lines fit
+9 KiB (shrink-finished embeds only the ≤2 KiB summary, never attempt runs).
+The refusal bound increases to **108 KiB** for nullable replay fields.
+The unchanged base calculations above are explanatory only; all fixtures,
+admission decisions and reservations use these amended bounds.
 
 #### 3.7.3 Reservations
 
@@ -1335,7 +1444,7 @@ reserves, through the S §6.4 interface, the **report reservation**: exactly
 2 × the report bound of its plan (the bound for `report.json` plus the same
 again for its temporary file during replacement): 2 × B for the job kinds
 `build`, `test`, `run`, `cmd`, `hook` and `submit`, with the header of its
-kind, and the fixed 2 × B_S = 2 MiB for a `stress` job. It is taken once
+kind, and the fixed 2 × B_S = 4 MiB for a `stress` job. It is taken once
 before the first run and held until report publication settles (E §5.4).
 It is never taken lazily: a reservation made at finalization could find
 the job budget consumed by runs, captures and judge staging, and
@@ -1375,7 +1484,7 @@ already retained.
 | `problem` | object? | §4.2 |
 | `target` | object? | §4.3 |
 | `capture` | object? | §4.2 |
-| `fingerprints` | object? | `{source: hex64, tests: hex64, judge: hex64?}` once run facts compute them (storage contract §6.5); `null` until then. `judge` is the judge fingerprint (C §9.1.3), `null` only without roles, group scoring or selected overrides |
+| `fingerprints` | object? | `{source: hex64?, tests: hex64, judge: hex64?}` once run facts compute them (storage contract §6.5); `null` until then. `judge` is the judge fingerprint (C §9.1.3), `null` only without roles, group scoring or selected overrides |
 | `build` | object? | §4.4 |
 | `roles` | `[Role; ≤19]` | §4.4, used main checker, used named checkers (ascending name), validator, interactor; stress has no named checkers, then generator/brute (≤5 roles); empty without roles |
 | `executions` | `[Execution; ≤10000]` | §4.5, plan order |
@@ -1390,6 +1499,7 @@ already retained.
 | `timing` | object | `{started_at: time, finished_at: time, duration_us: dur}`: admission start (S §6.2 step 1) to F |
 | `refusal` | object? | §4.12 |
 | `stress` | object? | §4.14; `null` unless `command` is `stress` |
+| `replay` | object? | transcript diagnostic playback (§4.16); null otherwise |
 | `persistence` | object | §4.11; stdout document and final event envelope only |
 
 ### 4.2 Job identity and capture
@@ -1489,11 +1599,13 @@ published_limits: {time_ms: u32?, memory_bytes: u64?}?, local_limits:
 ### 4.4 Build
 
 `build`: `null` for a build-free target or a `cmd` without `needs_build`;
-otherwise `{execution: u32, build_id: rid?, output_root: rel? (≤ 15),
-result: BuildResult, artifacts: [nsum(128); 16]}`.
+otherwise `{execution: u32?, build_id: bid, output_root: rel? (≤ 15),
+result: BuildResult, artifacts: [nsum(128); 16], cache: object?,
+artifact_digest: object?}` (§4.16).
 
-- `execution`: plan index of the build. `build_id` and `output_root`
-  (`builds/<build_id>`) are `null` iff the build was skipped; after
+- `execution`: plan index of the build execution, null on cache hit.
+  `build_id` is allocated for every planned build; `output_root`
+  (`builds/<build_id>`) is null iff skipped; after
   `output_too_large` the directory is removed and `output_root` names what
   was removed.
 - `BuildResult`: `{"kind":"skipped","reason":token}`
@@ -1515,7 +1627,7 @@ result: BuildResult, artifacts: [nsum(128); 16]}`.
 
 | Member | Type | Content |
 |---|---|---|
-| `role` | `token` | `checker`, `validator`, `interactor`; `generator`, `brute` |
+| `role` | `token` | `checker`, `validator`, `interactor`, `bridge`; `generator`, `brute` |
 | `name` | `ident?` | named checker identifier; null for the main checker and all other roles |
 | `profile` | `token?` | `testlib`, `simple`; `null` for `generator` and `brute` |
 | `origin` | object | `{"kind":"built","language":ident,"entry":nsum(128)?}` or `{"kind":"prebuilt","program":nsum(128)}` (problem-relative path) |
@@ -1860,7 +1972,7 @@ Score?}`.
   token (`passed`, `wrong_answer`, `unchecked`, `checker_failed`,
   `wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`, `signal`, `nonzero_exit`, `cancelled`,
   `infrastructure`, `not_run`, `internal_error`, and
-  `presentation_error`, `scored`, `session_limit`, `idle`), `0` when
+  `presentation_error`, `scored`, `session_limit`, `idle`, `output_rejected`), `0` when
   absent, all zero without tests. `ByClass` has a `u32` member for each §2.2 class token and
   `skipped` and `unknown`, over primary executions, counting observed
   classes (an orphan execution with a record still counts under its
@@ -1971,8 +2083,8 @@ cumulative over the job.
 
 | Member | Type | Content |
 |---|---|---|
-| `mode` | `token` | `search`, `replay`, `replay_binaries` |
-| `shape` | `token` | `batch`, `interactive` |
+| `mode` | `token` | `search`, `replay`, `replay_binaries`, `replay_transcript` |
+| `shape` | `token` | `batch`, `interactive`, `run_twice` |
 | `effective_judge` | object | `{kind: token, overrides_ignored: bool, groups_applicable: bool}`; kind from the problem own `[check]`, overrides_ignored always true, groups_applicable always false; comparator/profile/scale from target.check and target.compare; no named checker |
 | `seeds` | object | `{start: u64, last: u64?}`: the start seed (§2.1 of the stress contract; drawn or given) and the generator seed of the last admitted iteration (`null` when none) |
 | `budget` | object? | `{iterations: u64, time_us: dur}` as effective (CLI over `[stress]`); `null` for a replay job (stress contract §8) |
@@ -1983,7 +2095,7 @@ cumulative over the job.
 | `binaries_bytes` | `u64` | preserved-program bytes copied into saved failures (≤ 256 MiB) |
 | `classes` | `[ClassAggregate; ≤8]` | one per class that occurred, in the order `passed`, `generator_failure`, `validator_failure`, `oracle_failure`, `judge_failure`, `candidate_failure`, `infrastructure`, `cancelled` |
 | `failures` | `[FailureRef; 20]` | the first 20 iterations of a failing class, in iteration order, then `failures_dropped: u64` (the one capped list whose dropped count is a `u64`: failing iterations are unbounded) |
-| `timing` | `[RoleTiming; ≤8]` | one per run role that started, in stress contract §3.1 order |
+| `timing` | `[RoleTiming; ≤10]` | one per run role that started, in stress contract §3.1 order |
 | `replay` | object? | `{of: fid, original_class: token, reproduced: bool, from_input: bool, binaries: bool}` for a replay job (stress contract §8), else `null` |
 | `cleanup_failed` | object? | `{paths: [nsum(256); 16], paths_dropped: u32}`: job-relative leftover paths (stress contract §6.4), else `null` |
 
@@ -1997,15 +2109,15 @@ cumulative over the job.
   comparator's `Diag` rendered as in human output) or `none` (empty
   `text`).
 - `FailureRef`: `{id: fid?, iteration: u64, seed: u64, class: token, role:
-  token, reason: token, saved: Saved, runs: [FailureRun; ≤8]}`; `id` is
+  token, reason: token, saved: Saved, runs: [FailureRun; ≤10]}`; `id` is
   `null` for a counted-only iteration. `Saved`:
   `{"kind":"promoted","path":rel,"binaries":token}` (`path`
-  problem-workspace-relative `problems/<p>/stress/failures/<id>` ≤ 166;
+  problem-workspace-relative `problems/<p>/stress/failures/<id>` ≤ 168;
   `binaries` `all`, `partial`, `none`),
   `{"kind":"not_promoted","reason":token,"path":rel,"message":text?}`
   (`lock_busy`, `exists`, `cross_filesystem`, `unsupported`,
   `problem_changed`, `path_blocked`, `io`; `path` job-relative
-  `failures/<id>` ≤ 85, where the staged directory stays),
+  `failures/<id>` ≤ 87, where the staged directory stays),
   `{"kind":"not_saved","reason":token}` (`cap`, `retention_budget`, `io`,
   `manifest_too_large`, `resources_held`, `replay`).
 - `FailureRun`: `{role: token, class: object?, record: Ref?}`: the run's
@@ -2034,18 +2146,177 @@ state, and the members after `detail` are non-null iff `valid`;
 entries). A selection or workspace failure writes the §4.12 `error`
 document (`command: "stress"`).
 
+### 4.16 Cache, file sets, shrinking, playback and two-pass wire amendment
+
+These are additions to **schema 1 before freeze**. Required nullable
+members below are emitted even when inactive. Their inventory also extends
+Appendix A; no implementation may infer a missing member from a run id.
+
+**Builds (§4.4).** Replace `execution: u32` with `execution: u32?`.
+`build_id` is a `bid` (`b` + five decimal digits, max 8 encoded bytes),
+allocated in build plan order independently of run admission. All planned
+builds get ids, even skipped ones; output_root is `builds/<bid>` when
+materialized, null for skipped builds. A cache hit has `execution: null`,
+`result: {kind: "succeeded"}` and a job-local output root. Add:
+
+| Member | Type | Meaning |
+|---|---|---|
+| `cache` | object? | `{hit: bool, key: hex64, source_job: jid?}`; null disabled/ineligible; miss has false/null provenance, hit true and creating job |
+| `artifact_digest` | object? | `{kind: token, sha256: hex64, bytes: u64}`; `file` hash or `tree` manifest hash of the artefact **actually used**, E §2.2; null for unsuccessful/unmanifestable result |
+
+Every failed build still runs afresh. Cache hits neither allocate run ids
+nor produce `executions[]`, run events, stdout/stderr or zero-valued usage.
+Build dependency predicates test result `succeeded`; there is no `cached`
+class. Human build lines say `build: OK (cache hit <key>, from <job>)`
+for a hit, with role/name prefix for role builds; no compiler timing is
+shown. Digest is available in the report, not inferred from the cache key. A miss with executable change gets the key actually built. Fallback
+to an uncached path has `cache: null` plus warning. Plan count/reservation
+uses every potential build execution before lookup; after lookup the
+remaining execution indices are contiguous and all test/role refs are
+resolved to those indices. A skipped build has an ordinary skipped build
+execution; its id is nevertheless a bid. Cache policy does not change
+source/tests/judge fingerprints. `build_cache` warnings use `{kind: token,
+reason: token, key: hex64?, message: text?}`, with reason `cache_busy`,
+`corrupt`, `io`, `uncacheable`, `manifest_too_large`, `digest_unavailable`.
+
+**File sets (§§4.2–4.3, 4.6).** Target gains `kind: token` (`program` or
+`files`), `pattern: nsum(1024)?` (only files). Existing target members stay
+present; files has name `solution`, language/profile/run_deadline null,
+build_free true, local_limits empty, io null, ordinary compare/check.
+Top-level build is null, roles still list used judges; `capture` is
+non-null and its manifest has the full `outputs` mapping of S §7.1.
+Its bytes sum successfully captured outputs; source/support lists/counts
+are empty/zero and lists_sha256 remains their ordinary empty-list hash.
+The separate source fingerprint binds the resolved mapping and contents.
+`fingerprints.source` remains named source on the wire but carries the
+file-set fingerprint; it becomes nullable for nonfingerprintable capture.
+
+Output-only `tests[].executions` is the contiguous range of its validator
+and checker only; count zero is legal and first is the insertion index
+(may equal executions length). Add required `solution: u32?` (solution plan
+index for ordinary batch/interactive, null for output-only/two-pass).
+`output_file` on output-only is required and non-null:
+`{source: "submitted", kind: token, path: rel?, bytes: u64?, sha256:
+hex64?, budget: u64, os_error: i32?}`. Kind `captured` has retained path
+`inputs/outputs/<test>.out` (≤ 83 bytes), bytes and sha256; `missing` has
+null path/bytes/hash; `too_large` has bytes = budget + 1, null path/hash;
+`io_error` has nullable OS error and null file fields. Other fields not
+applicable are null. Existing file-I/O output_file variants gain
+`source: "collected"`; their other rules stay unchanged. Check failure
+`missing_output` uses the ordinary failed-check shape with `diag: null`
+(the existing Diag becomes nullable for that reason only). Test verdict
+`{kind: "wrong_answer", reason: "missing_output"}` is the missing variant;
+ordinary WA has no reason member. Oversized verdict is
+`{kind: "output_rejected", reason: "output_too_large"}`. Tests class is
+null; there is no solution execution to reference. `solution` is null for
+cmd entries as well. Human labels are `WA: missing submitted output
+<path>` and `OUTPUT-REJECTED: submitted output exceeds <budget> bytes`;
+job summary adds `(output-only)`. Paths shown are bounded/sanitized previews.
+
+**Two-pass (§§4.3–4.6).** Add `target.check.run_twice: object?`,
+`{bridge: bool, checker_run1: bool}` only for this shape; check kind stays
+compare/checker, interactive null. Add role/stage token `bridge` everywhere
+roles/stages are enumerated, including warnings/failures/doctor and
+`judge_failed.role`. Role provenance/header is the ordinary testlib form.
+Execution role for a pass is `{kind: "test", test: ident, pass: u32}`
+(1/2); bridge is `{kind: "bridge", test: ident}`. Add required nullable
+`tests[].passes: {run1: u32, bridge: u32?, run2: u32}?` naming plan indices
+including skipped stages. Other shapes have null. Two-pass class/check
+follow §2.17, session and solution null, output_file null. `judges[]` has
+bridge then final checker (≤2); deciding message/role is never flattened
+into an unexplained WA. `tests[].executions` includes validator and every
+pass/judge stage. Stress run records use the §8.2 run tokens and nullable
+`pass`, with per-stage usage from their ordinary records.
+
+**Shrinking (§4.14).** Add required nullable `stress.shrink`:
+
+```
+{attempts: u32, budget: {attempts: u32, time_us: dur, extra_seeds: u32},
+ from: {seed: u64, size: u64, bytes: u64},
+ to: {seed: u64, size: u64, bytes: u64},
+ stop: token, elapsed_us: dur, original: fid, saved: fid?,
+ best_attempt: u32?, summaries: rel, publication: Saved}
+```
+
+Stop tokens are stress §8.1's seven reasons, never `minimal`. Human output
+adds `shrink: <from-size>/<from-bytes> -> <to-size>/<to-bytes>,
+<attempts> attempts (<stop>)`, then original/best saved ids or publication
+warning, within the ordinary 512-byte line/final-output bounds.
+`publication` uses §4.14 Saved for the best result, including a staging path
+and error if child publication failed. `best_attempt` null means original retained; saved is the committed best
+id (original when unchanged), null if child publication failed. `summaries`
+is `shrink/` (≤7); individual attempts stay out of the report, with their
+bounded records in storage. `attempts` counts admitted attempts only.
+`from.size` / `to.size` are generator size arguments; their bytes are
+actual captured input lengths, not claims of complexity.
+Search iteration/runs/class/timing counters exclude attempts; shrink
+records/events supply their usage separately. FailureRef gains
+`original: fid?` (null except shrunk child) and a best ref may name
+`shrink/<n>.<role>/record.json` (≤64). FailureRun lists and role timings
+increase to ≤10 for two-pass. `fid` now allows the one `-s` suffix, max80.
+Ordinary stress replay gains `requested: fid, resolved: fid` because base
+id selection can prefer its shrunk sibling. A shrunk child's File/Build
+rows are its own, never assumed to share files with the original.
+
+**Playback.** Add required top-level `replay: object?`, null except
+transcript playback. Its type is:
+
+```
+{mode: "transcript", source: {kind: token, job: jid?, test: ident?,
+ failure: fid?, transcript_sha256: hex64}, eager: bool, idle_us: dur,
+ outcome: token?, offset: u64?, expected_byte: u32?, actual_byte: u32?,
+ s_bytes: u64, i_bytes: u64, termination_matches: bool?,
+ recorded_termination: object, execution: u32, transcript: object}
+```
+
+Source kind `job` has job/test, null failure; `failure` has failure, null
+job/test. Transcript digest is SHA-256 of source meta bytes (which bind
+the three files); frozen files are verified. Outcome is `matched`,
+`diverged`, `premature_eof`, `extra_output`, `stalled`, or null when reliable
+comparison was prevented by infrastructure/cancellation. Offset is 0-based:
+diverged first unequal byte, premature_eof first absent byte, extra_output
+first excess byte; null otherwise. Byte fields are 0..255, null when absent
+or not applicable. `s_bytes` counts observed replay output; `i_bytes` counts
+successfully fed bytes. Recorded termination uses §4.5 status; live
+termination and all resource usage remain in the referenced execution.
+termination_matches is null if either is unknown. Transcript uses the
+ordinary session transcript status object, dir `<S-run>/transcript`, with
+additional `format: u32?` on **all** transcript status objects (2 for new
+traces, old format number if known, null unavailable/removed).
+
+Playback jobs have empty `tests`, no fact/score/group total and no judges;
+the single S run is `{kind: "raw"}`. `stress.mode` additionally accepts
+`replay_transcript`; ordinary `stress.replay` is null and counters zero.
+Job verdict `diagnostic` (`result.verdict` and `primary_verdict`) is selected
+after build/infrastructure/cancellation checks, before ordinary solution
+class/no-tests/no-iterations reduction. Include S's class in those checks
+also for a test playback job with an empty tests array. Exit 0 for matched bytes
+**and** matching termination; 1 for other reliable outcomes or termination
+mismatch, also for unknown termination after a reliable byte outcome.
+Build/config/workspace/transport errors retain 3/7/8/11 and infrastructure
+10. Human output says `transcript playback (diagnostic heuristic)`, pacing
+`paced`/`eager`, the exact outcome and offset, then `termination matched`,
+`termination differed` or `termination unknown`. It never says accepted or
+reproduced. `--eager` does not affect the diagnostic nature of the result.
+
+**Cache maintenance document.** `cache_clear` (non-job) is
+`{schema: u32, document: "cache_clear", platform: token, removed: u64,
+bytes: u64, busy: u64, errors: u64, exit: u32}`. Fixed bound 256 bytes;
+individual errors go to bounded human diagnostics, not an unbounded list.
+Usage/delivery/cancellation precedence is ordinary non-job precedence.
+
 ## 5. Exit statuses
 
 ### 5.1 Codes (decision D1)
 
 | Code | Name | Meaning |
 |---|---|---|
-| 0 | `success` | the command did what was asked; jobs: `passed`, `succeeded`, `scored` with a full aggregate |
-| 1 | `failed` | the solution or a program failed: `wrong_answer`, `wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`, `signal`, `nonzero_exit`; `presentation_error`, `session_limit`, `idle`, `scored` with an aggregate that is not full; `candidate_failure`; `interactor-test`: a `good` solution failed or a `bad` solution passed (§5.2) |
+| 0 | `success` | diagnostic playback matched bytes and termination; otherwise the command did what was asked; jobs: `passed`, `succeeded`, `scored` with a full aggregate |
+| 1 | `failed` | diagnostic playback differed/stalled or termination differed/unknown; output-only `output_rejected`; otherwise the solution or a program failed: `wrong_answer`, `wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`, `signal`, `nonzero_exit`; `presentation_error`, `session_limit`, `idle`, `scored` with an aggregate that is not full; `candidate_failure`; `interactor-test`: a `good` solution failed or a `bad` solution passed (§5.2) |
 | 2 | `usage` | invalid arguments (clap) or a rejected combination: `--json`/`--events` with raw `cpf run`, `--json` with `--events`, `--problem` with `switch`, both test sources on stdin; an organisation argument outside its grammar (tag, status name, filter value, search term), `--problem` with `tag`/`untag`/`mark`, `mark` or `notes` on `contest:<name>` (S §5.9); `--problem` with `fetch`, `archive`, `restore` or `quarantine`; for `fetch`, `--only` naming a label outside the enumeration or selecting more than 50 members (S §5.8.1, refused after the one enumeration request and before any member request), `--only` or `--all-in-section` with a selection they do not apply to, `--history` with `--json`; for `archive`, `--plan` without `--apply`, `--resume` or `--close` with a target or a plan option; `restore --into` with a contest snapshot (archive contract §7.4); `--json` or `--events` with `interactor-test` |
 | 3 | `build_failed` | the build failed; the submission tool failed (`submit_failed`) |
 | 4 | `not_verified` | nothing failed but not everything was checked: `unchecked` (no answer; a judge's cleanup not verified), `no_tests`; `no_iterations`; `interactor-test`: an expectation not decided (§5.2) |
-| 5 | `checker_failed` | judging could not decide: the comparator's invalid answer; a checker, validator or interactor failure of any class (checkers design §1), including invalid test data; `judge_failure`, `oracle_failure`, `validator_failure`, `generator_failure` (a stress harness role failed; no solution verdict) |
+| 5 | `checker_failed` | judging could not decide: the comparator's invalid answer; a checker, validator, interactor or bridge failure of any class (checkers design §1), including invalid test data; `judge_failure`, `oracle_failure`, `validator_failure`, `generator_failure` (a stress harness role failed; no solution verdict) |
 | 6 | `cancelled` | cancellation (API, Windows, or Unix when not re-raised, §5.3) |
 | 7 | `config` | failure class `config`: C §3 phases 1–3, unsupported problem kind (C §9), missing context (C §8.1), accident guard (S §7); a workflow status outside the vocabulary, or an undeterminable `status.values` (S §5.9.4, C §7.5); the verdict `submit_version_mismatch`, an empty `solution_files` for `submit-prep` |
 | 8 | `workspace` | failure class `workspace`: no workspace, selection errors (S §5.7, `NoSelection`), record classification failures, unknown or unhealthy test, lock `Busy`, admission refused, freeze, capture or manifest failures, storage I/O; a submission version not published; a fetch refused at S §5.8.4 steps 0 or 2 (including `record_too_large`, a journal that remains, `history_blocked`, `fetch_inconsistent`) or failed in storage (S §5.8.8 outcome `failed` without a sites §8.3 class), a refetch of a problem or contest without a remote identity and URL |
@@ -2075,10 +2346,11 @@ condition:
 | 7 | failure class `workspace`; submission `publication.kind = "not_published"` | 8 |
 | 8 | failure class `partial`; submission `published` with `current = false` | 9 |
 | 9 | failure class `site` | 12 |
-| 10 | job verdict `infrastructure`; `stress_cleanup_failed` | 10 |
+| 10 | failure class or job verdict `infrastructure`; `stress_cleanup_failed` | 10 |
 | 11 | job verdict `build_failed`; `submit_failed` | 3 |
 | 12 | job verdict `checker_failed`; `judge_failure`, `oracle_failure`, `validator_failure`, `generator_failure` | 5 |
-| 13 | job verdict `wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`, `signal`, `nonzero_exit`, `wrong_answer`; `session_limit`, `idle`, `presentation_error`; `candidate_failure` | 1 |
+| 12a | job verdict `diagnostic` with outcome other than matched or termination_matches other than true | 1 |
+| 13 | job verdict `output_rejected`, `wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`, `signal`, `nonzero_exit`, `wrong_answer`; `session_limit`, `idle`, `presentation_error`; `candidate_failure` | 1 |
 | 14 | job verdict `unchecked`, `no_tests`; `no_iterations` | 4 |
 | 15 | job verdict `scored` and `result.score.full = false` | 1 |
 | 16 | otherwise (including `scored` with a full aggregate) | 0 |
@@ -2187,18 +2459,20 @@ condition:
 | `cpf current` | 0, 8 |
 | `cpf switch` | 0, 8, cancellation (during its `hook` job) |
 | `cpf test add` | 0, 7 (`--group`), 8, 9; also with `--from-stress` |
-| `cpf stress` (search, `--replay`, `--replay-binaries`) | 0, 1, 3, 4, 5, 7, 8, 10, 11, cancellation |
+| `cpf stress` (search and all replay modes) | 0, 1, 3, 4, 5, 7, 8, 10, 11, cancellation |
 | `cpf stress ls` | 0 (any entries, any classification), 8, 11 (`--json`) |
 | `cpf test register`, `enable`, `disable` | 0, 8 |
 | `cpf test ls` | 0; 8 when the catalog is not `missing` or `valid` (listing still printed) |
 | `cpf config show` | 0, 7, 11 (`--json`, C §10) |
 | `cpf config check` | 0, 7 (no `--json` in schema 1) |
 | `cpf config paths` | 0 |
+| `cpf cache clear` | 0, 2, 7, 8, 11, cancellation |
+| `cpf prune` | 0, 2, 7, 8, cancellation |
 | `cpf doctor` | 0, 7; an unsupported capability is never an error |
 | `cpf status` | 0, 8, 11 (`--json`); filters add only 2 for a filter value outside its grammar |
 | `cpf clean` | 0, 8; `--apply`: 9 when a selected candidate could not be renamed or deleted (held leases are skipped) |
-| `cpf submit-prep`, source copy | 0, 7, 8, 9, 11 (`--json`) |
-| `cpf submit-prep`, stage mode | 0, 1, 3, 4, 5, 7, 8, 9, 10, 11, cancellation |
+| `cpf submit` / `cpf submit-prep`, source/file copy | 0, 7, 8, 9, 10 (output-only capture I/O), 11 (`--json`) |
+| `cpf submit` / `cpf submit-prep`, stage mode | 0, 1, 3, 4, 5, 7, 8, 9, 10, 11, cancellation |
 | `cpf fsck` | 0, 8 (findings are reported with 0) |
 | `cpf adopt`, `ignore`, `gitignore` | 0, 8 |
 | `cpf tag`, `cpf untag` | 0, 8 |
@@ -2228,7 +2502,8 @@ code through; the child's status is in the report and the stderr summary
   `cpf stress` (every mode) and `cpf submit-prep` in stage mode (the
   `job_report`), each with `--events` too, and by non-job commands whose
   contract defines a document (schema 1: `cpf config show`, `cpf status`
-  below, `cpf ls`, `cpf search`, `cpf notes` below, `cpf stress ls`
+  below, `cpf ls`, `cpf search`, `cpf notes` below, `cpf cache clear`
+  (§4.16), `cpf stress ls`
   (§4.15), `cpf submit-prep` in source-copy mode (the `submit` document
   below, no `--events`), `cpf archive` (plan, `--apply` and `--resume`),
   `cpf restore`, `cpf fetch` (the `fetch` document below, written once a
@@ -2574,7 +2849,7 @@ Each job event envelope starts with `"event"` (token) and `"seq"` (`u64`):
 |---|---|
 | `job_started` | `job: jid, kind: token, sequence: {epoch, n}` |
 | `run_started` | `run: rid, execution: u32, stage: token, role: Role, digest: hex64` |
-| `output_chunk` | `run: rid, stream: token, bytes: bytes` (≤ 4096 raw bytes; `=output` only); `run` is an `irid` for an iteration run (5 656 B at most, within the event-line bound) |
+| `output_chunk` | `run: rid, phase: token?, attempt: u32?, stream: token, bytes: bytes` (≤ 4096 raw bytes; `=output` only); `run` is an `irid` for an iteration run (5 656 B at most, within the event-line bound) |
 | `run_finished` | `run: rid, summary: RunSummary` |
 | `progress` | `done: u32, total: u32` |
 | `job_finished` | `job: jid, verdict: token, report: {path: rel}?, dropped: u64` |
@@ -2582,8 +2857,18 @@ Each job event envelope starts with `"event"` (token) and `"seq"` (`u64`):
 | `iteration_run_started` | `run: irid, stage: token, role: token, digest: hex64` (stages `generator`, `brute`, `run`, judges' stages; `role` the run role) |
 | `iteration_run_finished` | `run: irid, summary: RunSummary` (≤ 8 873 B, within the 9 KiB event-line bound) |
 | `iteration_finished` | `iteration: u64, class: token, role: token, reason: token, saved: fid?` |
+| `shrink_started` | `from: {seed: u64, size: u64, bytes: u64}, budget: {attempts: u32, time_us: dur, extra_seeds: u32}` |
+| `shrink_attempt_started` | `attempt: u32, size: u64, seed: u64, seeds: {interactor: u64?, solution: u64?}` |
+| `shrink_run_started` | `phase: "shrink", attempt: u32, run: irid, stage: token, role: token, pass: u32?, digest: hex64` |
+| `shrink_run_finished` | `phase: "shrink", attempt: u32, run: irid, role: token, stage: token, pass: u32?, summary: RunSummary` |
+| `shrink_attempt_finished` | `attempt: u32, class: token, candidate_verdict: token?, predicate: bool` |
+| `shrink_finished` | `shrink: object` (§4.16) |
 
-In a `stress` job, builds emit `run_started` and
+For output_chunk, phase is null for ordinary runs, `search` for iteration
+runs and `shrink` for attempts (attempt set only for shrink). All new shrink
+events are non-terminal/droppable. Playback uses ordinary run events.
+
+In a `stress` job except transcript playback, builds emit `run_started` and
 `run_finished` with their run ids; iteration runs emit only the iteration
 events, which carry no `rid`; no `progress` event is emitted after the
 builds. Every iteration event is non-terminal and droppable (§7.4); `seq`
@@ -3394,7 +3679,7 @@ row allows it. Ids cite the design's normative statements one by one.
 | J-P07 | peer allowance expiry each way; `idle_s = 1` with both roots sleeping | TLE "did not exit after the interactor finished" / `checker_failed{crashed}`; `idle` with the `idle` member |
 | J-P08 | direct mode | dialogue counters `null`, `transcript.kind = "unavailable"`, `idle_s` refused by configuration |
 | J-P09 | seeds `env`, `argv`, `none`, and `solution_seed = "env"` | each value in that role's environment or last argument only, recorded in `session.seeds`; `none` recorded as not seed-controlled |
-| J-P10 | transcript of a passed test, of a failed test, with gaps | `removed`, `complete`, `gapped` with exact counts; reservation 35 684 864 B per session converted at release |
+| J-P10 | transcript of a passed test, of a failed test, with gaps | `removed`, `complete`, `gapped` with exact counts; reservation 69 273 600 B per session converted at release |
 | J-P11 | seeded rerun (`cpf test --rerun <job>`): (a) a seed-controlled failing interactor (rejects iff its seed is odd, original seed odd) → rerun fails again; (b) a controlled external marker: the interactor rejects while a marker file says A, the marker is changed to B before the rerun → it passes; (c) the validator now rejects the input → no session; (d) duplicate entries of one test in the original (`--case a --case a`) → both rerun, distinct `of_index`; (e) `--case` narrowing; refusals: non-interactive problem, a changed seed declaration (7); a missing or invalid `report.json`, an `interactor-test` job, another problem's job, no eligible entry, `--case` selecting no eligible entry, a changed input or answer hash, a missing test (8); an id outside the grammar, a repeated `--case` id, `--rerun` with a subcommand (2) | (a) `rerun.reproduced` true, `seeds` equal to the original's, status 1; (b) `reproduced` false, status 0; (c) `reproduced` null, verdict `checker_failed` (B6, the pair never started); (d) `of_index` of each original entry; always `fact` null and no `after_test` hook |
 | J-P12 | `cpf interactor-test`: a passing `good` list; a `bad` solution that passes | success; the command fails |
 | J-P13 | interactive, `cwd_bytes` configured small: an interactor writing a valid `accepted` report and a large `tout` (mode `interactor`), and the same with a follow-up checker (mode `checker`) | `tout` and report extracted to `judge/` before the interactor's `cwd/` is measured and cleared (`CwdOverflow` diagnostic); OK in mode `interactor`; in mode `checker` the checker receives the extracted `tout` and decides; injected extraction failures, each → verdict `infrastructure`, the closed record passes step 0, no `AuthorityComplete`, never `artefact_invalid` or `internal_policy_error`: (a) mode `interactor`, reservation refusal for the interactor's `tout` → `ValidationDone{interactor, NotRead}` reason `extraction_failed` + `Infrastructure{judge_extraction}`, no checker fact; (b) mode `checker`, write error for the interactor's report → the same, and the checker `CheckerSkipped{NotEligible}` (coverage `skipped{not_eligible}`); (c) mode `checker`, intent set before (b)'s checker decision → `CheckerSkipped{Cancelled}`, verdict still `infrastructure` (step 1); (d) mode `checker`, interactor accepted, the follow-up checker started and its report extraction fails → the checker keeps `Started`, `RootExited`, `CleanupResult`, gets `ValidationDone{checker, NotRead}`, no `CheckerSkipped`; (e) S's cleanup `Incomplete` already recorded `Infrastructure`, then the interactor's extraction fails → no second fact, `suppressed` = 1 |
@@ -3458,7 +3743,7 @@ status (§5.2); the configuration rows are C §11.
 | F-24 | stdout `Kill` breach (`stdout_cap = 4096`, 8 KiB on stdout) with a correct `out.txt`; stdout with `on_exceed = "discard"` and the same | `output_budget{stream: stdout}` (`Kill` still stops); with `Discard`, note `truncated_stdout` and `passed` |
 | F-25 | `io = { input = "in.txt", output = "out.txt" }`; a program that renames `cwd/` to `old/` inside its run directory and creates a new `cwd/` holding a different `out.txt` before exiting | the `out.txt` of the directory it was started in (now `old/`) is judged (H, E §5.6); the staged `in.txt` is removed from `old/` through H and its charge released (accounting counters); measurement and clearing skipped with `io_scratch` `not_measured`; no H outstanding afterwards (descriptor count at quiescence) |
 | F-26 | raw `cpf run`, `cpf cmd` with `for_each_test` and `cpf build` on an `io` problem | nothing staged (an empty `cwd/`), stdin as for those commands, no collection, `target.io` `null` and no `output_file`; `cpf config show` still shows `config.io` |
-| F-27 | worst-case sizes: `target.io` with the distinct 255-byte names `é` × 127 + `a` and `é` × 127 + `b` and `io.input` (562 bytes with key and comma), every `output_file` variant at its maximum, `tests[].class` `output_budget` with 3 streams | each ≤ its §3.7 row; kind `compare` with `io.output` at the cap reserves 295 942 144 B and is refused at 10 000 executions |
+| F-27 | worst-case sizes: `target.io` with the distinct 255-byte names `é` × 127 + `a` and `é` × 127 + `b` and `io.input` (562 bytes with key and comma), every `output_file` variant at its maximum, `tests[].class` `output_budget` with 3 streams | each ≤ its §3.7 row; kind `compare` with `io.output` at the cap uses the amended §3.7.2a reservation and is refused at 10 000 executions |
 | F-28 | `io` on an interactive problem; `cpf stress` on an `io` problem; Windows `cpf test` on a valid `io` problem | 7 at `config.io`; 7 (stress contract); 10 before admission, no job directory |
 | F-29 | a barrier-controlled descendant (survives the root; cleanup `unverified` injected): (a) renames `out.txt` to `OUT.TXT` between the pathname observation and the confirming listing, and keeps it; (b) replaces `out.txt` by a new file (another inode) at the same point; (c) renames `out.txt` to `OUT.TXT` at the same point and back to `out.txt` right after the listing; (d) after extraction, puts a new file (another inode) at `out.txt` and appends to the accepted inode | (a) no byte-equal entry in the listing → `misnamed` on Linux and macOS alike; (b) inode mismatch → next attempt, then `collected` with the new file's bytes; (c) `misnamed`, decided by attempt 1's listing (a spelling outcome is never retried); (d) `out/output` and its `sha256` unchanged by both changes; the barrier points are recorded by the test-only operation log |
 | F-30 | (real, Linux and macOS) `cwd/` with 65 537 entries created by the program and no `out.txt`; (stub listing, all OSes) a listing order with `out.txt` at position 65 537, and at position 65 536 | real: `too_many_entries`, `output_rejected{output_dir_too_large}`, `wrong_answer` (deterministic: the name is absent, so the bounded read is cut off without finding it); stub: `too_many_entries` at 65 537, `collected` at 65 536 |
@@ -3480,14 +3765,82 @@ no request is sent.
 | R-U02 | each command of §5.5 in a build where its implementation has not landed | stderr names the command and says it is not available yet, exit 2, nothing created; in a release build no command does so |
 | R-U03 | usage errors of §5.1 code 2: `--problem` with `fetch`, `archive`, `restore` and `quarantine`; `fetch --history --json`; `fetch --only A` and `--all-in-section` with a selection they do not apply to; `archive --plan <hash>` without `--apply`; `archive --resume` with a target; `archive --close <txn>` with `--keep-profile`; `restore --into x` with a contest snapshot; `interactor-test --json` and `--events` | each exit 2, nothing created; on Windows the job commands among them also exit 2 (usage before the platform refusal) |
 | R-U05 | `--jobs 2` with `cpf test`, `cpf stress` and `cpf build` | exit 2 (unknown argument naming `--jobs`), nothing created |
-| R-U06 | build cache: `cpf doctor` | exit 0; the build cache listed as an unavailable feature (execution contract §7.2) |
 | R-U07 | `cpf doctor` with Linux delegation, without it, missing interfaces, and on macOS | exit 0; fixed capability lines and reasons of E §7.2; delegated cgroup accounting/limit available only when probed; macOS live footprint/sampled limit probed; no migration or controller mutation |
 | R-U08 | legacy unrecognised spelling `[check] subtasks = []` (supported subtasks use `groups`) | `cpf config check` and `cpf test` exit 7, phase-1 unknown key naming `check.subtasks`, no job directory |
-| R-U09 | output-only kind: `[problem] kind = "output-only"` | `cpf build`, `cpf test` and `cpf run` exit 7 "unsupported in this version" (configuration contract §9), no job directory; `cpf config show` exit 0 |
-| R-U10 | multi-case kind: `[problem] kind = "multi-case"` | as R-U09 |
-| R-U11 | stress shrinking: `cpf stress --shrink` | exit 2 (unknown argument), nothing created |
-| R-U12 | byte-stream replay: `cpf test --replay-transcript <dir>` and `cpf stress --replay-transcript <dir>` | exit 2 (unknown argument), nothing created |
+| R-U10 | multi-case kind: `[problem] kind = "multi-case"` | `cpf build`, `cpf test` and `cpf run` exit 7 "unsupported in this version", no job directory; `cpf config show` exits 0 |
 | R-U04 | Windows: errors found only in phase-3 planning, with phases 1–2 valid: a `cpf test` plan of 10 001 runs (repeat), 1 001 judged tests, a `cpf stress` whose start seed + iterations wraps | exit 10 before admission, no job directory; the same command lines on Linux and macOS exit 7 |
+
+### 9.10 Cache, file-set, shrinking, playback and two-pass fixtures
+
+These rows are contract fixtures, shared with C §11, E §10, S §10 and
+stress §10; they require implementation tests but do not claim they already
+exist. Pure config/codec cases inject the platform. Process cases run on
+Linux/macOS; valid process commands on Windows refuse 10 before admission,
+after phase-1/2 and early refusals. Cache maintenance and file-copy submit
+work on every OS. Use barriers/injected failures, not timing, for races.
+Every row asserts exact schema/types, labels, references and exit status
+as applicable, plus unchanged user inputs and no out-of-tree writes.
+
+| Id | Setup / action | Required observation |
+|---|---|---|
+| N3-C01 | no policy; cache true; CLI cache and no-cache together | default fresh; opt-in eligible; no-cache wins, no lookup |
+| N3-C02 | policy under language/profile/problem stage; salt NUL/1 025 bytes; cap zero/overflow | phase 1, 7, all offending keys; no job/cache mutation |
+| N3-C03 | argv/run cwd vs shell/custom cwd; external submission artifact build | eligible vs ordinary uncached success with reason; judge builds may hit |
+| N3-E01 | same bytes/stage/env/compiler twice, edit only timestamps | first executes, second succeeds with hit/key/source_job and identical job-copy digest; no second build run id or usage |
+| N3-E02 | separately change source/support/solution/asset byte, path, mode, flags, env removal/value, compiler bytes/path, declaration, salt, OS/arch | each covered change misses; unchanged source fingerprints across cache policy/hit changes |
+| N3-E03 | build logs cwd/source/output path; force miss by evicting entry, rebuild same key | identical stable paths; no job-id substitution into artefacts; fresh work tree |
+| N3-E04 | compiler exit failure twice; missing declared output; too-large output | both run each time, never entry/stale dependent execution; CE/3 |
+| N3-E05 | file and directory artefacts, empty subdir, modes; link/special/4 097th row/manifest overflow | complete digest/tree on supported cases; uncacheable warning without partial entry otherwise |
+| N3-S01 | corrupt content/mode/manifest, extra tree path, path escape or link; current lowered build_bytes | pin, reject, evict and miss; never run corrupted copy; current limits enforced |
+| N3-S02 | hold copy pin; race same-key miss/publication, eviction and cache clear | one stable builder; no clobber; eviction/clear skip pin; verified winner or bounded uncached fallback |
+| N3-S03 | key lock held > wait budget; crash build; crash before/after no-clobber publication | cache_busy fallback, no stale work reuse, only complete committed entry eligible |
+| N3-S04 | entries over cap; equal LRU timestamps; job prune; prune/clear with busy/newer entries | oversize not stored, key tie order, jobs independent; newer kept; clear busy exits8 |
+| N3-R01 | hit amid misses/skips across solution/named checker/bridge builds | independent b ids, contiguous actual execution indices, null execution on hits, correct dependent refs |
+| N3-R02 | doctor disabled/enabled/missing/inaccessible cache; cache clear human/JSON | exact S §6.6 lines, unavailable size/count not zero; cache_clear ≤256 bytes; HTTP untouched |
+| N4-C01 | default/custom files; all-enabled mapping then subset | exact mapping, no solution declaration or language required, selected copies only |
+| N4-C02 | traversal, absolute/reserved path, repeated/unknown placeholder, >1 024 bytes, collision-key or hard-link alias | phase1/2/3 as C §9.4, refusal7 before capture, both origins named |
+| N4-E01 | captured outputs match, mismatch; compare and main/named checker; validator | only judge/validator executions, real builds reported; normal verdicts/scores/overrides |
+| N4-E02 | absent file/ancestor, with/without answer and points/groups | WA reason missing_output, score0, fraction0, no checker, no solution/class; exit1 |
+| N4-E03 | cap−1, cap, cap+1 and file grows after stat | first two captured; last oversized during read, no partial retained, OUTPUT-REJECTED/1, score0 |
+| N4-E04 | injected permission/read/write/reservation error and path replacement during capture | infrastructure10, never WA/output_rejected; no run fact or claimed fingerprint |
+| N4-E05 | validator rejects missing/oversized test; judge startup/crash/report failure | validator result precedes file judgment; judge infrastructure/checker failure retain 10/5 |
+| N4-S01 | edit output after capture; change mapping only; missing marker becomes file | job judges frozen bytes; fingerprint changes with path/state/content; subset/default status differ |
+| N4-R01 | compare-only outputs, no executions; mixed missing/large/captured | nonempty tests decide job, no no_tests; output_file source submitted/path/hash/null relationships exact |
+| N4-U01 | run/build/stress all modes/interactor-test/dependent cmd | refusal7, "the problem is output-only", no job; metadata cmd works |
+| N4-SB01 | local file copy and output_only.submit package stage; missing/oversize/remote/test=true | captured submit_dir set, immutable originals, null language, tested false; invalid combinations7, I/O10, no partial version |
+| N5-C01 | size bounds/types, missing {size}, size in build/env/other role/script, no size with shrink | raw/effective/selected errors as C §9.5, 7; no process |
+| N5-C02 | budget flags invalid/zero/>1000; replay/shrink/keep-going combinations | usage2 or configured incompatibility7; configured shrink ignored on replay |
+| N5-E01 | original save/promotion blocked, then successful; cancel immediately after promotion | no attempt before committed original; failed save suppresses shrink; cancellation retains original |
+| N5-E02 | max100/min3, original seed and extra seeds; pass at50, fail at25 | sizes50,25,12,6,3 regardless of pass; deterministic per-size seeds/derived roles and bounded attempts |
+| N5-E03 | candidate WA becomes PE/RE; scored below/at threshold; validator/brute/judge failure | only same category/threshold matches; invalid/oracle/judge attempts never chosen |
+| N5-E04 | smaller size has more input bytes; equal tuple tie; no improvement | order size then bytes then earliest; original retained on ties/no improvement |
+| N5-E05 | equal min/max; schedule exhausted; attempts/time expire together | zero attempts/schedule_exhausted; no minimal token; time wins simultaneous budget checks |
+| N5-E06 | long live attempt crosses shrink-time; cancellation/infrastructure/cleanup failure | no new admission, bounded retirement; stop reasons and ordinary exit precedence, original intact |
+| N5-S01 | 1 000 attempts with injected bounded pipeline; replace staged best; partial removal failure | one live+one best, summaries≤16KiB each, reservations released only on removal; failure stops |
+| N5-S02 | successful -s child; interrupted child publication; corrupt sibling | immutable original, no-clobber child/full seeds; replay/add prefer committed verified child, absent fallback, corruption8 |
+| N5-R01 | shrink report/events and run records | attempts separate from search counters, shrink/<n>.<role> ids, from/to/stop/budgets accurate, usage per record, no report growth by attempt count |
+| N6-T01 | opposite partial writes interleave in one read chunk, cancelled suffix, EOF and I exit | exact format2 sequencer order and s_observed/s_delivered; only successful prefixes, explicit close; meta hashes/counters verify |
+| N6-T02 | queue/cap saturation, dropped partial-forward/close, permanent write error | gapped/failed authoritative, reservations bounded, playback refused7 |
+| N6-C01 | complete vs old/direct/removed/gapped/playback source; malformed meta/hash | eligible only complete format2 session; eligibility7 vs workspace8; no guessing from timestamps |
+| N6-E01 | S flushes/waits; forwarded gate differs from I read; recorded undelivered suffix | paced release uses ordered forward prefixes/gate only; suffix never fed |
+| N6-E02 | I exit closes stdin before raw I bytes end; eager mode | close reproduced after preceding forwards; eager ignores gates, still excludes suffix and respects backpressure |
+| N6-E03 | equal output/same termination; equal output/different termination | matched in both, termination_matches true/false, exit0/1; no acceptance claim |
+| N6-E04 | unequal byte, short output, excess output, blocked gate idle | diverged offset/bytes; premature_eof; extra_output; stalled; first difference stable, exit1 |
+| N6-E05 | mismatch then later output; wall/CPU/memory/cancel/capture error | stop feed/close, bounded finalization; ordinary execution evidence, null diagnostic only on unreliable/cancelled comparison |
+| N6-S01 | source job pruned after verified freeze; saved stress candidate source | playback uses copies; source ids/digest retained, new trace mode playback, no I/checker builds or runs |
+| N6-U01 | eager alone, multiple selectors, profile+preserved, search/shrink/case/rerun flags | usage2; correct valueless replay-binaries parsing in playback, ordinary stress syntax preserved |
+| N6-R01 | test and stress diagnostic reports/events | tests empty/fact null, ordinary S execution, top replay, stress zero counters; diagnostic labels and exit semantics |
+| N7-C01 | optional bridge, checker_run1; io/interactive/seed/{run}/persistent declarations | supported keys validated; invalid cross-field/placeholder7; persistent presence still refused |
+| N7-E01 | pass1 records CPF_RUN and writes scratch; pass2 checks env/cwd/stdin | 1/2 injected last, fresh process/workspace, copied immutable pass1 stdout input |
+| N7-E02 | bridge transforms data and accepts; final judge declared run1 or compare override | pass2 sees bridge stdout; checker gets original input/answer/pass2 and optional run1 only when declared |
+| N7-E03 | pass1 RE/TLE/MLE/CPU/OLE; bridge would reject; pass2 would fail | pass1 decides, later stages skipped, correct label1; separate per-pass limits |
+| N7-E04 | bridge WA/PE/fail/points/crash/own-limit/report disagreement/startup | WA/PE vs checker_failed{bridge} vs infrastructure, exact messages/5/10/1; no pass2 on rejection |
+| N7-E05 | pass2 failure vs final checker failure; bridge cleanup unverified; staged-input I/O | pass2 decides before final judge; unsafe handoff unchecked, I/O infrastructure |
+| N7-ST01 | generator/validator, brute/candidate full two-pass shapes, with/without bridge/checker | ≤10 run tokens/records in exact order; CPF_RUN on passes only; brute_run2 answer, independent usage |
+| N7-ST02 | brute bridge rejects; brute bridge crashes; candidate bridge rejects | oracle_failure, judge_failure, candidate_failure respectively; no candidate after oracle failure |
+| N7-R01 | test report, stress saved pair and preserved bridge replay | passes/bridge refs/judges/stage tokens consistent, optional pass, bin/bridge; missing binary7, full pipeline replay |
+| N7-U01 | raw run/interactor-test/file-io stress/persistent session/interactor-side replay | persistent/file-I/O/raw refusals7; no interactor-side selector (unknown flags2); shipped two-pass/playback paths never fall back to batch/seeded rerun |
+| N7-B01 | worst-shaped two-pass/output-only/playback/stress reports, maximum summaries/strings/ids | amended §3.7.2a bounds; 2×B checked before lookup/run even on hits; B_S2MiB independent of attempts |
 
 ## 10. Amendments to other documents
 
@@ -4104,7 +4457,7 @@ final envelope `report` {`report`}.
   `site`, 70 `internal`; 13–63 reserved; the Unix re-raise of `SIGINT`
   and `SIGTERM` (§5.3).
 - Failure classes (§1): `usage`, `config`, `workspace`, `partial`,
-  `cancelled`, `internal`, `site`.
+  `cancelled`, `internal`, `site`, `infrastructure` (output-only submit capture).
 - Precedence rows (§5.2), in order: 1 usage → 2; 2 forced cancellation →
   §5.3; 3 internal → 70; 4 delivery → 11; 5 orderly cancellation → §5.3;
   6 config, `submit_version_mismatch` → 7; 7 workspace, submission
@@ -4114,11 +4467,12 @@ final envelope `report` {`report`}.
   `judge_failure`, `oracle_failure`, `validator_failure`,
   `generator_failure` → 5; 13 `wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`,
   `signal`, `nonzero_exit`, `wrong_answer`, `session_limit`, `idle`,
-  `presentation_error`, `candidate_failure` → 1; 14 `unchecked`,
+  `presentation_error`, `candidate_failure`, `output_rejected` → 1;
+  12a diagnostic mismatch/unknown termination → 1; 14 `unchecked`,
   `no_tests`, `no_iterations` → 4; 15 `scored` not full → 1; 16 → 0.
   The several-problems rule and the `interactor-test` expectation rule
   (§5.2), the `cpf switch` rules (§2.10, §5.2).
-- Per-command rows (§5.5), 37 rows, each with its status set:
+- Per-command rows (§5.5), each with its status set:
 
 | Command | Possible statuses (besides 2, row 2, 70) |
 |---|---|
@@ -4131,18 +4485,20 @@ final envelope `report` {`report`}.
 | `cpf current` | 0, 8 |
 | `cpf switch` | 0, 8, cancellation (during its `hook` job) |
 | `cpf test add` | 0, 7 (`--group`), 8, 9; also with `--from-stress` |
-| `cpf stress` (search, `--replay`, `--replay-binaries`) | 0, 1, 3, 4, 5, 7, 8, 10, 11, cancellation |
+| `cpf stress` (search and all replay modes) | 0, 1, 3, 4, 5, 7, 8, 10, 11, cancellation |
 | `cpf stress ls` | 0 (any entries, any classification), 8, 11 (`--json`) |
 | `cpf test register`, `enable`, `disable` | 0, 8 |
 | `cpf test ls` | 0; 8 when the catalog is not `missing` or `valid` (listing still printed) |
 | `cpf config show` | 0, 7, 11 (`--json`, C §10) |
 | `cpf config check` | 0, 7 (no `--json` in schema 1) |
 | `cpf config paths` | 0 |
+| `cpf cache clear` | 0, 2, 7, 8, 11, cancellation |
+| `cpf prune` | 0, 2, 7, 8, cancellation |
 | `cpf doctor` | 0, 7; an unsupported capability is never an error |
 | `cpf status` | 0, 8, 11 (`--json`); filters add only 2 for a filter value outside its grammar |
 | `cpf clean` | 0, 8; `--apply`: 9 when a selected candidate could not be renamed or deleted (held leases are skipped) |
-| `cpf submit-prep`, source copy | 0, 7, 8, 9, 11 (`--json`) |
-| `cpf submit-prep`, stage mode | 0, 1, 3, 4, 5, 7, 8, 9, 10, 11, cancellation |
+| `cpf submit` / `cpf submit-prep`, source/file copy | 0, 7, 8, 9, 10 (output-only capture I/O), 11 (`--json`) |
+| `cpf submit` / `cpf submit-prep`, stage mode | 0, 1, 3, 4, 5, 7, 8, 9, 10, 11, cancellation |
 | `cpf fsck` | 0, 8 (findings are reported with 0) |
 | `cpf adopt`, `ignore`, `gitignore` | 0, 8 |
 | `cpf tag`, `cpf untag` | 0, 8 |
@@ -4159,3 +4515,31 @@ final envelope `report` {`report`}.
 | `cpf fetch --history` | 0, 8 |
 | `cpf interactor-test` | 0, 1, 3, 4, 5, 7, 8, 10, cancellation |
 | `cpf --help`, `--version` | 0 |
+
+### A.7 Combined pre-freeze additions
+
+The complete additional field/type inventory is §4.16, with required
+nullability; it extends, rather than replaces, the preceding lists:
+
+- `bid`; `fid` one optional `-s`; all role/stage/deciding-role enumerations
+  include `bridge`; stress run roles are stress §8.2's ten tokens.
+- Target `kind`, `pattern`, check `run_twice`; file-set capture manifest
+  `outputs` rows; nullable fingerprints.source on failed capture.
+- Every build `cache`, `artifact_digest`, nullable execution, independent
+  build_id; cache warning kind `build_cache` and its six reason tokens.
+- Tests `solution`, `passes`, output_file source/variant, nullable missing
+  Diag, reason-bearing missing WA and output_rejected verdict; result
+  by_verdict.output_rejected.
+- Stress `shrink` including publication, requested/resolved replay ids,
+  failure original link, ten failure runs/timings; replay_transcript mode
+  and stop, null budgets/zero iteration counters in that diagnostic mode.
+- Top-level replay and diagnostic result, all byte-outcome tokens, source
+  ids, eager/idle/counters/offset/bytes, separate termination comparison;
+  transcript format on every status object.
+- Event envelopes: §7.3's shrink lifecycle and per-run events, nullable
+  phase/attempt on output_chunk.
+- Non-job cache_clear and explicit prune command surfaces (§5.5); submit
+  alias and nullable file-target language/profile (submission §17).
+- Revised report/reservation bounds §3.7.2a and transcript version/budget
+  E §9b / §5.4 are part of this reconciliation. Persistent-session and
+  interactor-side-replay variants are not added.

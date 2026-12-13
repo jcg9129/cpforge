@@ -1,5 +1,9 @@
 # Execution contract
 
+The combined cache, file-set, shrinking, transcript-playback and two-pass
+amendment specifies release behavior; its fixture rows are requirements,
+not a claim of implementation.
+
 Status: v5. Normative for the `supervisor`, `jobs` and `report` modules.
 Storage (run directories, leases, pruning, retention accounting) is defined
 in `storage.md`; configuration (how a spec is produced, placeholders, shell
@@ -108,7 +112,7 @@ processes reaped by someone else are documented limitations; this is not a sandb
 ```rust
 pub struct ResolvedExecutionSpec {
     pub stage: Stage,                    // Build | Run | Command | Hook | Checker | Validator
-                                         // | Interactor (judging, §2.1) | Generator | Brute
+                                         // | Interactor | Bridge (judging, §§2.1, 2.3) | Generator | Brute
                                          // (stress contract §3.1)
                                          // | Submit | SubmitProbe | ClipboardHelper
     pub program: PathBuf,                // resolved executable; shell mode already turned into program+args (configuration contract)
@@ -160,7 +164,7 @@ pair (§2.1, §9a); a plain run that requests them is rejected at validation
 ### 2.1 Judge roles and profiles
 
 Judge roles (checkers design §1) are the **checker**, the **validator**
-and the **interactor**. Each run of a role is an ordinary
+the **interactor** and the **bridge** (§2.3). Each run of a role is an ordinary
 `ResolvedExecutionSpec` with stage `Checker`, `Validator` or `Interactor`,
 produced by configuration contract §9.1.2 from the role spec and the
 role's captured files; role builds are ordinary `Build` runs with their
@@ -431,6 +435,151 @@ file a judge wrote in `cwd/` (unless cleared as above) are kept with the
 run. Bytes are released after
 the removal is confirmed; a failed removal is a `judge_scratch` warning
 (report contract §4.10) and never changes a verdict.
+
+### 2.2 Deterministic-build cache execution
+
+The cache is opt-in and best-effort (C §9.3). It cannot guarantee freshness
+for undeclared external dependencies. A lookup happens only after capture
+and ordinary plan validation. Every build gets a build id independently of
+execution/run ids (report §3.4). A hit is `succeeded` with provenance, never
+a `cached` run class or a synthetic supervisor execution. A failed build
+is never published, and no dependent run uses an old output after failure.
+
+**Key.** SHA-256 over the following canonical, versioned sequence. Framing
+uses §2 little-endian `u64`, counted vectors, length-prefixed byte strings
+and native encoding; fields occur in the order listed:
+
+1. ASCII `cpf-build-cache-v1`, OS and architecture tokens, the absolute
+   cache root as located (native string), and user salt;
+2. the fully composed build recipe: resolved program path, executable
+   SHA-256 (§2 program identity), argv, cwd, the **keyed environment**
+   (below) sorted by native name bytes, stream policies, deadline and local limits;
+3. the language artefact declaration (file name, or directory plus required
+   paths in declared order), language name and effective entry;
+4. all captured target files (including support/solution files and, for a
+   role, assets): count, then native relative path, mode and content SHA-256,
+   in native path byte order. A file present in two declared lists is encoded
+   once; the declarations/lists in configured order are also encoded.
+
+**Keyed environment.** The final environment is inherited from cpf's own
+(configuration contract §4.3) and carries per-terminal values (`OLDPWD`,
+`SHLVL`, `SSH_AUTH_SOCK`, terminal and multiplexer session variables) that do
+not affect builds; hashing it whole would make keys differ between shells.
+The key therefore covers, by name and final value (absence encoded as
+absent): (a) the fixed allowlist `PATH`, `LANG`, `LANGUAGE`, every `LC_*`,
+`TZ`, `SOURCE_DATE_EPOCH`, `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`,
+`LDFLAGS`, `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `LIBRARY_PATH`,
+`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `DYLD_FALLBACK_LIBRARY_PATH`,
+`SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`, `DEVELOPER_DIR`, every `GCC_*`,
+`COMPILER_PATH`, `GCC_EXEC_PREFIX`, `JAVA_HOME`, `CLASSPATH`,
+`JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `RUSTFLAGS`,
+`RUSTC`, `RUSTUP_TOOLCHAIN`, `CARGO_HOME`, `RUSTUP_HOME`, `GOPATH`,
+`GOROOT`, `GOFLAGS`, `PYTHONPATH`, `PYTHONHOME`; (b) every name set or
+removed by an effective `env` / `env_remove` map of the stage (configuration
+contract §4.3); (c) every name listed in `[build] cache_env` (array of
+names, default empty). Other inherited variables are not keyed: a build
+whose output depends on them is outside the cache's best-effort guarantee
+(documented; `--no-cache`). Injected `CPF_*` variables are excluded (cpf
+sets them per job). The full environment is still recorded in `spec.json`.
+
+The recipe is expanded using **typed path slots**, before native string
+rendering: `source(relative-path)`, `output(relative-path)`, `cwd` and the
+stable-work-root slot. Literal text is encoded as literal, never searched
+and replaced for a job id. Thus the key has no circular dependency on its
+own pathname. Expansion of a source slot renders
+`<cache>/builds/<key>/build/inputs/<relative-path>`, output renders
+`…/build/output/<relative-path>`, cwd renders `…/build/cwd`. Only cpf-owned
+slots get this treatment; a job-specific value supplied literally in the
+environment remains in the key. No rewriting of built binaries or of
+literal user paths is attempted. The full rendered invocation is still
+recorded in `spec.json` with its ordinary spec digest, distinct from the
+cache key. The built executable's identity is checked again before spawn;
+an observed identity change abandons this lookup and rebuilds with a new
+key, rather than publishing under an obsolete executable digest.
+
+**Miss.** Acquire that key's exclusive lock (S §6.6). Recheck for an entry,
+then create a fresh stable `build/` tree at the paths above, copying only
+captured files with their captured modes. It is never a compiler working
+directory reused from a failed build. Supervisor stdout/stderr/spec/record
+remain in the job's run directory; only build inputs, cwd and outputs use
+the stable path. Apply normal build deadlines, phase-4 declaration checks,
+and `build_bytes`. Copy the validated artefact into the job output root,
+hashing it there; only the copy is used by subsequent executions. A build
+that fails has diagnostics and outcome from this invocation and no entry.
+
+**Hit.** Pin under the same key lock, validate manifest/key/declaration,
+copy exclusively into the fresh job `builds/<build-id>/`, bounded by the
+current `build_bytes` and job retention reservations, then verify the
+complete copied tree's digest and modes before releasing the pin. No run
+slot, run id, wall/CPU usage or supervisor record is fabricated. Current
+generated-program validation still applies. A corrupt/unsafe entry is
+evicted while locked and treated as a miss, with a warning. A changed
+declaration or lowered `build_bytes` cannot authorise an oversized hit.
+Job destination I/O/reservation failure is infrastructure (10), not a
+corrupt-entry miss that retries endlessly. A cache read/publication failure
+falls back to a fresh job-local build with a warning; it never permits an
+unverified artefact to run. Cancellation stops lookup/copy/build normally.
+
+**Artefact identity.** For a file, record byte count, mode and SHA-256 of
+the file used. For a directory record every directory (including empty
+ones) and regular file in the complete tree, sorted by native relative-path
+bytes; root path is empty. Each row has type, path and mode (Unix permission
+bits `mode & 0777`; no ownership/times), and for files byte count and
+SHA-256. Tree SHA-256 covers `cpf-artifact-tree-v1`, count and each row in
+that order with §2 framing. Links, special files, duplicate/colliding paths,
+more than 4 096 rows or a manifest over 1 MiB make a fresh result
+**uncacheable**; normal build validity still decides success. No incomplete
+tree manifest is stored. Directory bytes are the sum of regular-file bytes.
+The report always carries the digest actually used, also on an ordinary
+uncached successful build; an unmanifestable successful directory has
+`artifact_digest: null` with a warning, never a claimed complete digest.
+
+### 2.3 Two-pass execution
+
+For `run_twice`, a validated test runs: validator → solution pass 1 →
+optional bridge → solution pass 2 → effective final checker/comparator.
+Both passes use the same built solution with `CPF_RUN=1` / `2` injected
+last. Pass 1 reads frozen test input. Pass 2 is a fresh process and empty
+workspace, reading a verified immutable copy of pass 1 stdout or the
+successful bridge's stdout. It inherits no files, descriptors, environment
+mutations or memory from pass 1. Staging reserves the input's exact bytes;
+failure is `NotStarted{Setup}` infrastructure. Only a complete frozen
+capture from a successful predecessor is eligible as input.
+
+The bridge is stage `Bridge`, role `bridge`, a judge with testlib exit and
+report protocol (checker parsing rules, including exit/report agreement).
+Append `<input> <output> <answer> <report> -appes`, stdin null: `input`
+is original test input, `output` pass 1 stdout, and `answer` is a fixed
+empty compatibility file for testlib registration. A bridge transforms
+input/pass-1 output independently of a reference answer; ordinary answer
+policy applies to the final checker only. Its stdout is the proposed pass 2 input, captured under its own
+Kill cap; it is not an ignored checker stream. Exit 0 plus a valid `ok`
+report authorises it. Exit 1/`wa` rejects with `wrong_answer` and the
+bridge message; exit 2/`pe` yields presentation error. Points from a bridge
+are `ProtocolUnsupported`, even on a points problem. Exit 3/`fail`, invalid
+protocol/report, crash, signal, deadline, memory/CPU or output limit produce
+`checker_failed` attributed to bridge (own limits/crash class `crashed`).
+Start, staging, extraction, capture and cleanup infrastructure failures
+remain infrastructure; cancellation remains cancellation. Unverified
+cleanup prevents consuming bridge stdout (`unchecked{checking_unverified}`)
+even if its testlib report says `ok`.
+
+The final checker receives original input, answer and pass 2 stdout. With
+`checker_run1 = true`, cpf also stages pass 1 stdout as `run1` and appends
+its absolute path **after** ordinary profile arguments; the declared
+checker must accept that extension (for testlib, a wrapper removes it
+before registration). No undeclared extra argument is supplied. Compare
+uses only pass 2 stdout. Every stage has its own deadline, capture caps,
+local limits, usage and record; two-pass never sums CPU for enforcement.
+
+Report §2.17 supplies the reduction. A failing stage prevents admission
+of later stages (`skipped{not_eligible}`); no diagnostic final checker runs
+on an unsuccessful pass. Cancellation/closed admission use the existing
+stronger skip reasons. Pass 1 RE/TLE/MLE/OLE determines the test before a
+bridge can reject; bridge failure/rejection precedes pass 2; pass 2 precedes
+final checking. Validator semantics and job-wide infrastructure/internal
+and cancellation precedence remain unchanged. Bridge bytes never become
+an answer in stress: brute pass 2 supplies it under stress §3.5.
 
 ## 3. Ownership
 
@@ -1162,8 +1311,8 @@ contract §6, not a reservation ceiling):
 - **Transcripts**: at pair admission a relay-mode
   session reserves, per direction, 1 MiB of raw bytes plus 65 601 index
   records (65 536 records, 64 gap markers, the final record) of at most
-  256 bytes each (every index record, error text included, is bounded to
-  256 bytes): 17 842 432 B per direction, 35 684 864 B per session. At the
+  512 bytes each (format 2, error text included): 34 636 288 B per
+  direction plus 1 024 B meta.json per session, **69 273 600 B** per session. At the
   session's resources-released milestone it is converted like a stream
   reservation. Direct mode writes no transcript and reserves nothing for
   it.
@@ -1225,7 +1374,7 @@ contract §6, not a reservation ceiling):
 | Persistence deadline, from the enqueue call (records: from record finalized; §6.2) | 5 s (*fixed*) |
 | Persistence queue credits Q (§6.2) | 2 MiB; charge 8 KiB + encoded length (record: 64 KiB bound) (*fixed*) |
 | Persistence credit wait limit, from the enqueue call | 1 s (*fixed*) |
-| Persistence credit budget B per job | 10 s + 4 ms × 3 × planned executions (*fixed* formula); a stress job counts 6 + 8 × 21 = 174 executions |
+| Persistence credit budget B per job | 10 s + 4 ms × 3 × planned executions (*fixed* formula); a stress job counts 6 + 10 × (21 + A) + A, with A = configured shrink attempt cap when enabled, else 0; transcript playback uses its ordinary potential plan |
 | Human stderr final-drain deadline, from the final-batch enqueue instant t_q (not from delivery; rendering and lock acquisition before t_q are not covered); absolute, covers every write call, partial write and retry (report contract §8) | 5 s (*fixed*) |
 | Console flush deadline (raw mode), from drain milestone | 2 s (*fixed*) |
 | Raw final-diagnostic wait (raw mode), from the enqueue instant of the summary line; separate from the console flush deadline (report contract §8) | 2 s (*fixed*) |
@@ -1498,6 +1647,47 @@ output, outside the quota, §5.4 last bullet), or, when neither happens
 job's owner is released (storage contract §6.4). Repeated failures can
 therefore refuse later admissions but never exceed `job_bytes`.
 
+### 5.7 Submitted output capture
+
+An output-only test has no solution execution. After resolving the
+injective mapping (C §9.4), cpf captures selected outputs before any judge
+build or run. Every open is nonblocking, no-follow, relative to the verified
+problem directory; each component and the opened handle are checked.
+Existing links, directories and special files are configuration refusals
+(7) before capture, not missing files. A substitution during capture is
+infrastructure, never followed. Existing same-file aliases are refused (7).
+Capture uses exclusive destinations `inputs/outputs/<test-id>.out` and
+streaming reservations in the job budget; no allocation/read trusts stat
+size, and a changing file cannot bypass the cap by growing after stat.
+
+Read in chunks of at most 64 KiB, at most cap + 1 bytes per selected
+file; the cap never sizes an in-memory allocation. Exactly cap bytes is allowed;
+an additional byte yields `too_large` and discards the partial copy. EOF
+within the bound gives a frozen copy, bytes and SHA-256 of bytes actually
+captured. `ENOENT` at open (including absent ancestor) is `missing`.
+Permission errors, other open/read/stat/write errors, reservation failure,
+timeout and unstable identity are infrastructure. They never turn into WA.
+Stat changes during a successful copy do not claim a simultaneous snapshot;
+the copy is the judged byte string, as S §7. A missing or too-large result
+is a completed capture observation; other tests can still be judged.
+
+Capture I/O failure is retained as a per-test `io_error` observation and
+the job becomes ready with infrastructure evidence; it closes admission
+for that and later test stages. This is an explicit exception to S §7's
+whole-job refusal for source/input capture failure: failure to freeze test
+input/answer or judge sources still refuses before ready (8). Infrastructure
+captures are not fingerprintable. A file exceeding its per-file bound is
+`output_rejected{output_too_large}`, not a fabricated solution OLE.
+
+Each test then validates its input if declared. After validator success,
+missing output gives `wrong_answer{missing_output}` with zero credit;
+too large gives verdict `output_rejected` with zero credit. Neither starts
+a checker, even without a reference answer. A valid captured output is
+compared or staged as the checker's `output` by §2.1. Judges still build
+and run normally and have ordinary report entries; validator/judge failures
+never become output rejection or wrong answer. The output-only report
+reduction is report §2.16.
+
 ## 6. Outcome model
 
 ### 6.1 Types
@@ -1642,7 +1832,7 @@ empty captures.
   checked at admission (§2), and held in memory with the live iteration.
   At the iteration's retirement (stress contract §6.3), a **saved** or
   **kept** iteration enqueues, for each of its runs, the spec, the record
-  and the first `cleanup.log` (≤ 24 artefacts); a passing or counted-only
+  and the first `cleanup.log` (≤ 30 artefacts); a passing or counted-only
   iteration enqueues nothing. Each such artefact's publication deadline is
   its own enqueue **call** at retirement + 5 s, records included (the
   `t_rec + 5 s` rule applies to records enqueued at finalization only).
@@ -1652,7 +1842,7 @@ empty captures.
   of this section apply unchanged (charges, waits, B, deadlines,
   settlement owners). The job's final settlement (report contract §2.9 W)
   then covers only the builds' artefacts and the last retired iteration's,
-  already settled. For B, "planned executions" of a stress job is 174 (§5.5).
+  already settled. For B, "planned executions" of a stress job uses the bounded §5.5 formula.
 - **Correctness** is the state machine above and below with its *fixed*
   values (Q, the charge, the 1 s limit, B, the 5 s deadlines), for any
   write service times. It is tested with a controlled writer and a
@@ -2029,7 +2219,8 @@ pub struct CpuLimitEvidence { pub signal: i32, pub cpu_us: u64 }
   produces `memory_limit` / `MLE` or `cpu_time_limit` / `TLE`; other
   failures keep ordinary outcomes.
 - `doctor` distinguishes compiled support, runtime probes and deferred
-  features (`--jobs`, build cache: *unavailable feature*). Probe the same
+  features (`--jobs`: *unavailable feature*). Build-cache diagnostics are
+  storage §6.6; cache is opt-in, not an unavailable feature. Probe the same
   interfaces without moving cpf, enabling controllers or creating a run.
   Print fixed lines `cgroup memory accounting: available` or
   `cgroup memory accounting: unavailable (<reason>)`, and
@@ -2206,13 +2397,137 @@ provisional items of earlier versions:
   for both, or nothing); a creation failure tears the other root down and
   records `NotStarted` and `Infrastructure` facts (checkers design §5.8).
   Half-close, `SinkGone` and endpoint ownership follow checkers design
-  §5.3.
+  §5.3, with the ordered I-exit close/partial-forward rules of §9b.
 - **Raw outcomes**: both run records and the session record keep raw
   terminations and the coordinator's observation order (`obs_seq`),
   without claiming causality or an exact exit order; verdicts are derived
   only by the reducer of report contract §2.12.
 
+## 9b. Transcript format and solution-side playback
+
+### 9b.1 Ordered transport records
+
+The earlier §9a / checkers design §5.4 description did not specify an
+on-disk event codec or atomic ordering between opposite partial writes.
+Format **2**, defined here, is required for playback. It is a separate
+transcript version; `job_report` stays schema 1 before its freeze. Old
+transcripts stay readable as diagnostic excerpts but are not playable.
+
+`transcript/` contains `meta.json`, `events.jsonl`, `s_to_i.bin` and
+`i_to_s.bin`. Raw files hold bytes read in each direction, with contiguous
+offsets. Meta uses report canonical JSON: `{schema: 2, mode: token, idle_us: dur?, complete: bool,
+events: u64, s_read: u64, i_read: u64, s_forwarded: u64, i_forwarded: u64,
+events_sha256: hex64, s_sha256: hex64, i_sha256: hex64}`; counts/digests
+cover finalized files. `mode` is session/playback; `idle_us` records the
+source session watchdog bound, null when disabled, so a saved trace never
+needs its prunable source job to determine pacing. A complete trace has all files, no gap/write failure,
+terminal events and matching counters. Failed/gapped status in the run
+record is authoritative even if meta could not be finalized. Each event
+line is canonical JSON (≤ 512 bytes including newline), with common fields
+`seq: u64` (consecutive from 0), `at_us: dur` (observation since session
+start), `kind: token`, `direction: token?` (`s_to_i`, `i_to_s`, null for
+process events). Variant fields are:
+
+| Kind | Additional fields | Meaning |
+|---|---|---|
+| `read` | `offset: u64, bytes: u32` | raw bytes appended, 1–65 536, direction-local contiguous offsets |
+| `forward` | `offset: u64, bytes: u32, s_observed: u64, s_delivered: u64` | exactly one successful partial write, accepted prefix only; references an already read, not previously forwarded range |
+| `eof` | `offset: u64` | source read returned EOF at final read offset |
+| `close` | `offset: u64, reason: token, s_observed: u64, s_delivered: u64` | destination write endpoint closed at final forwarded offset; reason `eof`, `peer_exit`, `broken_pipe`, `teardown` |
+| `write_failed` | `offset: u64, os_error: i32?` | no successful prefix hidden by the error |
+| `root_exit` | `side: token, termination: object` | `solution` or `interactor`, raw status in report §4.5 status form |
+| `gap` | `first: u64, last: u64, records: u64, bytes: u64` | dropped event range; never complete |
+
+Forward/close observations in **both directions** are committed through one
+transport sequencer. A nonblocking write and its successful-prefix event
+commit, including the counters sampled for it, form one ordered operation
+against the opposite direction; it never holds the sequencer across a
+blocking write. `s_observed` is total S bytes read by cpf at that operation;
+`s_delivered` is total S bytes forwarded to I. These are different facts.
+The two S counters are sampled immediately before this write increments
+forwarded counters (I→S writes do not increment either S counter).
+Ordering with read/EOF/exit observations uses the same sequencer. No claim
+is made about peer reads or causality. A discarded/cancelled suffix can
+never be recorded as forwarded. A partial write creates one record per
+successful prefix, even within one read chunk. I root exit triggers closing
+the I→S destination endpoint; that actual close is recorded at its own
+ordered point, including queued prefixes delivered before it. No remaining
+queued suffix is silently sent after that close.
+
+Recording never blocks forwarding on disk. Queue saturation records gaps
+and makes playback unavailable, retaining the existing coalescing policy.
+The 65 536-record per-direction cap includes new event kinds and partial
+writes; the 512-byte record ceiling and existing raw-byte caps keep E §5.4
+transcript reservations finite. The amended §5.4 reservation includes
+meta.json separately.
+Final bytes not forwarded are retained evidence, never playback input.
+
+### 9b.2 Playback lifecycle
+
+Readers treat traces as untrusted: bound meta to 1 024 bytes, lines to
+512 bytes, records/raw files to §5.4 caps, and reject duplicate/unknown
+fields, invalid enums and overflowing integers. Require consecutive seq,
+monotonic at_us, read ranges matching raw files, forward ranges exactly
+covering successful prefixes without overlap or skipped bytes, no forward
+after destination close, source EOF/final offsets consistent, and both
+session root exits plus an I→S close. Recompute s_observed/s_delivered
+from the preceding ordered events and compare to each recorded gate;
+verify all lengths/hashes and terminal status against available session
+metadata. A `complete` flag alone is never sufficient. `gap` is legal only
+in an incomplete diagnostic trace.
+
+Select and verify a complete format-2 source, freeze its files into
+`inputs/transcript/` with exact reservations and hash verification, and
+build current S or copy preserved S (C §9.6). Source paths are ids resolved
+within retained storage, never arbitrary commands. No I or checker runs.
+One managed S runs with ordinary current limits, output capture and
+termination. It is a diagnostic run, not a judged session or a run fact;
+no test score, group credit or acceptance claim is published.
+
+In paced mode, each recorded I→S **forward** prefix is a playback chunk.
+Release it once observed S output bytes ≥ its `s_observed`, in trace order;
+do not use bytes merely read from I or a whole-read-chunk approximation.
+Partially writable chunks keep their remaining suffix before the next
+chunk. At a recorded I→S close, wait for the same gate and all preceding
+eligible prefixes, then close S stdin. This includes closes caused by I
+exit; never leave stdin open merely because the raw I file has ended.
+Timestamps do not impose sleeps. `--eager` removes byte gates, feeding all
+recorded forwarded I→S prefixes as fast as backpressure permits, then
+reproducing its close. It never includes an unforwarded suffix.
+
+Compare **all newly observed S output** against the original raw S→I read
+stream (not only its forwarded prefix), in byte order and without decoding.
+At the first mismatch, stop feeding, close stdin and continue supervising
+S under its deadline. No mismatch authorises an unbounded wait. Playback
+uses the source nonzero idle bound, or 1 s when it was disabled; it measures
+time without a successful feed write or newly observed S byte. At expiry
+commit a diagnostic idle stop and terminate S through ordinary teardown;
+the ordinary wall deadline can still stop it first.
+
+After final drain, choose one diagnostic outcome in this order: first
+different in-range byte → `diverged`; an observed byte beyond expected
+length → `extra_output`; no prior difference and committed playback idle
+stop → `stalled`; otherwise fewer bytes than expected → `premature_eof`;
+exact byte equality → `matched`. The first mismatch's kind is immutable
+even if S later prints extra bytes. Report first offset and expected/actual
+byte when meaningful (report §4.16). Compare raw final S termination
+separately with the recorded solution termination; matching bytes with a
+different termination must say so. A wall/CPU/memory stop is still visible
+in S's ordinary execution even with `matched` bytes. Failed observation is
+infrastructure, not a fabricated byte outcome; cancellation stays cancellation.
+
+The replay trace uses the same format under `<S-run>/transcript/`, with
+recorded feed events in place of I writes and S's actual output/events.
+It has no invented interactor root-exit event, has `mode: "playback"` in
+`meta.json`, and is not itself a playback source.
+Playback is a diagnostic heuristic: altered read chunking, buffering and
+timing can change behavior even when the bytes match. Interactor-side
+replay and persistent multi-case sessions remain refused.
+
 ## 10. Acceptance criteria for supervisor tests
+
+The combined amendment fixtures are report contract §9.10; their owner
+rules in this document apply to those rows as well as the existing cases.
 
 ### 10.1 Deadlines, once
 

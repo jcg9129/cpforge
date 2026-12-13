@@ -1,5 +1,9 @@
 # Stress contract
 
+The combined cache, file-set, shrinking, transcript-playback and two-pass
+amendment specifies release behavior; its fixture rows are requirements,
+not a claim of implementation.
+
 Status: v1. Normative for `cpf stress` (search, `--replay`,
 `--replay-binaries`), `cpf stress ls`, `cpf test add --from-stress`, the job
 engine's iteration lifecycle and saved failures. It is the stress amendment
@@ -42,7 +46,7 @@ equivalence.
 - **Iteration run**: one supervised run of an iteration (E §1 run), with
   the **iteration run id** `<k>.<role>` (§3.1 role tokens), e.g.
   `17.candidate`. A batch iteration has at most 5 runs, an interactive one
-  at most 8 (§3.3, §3.4). Iteration runs never get a report run id `r…`
+  at most 8 (§3.3, §3.4), a two-pass one at most 10 (§8.2). Iteration runs never get a report run id `r…`
   (report contract §3.4); builds do.
 - **Live iteration**: the iteration whose first run has been admitted and
   which is not yet **retired** (§6.3). A stress job has at most one.
@@ -73,7 +77,7 @@ cpf stress [--problem <p>] [--profile <name>] [--deadline <d>]
 ```
 
 - Needs a workspace and a selected problem (S §5.7) whose effective kind
-  (C §9) is `batch` or `interactive` and whose `problem.toml` has a valid
+  (C §9) is `batch`, `run_twice` or `interactive` and whose `problem.toml` has a valid
   `[stress]` table (C §9.2). The candidate is the selected solution target
   (C §6.2), with `--profile` and `--deadline` as in `cpf test` (C §6.1
   row 6, §7.1).
@@ -168,12 +172,13 @@ fingerprints omit ignored overrides, named checkers and group definitions.
 
 | Role | Declared by | Runs per iteration |
 |---|---|---|
-| candidate | the selected solution target (C §6.2) | batch: one run; interactive: one session with an interactor |
+| candidate | the selected solution target (C §6.2) | batch: one run; interactive: one session; two-pass: two runs with optional bridge (§8.2) |
 | generator | `[stress] generator` (C §9.2), required | one run, always first |
 | brute | `[stress] brute` (C §9.2) | batch: one run; interactive: one session with an interactor |
 | validator | `[check] validator` (C §9.1) | one run, if declared |
 | checker | `[check] checker` (kind `checker`; interactive checking `checker` or `interactor+checker`) | batch: one run; interactive: one follow-up run per session |
 | interactor | `[check.interactive] interactor` | interactive: one per session |
+| bridge | `[check.run_twice] bridge` | two-pass: one per candidate/brute pipeline |
 
 - **Builds**: once per job, before the first iteration, in the order
   candidate, checker, validator, interactor, generator, brute (at most 6
@@ -407,7 +412,7 @@ This section is the execution contract's iteration lifecycle (E §§3.3,
 - The C §8.2 cap (10 000 planned executions) applies to the job's plan,
   which for a stress job is its builds (≤ 6). Iterations are bounded by
   the iteration and time budgets (§5), never by the cap; an iteration
-  is one admission unit made of ≤ 5 (batch) or ≤ 8 (interactive) process
+  is one admission unit made of ≤ 5 (batch), ≤ 8 (interactive) or ≤ 10 (two-pass) process
   runs.
 - **Streaming admission**: the engine never materialises a list of
   iterations or iteration runs. Iteration k is instantiated from the run
@@ -430,7 +435,7 @@ This section is the execution contract's iteration lifecycle (E §§3.3,
   only after the previous run's record is final, so at most 2 iteration
   runs execute at once (a session pair). **Holding**: a run whose record
   is final keeps its slot and credits until resources released (E §3.3),
-  so up to all ≤ 8 runs of the live iteration may hold slots at once (a
+  so up to all ≤ 10 runs of the live iteration may hold slots at once (a
   stalled stderr writer, a slow reap); the process-wide 4 slots cap them,
   and a refused admission is the run's `not_started` record as for any run
   (`cleanup_capacity`, `worker`, `retention_budget`), so §4 row S1/T1
@@ -461,7 +466,7 @@ stated; none waits for an unbounded event.
 | R2 | derive the class, deciding role and reason (§4), under the verdict lock | no I/O |
 | R3 | **fold** into the aggregates (report contract §4.14): the class counter; first iteration and seed of the class; the first 16 diagnostics of the class (§9); per-role timing (count, min, max, total wall); for one of the first 20 failing iterations its failure ref (its `saved` outcome completed at R7, its record refs at R8); runs started; captured bytes (stored stdout and stderr of every run) | no I/O |
 | R4 | choose the **disposition**. In a replay job every class is `keep` (its one iteration is its evidence; no other disposition applies). In a search job: `save` (a failing class while fewer than 20 earlier iterations of the job had a failing class, §7.4: the save attempts are exactly the first 20 failing iterations, the same population as the report's failure refs, whatever their staging outcome); `count` (a failing class otherwise); `keep` (`infrastructure` or `cancelled`: the job stops, and the iteration stays in the job directory as evidence); `discard` (`passed`) | no I/O |
-| R5 | `save`, `keep`: enqueue, per run of the iteration, its spec, its record and its first `cleanup.log` (E §6.2, ≤ 24 artefacts, through the queue credits), each with its publication deadline measured from **this** enqueue call (E §6.2), never from its record's finalization; each run's metadata reservation passes to its artefacts. `discard`, `count`: nothing is enqueued and each run's metadata reservation is released unused | E §6.2 credit wait (≤ 1 s per artefact) |
+| R5 | `save`, `keep`: enqueue, per run of the iteration, its spec, its record and its first `cleanup.log` (E §6.2, ≤ 30 artefacts, through the queue credits), each with its publication deadline measured from **this** enqueue call (E §6.2), never from its record's finalization; each run's metadata reservation passes to its artefacts. `discard`, `count`: nothing is enqueued and each run's metadata reservation is released unused | E §6.2 credit wait (≤ 1 s per artefact) |
 | R6 | wait until every run of the iteration (a transferred one included) has reached **resources released** (E §1 milestone 4; the metadata reservation is settled by R5, §6.2) | the **retirement deadline**, 5 s (*fixed*) after R1; past it §6.4 applies, with the unreleased runs' directories as leftovers |
 | R7 | `save`: stage and promote the saved failure (§7.5) | the workspace lock bound (S §4.5, 10 s) plus bounded file work |
 | R8 | **settle** the artefacts of R5: wait until each has a result, published or `PersistError` (E §6.2) | the last accepted enqueue call + 5 s |
@@ -482,18 +487,18 @@ stated; none waits for an unbounded event.
   with the thread until that write returns and its owner joins it (late
   completion, settled exactly once; unwritten reservations then released
   uncommitted). The thread is never replaced, so this happens at most once
-  per job, and the tail is at most **one retiring iteration's batch**: ≤ 24
-  artefacts, their metadata reservations (≤ 8 MiB) and their queue
+  per job, and the tail is at most **one retiring iteration's batch**: ≤ 30
+  artefacts, their metadata reservations (≤ 10 MiB) and their queue
   charges (≤ Q = 2 MiB, E §6.2). Every later enqueue fails at once with
   `worker_unavailable`, so later iterations, saved ones included, add
   nothing to it: their R5 hand-over is returned at the refusal.
 - Because R5–R8 complete before the next admission, at most one
-  iteration's artefacts (≤ 24) are ever queued: the stress lifecycle does
+  iteration's artefacts (≤ 30) are ever queued: the stress lifecycle does
   not rely on the persistence queue's headroom (E §6.2 Q). For the credit
-  budget B of a stress job, "planned executions" is 6 + 8 × 21 (the
-  builds, the ≤ 20 save attempts and the final kept one; R4 bounds the
-  save attempts, staging failures included, so no further iteration ever
-  persists).
+  budget B of a stress job, "planned executions" is 6 + 10 × (21 + A) + A (builds, ≤20 saved
+  pipelines plus a kept one, ≤A shrink pipelines and ≤A summaries), A the
+  configured attempt cap when enabled, else 0. This finite allowance
+  includes superseded best attempts, even when later removed.
 - A persistence deadline missed in R8 marks the thread unavailable for the
   rest of the job (E §6.2): later saved iterations get `PersistError`
   refs, their failures are still staged and promoted, and the late write is
@@ -541,7 +546,7 @@ Leftovers are pruned with the job directory later (S §6.3).
 
 At every instant after the builds, the job holds at most:
 
-- one live iteration: ≤ 8 run records and encoded specs (≤ 8 × 320 KiB),
+- one live iteration: ≤ 10 run records and encoded specs (≤ 10 × 320 KiB),
   ≤ 2 executing runs, and ≤ 4 runs holding slots and credits (the
   process-wide bound, E §3.3; a refused admission stops the job by S1/T1);
   none of them survives R6, or the job stops (§6.4);
@@ -553,13 +558,18 @@ At every instant after the builds, the job holds at most:
   persisted metadata) plus, per **save attempt** (≤ 20, whatever its
   staging outcome; R10 keeps the metadata of every `save` disposition,
   `not_saved` ones included, as the evidence its failure ref names), its
-  runs' persisted metadata (≤ 8 × 384 KiB, so ≤ 60 MiB in all) and, while
+  runs' persisted metadata (≤ 10 × 384 KiB, so ≤ 75 MiB in all) and, while
   not promoted, its staged directory (§7.5), plus the one `keep`
   iteration;
-- persistence: ≤ 24 queued artefacts of the retiring iteration, or, after
+- persistence: ≤ 30 queued artefacts of the retiring iteration, or, after
   a missed deadline, the persistence tail instead (§6.3: at most one batch
-  per job, ≤ 24 artefacts, ≤ 8 MiB of reservations, ≤ 2 MiB of charges),
+  per job, ≤ 30 artefacts, ≤ 10 MiB of reservations, ≤ 2 MiB of charges),
   which persists past later retirements until the blocked write returns;
+- shrinking additionally holds one live attempt plus one staged best, and
+  at most A × 16 KiB attempt summaries (A ≤1 000); their metadata/stream
+  reservations and binary copies are charged separately. Replacing best
+  waits for the new complete copy before removing the old. No summary
+  permits retaining all attempted run directories;
 - aggregates of fixed size (report contract §4.14).
 
 None of these grows with the number of passing or counted-only
@@ -570,15 +580,15 @@ iterations. §10.1 ST-L06 fixes the ceilings that test this before it runs.
 ### 7.1 Id grammar
 
 ```
-id        = "f-" epoch "-" seq "-" iteration
+id        = "f-" epoch "-" seq "-" iteration ["-s"]
 epoch     = 32 × [0-9a-f]            ; the job's sequence epoch (S §9 encoding)
 seq       = "0" | [1-9][0-9]*        ; the job's sequence n, value ≤ u64::MAX
 iteration = "0" | [1-9][0-9]*        ; k, value ≤ u64::MAX
 ```
 
-- At most 76 bytes, ASCII, a portable component (S §2.1) on every OS.
-  Splitting at `-` yields exactly four fields, none of which can contain
-  `-`, and the epoch has a fixed length, so every id has one parse.
+- At most 78 bytes, ASCII, a portable component (S §2.1) on every OS.
+  Splitting yields four fields, or five with the final literal `s` for a
+  shrunk child (§8.1). Epoch length and optional suffix give one parse.
 - **Uniqueness**: `(epoch, n)` is allocated once per job by admission
   (S §6.2 step 2a) and `fsck --apply` sequence repair starts a fresh
   random 128-bit epoch at `n = 0` (S §5.6), so ids of jobs before and
@@ -787,7 +797,7 @@ generator seed. It never saves or promotes failures.
 
 - **Selection and validation**: after the platform boundary (§2.5), the
   failure must classify `valid` (§7.6; else exit 8) and its `shape` must
-  equal the current effective kind's (`batch` / `interactive`; else exit 7,
+  equal the current effective kind's (`batch` / `interactive` / `run_twice`; else exit 7,
   "the failure was saved for an <shape> problem").
 - **Input**: for a saved `generator_failure` the generator runs with the
   saved generator seed; for every other class the generator is not run, and
@@ -823,12 +833,195 @@ generator seed. It never saves or promotes failures.
 - The status follows the replay iteration's class (report contract
   §2.14): a reproduced candidate failure exits 1, a passing replay 0.
 
+### 8.1 Bounded size-guided shrinking
+
+Shrinking is opt-in (C §9.5), for the first `candidate_failure` only, in
+batch, interactive or two-pass search. Other failing classes are saved
+normally and stop without shrinking. `--keep-going` and shrinking cannot
+be combined. Ordinary search always generates at declared `size.max`.
+
+**Save first.** Retire the original failure and publish its complete input,
+outputs, delivered seeds and manifest by §7.5 **before** admitting any
+shrink attempt. The ordinary save caps and original job resources apply.
+If saving/promotion fails, do not shrink (`shrink: null`, warning
+`shrink_original_not_saved`); the original evidence stays at its reported
+staging path. Cancellation never removes an already published original.
+Build once; shrinking reuses exactly the job's captured programs and judges.
+
+**Schedule.** Let M = original size (`size.max`) and m = `size.min`.
+Sizes are tried **ascending**, so the first matching size found is the
+smallest the schedule reaches and the attempt budget is spent on small
+inputs first. Phase 1 (doubling): m, then repeatedly `min(M − 1,
+2 × previous)` while below M; stop the phase at the first size with a
+matching attempt. Phase 2 (refinement), only when phase 1 found a match at
+size s > m and the previous phase-1 size p passed with every seed: up to 8
+distinct sizes strictly between p and s, evenly spaced
+(`p + floor(i × (s − p) / 9)` for i = 1…8, duplicates and sizes ≤ p
+removed), ascending; stop at the first size with a match. Remove M and
+duplicates throughout. At each size use original generator seed first, then
+`shrink_seeds` additional seeds (default 8), and **move to the next size as
+soon as one attempt at this size matches** (further seeds at a matched
+size cannot improve the declared-size order). Extra seed j, from 1, is the
+first eight SHA-256 bytes as little-endian `u64` of the length-prefixed
+ASCII `cpf-shrink-seed-v1`, original generator seed u64, size u64 and j u64,
+with §3.2 framing. Repeated seed values are still attempts and recorded.
+Derived interactor/solution seeds use §3.2 with **that attempt's** generator
+seed. A passing size never excludes any smaller scheduled size. This is
+a bounded size-guided search, not a minimiser or a defect-identity test.
+
+Each attempt reruns generator, declared validator, required brute and all
+applicable judges through the ordinary shape pipeline and retirement
+barriers (§§3–6). No byte deletion, transcript editing or cached verdicts.
+Validator rejection, generator/brute/judge failure are non-matches, never
+candidate bugs; the attempt stops at the same eligibility boundary as a
+normal iteration. Candidate runs only after a trustworthy brute/answer.
+The predicate requires class `candidate_failure` and the **same candidate
+verdict token** as the original (for `scored`, score below the effective
+`min_score`; the precise score need not equal the original). WA due to a
+different comparator difference still matches: this is a verdict category.
+
+Keep the best predicate-matching attempt, including the original, under
+lexicographic `(declared size, input byte count, attempt admission index)`;
+original has index −1, so exact ties keep it. Smaller declared size takes
+priority even with more bytes. Save full input and every delivered seed of
+the best attempt; do not infer them from a schedule later. At most one live
+attempt and one staged best attempt exist; replace staged best only after
+the new staged copy is complete, then remove the old with accounting.
+
+**Budgets.** After original promotion, start a separate monotonic
+`shrink_time` budget (default 30 s) and attempt budget (default 64).
+Search `--time` has ended for this purpose and does not consume shrinking's
+allowance. Before each admission check cancellation/closed admission or
+infrastructure, then time expiry, attempts exhausted, schedule exhausted.
+Time/attempt limits stop new admissions, never a live attempt; completion
+can exceed `shrink_time` by one bounded pipeline plus retirement. Count an
+attempt on first role admission, including invalid/non-matching attempts;
+attempt count never includes the original search iteration. No growth in
+search iteration counters, class aggregates or failure count per attempt.
+The child is reported through shrink, not a second search FailureRef;
+iterations.saved/promoted count only the original search iteration. The
+20-directory save cap still counts both committed original and child.
+
+Stop tokens are `schedule_exhausted`, `budget`, `attempts`, `cancelled`,
+`infrastructure`, `admission_closed`, `cleanup_failed`. Infrastructure and
+cleanup failure stop the job with ordinary precedence, retaining original
+and best completed evidence; cancellation does likewise with cancellation
+status. Equal min/max gives an empty schedule and `schedule_exhausted`
+with zero attempts, not a claim of minimality. On normal exhaustion the
+original candidate failure still determines exit 1.
+
+**Directories and retention.** Attempt n (0-based) uses
+`shrink/<n>.<role>/`, the ordinary run layout and run-role tokens; no
+`r…` id or plan index. Persist `shrink/<n>.json` (≤ 16 KiB) with
+`schema: 1`, `attempt: u32`, `seed: u64`, `size: u64`, all delivered
+`seeds`, `class: token`, `candidate_verdict: token?`, `predicate: bool`,
+`input_bytes: u64?`, and ordered run refs (role token, class token, record Ref?, measured
+usage in each run record). Its exact bytes are reserved before writing.
+Keep at most 1 000 such bounded summaries; retire non-best run directories
+as ordinary counted-only iterations. Best run metadata/captures stay until
+saved or replaced. Summary refs to removed records are null. New events
+are `shrink_started` (from tuple and budgets), `shrink_attempt_started`
+(attempt/size/seeds), `shrink_attempt_finished` (class/verdict/predicate),
+`shrink_finished` (report shrink object). Per-run events are
+`shrink_run_started` / `shrink_run_finished`, with `attempt: u32`,
+`run: irid`, `role: token`, `stage: token`, `pass: u32?`, and the ordinary
+started fields / finished RunSummary, respectively. No iteration field is
+used; the event kind and `phase: "shrink"` disambiguate ids from search. They follow ordinary delivery/drop
+rules and never masquerade as search `iteration_*` events.
+
+**Immutable saved pair.** The original keeps its ordinary id and immutable
+manifest. When best differs, publish a second failure, id `<original-id>-s`,
+using §7.5 no-clobber publication and the same caps (including preserved
+binary bytes). This is the sole additional id suffix, never recursive.
+Both saved directories count toward 20; reserve two save slots when
+shrinking is enabled. The shrunk manifest's `id` includes `-s`; it gains:
+
+| Field | Type in `failure.toml` | Meaning |
+|---|---|---|
+| `size` | decimal u64 string, optional on old failures | size used for this input |
+| `candidate_verdict` | token string | required for new candidate failures |
+| `shrunk_from` | table, only on `-s` | `{id, seed, size, input_bytes, input_sha256}` identifying the original |
+| `shrink` | table, only on `-s` | `attempt`, `attempts`, `stop`, `elapsed_us` (decimal strings except stop token) |
+
+The child's ordinary `seeds`, `[[run]]`, input/answer files and digests
+describe the **best attempt**, with original search `iteration` retained;
+`shrunk_from` describes the original. `shape` also accepts `run_twice`.
+Both reader/writer use the amended id grammar (`fid` maximum increases by
+2 bytes to 80) and ordinary ≤ 1 MiB / 4 096-file caps. There are no links
+between directories. If child publication fails the original stays usable,
+the report names the staged best and publication error. No partial child
+is a replay source.
+
+Ordinary `--replay <original-id>`, `--replay-binaries <original-id>` and
+`test add --from-stress <original-id>` prefer a **valid committed** `-s`
+sibling whose `shrunk_from` id/input hash match the original. If it is
+absent they use the original; malformed/unreadable/mismatched child is 8,
+never silently replaced with a different failure. Giving a `-s` id uses
+it directly. Saved input and delivered seeds of the selected failure are
+used; no shrinking/generation runs on replay except an ordinary saved
+generator failure. The report names requested and resolved ids. Original
+and shrunk rows remain separately visible in `stress ls`.
+
+### 8.2 Two-pass stress and transcript playback
+
+For `run_twice`, generator and validator run once, then brute's full
+two-pass pipeline, then candidate's. Brute is required for compare/answer
+generation and optional only for the existing constructive checker/none
+case. Both sides use `CPF_RUN=1|2`, separately injected. The same bridge
+program runs afresh for each side; it consumes original input and that
+side's first output. Each pass/bridge/checker has independent limits,
+private directories, captures and usage. Candidate's final checker gets
+the trusted brute pass 2 output as answer. With a final checker, brute
+first stages its own complete pass 2 output as provisional `output` and
+as `answer` under answer=file (self-check), or an empty `answer` under
+answer=none; it must pass/full-score before candidate admission. This
+explicitly extends §3.5 for two-pass, which previously described only the
+single-pass oracle-output rule. A self-check can detect malformed output
+but does not independently prove the oracle correct. Every bridge uses
+E §2.3's empty testlib compatibility answer, so neither side's transformation
+depends on a not-yet-existing oracle answer. A bridge's
+transformed stdout is never treated as the brute answer.
+
+Run tokens, in admission order (omit undeclared stages), are `generator`,
+`validator`, `brute_run1`, `brute_bridge`, `brute_run2`, `brute_checker`,
+`candidate_run1`, `candidate_bridge`, `candidate_run2`, `candidate_checker`:
+at most **10** runs. Side passes have stages `brute` / `run` with `pass`
+1 or 2; side bridges stage/role `bridge`. Build roles use `bridge` once,
+not one build per side. Build order is candidate, checker, validator,
+bridge, generator, brute (≤ 6 builds; interactive's interactor occupies
+the alternative slot). Captures `out/<run-role>` and `err/<run-role>`
+preserve pass 1, bridge and pass 2 separately; `answer` names
+`out/brute_run2` only after the complete brute success rule. `bin/bridge/`
+holds the one preserved bridge program. Every saved `[[run]]` gains nullable
+`pass` (integer 1/2 on passes, absent otherwise).
+
+Classification uses ordinary infrastructure then cancellation precedence;
+generator/validator failures stay theirs. A bridge judge protocol/crash/
+limit failure on either side is `judge_failure`; a **brute** bridge
+WA/PE rejection is `oracle_failure`, as is any brute solution failure or
+non-full final result. A candidate bridge WA/PE is `candidate_failure`,
+as are candidate pass failures/final rejection or below-threshold score.
+No candidate stage starts after oracle failure. Missing required bridge
+binary refuses preserved-binary replay (7). `--replay` runs the selected
+saved original generator input through this entire shape, never just pass 2.
+
+Transcript playback is a separate diagnostic stress mode
+`replay_transcript`: C §9.6 / E §9b. It does not admit an iteration,
+generate, validate, run an oracle, shrink or save another failure. Only
+S's optional build and ordinary execution appear in `executions[]`;
+`stress` counters/classes/failures are empty/zero, budgets null,
+seeds.start is the selected failure's recorded generator seed and last null, stop
+`replay_transcript`. Top-level `replay` holds the diagnostic outcome.
+This explicitly replaces §1's rule that a stress job plans only builds
+for this mode alone. Interactor-side playback remains refused; no selector is introduced
+(unknown flags are usage 2).
+
 ## 9. Report, events and human output
 
 The stress job report is `job_report` with `command: "stress"` and the
 member `stress` (report contract §4.14); its verdict and exit status are
-report contract §2.14 and §5; its size bound is the fixed **B_S = 1 MiB**
-(report contract §3.7), reserved twice before the first run (2 MiB).
+report contract §2.14 and §5; its size bound is the fixed **B_S = 2 MiB**
+(report contract §3.7), reserved twice before the first run (4 MiB).
 Builds appear in `executions[]` and `roles[]`; `tests[]` and
 `aggregates[]` are empty; `fact` is `null` and no hook is planned (phases
 P, V, W, E, F, S, D; report contract §2.9).
@@ -847,6 +1040,9 @@ P, V, W, E, F, S, D; report contract §2.9).
   final allowance.
 
 ## 10. Tests
+
+The combined amendment fixtures are report contract §9.10; their owner
+rules in this document apply to those rows as well as the existing cases.
 
 Every row is one named test. **Injected** rows run the job engine with an
 injected executor (each run's outcome scripted: class, exit, captured

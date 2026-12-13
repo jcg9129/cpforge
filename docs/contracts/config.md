@@ -1,5 +1,9 @@
 # Configuration and commands contract
 
+The combined cache, file-set, shrinking, transcript-playback and two-pass
+amendment specifies release behavior; its fixture rows are requirements,
+not a claim of implementation.
+
 Status: v3 (v2 plus the schema amendment: key matrix §1.1, discovery §1.2,
 precedence-preserving merge §2.1, diagnostics §3.2, program-path rules §4.4,
 hook switch §8.3), with the expansion amendment of 2026-11-20 (Windows
@@ -66,7 +70,7 @@ and the problem record, not to configuration.
 | `schema` | integer | 1, 2 (problem: outer document) | |
 | `default_language` | string, a language name | 1, 2 | §6.2 |
 | `languages.<l>` | language table | 1, 2 | below; `<l>` is a name (§1.1 names) |
-| `build`, `run` | stage table | 1, 2 | global tables, precedence row 2 |
+| `build`, `run` | stage table | 1, 2 | global tables, precedence row 2; build policy keys `cache`, `cache_salt`, `cache_bytes` are separate (§9.3) |
 | `commands.<c>` | command table | 1, 2 | §8.1 |
 | `compare` | comparator value | 1, 2 | compare spec §5.1; replace-as-unit |
 | `retention.{keep_jobs, job_bytes, workspace_bytes, cwd_bytes, build_bytes}` | §7.1 types | 1, 2 | §7.3 |
@@ -495,7 +499,8 @@ may still fail at spawn.
 | `{test_input}` | scalar | command with `for_each_test` |
 | `{test_answer}` | scalar | command with `for_each_test` and the test has an answer (else plan error for that test) |
 | `{iteration}` | scalar, 1-based | command with `repeat` |
-| `{submit_dir}` | scalar | submit stage: the job's empty `submit/out/` |
+| `{submit_dir}` | scalar | submit stage: `submit/out/`, initially empty for program targets, populated with captured outputs for file sets (§9.4; submission §17) |
+| `{size}` | scalar | generator run argv or shell args only, with `[stress] size` (§9.5) |
 | `{submit_file}` | scalar | submit stage, the target has exactly one solution source (a member of `sources` in the effective `solution_files`): `{submit_dir}` joined with its path |
 | `{solution_sources}` | multi | submit stage: captured copies of the solution sources |
 | `{judge}` | scalar | submit stage: `--judge`, else the submit table's `judge`, else the site name of a remote problem |
@@ -1053,13 +1058,16 @@ repeat = 5
   wall time over successful iterations.
 - Planned runs count only hooks allowed by trust, the switch and the depth
   guard at plan time.
+- Count every potential build before cache lookup, even if it later hits;
+  use the resulting upper bound for admission/reservation. Actual execution
+  indices are compacted after lookups (report §4.16).
 - Planned runs = builds + tests × repeats + hooks, computed with checked
   arithmetic in phase 3; more than **10 000** is a plan error (execution contract §6.2
   report bound).
 - **Stress plans** (`cpf stress`, stress contract §6.1):
   the planned runs are the builds only: the solution build and one role
   build per built role with a build stage, in the order solution, checker,
-  validator, interactor, generator, brute (≤ 6). Iterations and their runs
+  validator, interactor (or bridge for two-pass), generator, brute (≤ 6). Iterations and their runs
   are not planned runs and never count towards the 10 000; they are bounded
   by the iteration and time budgets (§9.2, stress contract §5). The
   judged-test cap below does not apply (a stress job has no tests), and the
@@ -1079,6 +1087,9 @@ repeat = 5
     follow-up checker run (checking `checker` or `interactor+checker`).
     A test therefore plans 1–3 runs (batch) or 2–4 runs (interactive);
   - hooks as above.
+
+  Output-only and two-pass counts/order are §§9.4 and 9.7; no solution
+  execution is planned for a file set.
 
   A **judged test** is a selected test of a problem whose `[check]`
   declares a checker, a validator or kind `interactive`, or whose selected
@@ -1179,7 +1190,13 @@ enabled = true                         # master switch, default true
 | problem-independent `cmd` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `submit-prep` source copy / stage mode | ✓ / ✓ | – | ✓ / ✓ when interactive `cpf test` is supported (artifact test with the interactor) | – | – |
 
-Refused operations say "unsupported in this version".
+The additional kinds `output_only` and `run_twice` use §§9.4 and 9.7:
+output-only supports test and local submit only; two-pass supports test,
+build, stress and submit, but not raw run or interactor-test. Their rows
+extend this matrix and are never treated as unknown kinds.
+
+Refused operations say "unsupported in this version" except where a more
+specific diagnostic is specified.
 The **effective kind** is `interactive` when
 `[problem] kind = "interactive"` or `[check] kind = "interactive"`, else
 the `[problem] kind` (default `batch`). `[check]` is the execution-affecting
@@ -1190,8 +1207,10 @@ absent or `batch` is interactive; `[problem] kind = "interactive"` with a
 ("interactive problem needs `[check] kind = \"interactive\"` and an
 interactor"). A `[check]` on a problem of kind `answer`, `multi-file` or an
 unknown kind changes nothing: their refused operations stay refused.
-A per-test `check` key in `tests.toml` (storage contract §8.1) selects the
-batch test's effective judge (§9.1.5). Interactive overrides are phase-2
+For `output_only` / `run_twice`, `[check] kind` must be compare/checker;
+interactive kind cannot override those shapes (phase 2). Their problem
+kind remains effective. A per-test `check` key in `tests.toml` (storage contract §8.1) selects the
+batch, output-only or two-pass test's effective judge (§9.1.5). Interactive overrides are phase-2
 errors. Raw runs and custom commands leave this key inert; stress ignores
 it and uses the problem's own judge (§9.2).
 A version that does not implement a part of §9.1 rejects its keys on
@@ -1268,6 +1287,7 @@ Every key not listed is a phase-1 error naming it; `check.interactor`
 | `groups` | array of group tables | `[]` | ≤ 64; required non-empty iff group scoring; §9.1.5 |
 | `checkers` | table of named role specs | `{}` | ≤ 16; identifier names, checker-role profiles; §9.1.5 |
 | `display` | string | `"cpf"` | `"cpf"` or `"judge-cf"` (report contract §2.8); display only, never a stored result |
+| `run_twice` | table | – | `bridge?`, `checker_run1?`, only for problem kind `run_twice` (§9.7) |
 | `interactive` | table | – | required iff `kind = "interactive"`; present otherwise → phase-2 error |
 | `interactive.interactor` | role spec | required | profile `testlib` only |
 | `interactive.checking` | string | required, no default | `interactor`, `checker`, `interactor+checker` (checkers design §6.3) |
@@ -1291,7 +1311,7 @@ A **role spec** is an inline table, built from source or prebuilt:
 | `language` | language name | built roles: required; a language of the effective configuration (phase 2) |
 | `entry` | string | built roles, optional; the language `entry` rules (§6.4); default the language's `entry` |
 | `program` | problem-relative path | prebuilt roles: required; the §6.2 path rules; exclusive with `sources`, `support_files`, `language` and `entry` |
-| `profile` | string | required: checker `testlib` or `simple`; validator `testlib` or `simple`; interactor `testlib` |
+| `profile` | string | required: checker `testlib` or `simple`; validator `testlib` or `simple`; interactor and bridge `testlib` |
 | `deadline_s` | duration | optional, §7.1; not allowed on the interactor (its deadline is derived, checkers design §5.6) |
 | `stdout_cap`, `stderr_cap` | size | optional, §7.1; `stdout_cap` not allowed on the interactor (its stdout is the dialogue, capped by checkers design §5.5) |
 | `seed` | string | interactor only: `none` (default), `env` or `argv` (§9.1.6) |
@@ -1355,7 +1375,7 @@ contract §7):
   `"cpf-fp-judge-v1"`; the report member `target.check` (report contract
   §4.3) in the report contract's §3.1 encoding with its `display` member
   removed (display never changes a result); then for each used role in
-  the order main checker, validator, interactor: a tag byte `0` = absent or `1`
+  the order main checker, validator, interactor, bridge: a tag byte `0` = absent or `1`
   = present, and when present the role token, the profile token, a tag
   byte `0` = built or `1` = prebuilt, and:
   - the captured files (count, each path and content, ascending path
@@ -1514,7 +1534,8 @@ profile = "testlib"
 `[check.checkers.<name>]` is a §9.1.2 role spec (built or prebuilt), with a
 checker-role profile (`testlib` or `simple`). All inherit the problem's
 pass/fail scoring or the same points scale; they cannot declare their own
-scale. Overrides are allowed only on batch `compare` / `checker` problems;
+scale. Overrides are allowed on batch, output-only and two-pass
+`compare` / `checker` problems;
 any override on an interactive problem is a phase-2 error. Unknown checker
 references are phase-2 errors, including on disabled entries. An unused
 named declaration is structurally validated but not captured, resolved or
@@ -1589,7 +1610,7 @@ the other commands (`../commands.md`).
 | Phase | `[check]` checks |
 |---|---|
 | 1 raw | key set, types, string values, path rules of `sources`, `support_files`, `program`, durations/sizes and integer CPU/pids bounds (§7.1), `scale` and group points ranges, group policy/pattern grammar, group/name Identifier grammar, field exclusivity inside a role spec |
-| 2 effective | kind ↔ `checker` / `interactive` / `interactor_test` presence; `checking` ↔ `checker`; `answer = "none"` and scoring forms against kind `compare`; group count, whole-catalog assignment, nonempty resolution, enabled literals, requirement references and DAG; override grammar, batch kind and named-checker references (including disabled entries); named-checker count and scoring inheritance; profile allowed for the role; `idle_s` with `direct`; role `language` defined, with a complete run stage; composed role stage `cwd` and placeholders (§9.1.2); `assets` names and overlaps; `io` with an interactive problem; the effective-kind rule of §9 |
+| 2 effective | kind ↔ `checker` / `interactive` / `interactor_test` presence; `checking` ↔ `checker`; `answer = "none"` and scoring forms against kind `compare`; group count, whole-catalog assignment, nonempty resolution, enabled literals, requirement references and DAG; override grammar, batch/output-only/two-pass kind and named-checker references (including disabled entries); named-checker count and scoring inheritance; profile allowed for the role; `idle_s` with `direct`; role `language` defined, with a complete run stage; composed role stage `cwd` and placeholders (§9.1.2); `assets` names and overlaps; `io` with an interactive problem; the effective-kind rule of §9 |
 | 3 selected plan (`cpf test`) | role captured files present (§9.1.3); role program resolution (§4.4); role local limits (§7.2); the answer policy per selected test against its effective judge (§9.1.5); used-role selection (main checker and named checkers only when used); the run count, the judged-test cap and the report reservation cap (§8.2) |
 | 4 post-build | each role build's declared outputs (§6.3), after the role build's exit 0 |
 
@@ -1658,13 +1679,196 @@ roles; they are not covered by the judge fingerprint.
 | Phase | `[stress]` checks |
 |---|---|
 | 1 raw | key set, types, role spec fields and their path rules, `iterations` range, `time_s` (§7.1), the `min_score` grammar |
-| 2 effective | the effective kind (§9) `batch` or `interactive`, else "unsupported in this version"; the brute rule; an interactive problem with `[check] answer` other than `"none"` ("interactive stress needs `answer = \"none\"`: a generator writes no answer"); `min_score` against `scoring` and the scale; `[config] io` declared → "stress with file-based I/O is unsupported in this version"; role `language` defined with a complete run stage; composed stage `cwd` and placeholders; the `[check]` checks of §9.1.8 phase 2 except catalog-dependent group/override checks |
+| 2 effective | the effective kind (§9) `batch`, `run_twice` or `interactive`, else "unsupported in this version"; the brute rule; an interactive problem with `[check] answer` other than `"none"` ("interactive stress needs `answer = \"none\"`: a generator writes no answer"); `min_score` against `scoring` and the scale; `[config] io` declared → "stress with file-based I/O is unsupported in this version"; role `language` defined with a complete run stage; composed stage `cwd` and placeholders; the `[check]` checks of §9.1.8 phase 2 except catalog-dependent group/override checks |
 | 3 selected plan | captured files present (§9.1.3); program resolution (§4.4); local limits (§7.2); the CLI budgets and `start + iterations − 1 ≤ u64::MAX` (stress contract §2.1); for `--replay` / `--replay-binaries` the failure checks of stress contract §8 |
 | 4 post-build | each role build's declared outputs (§6.3) |
 
 On Windows `cpf stress` with a valid configuration is refused with exit 10
 after phases 1–2 and the early refusals, before phase 3 (stress contract
 §2.5).
+
+### 9.3 Build-cache policy
+
+The global `[build]` table gains four **policy** keys, in layers 1 and 2
+only (including its platform overlays). They are not stage fields and are
+never passed to the supervisor or inherited as language/profile/role keys.
+
+| Key | Type | Default | Rules |
+|---|---|---|---|
+| `cache` | boolean | `false` | opt-in, best-effort reuse for deterministic builds |
+| `cache_salt` | string | `""` | UTF-8, no NUL, at most 1 024 bytes; part of every key |
+| `cache_bytes` | size (§7.1) | 1 GiB | positive `u64`; workspace-wide retained-entry cap, storage §6.6 |
+| `cache_env` | array of environment names | `[]` | each a valid environment name (§4.3 rules), not `CPF_*`, at most 64 names; added to the keyed environment (execution contract, build cache key) |
+
+These leaves merge by layer/overlay normally, independently of build-stage
+existence (§2.1). They do not create a build stage. `--cache` enables reuse
+for one invocation; `--no-cache` wins even when both flags are present.
+Every command that can build accepts them: `build`, `run`, `test`, `cmd`
+with `needs_build`, `stress`, `submit` / `submit-prep`, `interactor-test`.
+They apply to solution and all used role builds, including named checkers
+and bridge. Build-free and prebuilt targets have no cache lookup.
+
+Eligibility requires a composed **argv** build, `cwd.selector = "run"`,
+captured inputs, and declared file/directory artefacts. Shell builds,
+submit artifact-test builds (whose external location is part of their
+isolation contract), explicit cwd paths and non-run selectors are
+ineligible and build normally, with a diagnostic reason. `--cache` does
+not make an ineligible build a plan error. A submit job's eligible judge
+builds can still use the cache. Cached-eligible builds use the stable
+paths and key of E §2.2; the source guard permits exactly that key's
+working directory as an additional managed path (S §7).
+
+Phase 1 checks policy placement, types, size and salt bounds, including
+inactive overlays. Phase 2 computes policy and static eligibility. Phase 3
+resolves the build executable and its digest, reserves job-copy space and
+checks the ordinary limits. After capture, before any lookup, cpf finishes
+the key from the captured bytes. Phase 4 validates the artefact declaration
+and `retention.build_bytes` on both fresh builds and verified hit copies.
+Failure diagnostics are never reused. `config show --origin` shows all
+three policy keys and eligibility/reason separately from the build stage;
+`config check` does not create or populate the cache.
+
+The cache does not trace dependencies. Headers/libraries outside capture,
+compiler backends, assembler/linker, wrappers, external configuration,
+clock-dependent macros and host-dependent flags can invalidate reuse
+without changing a key. Use `--no-cache`, `cpf cache clear`, or change the
+salt after such changes. Capture and the accident guard are not a sandbox.
+
+### 9.4 Output-only targets
+
+`[problem] kind = "output_only"` selects a file-set target. Its `[check]`
+kind is `compare` (default) or `checker`, with the same answers, validator,
+named checker overrides, points and group rules as batch. There is no
+solution language, source-consuming stage, build, run, `entry` or `io`.
+An explicit solution declaration (`config.language`, `sources`,
+`support_files`, `solution_files`, `entry`, `build`, `run`, `io`) is a
+phase-2 error; an inherited default language/global stage is simply unused.
+
+The problem record gains `[output_only]` with optional `files` (string,
+default `"outputs/{test}.out"`) and `submit` (the stage table of submission
+contract §17). This table is owned by
+configuration, like `[check]`, is not a layer, and is a phase-2 error on
+other kinds. Only `{test}` is allowed, exactly once; no escaping or other
+placeholder. Phase 1 requires 1–1 024 UTF-8 bytes, `/` separators, portable
+components (S §2.1), no absolute path, empty, `.` or `..` component, NUL,
+backslash or reserved tool tree. `{test}` is substituted as one Identifier
+without reparsing. Expanded paths are at most 1 024 bytes.
+
+Phase 2 resolves the mapping for **all enabled catalog tests**, before
+`--case`, and requires injectivity by S §2.1 collision key on every
+platform. Phase 3 checks containment under the selected problem, no link
+component, no same-file aliases among existing outputs (including hard
+links), and the selected test/report caps; the capture cap must be ≤u64::MAX−1
+so its one-byte oversize probe cannot overflow. It does not require outputs to
+exist: absence is a judged failure. There is no fallback basename lookup.
+Unregistered or disabled tests add no file to the captured set. Capture
+occurs once, before any role build/run, under E §5.7 / S §7; the per-file
+limit is the effective run stdout cap (default 64 MiB), even though no
+solution runs. Compute it from global `[run] stdout_cap` (CLI has no
+output-cap flag), or the run default when absent; no unused language stage
+contributes. This cap is configuration, not a published judge limit.
+
+`test` judges selected files. `run`, `build`, `stress` in all modes and
+`interactor-test`, and custom commands with `needs_build` or
+`for_each_test`, refuse before admission (7, "the problem is output-only").
+Metadata-only custom commands still work. `submit` is the canonical alias
+of `submit-prep` for every kind; both use the submission contract §17 for
+output-only. Online submission and site packaging are not implied.
+
+`config show` emits `output_only: {files: string}` and target kind `files`;
+no language/tool probe is required except for declared judges or a selected
+submit stage. It emits `output_only: null` for other kinds.
+
+### 9.5 Size-guided stress search
+
+`[stress]` gains the following keys (same validation scope as §9.2):
+
+| Key | Type | Default | Rules |
+|---|---|---|---|
+| `size` | table `{min, max}` | absent | integers 1..=2^63−1, min ≤ max; both required, no other keys |
+| `shrink` | boolean | `false` | requesting it requires `size` |
+| `shrink_seeds` | integer | 8 | 0..=64 extra seeds per scheduled size |
+| `shrink_attempts` | integer | 64 | 1..=1 000 attempts, including non-failing attempts |
+| `shrink_time_s` | duration | 30 s | §7.1; separate from search `time_s` |
+
+The scalar `{size}` is available only in the generator run's `argv` or
+shell `args`, never shell script, env, cwd, builds or other roles. With
+`size`, at least one such argument must contain it; without `size`, any
+occurrence is a phase-2 error. No environment-variable alternative and no
+`{run}` placeholder is defined. Ordinary search substitutes `size.max`.
+The seed remains the appended last argument, as §9.2.
+
+`stress --shrink`, `--shrink-attempts N`, `--shrink-time D` use the above
+bounds (CLI counts are decimal integers). A budget flag enables shrinking;
+CLI values override table defaults. These search options conflict with
+every replay mode (usage 2); a requested shrink without a size declaration
+is phase-3 refusal 7. `--shrink` with `--keep-going` is usage 2, to keep
+one original and one bounded search per job. A configured `shrink = true`
+with `--keep-going` is refusal 7. Replay ignores configured shrinking.
+Only candidate failures enter the stress §8.1 lifecycle. There is no
+monotonic-failure assumption or claim to minimise arbitrary input bytes.
+
+### 9.6 Transcript playback plans
+
+`test --replay-transcript <job>/<test>` selects one retained failed test
+of the same problem by job id and exact test id; `stress
+--replay-transcript <failure-id>` selects that saved failure's candidate
+session. The source must have effective shape `interactive`, complete
+format-2 transcript (E §9b), and preserved termination evidence. A removed,
+gapped, failed, direct-mode, old-format or absent transcript is refused
+(7); malformed/unreadable source metadata or digest mismatch is workspace
+8. No attempt is made to infer missing order from timestamps. Source
+validation follows the ordinary platform boundary and precedes admission.
+
+`--replay-binaries` is a valueless modifier **only when**
+`--replay-transcript` is present. Otherwise stress keeps its existing
+`--replay-binaries <id>` syntax. For test playback it requires the source
+job's retained validated solution artefact (or captured build-free source);
+stress requires the saved candidate program. OS/arch must match. Missing
+program is refusal 7. Current solution stages/limits still compose normally;
+preserved executables are not commands taken from untrusted metadata.
+
+`--eager` is allowed only with transcript playback (otherwise usage 2).
+It changes pacing, never expected output. Playback conflicts with test
+subcommands, `--rerun`, `--case`, seed overrides and stress search/ordinary
+replay selectors (2). Profile/deadline, output modes and cache flags are
+allowed; profile with preserved binaries is 2. No judge/generator/brute is
+built, resolved or run. Phase 3 plans only the solution build (unless
+preserved/build-free) and one diagnostic solution run; E §9b defines it.
+
+### 9.7 Two-pass problems
+
+`[problem] kind = "run_twice"` selects two fresh solution runs per test.
+`[check] kind` remains `compare` or `checker` (batch answer/scoring/group
+and per-test override rules apply). `[check.run_twice]` is optional and
+contains only `bridge` (optional §9.1.2 judge role, profile `testlib` only)
+and `checker_run1` (boolean, default `false`). It is a phase-2 error on
+other kinds. `checker_run1 = true` requires a main or named checker used
+by at least one enabled test; compare overrides simply do not consume it.
+
+The bridge has ordinary role deadlines, caps, assets and local limits,
+not an interactor allowance. It has no seed field. `input`, `output`,
+`answer`, `report`, `run1` and `transcript` are reserved asset roots for
+the bridge and final checkers in this shape. `io`, `interactive` and
+`interactor_test` are phase-2 errors. `CPF_RUN` is injected **last** as
+`"1"` or `"2"` for solution passes and both brute passes, overriding
+env/env_remove; it is not injected into builds, bridge, validator or checker.
+
+The solution builds once. Build order is solution, main/used named
+checkers, validator, bridge (stress: append generator, brute). Per-test
+plan order is validator if any, run 1, bridge if any, run 2, final checker
+if effective judge is a checker: 2–5 executions, each counted against
+10 000; every selected two-pass test counts against the 1 000 judged-test
+cap even with compare only. Limits/caps/deadlines apply independently to
+each stage; no combined two-pass CPU/wall allowance is inferred.
+
+Raw `run` is refused (7, "run-twice needs cpf test"); `build` builds the
+solution only. `test`, `stress` and submission artifact testing support
+this shape. `interactor-test` refuses it (7). Custom commands do not
+perform the two-pass protocol; `for_each_test` is refused (7), while
+`needs_build` alone may consume the built artefact. Persistent multi-case
+sessions remain refused, including `check.interactive.persistent` on
+presence (7, even `false`); no `tests[].session` index model is introduced.
 
 ## 10. `cpf config`
 
@@ -1696,6 +1900,9 @@ after phases 1–2 and the early refusals, before phase 3 (stress contract
 - No `set` / `edit` in the CLI foundation.
 
 ## 11. Conformance fixtures
+
+The combined amendment fixtures are report contract §9.10; their owner
+rules in this document apply to those rows as well as the existing cases.
 
 - N0 limits: `cgroup_pids` boundaries 1 / 4 194 304 and adjacent errors,
   thread counting, `+pids` delegation/readback, no mutation during planning,

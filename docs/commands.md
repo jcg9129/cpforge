@@ -734,6 +734,158 @@ so they work the same on Linux, macOS and Windows, as do `tag`, `untag`,
 `cpf search` and `cpf ls --archived` exit by the signal when interrupted
 on Unix (status 6 otherwise).
 
+# Build reuse and cache maintenance
+
+Builds run afresh unless `[build] cache = true` or `--cache` enables the
+best-effort cache for deterministic builds. Every building command accepts
+`--cache` / `--no-cache`: `build`, `run`, `test`, `cmd` with `needs_build`,
+`stress`, `submit` / `submit-prep`, `interactor-test`. `--no-cache` wins
+if both flags are given. Ineligible builds still build normally; shell
+builds, non-run cwd and external submission artifact-test builds are
+ineligible. Cache flags do not enable a command refused for its problem kind.
+
+```toml
+[build]
+cache = true                    # default false
+cache_bytes = "1GiB"             # default cap, LRU target
+cache_salt = "toolchain-2026-12"  # default empty
+```
+
+Keys include captured file bytes/paths/modes, composed argv/env/limits,
+platform, build-program path/digest, artefact declaration and salt. Eligible
+misses use stable per-key paths; verified hits are successful builds with
+provenance and job-local artefact copies. Failed builds are never reused.
+External headers/libraries, compiler backends, wrappers, time and host state
+are not fully tracked. After changing those, bypass, clear or change salt.
+Fingerprints remain source-based; reports additionally identify the actual
+artefact digest and cache source job (contracts C §9.3, E §2.2, S §6.6).
+
+```
+cpf cache clear [--json]
+```
+
+Needs a workspace, no problem. Clears build entries only; busy entries are
+skipped under their locks. Exit 0 means clear (including an empty cache),
+8 means busy keys or removal errors remain; retry safely. Other statuses
+are 2 usage, 7 relevant configuration, 11 delivery and cancellation.
+`--json` emits `cache_clear`; no job or events stream. `cpf prune` runs
+configured job retention plus build-cache LRU eviction (no job, JSON or
+events); it keeps busy/newer entries, returning 0 for a completed pass even
+if soft targets remain unmet, 8 for storage errors, 7 config, 2 usage or
+cancellation. It never prunes saved failures or submit versions. Job-only
+pruning does not delete cache entries.
+`cpf doctor` prints cache enablement, absolute location, logical bytes,
+entry count, cap and target eligibility with reason. It never fills or
+clears the cache. Inaccessible size/count are unavailable, never zero.
+
+# Output-only judging
+
+```toml
+[problem]
+kind = "output_only"
+
+[output_only]
+files = "outputs/{test}.out"     # default
+
+[check]
+kind = "compare"                # or checker, with the ordinary role spec
+```
+
+`cpf test [--case <id>] [--json | --events[=output]]` captures the selected
+submitted files, then runs only declared validators and judges. Paths must
+be injective across all enabled tests, contained in the problem, and regular
+files without links; capture enforces the effective run stdout cap while
+reading (default 64 MiB). Missing gives `WA: missing submitted output`,
+oversized gives `OUTPUT-REJECTED`, both zero credit and exit 1. Open/read/
+copy errors give infrastructure (10); they never mark a submission wrong.
+Scoring, groups, named per-test checkers and answer policy work as for batch.
+No solution language, build, run or invented execution is needed. Reports
+name the captured mapping including missing markers and submitted-output
+relationships (C §9.4, E §5.7, report §§2.16, 4.16).
+
+`run`, `build`, `stress`, `interactor-test` and dependent custom commands
+refuse with 7, "the problem is output-only". A helper that produces files
+can be run separately. `cpf submit` aliases `submit-prep`; local output-only
+copy/packaging submission is submission contract §17. An optional
+`[output_only.submit]` stage receives `{submit_dir}` populated with the
+frozen set; generic packaging is untested (`test = false`), with no remote
+upload or automatic site format. Missing/oversized files refuse submission
+(7), I/O failure is infrastructure (10). Run `cpf test` to judge the set.
+
+# Two-pass judging
+
+```toml
+[problem]
+kind = "run_twice"
+
+[check]
+kind = "checker"
+checker = { sources = ["checker.cpp"], language = "cpp", profile = "testlib" }
+
+[check.run_twice]
+bridge = { sources = ["bridge.cpp"], language = "cpp", profile = "testlib" }
+checker_run1 = false             # optional; default false
+```
+
+`cpf test` runs validator if declared, S with `CPF_RUN=1`, optional bridge,
+fresh S with `CPF_RUN=2`, then final checker/comparator. Without bridge,
+pass 1 stdout is pass 2 input verbatim. The bridge is a judge using the
+testlib exit/report protocol; its stdout becomes pass 2 input only after
+`ok`. WA/PE rejects, crash/protocol/own-limit failure is checker failure
+attributed to bridge. The final judge gets original input/answer and pass 2
+output; `checker_run1 = true` also declares an extra run1 file argument.
+Every stage has separate limits, capture and measured usage. The first
+failing eligible stage decides; reports/human labels identify run 1, bridge
+or run 2 (C §9.7, E §2.3, report §2.17).
+
+`cpf build` builds S once; `cpf run` refuses (7, "run-twice needs cpf test").
+Stress runs separate complete pipelines for brute and candidate; brute
+bridge rejection is oracle failure. Submission artifact testing supports
+two-pass. File-based I/O, interactor-test and persistent multi-case sessions
+remain refused. `CPF_RUN` is injected last, only into S/brute passes; there
+is no `{run}` placeholder or persistent process shared between passes.
+
+# Transcript playback
+
+```
+cpf test --replay-transcript <job>/<test> [--replay-binaries] [--eager]
+         [--profile <p>] [--deadline <d>] [--cache | --no-cache]
+         [--json | --events[=output]]
+cpf stress --replay-transcript <failure-id> [--replay-binaries] [--eager]
+           [--profile <p>] [--deadline <d>] [--cache | --no-cache]
+           [--json | --events[=output]]
+```
+
+Solution-side playback is a **diagnostic heuristic**, using a retained
+failed test or a saved failure's candidate transcript. Only complete,
+gap-free, verified format-2 session traces qualify; direct, removed,
+old-format or replay-created traces refuse (7), corrupt/unreadable source
+metadata/hash mismatch is 8. No interactor, checker, generator or brute runs.
+Current S is built by default. `--replay-binaries` uses preserved S on the
+same OS/arch (missing program is 7); it is a valueless modifier in this
+syntax and conflicts with profile (2). Without transcript playback, stress
+keeps its ordinary `--replay-binaries <failure-id>` syntax.
+
+Paced mode feeds only the prefixes actually forwarded I→S, gated on the
+recorded count of S bytes observed at each partial write, and reproduces
+stdin close in that order. `--eager` removes gates, feeding all forwarded
+prefixes as backpressure permits, then closing stdin. It does not feed an
+unforwarded suffix. Every observed S byte is compared with recorded S output.
+Idle bound is the source's nonzero bound, else 1 s; normal deadlines/limits
+still apply (E §9b). Outcomes are `matched`, `diverged` (first offset),
+`premature_eof`, `extra_output`, `stalled`, with S termination compared
+separately. Matching bytes alone is no acceptance or reproduction claim.
+
+Exit 0 requires matched bytes and matching termination; reliable mismatch,
+stall or different/unknown termination exits 1. Build 3, config/source
+eligibility 7, workspace 8, infrastructure 10, delivery 11 and cancellation
+keep ordinary precedence. Reports have top-level `replay`, S's ordinary
+execution and a new trace, no judged tests or run fact. `--eager` without
+playback, multiple selectors, `--rerun`, `--case`, seed/search/shrink options
+with playback are usage errors (2). Commands run on Linux/macOS; Windows
+refuses before admission (10, after phases 1–2/early refusals).
+Interactor-side replay remains refused.
+
 # Stress testing
 
 Stress supports batch and interactive problems on Linux and macOS.
@@ -769,7 +921,8 @@ its own interactor and optional follow-up checker, with the same generated
 input and derived interactor and solution seeds. The brute must pass or
 receive full credit before the candidate runs. Interactive stress requires
 a brute and `answer = "none"`; transcripts are evidence, never compared.
-An iteration starts at most eight runs. Judge failures and reference failures
+An interactive iteration starts at most eight runs (two-pass at most ten).
+Judge failures and reference failures
 are reported separately from candidate failures.
 
 A failing iteration is saved under `problems/<p>/stress/failures/<id>/`
@@ -784,6 +937,46 @@ reproduced" with the saved and replay classes. A passing replay does not
 prove a fix or promise deterministic behavior or equivalent timing. The
 generator runs again only for a saved generator failure; other replays use
 a verified copy of the saved input. Replay never saves another failure.
+
+Size-guided search is configured and invoked as follows:
+
+```toml
+[stress]
+generator = { sources = ["gen.cpp"], language = "cpp" }
+brute = { sources = ["brute.cpp"], language = "cpp" }
+size = { min = 1, max = 1000 }
+shrink = true                   # default false; or --shrink
+shrink_seeds = 8                 # additional seeds per size
+shrink_attempts = 64
+shrink_time_s = 30
+
+# In the generator's language run stage, declare e.g. argv =
+# ["{artifact}", "{size}"]; cpf appends the generator seed last.
+```
+
+`cpf stress --shrink [--shrink-attempts <n>] [--shrink-time <d>]` requires
+size and a generator argv/shell-args `{size}` placeholder (otherwise 7).
+Search uses max size; only candidate failure is shrunk. The full original
+is saved first, then distinct halved sizes down to min, each with original
+seed then deterministic extra seeds. Every attempt reruns validator, brute
+and judges; a non-monotone failure is allowed. Match means the same verdict
+category (below threshold for scores), not the same defect. Best means
+smallest declared size, then input bytes, with first attempt breaking ties.
+No input/transcript bytes are deleted.
+
+The separate 30 s / 64-attempt default budgets start after original saving;
+they stop admissions and allow a live attempt to retire. Report `shrink`
+gives attempts/from/to/stop, never `minimal`; per-attempt records live under
+`shrink/`. Stop reasons include `schedule_exhausted`, `budget`, `attempts`
+and interruption/infrastructure reasons (stress §8.1). Shrinking conflicts
+with `--keep-going` and all replay selectors (2 for explicit flags; a
+configured shrink plus keep-going is 7). `--shrink-attempts` is 1..1000.
+
+A committed improvement has id `<original-id>-s`, with `shrunk_from`
+pointing to the immutable original. Ordinary replay and `test add
+--from-stress` given the original id prefer its verified committed shrunk
+sibling; malformed children refuse (8). Both ids are listed. Cancellation
+or publication failure never loses the original.
 
 `cpf stress ls` lists the saved failures with their class, reason,
 iteration and seed; `--json` writes the `stress_failures` document
@@ -1263,7 +1456,8 @@ cpf clean [--apply]
 `.cpforge/runs/` that no running cpf holds, leftovers of interrupted
 removals, and `.cpforge/cache/` (which holds the page cache of `cpf fetch`;
 the per-user request permit outside the workspace is never touched).
-`cpf clean --apply` removes them. Jobs that are still running are kept,
+`cpf clean --apply` removes them, with per-key build-cache locks: it skips
+pinned entries instead of removing the root around them (S §6.6). Jobs that are still running are kept,
 including a running `cpf stress`, as are job directories written by a
 newer cpf and ones whose records cannot be read (each is reported).
 
@@ -1438,16 +1632,16 @@ judging, solution failure, not verified, success.
 | Status | Name | Meaning | Returned by |
 |---|---|---|---|
 | 0 | success | the command did what was asked | every implemented command |
-| 1 | failed | the solution or a program failed (wrong answer, presentation error, wall/CPU time limit, output limit, memory limit, runtime error, a score below the full scale) | `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
+| 1 | failed | playback bytes/termination differed, termination was unknown or playback stalled, submitted output rejected, or the solution or a program failed (wrong answer, presentation error, wall/CPU time limit, output limit, memory limit, runtime error, a score below the full scale) | `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection, refused after its one listing request) | every command |
 | 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |
-| 5 | checker_failed | judging could not decide: a checker, validator, generator or brute failed, or invalid test data | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |
+| 5 | checker_failed | judging could not decide: a checker, validator, bridge, generator or brute failed, or invalid test data | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |
 | 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch`, `search`, `ls --archived`, `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
 | 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch`, `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
-| 10 | infrastructure | a program could not be run or observed reliably, or its resources released; job execution on Windows | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
+| 10 | infrastructure | output-only capture I/O failed, or a program could not be run or observed reliably, or its resources released; job execution on Windows | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
 | 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` |
 | 70 | internal | a bug in cpf, detected and reported | every command |

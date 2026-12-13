@@ -249,8 +249,9 @@ language-level unbuffering unless explicitly requested.
 
 ### 5.3 Relay per direction
 
-Each direction is an independent state machine; no lock is shared between
-directions or with transcript writing:
+Each direction has independent buffering and backpressure. Only the
+nonblocking transport observation sequencer of E §9b is shared between
+directions; no lock is shared with disk transcript writing:
 
 ```
 Open ──(source EOF; queue drained to dest)──► HalfClosed (close dest write end)
@@ -263,8 +264,12 @@ any ──(session teardown)──► Closed (pending I/O per E §4.3 completion
   continued, `EINTR` retried. In flight per direction: one chunk plus a queue
   bounded by bytes **and** records (§5.5). A blocked destination
   back-pressures only its own direction.
-- EOF propagates only after every queued byte was written. EOF means "all
-  writer handles closed" and can come before or after process exit.
+- Source EOF propagates after queued bytes were written. EOF means "all
+  writer handles closed" and can come before or after process exit. On I
+  root exit the coordinator closes S stdin at the ordered §5.4 close event;
+  any still-undelivered I suffix is recorded as incomplete delivery, not
+  forwarded after close (E §9b). This close rule takes precedence over
+  waiting for inherited I writer handles to reach EOF.
 - `SinkGone` closes the upstream read end so closure reaches the writer as a
   broken pipe; it never drains and discards.
 - Transcript records go to a separate bounded queue with its own worker;
@@ -272,12 +277,17 @@ any ──(session teardown)──► Closed (pending I/O per E §4.3 completion
 
 ### 5.4 Transcript
 
-Per direction: byte offset and length of each chunk read, monotonic time
-**observed by cpf**, the **forwarded prefix** of each write (bytes the
-destination accepted, so a write cancelled after a prefix is recorded
-exactly), EOF, half-close, write failures, final read and forwarded offsets,
-process events. Bytes are stored raw. Cross-direction order is observation
-order, not causal order.
+Format 2 is normative (execution contract §9b.1, storage §§6.1, 7.2): raw
+per-direction read bytes plus an ordered event stream and hashed metadata.
+Each successful **partial write** gets its exact forwarded prefix and a
+shared cross-direction sequence position, atomically with the write/counter
+observation; I→S events carry both S bytes observed and S bytes delivered
+to I. EOF, destination close/half-close (including the close caused by I
+exit), write failure and root exits have explicit ordered records. A read
+chunk is never a forwarding/turn boundary. Cross-direction order is cpf's
+observation order, not causal order or peer-read evidence. The old prose
+left codec/atomic partial-write ordering unspecified; old-format traces
+remain diagnostic excerpts, not playback sources.
 
 - When the transcript queue or retention cap is full, records are dropped and
   **coalesced** into one gap per contiguous dropped range (byte range and
@@ -764,12 +774,18 @@ changes the stored result.
     says the session is not seed-controlled for that role.
 - **Recorded per session:** effective argv and environment, asset and answer
   hashes, executable identities (E §2 digest), mode, limits, seeds.
-- **The initial interactive release ships seeded rerun only:** run S and I again with the same seeds
-  and report whether the failure reproduced. Not a determinism promise.
-  Byte-stream replay against a recorded transcript is deferred: it needs its
-  own spec (turn boundaries are not recoverable from read chunks); the
-  transcript's forwarded prefixes and final offsets (§5.4) keep that option
-  open. No rerun yields acceptance or timing equivalence.
+- **Seeded rerun** runs S and I again with the same seeds and reports
+  whether the failure class reproduced; it is not a determinism promise.
+- **Solution-side transcript playback** (E §9b) is a diagnostic heuristic.
+  Complete format-2 traces only: feed each recorded I→S forwarded prefix
+  after S has produced its recorded observed-byte gate, in event order;
+  reproduce destination closes including I-exit close. Compare all observed
+  S bytes with the recorded S read stream. `--eager` removes gates and feeds
+  forwarded input as fast as backpressure permits. Outcomes are `matched`,
+  `diverged`, `premature_eof`, `extra_output`, `stalled`, with ordinary S
+  termination reported independently. No I/checker runs; byte matching
+  gives no acceptance, defect-identity or timing claim. Interactor-side
+  replay remains refused.
 - **Adaptive correctness** is the author's contract, documented in the
   problem's `interactor.md` template: the adversary stays within the allowed
   response space, and the acceptance rule is stated (including "the dialogue
@@ -808,9 +824,12 @@ changes the stored result.
   answer) and a reference solution.
 - Query-count and similar metrics are deferred until a typed metric schema
   exists.
-- Shrinking is deferred and refused when requested. When it comes, it reruns
-  with smaller generator parameters; transcript bytes are never deleted to
-  minimise.
+- Shrinking uses the stress contract §8.1 bounded descending size/seed
+  schedule after saving the original candidate failure. Each attempt uses
+  fresh generated input, validator, brute and judges, with derived role seeds
+  recorded. Same candidate verdict (below threshold for scored) is the
+  predicate; it is not a claim of the same defect. Transcripts are never
+  edited; passing attempts do not exclude smaller scheduled sizes.
 
 ## 9. Capability matrix
 
@@ -823,12 +842,13 @@ changes the stored result.
 | Interactive, scored | ✓ (§6.3) | | |
 | File-based I/O, batch S (declared names in the run's own directory; `cpf test` only, not stress) | ✓ | stress | |
 | File-based I/O for S in an interactive problem | | | ✓ |
-| Output-only (submit files, no program) | | ✓ | |
-| Multi-case persistent session | | ✓ | |
-| Run-twice / communication | | ✓ | |
+| Output-only (captured file set, compare/checker, scoring) | ✓ (C §9.4) | | |
+| Multi-case persistent session | | deferred pending session protocol | ✓ |
+| Two-pass run-twice (`CPF_RUN`, optional bridge) | ✓ (C §9.7) | | |
 | Multi-party (manager + several S) | | | ✓ until designed |
 | Grader-linked, extra sources | ✓ as `batch` with file roles (`support_files`, `solution_files`, problem `entry`; configuration contract §6.2) when the local grader is one ordinary program | callbacks per language, interface-aware stubs | |
-| Byte-stream / protocol-aware replay | | ✓ | |
+| Solution-side byte-stream playback (`--eager` optional) | ✓ diagnostic heuristic (E §9b) | protocol-aware tooling | |
+| Interactor-side replay | | | ✓ |
 | Kattis validators, DMOJ checkers | | adapters (§2.4) | |
 
 Refused shapes are rejected when the problem is loaded (design §4.1);
@@ -939,9 +959,10 @@ exceed 272 MiB), so a report always fits the space reserved for it.
 
 Subtasks with dependencies, per-test batch checker overrides, pids and CPU
 limits are in this release (C §§7, 9.1.5; report §§2.12–2.13). Output-only,
-multi-case kinds, run-twice tasks, byte-stream replay and shrinking are also
-approved first-release scope, pending their separate contracts; until those
-contracts land their current refusals remain. Stress of file-based I/O
+two-pass run-twice with bridge, solution-side transcript playback and bounded
+stress shrinking have schema-1 contracts (C §§9.3–9.7, E §§2.2–2.3, 9b,
+report §§2.16–2.17, 4.16, stress §§8.1–8.2). Persistent multi-case sessions
+and interactor-side replay remain refused. Stress of file-based I/O
 problems is not in this release and is refused.
 
 ## 13. Design caveats and rationale
@@ -950,8 +971,8 @@ PE stays PE by default (Codeforces mapping is an opt-in display profile);
 the watchdog counts successful forwarding writes, not peer reads (§5.7);
 S's wall deadline is not compensated for waiting on I; adaptive-interactor
 invariants are not verified, and `interactor-test` is a check; multi-party
-interaction is refused; byte-stream replay is deferred, and the initial
-interactive release provides seeded rerun only. The reducer decides by first
+interaction and persistent sessions are refused; seeded reruns and
+solution-side transcript playback have distinct, explicitly limited claims. The reducer decides by first
 decisive fact instead of inferring causality. Custom builds of prebuilt
 testlib binaries are a declared-provenance restriction, not detected.
 
