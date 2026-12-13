@@ -1017,6 +1017,10 @@ limit failure on either side is `judge_failure`; a **brute** bridge
 WA/PE rejection is `oracle_failure`, as is any brute solution failure or
 non-full final result. A candidate bridge WA/PE is `candidate_failure`,
 as are candidate pass failures/final rejection or below-threshold score.
+A pass that exits zero but whose output cannot advance (incomplete
+capture or unverified cleanup, E §2.3) is `judge_failure` with that pass's
+run token and reason `checking_unverified`, as S6/T4 classify an untrusted
+judge result; it is never an internal invariant.
 No candidate stage starts after oracle failure. Missing required bridge
 binary refuses preserved-binary replay (7). `--replay` runs the selected
 saved original generator input through this entire shape, never just pass 2.
