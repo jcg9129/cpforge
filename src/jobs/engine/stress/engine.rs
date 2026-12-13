@@ -1089,7 +1089,9 @@ impl e::Context<'_> {
                         predicate && (!keep_best || staged),
                         decision.class == IterationClass::Passed,
                     );
-                    if keep_best && !staged {
+                    // Cleanup can prevent staging an otherwise matching attempt.
+                    // Let its stop reason below retain ordinary exit precedence.
+                    if keep_best && !staged && !cleanup_failed {
                         admission.previous_stop = Some(StopReason::Infrastructure);
                     }
                     match super::shrink::write_summary(

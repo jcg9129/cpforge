@@ -482,6 +482,146 @@ fn record_parser_rejects_non_problem_sources() {
 }
 
 #[test]
+fn prebuilt_roles_cannot_configure_size_arguments_or_other_run_fields() {
+    for platform in platforms() {
+        for role in [
+            "stress.generator",
+            "stress.brute",
+            "check.checker",
+            "check.checkers.named",
+            "check.validator",
+            "check.run_twice.bridge",
+            "check.interactive.interactor",
+        ] {
+            for field in [
+                "argv = ['tool', '{size}']",
+                "args = ['{size}']",
+                "shell = { interpreter = ['sh', '-c'], script = 'echo', args = ['{size}'] }",
+                "env = { SIZE = '{size}' }",
+                "cwd = { path = '{size}' }",
+                "run = { argv = ['tool', '{size}'], env = { SIZE = '{size}' }, cwd = { path = '{size}' } }",
+            ] {
+                let text = format!("[{role}]\nprogram = 'tool'\n{field}\n");
+                let config = problem(&text, platform);
+                assert!(
+                    config.diagnostics.iter().any(|d| {
+                        d.origin.key_path.starts_with(role) && d.message.contains("unknown")
+                    }),
+                    "{platform:?}: {text}: {:?}",
+                    config.diagnostics
+                );
+            }
+        }
+        // A prebuilt program path is literal, including braces. Language stages
+        // cannot add arguments, environment or cwd to its synthesized run stage.
+        let config = problem(
+            "[languages.python.run]\nargv = ['python3', '{source}', '{size}']\nenv = { SIZE = '{size}' }\ncwd = { path = '{size}' }\n[check]\nvalidator = { program = 'bin/{size}', profile = 'simple' }\n",
+            platform,
+        );
+        let report = check(&config, &Selection::default());
+        let RoleInput::Prebuilt(role) = &report
+            .universe()
+            .check
+            .as_ref()
+            .unwrap()
+            .validator
+            .as_ref()
+            .unwrap()
+            .input
+        else {
+            panic!("prebuilt")
+        };
+        assert_eq!(role.program.value, "bin/{size}");
+        assert_eq!(role.run.node.get("argv").unwrap().array().unwrap().len(), 1);
+        assert!(role.run.node.get("shell").is_none());
+        assert!(role.run.node.get("env").is_none());
+        assert_eq!(
+            role.run.node.at(&["cwd", "selector"]).unwrap().string(),
+            Some("run")
+        );
+        assert_eq!(role.run.deferred.len(), 1);
+        assert_eq!(role.run.deferred[0].placeholder, Placeholder::Source);
+
+        let config = problem(
+            "[stress]\nsize = { min = 1, max = 100 }\ngenerator = { program = 'bin/{size}' }\nbrute = { program = 'brute' }\n",
+            platform,
+        );
+        let report = check(&config, &Selection::default());
+        assert!(config.diagnostics.is_empty());
+        assert!(
+            report
+                .diagnostics()
+                .iter()
+                .any(|d| d.message == "stress.size requires {size} in generator run arguments")
+        );
+    }
+}
+
+#[test]
+fn built_role_size_arguments_are_reserved_for_the_generator() {
+    for platform in platforms() {
+        for command in [
+            "argv = ['python3', '{source}', '{size}']",
+            "shell = { interpreter = ['sh', '-c'], script = 'echo', args = ['{source}', '{size}'] }",
+        ] {
+            for (role, prefix) in [
+                ("stress.brute", ""),
+                ("check.checker", "[check]\nkind = 'checker'"),
+                ("check.checkers.named", ""),
+                ("check.validator", ""),
+                ("check.run_twice.bridge", "kind = 'run_twice'"),
+                (
+                    "check.interactive.interactor",
+                    "[check]\nkind = 'interactive'\nanswer = 'none'\n[check.interactive]\nchecking = 'interactor'",
+                ),
+            ] {
+                let brute = if role == "stress.brute" {
+                    ""
+                } else {
+                    "brute = { program = 'brute' }"
+                };
+                let profile = if role == "stress.brute" {
+                    ""
+                } else {
+                    "profile = 'testlib'"
+                };
+                let text = format!(
+                    "{prefix}\n[stress]\nsize = {{ min = 1, max = 100 }}\ngenerator = {{ sources = ['gen.py'], language = 'sized' }}\n{brute}\n[{role}]\nsources = ['role.py']\nlanguage = 'sized'\n{profile}\n[languages.sized]\nsources = ['main.py']\nbuild = false\n[languages.sized.run]\n{command}\n"
+                );
+                // The same generator stage is valid with a prebuilt peer.
+                let prebuilt = text.replace(
+                    "sources = ['role.py']\nlanguage = 'sized'",
+                    "program = 'peer'",
+                );
+                let config = problem(&prebuilt, platform);
+                let report = check(&config, &Selection::default());
+                assert!(
+                    report.diagnostics().is_empty(),
+                    "{platform:?}: {prebuilt}: {:?}",
+                    report.diagnostics()
+                );
+
+                let config = problem(&text, platform);
+                assert!(
+                    config.diagnostics.is_empty(),
+                    "{text}: {:?}",
+                    config.diagnostics
+                );
+                let report = check(&config, &Selection::default());
+                assert!(
+                    report.diagnostics().iter().any(|d| {
+                        d.origin.key_path == role
+                            && d.message == "{size} is only available to the stress generator"
+                    }),
+                    "{platform:?}: {text}: {:?}",
+                    report.diagnostics()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn phase_one_boundaries_unknown_keys_and_exclusive_role_forms() {
     for platform in platforms() {
         for (field, values) in [

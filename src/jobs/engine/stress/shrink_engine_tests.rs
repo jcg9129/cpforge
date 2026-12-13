@@ -441,9 +441,118 @@ fn interrupted_attempts_preserve_original_and_exit_precedence() {
                     JobVerdict::Cancelled
                 }
             );
+            assert_eq!(
+                report.data().details.pre_delivery_exit.code,
+                if infrastructure { 10 } else { 6 }
+            );
             assert_eq!(fake.calls, 9);
             wire(&report);
             drop((report, persistence, fake, hooks));
+            released_budget(&budget).await;
+        }
+    });
+}
+
+#[test]
+fn improving_attempt_cleanup_failure_preserves_original_and_completed_best() {
+    run_test(move || async move {
+        for attempt in [0, 5] {
+            let f = Fixture::new();
+            let (ready, mut req) = saving_fixture(&f, 1);
+            let budget = ready.budget.clone();
+            let directory = ready.dir.clone();
+            req.schedule = Schedule::Search {
+                start_seed: 19,
+                budget: SearchBudget {
+                    iterations: 1,
+                    time: Duration::from_secs(60),
+                },
+                keep_going: false,
+            };
+            req.size = Some((3, 100));
+            req.shrink = Some(ShrinkBudget {
+                attempts: 64,
+                time: Duration::from_secs(30),
+                extra_seeds: 0,
+            });
+            let stalled = IterationRunId {
+                shrink: true,
+                iteration: attempt,
+                role: BatchRole::Checker,
+            };
+            let mut fake = Script {
+                fail_checkers: true,
+                shrink_pass: true,
+                shrink_failures: Some(if attempt == 0 { [0, 0] } else { [4, 5] }),
+                // Hold the matching attempt's resources past R6. Its verdict
+                // remains a match, but retirement cannot stage it as best.
+                stall: Some(stalled),
+                ..Default::default()
+            };
+            let mut persistence = JobPersistence::for_execution(&ready, None).unwrap();
+            let report = Engine::stress(ready, req)
+                .unwrap()
+                .run_stress(&mut fake, &mut persistence, &mut NoRetirementHooks)
+                .await;
+            let summary = stress(&report);
+            let shrink = summary.shrink.as_ref().unwrap();
+            assert_eq!(shrink.attempts, (attempt + 1) as u32);
+            assert_eq!(shrink.stop, "cleanup_failed");
+            assert_eq!(shrink.to.size, if attempt == 0 { 100 } else { 48 });
+            assert_eq!(
+                shrink.best_attempt,
+                if attempt == 0 { None } else { Some(4) }
+            );
+            assert_eq!(summary.stop.reason, StopReason::CleanupFailed);
+            assert_eq!(
+                summary.cleanup_failed.paths,
+                [stalled.directory(Path::new(""))]
+            );
+            assert_eq!(summary.counters.retired, 1);
+            assert_eq!(summary.counters.failing, 1);
+            assert_eq!(summary.counters.promoted, 1);
+            assert_eq!(summary.failures.len(), 1);
+            assert_eq!(summary.failures[0].saved, SaveOutcome::Promoted);
+            assert_eq!(
+                report.data().result.verdict,
+                JobVerdict::StressCleanupFailed
+            );
+            assert_eq!(report.data().details.pre_delivery_exit.code, 10);
+            let original = f
+                .path("problem")
+                .join("stress")
+                .join("failures")
+                .join(summary.failures[0].id.to_string());
+            assert!(original.join("failure.toml").is_file());
+            for path in [
+                original.join("input"),
+                original.join("out").join("brute"),
+                original.join("out").join("candidate"),
+            ] {
+                assert_eq!(fs::read(path).unwrap(), b"yes\n");
+            }
+            if attempt == 5 {
+                for role in BatchRole::ALL {
+                    let best = IterationRunId {
+                        shrink: true,
+                        iteration: 4,
+                        role,
+                    }
+                    .directory(&directory);
+                    assert!(best.join("record.json").is_file());
+                    assert!(best.join("spec.json").is_file());
+                    assert_eq!(fs::read(best.join("out").join("stdout")).unwrap(), b"yes\n");
+                }
+            }
+            let completed: serde_json::Value = serde_json::from_slice(
+                &fs::read(directory.join("shrink").join(format!("{attempt}.json"))).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(completed["predicate"], true);
+            assert_eq!(completed["class"], "candidate_failure");
+            assert_eq!(fake.calls, 5 * (attempt + 2));
+            wire(&report);
+            drop((report, persistence, fake));
             released_budget(&budget).await;
         }
     });
