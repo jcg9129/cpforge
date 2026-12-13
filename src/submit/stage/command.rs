@@ -270,6 +270,9 @@ pub(crate) fn run(
             .reserve(2 * bytes.len() as u64)
             .map_err(|e| Error::Workspace(e.to_string()))?;
         let guard = WorkspaceGuard::leased(&ready.owner);
+        // Empty file sets (and source-free program stages) still publish a
+        // capture manifest; no file copy may have created its parent yet.
+        guard.create_dir_all(ready.dir.join("inputs"))?;
         let capture_path = ready.dir.join("inputs").join("capture.json");
         let published = storage::publish_file_noclobber(&guard, &capture_path, &bytes);
         crate::jobs::persist::account(&mut reservation, bytes.len() as u64, &published);

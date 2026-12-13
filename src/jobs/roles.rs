@@ -63,9 +63,19 @@ pub(super) fn prepare_roles<'probe>(
     registered: &crate::storage::admission::RegisteredJob,
     inputs: &PrepareJobInputs<'probe>,
     prefix: usize,
-    outputs: &[crate::storage::outputs::Output],
+    submitted_outputs: &[crate::storage::outputs::Output],
 ) -> Result<ReadyJudging<'probe>, ReadyError> {
     let stress = frozen.roles.iter().any(|r| r.role == RoleName::Generator);
+    // Captured byte counts by test id, indexed once for per-test lookups.
+    let captured: std::collections::BTreeMap<&str, u64> = submitted_outputs
+        .iter()
+        .filter_map(|output| match output.state {
+            crate::report::SubmittedOutput::Captured { bytes, .. } => {
+                Some((output.test.as_str(), bytes))
+            }
+            _ => None,
+        })
+        .collect();
     let mut plan = plan::plan_test_job(
         target,
         Some(&frozen.check),
@@ -116,16 +126,7 @@ pub(super) fn prepare_roles<'probe>(
         manifest
             .entries()
             .iter()
-            .filter(|test| {
-                target.output_only.is_none()
-                    || outputs.iter().any(|output| {
-                        output.test == test.id
-                            && matches!(
-                                output.state,
-                                crate::report::SubmittedOutput::Captured { .. }
-                            )
-                    })
-            })
+            .filter(|test| target.output_only.is_none() || captured.contains_key(test.id.as_str()))
             .filter(
                 |test| match frozen.check.effective_override(test.id.as_str()) {
                     Some(crate::config::CheckOverride::Compare(_)) => false,
@@ -287,7 +288,9 @@ pub(super) fn prepare_roles<'probe>(
                     staged.push(StagedFile {
                         source: Some(source),
                         destination: cwd.join("output"),
-                        bytes: None,
+                        // Use the frozen length just like a solution capture,
+                        // including the shared staging I/O fault boundary.
+                        bytes: captured.get(test.id.as_str()).copied(),
                     });
                     // Absent is reachable only under `answer = "none"` (checked above).
                     let answer = match &test.answer {

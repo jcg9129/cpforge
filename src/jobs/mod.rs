@@ -538,6 +538,10 @@ fn prepare_job_inner<'probe>(
         ))
     })?;
     let guard = crate::storage::WorkspaceGuard::leased(&registered.owner);
+    // A capture can contain no files, but its manifest always needs inputs/.
+    guard
+        .create_dir_all(registered.dir.join("inputs"))
+        .map_err(ReadyError::Storage)?;
     guard
         .created
         .borrow_mut()
