@@ -454,8 +454,8 @@ and native encoding; fields occur in the order listed:
 2. the fully composed build recipe: resolved program path, executable
    SHA-256 (§2 program identity), argv, cwd, the **keyed environment**
    (below) sorted by native name bytes, stream policies, deadline and local limits;
-3. the language artefact declaration (file name, or directory plus required
-   paths in declared order), language name and effective entry;
+3. the artefact kind: `file` with its name, or `dir` with its required paths
+   in declared order; language name and effective entry;
 4. all captured target files (including support/solution files and, for a
    role, assets): count, then native relative path, mode and content SHA-256,
    in native path byte order. A file present in two declared lists is encoded
@@ -1314,10 +1314,12 @@ contract §6, not a reservation ceiling):
   session reserves, per direction, 1 MiB of raw bytes plus 65 601 index
   records (65 536 records, 64 gap markers, the final record) of at most
   512 bytes each (format 2, error text included): 34 636 288 B per
-  direction plus 1 024 B meta.json per session, **69 273 600 B** per session. At the
-  session's resources-released milestone it is converted like a stream
-  reservation. Direct mode writes no transcript and reserves nothing for
-  it.
+  direction plus 1 024 B meta.json per session, **69 273 600 B** per session.
+  A playback job (§9b.2) reserves the same amount for its new format-2
+  transcript before admitting S. Refusal is `NotStarted{RetentionBudget}`
+  like any admission reservation. At the session's resources-released
+  milestone, or S's for playback, it is converted like a stream
+  reservation. Direct mode writes no transcript and reserves nothing for it.
 - **File-based I/O** (§5.6): at a solution run's
   admission, together with its stream reservations, the job reserves the
   exact size of the frozen input when `io.input` is declared (the staged
@@ -2489,6 +2491,10 @@ Select and verify a complete format-2 source, freeze its files into
 `inputs/transcript/` with exact reservations and hash verification, and
 build current S or copy preserved S (C §9.6). Source paths are ids resolved
 within retained storage, never arbitrary commands. No I or checker runs.
+Before admitting S, reserve **69 273 600 B** for the new format-2 playback
+transcript under §5.4, in addition to the source-copy reservations; refusal
+is `NotStarted{RetentionBudget}` like any admission reservation. Convert it
+at S's resources-released milestone like a session transcript reservation.
 One managed S runs with ordinary current limits, output capture and
 termination. It is a diagnostic run, not a judged session or a run fact;
 no test score, group credit or acceptance claim is published.

@@ -2278,7 +2278,12 @@ name its S run ids. `<job>/<run-id>` selects one occurrence explicitly
 (C §9.6). Transcript digest is SHA-256 of source meta bytes (which bind
 the three files); frozen files are verified. Outcome is `matched`,
 `diverged`, `premature_eof`, `extra_output`, `stalled`, or null when reliable
-comparison was prevented by infrastructure/cancellation. Offset is 0-based:
+comparison was prevented by infrastructure/cancellation, S's build did not
+succeed, or S was otherwise skipped before admission. In either pre-admission
+case, keep the `source` information and set `outcome`, `offset`,
+`expected_byte`, `actual_byte` and `termination_matches` to null. The job's
+status follows the ordinary job rules, including `build_failed` and exit 3
+for a build failure. Offset is 0-based:
 diverged first unequal byte, premature_eof first absent byte, extra_output
 first excess byte; null otherwise. Byte fields are 0..255, null when absent
 or not applicable. `s_bytes` counts observed replay output; `i_bytes` counts
@@ -3833,10 +3838,11 @@ as applicable, plus unchanged user inputs and no out-of-tree writes.
 | N6-E02 | I writes final bytes and exits; barrier holds pending pipe/queue forwarding until I root exit is observed, then S reads and waits for EOF; eager playback | live relay drains and forwards all bytes within existing bounds, closes only after EOF/queue drainage; trace orders root exit, remaining forwards, actual close; playback reproduces close after those prefixes, eager ignores gates and respects backpressure; matching S bytes/termination exits0 |
 | N6-E03 | equal output/same termination; equal output/different termination | matched in both, termination_matches true/false, exit0/1; no acceptance claim |
 | N6-E04 | unequal byte, short output, excess output, blocked gate idle | diverged offset/bytes; premature_eof; extra_output; stalled; first difference stable, exit1 |
-| N6-E05 | mismatch then later output; wall/CPU/memory/cancel/capture error | stop feed/close, bounded finalization; ordinary execution evidence, null diagnostic only on unreliable/cancelled comparison |
+| N6-E05 | admitted S: mismatch then later output; wall/CPU/memory/cancel/capture error | stop feed/close, bounded finalization; ordinary execution evidence, null diagnostic only on unreliable/cancelled comparison |
 | N6-S01 | source job pruned after verified freeze; saved stress candidate source | playback uses copies; source ids/digest retained, new trace mode playback, no I/checker builds or runs |
 | N6-U01 | eager alone, multiple selectors, profile+preserved, search/shrink/case/rerun flags | usage2; correct valueless replay-binaries parsing in playback, ordinary stress syntax preserved |
 | N6-R01 | test and stress diagnostic reports/events, longest source run ids | tests empty/fact null, ordinary S execution, top replay source includes rid/irid, stress zero counters; diagnostic labels and exit semantics; replay section remains≤2KiB |
+| N6-R02 | S's build fails or S is otherwise skipped before playback admission | replay source retained; outcome, offset, expected_byte, actual_byte and termination_matches null; ordinary job status, build_failed/exit3 for build failure |
 | N7-C01 | optional bridge, checker_run1; catalog main/named checker used by enabled test vs all compare; stress main checker with no catalog tests/all compare overrides, main compare with named catalog checker; io/interactive/seed/{run}/persistent declarations | checker_run1 true catalog validation accepts used checker, rejects all compare; stress accepts main checker regardless of catalog and rejects main compare regardless of named catalog checker; supported keys validated, invalid cross-field/placeholder7; persistent presence still refused |
 | N7-E01 | pass1 records CPF_RUN and writes scratch; pass2 checks env/cwd/stdin | 1/2 injected last, fresh process/workspace, copied immutable pass1 stdout input |
 | N7-E02 | bridge transforms data and accepts; final judge declared run1 or compare override | pass2 sees bridge stdout; checker gets original input/answer/pass2 and optional run1 only when declared |

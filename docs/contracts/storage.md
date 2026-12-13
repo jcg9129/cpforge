@@ -2296,8 +2296,8 @@ The following definitions are the complete nested JSON object schemas
 
 ```text
 Input = {path: ns, mode: u32, bytes: u64, sha256: hex64}
-Declaration = {kind: "file", path: ns}
-            | {kind: "tree", required: [ns]}
+Declaration = {kind: "file", name: ns}
+            | {kind: "dir", required: [ns]}
 Artifact = {kind: "file", mode: u32, bytes: u64, sha256: hex64}
          | {kind: "tree", bytes: u64, sha256: hex64}
 TreeEntry = {kind: "directory", path: ns, mode: u32}
@@ -2360,9 +2360,11 @@ Paths in `inputs`, lists, declarations and tree rows are native paths,
 validated component by component under C §§6.2–6.3: no absolute path,
 drive/UNC prefix, `.`/`..`, NUL, empty interior component or escape.
 Use `/` between components; only `output.path` and the tree root may be
-empty. A file declaration records the effective output-relative name
-(including the Windows `.exe` suffix when applicable); tree `required`
-is nonempty, ordered, and names regular files in the tree. Tree rows
+empty. A file declaration's `name` records the effective output-relative name
+(including the Windows `.exe` suffix when applicable); a `dir` declaration's
+`required` is nonempty, retains declared order, and names regular files
+relative to the build's output root. The directory artefact is that output
+root; its declaration has no path member. Tree rows
 include the root directory with empty path, every subdirectory (including
 empty ones) and every regular file, sorted by native relative-path bytes.
 Parents must exist as directory rows; duplicate paths, collision-key
@@ -2372,7 +2374,8 @@ Directory rows have no `bytes` or `sha256` member. Tree artifact bytes
 are the checked sum of file bytes, and its digest is E §2.2's framed
 `cpf-artifact-tree-v1` hash over all rows, including modes and empty dirs.
 File artifact mode/length/digest describe the one copied artefact; its
-`tree` must be empty. Artifact kind must agree with declaration kind.
+`tree` must be empty. Artifact kind is `file` for a `file` declaration and
+`tree` for a `dir` declaration.
 
 Unix modes are JSON integers 0..=511 (`mode & 0777`), including for a
 file artefact; ownership, file-type bits and timestamps are excluded.
