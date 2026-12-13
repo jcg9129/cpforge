@@ -244,6 +244,19 @@ impl CheckConfig {
                 );
             }
         }
+        if self.run_twice.as_ref().is_some_and(|r| r.checker_run1)
+            && !catalog.entries.iter().filter(|e| e.enabled).any(|entry| {
+                match self.overrides.get(entry.id.as_str()) {
+                    Some(CheckOverride::Checker(_)) => true,
+                    Some(CheckOverride::Compare(_)) => false,
+                    None => self.checker.is_some(),
+                }
+            })
+        {
+            return Err(
+                "checker_run1 requires a main or named checker used by an enabled test".into(),
+            );
+        }
         if !self.grouped() {
             return Ok(());
         }

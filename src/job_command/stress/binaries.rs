@@ -200,6 +200,11 @@ pub(super) fn prepare(
             Some(RoleName::Brute) => 2,
             Some(RoleName::Checker) => 4,
             Some(RoleName::Interactor) => 5,
+            Some(RoleName::Bridge) => {
+                return Err(Error::Config(
+                    "two-pass stress is unsupported in this version".into(),
+                ));
+            }
         };
         let directory = root(&ready.dir, role.name);
         let target = &role.target;

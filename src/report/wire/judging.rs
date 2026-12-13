@@ -17,6 +17,9 @@ pub(super) fn config(v: &r::CheckConfig) -> Result<Value> {
     if (v.kind == r::CheckMode::Interactive) != v.interactive.is_some() {
         return Err(Error("interactive config does not match check kind"));
     }
+    if v.run_twice.is_some() && v.interactive.is_some() {
+        return Err(Error("two-pass cannot be interactive"));
+    }
     r::test_score(v.scoring, &r::TestVerdict::Passed, None)
         .map_err(|_| Error("invalid scoring scale"))?;
     serialized(v)
@@ -56,6 +59,12 @@ pub(super) fn validation(v: &r::Validation) -> Result<Value> {
     Ok(value)
 }
 pub(super) fn judge(v: &r::Judge) -> Result<Value> {
+    if v.role == r::JudgeRole::Bridge
+        && (v.profile != r::JudgeProfile::Testlib
+            || matches!(v.result, Some(r::JudgeResult::Scored { .. })))
+    {
+        return Err(Error("bridge requires testlib transport evidence"));
+    }
     if v.name.is_some() && v.role != r::JudgeRole::Checker {
         return Err(Error("only checker judges have names"));
     }
@@ -451,6 +460,7 @@ pub fn read_aggregate_score(v: &Json) -> Result<r::AggregateScore> {
     Ok(result)
 }
 pub(super) fn validate_members(v: &Json) -> Result<()> {
+    validate_two_pass(v)?;
     for key in ["roles", "submission", "stress"] {
         member(v, key)?;
     }
@@ -718,6 +728,267 @@ pub(super) fn read_override(v: &Json) -> Result<()> {
             )?;
         }
         _ => return Err(Error("invalid check override")),
+    }
+    Ok(())
+}
+
+/// Pass references name plan slots, including skipped stages. They never name
+/// admission ids and cannot escape their own test's contiguous execution range.
+pub(super) fn validate_two_pass_report(v: &crate::jobs::engine::ReportData) -> Result<()> {
+    use crate::jobs::engine::Role;
+    let settings = v
+        .details
+        .target
+        .as_ref()
+        .and_then(|t| t.check.as_ref())
+        .and_then(|c| c.run_twice.as_ref());
+    if settings.is_some()
+        && (v
+            .details
+            .problem
+            .as_ref()
+            .is_none_or(|p| p.kind != "run_twice")
+            || v.details.target.as_ref().is_some_and(|t| t.io.is_some()))
+    {
+        return Err(Error("two-pass target does not match problem"));
+    }
+    if settings.is_none()
+        && v.executions
+            .iter()
+            .any(|e| matches!(e.plan.role, Role::Pass { .. } | Role::Bridge { .. }))
+    {
+        return Err(Error("two-pass execution outside two-pass target"));
+    }
+    for test in &v.tests {
+        if test.verdict.is_some()
+            && settings.is_none()
+            && v.details
+                .problem
+                .as_ref()
+                .is_some_and(|p| p.kind == "run_twice")
+        {
+            return Err(Error("missing two-pass target settings"));
+        }
+        let Some(settings) = settings.filter(|_| test.verdict.is_some()) else {
+            if test.passes.is_some() {
+                return Err(Error("pass references outside two-pass judging"));
+            }
+            continue;
+        };
+        let passes = test
+            .passes
+            .as_ref()
+            .ok_or(Error("missing pass references"))?;
+        if test.session.is_some()
+            || test.output_file.is_some()
+            || test.check.as_ref().is_some_and(|c| c.diagnostic)
+        {
+            return Err(Error("two-pass test has incompatible evidence"));
+        }
+        let end = test
+            .first_execution
+            .checked_add(test.execution_count)
+            .ok_or(Error("invalid two-pass range"))?;
+        let checker = match test
+            .frozen
+            .settings
+            .check
+            .as_deref()
+            .map(crate::config::parse_override)
+            .transpose()
+            .map_err(|_| Error("invalid check override"))?
+        {
+            Some(crate::config::CheckOverride::Checker(_)) => true,
+            Some(crate::config::CheckOverride::Compare(_)) => false,
+            None => v
+                .details
+                .target
+                .as_ref()
+                .and_then(|t| t.check.as_ref())
+                .is_some_and(|c| c.kind == r::CheckMode::Checker),
+        };
+        if end as usize > v.executions.len()
+            || Some(passes.run1)
+                != test
+                    .first_execution
+                    .checked_add(u32::from(test.validation.is_some()))
+            || Some(end) != passes.run2.checked_add(1 + u32::from(checker))
+            || test.judges.len() != usize::from(settings.bridge) + usize::from(checker)
+        {
+            return Err(Error("invalid two-pass execution range"));
+        }
+        let reference = |index: u32, pass: Option<u32>| -> Result<()> {
+            let execution = v
+                .executions
+                .get(index as usize)
+                .ok_or(Error("invalid pass reference"))?;
+            let role_matches = match (&execution.plan.role, pass) {
+                (
+                    Role::Pass {
+                        test: id,
+                        pass: actual,
+                    },
+                    Some(pass),
+                ) => id == test.frozen.id.as_str() && *actual == pass,
+                (Role::Bridge { test: id }, None) => id == test.frozen.id.as_str(),
+                _ => false,
+            };
+            if index < test.first_execution
+                || index >= end
+                || execution.plan.index != index
+                || !role_matches
+            {
+                return Err(Error("pass reference does not match execution"));
+            }
+            Ok(())
+        };
+        reference(passes.run1, Some(1))?;
+        reference(passes.run2, Some(2))?;
+        if settings.bridge != passes.bridge.is_some() || passes.run1 >= passes.run2 {
+            return Err(Error("invalid two-pass bridge shape"));
+        }
+        if let Some(index) = passes.bridge {
+            reference(index, None)?;
+            if index != passes.run1 + 1
+                || passes.run2 != index + 1
+                || test
+                    .judges
+                    .first()
+                    .is_none_or(|j| j.role != r::JudgeRole::Bridge || j.execution != index)
+            {
+                return Err(Error("bridge out of order"));
+            }
+        } else if passes.run2 != passes.run1 + 1 {
+            return Err(Error("passes out of order"));
+        }
+        for judge in test.judges.iter().skip(usize::from(settings.bridge)) {
+            let execution = v
+                .executions
+                .get(judge.execution as usize)
+                .ok_or(Error("invalid final checker reference"))?;
+            if judge.role != r::JudgeRole::Checker
+                || judge.execution != passes.run2 + 1
+                || !matches!(&execution.plan.role, Role::Checker { test: id } if id == test.frozen.id.as_str())
+            {
+                return Err(Error("final checker out of order"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_two_pass(v: &Json) -> Result<()> {
+    let settings = v
+        .get("target")
+        .and_then(|t| t.get("check"))
+        .and_then(|c| c.get("run_twice"))
+        .filter(|r| !r.is_null());
+    if settings.is_some() && (v["problem"]["kind"] != "run_twice" || !v["target"]["io"].is_null()) {
+        return Err(Error("two-pass target does not match problem"));
+    }
+    let Some(executions) = v.get("executions").and_then(Json::as_array) else {
+        return Ok(());
+    };
+    for execution in executions {
+        if settings.is_none()
+            && (execution["role"].get("pass").is_some() || execution["role"]["kind"] == "bridge")
+        {
+            return Err(Error("two-pass execution outside two-pass target"));
+        }
+    }
+    let Some(tests) = v.get("tests").and_then(Json::as_array) else {
+        return Ok(());
+    };
+    for test in tests {
+        let passes = member(test, "passes")?;
+        if !test["verdict"].is_null() && settings.is_none() && v["problem"]["kind"] == "run_twice" {
+            return Err(Error("missing two-pass target settings"));
+        }
+        if settings.is_none() || test["verdict"].is_null() {
+            if !passes.is_null() {
+                return Err(Error("pass references outside two-pass judging"));
+            }
+            continue;
+        }
+        if !test["solution"].is_null()
+            || !test["session"].is_null()
+            || !test["output_file"].is_null()
+            || test["diagnostic"] == true
+        {
+            return Err(Error("two-pass test has incompatible evidence"));
+        }
+        let first = super::read::read_u32(member(&test["executions"], "first")?)?;
+        let count = super::read::read_u32(member(&test["executions"], "count")?)?;
+        let end = first
+            .checked_add(count)
+            .ok_or(Error("invalid two-pass range"))?;
+        let reference = |key: &str, kind: &str, pass: Option<u64>| -> Result<u32> {
+            let index = super::read::read_u32(member(passes, key)?)?;
+            let execution = executions
+                .get(index as usize)
+                .ok_or(Error("invalid pass reference"))?;
+            if index < first
+                || index >= end
+                || execution["index"].as_u64() != Some(u64::from(index))
+                || execution["role"]["test"] != test["id"]
+                || execution["role"]["kind"] != kind
+                || execution["role"].get("pass").and_then(Json::as_u64) != pass
+            {
+                return Err(Error("pass reference does not match execution"));
+            }
+            Ok(index)
+        };
+        let run1 = reference("run1", "test", Some(1))?;
+        let run2 = reference("run2", "test", Some(2))?;
+        let checker = match test["check_override"]["kind"].as_str() {
+            Some("checker") => true,
+            Some("compare") => false,
+            _ => v["target"]["check"]["kind"] == "checker",
+        };
+        if end as usize > executions.len()
+            || run1 != first + u32::from(!test["validation"].is_null())
+            || end != run2 + 1 + u32::from(checker)
+        {
+            return Err(Error("invalid two-pass execution range"));
+        }
+        if run1 >= run2 {
+            return Err(Error("passes out of order"));
+        }
+        let bridge = if settings.expect("shape")["bridge"] == true {
+            let index = reference("bridge", "bridge", None)?;
+            if index != run1 + 1 || run2 != index + 1 {
+                return Err(Error("bridge out of order"));
+            }
+            Some(index)
+        } else {
+            if !member(passes, "bridge")?.is_null() || run2 != run1 + 1 {
+                return Err(Error("unexpected bridge"));
+            }
+            None
+        };
+        let judges = member(test, "judges")?
+            .as_array()
+            .ok_or(Error("invalid judges"))?;
+        if judges.len() != usize::from(bridge.is_some()) + usize::from(checker) {
+            return Err(Error("two-pass judges do not match effective checker"));
+        }
+        if let Some(index) = bridge {
+            if judges.first().is_none_or(|judge| {
+                judge["role"] != "bridge" || judge["execution"].as_u64() != Some(u64::from(index))
+            }) {
+                return Err(Error("bridge judge does not match pass references"));
+            }
+        }
+        for judge in judges.iter().skip(usize::from(bridge.is_some())) {
+            if judge["role"] != "checker"
+                || judge["execution"].as_u64() != Some(u64::from(run2 + 1))
+                || executions.get((run2 + 1) as usize).is_none_or(|e| {
+                    e["role"]["kind"] != "checker" || e["role"]["test"] != test["id"]
+                })
+            {
+                return Err(Error("final checker out of order"));
+            }
+        }
     }
     Ok(())
 }

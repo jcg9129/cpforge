@@ -1338,6 +1338,28 @@ pub fn compose(layers: &[RawLayer], platform: Platform) -> MergedConfig {
                 }
             }
             super::judging::defaults(&mut merged.root);
+            if problem_kind.as_deref().and_then(EffectiveNode::string) == Some("run_twice") {
+                let EffectiveValue::Table(root) = &mut merged.root.value else {
+                    unreachable!("configuration root");
+                };
+                if let Some(EffectiveNode {
+                    value: EffectiveValue::Table(check),
+                    ..
+                }) = root.get_mut("check")
+                {
+                    check.entry("run_twice".into()).or_insert_with(|| {
+                        EffectiveNode::new(
+                            "run_twice",
+                            NodeKind::Other,
+                            EffectiveValue::Table(BTreeMap::new()),
+                            None,
+                            Provenance::BuiltIn,
+                            super::stages::origin("check.run_twice", "<built-in>"),
+                        )
+                    });
+                }
+            }
+            super::judging::defaults(&mut merged.root);
             super::stress::defaults(&mut merged.root);
         }
         match &layer.state {

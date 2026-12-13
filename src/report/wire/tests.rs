@@ -96,6 +96,7 @@ pub(super) fn passing() -> e::ReportData {
         evidence: Some(summary.record.clone()),
     };
     let test = e::TestReport {
+        passes: None,
         frozen: crate::tests_store::FrozenTest {
             id: crate::names::Identifier::new("a").unwrap(),
             origin: crate::tests_store::Origin::Sample,

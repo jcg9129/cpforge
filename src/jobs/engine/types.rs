@@ -51,6 +51,7 @@ pub enum Stage {
     Checker,
     Validator,
     Interactor,
+    Bridge,
     SubmitProbe,
     Submit,
 }
@@ -73,6 +74,13 @@ pub enum Role {
         test: String,
     },
     Test {
+        test: String,
+    },
+    Pass {
+        test: String,
+        pass: u32,
+    },
+    Bridge {
         test: String,
     },
     Command {
@@ -283,7 +291,15 @@ pub struct ExecutionReport {
 }
 
 #[derive(Clone, Debug)]
+pub struct Passes {
+    pub run1: u32,
+    pub bridge: Option<u32>,
+    pub run2: u32,
+}
+
+#[derive(Clone, Debug)]
 pub struct TestReport {
+    pub passes: Option<Passes>,
     pub frozen: FrozenTest,
     pub first_execution: u32,
     pub execution_count: u32,

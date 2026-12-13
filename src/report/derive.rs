@@ -1175,6 +1175,105 @@ fn checker_outcome(checker: &JudgeInput, scoring: Scoring) -> (CheckOutcome, Tes
         TestlibOutcome::Unsupported => batch_internal(),
     }
 }
+/// Report §2.17: transport stages precede ordinary final judging. The three
+/// verification flags describe complete frozen stdout and confirmed cleanup
+/// for run 1, bridge (true when absent), and run 2 respectively.
+pub fn two_pass_outcome(
+    final_input: &BatchInput<'_>,
+    run1: &ExecutionResult,
+    bridge: Option<&JudgeInput>,
+    verified: [bool; 3],
+) -> (CheckOutcome, TestVerdict) {
+    if [
+        Some(run1),
+        Some(final_input.solution),
+        final_input.validator.map(|j| &j.execution),
+        bridge.map(|j| &j.execution),
+        final_input.checker.map(|j| &j.execution),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|e| execution_invariant(e).is_some())
+    {
+        return batch_internal();
+    }
+    if let Some(pair) = final_input.validator.and_then(validation_outcome) {
+        return pair;
+    }
+    let unchecked = || {
+        batch_pair(
+            judged(JudgedCheck::Unchecked {
+                reason: CheckingUnchecked::CheckingUnverified,
+            }),
+            TestVerdict::Unchecked,
+        )
+    };
+    let pass_failure = |solution: &ExecutionResult| {
+        let mut check = check_outcome(
+            solution,
+            CheckAdmission::NoIntent,
+            false,
+            &Comparison::NotRun,
+        );
+        let verdict = test_verdict(solution, &check);
+        // Two-pass judging stops at an unsuccessful pass; no diagnostic
+        // final check is admitted, unlike ordinary batch execution.
+        if check.diagnostic {
+            check.kind = CheckKind::NotAdmitted {
+                reason: CheckNotAdmitted::RunNotEligible,
+            };
+            check.diagnostic = false;
+        }
+        (check, verdict)
+    };
+    if run1.coverage != Coverage::Started || run1.class != Some(RunClass::ExitedZero) {
+        return pass_failure(run1);
+    }
+    if !verified[0] {
+        return unchecked();
+    }
+    if let Some(bridge) = bridge {
+        let solution = ExecutionResult {
+            coverage: Coverage::Started,
+            class: Some(RunClass::ExitedZero),
+            invariant: None,
+        };
+        let (mut check, verdict) = batch_outcome(&BatchInput {
+            validator: None,
+            solution: &solution,
+            checker: Some(bridge),
+            scoring: Scoring::PassFail,
+            admission: CheckAdmission::NoIntent,
+            answer_present: true,
+            comparison: &Comparison::NotRun,
+            output_file: None,
+        });
+        if let CheckKind::Judged { outcome } = &mut check.kind {
+            match outcome.as_mut() {
+                JudgedCheck::Rejected { role, .. }
+                | JudgedCheck::JudgeFailed { role, .. }
+                | JudgedCheck::Scored { role, .. } => *role = JudgeRole::Bridge,
+                JudgedCheck::Unchecked { .. } => {}
+            }
+        }
+        if verdict != TestVerdict::Passed {
+            return (check, verdict);
+        }
+        if !verified[1] {
+            return unchecked();
+        }
+    }
+    if final_input.solution.coverage != Coverage::Started
+        || final_input.solution.class != Some(RunClass::ExitedZero)
+    {
+        return pass_failure(final_input.solution);
+    }
+    if !verified[2] {
+        return unchecked();
+    }
+    batch_outcome(final_input)
+}
+
 /// First matching batch row, over evidence only. Orphans never invent success.
 pub fn batch_outcome(input: &BatchInput<'_>) -> (CheckOutcome, TestVerdict) {
     if [input.validator, input.checker]

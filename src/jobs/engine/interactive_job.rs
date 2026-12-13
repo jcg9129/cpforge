@@ -1565,6 +1565,7 @@ pub(super) fn finish_test(
             scoring: config.scoring,
         });
         TestReport {
+            passes: None,
             frozen: test.clone(),
             first_execution: runs[0].plan.index,
             execution_count: runs.len() as u32,

@@ -16,6 +16,7 @@ pub enum ExecutionRole {
     SolutionBuild,
     RoleBuild(RoleName),
     Solution,
+    Pass(u32),
     Judge(RoleName),
     Hook,
 }
@@ -160,7 +161,11 @@ pub fn validate_test_plan(
                     .count()
             })
     });
-    let per_test = usize::from(target.output_only.is_none())
+    let twice = check.is_some_and(|c| c.run_twice.is_some());
+    let bridge = check.is_some_and(|c| c.run_twice.as_ref().is_some_and(|r| r.bridge.is_some()));
+    let per_test = usize::from(twice)
+        + usize::from(bridge)
+        + usize::from(target.output_only.is_none())
         + usize::from(validator)
         + usize::from(interactive);
     let planned = tests
@@ -179,7 +184,7 @@ pub fn validate_test_plan(
     }
     let shape = ReportShape {
         validator,
-        judges: u8::from(checker) + u8::from(interactive),
+        judges: u8::from(checker) + u8::from(interactive) + u8::from(bridge),
         interactive,
         output_file: output_file || target.output_only.is_some(),
         overrides: check.is_some_and(|c| {
@@ -262,7 +267,18 @@ pub fn plan_test_job(
                 None,
             );
         }
-        if target.output_only.is_none() {
+        if check.is_some_and(|c| c.run_twice.is_some()) {
+            push(Stage::Run, ExecutionRole::Pass(1), Some(test), None);
+            if check.is_some_and(|c| c.run_twice.as_ref().is_some_and(|r| r.bridge.is_some())) {
+                push(
+                    Stage::Bridge,
+                    ExecutionRole::Judge(RoleName::Bridge),
+                    Some(test),
+                    None,
+                );
+            }
+            push(Stage::Run, ExecutionRole::Pass(2), Some(test), None);
+        } else if target.output_only.is_none() {
             push(Stage::Run, ExecutionRole::Solution, Some(test), None);
         }
         if shape.interactive {

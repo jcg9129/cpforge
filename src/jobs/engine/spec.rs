@@ -112,6 +112,7 @@ impl ExecutionSpec {
                 super::Stage::Checker => b"checker",
                 super::Stage::Validator => b"validator",
                 super::Stage::Interactor => b"interactor",
+                super::Stage::Bridge => b"bridge",
                 super::Stage::SubmitProbe => b"submit_probe",
                 super::Stage::Submit => b"submit",
             },

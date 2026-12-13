@@ -36,6 +36,10 @@ pub(crate) fn declarations(check: &CheckConfig) -> impl Iterator<Item = (RoleNam
         [
             (RoleName::Validator, check.validator.as_deref()),
             (
+                RoleName::Bridge,
+                check.run_twice.as_ref().and_then(|r| r.bridge.as_deref()),
+            ),
+            (
                 RoleName::Interactor,
                 check.interactive.as_ref().map(|i| &i.interactor),
             ),

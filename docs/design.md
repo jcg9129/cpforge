@@ -435,6 +435,8 @@ E §2.3, stress §8.2). `checker_run1 = true` requires a main or named
 checker used by an enabled catalog test for catalog judging; stress instead
 requires its effective main judge to be a checker, independent of catalog
 tests/overrides (stress §3). File I/O and persistent sessions remain refused.
+The current CLI implements this pipeline for test and submission artifact
+testing; two-pass stress, including replay, refuses before admission with exit 7.
 
 Solution-side transcript playback uses complete format-2 partial-forward
 and close events to gate recorded I bytes on observed S byte counts; `--eager`

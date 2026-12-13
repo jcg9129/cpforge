@@ -14,7 +14,11 @@ fn same_test(a: &PlannedExecution, b: &PlannedExecution) -> bool {
 pub(super) fn input_not_validated(plan: &PlannedExecution, earlier: &[ExecutionReport]) -> bool {
     matches!(
         plan.role,
-        Role::Test { .. } | Role::Checker { .. } | Role::Interactor { .. }
+        Role::Test { .. }
+            | Role::Pass { .. }
+            | Role::Checker { .. }
+            | Role::Interactor { .. }
+            | Role::Bridge { .. }
     ) && earlier
         .iter()
         .rev()
@@ -28,12 +32,38 @@ pub(super) fn checker_not_eligible(
     earlier: &[ExecutionReport],
     output_file: bool,
 ) -> bool {
+    if matches!(
+        plan.role,
+        Role::Pass { pass: 2, .. } | Role::Bridge { .. } | Role::Checker { .. }
+    ) {
+        let predecessors: Vec<_> = earlier
+            .iter()
+            .rev()
+            .take_while(|e| same_test(plan, &e.plan))
+            .collect();
+        if predecessors
+            .iter()
+            .any(|e| matches!(e.plan.role, Role::Pass { .. }))
+        {
+            return predecessors.iter().any(|e| match e.plan.role {
+                Role::Pass { .. } => {
+                    e.result.class != Some(RunClass::ExitedZero) || !verified_stdout(e)
+                }
+                Role::Bridge { .. } => {
+                    own_result(&input(e, r::JudgeProfile::Testlib), r::Scoring::PassFail)
+                        != Some(r::JudgeResult::Passed)
+                        || !verified_stdout(e)
+                }
+                _ => false,
+            });
+        }
+    }
     matches!(plan.role, Role::Checker { .. })
         && earlier
             .iter()
             .rev()
             .take_while(|e| same_test(plan, &e.plan))
-            .find(|e| matches!(e.plan.role, Role::Test { .. }))
+            .find(|e| matches!(e.plan.role, Role::Test { .. } | Role::Pass { .. }))
             .is_none_or(|s| {
                 (output_file && !collected(s))
                     || s.result.coverage != Coverage::Started
@@ -41,6 +71,19 @@ pub(super) fn checker_not_eligible(
                         matches!(c, RunClass::Infrastructure { .. } | RunClass::Cancelled)
                     })
             })
+}
+
+pub(super) fn verified_stdout(execution: &ExecutionReport) -> bool {
+    execution.result.coverage == Coverage::Started
+        && execution
+            .evidence
+            .as_deref()
+            .and_then(super::ExecutionRecord::stdout)
+            .is_some_and(|capture| capture.complete())
+        && execution
+            .summary
+            .as_ref()
+            .is_some_and(|s| !s.notes.contains(&r::RunNote::CleanupUnverified))
 }
 
 /// Report §2.15: with `io.output` a checker runs only on a collected file.
@@ -151,7 +194,8 @@ pub(super) fn finish_test(
     let runs = executions;
     let solution = runs
         .iter()
-        .find(|e| matches!(e.plan.role, Role::Test { .. }));
+        .rev()
+        .find(|e| matches!(e.plan.role, Role::Test { .. } | Role::Pass { .. }));
     let validator = runs
         .iter()
         .find(|e| matches!(e.plan.role, Role::Validator { .. }));
@@ -202,10 +246,21 @@ pub(super) fn finish_test(
     });
     let v = validator.map(|v| input(v, profile(r::RoleName::Validator)));
     let c = checker.map(|c| input(c, profile(r::RoleName::Checker)));
+    let run1 = runs
+        .iter()
+        .find(|e| matches!(e.plan.role, Role::Pass { pass: 1, .. }));
+    let bridge = runs
+        .iter()
+        .find(|e| matches!(e.plan.role, Role::Bridge { .. }));
+    let b = bridge.map(|b| input(b, r::JudgeProfile::Testlib));
     let output_file = submitted
         .map(|(o, _, _)| o.report())
         .or_else(|| solution.and_then(|s| context.output_file(s)));
     let (admission, comparison) = if checker.is_none()
+        && (run1.is_none()
+            || solution.is_some_and(|s| {
+                s.result.class == Some(RunClass::ExitedZero) && verified_stdout(s)
+            }))
         && submitted.is_none_or(|(_, _, skip)| skip.is_none())
         && v.as_ref()
             .is_none_or(|v| v.execution.class == Some(RunClass::ExitedZero))
@@ -266,7 +321,7 @@ pub(super) fn finish_test(
                 skip,
             );
         }
-        r::batch_outcome(&r::BatchInput {
+        let final_input = r::BatchInput {
             validator: v.as_ref(),
             solution: &solution.expect("planned solution").result,
             checker: c.as_ref(),
@@ -275,7 +330,21 @@ pub(super) fn finish_test(
             answer_present: matches!(test.answer, FrozenAnswer::Present { .. }),
             comparison: &comparison,
             output_file: output_file.as_ref(),
-        })
+        };
+        if let Some(run1) = run1 {
+            r::two_pass_outcome(
+                &final_input,
+                &run1.result,
+                b.as_ref(),
+                [
+                    verified_stdout(run1),
+                    bridge.is_none_or(verified_stdout),
+                    solution.is_some_and(verified_stdout),
+                ],
+            )
+        } else {
+            r::batch_outcome(&final_input)
+        }
     }))
     .unwrap_or((
         r::CheckOutcome {
@@ -288,7 +357,7 @@ pub(super) fn finish_test(
             invariant: r::Invariant::TestCheck,
         },
     ));
-    let judges = checker
+    let mut judges: Vec<_> = checker
         .zip(c.as_ref())
         .map(|(execution, input)| r::Judge {
             name: checker_name.map(str::to_owned),
@@ -305,6 +374,24 @@ pub(super) fn finish_test(
         })
         .into_iter()
         .collect();
+    if let Some((execution, input)) = bridge.zip(b.as_ref()) {
+        judges.insert(
+            0,
+            r::Judge {
+                name: None,
+                role: r::JudgeRole::Bridge,
+                execution: execution.plan.index,
+                profile: input.profile,
+                result: own_result(input, r::Scoring::PassFail),
+                message: execution
+                    .judge_evidence
+                    .as_ref()
+                    .and_then(|e| e.message.clone()),
+                stderr: execution.judge_stderr.clone(),
+                report: execution.judge_evidence.as_ref().map(|e| e.report.clone()),
+            },
+        );
+    }
     let raw = match &check.kind {
         r::CheckKind::Judged { outcome } => match outcome.as_ref() {
             r::JudgedCheck::Scored { raw, .. } => Some(*raw),
@@ -314,13 +401,32 @@ pub(super) fn finish_test(
     };
     let score = r::test_score(config.scoring, &verdict, raw).ok().flatten();
     TestReport {
+        passes: run1.map(|r| super::Passes {
+            run1: r.plan.index,
+            bridge: bridge.map(|b| b.plan.index),
+            run2: solution.expect("pass 2").plan.index,
+        }),
         frozen: test,
         first_execution: runs.first().map_or_else(
             || submitted.expect("file insertion index").1,
             |e| e.plan.index,
         ),
         execution_count: runs.len() as u32,
-        class: solution.and_then(|s| context.test_result(s).class),
+        class: if let Some(run1) = run1 {
+            if run1.result.class != Some(RunClass::ExitedZero) {
+                run1.result.class.clone()
+            } else if bridge.is_some_and(|b| {
+                own_result(&input(b, r::JudgeProfile::Testlib), r::Scoring::PassFail)
+                    != Some(r::JudgeResult::Passed)
+                    || !verified_stdout(b)
+            }) {
+                None
+            } else {
+                solution.and_then(|s| s.result.class.clone())
+            }
+        } else {
+            solution.and_then(|s| context.test_result(s).class)
+        },
         check: Some(check),
         verdict: Some(verdict),
         output_file,
@@ -342,32 +448,77 @@ pub(super) fn display(
 ) -> r::DisplayLabel {
     let first = test.first_execution as usize;
     let count = test.execution_count as usize;
-    let solution = executions[first..first + count].iter().find(|e| {
-        e.plan.test.as_ref().is_some_and(|t| t == &test.frozen)
-            && matches!(e.plan.role, Role::Test { .. })
-    });
-    let deciding_role = test.session.as_ref().map(|session| match session.verdict {
-        r::SessionVerdict::Rejected { role, .. }
-        | r::SessionVerdict::Scored { role, .. }
-        | r::SessionVerdict::CheckerFailed { role, .. } => role,
-        r::SessionVerdict::Unchecked { .. } => session
-            .facts
+    let runs = &executions[first..first + count];
+    let deciding_stage = test.passes.as_ref().and_then(|passes| {
+        if test
+            .validation
+            .as_ref()
+            .is_some_and(|v| v.outcome != r::ValidationOutcome::Valid)
+        {
+            return None;
+        }
+        let run1 = runs
             .iter()
-            .find_map(|event| match event.fact {
-                crate::supervisor::session::Fact::ValidationDone {
-                    role,
-                    outcome: crate::supervisor::session::ValidationResult::Unverified,
-                } => Some(if role == crate::supervisor::session::Role::I {
-                    r::JudgeRole::Interactor
-                } else {
-                    r::JudgeRole::Checker
-                }),
-                _ => None,
+            .find(|e| e.plan.index == passes.run1)
+            .expect("pass 1");
+        if run1.result.class != Some(RunClass::ExitedZero) || !verified_stdout(run1) {
+            Some("run 1")
+        } else if passes
+            .bridge
+            .and_then(|index| runs.iter().find(|e| e.plan.index == index))
+            .is_some_and(|b| {
+                own_result(&input(b, r::JudgeProfile::Testlib), r::Scoring::PassFail)
+                    != Some(r::JudgeResult::Passed)
+                    || !verified_stdout(b)
             })
-            .unwrap_or(r::JudgeRole::Interactor),
-        _ if session.checking != r::InteractiveChecking::Interactor => r::JudgeRole::Checker,
-        _ => r::JudgeRole::Interactor,
+        {
+            Some("bridge")
+        } else if runs
+            .iter()
+            .find(|e| e.plan.index == passes.run2)
+            .is_some_and(|e| e.result.class != Some(RunClass::ExitedZero) || !verified_stdout(e))
+        {
+            Some("run 2")
+        } else {
+            None
+        }
     });
+    let solution = runs.iter().rev().find(|e| {
+        e.plan.test.as_ref().is_some_and(|t| t == &test.frozen)
+            && matches!(e.plan.role, Role::Test { .. } | Role::Pass { .. })
+            && (deciding_stage != Some("run 1")
+                || matches!(e.plan.role, Role::Pass { pass: 1, .. }))
+    });
+    let deciding_role = if test.passes.is_some() {
+        Some(if deciding_stage == Some("bridge") {
+            r::JudgeRole::Bridge
+        } else {
+            r::JudgeRole::Checker
+        })
+    } else {
+        test.session.as_ref().map(|session| match session.verdict {
+            r::SessionVerdict::Rejected { role, .. }
+            | r::SessionVerdict::Scored { role, .. }
+            | r::SessionVerdict::CheckerFailed { role, .. } => role,
+            r::SessionVerdict::Unchecked { .. } => session
+                .facts
+                .iter()
+                .find_map(|event| match event.fact {
+                    crate::supervisor::session::Fact::ValidationDone {
+                        role,
+                        outcome: crate::supervisor::session::ValidationResult::Unverified,
+                    } => Some(if role == crate::supervisor::session::Role::I {
+                        r::JudgeRole::Interactor
+                    } else {
+                        r::JudgeRole::Checker
+                    }),
+                    _ => None,
+                })
+                .unwrap_or(r::JudgeRole::Interactor),
+            _ if session.checking != r::InteractiveChecking::Interactor => r::JudgeRole::Checker,
+            _ => r::JudgeRole::Interactor,
+        })
+    };
     let judged = test
         .judges
         .iter()
@@ -382,7 +533,7 @@ pub(super) fn display(
             )
         })
         .map(Box::new);
-    r::label(
+    let mut display = r::label(
         r::LabelSubject::Test {
             verdict: test.verdict.as_ref().expect("derived test"),
             class: test.class.as_ref(),
@@ -455,5 +606,19 @@ pub(super) fn display(
             ..r::DisplayContext::default()
                 .with_execution(solution.and_then(|s| s.evidence.as_deref()))
         },
-    )
+    );
+    if let Some(stage) = deciding_stage.filter(|stage| {
+        test.verdict.as_ref() != Some(&r::TestVerdict::Passed)
+            && test.verdict.as_ref() != Some(&r::TestVerdict::Scored)
+            && (*stage != "bridge"
+                || !display
+                    .qualifiers
+                    .iter()
+                    .any(|q| matches!(q, r::Qualifier::Judged(_))))
+    }) {
+        display
+            .qualifiers
+            .insert(0, r::Qualifier::TwoPassStage(stage));
+    }
+    display
 }

@@ -173,6 +173,42 @@ fn inline_artifact_passes_checker_and_leaky_artifact_fails_at_the_seam() {
 }
 
 #[test]
+fn two_pass_artifact_testing_builds_once_and_preserves_bridge_and_passes() {
+    let t = Tested::new();
+    t.f.write("problems/p/main.cpp", "#include <cstdlib>\n#include <fstream>\n#include <iostream>\n#include <string>\n#include \"lib.h\"\nint main() { const char* run = std::getenv(\"CPF_RUN\"); if (!run) return 7; int x; if (!(std::cin >> x)) return 8; if (std::string(run) == \"1\") { std::ofstream(\"scratch\") << x; std::cout << answer(x) << '\\n'; } else { if (std::ifstream(\"scratch\").good()) return 9; std::cout << x << '\\n'; } }\n");
+    t.f.write("problems/p/bridge.py", "import os, pathlib, sys\nassert 'CPF_RUN' not in os.environ\nassert len(sys.argv) == 6 and sys.argv[5] == '-appes'\nassert pathlib.Path(sys.argv[3]).read_bytes() == b''\nsys.stdout.buffer.write(pathlib.Path(sys.argv[2]).read_bytes())\npathlib.Path(sys.argv[4]).write_text('<result outcome=\"accepted\"/>')\n");
+    t.f.write("problems/p/checker.cpp", "#include <fstream>\nint main(int n, char** a) { if(n != 5) return 3; int x,y,z; std::ifstream(a[2]) >> x; std::ifstream(a[3]) >> y; std::ifstream(a[4]) >> z; return x == y && y == z ? 0 : 1; }\n");
+    let config = fs::read_to_string(t.f.path("problems/p/problem.toml"))
+        .unwrap()
+        .replace("kind='batch'", "kind='run_twice'");
+    t.f.write("problems/p/problem.toml", format!("{config}\n[check.run_twice]\nbridge={{sources=['bridge.py'],language='python',profile='testlib'}}\nchecker_run1=true\n"));
+    let report = t.report(&[], 0);
+    cpforge::report::wire::read::read_document_kind(&serde_json::to_vec(&report).unwrap()).unwrap();
+    assert_eq!(report["submission"]["tested"], true);
+    assert_eq!(report["problem"]["kind"], "run_twice");
+    assert_eq!(
+        report["executions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["role"]["kind"] == "build")
+            .count(),
+        1
+    );
+    for test in report["tests"].as_array().unwrap() {
+        assert_eq!(test["verdict"]["kind"], "passed");
+        assert!(test["solution"].is_null());
+        assert_eq!(test["judges"][0]["role"], "bridge");
+        assert_eq!(test["judges"][1]["role"], "checker");
+        for (key, pass) in [("run1", 1), ("run2", 2)] {
+            let index = test["passes"][key].as_u64().unwrap() as usize;
+            assert_eq!(report["executions"][index]["role"]["pass"], pass);
+        }
+    }
+    t.removed(&report);
+}
+
+#[test]
 fn probe_and_selection_failures_skip_the_entire_test_plan() {
     let t = Tested::new();
     let config = fs::read_to_string(t.f.path("cpforge.toml"))

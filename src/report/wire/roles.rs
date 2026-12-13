@@ -191,8 +191,14 @@ pub(super) fn role(v: &r::RoleReport) -> Result<Value> {
     }
     let judge = matches!(
         v.role,
-        r::RoleName::Checker | r::RoleName::Validator | r::RoleName::Interactor
+        r::RoleName::Checker
+            | r::RoleName::Validator
+            | r::RoleName::Interactor
+            | r::RoleName::Bridge
     );
+    if v.role == r::RoleName::Bridge && v.profile != Some(r::JudgeProfile::Testlib) {
+        return Err(Error("bridge profile must be testlib"));
+    }
     if judge != v.profile.is_some() {
         return Err(Error("role profile does not match role"));
     }
@@ -257,7 +263,7 @@ pub(super) fn role(v: &r::RoleReport) -> Result<Value> {
     Ok(value)
 }
 /// §4.1: at most one entry per role, in the order checker, validator,
-/// interactor, then generator and brute, which only a stress job has.
+/// interactor, bridge, then generator and brute, which only a stress job has.
 pub(super) fn roles(v: &[r::RoleReport], stress: bool) -> Result<Value> {
     if v.windows(2)
         .any(|pair| (pair[0].role, &pair[0].name) >= (pair[1].role, &pair[1].name))
@@ -278,7 +284,7 @@ pub(super) fn roles(v: &[r::RoleReport], stress: bool) -> Result<Value> {
             return Err(Error("invalid named role count or duplicate name"));
         }
     }
-    checked_array(v, if stress { 5 } else { 19 }, role)
+    checked_array(v, if stress { 5 } else { 20 }, role)
 }
 
 fn member<'a>(v: &'a Json, key: &str) -> Result<&'a Json> {

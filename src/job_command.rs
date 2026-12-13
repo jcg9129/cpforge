@@ -1233,6 +1233,15 @@ fn plan_invocation(
                 kind: r.problem_kind.clone(),
                 dir: p.dir.clone(),
             });
+    if presentation
+        .as_ref()
+        .is_some_and(|r| r.problem_kind == "run_twice")
+        && command.kind() == JobKind::Stress
+    {
+        return Err(Error::Config(
+            "two-pass stress is unsupported in this version".into(),
+        ));
+    }
     if let Some(selected) = &selected {
         request = selected.config_request(request);
     }
@@ -1255,6 +1264,30 @@ fn plan_invocation(
             Error::Config(e.to_string())
         })?);
     }
+    if presentation
+        .as_ref()
+        .is_some_and(|r| r.problem_kind == "run_twice")
+    {
+        if command.kind() == JobKind::Run {
+            return Err(Error::Config("run-twice needs cpf test".into()));
+        }
+        if command.kind() == JobKind::Stress {
+            return Err(Error::Config(
+                "two-pass stress is unsupported in this version".into(),
+            ));
+        }
+        if command.declared_solution().is_some() {
+            return Err(Error::Config(
+                "interactor-test does not support run-twice problems".into(),
+            ));
+        }
+        if named.as_ref().is_some_and(|p| p.for_each_test.value) {
+            return Err(Error::Config(
+                "cmd with for_each_test on a run-twice problem is unsupported in this version"
+                    .into(),
+            ));
+        }
+    }
     if named
         .as_ref()
         .is_none_or(|p| p.needs_build.value || p.for_each_test.value)
@@ -1271,7 +1304,7 @@ fn plan_invocation(
         if let Some(presentation) = presentation.as_ref().filter(|r| {
             !matches!(
                 r.problem_kind.as_str(),
-                "batch" | "interactive" | "output_only"
+                "batch" | "interactive" | "output_only" | "run_twice"
             )
         }) {
             return Err(Error::Config(format!(
@@ -1452,10 +1485,16 @@ fn plan_invocation(
     }
     if command.kind() == JobKind::Test {
         if let Some(check) = config.judging().map_err(|e| Error::Config(e.to_string()))? {
-            check
-                .selected(&tests)
-                .validate_test_count(tests.len())
-                .map_err(|e| Error::Config(e.into()))?;
+            if let Some(target) = &target {
+                crate::jobs::plan::validate_test_plan(
+                    target,
+                    Some(&check.selected(&tests)),
+                    tests.len(),
+                    0,
+                    false,
+                )
+                .map_err(|e| Error::Config(e.to_string()))?;
+            }
         }
     }
     // Role limits are phase-3 configuration checks, before registration or

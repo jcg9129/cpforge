@@ -1147,6 +1147,7 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
         build_free: true,
         compare: None,
         check: Some(r::CheckConfig {
+            run_twice: None,
             kind: r::CheckMode::Interactive,
             interactive: Some(r::InteractiveConfig {
                 checking: session.checking,

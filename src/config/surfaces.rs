@@ -19,6 +19,7 @@ pub(super) enum Surface {
     Groups,
     Checkers,
     Interactive,
+    RunTwice,
     InteractorTest,
     Role,
     Interactor,
@@ -118,6 +119,8 @@ impl Validator<'_> {
             (S::Check, "checker" | "validator") => Some(S::Role),
             (S::Check, "checkers") => Some(S::Checkers),
             (S::Check, "interactive") => Some(S::Interactive),
+            (S::Check, "run_twice") => Some(S::RunTwice),
+            (S::RunTwice, "bridge") => Some(S::Role),
             (S::Check, "interactor_test") => Some(S::InteractorTest),
             (S::Interactive, "interactor") => Some(S::Interactor),
             (S::Stress, "generator" | "brute") => Some(S::StressRole),
@@ -229,6 +232,13 @@ impl Validator<'_> {
                     },
                     active,
                     overlaid,
+                );
+            }
+            (S::RunTwice, "checker_run1") => self.boolean(n),
+            (S::Interactive, "persistent") => {
+                self.error(
+                    n,
+                    "persistent multi-case sessions are unsupported in this version",
                 );
             }
             (S::Check, "kind") => self.choice(n, &["compare", "checker", "interactive"]),

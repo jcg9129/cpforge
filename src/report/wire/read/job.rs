@@ -862,7 +862,14 @@ const TEST_VERDICT: Schema = Variant(&[
 ]);
 const TEST: Schema = Object(&[
     ("solution", Nullable(&U32)),
-    ("passes", NULL),
+    (
+        "passes",
+        Nullable(&Object(&[
+            ("run1", U32),
+            ("bridge", Nullable(&U32)),
+            ("run2", U32),
+        ])),
+    ),
     ("id", IDENT),
     ("origin", Enum(&["sample", "custom", "stress", "imported"])),
     ("answer", Enum(&["absent", "empty", "present"])),
@@ -1457,7 +1464,7 @@ const REPORT: Schema = Object(&[
     ("build", Nullable(&Read(wire::roles::validate_build))),
     (
         "roles",
-        List(&Read(|v| wire::roles::read_role(v).map(|_| ())), 19),
+        List(&Read(|v| wire::roles::read_role(v).map(|_| ())), 20),
     ),
     ("executions", List(&EXECUTION, 10_000)),
     ("tests", List(&TEST, 10_000)),

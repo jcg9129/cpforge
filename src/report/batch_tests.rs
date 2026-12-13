@@ -892,3 +892,278 @@ fn limit_judges_are_crashes_and_solutions_keep_diagnostic_checks() {
         }
     }
 }
+
+#[test]
+fn two_pass_reduction_precedence_and_unverified_handoffs() {
+    let success = started(RunClass::ExitedZero);
+    let later = skipped(SkipReason::NotEligible);
+    let rejecting = JudgeInput {
+        execution: started(RunClass::NonzeroExit { code: 1 }),
+        read: JudgeRead::Parsed {
+            outcome: TestlibOutcome::WrongAnswer,
+            raw: None,
+        },
+        ..judge()
+    };
+    let mut final_input = BatchInput {
+        validator: None,
+        solution: &later,
+        checker: None,
+        scoring: Scoring::PassFail,
+        admission: CheckAdmission::NoIntent,
+        answer_present: true,
+        comparison: &Comparison::NotRun,
+        output_file: None,
+    };
+    for (class, verdict) in [
+        (RunClass::NonzeroExit { code: 9 }, TestVerdict::NonzeroExit),
+        (RunClass::WallDeadline, TestVerdict::WallDeadline),
+        (RunClass::MemoryLimit, TestVerdict::MemoryLimit),
+        (RunClass::CpuTimeLimit, TestVerdict::CpuTimeLimit),
+        (
+            RunClass::OutputBudget {
+                streams: BudgetStreams {
+                    stdout: true,
+                    stderr: false,
+                    output_file: false,
+                },
+            },
+            TestVerdict::OutputBudget,
+        ),
+        (
+            RunClass::Signal {
+                signal: 9,
+                core_dumped: false,
+            },
+            TestVerdict::Signal,
+        ),
+    ] {
+        let failed = started(class);
+        assert_eq!(
+            two_pass_outcome(&final_input, &failed, Some(&rejecting), [false; 3]).1,
+            verdict
+        );
+        let failing_final = BatchInput {
+            solution: &failed,
+            ..final_input
+        };
+        assert_eq!(
+            two_pass_outcome(&failing_final, &success, None, [true; 3]).1,
+            verdict
+        );
+    }
+    let (check, verdict) = two_pass_outcome(&final_input, &success, Some(&rejecting), [true; 3]);
+    assert_eq!(verdict, TestVerdict::WrongAnswer);
+    assert_eq!(
+        check.kind,
+        CheckKind::Judged {
+            outcome: Box::new(JudgedCheck::Rejected {
+                fail: JudgeFail::WrongAnswer,
+                role: JudgeRole::Bridge
+            })
+        }
+    );
+    assert_eq!(
+        test_score(points(Aggregation::Sum), &verdict, None).unwrap(),
+        Some(score("0"))
+    );
+    for verified in [[false, true, true], [true, false, true]] {
+        let (_, verdict) = two_pass_outcome(&final_input, &success, Some(&judge()), verified);
+        assert_eq!(verdict, TestVerdict::Unchecked);
+    }
+    final_input.solution = &success;
+    assert_eq!(
+        two_pass_outcome(&final_input, &success, None, [true, true, false]).1,
+        TestVerdict::Unchecked
+    );
+    let passed = Comparison::Outcome(crate::compare::CheckOutcome::Passed);
+    final_input.comparison = &passed;
+    assert_eq!(
+        two_pass_outcome(&final_input, &success, None, [true; 3]).1,
+        TestVerdict::Passed
+    );
+}
+
+#[test]
+fn bridge_crashes_protocol_failures_and_infrastructure_are_distinct() {
+    let success = started(RunClass::ExitedZero);
+    let final_input = BatchInput {
+        validator: None,
+        solution: &success,
+        checker: None,
+        scoring: points(Aggregation::Sum),
+        admission: CheckAdmission::NoIntent,
+        answer_present: true,
+        comparison: &Comparison::NotRun,
+        output_file: None,
+    };
+    for class in [
+        RunClass::WallDeadline,
+        RunClass::MemoryLimit,
+        RunClass::CpuTimeLimit,
+        RunClass::OutputBudget {
+            streams: BudgetStreams {
+                stdout: true,
+                stderr: false,
+                output_file: false,
+            },
+        },
+        RunClass::Signal {
+            signal: 9,
+            core_dumped: false,
+        },
+    ] {
+        let bridge = JudgeInput {
+            execution: started(class),
+            ..judge()
+        };
+        let (check, verdict) = two_pass_outcome(&final_input, &success, Some(&bridge), [true; 3]);
+        assert_eq!(verdict, TestVerdict::CheckerFailed);
+        assert!(
+            matches!(check.kind, CheckKind::Judged { outcome } if matches!(*outcome, JudgedCheck::JudgeFailed { class: JudgeFailClass::Crashed, role: JudgeRole::Bridge, .. }))
+        );
+    }
+    let bridge = JudgeInput {
+        execution: started(RunClass::NonzeroExit { code: 7 }),
+        read: JudgeRead::Parsed {
+            outcome: TestlibOutcome::Points,
+            raw: Some(score("1")),
+        },
+        ..judge()
+    };
+    let (check, verdict) = two_pass_outcome(&final_input, &success, Some(&bridge), [true; 3]);
+    assert_eq!(verdict, TestVerdict::CheckerFailed);
+    assert_eq!(
+        check.kind,
+        judge_failed(
+            JudgeFailClass::ProtocolUnsupported,
+            JudgeRole::Bridge,
+            JudgeReason::PointsNotEnabled
+        )
+    );
+    for bridge in [
+        JudgeInput {
+            read: JudgeRead::Io { os_error: Some(5) },
+            ..judge()
+        },
+        JudgeInput {
+            execution: ExecutionResult {
+                coverage: Coverage::NotStarted {
+                    reason: NotStartedReason::Setup,
+                },
+                class: Some(infra()),
+                invariant: None,
+            },
+            ..judge()
+        },
+    ] {
+        assert_eq!(
+            two_pass_outcome(&final_input, &success, Some(&bridge), [true; 3]).1,
+            TestVerdict::Infrastructure
+        );
+    }
+    let bridge = JudgeInput {
+        cleanup_unverified: true,
+        ..judge()
+    };
+    assert_eq!(
+        two_pass_outcome(&final_input, &success, Some(&bridge), [true; 3]).1,
+        TestVerdict::Unchecked
+    );
+}
+
+#[test]
+fn two_pass_independent_reduction_vectors() {
+    fn execution(state: &str) -> ExecutionResult {
+        if state == "skipped" {
+            return skipped(SkipReason::NotEligible);
+        }
+        started(match state {
+            "nonzero_exit" => RunClass::NonzeroExit { code: 9 },
+            "wall_deadline" => RunClass::WallDeadline,
+            "memory_limit" => RunClass::MemoryLimit,
+            "cpu_time_limit" => RunClass::CpuTimeLimit,
+            "output_budget" => RunClass::OutputBudget {
+                streams: BudgetStreams {
+                    stdout: true,
+                    stderr: false,
+                    output_file: false,
+                },
+            },
+            "signal" | "crashed" => RunClass::Signal {
+                signal: 9,
+                core_dumped: false,
+            },
+            "infrastructure" => infra(),
+            "cancelled" => RunClass::Cancelled,
+            _ => RunClass::ExitedZero,
+        })
+    }
+    fn input(state: &str) -> JudgeInput {
+        let (code, outcome, raw) = match state {
+            "wrong_answer" => (1, TestlibOutcome::WrongAnswer, None),
+            "presentation_error" => (2, TestlibOutcome::PresentationError, None),
+            "fail" => (3, TestlibOutcome::Fail, None),
+            "points" => (7, TestlibOutcome::Points, Some(score("1"))),
+            _ => (0, TestlibOutcome::Accepted, None),
+        };
+        let mut result = judge();
+        result.execution = if code == 0 {
+            execution(state)
+        } else {
+            started(RunClass::NonzeroExit { code })
+        };
+        result.cleanup_unverified = state == "unverified";
+        result.read = JudgeRead::Parsed { outcome, raw };
+        result
+    }
+    let rows: serde_json::Value =
+        serde_json::from_slice(include_bytes!("wire/fixtures/run_twice_reductions.json")).unwrap();
+    for row in rows.as_array().unwrap() {
+        let case = &row["input"];
+        let state = |stage: &str| case[stage].as_str().unwrap_or("passed");
+        let run1 = execution(state("run1"));
+        let run2 = execution(state("run2"));
+        let bridge = case.get("bridge").map(|_| input(state("bridge")));
+        let checker = case.get("checker").map(|_| input(state("checker")));
+        let (check, verdict) = two_pass_outcome(
+            &BatchInput {
+                validator: None,
+                solution: &run2,
+                checker: checker.as_ref(),
+                scoring: Scoring::PassFail,
+                admission: CheckAdmission::NoIntent,
+                answer_present: true,
+                comparison: &Comparison::Outcome(crate::compare::CheckOutcome::Passed),
+                output_file: None,
+            },
+            &run1,
+            bridge.as_ref(),
+            [
+                state("run1") != "unverified",
+                state("bridge") != "unverified",
+                state("run2") != "unverified",
+            ],
+        );
+        assert_eq!(
+            verdict.wire_token(),
+            row["expected"]["verdict"].as_str().unwrap(),
+            "{row}"
+        );
+        let role = match check.kind {
+            CheckKind::Judged { outcome } => match *outcome {
+                JudgedCheck::Rejected { role, .. }
+                | JudgedCheck::JudgeFailed { role, .. }
+                | JudgedCheck::Scored { role, .. } => Some(role),
+                JudgedCheck::Unchecked { .. } => None,
+            },
+            _ => None,
+        };
+        assert_eq!(
+            serde_json::to_value(role).unwrap(),
+            row["expected"]["role"],
+            "{row}"
+        );
+        assert!(!check.diagnostic);
+    }
+}

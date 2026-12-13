@@ -67,12 +67,16 @@ pub(crate) const SUBMIT_HEADER_ALLOWANCE: usize = 17 * 1024;
 /// Keep Appendix A order while excluding the presentation-only member.
 pub fn encode_judge_fingerprint_config(check: &crate::report::CheckConfig) -> Result<Vec<u8>> {
     judging::config(check)?;
-    Ok(encode(&obj([
+    let mut fields = vec![
         ("kind", judging::serialized(&check.kind)?),
         ("answer", judging::serialized(&check.answer)?),
         ("scoring", judging::serialized(&check.scoring)?),
         ("interactive", judging::serialized(&check.interactive)?),
-    ])))
+    ];
+    if let Some(twice) = &check.run_twice {
+        fields.push(("run_twice", judging::serialized(twice)?));
+    }
+    Ok(encode(&Value::Object(fields)))
 }
 
 pub fn report_bound(planned: usize, tests: usize, aggregates: usize) -> Result<usize> {
@@ -244,6 +248,7 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
 }
 fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Result<Value> {
     let meta = &v.details;
+    judging::validate_two_pass_report(v)?;
     if v.tests.iter().any(|test| test.rerun.is_some())
         && (v.command != crate::report::JobKind::Test
             || meta.fact.is_some()
@@ -710,7 +715,7 @@ pub fn encode_capture_manifest(
             ("lists_sha256", hex(lists_sha256)),
             (
                 "roles",
-                checked_array(roles, 19, |v| -> Result<Value> {
+                checked_array(roles, 20, |v| -> Result<Value> {
                     Ok(obj([
                         ("role", s(v.role.wire_token())),
                         (
@@ -786,6 +791,8 @@ mod output_only_tests;
 mod resource_tests;
 #[cfg(test)]
 mod roles_tests;
+#[cfg(test)]
+mod run_twice_tests;
 #[cfg(test)]
 mod session_tests;
 #[cfg(test)]

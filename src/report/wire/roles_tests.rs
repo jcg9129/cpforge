@@ -386,6 +386,7 @@ fn interactive_configuration_vectors_round_trip() {
     ] {
         for mode in [r::InteractiveMode::Relay, r::InteractiveMode::Direct] {
             values.push(r::CheckConfig {
+                run_twice: None,
                 kind: r::CheckMode::Interactive,
                 interactive: Some(r::InteractiveConfig {
                     checking,

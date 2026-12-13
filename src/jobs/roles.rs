@@ -278,7 +278,16 @@ pub(super) fn prepare_roles<'probe>(
                             .executions
                             .iter()
                             .find(|e| {
-                                e.test == Some(test_index) && e.role == ExecutionRole::Solution
+                                e.test == Some(test_index)
+                                    && (e.role == ExecutionRole::Solution
+                                        || e.role
+                                            == ExecutionRole::Pass(
+                                                if captured.role == RoleName::Bridge {
+                                                    1
+                                                } else {
+                                                    2
+                                                },
+                                            ))
                             })
                             .expect("solution run");
                         if plan.shape.output_file {
@@ -300,7 +309,11 @@ pub(super) fn prepare_roles<'probe>(
                         FrozenAnswer::Absent => None,
                     };
                     staged.push(StagedFile {
-                        source: answer,
+                        source: if captured.role == RoleName::Bridge {
+                            None
+                        } else {
+                            answer
+                        },
                         bytes: None,
                         destination: cwd.join("answer"),
                     });
@@ -311,6 +324,27 @@ pub(super) fn prepare_roles<'probe>(
                     ]);
                     if captured.spec.profile.value == JudgeProfile::Testlib {
                         extra.extend([cwd.join("report").into(), OsString::from("-appes")]);
+                    }
+                    if captured.role == RoleName::Checker
+                        && frozen
+                            .check
+                            .run_twice
+                            .as_ref()
+                            .is_some_and(|r| r.checker_run1)
+                    {
+                        let run1 = plan
+                            .executions
+                            .iter()
+                            .find(|e| {
+                                e.test == Some(test_index) && e.role == ExecutionRole::Pass(1)
+                            })
+                            .expect("pass 1");
+                        staged.push(StagedFile {
+                            source: Some(run1.layout.stdout.clone()),
+                            destination: cwd.join("run1"),
+                            bytes: None,
+                        });
+                        extra.push(cwd.join("run1").into());
                     }
                     None
                 };

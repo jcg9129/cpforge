@@ -134,7 +134,7 @@ fn preflight(
         loaded.target().map_err(config_error)?;
     }
     let kind = loaded.problem_kind().map_err(config_error)?;
-    if !matches!(kind, "batch" | "interactive" | "output_only") {
+    if !matches!(kind, "batch" | "interactive" | "output_only" | "run_twice") {
         return Err(Error::Config(format!(
             "problem kind {kind:?}: submit-prep unsupported in this version"
         )));

@@ -905,13 +905,19 @@ impl LoadedConfig {
         if let Some(target) = &self.universe().selected {
             target_stages("target".into(), target);
         }
-        if super::output_only::is_files(&self.merged) {
+        if super::output_only::is_files(&self.merged) || super::run_twice::is_twice(&self.merged) {
             if let Some(check) = self.judging()? {
                 for (role, spec) in crate::storage::inputs::roles::declarations(check) {
                     let target = TargetPlan::for_role(spec);
                     let name = crate::storage::inputs::roles::checker_name(check, spec)
                         .map_or_else(
-                            || format!("check.{}", role.wire_token()),
+                            || {
+                                if role == crate::report::RoleName::Bridge {
+                                    "check.run_twice.bridge".into()
+                                } else {
+                                    format!("check.{}", role.wire_token())
+                                }
+                            },
                             |name| format!("check.checkers.{name}"),
                         );
                     let entry = target.entry.as_ref().map(|e| e.value.clone());

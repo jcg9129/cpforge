@@ -30,6 +30,7 @@ pub fn render_label(display: &DisplayLabel) -> String {
     for qualifier in &display.qualifiers {
         let text = match qualifier {
             Qualifier::Comparator(mode) => format!("{mode} comparison"),
+            Qualifier::TwoPassStage(stage) => (*stage).into(),
             Qualifier::FirstDifference(diag) => diag.to_string(),
             Qualifier::OutputDiffers(diag) => format!("(output differs: {diag})"),
             Qualifier::OutputMatched => "(output matched)".into(),
@@ -205,6 +206,7 @@ fn judge_role_text(role: JudgeRole) -> &'static str {
         JudgeRole::Checker => "checker",
         JudgeRole::Validator => "validator",
         JudgeRole::Interactor => "interactor",
+        JudgeRole::Bridge => "bridge",
     }
 }
 fn judge_reason_text(reason: JudgeReason) -> String {
@@ -380,6 +382,7 @@ impl LabelToken {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Qualifier {
     Comparator(&'static str),
+    TwoPassStage(&'static str),
     CleanupNotVerified,
     FirstDifference(Box<Diag>),
     NoAnswer,
@@ -435,6 +438,7 @@ impl Qualifier {
     /// Fixed wording, without terminal escaping or formatting of evidence.
     pub const fn fixed_text(&self) -> Option<&'static str> {
         match self {
+            Self::TwoPassStage(stage) => Some(stage),
             Self::CleanupNotVerified => Some("cleanup not verified"),
             Self::NoAnswer => Some("no answer"),
             Self::PresentationError => Some("presentation error"),
@@ -446,6 +450,7 @@ impl Qualifier {
     pub const fn wire_token(&self) -> &'static str {
         match self {
             Self::Comparator(_) => "comparator",
+            Self::TwoPassStage(_) => "two_pass_stage",
             Self::CleanupNotVerified => "cleanup_not_verified",
             Self::FirstDifference(_) => "first_difference",
             Self::NoAnswer => "no_answer",

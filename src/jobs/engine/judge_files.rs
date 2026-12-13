@@ -16,6 +16,8 @@ use crate::supervisor::CancelToken;
 #[derive(Debug)]
 struct StagedCopy {
     path: std::path::PathBuf,
+    // Judge scratch lives in cwd; a pass-2 stdin copy lives beside cwd.
+    in_cwd: bool,
     // Keep the original containing directory even if the judge renames cwd.
     #[cfg(unix)]
     parent: File,
@@ -123,6 +125,12 @@ impl Scratch {
             })?;
             let reservation = budget.reserve(bytes).map_err(io::Error::other)?;
             let parent = staged.destination.parent().expect("staged parent");
+            let in_cwd = staged
+                .destination
+                .strip_prefix(self._owner.directory())
+                .expect("staged copy under job directory")
+                .components()
+                .any(|part| part.as_os_str() == "cwd");
             fs::create_dir_all(parent)?;
             #[cfg(unix)]
             let parent = {
@@ -140,6 +148,7 @@ impl Scratch {
             // accounting and allows post-run scratch cleanup.
             self.copies.push(StagedCopy {
                 path: staged.destination.clone(),
+                in_cwd,
                 #[cfg(unix)]
                 parent,
                 reservation,
@@ -173,8 +182,9 @@ impl Scratch {
                         copy.bytes += n as u64;
                         #[cfg(feature = "storage-test-hooks")]
                         if staged.bytes.is_some()
-                            && staged.destination.file_name()
-                                == Some(std::ffi::OsStr::new("output"))
+                            && staged.destination.file_name().is_some_and(|name| {
+                                name == "output" || name == "run1" || (name == "input" && !in_cwd)
+                            })
                         {
                             crate::storage::crash::judge_fault("output_write")?;
                         }
@@ -191,13 +201,25 @@ impl Scratch {
         self.copies.iter().map(|c| c.bytes).sum()
     }
 
-    /// Remove every staged copy still present; returns the bytes kept. A copy
+    fn cwd_bytes(&self) -> u64 {
+        self.copies
+            .iter()
+            .filter(|c| c.in_cwd)
+            .map(|c| c.bytes)
+            .sum()
+    }
+
+    /// Remove every staged copy still present; returns the bytes kept in cwd. A copy
     /// already gone (removed earlier or by the judge) is released.
     pub(super) fn clear(&mut self) -> u64 {
         let mut kept = 0;
         for copy in self.copies.iter_mut().filter(|c| !c.removed) {
             match copy.remove() {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => kept += copy.bytes,
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    if copy.in_cwd {
+                        kept += copy.bytes;
+                    }
+                }
                 _ => {
                     copy.bytes = 0;
                     copy.removed = true;
@@ -531,7 +553,7 @@ pub(super) async fn finish(
     let eligible = request
         .as_ref()
         .is_some_and(|r| r.eligible(record.as_deref()));
-    let bytes = scratch.as_ref().map_or(0, Scratch::bytes);
+    let bytes = scratch.as_ref().map_or(0, Scratch::cwd_bytes);
     let staged = scratch.as_ref().is_some_and(|s| !s.copies.is_empty());
     #[cfg(test)]
     if executor.inline_judge() {

@@ -331,7 +331,10 @@ pub(crate) fn selected_judge_fingerprint(
         out,
         &wire::encode_judge_fingerprint_config(&check.report_config()).map_err(error)?,
     )?;
-    for role in [RoleName::Checker, RoleName::Validator, RoleName::Interactor] {
+    for role in [RoleName::Checker, RoleName::Validator, RoleName::Interactor]
+        .into_iter()
+        .chain(check.run_twice.as_ref().map(|_| RoleName::Bridge))
+    {
         if let Some((_, _, spec, files)) = roles
             .iter()
             .find(|(r, name, _, _)| *r == role && name.is_none())

@@ -739,6 +739,17 @@ pub(super) fn role(v: &e::Role) -> Result<Value> {
         e::Role::Validator { test } => obj([("kind", s("validator")), ("test", ident(test)?)]),
         e::Role::Interactor { test } => obj([("kind", s("interactor")), ("test", ident(test)?)]),
         e::Role::Raw => kind("raw"),
+        e::Role::Pass { test, pass } => {
+            if !matches!(pass, 1 | 2) {
+                return Err(Error("invalid solution pass"));
+            }
+            obj([
+                ("kind", s("test")),
+                ("test", ident(test)?),
+                ("pass", n(*pass)),
+            ])
+        }
+        e::Role::Bridge { test } => obj([("kind", s("bridge")), ("test", ident(test)?)]),
         e::Role::Test { test } => obj([("kind", s("test")), ("test", ident(test)?)]),
         e::Role::Command { test, iteration } => obj([
             ("kind", s("command")),
@@ -762,10 +773,12 @@ pub(super) fn role(v: &e::Role) -> Result<Value> {
 /// the same name (and only that role).
 pub(super) fn stage_role(stage: e::Stage, role: &e::Role) -> Result<()> {
     let expected = match role {
+        e::Role::Pass { .. } => Some(e::Stage::Run),
         e::Role::RoleBuild { .. } => Some(e::Stage::Build),
         e::Role::Checker { .. } => Some(e::Stage::Checker),
         e::Role::Validator { .. } => Some(e::Stage::Validator),
         e::Role::Interactor { .. } => Some(e::Stage::Interactor),
+        e::Role::Bridge { .. } => Some(e::Stage::Bridge),
         e::Role::Submit => Some(e::Stage::Submit),
         e::Role::SubmitProbe => Some(e::Stage::SubmitProbe),
         _ => None,
@@ -775,6 +788,7 @@ pub(super) fn stage_role(stage: e::Stage, role: &e::Role) -> Result<()> {
         e::Stage::Checker
             | e::Stage::Validator
             | e::Stage::Interactor
+            | e::Stage::Bridge
             | e::Stage::Submit
             | e::Stage::SubmitProbe
     );
@@ -795,6 +809,7 @@ pub(super) fn stage(v: e::Stage) -> Value {
         e::Stage::Checker => "checker",
         e::Stage::Validator => "validator",
         e::Stage::Interactor => "interactor",
+        e::Stage::Bridge => "bridge",
         e::Stage::SubmitProbe => "submit_probe",
         e::Stage::Submit => "submit",
     })

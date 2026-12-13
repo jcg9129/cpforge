@@ -1502,3 +1502,5 @@ if __name__ == "__main__":
     verify_cli_judge_fingerprint()
     from output_only_oracle import verify as verify_output_only
     verify_output_only()
+    from run_twice_oracle import verify as verify_run_twice
+    verify_run_twice()

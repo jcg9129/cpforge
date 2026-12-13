@@ -409,6 +409,7 @@ fn golden_role_and_entry_vectors_change_hash_without_file_byte_changes() {
 
 fn judge_config() -> crate::report::CheckConfig {
     crate::report::CheckConfig {
+        run_twice: None,
         kind: crate::report::CheckMode::Checker,
         ..Default::default()
     }
@@ -484,6 +485,7 @@ fn judge_independent_bytes_and_hash_vectors() {
     shell_role.stderr_cap = Some(12);
     shell_role.seed = r::SeedMode::Argv;
     let interactive = r::CheckConfig {
+        run_twice: None,
         kind: r::CheckMode::Interactive,
         answer: r::AnswerPolicy::None,
         scoring: r::Scoring::Points {
@@ -646,6 +648,53 @@ fn ordinary_comparison_only_judge_fingerprint_remains_null() {
     ] {
         assert_eq!(comparison_judge_fingerprint(&f, &check, &compare), None);
     }
+}
+
+#[test]
+fn two_pass_bridge_fingerprint_matches_independent_framing_without_selection_extension() {
+    let f = Fixture::new();
+    f.file("problem.toml", b"schema=1\n[problem]\nid='local:p'\nkind='run_twice'\n[config]\nlanguage='python'\n[check.run_twice]\nbridge={program='bridge',profile='testlib'}\n");
+    f.file("bridge", b"B");
+    let loaded = load_config(&ConfigRequest {
+        environment: Environment::default(),
+        platform: Platform::host(),
+        current_dir: f.0.clone(),
+        config_path: Some(f.0.join("user.toml")),
+        workspace_root: Some(f.0.clone()),
+        problem_file: Some(f.0.join("problem.toml")),
+        ..Default::default()
+    });
+    let check = loaded.judging().unwrap().unwrap();
+    assert!(!check.judge_selection_dependent());
+    let expected: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../report/wire/fixtures/run_twice_fingerprint.json"
+    ))
+    .unwrap();
+    let hash = current_judge_fingerprint(Some(check), &f.0, &crate::config::Comparator::Tokens)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        hash.as_slice(),
+        from_hex(expected["sha256"].as_str().unwrap())
+    );
+    let mut display = check.clone();
+    display.display.value = crate::report::DisplayProfile::JudgeCf;
+    assert_eq!(
+        current_judge_fingerprint(Some(&display), &f.0, &crate::config::Comparator::Exact).unwrap(),
+        Some(hash)
+    );
+    f.file("bridge", b"C");
+    assert_ne!(
+        current_judge_fingerprint(Some(check), &f.0, &crate::config::Comparator::Tokens).unwrap(),
+        Some(hash)
+    );
+    let mut compare = check.clone();
+    compare.run_twice.as_mut().unwrap().bridge = None;
+    assert_eq!(
+        current_judge_fingerprint(Some(&compare), &f.0, &crate::config::Comparator::Tokens)
+            .unwrap(),
+        None
+    );
 }
 
 fn selected_comparison_check(

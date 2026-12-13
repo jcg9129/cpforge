@@ -100,7 +100,14 @@ pub enum CheckOverride {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct RunTwiceSettings {
+    pub bridge: Option<Box<RoleSpec>>,
+    pub checker_run1: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct CheckConfig {
+    pub run_twice: Option<Box<RunTwiceSettings>>,
     pub kind: Sourced<CheckMode>,
     pub checker: Option<Box<RoleSpec>>,
     pub checkers: BTreeMap<String, RoleSpec>,
@@ -153,6 +160,7 @@ impl CheckConfig {
         self.main_used()
             || self.checkers.keys().any(|name| self.named_used(name))
             || self.validator.is_some()
+            || self.run_twice.as_ref().is_some_and(|r| r.bridge.is_some())
             || self.kind.value == CheckMode::Interactive
     }
 
@@ -160,6 +168,13 @@ impl CheckConfig {
     pub fn report_config(&self) -> crate::report::CheckConfig {
         use crate::report::{InteractiveConfig, Score, Scoring};
         crate::report::CheckConfig {
+            run_twice: self
+                .run_twice
+                .as_ref()
+                .map(|r| crate::report::RunTwiceConfig {
+                    bridge: r.bridge.is_some(),
+                    checker_run1: r.checker_run1,
+                }),
             kind: self.kind.value,
             answer: self.answer.value,
             display: self.display.value,
@@ -192,7 +207,8 @@ impl CheckConfig {
     /// Phase 3, after run-count validation. Compare-only jobs retain their existing cap.
     pub fn validate_test_count(&self, count: usize) -> Result<(), &'static str> {
         if count > 1000
-            && (self.checker.is_some()
+            && (self.run_twice.is_some()
+                || self.checker.is_some()
                 || self.checkers.keys().any(|name| self.named_used(name))
                 || self.validator.is_some()
                 || self.kind.value == CheckMode::Interactive)
@@ -403,6 +419,14 @@ pub(super) fn defaults(root: &mut EffectiveNode) {
                 role_defaults(r, false);
             }
         }
+        if let Some(r) = t.get_mut("run_twice") {
+            insert_default(r, "checker_run1", RawValue::Boolean(false), None);
+            if let EffectiveValue::Table(fields) = &mut r.value {
+                if let Some(bridge) = fields.get_mut("bridge") {
+                    role_defaults(bridge, false);
+                }
+            }
+        }
         if let Some(i) = t.get_mut("interactive") {
             for (key, value) in [("mode", "relay"), ("solution_seed", "none")] {
                 insert_default(i, key, RawValue::String(value.into()), None);
@@ -478,6 +502,18 @@ pub(super) fn inherit_entries(root: &mut EffectiveNode) {
     for key in ["checker", "validator"] {
         if let Some(role) = check.get_mut(key).filter(|n| n.get("program").is_none()) {
             entry_default(role, &entries);
+        }
+    }
+    if let Some(EffectiveNode {
+        value: EffectiveValue::Table(twice),
+        ..
+    }) = check.get_mut("run_twice")
+    {
+        if let Some(bridge) = twice
+            .get_mut("bridge")
+            .filter(|n| n.get("program").is_none())
+        {
+            entry_default(bridge, &entries);
         }
     }
     if let Some(EffectiveNode {
@@ -752,6 +788,7 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
         .get("kind")
         .filter(|n| clean(n))
         .and_then(EffectiveNode::string);
+    let run_twice = super::run_twice::validate(v, n);
     let interactive = n.get("interactive");
     let checking = interactive
         .and_then(|i| i.get("checking"))
@@ -937,6 +974,7 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
     if n.get("checker").is_some() != checker.is_some()
         || n.get("validator").is_some() != validator.is_some()
         || n.get("interactive").is_some() != interactive.is_some()
+        || (super::run_twice::is_twice(merged) && run_twice.is_none())
     {
         return None;
     }
@@ -953,6 +991,7 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
         return None;
     }
     Some(Box::new(CheckConfig {
+        run_twice,
         kind: sourced(
             leaf(n, "kind"),
             match kind? {

@@ -844,10 +844,10 @@ failing eligible stage decides; reports/human labels identify run 1, bridge
 or run 2 (C §9.7, E §2.3, report §2.17).
 
 `cpf build` builds S once; `cpf run` refuses (7, "run-twice needs cpf test").
-Stress runs separate complete pipelines for brute and candidate; brute
-bridge rejection is oracle failure. Submission artifact testing supports
-two-pass. File-based I/O, interactor-test and persistent multi-case sessions
-remain refused. `CPF_RUN` is injected last, only into S/brute passes; there
+Two-pass `cpf stress` (including replay) currently refuses before admission
+with exit 7. Submission artifact testing supports two-pass. File-based I/O,
+interactor-test and persistent multi-case sessions remain refused.
+`CPF_RUN` is injected last, only into S/brute passes; there
 is no `{run}` placeholder or persistent process shared between passes.
 
 # Transcript playback

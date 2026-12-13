@@ -488,6 +488,7 @@ fn group_report(
         "name": "solution", "language": "python", "profile": null,
         "build_free": true, "compare": if points { serde_json::Value::Null } else { serde_json::json!({"kind":"tokens"}) },
         "check": r::CheckConfig {
+            run_twice: None,
             kind: if points { r::CheckMode::Checker } else { r::CheckMode::Compare },
             scoring,
             ..r::CheckConfig::default()
@@ -547,6 +548,7 @@ fn batch_check_configs_round_trip() {
     let mut configs = vec![r::CheckConfig::default()];
     for aggregation in [r::Aggregation::Sum, r::Aggregation::Min] {
         configs.push(r::CheckConfig {
+            run_twice: None,
             kind: r::CheckMode::Checker,
             answer: r::AnswerPolicy::None,
             scoring: r::Scoring::Points {
@@ -852,6 +854,7 @@ fn display_profiles_change_only_target_check_display() {
         ),
     ] {
         report.details.target.as_mut().unwrap().check = Some(r::CheckConfig {
+            run_twice: None,
             display: profile,
             kind: r::CheckMode::Checker,
             ..r::CheckConfig::default()

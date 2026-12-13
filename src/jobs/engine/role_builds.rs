@@ -36,6 +36,18 @@ pub(super) fn plan(
                     Recipe::TargetRun,
                     test.as_ref().map(|t| t.input.path.clone()),
                 ),
+                ExecutionRole::Pass(pass) => (
+                    Role::Pass {
+                        test: test.as_ref().expect("test").id.to_string(),
+                        pass,
+                    },
+                    Recipe::TargetRun,
+                    if pass == 1 {
+                        test.as_ref().map(|t| t.input.path.clone())
+                    } else {
+                        None
+                    },
+                ),
                 ExecutionRole::Judge(name) => {
                     let run = judging
                         .roles
@@ -48,6 +60,7 @@ pub(super) fn plan(
                         report::RoleName::Checker => Role::Checker { test: id },
                         report::RoleName::Validator => Role::Validator { test: id },
                         report::RoleName::Interactor => Role::Interactor { test: id },
+                        report::RoleName::Bridge => Role::Bridge { test: id },
                         _ => return Err(PlanError::InvalidIteration),
                     };
                     let recipe = match run.stage.as_ref() {

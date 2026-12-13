@@ -865,7 +865,7 @@ changes the stored result.
 | File-based I/O for S in an interactive problem | | | ✓ |
 | Output-only (captured file set, compare/checker, scoring) | ✓ (C §9.4) | | |
 | Multi-case persistent session | | deferred pending session protocol | ✓ |
-| Two-pass run-twice (`CPF_RUN`, optional bridge) | ✓ (C §9.7) | | |
+| Two-pass run-twice (`CPF_RUN`, optional bridge) | ✓ test and submission artifact testing (C §9.7) | stress | raw run, interactor-test, stress until implemented |
 | Multi-party (manager + several S) | | | ✓ until designed |
 | Grader-linked, extra sources | ✓ as `batch` with file roles (`support_files`, `solution_files`, problem `entry`; configuration contract §6.2) when the local grader is one ordinary program | callbacks per language, interface-aware stubs | |
 | Solution-side byte-stream playback (`--eager` optional) | ✓ diagnostic heuristic (E §9b) | protocol-aware tooling | |

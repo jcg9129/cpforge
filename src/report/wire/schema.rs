@@ -454,14 +454,28 @@ pub(super) fn test(v: &e::TestReport) -> Result<Value> {
         ("id", ident(v.frozen.id.as_str())?),
         (
             "solution",
-            if matches!(v.output_file, Some(r::OutputFile::Submitted { .. })) || v.verdict.is_none()
+            if v.passes.is_some()
+                || matches!(v.output_file, Some(r::OutputFile::Submitted { .. }))
+                || v.verdict.is_none()
             {
                 Value::Null
             } else {
                 n(v.first_execution + u32::from(v.validation.is_some()))
             },
         ),
-        ("passes", Value::Null),
+        (
+            "passes",
+            v.passes
+                .as_ref()
+                .map(|p| {
+                    obj([
+                        ("run1", n(p.run1)),
+                        ("bridge", opt(p.bridge, n)),
+                        ("run2", n(p.run2)),
+                    ])
+                })
+                .unwrap_or(Value::Null),
+        ),
         (
             "origin",
             s(match v.frozen.origin {

@@ -9,6 +9,7 @@ pub enum RoleName {
     Checker,
     Validator,
     Interactor,
+    Bridge,
     Generator,
     Brute,
 }
@@ -18,6 +19,7 @@ impl RoleName {
             Self::Checker => "checker",
             Self::Validator => "validator",
             Self::Interactor => "interactor",
+            Self::Bridge => "bridge",
             Self::Generator => "generator",
             Self::Brute => "brute",
         }

@@ -740,13 +740,37 @@ impl<'probe> Engine<'probe> {
                 })
                 .collect()
         });
-        let staged: std::collections::BTreeMap<_, _> = judging
+        let mut staged: std::collections::BTreeMap<_, _> = judging
             .as_ref()
             .into_iter()
             .flat_map(|j| &j.roles)
             .flat_map(|r| &r.runs)
             .map(|r| (r.execution, r.staged.clone()))
             .collect();
+        if let Some(judging) = &judging {
+            for pass2 in judging
+                .plan
+                .executions
+                .iter()
+                .filter(|e| e.role == crate::jobs::plan::ExecutionRole::Pass(2))
+            {
+                let predecessor = judging
+                    .plan
+                    .executions
+                    .iter()
+                    .rev()
+                    .find(|e| e.index < pass2.index && e.test == pass2.test)
+                    .expect("pass 2 predecessor");
+                staged.insert(
+                    pass2.index,
+                    vec![crate::jobs::roles::StagedFile {
+                        source: Some(predecessor.layout.stdout.clone()),
+                        destination: pass2.layout.dir.join("input"),
+                        bytes: None,
+                    }],
+                );
+            }
+        }
         let testlib: std::collections::BTreeMap<_, _> = judging
             .as_ref()
             .into_iter()
@@ -755,10 +779,23 @@ impl<'probe> Engine<'probe> {
                 j.roles
                     .iter()
                     .filter(|role| {
-                        role.captured.role == report::RoleName::Checker
-                            && role.captured.spec.profile.value == report::JudgeProfile::Testlib
+                        matches!(
+                            role.captured.role,
+                            report::RoleName::Checker | report::RoleName::Bridge
+                        ) && role.captured.spec.profile.value == report::JudgeProfile::Testlib
                     })
-                    .flat_map(move |role| role.runs.iter().map(move |run| (run.execution, scoring)))
+                    .flat_map(move |role| {
+                        role.runs.iter().map(move |run| {
+                            (
+                                run.execution,
+                                if role.captured.role == report::RoleName::Bridge {
+                                    report::Scoring::PassFail
+                                } else {
+                                    scoring
+                                },
+                            )
+                        })
+                    })
             })
             .collect();
         let context = Context {
@@ -959,7 +996,7 @@ impl<'probe> Engine<'probe> {
                     context.external_setup_failed.set(setup_failed);
                     // Preserve the first execution's Setup record; close later admission.
                     admission_closed |= setup_failed.is_some();
-                    if matches!(planned.role, Role::Test { .. }) {
+                    if matches!(planned.role, Role::Test { .. } | Role::Pass { .. }) {
                         artifact_runs += 1;
                         crate::storage::crash::barrier(&format!(
                             "submit.test_started#{artifact_runs}"
@@ -970,7 +1007,7 @@ impl<'probe> Engine<'probe> {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             if let Some(config) = interactive_config
                 .as_deref()
-                .filter(|_| matches!(planned.role, Role::Test { .. }))
+                .filter(|_| matches!(planned.role, Role::Test { .. } | Role::Pass { .. }))
             {
                 let test = planned.test.as_ref().expect("interactive test").clone();
                 let interactor = plan.next().expect("planned interactor");
@@ -1111,7 +1148,7 @@ impl<'probe> Engine<'probe> {
             // The crash harness observes the first artifact run after its
             // supervisor has reaped the processes, before external cleanup.
             if submission.is_some()
-                && matches!(execution.plan.role, Role::Test { .. })
+                && matches!(execution.plan.role, Role::Test { .. } | Role::Pass { .. })
                 && execution.run.is_some()
             {
                 crate::storage::crash::point("submit.test_started");
@@ -1248,7 +1285,7 @@ impl<'probe> Engine<'probe> {
             if let Some(test) = execution.plan.test.as_ref().filter(|_| {
                 matches!(kind, JobKind::Test | JobKind::Submit)
                     && !judged
-                    && matches!(execution.plan.role, Role::Test { .. })
+                    && matches!(execution.plan.role, Role::Test { .. } | Role::Pass { .. })
             }) {
                 let test = test.clone();
                 let check = context.check(
@@ -1275,6 +1312,7 @@ impl<'probe> Engine<'probe> {
                     );
                 }
                 let test_report = TestReport {
+                    passes: None,
                     frozen: test,
                     first_execution: execution.plan.index,
                     execution_count: 1,
@@ -1361,6 +1399,7 @@ impl<'probe> Engine<'probe> {
                     previous.execution_count += 1;
                 } else {
                     tests.push(TestReport {
+                        passes: None,
                         frozen: test.clone(),
                         first_execution: execution.plan.index,
                         execution_count: 1,
@@ -2266,7 +2305,7 @@ impl Context<'_> {
             || self.dir.join(&*run.as_str()),
             |state| state.id.directory(self.dir),
         );
-        let planned_cwd = crate::jobs::plan::RunLayout::new(self.dir, plan.index as usize).cwd;
+        let planned_dir = crate::jobs::plan::RunLayout::new(self.dir, plan.index as usize).dir;
         let staged = if let Some(iteration) = iteration.as_mut() {
             std::mem::take(&mut iteration.staged)
         } else {
@@ -2278,10 +2317,10 @@ impl Context<'_> {
                     let mut file = file.clone();
                     file.destination = file
                         .destination
-                        .strip_prefix(&planned_cwd)
+                        .strip_prefix(&planned_dir)
                         .expect("planned judge scratch")
                         .components()
-                        .fold(directory.join("cwd"), |p, c| p.join(c));
+                        .fold(directory.clone(), |p, c| p.join(c));
                     if let Some(source) = &mut file.source {
                         if let Ok(relative) = source.strip_prefix(self.dir) {
                             let mut components = relative.components();
@@ -2293,7 +2332,10 @@ impl Context<'_> {
                             {
                                 // Only the fixed `output` copies a solution capture; copy
                                 // its frozen length, never what the file holds now.
-                                if file.destination == directory.join("cwd").join("output") {
+                                if file.destination == directory.join("cwd").join("output")
+                                    || file.destination == directory.join("cwd").join("run1")
+                                    || file.destination == directory.join("input")
+                                {
                                     file.bytes = self.frozen_outputs.borrow().get(&index).copied();
                                 }
                                 if let Some(run) = self.runs.borrow().get(&index) {
@@ -2309,7 +2351,7 @@ impl Context<'_> {
         };
         let io = self
             .file_io
-            .filter(|_| matches!(plan.role, Role::Test { .. }));
+            .filter(|_| matches!(plan.role, Role::Test { .. } | Role::Pass { .. }));
         let stage_input =
             io.and_then(|io| io.input.as_ref())
                 .map(|name| crate::supervisor::StagedInput {
@@ -2330,6 +2372,8 @@ impl Context<'_> {
         let io_state = io.map(|_| crate::supervisor::file_io::FileIoState::default());
         let stdin = if stage_input.is_some() {
             None
+        } else if matches!(plan.role, Role::Pass { pass: 2, .. }) {
+            Some(directory.join("input"))
         } else if matches!(plan.role, Role::Validator { .. }) {
             Some(directory.join("cwd").join("input"))
         } else {
@@ -2415,6 +2459,21 @@ impl Context<'_> {
                 }
                 _ => {}
             }
+        }
+        if let (Role::Pass { pass, .. }, Some(stage)) = (&plan.role, &mut stage) {
+            stage.environment.retain(|(key, _)| {
+                if cfg!(windows) {
+                    !key.as_encoded_bytes().eq_ignore_ascii_case(b"CPF_RUN")
+                } else {
+                    key != "CPF_RUN"
+                }
+            });
+            stage
+                .environment
+                .push(("CPF_RUN".into(), pass.to_string().into()));
+            // Each pass always owns a fresh private workspace.
+            stage.cwd = directory.join("cwd");
+            stage.shared_cwd = false;
         }
         if plan.stage == Stage::Hook {
             if let Some(stage) = &mut stage {
@@ -2683,7 +2742,10 @@ impl Context<'_> {
         } else {
             None
         };
-        if matches!(plan.role, Role::Test { .. }) {
+        if matches!(
+            plan.role,
+            Role::Test { .. } | Role::Pass { .. } | Role::Bridge { .. }
+        ) {
             if let Some(ExecutionRecord::Started(root)) = record.as_deref() {
                 let bytes = match &root.output_file {
                     Some(report::OutputFile::Collected { bytes, .. }) => Some(*bytes),
@@ -2741,8 +2803,10 @@ impl Context<'_> {
         let mut summary = None;
         let mut auxiliary = Vec::new();
         // Extract judge evidence before removing staged scratch and measuring cwd.
-        let judge = if matches!(plan.role, Role::Checker { .. } | Role::Validator { .. })
-            || scratch.is_some()
+        let judge = if matches!(
+            plan.role,
+            Role::Checker { .. } | Role::Validator { .. } | Role::Bridge { .. }
+        ) || scratch.is_some()
         {
             judge_files::finish(
                 self.owner.clone(),
@@ -2835,8 +2899,10 @@ impl Context<'_> {
                     return Err(Invariant::SummaryUnderivable);
                 }
                 let mut input = record.input(
-                    matches!(plan.role, Role::Test { .. })
-                        && io.is_none_or(|io| io.output.is_none()),
+                    matches!(
+                        plan.role,
+                        Role::Test { .. } | Role::Pass { .. } | Role::Bridge { .. }
+                    ) && io.is_none_or(|io| io.output.is_none()),
                     policies,
                 );
                 input.cwd_overflow_bytes = cwd_result.ok().flatten();

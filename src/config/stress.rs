@@ -133,6 +133,11 @@ pub(super) fn validate(
     let generator = n.get("generator").and_then(|r| stress_role(v, r));
     let brute = n.get("brute").and_then(|r| stress_role(v, r));
     if let Some(check) = check {
+        if check.run_twice.as_ref().is_some_and(|r| r.checker_run1)
+            && check.kind.value != CheckMode::Checker
+        {
+            error(v, n, "stress checker_run1 requires the main checker", None);
+        }
         if n.get("brute").is_none()
             && !(check.kind.value == CheckMode::Checker && check.answer.value == AnswerPolicy::None)
         {
@@ -169,7 +174,7 @@ pub(super) fn validate(
     if let Some(kind) = v.merged.problem_kind.as_deref().filter(|k| clean(k)) {
         if kind
             .string()
-            .is_some_and(|k| k != "batch" && k != "interactive")
+            .is_some_and(|k| !matches!(k, "batch" | "interactive" | "run_twice"))
         {
             error(
                 v,

@@ -1581,19 +1581,28 @@ fn failed_judge_scratch_removal_keeps_exact_bytes_charged() {
                     super::super::judge_files::Scratch::new(engine.ready.owner.clone());
                 scratch
                     .stage(
-                        &[crate::jobs::roles::StagedFile {
-                            source: Some(directory.join("source")),
-                            destination: directory.join("cwd").join("input"),
-                            bytes: Some(3),
-                        }],
+                        &[
+                            crate::jobs::roles::StagedFile {
+                                source: Some(directory.join("source")),
+                                destination: directory.join("cwd").join("input"),
+                                bytes: Some(3),
+                            },
+                            crate::jobs::roles::StagedFile {
+                                source: Some(directory.join("source")),
+                                destination: directory.join("input"),
+                                bytes: Some(3),
+                            },
+                        ],
                         &budget,
                         None,
                     )
                     .unwrap();
+                // Both copies stay charged, but only the cwd copy is excluded
+                // from a subsequent cwd measurement.
                 assert_eq!(scratch.clear(), 3);
                 drop(scratch);
                 assert_eq!(budget.usage().reserved, before.reserved);
-                assert_eq!(budget.usage().retained, before.retained + 3);
+                assert_eq!(budget.usage().retained, before.retained + 6);
                 drop(engine);
                 ready_support::released(&dir);
                 assert_eq!(budget.usage().reserved, 0);
@@ -1602,6 +1611,7 @@ fn failed_judge_scratch_removal_keeps_exact_bytes_charged() {
                     fs::read(directory.join("cwd").join("input")).unwrap(),
                     b"abc"
                 );
+                assert_eq!(fs::read(directory.join("input")).unwrap(), b"abc");
             });
         },
     );

@@ -513,6 +513,7 @@ pub fn read_stage(v: &serde_json::Value) -> Result<crate::jobs::engine::Stage> {
         "checker" => Ok(S::Checker),
         "validator" => Ok(S::Validator),
         "interactor" => Ok(S::Interactor),
+        "bridge" => Ok(S::Bridge),
         "submit_probe" => Ok(S::SubmitProbe),
         "submit" => Ok(S::Submit),
         _ => Err(Error("unknown execution stage")),
@@ -530,7 +531,12 @@ pub fn read_execution_role(v: &serde_json::Value) -> Result<crate::jobs::engine:
         "submit_probe" => R::SubmitProbe,
         "submit" => R::Submit,
         "raw" => R::Raw,
+        "test" if v.get("pass").is_some() => R::Pass {
+            test: id("test")?,
+            pass: read_u32(member(v, "pass")?)?,
+        },
         "test" => R::Test { test: id("test")? },
+        "bridge" => R::Bridge { test: id("test")? },
         "role_build" => R::RoleBuild {
             role: enumeration(member(v, "role")?)?,
         },

@@ -1044,3 +1044,196 @@ fn override_tables_and_inline_tables_ignore_value_comments() {
         }
     }
 }
+
+#[test]
+fn two_pass_defaults_bridge_rules_and_reserved_assets_on_every_platform() {
+    for platform in platforms() {
+        let config = checked("kind = 'run_twice'\n", platform);
+        let twice = config.run_twice.as_ref().unwrap();
+        assert!(!twice.checker_run1 && twice.bridge.is_none());
+        assert!(config.validate_test_count(1000).is_ok());
+        assert!(config.validate_test_count(1001).is_err());
+        let config = checked(
+            "kind = 'run_twice'\n[check.run_twice]\nbridge = { program = 'bridge', profile = 'testlib' }\n",
+            platform,
+        );
+        assert_eq!(
+            config.run_twice.unwrap().bridge.unwrap().profile.value,
+            JudgeProfile::Testlib
+        );
+        for declaration in [
+            "kind = 'batch'\n[check.run_twice]\nchecker_run1 = false",
+            "kind = 'run_twice'\n[check.run_twice]\nbridge = { program = 'b', profile = 'simple' }",
+            "kind = 'run_twice'\n[check.run_twice]\nbridge = { program = 'b', profile = 'testlib', seed = 'none' }",
+            "kind = 'run_twice'\n[config]\nio = {input = 'in'}",
+            "kind = 'run_twice'\n[check]\nkind = 'interactive'\n[check.interactive]\nchecking = 'interactor'\ninteractor = {program = 'i', profile = 'testlib'}",
+            "kind = 'run_twice'\n[check.interactor_test]\ngood = []",
+            "kind = 'run_twice'\n[check.interactive]\npersistent = false",
+            "kind = 'run_twice'\n[check.run_twice]\nunknown = true",
+            "kind = 'run_twice'\n[config.run]\nargv = ['sh', '{run}']",
+        ] {
+            let merged = problem(declaration, platform);
+            assert!(
+                check(&merged, &Selection::default()).executable().is_none(),
+                "{declaration}"
+            );
+        }
+        for root in ["input", "output", "answer", "report", "run1", "transcript"] {
+            for role in ["checker", "run_twice.bridge", "checkers.named"] {
+                let declarations = format!(
+                    "kind = 'run_twice'\n[check]\nkind = 'checker'\nchecker = {{program = 'c', profile = 'testlib'}}\n[check.{role}]\nprogram = 'b'\nprofile = 'testlib'\nassets = ['{root}/data']\n"
+                );
+                // Main checker uses its own table rather than redefining an inline table.
+                let declarations = if role == "checker" {
+                    declarations.replace("checker = {program = 'c', profile = 'testlib'}\n", "")
+                } else {
+                    declarations
+                };
+                let merged = problem(&declarations, platform);
+                assert!(
+                    check(&merged, &Selection::default()).executable().is_none(),
+                    "{declarations}"
+                );
+            }
+        }
+        checked(
+            "kind='run_twice'\n[check.validator]\nprogram='v'\nprofile='simple'\nassets=['run1/data']\n",
+            platform,
+        );
+    }
+}
+
+#[test]
+fn two_pass_run1_requires_an_enabled_catalog_checker_and_stress_uses_main() {
+    for platform in platforms() {
+        let main = "kind = 'run_twice'\n[check]\nkind = 'checker'\nchecker = {program = 'c', profile = 'simple'}\n[check.run_twice]\nchecker_run1 = true\n";
+        for entries in [
+            vec![],
+            vec![("a", true, "check = {compare = 'tokens'}")],
+            vec![("a", false, "")],
+        ] {
+            let mut config = checked(main, platform);
+            assert!(config.resolve_catalog(&catalog(&entries)).is_err());
+        }
+        let mut config = checked(main, platform);
+        config
+            .resolve_catalog(&catalog(&[
+                ("a", true, ""),
+                ("b", true, "check = {compare = 'tokens'}"),
+            ]))
+            .unwrap();
+        let named = "kind = 'run_twice'\n[check.checkers.named]\nprogram = 'c'\nprofile = 'simple'\n[check.run_twice]\nchecker_run1 = true\n";
+        let mut config = checked(named, platform);
+        config
+            .resolve_catalog(&catalog(&[("a", true, "check = {checker = 'named'}")]))
+            .unwrap();
+        for (declaration, valid) in [(main, true), (named, false)] {
+            let merged = problem(
+                &format!(
+                    "{declaration}\n[stress]\ngenerator = {{program = 'g'}}\nbrute = {{program = 'b'}}\n"
+                ),
+                platform,
+            );
+            let report = check(
+                &merged,
+                &Selection {
+                    operation: Operation::Stress,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                report.executable().is_some(),
+                valid,
+                "{:?}",
+                report.diagnostics()
+            );
+        }
+    }
+}
+
+#[test]
+fn two_pass_plan_order_builds_caps_and_reservation() {
+    use crate::jobs::plan::{ExecutionRole as E, PlanError, plan_test_job, validate_test_plan};
+    use crate::report::RoleName as R;
+    for platform in platforms() {
+        let mut config = checked(
+            "kind='run_twice'\n[check]\nkind='checker'\nchecker={sources=['checker.cpp'],language='cpp',profile='simple'}\nvalidator={sources=['validator.cpp'],language='cpp',profile='simple'}\n[check.run_twice]\nbridge={sources=['bridge.cpp'],language='cpp',profile='testlib'}\nchecker_run1=true\n",
+            platform,
+        );
+        let target = TargetPlan::for_role(config.checker.as_deref().unwrap());
+        config
+            .resolve_catalog(&catalog(&[("a", true, "")]))
+            .unwrap();
+        let plan = plan_test_job(
+            &target,
+            Some(&config),
+            1000,
+            0,
+            false,
+            std::path::Path::new("job"),
+        )
+        .unwrap();
+        assert_eq!(plan.executions.len(), 5004);
+        assert_eq!(plan.shape.test_bound().unwrap(), 28672);
+        assert_eq!(plan.report_bytes, 170401792);
+        assert_eq!(
+            plan.executions
+                .iter()
+                .take(9)
+                .map(|e| e.role)
+                .collect::<Vec<_>>(),
+            [
+                E::SolutionBuild,
+                E::RoleBuild(R::Checker),
+                E::RoleBuild(R::Validator),
+                E::RoleBuild(R::Bridge),
+                E::Judge(R::Validator),
+                E::Pass(1),
+                E::Judge(R::Bridge),
+                E::Pass(2),
+                E::Judge(R::Checker)
+            ]
+        );
+        assert_eq!(
+            validate_test_plan(&target, Some(&config), 1001, 0, false),
+            Err(PlanError::JudgedTestCap)
+        );
+        assert_eq!(
+            validate_test_plan(&target, Some(&config), 1001, 5000, false),
+            Err(PlanError::ExecutionCap)
+        );
+        assert!(!config.judge_selection_dependent());
+        config
+            .checkers
+            .insert("named".into(), *config.checker.clone().unwrap());
+        config
+            .resolve_catalog(&catalog(&[("a", true, "check={checker='named'}")]))
+            .unwrap();
+        let selected = config.selected(&["a".parse().unwrap()]);
+        let named = plan_test_job(
+            &target,
+            Some(&selected),
+            1,
+            0,
+            false,
+            std::path::Path::new("job"),
+        )
+        .unwrap();
+        assert_eq!(named.executions[1].role, E::RoleBuild(R::Checker));
+        assert_eq!(named.executions[1].name.as_deref(), Some("named"));
+        assert_eq!(named.executions[2].role, E::RoleBuild(R::Validator));
+        assert_eq!(named.executions[3].role, E::RoleBuild(R::Bridge));
+        assert_eq!(named.executions.len(), 9);
+        let compare = checked("kind='run_twice'\n", platform);
+        assert_eq!(
+            validate_test_plan(&target, Some(&compare), 1001, 0, false),
+            Err(PlanError::JudgedTestCap)
+        );
+        assert_eq!(
+            validate_test_plan(&target, Some(&compare), 1000, 0, false)
+                .unwrap()
+                .planned,
+            2001
+        );
+    }
+}
