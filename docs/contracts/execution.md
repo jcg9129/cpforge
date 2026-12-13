@@ -484,7 +484,8 @@ sets them per job). The full environment is still recorded in `spec.json`.
 
 The recipe is expanded using **typed path slots**, before native string
 rendering: `source(relative-path)`, `output(relative-path)`, `cwd` and the
-stable-work-root slot. Literal text is encoded as literal, never searched
+stable-work-root slot. S §6.6 defines their complete JSON wire variants,
+recipe fields and validation. Literal text is encoded as literal, never searched
 and replaced for a job id. Thus the key has no circular dependency on its
 own pathname. Expansion of a source slot renders
 `<cache>/builds/<key>/build/inputs/<relative-path>`, output renders
@@ -525,7 +526,8 @@ the file used. For a directory record every directory (including empty
 ones) and regular file in the complete tree, sorted by native relative-path
 bytes; root path is empty. Each row has type, path and mode (Unix permission
 bits `mode & 0777`; no ownership/times), and for files byte count and
-SHA-256. Tree SHA-256 covers `cpf-artifact-tree-v1`, count and each row in
+SHA-256 (exact `TreeEntry` fields and portable Windows modes: S §6.6).
+Tree SHA-256 covers `cpf-artifact-tree-v1`, count and each row in
 that order with §2 framing. Links, special files, duplicate/colliding paths,
 more than 4 096 rows or a manifest over 1 MiB make a fresh result
 **uncacheable**; normal build validity still decides success. No incomplete
@@ -2397,7 +2399,9 @@ provisional items of earlier versions:
   for both, or nothing); a creation failure tears the other root down and
   records `NotStarted` and `Infrastructure` facts (checkers design §5.8).
   Half-close, `SinkGone` and endpoint ownership follow checkers design
-  §5.3, with the ordered I-exit close/partial-forward rules of §9b.
+  §5.3: I exit leaves its pipe and queued output draining to S under the
+  existing bounded teardown rules; close follows EOF and queue drainage.
+  Actual close and partial-forward observations are ordered by §9b.
 - **Raw outcomes**: both run records and the session record keep raw
   terminations and the coordinator's observation order (`obs_seq`),
   without claiming causality or an exact exit order; verdicts are derived
@@ -2449,10 +2453,15 @@ forwarded counters (I→S writes do not increment either S counter).
 Ordering with read/EOF/exit observations uses the same sequencer. No claim
 is made about peer reads or causality. A discarded/cancelled suffix can
 never be recorded as forwarded. A partial write creates one record per
-successful prefix, even within one read chunk. I root exit triggers closing
-the I→S destination endpoint; that actual close is recorded at its own
-ordered point, including queued prefixes delivered before it. No remaining
-queued suffix is silently sent after that close.
+successful prefix, even within one read chunk. I root exit does not close
+S stdin: cpf drains I's pipe and queued output, forwarding to S under the
+existing peer allowance, final drain and teardown bounds (checkers design
+§§5.3, 5.6). Source EOF propagates only after every queued byte is written.
+Record the actual destination close at its real ordered position, after
+those forwards; a broken pipe or bounded teardown may instead end delivery
+with explicit incomplete-delivery evidence. No forward occurs after close.
+The `peer_exit` close reason does not turn a source root exit into an
+immediate close of the destination; root exit has its own record.
 
 Recording never blocks forwarding on disk. Queue saturation records gaps
 and makes playback unavailable, retaining the existing coalescing policy.
@@ -2489,8 +2498,9 @@ Release it once observed S output bytes ≥ its `s_observed`, in trace order;
 do not use bytes merely read from I or a whole-read-chunk approximation.
 Partially writable chunks keep their remaining suffix before the next
 chunk. At a recorded I→S close, wait for the same gate and all preceding
-eligible prefixes, then close S stdin. This includes closes caused by I
-exit; never leave stdin open merely because the raw I file has ended.
+eligible prefixes, then close S stdin. Use the actual recorded close,
+including forwards drained after I exit; neither the root-exit record nor
+the end of the raw I file substitutes for that close.
 Timestamps do not impose sleeps. `--eager` removes byte gates, feeding all
 recorded forwarded I→S prefixes as fast as backpressure permits, then
 reproducing its close. It never includes an unforwarded suffix.

@@ -2261,21 +2261,149 @@ copies and in-flight publication copies reserve bytes while the job owns
 them. Their temporary charge is released only after confirmed removal or
 committed transfer into the cache. Job output copies remain charged.
 
-`manifest.json` is tool-only canonical JSON, schema 1, at most 1 MiB,
-unknown/duplicate keys malformed. It holds `key`, `key_version`
-(`cpf-build-cache-v1`), `os`, `arch`, `source_job` (jid), `created_at`
-(report time), `recipe_sha256`, `program` (full ns), `program_sha256`,
-`salt_sha256`, `inputs` (path ns, mode u32, bytes u64, sha256 hex64, in
-key order), `declaration` (canonical artefact declaration), `artifact`
-(`kind` file/tree, `bytes` u64, `sha256` hex64), and `tree` (E §2.2 rows,
-empty for a file; a file also records its mode). Full key inputs are stored
-in `recipe` using the typed slot encoding of E §2.2 (complete argv/env,
-policies and ordered declarations, not merely previews). The manifest size
-check includes it. An eligible successful build whose complete manifest
-does not fit is simply not stored. `usage.json` is ≤ 1 KiB, schema 1,
-`last_used_at: time`, `key: hex64`; its failure only warns. Creation time
-is the fallback LRU time. Cached environments are local config data with
-the same rights as job specs; doctor never prints them.
+**Manifest wire schema.** `manifest.json` is tool-only canonical JSON,
+schema 1, at most 1 MiB (1 048 576 bytes, checked before parsing). Use report
+§§3.1–3.3 encoding and scalar types, including decimal-string `u64`/`dur`,
+lowercase `hex64`, UTC `time`, and full native `ns` (no summaries). Unlike
+extensible reports, unknown or duplicate members anywhere are malformed.
+All members below are required; `?` means present and nullable. Objects
+have exactly the listed members in the listed writer order; union objects
+have only their variant's members. Lists are complete, never truncated.
+
+| Member | Type / value |
+|---|---|
+| `schema` | `u32`, exactly 1 |
+| `document` | string, exactly `build_cache_manifest` |
+| `platform` | `unix` or `windows`, the native encoding platform |
+| `key` | `hex64`, equal to the containing key directory name |
+| `key_version` | string, exactly `cpf-build-cache-v1` |
+| `os` | `linux`, `macos` or `windows`; must agree with platform |
+| `arch` | architecture token used by E §2.2's key |
+| `source_job` | `jid`, creating job |
+| `created_at` | `time` |
+| `recipe_sha256` | `hex64`, SHA-256 of the canonical JSON bytes of `recipe`, with no newline |
+| `program` | `ns`, absolute resolved build executable path |
+| `program_sha256` | `hex64`, executable content digest |
+| `salt_sha256` | `hex64`, SHA-256 of the native bytes of `recipe.salt` (E §2 encoding) |
+| `inputs` | `[Input]`, unique captured files in native relative-path byte order |
+| `declaration` | `Declaration` below |
+| `artifact` | `Artifact` below |
+| `tree` | `[TreeEntry; ≤4096]`, empty for a file artefact |
+| `recipe` | `Recipe` below, full key inputs before path rendering |
+
+The following definitions are the complete nested JSON object schemas
+(`[]` denotes a JSON array, `|` a variant union):
+
+```text
+Input = {path: ns, mode: u32, bytes: u64, sha256: hex64}
+Declaration = {kind: "file", path: ns}
+            | {kind: "tree", required: [ns]}
+Artifact = {kind: "file", mode: u32, bytes: u64, sha256: hex64}
+         | {kind: "tree", bytes: u64, sha256: hex64}
+TreeEntry = {kind: "directory", path: ns, mode: u32}
+          | {kind: "file", path: ns, mode: u32, bytes: u64, sha256: hex64}
+
+Recipe = {key_version: "cpf-build-cache-v1", os: token, arch: token,
+          cache_root: ns, salt: ns, program: ns, program_sha256: hex64,
+          argv: [Value], cwd: Value, env: [EnvEntry],
+          stdin: {kind: "null"}, stdout: Stream, stderr: Stream,
+          wall_deadline_us: dur, limits: [Limit; ≤4],
+          declaration: Declaration, language: ns, entry: ns?,
+          lists: InputLists, inputs: [Input]}
+Value = [Part]
+Part = {kind: "literal", value: ns}
+     | {kind: "source", path: ns}
+     | {kind: "output", path: ns}
+     | {kind: "cwd"}
+     | {kind: "work_root"}
+EnvEntry = {name: ns, value: Value?}
+Stream = {sink: "file", budget: u64, on_exceed: "kill" | "discard",
+          events: bool}
+Limit = {kind: "address_space" | "job_commit" | "cgroup_memory"
+               | "sampled_memory" | "cgroup_pids" | "cpu_time",
+         configured: u64, normalised: u64}
+InputLists = {sources: [ns], support_files: [ns], solution_files: [ns],
+              assets: [ns]}
+```
+
+`Value` is one native string assembled by concatenating typed parts, not
+an argv splice. `argv` contains arguments after the separately stored
+program; expanded multi-placeholders supply separate values in order.
+`literal.value` is nonempty native text, never interpreted as a path slot;
+adjacent literal parts are merged. An empty Value array encodes the empty
+string. `source.path` is a nonempty captured relative file path;
+`output.path` is relative to the output root and may be empty for the root.
+`cwd` and `work_root` have no path member: they render `build/cwd` and
+`build` respectively beneath the stable per-key directory. Sources and
+outputs render as E §2.2 specifies. `recipe.cwd` is exactly
+`[{"kind":"cwd"}]` for an eligible managed build; `cache_root` is absolute.
+Build stdin is null, and stream sink `file` denotes the ordinary job-owned
+stdout/stderr capture, whose per-job pathname is not a recipe input.
+Stream budgets are 1..=1 TiB; deadline is 1 000..=86 400 000 000 µs.
+Limits are sorted by kind bytes with no duplicate kind; `configured` and
+`normalised` use the units, rounding, bounds and platform restrictions of
+C §7.1 / E §7.2 (memory bytes, pids tasks, CPU seconds), with no measured
+or post-spawn installed values.
+
+`env` is the complete **keyed environment** of E §2.2, not the unkeyed
+inherited environment: sorted unique native names, final typed values,
+null for a keyed name absent after composition. Names obey C §4.3,
+including Windows case-insensitive uniqueness and excluded injected
+`CPF_*` names. Input lists retain configured order (empty if inapplicable);
+their paths refer to `inputs`, which deduplicates files present in more
+than one list. A removed environment value is not encoded as empty text.
+`language` and nullable effective `entry` are complete native values.
+`salt` obeys C §9.3's 1 024-byte/no-NUL bound. No rendered invocation or
+256 KiB spec limit is bypassed by using slots.
+
+Paths in `inputs`, lists, declarations and tree rows are native paths,
+validated component by component under C §§6.2–6.3: no absolute path,
+drive/UNC prefix, `.`/`..`, NUL, empty interior component or escape.
+Use `/` between components; only `output.path` and the tree root may be
+empty. A file declaration records the effective output-relative name
+(including the Windows `.exe` suffix when applicable); tree `required`
+is nonempty, ordered, and names regular files in the tree. Tree rows
+include the root directory with empty path, every subdirectory (including
+empty ones) and every regular file, sorted by native relative-path bytes.
+Parents must exist as directory rows; duplicate paths, collision-key
+aliases, links/reparse points and special files/components are invalid.
+File `bytes` is 0..=2^64−1 and `sha256` hashes exactly those bytes.
+Directory rows have no `bytes` or `sha256` member. Tree artifact bytes
+are the checked sum of file bytes, and its digest is E §2.2's framed
+`cpf-artifact-tree-v1` hash over all rows, including modes and empty dirs.
+File artifact mode/length/digest describe the one copied artefact; its
+`tree` must be empty. Artifact kind must agree with declaration kind.
+
+Unix modes are JSON integers 0..=511 (`mode & 0777`), including for a
+file artefact; ownership, file-type bits and timestamps are excluded.
+The Windows portable representation is `0444` for read-only files or
+`0644` otherwise, plus `0111` when declared executable; directories use
+`0555` if read-only, `0755` otherwise (these octal values are written as
+decimal JSON numbers). Capture reads mode from the opened handle and
+copy verification checks the same representation.
+
+Every vector and decoded native value is bounded by the enclosing 1 MiB
+manifest limit (in particular, no vector may exceed 1 048 576 elements),
+in addition to the tighter tree/spec/config bounds above. Readers check
+lengths before allocation, scalar ranges, canonical native/base64 forms,
+required members and variant exclusivity. They recompute recipe/salt
+hashes and E §2.2's binary-framed key from the full recipe; JSON is only
+the storage wire form, not a replacement key encoding. Duplicated header
+fields (`key_version`, os/arch, program/digest, inputs and declaration)
+must equal their recipe counterparts. Match current platform, recipe,
+declaration, build executable identity and limits before use, then verify
+all copied content, modes and the complete tree. Malformed or inconsistent
+schema-1 entries follow the corrupt-entry miss rules below. Unsupported
+newer schemas/key versions are kept and reported under the newer-entry
+rules below. An eligible successful build whose complete manifest does
+not fit is simply not stored; no partial recipe/tree or digest is claimed.
+
+`usage.json` is ≤ 1 KiB canonical JSON with exactly, in order,
+`{schema: 1, document: "build_cache_usage", platform: "unix" | "windows",
+last_used_at: time, key: hex64}`; key/platform must match the entry.
+Its failure only warns. Creation time is the fallback LRU time. Cached
+environments are local config data with the same rights as job specs;
+doctor never prints them.
 
 Source capture records the permission mode on the opened source handle;
 copying into the stable tree preserves that captured mode, not a later

@@ -167,6 +167,10 @@ validated. This also holds for replay. The report's
 `groups_applicable = false` and the problem's judge kind; `target.check` /
 `target.compare` supply its profile/scoring scale/comparator. Stress judge
 fingerprints omit ignored overrides, named checkers and group definitions.
+For two-pass `checker_run1 = true`, validate against this effective main
+judge: it requires `[check] kind = "checker"`. Catalog tests and named
+checker overrides neither satisfy nor invalidate that requirement (§8.2,
+C §9.7).
 
 ### 3.1 Roles, builds and run roles
 
@@ -851,19 +855,27 @@ Build once; shrinking reuses exactly the job's captured programs and judges.
 **Schedule.** Let M = original size (`size.max`) and m = `size.min`.
 Sizes are tried **ascending**, so the first matching size found is the
 smallest the schedule reaches and the attempt budget is spent on small
-inputs first. Phase 1 (doubling): m, then repeatedly `min(M − 1,
-2 × previous)` while below M; stop the phase at the first size with a
-matching attempt. Phase 2 (refinement), only when phase 1 found a match at
-size s > m and the previous phase-1 size p passed with every seed: up to 8
-distinct sizes strictly between p and s, evenly spaced
+inputs first. If m ≥ M there are no scheduled sizes. Phase 1 (doubling):
+start at m, then compute `next = min(M − 1, 2 × previous)` without integer
+wraparound (clamp before doubling when `previous > floor((M − 1) / 2)`).
+Stop before admitting next if it is not greater than previous or would
+reach or exceed M.
+Thus sizes are strictly increasing and < M, including at the M − 1 clamp.
+Stop the phase at the first size with a matching attempt. Phase 2
+(refinement), only when phase 1 found a match at size s > m and the previous
+phase-1 size p passed with every seed: up to 8 distinct sizes strictly
+between p and s, evenly spaced
 (`p + floor(i × (s − p) / 9)` for i = 1…8, duplicates and sizes ≤ p
 removed), ascending; stop at the first size with a match. Remove M and
-duplicates throughout. At each size use original generator seed first, then
+duplicates throughout. All schedule arithmetic, including refinement, uses
+exact integer results without wraparound. At each size use original generator seed first, then
 `shrink_seeds` additional seeds (default 8), and **move to the next size as
 soon as one attempt at this size matches** (further seeds at a matched
-size cannot improve the declared-size order). Extra seed j, from 1, is the
-first eight SHA-256 bytes as little-endian `u64` of the length-prefixed
-ASCII `cpf-shrink-seed-v1`, original generator seed u64, size u64 and j u64,
+size cannot improve the declared-size order). A phase-1 match starts
+refinement when eligible; a refinement match ends the schedule. If every
+seed is a non-match, proceed to the next size in that phase. Extra seed j,
+from 1, is the first eight SHA-256 bytes as little-endian `u64` of the
+length-prefixed ASCII `cpf-shrink-seed-v1`, original generator seed u64, size u64 and j u64,
 with §3.2 framing. Repeated seed values are still attempts and recorded.
 Derived interactor/solution seeds use §3.2 with **that attempt's** generator
 seed. A passing size never excludes any smaller scheduled size. This is
@@ -968,6 +980,10 @@ For `run_twice`, generator and validator run once, then brute's full
 two-pass pipeline, then candidate's. Brute is required for compare/answer
 generation and optional only for the existing constructive checker/none
 case. Both sides use `CPF_RUN=1|2`, separately injected. The same bridge
+program and effective main checker are used throughout. `checker_run1`
+validation uses §3's main judge, never catalog-test overrides: true requires
+that main judge to be a checker. When true, each final checker receives its own
+side's pass 1 output as the extra `run1` argument (E §2.3). The bridge
 program runs afresh for each side; it consumes original input and that
 side's first output. Each pass/bridge/checker has independent limits,
 private directories, captures and usage. Candidate's final checker gets

@@ -1406,7 +1406,7 @@ cache hit never lowers a reservation already promised to a plan.
 | file target header | kind, pattern `nsum(1024)` ≤ 2 191, keys | 3 KiB additional |
 | file output row | source, kind, path ≤83 (≤168 encoded), bytes/hash/budget/error and keys | 512, including old row allowance |
 | pass references / solution | three u32/null indices, nullable solution index, keys; no output row on same shape | 256 |
-| transcript replay section | source (jid/test/fid/hash), 2 counters, outcome, byte/offset fields, recorded termination ≤108, transcript status ≤400, keys | 2 KiB |
+| transcript replay section | source (jid/test/run/fid/hash, run ≤43 encoded bytes), 2 counters, outcome, byte/offset fields, recorded termination ≤108, transcript status ≤400, keys | 2 KiB |
 | amended session transcript format | nullable u32 plus key | 32 additional; within per-test delta below |
 | shrink summary | two tuples (3 u64 each), budgets, stop, times, two fid, attempt and summary path, keys | 2 KiB |
 | amended failure ref | prior 14 186 + two extra runs ×1 681 + suffix/ref deltas ≤512 | 18 KiB |
@@ -2262,15 +2262,20 @@ rows are its own, never assumed to share files with the original.
 transcript playback. Its type is:
 
 ```
-{mode: "transcript", source: {kind: token, job: jid?, test: ident?,
+{mode: "transcript", source: {kind: token, job: jid?, test: ident?, run: rid | irid,
  failure: fid?, transcript_sha256: hex64}, eager: bool, idle_us: dur,
  outcome: token?, offset: u64?, expected_byte: u32?, actual_byte: u32?,
  s_bytes: u64, i_bytes: u64, termination_matches: bool?,
  recorded_termination: object, execution: u32, transcript: object}
 ```
 
-Source kind `job` has job/test, null failure; `failure` has failure, null
-job/test. Transcript digest is SHA-256 of source meta bytes (which bind
+Source kind `job` has job/test and the selected S `run: rid`, null failure;
+`failure` has failure and the saved candidate S `run: irid`, null job/test.
+The run id is recorded regardless of which selector spelling was used.
+`<job>/<test-id>` requires exactly one candidate session occurrence for that
+test in the job, before eligibility filtering; otherwise refuse with 7 and
+name its S run ids. `<job>/<run-id>` selects one occurrence explicitly
+(C §9.6). Transcript digest is SHA-256 of source meta bytes (which bind
 the three files); frozen files are verified. Outcome is `matched`,
 `diverged`, `premature_eof`, `extra_output`, `stalled`, or null when reliable
 comparison was prevented by infrastructure/cancellation. Offset is 0-based:
@@ -3795,6 +3800,7 @@ as applicable, plus unchanged user inputs and no out-of-tree writes.
 | N3-S02 | hold copy pin; race same-key miss/publication, eviction and cache clear | one stable builder; no clobber; eviction/clear skip pin; verified winner or bounded uncached fallback |
 | N3-S03 | key lock held > wait budget; crash build; crash before/after no-clobber publication | cache_busy fallback, no stale work reuse, only complete committed entry eligible |
 | N3-S04 | entries over cap; equal LRU timestamps; job prune; prune/clear with busy/newer entries | oversize not stored, key tie order, jobs independent; newer kept; clear busy exits8 |
+| N3-S05 | S §6.6 manifest codec: every typed slot/concatenation, absent/empty keyed env, file mode, empty tree directory; duplicate/unknown/missing member, wrong variant/type/range, recipe/key/hash mismatch, parent/path/collision error, oversized manifest | complete schema round-trips with canonical bytes and full key reconstruction; malformed schema1 rejected before use, miss/rebuild; newer kept; no truncated recipe/tree |
 | N3-R01 | hit amid misses/skips across solution/named checker/bridge builds | independent b ids, contiguous actual execution indices, null execution on hits, correct dependent refs |
 | N3-R02 | doctor disabled/enabled/missing/inaccessible cache; cache clear human/JSON | exact S §6.6 lines, unavailable size/count not zero; cache_clear ≤256 bytes; HTTP untouched |
 | N4-C01 | default/custom files; all-enabled mapping then subset | exact mapping, no solution declaration or language required, selected copies only |
@@ -3811,26 +3817,27 @@ as applicable, plus unchanged user inputs and no out-of-tree writes.
 | N5-C01 | size bounds/types, missing {size}, size in build/env/other role/script, no size with shrink | raw/effective/selected errors as C §9.5, 7; no process |
 | N5-C02 | budget flags invalid/zero/>1000; replay/shrink/keep-going combinations | usage2 or configured incompatibility7; configured shrink ignored on replay |
 | N5-E01 | original save/promotion blocked, then successful; cancel immediately after promotion | no attempt before committed original; failed save suppresses shrink; cancellation retains original |
-| N5-E02 | max100/min3, original seed and extra seeds; pass at50, fail at25 | sizes50,25,12,6,3 regardless of pass; deterministic per-size seeds/derived roles and bounded attempts |
+| N5-E02 | max100/min3, 8 extra seeds, 100-attempt budget; all attempts pass below96 in phase1, first match at96 on extra seed1; refinement first matches at64 on extra seed2 | phase1 sizes 3,6,12,24,48,96; refinement candidates 53,58,64,69,74,80,85,90, visits only 53,58,64; 68 attempts total; original seed then deterministic extras/derived roles; no further seeds after either matching attempt and no later sizes in that phase |
 | N5-E03 | candidate WA becomes PE/RE; scored below/at threshold; validator/brute/judge failure | only same category/threshold matches; invalid/oracle/judge attempts never chosen |
-| N5-E04 | smaller size has more input bytes; equal tuple tie; no improvement | order size then bytes then earliest; original retained on ties/no improvement |
-| N5-E05 | equal min/max; schedule exhausted; attempts/time expire together | zero attempts/schedule_exhausted; no minimal token; time wins simultaneous budget checks |
+| N5-E04 | refinement match has more input bytes than phase1 match; later seeds could also match at the same size; no improvement | size wins over bytes; first matching attempt ends seeds for that size, earliest tie rule preserved; original retained on no improvement |
+| N5-E05 | equal min/max; max100/min3 with no matches; min=max−1; doubling near declared upper bound 2^63−1; attempts/time expire together | equal bounds zero attempts/schedule_exhausted; no-match phase1 sizes 3,6,12,24,48,96,99 then stops (next99 is not greater), no refinement; min=max−1 tried once; no overflow/repeated sizes or size≥M; no minimal token; time wins simultaneous budget checks |
 | N5-E06 | long live attempt crosses shrink-time; cancellation/infrastructure/cleanup failure | no new admission, bounded retirement; stop reasons and ordinary exit precedence, original intact |
 | N5-S01 | 1 000 attempts with injected bounded pipeline; replace staged best; partial removal failure | one live+one best, summaries≤16KiB each, reservations released only on removal; failure stops |
 | N5-S02 | successful -s child; interrupted child publication; corrupt sibling | immutable original, no-clobber child/full seeds; replay/add prefer committed verified child, absent fallback, corruption8 |
 | N5-R01 | shrink report/events and run records | attempts separate from search counters, shrink/<n>.<role> ids, from/to/stop/budgets accurate, usage per record, no report growth by attempt count |
-| N6-T01 | opposite partial writes interleave in one read chunk, cancelled suffix, EOF and I exit | exact format2 sequencer order and s_observed/s_delivered; only successful prefixes, explicit close; meta hashes/counters verify |
+| N6-T01 | opposite partial writes interleave in one read chunk, cancellation/bounded teardown leaves a suffix, EOF and I exit with queued output | exact format2 sequencer order and s_observed/s_delivered; I exit alone loses no queued bytes, live drain continues within bounds; only successful prefixes, actual close after those forwards; meta hashes/counters verify |
 | N6-T02 | queue/cap saturation, dropped partial-forward/close, permanent write error | gapped/failed authoritative, reservations bounded, playback refused7 |
 | N6-C01 | complete vs old/direct/removed/gapped/playback source; malformed meta/hash | eligible only complete format2 session; eligibility7 vs workspace8; no guessing from timestamps |
-| N6-E01 | S flushes/waits; forwarded gate differs from I read; recorded undelivered suffix | paced release uses ordered forward prefixes/gate only; suffix never fed |
-| N6-E02 | I exit closes stdin before raw I bytes end; eager mode | close reproduced after preceding forwards; eager ignores gates, still excludes suffix and respects backpressure |
+| N6-C02 | retained failed job with `--case a --case a`, including one ineligible occurrence; select by test id then each S run id; single occurrence; suffix collides with another session's test id | ambiguous test selection refuses7 naming both run ids before eligibility filtering; S run selector picks exact occurrence then applies eligibility checks; unique test accepted; conflicting suffix refuses7; report source records selected run |
+| N6-E01 | S flushes/waits; forwarded gate differs from I read; recorded undelivered suffix from broken pipe or bounded teardown | paced release uses ordered forward prefixes/gate only; suffix never fed; I exit alone does not create that suffix |
+| N6-E02 | I writes final bytes and exits; barrier holds pending pipe/queue forwarding until I root exit is observed, then S reads and waits for EOF; eager playback | live relay drains and forwards all bytes within existing bounds, closes only after EOF/queue drainage; trace orders root exit, remaining forwards, actual close; playback reproduces close after those prefixes, eager ignores gates and respects backpressure; matching S bytes/termination exits0 |
 | N6-E03 | equal output/same termination; equal output/different termination | matched in both, termination_matches true/false, exit0/1; no acceptance claim |
 | N6-E04 | unequal byte, short output, excess output, blocked gate idle | diverged offset/bytes; premature_eof; extra_output; stalled; first difference stable, exit1 |
 | N6-E05 | mismatch then later output; wall/CPU/memory/cancel/capture error | stop feed/close, bounded finalization; ordinary execution evidence, null diagnostic only on unreliable/cancelled comparison |
 | N6-S01 | source job pruned after verified freeze; saved stress candidate source | playback uses copies; source ids/digest retained, new trace mode playback, no I/checker builds or runs |
 | N6-U01 | eager alone, multiple selectors, profile+preserved, search/shrink/case/rerun flags | usage2; correct valueless replay-binaries parsing in playback, ordinary stress syntax preserved |
-| N6-R01 | test and stress diagnostic reports/events | tests empty/fact null, ordinary S execution, top replay, stress zero counters; diagnostic labels and exit semantics |
-| N7-C01 | optional bridge, checker_run1; io/interactive/seed/{run}/persistent declarations | supported keys validated; invalid cross-field/placeholder7; persistent presence still refused |
+| N6-R01 | test and stress diagnostic reports/events, longest source run ids | tests empty/fact null, ordinary S execution, top replay source includes rid/irid, stress zero counters; diagnostic labels and exit semantics; replay section remains≤2KiB |
+| N7-C01 | optional bridge, checker_run1; catalog main/named checker used by enabled test vs all compare; stress main checker with no catalog tests/all compare overrides, main compare with named catalog checker; io/interactive/seed/{run}/persistent declarations | checker_run1 true catalog validation accepts used checker, rejects all compare; stress accepts main checker regardless of catalog and rejects main compare regardless of named catalog checker; supported keys validated, invalid cross-field/placeholder7; persistent presence still refused |
 | N7-E01 | pass1 records CPF_RUN and writes scratch; pass2 checks env/cwd/stdin | 1/2 injected last, fresh process/workspace, copied immutable pass1 stdout input |
 | N7-E02 | bridge transforms data and accepts; final judge declared run1 or compare override | pass2 sees bridge stdout; checker gets original input/answer/pass2 and optional run1 only when declared |
 | N7-E03 | pass1 RE/TLE/MLE/CPU/OLE; bridge would reject; pass2 would fail | pass1 decides, later stages skipped, correct label1; separate per-pass limits |
@@ -4534,7 +4541,8 @@ nullability; it extends, rather than replaces, the preceding lists:
   failure original link, ten failure runs/timings; replay_transcript mode
   and stop, null budgets/zero iteration counters in that diagnostic mode.
 - Top-level replay and diagnostic result, all byte-outcome tokens, source
-  ids, eager/idle/counters/offset/bytes, separate termination comparison;
+  ids including required S run (`rid` for job, `irid` for failure),
+  eager/idle/counters/offset/bytes, separate termination comparison;
   transcript format on every status object.
 - Event envelopes: §7.3's shrink lifecycle and per-run events, nullable
   phase/attempt on output_chunk.

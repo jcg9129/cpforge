@@ -759,6 +759,8 @@ External headers/libraries, compiler backends, wrappers, time and host state
 are not fully tracked. After changing those, bypass, clear or change salt.
 Fingerprints remain source-based; reports additionally identify the actual
 artefact digest and cache source job (contracts C §9.3, E §2.2, S §6.6).
+S §6.6 defines the complete manifest wire schema, typed recipe slots,
+file modes, tree entries and bounded validation rules.
 
 ```
 cpf cache clear [--json]
@@ -834,6 +836,9 @@ testlib exit/report protocol; its stdout becomes pass 2 input only after
 `ok`. WA/PE rejects, crash/protocol/own-limit failure is checker failure
 attributed to bridge. The final judge gets original input/answer and pass 2
 output; `checker_run1 = true` also declares an extra run1 file argument.
+For catalog judging it requires a main or named checker used by an enabled
+test. Stress validates it against the effective main judge instead: true
+requires `[check] kind = "checker"`, independent of catalog tests/overrides.
 Every stage has separate limits, capture and measured usage. The first
 failing eligible stage decides; reports/human labels identify run 1, bridge
 or run 2 (C §9.7, E §2.3, report §2.17).
@@ -848,7 +853,7 @@ is no `{run}` placeholder or persistent process shared between passes.
 # Transcript playback
 
 ```
-cpf test --replay-transcript <job>/<test> [--replay-binaries] [--eager]
+cpf test --replay-transcript <job>/<test-id-or-run-id> [--replay-binaries] [--eager]
          [--profile <p>] [--deadline <d>] [--cache | --no-cache]
          [--json | --events[=output]]
 cpf stress --replay-transcript <failure-id> [--replay-binaries] [--eager]
@@ -861,6 +866,13 @@ failed test or a saved failure's candidate transcript. Only complete,
 gap-free, verified format-2 session traces qualify; direct, removed,
 old-format or replay-created traces refuse (7), corrupt/unreadable source
 metadata/hash mismatch is 8. No interactor, checker, generator or brute runs.
+`<job>/<test-id>` requires exactly one candidate session for that test in
+the job, counting occurrences before transcript eligibility checks. Repeated
+tests such as `--case a --case a` refuse with 7 and list their S run ids.
+Use `<job>/<run-id>` with the S run id to select one occurrence explicitly;
+the report's source records that run id. An absent target or a suffix
+identifying different sessions as test id and run id also refuses with 7
+(C §9.6).
 Current S is built by default. `--replay-binaries` uses preserved S on the
 same OS/arch (missing program is 7); it is a valueless modifier in this
 syntax and conflicts with profile (2). Without transcript playback, stress
@@ -870,7 +882,11 @@ Paced mode feeds only the prefixes actually forwarded I→S, gated on the
 recorded count of S bytes observed at each partial write, and reproduces
 stdin close in that order. `--eager` removes gates, feeding all forwarded
 prefixes as backpressure permits, then closing stdin. It does not feed an
-unforwarded suffix. Every observed S byte is compared with recorded S output.
+unforwarded suffix. Live sessions keep draining I's pipe and queued output
+after I exits, closing S stdin after EOF and queue drainage under existing
+bounded teardown rules. Playback reproduces that actual recorded close at
+its position in the stream. Every observed S byte is compared with recorded
+S output.
 Idle bound is the source's nonzero bound, else 1 s; normal deadlines/limits
 still apply (E §9b). Outcomes are `matched`, `diverged` (first offset),
 `premature_eof`, `extra_output`, `stalled`, with S termination compared
@@ -957,9 +973,17 @@ shrink_time_s = 30
 `cpf stress --shrink [--shrink-attempts <n>] [--shrink-time <d>]` requires
 size and a generator argv/shell-args `{size}` placeholder (otherwise 7).
 Search uses max size; only candidate failure is shrunk. The full original
-is saved first, then distinct halved sizes down to min, each with original
-seed then deterministic extra seeds. Every attempt reruns validator, brute
-and judges; a non-monotone failure is allowed. Match means the same verdict
+is saved first. Sizes ascend from min: repeatedly take
+`min(M − 1, 2 × previous)`, where M is max, stopping before a next size
+≤ previous or ≥ M; min ≥ M schedules nothing. Stop doubling at the first
+size with a matching attempt. Then, if there is a previous all-seed passing
+size p and first matching size s, refine with up to 8 distinct sizes
+`p + floor(i × (s − p) / 9)` for i = 1…8 strictly between p and s, ascending;
+stop refinement at its first matching size. At each size try the original
+seed then up to `shrink_seeds` deterministic extra seeds, stopping those
+seeds immediately on a match and advancing to refinement/the next scheduled
+size, or finishing if none remains (stress §8.1). Every attempt reruns
+validator, brute and judges; a non-monotone failure is allowed. Match means the same verdict
 category (below threshold for scores), not the same defect. Best means
 smallest declared size, then input bytes, with first attempt breaking ties.
 No input/transcript bytes are deleted.

@@ -266,10 +266,13 @@ any ──(session teardown)──► Closed (pending I/O per E §4.3 completion
   back-pressures only its own direction.
 - Source EOF propagates after queued bytes were written. EOF means "all
   writer handles closed" and can come before or after process exit. On I
-  root exit the coordinator closes S stdin at the ordered §5.4 close event;
-  any still-undelivered I suffix is recorded as incomplete delivery, not
-  forwarded after close (E §9b). This close rule takes precedence over
-  waiting for inherited I writer handles to reach EOF.
+  root exit cpf keeps draining I's pipe and forwarding its queued output
+  to S; only after EOF and queue drainage does it close S stdin. The
+  existing peer allowance, final drain and teardown bounds (§5.6) still
+  apply to inherited writer handles and blocked destinations. Expiry or
+  a broken pipe can leave explicitly incomplete delivery; root exit alone
+  never discards queued bytes. Format 2 records the actual close at its
+  position in the ordered stream (E §9b).
 - `SinkGone` closes the upstream read end so closure reaches the writer as a
   broken pipe; it never drains and discards.
 - Transcript records go to a separate bounded queue with its own worker;
@@ -282,9 +285,10 @@ per-direction read bytes plus an ordered event stream and hashed metadata.
 Each successful **partial write** gets its exact forwarded prefix and a
 shared cross-direction sequence position, atomically with the write/counter
 observation; I→S events carry both S bytes observed and S bytes delivered
-to I. EOF, destination close/half-close (including the close caused by I
-exit), write failure and root exits have explicit ordered records. A read
-chunk is never a forwarding/turn boundary. Cross-direction order is cpf's
+to I. EOF, destination close/half-close (including the close after draining
+I's output following its exit), write failure and root exits have explicit
+ordered records. A read chunk is never a forwarding/turn boundary.
+Cross-direction order is cpf's
 observation order, not causal order or peer-read evidence. The old prose
 left codec/atomic partial-write ordering unspecified; old-format traces
 remain diagnostic excerpts, not playback sources.
@@ -779,13 +783,18 @@ changes the stored result.
 - **Solution-side transcript playback** (E §9b) is a diagnostic heuristic.
   Complete format-2 traces only: feed each recorded I→S forwarded prefix
   after S has produced its recorded observed-byte gate, in event order;
-  reproduce destination closes including I-exit close. Compare all observed
+  reproduce actual recorded destination closes, after preceding forwarded
+  prefixes, including output drained after I exit. Compare all observed
   S bytes with the recorded S read stream. `--eager` removes gates and feeds
   forwarded input as fast as backpressure permits. Outcomes are `matched`,
   `diverged`, `premature_eof`, `extra_output`, `stalled`, with ordinary S
   termination reported independently. No I/checker runs; byte matching
   gives no acceptance, defect-identity or timing claim. Interactor-side
-  replay remains refused.
+  replay remains refused. Test sources accept `<job>/<test-id>` only with
+  exactly one candidate session for that test before eligibility filtering;
+  repeated occurrences refuse with 7 and list S run ids.
+  `<job>/<run-id>` selects one S occurrence.
+  The report records its run id (C §9.6, report §4.16).
 - **Adaptive correctness** is the author's contract, documented in the
   problem's `interactor.md` template: the adversary stays within the allowed
   response space, and the acceptance rule is stated (including "the dialogue
@@ -824,12 +833,24 @@ changes the stored result.
   answer) and a reference solution.
 - Query-count and similar metrics are deferred until a typed metric schema
   exists.
-- Shrinking uses the stress contract §8.1 bounded descending size/seed
-  schedule after saving the original candidate failure. Each attempt uses
+- Shrinking uses the stress contract §8.1 ascending schedule after saving
+  the original candidate failure: start at min, then `min(M − 1, 2 × previous)`
+  (M is the original max). If min ≥ M, schedule nothing. Sizes strictly
+  increase and remain below M, stopping before a next size ≤ the previous
+  size or ≥ M. Stop doubling at the first matching size; then try up to
+  8 evenly spaced sizes between the last all-seed passing size and that
+  match, ascending, stopping refinement at its first match. At each size,
+  try the original seed then up to `shrink_seeds` extra seeds (default 8);
+  stop seeds immediately on a match and advance to refinement/the next
+  scheduled size, or finish if none remains. Each attempt uses
   fresh generated input, validator, brute and judges, with derived role seeds
   recorded. Same candidate verdict (below threshold for scored) is the
   predicate; it is not a claim of the same defect. Transcripts are never
   edited; passing attempts do not exclude smaller scheduled sizes.
+- Two-pass `checker_run1 = true` requires a main or named checker used by
+  an enabled test for catalog judging. Stress instead validates against
+  its effective main judge (stress §3), which must be a checker; catalog
+  tests and named overrides do not participate in that validation.
 
 ## 9. Capability matrix
 

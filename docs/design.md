@@ -389,8 +389,15 @@ next is admitted, so its memory, files and slots stay bounded however many
 iterations it runs; only counters grow. The exact lifecycle, outcome classes
 and the saved-failure format are the stress contract. Opt-in shrinking
 requires generator `{size}` and candidate failure: save the original first,
-then a fixed descending size/seed schedule under separate 30 s / 64-attempt
-default budgets. The best observed matching verdict is ordered by size,
+then an ascending schedule under separate 30 s / 64-attempt default budgets.
+Double from min with `next = min(M − 1, 2 × previous)`, stopping before
+next ≤ previous or next ≥ M; min ≥ M schedules nothing. Stop doubling at
+the first matching size, then refine with up to 8 evenly spaced distinct
+sizes strictly between the last all-seed passing size and that match,
+ascending, stopping at the first refinement match (stress §8.1). Each size
+tries the original seed then up to `shrink_seeds` extra seeds (default 8),
+stopping further seeds immediately on a match. The best observed matching
+verdict is ordered by size,
 then input bytes; a passing size never excludes smaller ones. Replay uses
 the committed shrunk result when present. It is not a minimiser; transcripts
 are never edited. Stress of file-based I/O remains refused.
@@ -405,6 +412,8 @@ Eligible misses build at a stable per-key path. Hits are successful builds
 with provenance and independently allocated build ids, copied and verified
 into the job before use. Failed builds are never cached. Complete tree
 manifests reject links/special files; locks pin copies against eviction.
+S §6.6 specifies the full manifest schema, typed recipe slots, file modes
+and complete tree entries with their validation bounds.
 The workspace cache has a default 1 GiB LRU target, is pruned independently
 of jobs, and has `cpf cache clear` plus doctor diagnostics (C §9.3, E §2.2,
 S §6.6). Undeclared external headers, tools/configuration, time and host
@@ -422,13 +431,23 @@ Pass 1 output, optionally transformed by a declared testlib bridge judge,
 feeds pass 2; final judging uses original input/answer and pass 2 output.
 The first failing eligible stage decides, with independent limits and usage.
 Stress uses the same shape separately for brute and candidate (C §9.7,
-E §2.3, stress §8.2). File I/O and persistent sessions remain refused.
+E §2.3, stress §8.2). `checker_run1 = true` requires a main or named
+checker used by an enabled catalog test for catalog judging; stress instead
+requires its effective main judge to be a checker, independent of catalog
+tests/overrides (stress §3). File I/O and persistent sessions remain refused.
 
 Solution-side transcript playback uses complete format-2 partial-forward
 and close events to gate recorded I bytes on observed S byte counts; `--eager`
 removes the gates. Byte matches and S termination are reported separately,
 as a diagnostic heuristic, without an interactor or acceptance claim
-(E §9b, report §4.16). Interactor-side replay remains refused.
+(E §9b, report §4.16). Live relay drains I's pipe and queued output after
+I exits, closing S stdin only after EOF and queue drainage within existing
+teardown bounds. Format 2 records the actual close in order; playback
+reproduces it. `<job>/<test-id>` requires exactly one candidate session for
+that test, counting occurrences before eligibility checks; otherwise refuse
+with 7 and list S run ids. `<job>/<run-id>` selects one occurrence by its
+S run id, which the report source records (C §9.6). Interactor-side replay
+remains refused.
 
 ### 6.7 Submission artifacts
 
@@ -770,9 +789,12 @@ the proposal left mechanics open:
   a problem-owned output_only.submit stage, initially populated submit_dir,
   and no generic packaged-artifact test; file-count/size submission caps
   remain the existing 256 / 64 MiB / 256 MiB limits.
-- Shrinking uses fixed halving down to min, original seed then 8 deterministic
-  extra seeds, at most 1 000 configured attempts, size/bytes/earliest tie
-  order, and separate admission-only budgets. It conflicts with keep-going.
+- Shrinking uses §6.5's ascending doubling/refinement schedule: stop before
+  a non-increasing or ≥ M next size, and at the first match in each phase.
+  Try the original seed then up to 8 deterministic extra seeds by default,
+  stopping seeds at once on a match; at most 1 000 configured attempts,
+  size/bytes/earliest tie order, and separate admission-only budgets.
+  It conflicts with keep-going.
   A committed original is required; improved results use an immutable -s
   sibling, consuming a second save slot and ordinary binary caps. Replay
   prefers the verified committed child; malformed children refuse.

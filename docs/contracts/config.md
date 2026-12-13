@@ -1787,7 +1787,7 @@ submit stage. It emits `output_only: null` for other kinds.
 |---|---|---|---|
 | `size` | table `{min, max}` | absent | integers 1..=2^63−1, min ≤ max; both required, no other keys |
 | `shrink` | boolean | `false` | requesting it requires `size` |
-| `shrink_seeds` | integer | 8 | 0..=64 extra seeds per scheduled size |
+| `shrink_seeds` | integer | 8 | 0..=64 extra seeds per scheduled size; stop at the first matching attempt |
 | `shrink_attempts` | integer | 64 | 1..=1 000 attempts, including non-failing attempts |
 | `shrink_time_s` | duration | 30 s | §7.1; separate from search `time_s` |
 
@@ -1805,13 +1805,25 @@ every replay mode (usage 2); a requested shrink without a size declaration
 is phase-3 refusal 7. `--shrink` with `--keep-going` is usage 2, to keep
 one original and one bounded search per job. A configured `shrink = true`
 with `--keep-going` is refusal 7. Replay ignores configured shrinking.
-Only candidate failures enter the stress §8.1 lifecycle. There is no
+Only candidate failures enter stress §8.1's ascending doubling/refinement
+schedule; sizes in each phase strictly increase and remain below max.
+At a matched size no more seeds are tried. There is no
 monotonic-failure assumption or claim to minimise arbitrary input bytes.
 
 ### 9.6 Transcript playback plans
 
-`test --replay-transcript <job>/<test>` selects one retained failed test
-of the same problem by job id and exact test id; `stress
+`test --replay-transcript <job>/<test-id>` selects a retained failed test
+of the same problem only when that exact test id has exactly one candidate
+session in the job. Count session occurrences before transcript eligibility
+filtering: repeated tests (for example `--case a --case a`) refuse with 7,
+naming their solution (S) run ids; never choose the first occurrence or the
+only occurrence whose transcript remains eligible. The selector also accepts
+`<job>/<run-id>`, where run-id is the S run id, to pick one occurrence
+explicitly; it must belong to a retained failed test of that problem.
+An absent selector target refuses with 7. If a suffix is both a test id and
+an S run id for different sessions, refuse with 7 and name the run ids;
+if both identify the same sole session, accept. The report source records
+the selected S run id as well as job/test (report §4.16). `stress
 --replay-transcript <failure-id>` selects that saved failure's candidate
 session. The source must have effective shape `interactive`, complete
 format-2 transcript (E §9b), and preserved termination evidence. A removed,
@@ -1843,8 +1855,12 @@ preserved/build-free) and one diagnostic solution run; E §9b defines it.
 and per-test override rules apply). `[check.run_twice]` is optional and
 contains only `bridge` (optional §9.1.2 judge role, profile `testlib` only)
 and `checker_run1` (boolean, default `false`). It is a phase-2 error on
-other kinds. `checker_run1 = true` requires a main or named checker used
-by at least one enabled test; compare overrides simply do not consume it.
+other kinds. For catalog judging, `checker_run1 = true` requires a main
+or named checker used by at least one enabled test; compare overrides simply
+do not consume it. In stress mode, validate it against stress's effective
+main judge (stress §3): true requires `[check] kind = "checker"`, regardless
+of catalog tests or named overrides. Catalog-based validation does not
+apply to stress (including replay).
 
 The bridge has ordinary role deadlines, caps, assets and local limits,
 not an interactor allowance. It has no seed field. `input`, `output`,
