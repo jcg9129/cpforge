@@ -413,7 +413,8 @@ pub(super) fn finish_test(
         ),
         execution_count: runs.len() as u32,
         class: if let Some(run1) = run1 {
-            if run1.result.class != Some(RunClass::ExitedZero) {
+            // Pass 1 decides when it fails or its output cannot advance.
+            if run1.result.class != Some(RunClass::ExitedZero) || !verified_stdout(run1) {
                 run1.result.class.clone()
             } else if bridge.is_some_and(|b| {
                 own_result(&input(b, r::JudgeProfile::Testlib), r::Scoring::PassFail)

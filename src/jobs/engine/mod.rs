@@ -748,19 +748,15 @@ impl<'probe> Engine<'probe> {
             .map(|r| (r.execution, r.staged.clone()))
             .collect();
         if let Some(judging) = &judging {
-            for pass2 in judging
+            // Pass 2 immediately follows its input's producer (pass 1 or bridge).
+            for pair in judging
                 .plan
                 .executions
-                .iter()
-                .filter(|e| e.role == crate::jobs::plan::ExecutionRole::Pass(2))
+                .windows(2)
+                .filter(|pair| pair[1].role == crate::jobs::plan::ExecutionRole::Pass(2))
             {
-                let predecessor = judging
-                    .plan
-                    .executions
-                    .iter()
-                    .rev()
-                    .find(|e| e.index < pass2.index && e.test == pass2.test)
-                    .expect("pass 2 predecessor");
+                let (predecessor, pass2) = (&pair[0], &pair[1]);
+                assert_eq!(predecessor.test, pass2.test, "pass 2 predecessor");
                 staged.insert(
                     pass2.index,
                     vec![crate::jobs::roles::StagedFile {

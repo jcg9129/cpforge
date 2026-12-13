@@ -152,6 +152,21 @@ pub(super) fn prepare_roles<'probe>(
         ))
     })?;
     let area = BuildArea::new(registered.dir.join("builds")).map_err(ReadyError::Storage)?;
+    // Solution-side executions by (test, kind): 0 solution, 1 pass 1, 2 pass 2.
+    // Indexed once so per-test judge preparation stays linear.
+    let solution_runs: std::collections::BTreeMap<(usize, u32), usize> = plan
+        .executions
+        .iter()
+        .enumerate()
+        .filter_map(|(position, e)| {
+            let kind = match e.role {
+                ExecutionRole::Solution => 0,
+                ExecutionRole::Pass(pass) => pass,
+                _ => return None,
+            };
+            Some(((e.test?, kind), position))
+        })
+        .collect();
     let mut roles = Vec::new();
     for captured in frozen.roles {
         // Boxed at once: the plan is held across every per-run resolution.
@@ -274,22 +289,15 @@ pub(super) fn prepare_roles<'probe>(
                             .join("outputs")
                             .join(format!("{}.out", test.id))
                     } else {
-                        let solution = plan
-                            .executions
-                            .iter()
-                            .find(|e| {
-                                e.test == Some(test_index)
-                                    && (e.role == ExecutionRole::Solution
-                                        || e.role
-                                            == ExecutionRole::Pass(
-                                                if captured.role == RoleName::Bridge {
-                                                    1
-                                                } else {
-                                                    2
-                                                },
-                                            ))
-                            })
-                            .expect("solution run");
+                        let pass = if captured.role == RoleName::Bridge {
+                            1
+                        } else {
+                            2
+                        };
+                        let solution = &plan.executions[*solution_runs
+                            .get(&(test_index, 0))
+                            .or_else(|| solution_runs.get(&(test_index, pass)))
+                            .expect("solution run")];
                         if plan.shape.output_file {
                             solution.layout.output.clone()
                         } else {
@@ -332,13 +340,8 @@ pub(super) fn prepare_roles<'probe>(
                             .as_ref()
                             .is_some_and(|r| r.checker_run1)
                     {
-                        let run1 = plan
-                            .executions
-                            .iter()
-                            .find(|e| {
-                                e.test == Some(test_index) && e.role == ExecutionRole::Pass(1)
-                            })
-                            .expect("pass 1");
+                        let run1 =
+                            &plan.executions[*solution_runs.get(&(test_index, 1)).expect("pass 1")];
                         staged.push(StagedFile {
                             source: Some(run1.layout.stdout.clone()),
                             destination: cwd.join("run1"),

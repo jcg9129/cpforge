@@ -1133,7 +1133,7 @@ bridge is a transport authorisation, never an independent score. The final
 score is awarded only by final judging; WA/PE at bridge has score zero
 under points, while judge failure has no score. Later stages are skipped
 `not_eligible`. Test `class` is the deciding solution pass's class if one
-fails, otherwise pass 2's class when available, otherwise null (e.g. bridge
+decides (fails, or exits zero with unverified output), otherwise pass 2's class when available, otherwise null (e.g. bridge
 rejection). `check` records the deciding judge/check; `judges[]` includes
 bridge then final checker, with skipped judges retained as null-result
 entries. Validator remains the separate `validation`. No session is formed.
