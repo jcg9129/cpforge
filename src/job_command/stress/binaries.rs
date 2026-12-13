@@ -1,7 +1,7 @@
 //! Compose current run stages against verified, job-owned preserved programs.
 use super::*;
 use crate::config::{Artifacts, RoleInput, RoleSpec};
-use crate::jobs::engine::stress::ReplayReport;
+use crate::jobs::engine::stress::{BatchRole, ReplayReport};
 use crate::report::{Header, JudgeText, RoleCapture, RoleOrigin, RoleProvenance, RoleReport};
 
 struct Needed {
@@ -196,14 +196,15 @@ pub(super) fn prepare(
     let mut reports = Vec::new();
     for role in needed(config, candidate)? {
         let index = match role.role {
-            None => 3,
-            Some(RoleName::Generator) => 0,
-            Some(RoleName::Validator) => 1,
-            Some(RoleName::Brute) => 2,
-            Some(RoleName::Checker) => 4,
-            Some(RoleName::Interactor) => 5,
-            Some(RoleName::Bridge) => 10,
-        };
+            None => BatchRole::Candidate,
+            Some(RoleName::Generator) => BatchRole::Generator,
+            Some(RoleName::Validator) => BatchRole::Validator,
+            Some(RoleName::Brute) => BatchRole::Brute,
+            Some(RoleName::Checker) => BatchRole::Checker,
+            Some(RoleName::Interactor) => BatchRole::BruteInteractor,
+            Some(RoleName::Bridge) => BatchRole::BruteBridge,
+        }
+        .index();
         let directory = root(&ready.dir, role.name);
         let target = &role.target;
         let bindings = TargetBindings {
@@ -373,14 +374,18 @@ pub(super) fn prepare(
             });
         }
     }
-    let interactor = templates[5].take();
-    let bridge = templates[10].take();
+    let interactor = templates[BatchRole::BruteInteractor.index()].take();
+    let bridge = templates[BatchRole::BruteBridge.index()].take();
     let mut templates = BatchTemplates::new(
-        templates[0].take().expect("generator"),
-        templates[1].take(),
-        templates[2].take(),
-        templates[3].take().expect("candidate"),
-        templates[4].take(),
+        templates[BatchRole::Generator.index()]
+            .take()
+            .expect("generator"),
+        templates[BatchRole::Validator.index()].take(),
+        templates[BatchRole::Brute.index()].take(),
+        templates[BatchRole::Candidate.index()]
+            .take()
+            .expect("candidate"),
+        templates[BatchRole::Checker.index()].take(),
     )
     .map_err(|e| Error::Config(e.to_string()))?;
     if let Some(interactor) = interactor {
@@ -397,13 +402,20 @@ pub(super) fn prepare(
         templates = templates
             .two_pass(bridge)
             .map_err(|e| Error::Config(e.to_string()))?;
-        assets[13] = assets[10].clone();
-        assets[9] = assets[2].clone();
-        assets[11] = assets[2].clone();
+        for (destination, source) in [
+            (BatchRole::CandidateBridge, BatchRole::BruteBridge),
+            (BatchRole::BruteRun1, BatchRole::Brute),
+            (BatchRole::BruteRun2, BatchRole::Brute),
+            (BatchRole::CandidateRun1, BatchRole::Candidate),
+            (BatchRole::CandidateRun2, BatchRole::Candidate),
+        ] {
+            assets[destination.index()] = assets[source.index()].clone();
+        }
     }
-    assets[6] = assets[4].clone();
-    assets[7] = assets[5].clone();
-    assets[8] = assets[4].clone();
+    assets[BatchRole::BruteChecker.index()] = assets[BatchRole::Checker.index()].clone();
+    assets[BatchRole::CandidateInteractor.index()] =
+        assets[BatchRole::BruteInteractor.index()].clone();
+    assets[BatchRole::CandidateChecker.index()] = assets[BatchRole::Checker.index()].clone();
     let mut request = StressRequest::planned(templates, schedule, candidate.compare.value.clone());
     request.two_pass = check.run_twice.clone();
     request.answer_none = check.answer.value == crate::report::AnswerPolicy::None;

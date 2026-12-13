@@ -81,6 +81,7 @@ struct Script {
     fail: Option<IterationRunId>,
     child_file: Option<IterationRunId>,
     unverified: bool,
+    unverified_at: Option<IterationRunId>,
     /// The last generator argument of every generator run, in order.
     seeds: Vec<std::ffi::OsString>,
     record_seeds: bool,
@@ -268,7 +269,9 @@ impl Executor for Script {
                     }
                 }
             }
-            if self.unverified && id.role == BatchRole::Candidate {
+            if (self.unverified && id.role == BatchRole::Candidate)
+                || self.unverified_at == Some(id)
+            {
                 outcome.termination.cleanup = supervisor::Cleanup::Unverified {
                     reason: supervisor::UnverifiedReason::Unsupported,
                 };
@@ -2542,6 +2545,87 @@ fn two_pass_engine_injects_only_passes_and_gates_candidate_on_self_check() {
                 assert_eq!(report.data().details.pre_delivery_exit.code, 0);
             }
             wire(&report);
+            drop((report, persistence, executor));
+            released_budget(&budget).await;
+        }
+    });
+}
+
+#[test]
+fn two_pass_unverified_passes_are_saved_judge_failures() {
+    run_test(move || async move {
+        for role in [
+            BatchRole::BruteRun1,
+            BatchRole::BruteRun2,
+            BatchRole::CandidateRun1,
+            BatchRole::CandidateRun2,
+        ] {
+            let f = Fixture::new();
+            let (ready, req) = saving_fixture_for_shape(&f, 1, true);
+            let budget = ready.budget.clone();
+            let mut persistence = JobPersistence::for_execution(&ready, None).unwrap();
+            let mut executor = Script {
+                unverified_at: Some(id(0, role)),
+                observe_passes: true,
+                ..Default::default()
+            };
+            let report = Engine::stress(ready, req)
+                .unwrap()
+                .run_stress(&mut executor, &mut persistence, &mut NoRetirementHooks)
+                .await;
+            assert_eq!(report.data().result.verdict, JobVerdict::JudgeFailure);
+            assert_eq!(report.data().details.pre_delivery_exit.code, 5);
+            assert!(report.data().result.internal.is_none());
+            let summary = stress(&report);
+            assert_eq!(summary.counters.retired, 1);
+            let failure = &summary.failures[0];
+            assert_eq!(failure.decision.class, IterationClass::JudgeFailure);
+            assert_eq!(failure.decision.role, Some(role));
+            assert_eq!(failure.decision.reason, "checking_unverified");
+            assert!(!failure.decision.invariant);
+            assert_eq!(failure.saved, SaveOutcome::Promoted);
+            assert_eq!(executor.pass_environments.last().unwrap().0, role);
+            if matches!(role, BatchRole::BruteRun1 | BatchRole::BruteRun2) {
+                assert!(
+                    executor
+                        .pass_environments
+                        .iter()
+                        .all(|(role, _)| !role.token().starts_with("candidate"))
+                );
+            }
+            assert!(summary.result_lines(Duration::ZERO).iter().any(|line| {
+                line.contains(&format!(
+                    "judge_failure {} checking_unverified",
+                    role.token()
+                ))
+            }));
+            let value = wire(&report);
+            assert_eq!(value["stress"]["failures"][0]["role"], role.token());
+            assert_eq!(value["stress"]["failures"][0]["class"], "judge_failure");
+            assert_eq!(
+                value["stress"]["failures"][0]["reason"],
+                "checking_unverified"
+            );
+            let report_path = f.path("report.json");
+            fs::write(
+                &report_path,
+                report::wire::encode_report_data(report.data()).unwrap(),
+            )
+            .unwrap();
+            report::wire::read::read_job_report(&report_path).unwrap();
+            let (_, saved) = crate::storage::stress_failures::load(
+                &f.path("problem"),
+                "local:p",
+                &failure.id.to_string(),
+            )
+            .unwrap();
+            assert_eq!(saved.class, "judge_failure");
+            assert_eq!(saved.role, role.token());
+            assert_eq!(saved.reason, "checking_unverified");
+            assert_eq!(
+                saved.answer.is_some(),
+                role.token().starts_with("candidate")
+            );
             drop((report, persistence, executor));
             released_budget(&budget).await;
         }

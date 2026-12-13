@@ -387,9 +387,6 @@ fn classify(
                     }
                 }
                 r::JudgedCheck::Unchecked { reason } => {
-                    if role.pass().is_some() {
-                        return invariant();
-                    }
                     return decision(
                         C::JudgeFailure,
                         Some(*role),
@@ -416,6 +413,26 @@ fn classify(
                 {
                     return decision(failure, Some(*role), run.class.wire_token());
                 }
+                if role.pass().is_some()
+                    && !check.diagnostic
+                    && matches!(
+                        &check.kind,
+                        CheckKind::NotAdmitted {
+                            reason: r::CheckNotAdmitted::RunNotEligible
+                        }
+                    )
+                    && e.runs.iter().any(|run| {
+                        run.role == *role
+                            && run.class == RunClass::ExitedZero
+                            && (!run.stdout_complete
+                                || pipelines
+                                    .executions
+                                    .iter()
+                                    .any(|run| run.role == *role && !run.verified))
+                    })
+                {
+                    return decision(C::JudgeFailure, Some(*role), "checking_unverified");
+                }
                 return invariant();
             }
         }
@@ -439,6 +456,67 @@ mod tests {
             validation: Some(r::ValidationOutcome::Valid),
             invalid_answer: false,
             min_score: r::Score::parse("60"),
+        }
+    }
+
+    #[test]
+    fn ineligible_passes_require_unverified_output_evidence() {
+        for role in [
+            BatchRole::BruteRun1,
+            BatchRole::BruteRun2,
+            BatchRole::CandidateRun1,
+            BatchRole::CandidateRun2,
+        ] {
+            for (complete, verified) in [(false, false), (true, false), (true, true)] {
+                let runs: Vec<_> = BatchRole::TWO_PASS
+                    .into_iter()
+                    .take_while(|r| r.order_index() <= role.order_index())
+                    .map(|r| BatchRunEvidence {
+                        role: r,
+                        class: RunClass::ExitedZero,
+                        stdout_complete: r != role || complete,
+                    })
+                    .collect();
+                let mut pipelines = Pipelines::default();
+                pipelines.executions.push(StageEvidence {
+                    role,
+                    execution: r::ExecutionResult {
+                        coverage: r::Coverage::Started,
+                        class: Some(RunClass::ExitedZero),
+                        invariant: None,
+                    },
+                    verified,
+                    judge: None,
+                });
+                let side = usize::from(role.token().starts_with("candidate"));
+                if side == 1 {
+                    pipelines.outcomes[0] = Some((
+                        BatchRole::BruteChecker,
+                        r::CheckOutcome {
+                            kind: CheckKind::Passed,
+                            diagnostic: false,
+                        },
+                    ));
+                }
+                pipelines.outcomes[side] = Some((
+                    role,
+                    r::CheckOutcome {
+                        kind: CheckKind::NotAdmitted {
+                            reason: r::CheckNotAdmitted::RunNotEligible,
+                        },
+                        diagnostic: false,
+                    },
+                ));
+                let decision = classify(&evidence(&runs), &pipelines, None);
+                if verified {
+                    assert!(decision.invariant);
+                } else {
+                    assert_eq!(decision.class, IterationClass::JudgeFailure);
+                    assert_eq!(decision.role, Some(role));
+                    assert_eq!(decision.reason, "checking_unverified");
+                    assert!(!decision.invariant);
+                }
+            }
         }
     }
 
@@ -469,7 +547,7 @@ mod tests {
                     signal: 9,
                     core_dumped: false,
                 },
-                "report_malformed" => RunClass::ExitedZero,
+                "report_malformed" | "checking_unverified" => RunClass::ExitedZero,
                 _ => panic!("unknown oracle vector"),
             };
             let judged = |outcome| r::CheckOutcome {
@@ -478,7 +556,11 @@ mod tests {
                 },
                 diagnostic: false,
             };
-            let check = if deciding.pass().is_some() {
+            let check = if reason == "checking_unverified" {
+                judged(r::JudgedCheck::Unchecked {
+                    reason: r::CheckingUnchecked::CheckingUnverified,
+                })
+            } else if deciding.pass().is_some() {
                 r::CheckOutcome {
                     kind: CheckKind::NotAdmitted {
                         reason: r::CheckNotAdmitted::RunNotEligible,

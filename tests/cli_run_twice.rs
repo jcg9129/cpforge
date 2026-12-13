@@ -804,6 +804,57 @@ fn stress_replay_restarts_both_passes_and_preserves_one_bridge() {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
+fn stress_preserved_replay_stages_judge_assets_on_both_sides() {
+    let f = stress_fixture(true, true);
+    let settings = fs::read_to_string(f.path("problems/p/problem.toml"))
+        .unwrap()
+        .replace(
+            "sources=['brute.sh'],language='script'",
+            "sources=['brute.sh'],language='script',assets=['runtime/brute-data']",
+        )
+        .replace(
+            "sources=['bridge.sh'],language='script'",
+            "sources=['bridge.sh'],language='script',assets=['runtime/bridge-data']",
+        )
+        .replace(
+            "sources=['checker.sh'],language='script'",
+            "sources=['checker.sh'],language='script',assets=['runtime/checker-data']",
+        );
+    f.write("problems/p/problem.toml", &settings);
+    f.write("problems/p/brute.sh", "set -eu\ntest \"$(cat runtime/brute-data)\" = brute\nif [ \"$CPF_RUN\" = 1 ]; then test \"$(cat)\" = original; printf brute-first; else test \"$(cat)\" = transformed:brute-first; printf answer; fi\n");
+    for role in ["brute", "bridge", "checker"] {
+        f.write(&format!("problems/p/runtime/{role}-data"), role);
+        if role != "brute" {
+            let path = f.path(&format!("problems/p/{role}.sh"));
+            let script = fs::read_to_string(&path).unwrap();
+            fs::write(
+                path,
+                format!("test \"$(cat runtime/{role}-data)\" = {role} || exit 3\n{script}"),
+            )
+            .unwrap();
+        }
+    }
+    let saved = stress_search(&f, 1);
+    let id = saved["stress"]["failures"][0]["id"].as_str().unwrap();
+    let output = f.run(&["stress", "--replay-binaries", id, "--json"], 1);
+    cpforge::report::wire::read::read_document_kind(&output.stdout).unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"]["primary_verdict"], "candidate_failure");
+    assert_eq!(report["stress"]["replay"]["reproduced"], true);
+    assert_eq!(report["stress"]["mode"], "replay_binaries");
+    assert_eq!(report["stress"]["runs"], "9");
+    assert!(report["executions"].as_array().unwrap().is_empty());
+    let failure = &report["stress"]["failures"][0];
+    assert_eq!(failure["role"], "candidate_checker");
+    assert_eq!(failure["reason"], "wrong_answer");
+    assert_eq!(failure["runs"].as_array().unwrap().len(), 9);
+    for run in failure["runs"].as_array().unwrap().iter().take(8) {
+        assert_eq!(run["class"]["kind"], "exited_zero", "{run}");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
 fn stress_builds_each_role_once_with_bridge_before_generator() {
     let f = stress_fixture(true, true);
     let workspace = fs::read_to_string(f.path("cpforge.toml"))

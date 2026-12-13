@@ -16,8 +16,9 @@ def vectors():
             outcomes = ["nonzero_exit", "wall_deadline", "memory_limit", "cpu_time_limit"] if stage.startswith("run") else ["wrong_answer", "presentation_error", "declared_fail", "signal", "report_malformed"]
             if stage == "checker":
                 outcomes.append("score_below_scale" if side == "brute" else "score_below_threshold")
+            outcomes.append("checking_unverified")
             for reason in outcomes:
-                judge_failed = stage in ["bridge", "checker"] and reason in ["declared_fail", "signal", "report_malformed"]
+                judge_failed = reason == "checking_unverified" or stage in ["bridge", "checker"] and reason in ["declared_fail", "signal", "report_malformed"]
                 cls = "judge_failure" if judge_failed else "oracle_failure" if side == "brute" else "candidate_failure"
                 rows.append(dict(role=role, reason=reason, **{"class": cls}, runs=ORDER[:ORDER.index(role) + 1]))
     return rows

@@ -873,13 +873,13 @@ fn decision(class: &str, role: &str, reason: &str, shape: &str) -> Result<(), St
                 }
                 _ => false,
             },
-            "judge_failure" => [
-                "brute_bridge",
-                "brute_checker",
-                "candidate_bridge",
-                "candidate_checker",
-            ]
-            .contains(&role),
+            "judge_failure" => match role {
+                "brute_run1" | "brute_run2" | "candidate_run1" | "candidate_run2" => {
+                    reason == "checking_unverified"
+                }
+                "brute_bridge" | "brute_checker" | "candidate_bridge" | "candidate_checker" => true,
+                _ => false,
+            },
             "candidate_failure" => match role {
                 "candidate_run1" => runtime,
                 "candidate_run2" => runtime || comparison,
@@ -966,6 +966,24 @@ fn decision(class: &str, role: &str, reason: &str, shape: &str) -> Result<(), St
 
 #[cfg(test)]
 mod memory_tests {
+    #[test]
+    fn two_pass_unverified_passes_are_judge_failures_only() {
+        for role in [
+            "brute_run1",
+            "brute_run2",
+            "candidate_run1",
+            "candidate_run2",
+        ] {
+            super::decision("judge_failure", role, "checking_unverified", "run_twice").unwrap();
+            for reason in ["nonzero_exit", "report_malformed"] {
+                assert!(super::decision("judge_failure", role, reason, "run_twice").is_err());
+            }
+            assert!(
+                super::decision("judge_failure", role, "checking_unverified", "batch").is_err()
+            );
+        }
+    }
+
     #[test]
     fn saved_resource_failure_reasons_keep_their_deciding_roles() {
         for (class, role, shape) in [
