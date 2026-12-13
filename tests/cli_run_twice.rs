@@ -143,7 +143,7 @@ fn two_pass_refusals_happen_before_registration() {
             ],
             "two-pass stress",
         ),
-        (vec!["interactor-test", "--json"], "interactor"),
+        (vec!["interactor-test"], "interactor"),
         (vec!["cmd", "each", "--json"], "for_each_test"),
     ] {
         let f = Fixture::new("", SOLUTION);
