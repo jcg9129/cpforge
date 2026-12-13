@@ -379,11 +379,15 @@ impl JobCommand for TestRunCommand {
                 .filter(|e| e.enabled)
                 .collect::<Vec<_>>()
         } else {
+            let by_id: std::collections::BTreeMap<_, _> = catalog
+                .entries
+                .iter()
+                .map(|entry| (entry.id.as_str(), entry))
+                .collect();
             let find = |id: &String| {
-                catalog
-                    .entries
-                    .iter()
-                    .find(|entry| entry.id.as_str() == id)
+                by_id
+                    .get(id.as_str())
+                    .copied()
                     .ok_or_else(|| {
                         Error::Workspace(format!(
                             "unknown registered test id {id:?}; register candidates with cpf test register first"
@@ -1371,12 +1375,14 @@ fn plan_invocation(
             let catalog = TestStore::new(selected.as_ref().expect("test selection").dir.clone())
                 .catalog()
                 .map_err(Error::Workspace)?;
+            let selected_ids: std::collections::BTreeSet<_> =
+                tests.iter().map(|id| id.as_str()).collect();
             crate::jobs::plan::validate_answer_presence(
                 check,
                 catalog
                     .entries
                     .iter()
-                    .filter(|entry| tests.contains(&entry.id))
+                    .filter(|entry| selected_ids.contains(entry.id.as_str()))
                     .filter(|entry| match check.effective_override(entry.id.as_str()) {
                         Some(crate::config::CheckOverride::Compare(_)) => false,
                         Some(crate::config::CheckOverride::Checker(_)) => true,

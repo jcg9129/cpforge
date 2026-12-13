@@ -308,10 +308,16 @@ pub(crate) fn selected_judge_fingerprint(
     )],
 ) -> io::Result<Option<[u8; 32]>> {
     use crate::report::RoleName;
+    let selected: std::collections::BTreeSet<_> = check
+        .selected
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
     let overrides: Vec<_> = check
         .catalog_order
         .iter()
-        .filter(|id| check.selected.as_ref().is_some_and(|ids| ids.contains(id)))
+        .filter(|id| selected.contains(id.as_str()))
         .map(|id| (id, check.overrides.get(id)))
         .collect();
     if roles.is_empty() && !check.grouped() && overrides.iter().all(|(_, v)| v.is_none()) {

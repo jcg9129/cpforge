@@ -1296,7 +1296,18 @@ fn role_build_failure_and_creation_failure_with_and_without_selected_tests() {
                     }
                 );
                 let roles = doc["roles"].as_array().unwrap();
-                assert_eq!(roles[0]["role"], failed_role);
+                // Report §4.4 omits the unused checker when selection is empty.
+                let first_role = if selected { failed_role } else { "validator" };
+                assert_eq!(roles[0]["role"], first_role);
+                assert!(roles.iter().all(|role| role["name"].is_null()));
+                assert_eq!(
+                    roles.len(),
+                    if selected && failed_role == "checker" {
+                        2
+                    } else {
+                        1
+                    }
+                );
                 assert_eq!(
                     roles[0]["build"]["result"]["kind"],
                     if create_failed {

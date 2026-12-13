@@ -167,6 +167,7 @@ fn named_checkers_build_once_and_unused_main_is_never_captured() {
             value["tests"][3]["check_override"],
             serde_json::json!({"kind":"compare","compare":{"kind":"exact"}})
         );
+        drop(report);
         released(&dir);
     });
 }

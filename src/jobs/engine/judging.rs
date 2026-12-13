@@ -18,7 +18,8 @@ pub(super) fn input_not_validated(plan: &PlannedExecution, earlier: &[ExecutionR
     ) && earlier
         .iter()
         .rev()
-        .find(|e| same_test(plan, &e.plan) && matches!(e.plan.role, Role::Validator { .. }))
+        .take_while(|e| same_test(plan, &e.plan))
+        .find(|e| matches!(e.plan.role, Role::Validator { .. }))
         .is_some_and(|v| v.result.class != Some(RunClass::ExitedZero))
 }
 
@@ -31,7 +32,8 @@ pub(super) fn checker_not_eligible(
         && earlier
             .iter()
             .rev()
-            .find(|e| same_test(plan, &e.plan) && matches!(e.plan.role, Role::Test { .. }))
+            .take_while(|e| same_test(plan, &e.plan))
+            .find(|e| matches!(e.plan.role, Role::Test { .. }))
             .is_none_or(|s| {
                 (output_file && !collected(s))
                     || s.result.coverage != Coverage::Started
@@ -143,10 +145,14 @@ pub(super) fn finish_test(
         Some(crate::config::CheckOverride::Checker(name)) => Some(name.as_str()),
         _ => None,
     };
-    let runs: Vec<_> = executions
+    // A test's executions are contiguous and this is called at its boundary.
+    // Inspect only that suffix, including for comparison-only jobs.
+    let mut runs: Vec<_> = executions
         .iter()
-        .filter(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
+        .rev()
+        .take_while(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
         .collect();
+    runs.reverse();
     let solution = runs
         .iter()
         .find(|e| matches!(e.plan.role, Role::Test { .. }))
@@ -290,7 +296,9 @@ pub(super) fn display(
     config: &r::CheckConfig,
     io: Option<&r::FileIo>,
 ) -> r::DisplayLabel {
-    let solution = executions.iter().find(|e| {
+    let first = test.first_execution as usize;
+    let count = test.execution_count as usize;
+    let solution = executions[first..first + count].iter().find(|e| {
         e.plan.test.as_ref().is_some_and(|t| t == &test.frozen)
             && matches!(e.plan.role, Role::Test { .. })
     });

@@ -173,16 +173,20 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
             test.check.is_some(),
             test.check.as_ref().is_some_and(|check| check.diagnostic),
         )?;
+        let first = test.first_execution as usize;
+        let end = first
+            .checked_add(test.execution_count as usize)
+            .ok_or(Error("invalid test execution range"))?;
         let pair_skipped = v
             .executions
+            .get(first..end)
+            .ok_or(Error("invalid test execution range"))?
             .iter()
             .filter(|e| {
-                e.plan.index >= test.first_execution
-                    && e.plan.index - test.first_execution < test.execution_count
-                    && matches!(
-                        e.plan.role,
-                        e::Role::Test { .. } | e::Role::Interactor { .. }
-                    )
+                matches!(
+                    e.plan.role,
+                    e::Role::Test { .. } | e::Role::Interactor { .. }
+                )
             })
             .collect::<Vec<_>>();
         let pair_skipped = pair_skipped.len() == 2

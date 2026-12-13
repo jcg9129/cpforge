@@ -809,6 +809,44 @@ fn groups_resolve_both_forms_deduplicate_and_keep_declaration_order() {
 }
 
 #[test]
+fn large_literal_and_prefixed_group_patterns_keep_catalog_order() {
+    let ids: Vec<_> = (0..3000).map(|i| format!("t{i:04}")).collect();
+    let entries: Vec<_> = ids.iter().rev().map(|id| (id.as_str(), true, "")).collect();
+    let catalog = catalog(&entries);
+    let mut check = checked(
+        "[check]\nscoring={groups=true}\n[[check.groups]]\nname='g'\npoints=1\ntests=['*']\n",
+        Platform::Linux,
+    );
+    check.groups[0].tests = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            if i % 2 == 0 {
+                id.clone()
+            } else {
+                format!("{id}*")
+            }
+        })
+        .collect();
+    check.resolve_catalog(&catalog).unwrap();
+    assert!(check.resolved_groups[0].tests.iter().eq(ids.iter().rev()));
+    assert!(
+        check
+            .assignments
+            .iter()
+            .map(|(id, _)| id)
+            .eq(ids.iter().rev())
+    );
+    check.groups[0].tests.push("t9999*".into());
+    assert!(
+        check
+            .resolve_catalog(&catalog)
+            .unwrap_err()
+            .contains("matches no enabled test")
+    );
+}
+
+#[test]
 fn group_catalog_errors_are_effective_errors_even_before_selection() {
     for platform in platforms() {
         for (patterns, entries) in [

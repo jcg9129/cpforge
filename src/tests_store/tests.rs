@@ -109,6 +109,42 @@ fn locations_point_to_original_values_and_unknown_keys_are_allowed() {
 }
 
 #[test]
+fn large_catalog_locations_keep_columns_and_late_diagnostics() {
+    use std::fmt::Write as _;
+    let mut text = String::from("schema = 1\n# é\n");
+    for i in 0..10_000 {
+        writeln!(
+            text,
+            "[[test]]\nid='t{i}'\ninput='tests/t{i}.in'\nanswer='tests/t{i}.ans'\norigin='custom'\nenabled=true"
+        )
+        .unwrap();
+    }
+    text.push_str("check={compare={exact=true}}\n");
+    let Record::Valid(catalog) = classify(&text) else {
+        panic!("expected valid large catalog")
+    };
+    assert_eq!(catalog.entries.len(), 10_000);
+    let last = catalog.entries.last().unwrap();
+    assert_eq!(last.origin_location.line, Some(59_998));
+    assert_eq!(last.origin_location.column, Some(4));
+    assert_eq!(last.check.as_ref().unwrap().line, Some(60_003));
+    let Record::Malformed(storage::MalformedRecord::Fields(error)) =
+        classify(&text.replacen("id='t9999'", "id=42", 1))
+    else {
+        panic!("expected late field diagnostic")
+    };
+    assert_eq!(error.location.line, Some(59_998));
+    assert_eq!(error.location.column, Some(4));
+    let at = location(
+        Path::new("tests.toml"),
+        "é".into(),
+        Some(("'é'=42", &[0])),
+        Some(5),
+    );
+    assert_eq!(at.column, Some(5));
+}
+
+#[test]
 fn reserved_check_accepts_any_value_and_records_its_location() {
     for value in ["{ kind = 'checker' }", "'x'", "false", "42", "[]"] {
         let text = format!("{}check = {value}\n", entry("one", "tests/one.in", None));

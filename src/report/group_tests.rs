@@ -34,6 +34,58 @@ fn total(result: &AggregateScore) -> (Score, Score, bool) {
 }
 
 #[test]
+fn large_group_selection_keeps_report_order_and_counts_missing_once() {
+    let ids: Vec<_> = (0..10_000).map(|i| format!("t{i}")).collect();
+    let groups = [
+        ScoreGroup {
+            name: "dependent".into(),
+            points: 20,
+            policy: GroupPolicy::Mean,
+            requires: vec!["base".into()],
+            tests: ids.iter().skip(1).step_by(2).cloned().collect(),
+        },
+        ScoreGroup {
+            name: "base".into(),
+            points: 10,
+            policy: GroupPolicy::Min,
+            requires: Vec::new(),
+            tests: ids.iter().step_by(2).cloned().collect(),
+        },
+    ];
+    let mut tests: Vec<_> = ids
+        .iter()
+        .rev()
+        .map(|id| (id.as_str(), &TestVerdict::Passed, None))
+        .collect();
+    let result = aggregate_groups(Scoring::Groups, &groups, &tests).unwrap();
+    assert_eq!(total(&result), (score("30"), score("30"), true));
+    let rows = result.groups().unwrap();
+    assert_eq!(rows[0].name, "dependent");
+    assert!(rows[0].tests.iter().copied().eq((0..10_000).step_by(2)));
+    assert!(rows[1].tests.iter().copied().eq((1..10_000).step_by(2)));
+
+    // One missing base fraction propagates to the dependent group, but counts
+    // once in the total. Neither report order nor dependency order changes it.
+    tests[1].1 = &TestVerdict::Unchecked;
+    let result = aggregate_groups(Scoring::Groups, &groups, &tests).unwrap();
+    assert!(matches!(
+        result,
+        AggregateScore::Incomplete { missing: 1, .. }
+    ));
+    assert!(
+        result
+            .groups()
+            .unwrap()
+            .iter()
+            .all(|g| g.state == GroupState::Incomplete)
+    );
+    assert_eq!(
+        wire::read::read_aggregate_score(&serde_json::to_value(&result).unwrap()).unwrap(),
+        result
+    );
+}
+
+#[test]
 fn group_formulas_use_one_division_and_full_uses_fractions() {
     for (policy, value, state) in [
         (GroupPolicy::Min, "0.333333333", GroupState::Partial),

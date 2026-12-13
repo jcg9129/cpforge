@@ -599,17 +599,17 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
                 return Err(Error("session and rerun exceed sizing row"));
             }
         }
+        let first = super::read::read_u32(member(member(test, "executions")?, "first")?)? as usize;
+        let count = super::read::read_u32(member(member(test, "executions")?, "count")?)? as usize;
+        let end = first
+            .checked_add(count)
+            .ok_or(Error("invalid test execution range"))?;
         let pair_skipped = member(v, "executions")?
             .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|e| {
-                let index = e["index"].as_u64();
-                let first = test["executions"]["first"].as_u64();
-                let count = test["executions"]["count"].as_u64();
-                matches!((index, first, count), (Some(i), Some(f), Some(n)) if i >= f && i - f < n)
-                    && matches!(e["stage"].as_str(), Some("run" | "interactor"))
-            })
+            .and_then(|executions| executions.get(first..end))
+            .ok_or(Error("invalid test execution range"))?
+            .iter()
+            .filter(|e| matches!(e["stage"].as_str(), Some("run" | "interactor")))
             .collect::<Vec<_>>();
         let pair_skipped = pair_skipped.len() == 2
             && pair_skipped

@@ -1519,10 +1519,12 @@ pub(super) fn finish_test(
     roles: &[r::RoleReport],
     session: Option<Box<r::Session>>,
 ) -> TestReport {
-    let runs: Vec<_> = executions
+    let mut runs: Vec<_> = executions
         .iter()
-        .filter(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
+        .rev()
+        .take_while(|e| e.plan.test.as_ref().is_some_and(|t| t == &test))
         .collect();
+    runs.reverse();
     let solution = runs
         .iter()
         .find(|e| matches!(e.plan.role, Role::Test { .. }))

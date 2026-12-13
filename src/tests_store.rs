@@ -186,11 +186,15 @@ pub struct Catalog {
     pub entries: Vec<TestEntry>,
 }
 
-fn location(file: &Path, key: String, source: Option<&str>, offset: Option<usize>) -> Location {
-    let position = source.zip(offset).map(|(source, offset)| {
-        let prefix = &source[..offset];
-        let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
-        let column = prefix.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+fn location(
+    file: &Path,
+    key: String,
+    source: Option<(&str, &[usize])>,
+    offset: Option<usize>,
+) -> Location {
+    let position = source.zip(offset).map(|((source, line_starts), offset)| {
+        let line = line_starts.partition_point(|&start| start <= offset);
+        let column = source[line_starts[line - 1]..offset].chars().count() + 1;
         (line, column)
     });
     Location {
@@ -210,6 +214,18 @@ fn validate_path(path: &str) -> Result<(), String> {
 }
 
 fn fields(table: &Table, file: &Path, source: Option<&str>) -> Result<Catalog, Diagnostic> {
+    // Catalog reads are on the planning path. Index once instead of scanning
+    // the complete prefix for every entry's declaration location.
+    let mut line_starts = vec![0];
+    if let Some(source) = source {
+        line_starts.extend(
+            source
+                .bytes()
+                .enumerate()
+                .filter_map(|(i, byte)| (byte == b'\n').then_some(i + 1)),
+        );
+    }
+    let source = source.map(|source| (source, line_starts.as_slice()));
     let root_error = |message: &str| Diagnostic {
         location: location(
             file,

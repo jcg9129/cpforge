@@ -4,7 +4,7 @@ use super::*;
 use crate::names::{Identifier, collision_key};
 use crate::report::{Aggregation, GroupPolicy, ScoreGroup};
 use crate::tests_store::Catalog;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn definitions(
     v: &mut check::Validator<'_>,
@@ -247,23 +247,43 @@ impl CheckConfig {
         if !self.grouped() {
             return Ok(());
         }
+        let enabled: BTreeMap<_, _> = catalog
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.enabled)
+            .map(|(i, entry)| (entry.id.to_string(), i))
+            .collect();
         for (g, group) in self.groups.iter().enumerate() {
             let mut matched = BTreeSet::new();
+            let mut patterns = BTreeSet::new();
             for pattern in &group.tests {
-                let found: Vec<_> = catalog
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| e.enabled && test_pattern(pattern, e.id.as_str()))
-                    .map(|(i, _)| i)
-                    .collect();
-                if found.is_empty() {
+                if !patterns.insert(pattern) {
+                    continue;
+                }
+                let mut found = false;
+                if let Some((prefix, _)) = pattern.split_once('*') {
+                    // Literal prefixes restrict wildcard work to candidate ids;
+                    // a list of literal ids uses direct indexed lookups below.
+                    for (id, &i) in enabled
+                        .range(prefix.to_owned()..)
+                        .take_while(|(id, _)| id.starts_with(prefix))
+                    {
+                        if test_pattern(pattern, id) {
+                            found = true;
+                            matched.insert(i);
+                        }
+                    }
+                } else if let Some(&i) = enabled.get(pattern) {
+                    found = true;
+                    matched.insert(i);
+                }
+                if !found {
                     return Err(format!(
                         "group {:?}: pattern {pattern:?} matches no enabled test",
                         group.name
                     ));
                 }
-                matched.extend(found);
             }
             for i in matched {
                 if assignments[i].replace(g).is_some() {

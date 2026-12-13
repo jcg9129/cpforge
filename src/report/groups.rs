@@ -35,9 +35,11 @@ pub fn aggregate_groups(
     }
     // The contract supplies one fraction per resolved catalog member. Multiple
     // interactive occurrences have no specified combining rule.
-    let mut ids = std::collections::BTreeSet::new();
-    if tests.iter().any(|(id, _, _)| !ids.insert(*id)) {
-        return Err(bad);
+    let mut selected = std::collections::BTreeMap::new();
+    for (index, (id, _, _)) in tests.iter().enumerate() {
+        if selected.insert(*id, index).is_some() {
+            return Err(bad);
+        }
     }
     let scale = match scoring {
         Scoring::Points {
@@ -84,15 +86,24 @@ pub fn aggregate_groups(
     let mut rows: Vec<Option<GroupScore>> = vec![None; groups.len()];
     let mut counted = vec![false; groups.len()];
     let mut membership = vec![0_usize; tests.len()];
-    for group in groups {
+    let mut selected_members = Vec::with_capacity(groups.len());
+    for (index, group) in groups.iter().enumerate() {
         if group.tests.is_empty() || group.points > 1_000_000_000 {
             return Err(bad);
         }
-        for (i, (id, _, _)) in tests.iter().enumerate() {
-            if group.tests.iter().any(|member| member.as_str() == *id) {
-                membership[i] += 1;
-            }
+        let mut members: Vec<_> = group
+            .tests
+            .iter()
+            .filter_map(|id| selected.get(id.as_str()).copied())
+            .collect();
+        counted[index] = members.len() == group.tests.len();
+        // Report indices follow selection order, not catalog or group order.
+        members.sort_unstable();
+        members.dedup();
+        for &i in &members {
+            membership[i] += 1;
         }
+        selected_members.push(members);
     }
     if membership.iter().any(|&n| n != 1) {
         return Err(bad);
@@ -111,21 +122,7 @@ pub fn aggregate_groups(
             if required.iter().any(|&i| rows[i].is_none()) {
                 continue;
             }
-            let members: Vec<_> = tests
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (id, _, _))| {
-                    group
-                        .tests
-                        .iter()
-                        .any(|member| member.as_str() == *id)
-                        .then_some(i)
-                })
-                .collect();
-            counted[index] = group
-                .tests
-                .iter()
-                .all(|id| tests.iter().any(|(t, _, _)| *t == id.as_str()));
+            let members = &selected_members[index];
             let incomplete = !counted[index]
                 || members.iter().any(|&i| fractions[i].is_none())
                 || required
@@ -183,7 +180,7 @@ pub fn aggregate_groups(
                 points: group.points,
                 policy: group.policy,
                 requires: group.requires.clone(),
-                tests: members.into_iter().map(|i| i as u32).collect(),
+                tests: members.iter().map(|&i| i as u32).collect(),
                 state,
                 value,
             });

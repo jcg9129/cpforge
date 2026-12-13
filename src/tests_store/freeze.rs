@@ -117,13 +117,18 @@ impl TestStore {
     ) -> Result<FrozenManifest, FreezeError> {
         inputs.ensure_active()?;
         let catalog = self.catalog().map_err(FreezeError::Catalog)?;
+        let by_id: std::collections::BTreeMap<_, _> = catalog
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.id.as_str(), index))
+            .collect();
         let mut chosen = vec![false; catalog.entries.len()];
         let mut selected = Vec::with_capacity(ids.len());
         for id in ids {
-            let index = catalog
-                .entries
-                .iter()
-                .position(|entry| entry.id == *id)
+            let index = by_id
+                .get(id.as_str())
+                .copied()
                 .ok_or_else(|| FreezeError::UnknownId(id.clone()))?;
             let entry = &catalog.entries[index];
             let duplicate = std::mem::replace(&mut chosen[index], true);
