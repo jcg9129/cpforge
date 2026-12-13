@@ -67,7 +67,7 @@ pub(super) fn prepare_roles<'probe>(
 ) -> Result<ReadyJudging<'probe>, ReadyError> {
     let stress = frozen.roles.iter().any(|r| r.role == RoleName::Generator);
     // Captured byte counts by test id, indexed once for per-test lookups.
-    let captured: std::collections::BTreeMap<&str, u64> = submitted_outputs
+    let captured_bytes: std::collections::BTreeMap<&str, u64> = submitted_outputs
         .iter()
         .filter_map(|output| match output.state {
             crate::report::SubmittedOutput::Captured { bytes, .. } => {
@@ -126,7 +126,9 @@ pub(super) fn prepare_roles<'probe>(
         manifest
             .entries()
             .iter()
-            .filter(|test| target.output_only.is_none() || captured.contains_key(test.id.as_str()))
+            .filter(|test| {
+                target.output_only.is_none() || captured_bytes.contains_key(test.id.as_str())
+            })
             .filter(
                 |test| match frozen.check.effective_override(test.id.as_str()) {
                     Some(crate::config::CheckOverride::Compare(_)) => false,
@@ -290,7 +292,7 @@ pub(super) fn prepare_roles<'probe>(
                         destination: cwd.join("output"),
                         // Use the frozen length just like a solution capture,
                         // including the shared staging I/O fault boundary.
-                        bytes: captured.get(test.id.as_str()).copied(),
+                        bytes: captured_bytes.get(test.id.as_str()).copied(),
                     });
                     // Absent is reachable only under `answer = "none"` (checked above).
                     let answer = match &test.answer {
