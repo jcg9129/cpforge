@@ -441,10 +441,9 @@ fn interrupted_attempts_preserve_original_and_exit_precedence() {
                     JobVerdict::Cancelled
                 }
             );
-            assert_eq!(
-                report.data().details.pre_delivery_exit.code,
-                if infrastructure { 10 } else { 6 }
-            );
+            // Report §5.2 row 5: orderly cancellation precedes verdict rows,
+            // so the cancelled job exits 6 even with an infrastructure verdict.
+            assert_eq!(report.data().details.pre_delivery_exit.code, 6);
             assert_eq!(fake.calls, 9);
             wire(&report);
             drop((report, persistence, fake, hooks));

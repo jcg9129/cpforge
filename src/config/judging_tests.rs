@@ -586,14 +586,31 @@ fn built_role_size_arguments_are_reserved_for_the_generator() {
                     "profile = 'testlib'"
                 };
                 let text = format!(
-                    "{prefix}\n[stress]\nsize = {{ min = 1, max = 100 }}\ngenerator = {{ sources = ['gen.py'], language = 'sized' }}\n{brute}\n[{role}]\nsources = ['role.py']\nlanguage = 'sized'\n{profile}\n[languages.sized]\nsources = ['main.py']\nbuild = false\n[languages.sized.run]\n{command}\n"
+                    "{prefix}\n[stress]\nsize = {{ min = 1, max = 100 }}\ngenerator = {{ sources = ['gen.py'], language = 'sized' }}\n{brute}\n[{role}]\nsources = ['role.py']\nlanguage = 'sized'\n{profile}\n"
                 );
+                // Languages are workspace configuration, not problem layers.
+                let language = format!(
+                    "[languages.sized]\nsources = ['main.py']\nbuild = false\n[languages.sized.run]\n{command}\n"
+                );
+                let layered = |text: &str| {
+                    compose(
+                        &[
+                            raw(&language, LayerKind::Workspace, platform),
+                            raw(
+                                &format!("schema = 1\n[problem]\nid = 'local:p'\n{text}"),
+                                LayerKind::Problem,
+                                platform,
+                            ),
+                        ],
+                        platform,
+                    )
+                };
                 // The same generator stage is valid with a prebuilt peer.
                 let prebuilt = text.replace(
                     "sources = ['role.py']\nlanguage = 'sized'",
                     "program = 'peer'",
                 );
-                let config = problem(&prebuilt, platform);
+                let config = layered(&prebuilt);
                 let report = check(&config, &Selection::default());
                 assert!(
                     report.diagnostics().is_empty(),
@@ -601,7 +618,7 @@ fn built_role_size_arguments_are_reserved_for_the_generator() {
                     report.diagnostics()
                 );
 
-                let config = problem(&text, platform);
+                let config = layered(&text);
                 assert!(
                     config.diagnostics.is_empty(),
                     "{text}: {:?}",
