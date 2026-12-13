@@ -137,11 +137,10 @@ impl CheckConfig {
     }
     pub fn main_used(&self) -> bool {
         self.checker.is_some()
-            && (!self.judge_selection_dependent()
-                || self
-                    .selected
-                    .as_ref()
-                    .is_none_or(|ids| ids.iter().any(|id| !self.overrides.contains_key(id))))
+            && self
+                .selected
+                .as_ref()
+                .is_none_or(|ids| ids.iter().any(|id| !self.overrides.contains_key(id)))
     }
     pub fn named_used(&self, name: &str) -> bool {
         self.selected.as_ref().is_none_or(|ids| {

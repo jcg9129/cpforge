@@ -454,9 +454,8 @@ fn problem_status(
         .and_then(|check| {
             let Some(check) = check else { return Ok(None) };
             let compare = &target.as_ref().ok_or("target unavailable")?.compare.value;
-            // Without groups, overrides or named checkers every selected test
-            // uses the same roles, so the fingerprint does not depend on the
-            // selection and needs no job report (config §9.1.3).
+            // Ordinary problems need no report: nonempty selections use the
+            // same roles, and the fact's tests hash identifies an empty one.
             let selection_dependent = check.judge_selection_dependent();
             let ids = if selection_dependent {
                 let fact = result.fact.as_ref().ok_or("no fact selection")?;
@@ -491,6 +490,12 @@ fn problem_status(
             };
             let selected = if selection_dependent {
                 check.selected(&ids)
+            } else if let Some(fact) = &result.fact {
+                if fact.tests == tests_fingerprint(&[]).map_err(|e| e.to_string())? {
+                    check.selected(&[])
+                } else {
+                    check.clone()
+                }
             } else {
                 check.clone()
             };

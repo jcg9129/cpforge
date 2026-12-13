@@ -640,19 +640,38 @@ fn absent_answers_are_intentionally_empty_only_under_answer_none() {
 fn judge_fingerprint_tracks_role_bytes_and_ignores_display() {
     let f = fixture();
     let mut hashes = Vec::new();
-    for (display, bytes) in [("cpf", "asset"), ("judge-cf", "asset"), ("cpf", "changed")] {
+    for (display, bytes, named_checker) in [
+        ("cpf", "asset", false),
+        ("judge-cf", "asset", false),
+        ("cpf", "changed", false),
+        ("cpf", "asset", true),
+        ("judge-cf", "asset", true),
+        ("cpf", "changed", true),
+    ] {
         f.write("problem/data/words", bytes);
+        // A declared, unused named checker enables the extension without
+        // adding a role or reading its missing program.
+        let named = if named_checker {
+            "\n[check.checkers.unused]\nprogram = 'missing'\nprofile = 'simple'\n"
+        } else {
+            ""
+        };
         let (target, check) = config(
             &f,
             "python",
             &format!(
-                "[check]\ndisplay = '{display}'\nvalidator = {{ program = 'validator.exe', profile = 'simple', assets = ['data/words'] }}"
+                "[check]\ndisplay = '{display}'\nvalidator = {{ program = 'validator.exe', profile = 'simple', assets = ['data/words'] }}{named}"
             ),
         );
+        let ids = if named_checker {
+            vec!["a".parse().unwrap()]
+        } else {
+            Vec::new()
+        };
         let job = f.job(1 << 30, PrunePolicy::default());
         let frozen = job
             .inputs()
-            .freeze_judged(&f.store(), &[], &target, &check, &f.path("problem"))
+            .freeze_judged(&f.store(), &ids, &target, &check, &f.path("problem"))
             .unwrap();
         let ready = prepare_job(job, frozen, &target, f.inputs(&Tools)).unwrap();
         let judging = ready.judging.as_ref().unwrap();
@@ -683,12 +702,20 @@ fn judge_fingerprint_tracks_role_bytes_and_ignores_display() {
         };
         assert_eq!(
             judging.judge_fingerprint,
-            extended_fingerprint(&check.report_config(), &[None, Some(expected), None], &[])
+            expected_fingerprint(
+                &check.report_config(),
+                &[None, Some(expected), None],
+                if named_checker { &["a"] } else { &[] },
+                named_checker,
+            )
         );
         hashes.push(judging.judge_fingerprint.unwrap());
     }
     assert_eq!(hashes[0], hashes[1]);
     assert_ne!(hashes[0], hashes[2]);
+    assert_eq!(hashes[3], hashes[4]);
+    assert_ne!(hashes[3], hashes[5]);
+    assert_ne!(hashes[0], hashes[3]);
 }
 
 #[test]
@@ -888,7 +915,7 @@ fn judge_fingerprint_and_role_content_match_the_frozen_encoder_inputs() {
     let ready = prepare_job(job, frozen, &target, f.inputs(&Tools)).unwrap();
     let judging = ready.judging.as_ref().unwrap();
     let role = &judging.roles[0];
-    let expected = extended_fingerprint(
+    let expected = expected_fingerprint(
         &check.report_config(),
         &[
             Some(JudgeFingerprintRole {
@@ -912,6 +939,7 @@ fn judge_fingerprint_and_role_content_match_the_frozen_encoder_inputs() {
             None,
         ],
         &["a"],
+        false,
     );
     assert_eq!(judging.judge_fingerprint, expected);
     // Independent file-count/path/content encoder for the role capture digest.
@@ -982,25 +1010,139 @@ fn answer_policy_can_be_checked_without_admission() {
     );
 }
 
-fn extended_fingerprint(
+// Independent §9.1.3 oracle for these fixtures: UTF-8 paths, argv stages,
+// no group definitions or selected overrides, and no used named checker.
+fn expected_fingerprint(
     check: &cpforge::report::CheckConfig,
     roles: &[Option<cpforge::storage::facts::fingerprint::JudgeFingerprintRole>; 3],
     ids: &[&str],
+    selection_extension: bool,
 ) -> Option<[u8; 32]> {
+    use cpforge::storage::facts::fingerprint::JudgeFingerprintOrigin;
+
     let mut bytes = Vec::new();
-    cpforge::storage::facts::fingerprint::encode_judge(&mut bytes, check, roles).unwrap();
-    let append = |out: &mut Vec<u8>, value: &[u8]| {
-        out.extend_from_slice(&(value.len() as u64).to_le_bytes());
-        out.extend_from_slice(value);
-    };
-    append(&mut bytes, b"{\"kind\":\"tokens\"}");
-    bytes.extend_from_slice(&0_u64.to_le_bytes());
-    bytes.extend_from_slice(&(ids.len() as u64).to_le_bytes());
-    for id in ids {
-        append(&mut bytes, id.as_bytes());
-        append(&mut bytes, b"null");
+    expected_bytes(&mut bytes, b"cpf-fp-judge-v1");
+    let config = format!(
+        "{{\"kind\":{},\"answer\":{},\"scoring\":{},\"interactive\":{}}}",
+        serde_json::to_string(&check.kind).unwrap(),
+        serde_json::to_string(&check.answer).unwrap(),
+        serde_json::to_string(&check.scoring).unwrap(),
+        serde_json::to_string(&check.interactive).unwrap(),
+    );
+    expected_bytes(&mut bytes, config.as_bytes());
+    for (token, role) in ["checker", "validator", "interactor"]
+        .into_iter()
+        .zip(roles)
+    {
+        let Some(role) = role else {
+            bytes.push(0);
+            continue;
+        };
+        bytes.push(1);
+        expected_bytes(&mut bytes, token.as_bytes());
+        expected_bytes(
+            &mut bytes,
+            match role.profile {
+                cpforge::report::JudgeProfile::Simple => b"simple",
+                cpforge::report::JudgeProfile::Testlib => b"testlib",
+            },
+        );
+        bytes.push(u8::from(matches!(
+            role.origin,
+            JudgeFingerprintOrigin::Prebuilt { .. }
+        )));
+        let mut files: Vec<_> = role
+            .files
+            .iter()
+            .map(|file| (expected_path(&file.path), &file.copied_bytes))
+            .collect();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        bytes.extend_from_slice(&(files.len() as u64).to_le_bytes());
+        for (path, content) in files {
+            expected_bytes(&mut bytes, path.as_bytes());
+            expected_bytes(&mut bytes, content);
+        }
+        match &role.origin {
+            JudgeFingerprintOrigin::Built(built) => {
+                for list in [&built.sources, &built.support_files, &built.assets] {
+                    bytes.extend_from_slice(&(list.len() as u64).to_le_bytes());
+                    for path in list {
+                        expected_bytes(&mut bytes, expected_path(path).as_bytes());
+                    }
+                }
+                expected_bytes(&mut bytes, built.language.as_bytes());
+                bytes.push(u8::from(built.entry.is_some()));
+                if let Some(entry) = &built.entry {
+                    expected_bytes(&mut bytes, entry.as_bytes());
+                }
+                bytes.push(u8::from(built.build.is_some()));
+                if let Some(stage) = &built.build {
+                    expected_stage(&mut bytes, stage);
+                }
+                expected_stage(&mut bytes, &built.run);
+            }
+            JudgeFingerprintOrigin::Prebuilt { program, assets } => {
+                bytes.extend_from_slice(&1_u64.to_le_bytes()); // One program path.
+                expected_bytes(&mut bytes, expected_path(program).as_bytes());
+                bytes.extend_from_slice(&(assets.len() as u64).to_le_bytes());
+                for path in assets {
+                    expected_bytes(&mut bytes, expected_path(path).as_bytes());
+                }
+            }
+        }
+        for value in [role.deadline_us, role.stdout_cap, role.stderr_cap] {
+            bytes.push(u8::from(value.is_some()));
+            if let Some(value) = value {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        expected_bytes(
+            &mut bytes,
+            match role.seed {
+                cpforge::report::SeedMode::None => b"none",
+                cpforge::report::SeedMode::Env => b"env",
+                cpforge::report::SeedMode::Argv => b"argv",
+            },
+        );
     }
-    bytes.extend_from_slice(&0_u64.to_le_bytes());
-    bytes.extend_from_slice(&0_u64.to_le_bytes());
+    if selection_extension {
+        expected_bytes(&mut bytes, b"{\"kind\":\"tokens\"}");
+        bytes.extend_from_slice(&0_u64.to_le_bytes()); // Used named checkers.
+        bytes.extend_from_slice(&(ids.len() as u64).to_le_bytes());
+        for id in ids {
+            expected_bytes(&mut bytes, id.as_bytes());
+            expected_bytes(&mut bytes, b"null");
+        }
+        bytes.extend_from_slice(&0_u64.to_le_bytes()); // Groups.
+        bytes.extend_from_slice(&0_u64.to_le_bytes()); // Resolved assignments.
+    }
+    assert!(roles.iter().any(Option::is_some));
     Some(Sha256::digest(bytes).into())
+}
+
+fn expected_bytes(out: &mut Vec<u8>, value: &[u8]) {
+    out.extend_from_slice(&(value.len() as u64).to_le_bytes());
+    out.extend_from_slice(value);
+}
+
+fn expected_path(path: &Path) -> String {
+    path.components()
+        .map(|c| c.as_os_str().to_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn expected_stage(out: &mut Vec<u8>, stage: &cpforge::config::StagePlan) {
+    let cpforge::config::StageCommand::Argv(argv) = &stage.command else {
+        panic!("fixture must use an argv stage")
+    };
+    out.push(0);
+    out.extend_from_slice(&(argv.len() as u64).to_le_bytes());
+    for arg in argv {
+        expected_bytes(out, arg.unexpanded.to_str().unwrap().as_bytes());
+    }
+    assert!(matches!(stage.cwd.value, cpforge::config::Cwd::Run));
+    out.extend_from_slice(&[0, 0]);
+    assert!(stage.environment.is_empty());
+    out.extend_from_slice(&[0; 16]); // env_remove and env counts.
 }

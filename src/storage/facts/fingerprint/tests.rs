@@ -534,7 +534,7 @@ fn judge_independent_bytes_and_hash_vectors() {
 }
 
 #[test]
-fn ordinary_current_judge_matches_original_encoding_for_every_selection() {
+fn ordinary_current_judge_matches_original_encoding_of_used_roles_for_every_selection() {
     let f = Fixture::new();
     f.file("checker", b"checker bytes");
     f.file("validator", b"validator bytes");
@@ -573,7 +573,11 @@ fn ordinary_current_judge_matches_original_encoding_for_every_selection() {
         })
     });
     let original = judge_fingerprint(&check.report_config(), &roles).unwrap();
+    let without_checker =
+        judge_fingerprint(&check.report_config(), &[None, roles[1].clone(), None]).unwrap();
     assert!(original.is_some());
+    assert!(without_checker.is_some());
+    assert_ne!(original, without_checker);
     let selections = [
         check.clone(),
         check.selected(&[]),
@@ -582,13 +586,18 @@ fn ordinary_current_judge_matches_original_encoding_for_every_selection() {
     ];
     for mut selected in selections {
         selected.catalog_order = vec!["a".into(), "b".into()];
+        let expected = if selected.selected.as_ref().is_some_and(Vec::is_empty) {
+            without_checker
+        } else {
+            original
+        };
         for compare in [
             crate::config::Comparator::Tokens,
             crate::config::Comparator::Exact,
         ] {
             assert_eq!(
                 current_judge_fingerprint(Some(&selected), &f.0, &compare).unwrap(),
-                original
+                expected
             );
         }
     }

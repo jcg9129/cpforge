@@ -191,6 +191,73 @@ fn constructed_fact_and_current_status_match_committed_os_vectors() {
     f.status("unchanged", "unchanged");
 }
 
+#[test]
+fn empty_selection_fact_needs_no_checker_file_or_report_for_status() {
+    let f = Fixture::new();
+    let mut fact = fixed_fact();
+    fact.verdict = JobVerdict::NoTests;
+    // SHA-256 of the length-prefixed "cpf-fp-tests-v1" and a zero u64 count.
+    fact.tests = digest("61a1de80f741d158079768ac9f73b00ecbb6c53c665c5bcecb376da238a30973");
+    fact.judge = None;
+    f.write(".cpforge/facts/A/solution.toml", fact.encode());
+    assert_eq!(f.fact(), fact);
+    fs::remove_file(f.path("problems/A/checker.sh")).unwrap();
+    // The current catalog is nonempty; only the fact identifies its selection.
+    f.status("none", "tests_changed");
+    f.write("problems/A/tests.toml", "schema = 1\n");
+    f.status("none", "unchanged");
+    assert!(!f.path(".cpforge/runs").exists());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn ordinary_empty_selection_job_and_status_agree_with_and_without_validator() {
+    for validator in [false, true] {
+        let f = Fixture::new();
+        if validator {
+            f.problem(&format!("{CHECK}validator = {{ sources = ['validator.sh'], language = 'script', profile = 'simple' }}\n"));
+        }
+        let catalog = fs::read_to_string(f.path("problems/A/tests.toml")).unwrap();
+        f.write(
+            "problems/A/tests.toml",
+            catalog.replace("enabled = true", "enabled = false"),
+        );
+        // An unused checker must not be captured or resolved.
+        fs::remove_file(f.path("problems/A/checker.sh")).unwrap();
+        let output = f.command(&["test", "--json"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["result"]["verdict"], "no_tests");
+        assert!(report["tests"].as_array().unwrap().is_empty());
+        let roles = report["roles"].as_array().unwrap();
+        assert_eq!(roles.len(), usize::from(validator));
+        if validator {
+            assert_eq!(roles[0]["role"], "validator");
+        }
+        let fact = f.fact();
+        assert_eq!(fact.judge.is_some(), validator);
+        assert_eq!(
+            fact.judge.map(|hash| hex(&hash)),
+            report["fingerprints"]["judge"].as_str().map(str::to_owned)
+        );
+        let judge = if validator { "unchanged" } else { "none" };
+        f.status(judge, "unchanged");
+        let path = f
+            .path(".cpforge/runs")
+            .join(report["job"]["id"].as_str().unwrap())
+            .join("report.json");
+        fs::write(&path, b"{}\n").unwrap();
+        f.status(judge, "unchanged");
+        fs::remove_file(path).unwrap();
+        f.write("problems/A/tests.toml", catalog);
+        f.status(judge, "tests_changed");
+        if validator {
+            f.write("problems/A/validator.sh", "exit 1\n");
+            f.status("changed", "tests_changed");
+        }
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn real_simple_judge_fact_tracks_bytes_scoring_display_and_role_transitions() {
