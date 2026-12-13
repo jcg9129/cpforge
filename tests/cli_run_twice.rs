@@ -93,7 +93,11 @@ impl Fixture {
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn test(&self, code: i32) -> Value {
-        let output = self.run(&["test", "--json"], code);
+        self.test_env(&[], code)
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn test_env(&self, env: &[(&str, &str)], code: i32) -> Value {
+        let output = self.run_env(&["test", "--json"], env, code);
         cpforge::report::wire::read::read_document_kind(&output.stdout).unwrap();
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["outcome"], "finished");
@@ -119,7 +123,7 @@ const BRIDGE: &str =
 #[test]
 fn two_pass_refusals_happen_before_registration() {
     for (args, message) in [
-        (vec!["run", "--json"], "run-twice needs cpf test"),
+        (vec!["run"], "run-twice needs cpf test"),
         (vec!["stress", "--json"], "two-pass stress"),
         (
             vec![
@@ -191,11 +195,11 @@ fn custom_needs_build_alone_keeps_ordinary_command_semantics() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn full_passes_inject_last_and_use_fresh_empty_workspaces() {
-    let f = Fixture::new(
-        "[config.run]\nenv_remove=['CPF_RUN']\nenv={CPF_RUN='wrong'}",
-        SOLUTION,
-    );
-    let report = f.test(0);
+    let f = Fixture::new("", SOLUTION);
+    // The job baseline inherits cpf's environment (C §4.3 / E §2).
+    // Configuration cannot name reserved CPF_* variables, but injection must
+    // replace an inherited value independently for each fresh pass.
+    let report = f.test_env(&[("CPF_RUN", "x")], 0);
     assert_eq!(
         report["tests"][0]["passes"],
         serde_json::json!({"run1":0,"bridge":null,"run2":1})
@@ -434,7 +438,7 @@ fn compare_and_named_overrides_consume_run1_only_for_effective_checkers() {
     );
     let mut catalog = String::from("schema=1\n");
     for (id, override_value) in [
-        ("a", "check={compare='tokens'}"),
+        ("a", "check={compare={tokens=true}}"),
         ("b", "check={checker='named'}"),
         ("c", ""),
     ] {
@@ -469,14 +473,29 @@ fn bridge_startup_failure_is_infrastructure_and_skips_pass2() {
         "[check.run_twice]\nbridge={program='bridge',profile='testlib'}\n",
         SOLUTION,
     );
-    f.write("problems/p/bridge", b"\x7fELFbad");
+    // Malformed executable bytes can invoke a shell fallback on macOS and
+    // become a started judge failure. A missing shebang interpreter forces a
+    // creation failure on both supported Unix backends.
+    f.write("problems/p/bridge", "#!/cpf-missing-bridge-interpreter\n");
     let report = f.test(10);
     assert_eq!(report["executions"][1]["coverage"]["kind"], "not_started");
+    assert_eq!(
+        report["executions"][1]["coverage"]["reason"]["kind"],
+        "create_failed"
+    );
+    assert_eq!(
+        report["executions"][1]["summary"]["class"]["kind"],
+        "infrastructure"
+    );
     assert_eq!(
         report["executions"][2]["coverage"]["reason"],
         "not_eligible"
     );
     assert_eq!(report["tests"][0]["verdict"]["kind"], "infrastructure");
+    assert_eq!(report["tests"][0]["check"]["kind"], "not_admitted");
+    assert_eq!(report["tests"][0]["check"]["reason"], "run_not_eligible");
+    assert!(report["tests"][0]["judges"][0]["result"].is_null());
+    assert_eq!(report["result"]["verdict"], "infrastructure");
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

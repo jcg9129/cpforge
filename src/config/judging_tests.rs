@@ -1109,7 +1109,7 @@ fn two_pass_run1_requires_an_enabled_catalog_checker_and_stress_uses_main() {
         let main = "kind = 'run_twice'\n[check]\nkind = 'checker'\nchecker = {program = 'c', profile = 'simple'}\n[check.run_twice]\nchecker_run1 = true\n";
         for entries in [
             vec![],
-            vec![("a", true, "check = {compare = 'tokens'}")],
+            vec![("a", true, "check = {compare = {tokens = true}}")],
             vec![("a", false, "")],
         ] {
             let mut config = checked(main, platform);
@@ -1119,7 +1119,7 @@ fn two_pass_run1_requires_an_enabled_catalog_checker_and_stress_uses_main() {
         config
             .resolve_catalog(&catalog(&[
                 ("a", true, ""),
-                ("b", true, "check = {compare = 'tokens'}"),
+                ("b", true, "check = {compare = {tokens = true}}"),
             ]))
             .unwrap();
         let named = "kind = 'run_twice'\n[check.checkers.named]\nprogram = 'c'\nprofile = 'simple'\n[check.run_twice]\nchecker_run1 = true\n";

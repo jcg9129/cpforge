@@ -1041,25 +1041,51 @@ fn bridge_crashes_protocol_failures_and_infrastructure_are_distinct() {
             JudgeReason::PointsNotEnabled
         )
     );
+    let not_run = skipped(SkipReason::NotEligible);
+    let final_input = BatchInput {
+        solution: &not_run,
+        ..final_input
+    };
+    let not_started = |reason| JudgeInput {
+        execution: ExecutionResult {
+            coverage: Coverage::NotStarted { reason },
+            class: Some(RunClass::Infrastructure {
+                causes: InfrastructureCauses::new([InfrastructureCause::NotStarted { reason }]),
+            }),
+            invariant: None,
+        },
+        read: JudgeRead::Invalid(JudgeReason::ReportMissing),
+        ..judge()
+    };
     for bridge in [
         JudgeInput {
             read: JudgeRead::Io { os_error: Some(5) },
             ..judge()
         },
+        not_started(NotStartedReason::Setup),
+        not_started(NotStartedReason::CreateFailed),
         JudgeInput {
-            execution: ExecutionResult {
-                coverage: Coverage::NotStarted {
-                    reason: NotStartedReason::Setup,
-                },
-                class: Some(infra()),
-                invariant: None,
-            },
+            execution: started(infra()),
+            read: JudgeRead::Invalid(JudgeReason::ReportMissing),
             ..judge()
         },
     ] {
+        let (check, verdict) =
+            two_pass_outcome(&final_input, &success, Some(&bridge), [true, false, false]);
+        assert_eq!(verdict, TestVerdict::Infrastructure);
         assert_eq!(
-            two_pass_outcome(&final_input, &success, Some(&bridge), [true; 3]).1,
-            TestVerdict::Infrastructure
+            check.kind,
+            if matches!(bridge.read, JudgeRead::Io { .. }) {
+                CheckKind::CheckError { os_error: Some(5) }
+            } else {
+                CheckKind::NotAdmitted {
+                    reason: CheckNotAdmitted::RunNotEligible,
+                }
+            }
+        );
+        assert_eq!(
+            test_score(final_input.scoring, &verdict, None).unwrap(),
+            None
         );
     }
     let bridge = JudgeInput {
