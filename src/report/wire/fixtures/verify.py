@@ -1474,7 +1474,7 @@ def session_checker_coverage(fact):
 
 
 
-def verify_selected_judge_fingerprint():
+def verify_cli_judge_fingerprint():
     # Independent encoding for cli_judge_facts' build-free script checker.
     u = lambda n: n.to_bytes(8, "little")
     b = lambda text: u(len(text)) + text
@@ -1485,16 +1485,15 @@ def verify_selected_judge_fingerprint():
     data += u(1) + b(b"checker.sh") + u(0) + u(0) + b(b"script")
     data += bytes([0, 0, 0]) + u(2) + b(b"sh") + b(b"{source}")
     data += bytes([0, 0]) + u(0) + u(0) + bytes([0, 0, 0]) + b(b"none") + bytes([0, 0])
-    assert hashlib.sha256(data).hexdigest() == "5e996bb36d2abaa6678e56e54679dd5abfcc9300e986a9a20ffb1a9192a458ab"
-    data += b(b'{"kind":"tokens"}') + u(0) + u(1) + b(b"a") + b(b"null") + u(0) + u(0)
-    expected = "b1c4f39a2536ca5a474c9f4645aa996027ae6990a623788ea780a2b5e6122fd6"
+    # No groups, catalog overrides or named checkers: no selection-dependent extension.
+    expected = "5e996bb36d2abaa6678e56e54679dd5abfcc9300e986a9a20ffb1a9192a458ab"
     assert hashlib.sha256(data).hexdigest() == expected
     for platform in ["linux", "macos", "windows"]:
         fact = ROOT.parents[3] / "tests" / "fixtures" / "judge_facts" / (platform + ".toml")
         assert 'judge = "' + expected + '"' in fact.read_text()
-    print("selected judge fingerprint: independent byte/SHA-256 vector and three OS facts")
+    print("ordinary judge fingerprint: original byte/SHA-256 vector and three OS facts")
 
 
 if __name__ == "__main__":
     verify()
-    verify_selected_judge_fingerprint()
+    verify_cli_judge_fingerprint()

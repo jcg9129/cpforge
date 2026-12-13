@@ -457,8 +457,7 @@ fn problem_status(
             // Without groups, overrides or named checkers every selected test
             // uses the same roles, so the fingerprint does not depend on the
             // selection and needs no job report (config §9.1.3).
-            let selection_dependent =
-                check.grouped() || !check.overrides.is_empty() || !check.checkers.is_empty();
+            let selection_dependent = check.judge_selection_dependent();
             let ids = if selection_dependent {
                 let fact = result.fact.as_ref().ok_or("no fact selection")?;
                 let report = crate::report::wire::read::read_job_report(

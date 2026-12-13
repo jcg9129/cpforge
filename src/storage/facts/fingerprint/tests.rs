@@ -532,6 +532,68 @@ fn judge_independent_bytes_and_hash_vectors() {
         }
     }
 }
+
+#[test]
+fn ordinary_current_judge_matches_original_encoding_for_every_selection() {
+    let f = Fixture::new();
+    f.file("checker", b"checker bytes");
+    f.file("validator", b"validator bytes");
+    f.target("[check]\nkind = 'checker'\nchecker = { program = 'checker', profile = 'simple' }\nvalidator = { program = 'validator', profile = 'simple' }\n");
+    let loaded = load_config(&ConfigRequest {
+        environment: Environment::default(),
+        platform: Platform::host(),
+        current_dir: f.0.clone(),
+        config_path: Some(f.0.join("user.toml")),
+        workspace_root: Some(f.0.clone()),
+        problem_file: Some(f.0.join("problem.toml")),
+        ..ConfigRequest::default()
+    });
+    let check = loaded.judging().unwrap().unwrap();
+    let roles = [
+        (
+            check.checker.as_deref(),
+            "checker",
+            b"checker bytes".as_slice(),
+        ),
+        (
+            check.validator.as_deref(),
+            "validator",
+            b"validator bytes".as_slice(),
+        ),
+        (None, "", b"".as_slice()),
+    ]
+    .map(|(spec, path, contents)| {
+        spec.map(|spec| {
+            let mut role = JudgeFingerprintRole::from_spec(spec);
+            role.files.push(JudgeFingerprintFile {
+                path: path.into(),
+                copied_bytes: contents.to_vec(),
+            });
+            role
+        })
+    });
+    let original = judge_fingerprint(&check.report_config(), &roles).unwrap();
+    assert!(original.is_some());
+    let selections = [
+        check.clone(),
+        check.selected(&[]),
+        check.selected(&["a".parse().unwrap()]),
+        check.selected(&["b".parse().unwrap(), "a".parse().unwrap()]),
+    ];
+    for mut selected in selections {
+        selected.catalog_order = vec!["a".into(), "b".into()];
+        for compare in [
+            crate::config::Comparator::Tokens,
+            crate::config::Comparator::Exact,
+        ] {
+            assert_eq!(
+                current_judge_fingerprint(Some(&selected), &f.0, &compare).unwrap(),
+                original
+            );
+        }
+    }
+}
+
 #[test]
 fn judge_role_presence_profiles_files_lists_and_overrides_are_covered() {
     let f = Fixture::new();

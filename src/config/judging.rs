@@ -124,6 +124,9 @@ impl CheckConfig {
         matches!(&self.scoring.value, ScoringConfig::Groups)
             || matches!(&self.scoring.value, ScoringConfig::Points(p) if p.aggregation.value == Aggregation::Groups)
     }
+    pub(crate) fn judge_selection_dependent(&self) -> bool {
+        self.grouped() || !self.overrides.is_empty() || !self.checkers.is_empty()
+    }
     pub fn selected(&self, ids: &[crate::names::Identifier]) -> Self {
         let mut selected = self.clone();
         selected.selected = Some(ids.iter().map(ToString::to_string).collect());
@@ -134,10 +137,11 @@ impl CheckConfig {
     }
     pub fn main_used(&self) -> bool {
         self.checker.is_some()
-            && self
-                .selected
-                .as_ref()
-                .is_none_or(|ids| ids.iter().any(|id| !self.overrides.contains_key(id)))
+            && (!self.judge_selection_dependent()
+                || self
+                    .selected
+                    .as_ref()
+                    .is_none_or(|ids| ids.iter().any(|id| !self.overrides.contains_key(id))))
     }
     pub fn named_used(&self, name: &str) -> bool {
         self.selected.as_ref().is_none_or(|ids| {

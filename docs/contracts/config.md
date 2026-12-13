@@ -1396,7 +1396,13 @@ rows. Main/named checker role presence means used by a selected test;
 unused checkers' files are not read. Before the appended lists, include the
 length-prefixed canonical `target.compare` bytes so the problem default
 comparator also participates when groups/overrides create a fingerprint.
-A comparison-only job with groups or overrides also has a judge fingerprint (not null). With no selection,
+The selection-dependent extension (`target.compare` bytes and all appended
+lists) is encoded only when the problem configuration has groups, at least
+one per-test override in the catalog, or at least one named checker;
+otherwise the encoding is exactly the original main-checker/validator/interactor
+role encoding, independent of selection (including an empty selection), and
+`cpf status` computes it without a job report.
+A comparison-only job with groups or overrides also has a judge fingerprint (not null). For a selection-dependent fingerprint, with no selection,
 `cpf status` reads selected ids from the fact's associated valid job report,
 if available, against the current catalog; a missing report/id or unusable
 selection makes the current selection-dependent fingerprint uncomputable

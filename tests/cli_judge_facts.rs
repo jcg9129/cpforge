@@ -165,7 +165,7 @@ fn fixed_fact() -> FactRecord {
         source: digest("dda68485ef21c922f97824c73db1de375ecdca1b06fac8037083126e7846deee"),
         tests: digest("cdec1c4525aea3048b60abe53bb7de69ed0a2e122a7f3c24c90053ff8d8d1587"),
         judge: Some(digest(
-            "b1c4f39a2536ca5a474c9f4645aa996027ae6990a623788ea780a2b5e6122fd6",
+            "5e996bb36d2abaa6678e56e54679dd5abfcc9300e986a9a20ffb1a9192a458ab",
         )),
         capture_check: CaptureCheck::Checked,
     }
@@ -187,22 +187,8 @@ fn constructed_fact_and_current_status_match_committed_os_vectors() {
     f.write(".cpforge/facts/A/solution.toml", fact.encode());
     assert_eq!(f.fact(), fact);
     let output = f.ok(&["status", "--json"]);
-    let actual: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let mut expected: Value = serde_json::from_slice(GOLDEN_STATUS).unwrap();
-    expected["problems"][0]["targets"][0]["judge"] = "unknown".into();
-    expected["problems"][0]["diagnostics"] = actual["problems"][0]["diagnostics"].clone();
-    assert_eq!(actual, expected);
-    assert!(
-        actual["problems"][0]["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d
-                .as_str()
-                .unwrap()
-                .contains("current judge not fingerprintable"))
-    );
-    f.status("unknown", "unchanged");
+    bytes_equal(&output.stdout, GOLDEN_STATUS);
+    f.status("unchanged", "unchanged");
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -258,6 +244,67 @@ fn validator_changes_and_unreadable_role_have_independent_judge_status() {
                 .contains("current judge not fingerprintable")),
         "{status}"
     );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn ordinary_judge_is_selection_independent_and_needs_no_report() {
+    let f = Fixture::new();
+    f.write("problems/A/tests.toml", "schema=1\n[[test]]\nid='a'\ninput='tests/a.in'\nanswer='tests/a.ans'\norigin='custom'\nenabled=true\n[[test]]\nid='b'\ninput='tests/b.in'\nanswer='tests/b.ans'\norigin='custom'\nenabled=true\n");
+    f.write("problems/A/tests/b.in", "input b\n");
+    f.write("problems/A/tests/b.ans", "answer b\n");
+    f.judged_job();
+    let full = f.fact().judge;
+    let output = f.ok(&["test", "--case", "a", "--json"]);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["tests"].as_array().unwrap().len(), 1);
+    assert_eq!(f.fact().judge, full);
+    let job = report["job"]["id"].as_str().unwrap();
+    let path = f.path(".cpforge/runs").join(job).join("report.json");
+    fs::write(&path, b"{}\n").unwrap();
+    f.status("unchanged", "tests_changed");
+    fs::remove_file(path).unwrap();
+    f.status("unchanged", "tests_changed");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn each_selection_dependent_feature_requires_a_usable_report() {
+    for feature in ["groups", "override", "named"] {
+        let f = Fixture::new();
+        match feature {
+            "groups" => f.problem(&format!(
+                "{}[[check.groups]]\nname='g'\npoints=10\ntests=['*']\n",
+                CHECK.replace("scale = 100", "scale = 100, aggregation = 'groups'")
+            )),
+            "override" => {
+                // Even an override outside the job's selection enables the extension.
+                f.write("problems/A/tests.toml", "schema=1\n[[test]]\nid='a'\ninput='tests/a.in'\nanswer='tests/a.ans'\norigin='custom'\nenabled=true\n[[test]]\nid='b'\ninput='tests/b.in'\nanswer='tests/b.ans'\norigin='custom'\nenabled=true\ncheck={compare={tokens=true}}\n");
+                f.write("problems/A/tests/b.in", "input b\n");
+                f.write("problems/A/tests/b.ans", "answer b\n");
+            }
+            "named" => f.problem(&format!(
+                "{CHECK}[check.checkers.unused]\nprogram='missing-unused'\nprofile='simple'\n"
+            )),
+            _ => unreachable!(),
+        }
+        let (report, comparison) = if feature == "override" {
+            let output = f.ok(&["test", "--case", "a", "--json"]);
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["tests"].as_array().unwrap().len(), 1);
+            assert!(f.fact().judge.is_some());
+            (report, "tests_changed")
+        } else {
+            (f.judged_job(), "unchanged")
+        };
+        f.status("unchanged", comparison);
+        let job = report["job"]["id"].as_str().unwrap();
+        let path = f.path(".cpforge/runs").join(job).join("report.json");
+        fs::write(&path, b"{}\n").unwrap();
+        f.status("unknown", comparison);
+        fs::remove_file(path).unwrap();
+        f.status("unknown", comparison);
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

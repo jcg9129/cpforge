@@ -341,6 +341,11 @@ pub(crate) fn selected_judge_fingerprint(
             out.write_all(&[0])?;
         }
     }
+    // Ordinary problems retain the original role-only encoding, even when
+    // their selected test list is empty.
+    if !check.judge_selection_dependent() {
+        return Ok(Some(hash.0.finalize().into()));
+    }
     bytes(
         out,
         &wire::encode_fingerprint_comparator(compare).map_err(error)?,
