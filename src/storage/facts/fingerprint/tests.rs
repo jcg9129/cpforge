@@ -604,6 +604,101 @@ fn ordinary_current_judge_matches_original_encoding_of_used_roles_for_every_sele
 }
 
 #[test]
+fn comparison_only_unselected_override_fingerprints_default_comparator() {
+    let f = Fixture::new();
+    let check = selected_comparison_check(&f, "", "check = { compare = { tokens = true } }");
+    assert!(check.effective_override("a").is_none());
+    assert!(check.effective_override("b").is_some());
+    assert!(check.judge_selection_dependent());
+    let tokens = comparison_judge_fingerprint(&f, &check, &crate::config::Comparator::Tokens);
+    let exact = comparison_judge_fingerprint(&f, &check, &crate::config::Comparator::Exact);
+    assert!(tokens.is_some());
+    assert!(exact.is_some());
+    assert_ne!(tokens, exact);
+}
+
+#[test]
+fn comparison_only_unused_named_checker_fingerprints_default_comparator() {
+    let f = Fixture::new();
+    let check = selected_comparison_check(
+        &f,
+        "[check.checkers.unused]\nprogram = 'missing-unused'\nprofile = 'simple'\n",
+        "",
+    );
+    assert!(check.overrides.is_empty());
+    assert!(!check.named_used("unused"));
+    assert!(check.judge_selection_dependent());
+    let tokens = comparison_judge_fingerprint(&f, &check, &crate::config::Comparator::Tokens);
+    let exact = comparison_judge_fingerprint(&f, &check, &crate::config::Comparator::Exact);
+    assert!(tokens.is_some());
+    assert!(exact.is_some());
+    assert_ne!(tokens, exact);
+}
+
+#[test]
+fn ordinary_comparison_only_judge_fingerprint_remains_null() {
+    let f = Fixture::new();
+    let check = selected_comparison_check(&f, "", "");
+    assert!(!check.judge_selection_dependent());
+    for compare in [
+        crate::config::Comparator::Tokens,
+        crate::config::Comparator::Exact,
+    ] {
+        assert_eq!(comparison_judge_fingerprint(&f, &check, &compare), None);
+    }
+}
+
+fn selected_comparison_check(
+    f: &Fixture,
+    declaration: &str,
+    unselected_override: &str,
+) -> crate::config::CheckConfig {
+    f.target(declaration);
+    f.file(
+        "tests.toml",
+        format!(
+            "schema = 1\n[[test]]\nid = 'a'\ninput = 'tests/a.in'\nanswer = 'tests/a.ans'\norigin = 'custom'\nenabled = true\n[[test]]\nid = 'b'\ninput = 'tests/b.in'\nanswer = 'tests/b.ans'\norigin = 'custom'\nenabled = true\n{unselected_override}\n"
+        )
+        .as_bytes(),
+    );
+    let tests = f.0.join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    for name in ["a.in", "a.ans", "b.in", "b.ans"] {
+        fs::write(tests.join(name), b"test bytes").unwrap();
+    }
+    let loaded = load_config(&ConfigRequest {
+        environment: Environment::default(),
+        platform: Platform::host(),
+        current_dir: f.0.clone(),
+        config_path: Some(f.0.join("user.toml")),
+        workspace_root: Some(f.0.clone()),
+        problem_file: Some(f.0.join("problem.toml")),
+        ..ConfigRequest::default()
+    });
+    let mut check = loaded.judging().unwrap().unwrap().clone();
+    check
+        .resolve_catalog(&TestStore::new(f.0.clone()).catalog().unwrap())
+        .unwrap();
+    check.selected(&["a".parse().unwrap()])
+}
+
+fn comparison_judge_fingerprint(
+    f: &Fixture,
+    check: &crate::config::CheckConfig,
+    compare: &crate::config::Comparator,
+) -> Option<[u8; 32]> {
+    assert!(!check.has_roles());
+    assert_eq!(
+        crate::storage::inputs::roles::declarations(check).count(),
+        0
+    );
+    let frozen = selected_judge_fingerprint(check, compare, &[]).unwrap();
+    let current = current_judge_fingerprint(Some(check), &f.0, compare).unwrap();
+    assert_eq!(frozen, current);
+    frozen
+}
+
+#[test]
 fn judge_role_presence_profiles_files_lists_and_overrides_are_covered() {
     let f = Fixture::new();
     let role = judge_role(&f);

@@ -320,7 +320,7 @@ pub(crate) fn selected_judge_fingerprint(
         .filter(|id| selected.contains(id.as_str()))
         .map(|id| (id, check.overrides.get(id)))
         .collect();
-    if roles.is_empty() && !check.grouped() && overrides.iter().all(|(_, v)| v.is_none()) {
+    if roles.is_empty() && !check.judge_selection_dependent() {
         return Ok(None);
     }
     let mut hash = HashWriter(Sha256::new());
