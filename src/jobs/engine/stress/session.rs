@@ -119,6 +119,7 @@ pub(super) async fn run(
     };
     let mut session = Box::new(e::interactive_job::StressSession {
         iteration: run.id.iteration,
+        shrink: run.id.shrink,
         roles,
         assets: [
             assets[roles[1].index()].clone(),

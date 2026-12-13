@@ -874,9 +874,12 @@ soon as one attempt at this size matches** (further seeds at a matched
 size cannot improve the declared-size order). A phase-1 match starts
 refinement when eligible; a refinement match ends the schedule. If every
 seed is a non-match, proceed to the next size in that phase. Extra seed j,
-from 1, is the first eight SHA-256 bytes as little-endian `u64` of the
-length-prefixed ASCII `cpf-shrink-seed-v1`, original generator seed u64, size u64 and j u64,
-with §3.2 framing. Repeated seed values are still attempts and recorded.
+from 1, is the first eight SHA-256 bytes as little-endian `u64` over the
+bytes `"cpf-shrink-seed-v1"`, `0x00`, then the original generator seed,
+the size and j, each as a little-endian `u64` (§3.2's framing). Vectors
+(seed, size, j → extra seed): (0, 1, 1) → 6149183078962542090,
+(17, 96, 1) → 7127281483964224965, (17, 96, 2) → 463221069292340194,
+(2^64−1, 2^63−1, 64) → 10433106933380709408. Repeated seed values are still attempts and recorded.
 Derived interactor/solution seeds use §3.2 with **that attempt's** generator
 seed. A passing size never excludes any smaller scheduled size. This is
 a bounded size-guided search, not a minimiser or a defect-identity test.

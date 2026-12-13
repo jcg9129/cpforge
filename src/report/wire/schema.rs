@@ -817,6 +817,7 @@ pub(super) fn warning(v: &Warning) -> Result<Value> {
         _ => {}
     }
     let (kind, mut fields) = match &v.kind {
+        WarningKind::ShrinkOriginalNotSaved => ("shrink_original_not_saved", Vec::new()),
         WarningKind::SubmitTestDir => ("submit_test_dir", vec![("detail", s("leftover"))]),
         WarningKind::ToolUnpinned => ("tool_unpinned", Vec::new()),
         WarningKind::Clipboard(value) => (

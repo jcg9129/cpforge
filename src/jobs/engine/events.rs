@@ -14,6 +14,34 @@ pub const EVENT_BOUND: usize = 9 * 1024;
 
 #[derive(Clone, Debug)]
 pub enum EventPayload {
+    ShrinkStarted {
+        from: super::stress::ShrinkTuple,
+        budget: super::stress::ShrinkBudget,
+    },
+    ShrinkAttemptStarted {
+        attempt: u32,
+        size: u64,
+        seed: u64,
+        seeds: Option<crate::report::SessionSeeds>,
+    },
+    ShrinkAttemptFinished {
+        attempt: u32,
+        decision: super::stress::BatchDecision,
+        candidate_verdict: Option<&'static str>,
+        predicate: bool,
+    },
+    ShrinkFinished {
+        shrink: Box<super::stress::ShrinkReport>,
+    },
+    ShrinkRunStarted {
+        run: super::stress::IterationRunId,
+        stage: Stage,
+        digest: Option<[u8; 32]>,
+    },
+    ShrinkRunFinished {
+        run: super::stress::IterationRunId,
+        summary: Arc<RunSummary>,
+    },
     IterationStarted {
         iteration: u64,
         seed: u64,
@@ -58,6 +86,30 @@ pub enum EventPayload {
         done: u32,
         total: u32,
     },
+}
+
+impl EventPayload {
+    pub(super) fn stress_run_started(
+        run: super::stress::IterationRunId,
+        stage: Stage,
+        digest: Option<[u8; 32]>,
+    ) -> Self {
+        if run.shrink {
+            Self::ShrinkRunStarted { run, stage, digest }
+        } else {
+            Self::IterationRunStarted { run, stage, digest }
+        }
+    }
+    pub(super) fn stress_run_finished(
+        run: super::stress::IterationRunId,
+        summary: Arc<RunSummary>,
+    ) -> Self {
+        if run.shrink {
+            Self::ShrinkRunFinished { run, summary }
+        } else {
+            Self::IterationRunFinished { run, summary }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

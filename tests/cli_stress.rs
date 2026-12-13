@@ -1878,3 +1878,6 @@ fn saved_argv_and_build_identities_match_frozen_specs() {
 
 #[path = "cli_stress/interactive.rs"]
 mod interactive;
+
+#[path = "cli_stress/shrink.rs"]
+mod shrink;

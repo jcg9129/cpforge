@@ -959,7 +959,7 @@ impl Persistence for JobPersistence {
         Box::pin(async move {
             self.iteration_start.get_or_insert(self.pending.len());
             self.iteration_runs.push((artifact.id, artifact.digest));
-            let prefix = PathBuf::from("iterations").join(artifact.id.to_string());
+            let prefix = artifact.id.directory(std::path::Path::new(""));
             let writable = artifact.writable && Arc::ptr_eq(&artifact.owner, &self._owner);
             let mut metadata = artifact.metadata.take().filter(|_| writable);
             // Retain the entire MiB until its three writes have settled. The

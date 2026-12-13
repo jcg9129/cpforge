@@ -14,6 +14,8 @@ use crate::report::{self as r, Coverage, RunClass};
 /// argument (stress §§3.1-3.2), so a generator template carries no seed.
 #[derive(Debug)]
 pub struct StressRequest {
+    pub size: Option<(u64, u64)>,
+    pub shrink: Option<ShrinkBudget>,
     pub two_pass: Option<Box<crate::config::RunTwiceSettings>>,
     pub answer_none: bool,
     pub interactive: Option<Box<crate::config::CheckConfig>>,
@@ -67,6 +69,8 @@ impl StressRequest {
     ) -> Self {
         Self {
             templates,
+            size: None,
+            shrink: None,
             two_pass: None,
             answer_none: false,
             interactive: None,
@@ -95,6 +99,7 @@ impl StressRequest {
 pub(crate) struct IterationExecution {
     pub id: IterationRunId,
     pub seed: u64,
+    pub size: Option<u64>,
     pub validator_profile: r::JudgeProfile,
     pub checker_profile: r::JudgeProfile,
     pub checker_run1: bool,
@@ -153,6 +158,25 @@ impl<'probe> Engine<'probe> {
                 return Err(PlanError::InvalidIteration);
             }
         }
+        if request.shrink.is_some_and(|budget| {
+            !(1..=1000).contains(&budget.attempts)
+                || budget.extra_seeds > 64
+                || budget.time.is_zero()
+        }) || (request.shrink.is_some()
+            && (request.size.is_none()
+                || !matches!(
+                    request.schedule,
+                    Schedule::Search {
+                        keep_going: false,
+                        ..
+                    }
+                )))
+            || request
+                .size
+                .is_some_and(|(min, max)| min == 0 || min > max || max > i64::MAX as u64)
+        {
+            return Err(PlanError::InvalidIteration);
+        }
         let mut engine = Self::with_cancellation(
             ready,
             JobRequest::Test {
@@ -192,6 +216,8 @@ impl e::Context<'_> {
     ) -> Result<StressReport, AdmissionError> {
         let StressRequest {
             mut saver,
+            size,
+            shrink,
             two_pass,
             answer_none,
             interactive,
@@ -244,16 +270,76 @@ impl e::Context<'_> {
         report.interactive = interactive.is_some();
         report.two_pass = two_pass.is_some();
         report.replay = replay;
+        let mut shrinking: Option<ShrinkSearch> = None;
+        let mut search_counters = None;
+        let mut best_runs = Vec::new();
+        let mut best_summary: Option<super::shrink::AttemptSummary> = None;
+        let mut shrink_size = None;
+        let mut attempt_counted = false;
         let mut progress_at = Instant::now();
         let mut unverified = 0u32;
         // No directory or run of a later iteration is instantiated in advance.
         // mkdir of this fixed parent is safe even if admission stops at zero.
         let _ = std::fs::create_dir(self.dir.join("iterations"));
         loop {
+            if let Some(search) = &mut shrinking {
+                let interrupted = if matches!(
+                    admission.previous_stop,
+                    Some(StopReason::Infrastructure | StopReason::AdmissionClosed)
+                ) {
+                    admission.previous_stop.map(StopReason::token)
+                } else if self.cancel.lock().intent.is_some() {
+                    Some("cancelled")
+                } else {
+                    admission.previous_stop.and_then(|stop| match stop {
+                        StopReason::Infrastructure => Some("infrastructure"),
+                        StopReason::AdmissionClosed => Some("admission_closed"),
+                        StopReason::CleanupFailed => Some("cleanup_failed"),
+                        StopReason::Cancelled => Some("cancelled"),
+                        _ => None,
+                    })
+                };
+                match search.next(admission.clock.now(), interrupted) {
+                    Ok((attempt, attempt_size, seed)) => {
+                        admission.shrink_attempt(attempt, seed);
+                        shrink_size = Some(attempt_size);
+                        attempt_counted = false;
+                    }
+                    Err(stop) => {
+                        search.report.stop = stop;
+                        search.report.elapsed =
+                            admission.clock.now().saturating_sub(search.started);
+                        report.stop = Stop {
+                            reason: match stop {
+                                "cancelled" => StopReason::Cancelled,
+                                "infrastructure" => StopReason::Infrastructure,
+                                "admission_closed" => StopReason::AdmissionClosed,
+                                "cleanup_failed" => StopReason::CleanupFailed,
+                                _ => StopReason::Failure,
+                            },
+                            iteration: Some(search.report.original.iteration),
+                        };
+                        report.shrink = Some(search.report.clone());
+                        self.events.offer(EventPayload::ShrinkFinished {
+                            shrink: Box::new(search.report.clone()),
+                        });
+                        break;
+                    }
+                }
+            }
+            let admission_at = admission.clock.now();
             let mut live = match admission.admit() {
                 Ok(live) => live,
                 Err(stop) => {
                     report.stop = stop;
+                    if let Some(search) = &mut shrinking {
+                        search.report.stop = stop.reason.token();
+                        search.report.elapsed = admission_at.saturating_sub(search.started);
+                        report.shrink = Some(search.report.clone());
+                        self.events.offer(EventPayload::ShrinkFinished {
+                            shrink: Box::new(search.report.clone()),
+                        });
+                    }
                     break;
                 }
             };
@@ -261,17 +347,23 @@ impl e::Context<'_> {
             let seed = live.seed();
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             let session_seeds = interactive.as_ref().map(|config| {
-                recorded_seeds
-                    .clone()
-                    .unwrap_or_else(|| super::session::seeds(config, seed))
+                if shrinking.is_some() {
+                    super::session::seeds(config, seed)
+                } else {
+                    recorded_seeds
+                        .clone()
+                        .unwrap_or_else(|| super::session::seeds(config, seed))
+                }
             });
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             let session_seeds = recorded_seeds.clone();
-            self.events.offer(EventPayload::IterationStarted {
-                iteration: k,
-                seed,
-                seeds: session_seeds.clone(),
-            });
+            if shrinking.is_none() {
+                self.events.offer(EventPayload::IterationStarted {
+                    iteration: k,
+                    seed,
+                    seeds: session_seeds.clone(),
+                });
+            }
             let mut finalized_at = tokio::time::Instant::now();
             let mut runs = Vec::with_capacity(5);
             let mut evidence = Vec::with_capacity(5);
@@ -292,6 +384,18 @@ impl e::Context<'_> {
                 validated: None,
             };
             while let Some(run) = live.admit_run()? {
+                if let Some(search) = &mut shrinking {
+                    if !attempt_counted {
+                        search.admitted();
+                        attempt_counted = true;
+                        self.events.offer(EventPayload::ShrinkAttemptStarted {
+                            attempt: k as u32,
+                            size: shrink_size.expect("attempt size"),
+                            seed,
+                            seeds: session_seeds.clone(),
+                        });
+                    }
+                }
                 let role = run.id.role;
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let Some(config) = interactive
@@ -368,7 +472,9 @@ impl e::Context<'_> {
                         {
                             unverified = unverified.saturating_add(1);
                         }
-                        report.fold_run(role, execution)?;
+                        if shrinking.is_none() {
+                            report.fold_run(role, execution)?;
+                        }
                         super::report::run_warnings(details, retirement.id, execution);
                         diagnostics.push((
                             role,
@@ -502,6 +608,7 @@ impl e::Context<'_> {
                 let mut iteration = Some(IterationExecution {
                     id: run.id,
                     seed: run.seed,
+                    size: shrink_size.or(size.map(|(_, max)| max)),
                     validator_profile,
                     checker_profile,
                     checker_run1: two_pass.as_ref().is_some_and(|r| r.checker_run1),
@@ -705,7 +812,9 @@ impl e::Context<'_> {
                     gate,
                     retention_refused: refused,
                 })?;
-                report.fold_run(role, &execution)?;
+                if shrinking.is_none() {
+                    report.fold_run(role, &execution)?;
+                }
                 super::report::run_warnings(details, run.id, &execution);
                 if matches!(retirement.record.as_ref(), ExecutionRecord::Started(root)
                     if matches!(root.termination.cleanup, crate::supervisor::Cleanup::Unverified { .. }))
@@ -820,13 +929,31 @@ impl e::Context<'_> {
                 iteration: k,
                 step: RetirementStep::Fold,
             });
-            report.fold(k, seed, decision, diagnostic);
+            if shrinking.is_none() {
+                report.fold(k, seed, decision, diagnostic);
+            }
             #[cfg(any(test, feature = "storage-test-hooks"))]
             self.phase_point(Point::StressRetire {
                 iteration: k,
                 step: RetirementStep::Disposition,
             });
-            let lease = live.begin_retirement(decision.class)?;
+            let input_bytes = outputs[BatchRole::Generator.index()]
+                .as_ref()
+                .map(|(_, bytes)| *bytes);
+            let predicate = shrinking
+                .as_ref()
+                .is_some_and(|search| search.predicate(decision));
+            let mut keep_best = false;
+            if let Some(search) = &shrinking {
+                keep_best = attempt_counted
+                    && predicate
+                    && (shrink_size.expect("size"), input_bytes.unwrap_or(0))
+                        < (search.report.to.size, search.report.to.bytes);
+            }
+            let mut lease = live.begin_retirement(decision.class)?;
+            if shrinking.is_some() {
+                lease.retain_shrink_best(keep_best);
+            }
             if let Some(replay) = &mut report.replay {
                 replay.reproduced = decision.class.token() == replay.original_class;
             }
@@ -865,12 +992,14 @@ impl e::Context<'_> {
             {
                 saver.iteration(super::promotion::SavingIteration {
                     decision,
+                    size: size.map(|(_, max)| max),
+                    candidate_verdict: super::shrink::candidate_verdict(decision),
                     seed,
                     start: match schedule {
                         Schedule::Search { start_seed, .. } => start_seed,
                         Schedule::Replay { seed, .. } => seed,
                     },
-                    seeds: delivered_seeds,
+                    seeds: delivered_seeds.clone(),
                     answer: if two_pass.is_some() {
                         passes.oracle_success
                     } else {
@@ -906,11 +1035,138 @@ impl e::Context<'_> {
             });
             #[cfg(feature = "storage-test-hooks")]
             crate::storage::crash::stress_retired(k, self.owner.directory());
-            if decision.class.failing() || progress_at.elapsed() >= Duration::from_millis(250) {
+            if shrinking.is_none()
+                && (decision.class.failing() || progress_at.elapsed() >= Duration::from_millis(250))
+            {
                 if let Some(progress) = &self.progress {
                     progress.offer(&format!("iteration {k}: {}", decision.class.token()));
                 }
                 progress_at = Instant::now();
+            }
+            if let Some(search) = &mut shrinking {
+                super::report::persistence_warnings(details, &result.records);
+                let cleanup_failed = !result.cleanup_failed.paths.is_empty()
+                    || result.cleanup_failed.paths_dropped != 0;
+                let staged = keep_best
+                    && !result.kept.is_empty()
+                    && !cleanup_failed
+                    && result.records.iter().all(|run| {
+                        run.record.path.is_some()
+                            && run.spec.path.is_some()
+                            && run.cleanup.path.is_some()
+                            && !run.uncertain.contains(&true)
+                            && !run.cleanup_pending.contains(&true)
+                    });
+                if staged {
+                    let cleared = best_summary
+                        .as_mut()
+                        .map(|summary| summary.clear_records(self))
+                        .transpose();
+                    if let Err(stop) = cleared {
+                        admission.previous_stop = Some(stop);
+                    } else if !super::shrink::remove_best(
+                        &mut best_runs,
+                        self.owner.directory(),
+                        self.budget,
+                        hooks,
+                    ) {
+                        admission.previous_stop = Some(StopReason::CleanupFailed);
+                        for (path, _) in &best_runs {
+                            report
+                                .cleanup_failed
+                                .push(path.strip_prefix(self.dir).unwrap_or(path).to_owned());
+                        }
+                    }
+                    best_runs.extend(result.kept);
+                }
+                if attempt_counted {
+                    search.completed(
+                        ShrinkTuple {
+                            seed,
+                            size: shrink_size.expect("size"),
+                            bytes: input_bytes.unwrap_or(0),
+                        },
+                        predicate && (!keep_best || staged),
+                        decision.class == IterationClass::Passed,
+                    );
+                    if keep_best && !staged {
+                        admission.previous_stop = Some(StopReason::Infrastructure);
+                    }
+                    match super::shrink::write_summary(
+                        self,
+                        k as u32,
+                        seed,
+                        shrink_size.expect("size"),
+                        delivered_seeds.as_ref(),
+                        decision,
+                        predicate,
+                        input_bytes,
+                        &evidence,
+                        if staged { &result.records } else { &[] },
+                    ) {
+                        Ok(summary) => {
+                            if staged {
+                                best_summary = Some(summary);
+                            }
+                        }
+                        Err(stop) => {
+                            if !matches!(
+                                admission.previous_stop,
+                                Some(StopReason::Infrastructure | StopReason::AdmissionClosed)
+                            ) && (matches!(
+                                stop,
+                                StopReason::Infrastructure | StopReason::AdmissionClosed
+                            ) || admission.previous_stop.is_none())
+                            {
+                                admission.previous_stop = Some(stop);
+                            }
+                        }
+                    }
+                    self.events.offer(EventPayload::ShrinkAttemptFinished {
+                        attempt: k as u32,
+                        decision,
+                        candidate_verdict: super::shrink::candidate_verdict(decision),
+                        predicate,
+                    });
+                }
+                if cleanup_failed {
+                    report.cleanup_failed = result.cleanup_failed;
+                    if !matches!(
+                        admission.previous_stop,
+                        Some(StopReason::Infrastructure | StopReason::AdmissionClosed)
+                    ) {
+                        admission.previous_stop = Some(StopReason::CleanupFailed);
+                    }
+                }
+                // Attempt classes never enter the search aggregates. Preserve
+                // their ordinary exit precedence even when retirement itself
+                // also failed, or cancellation arrived during retirement.
+                match decision.class {
+                    IterationClass::Infrastructure => {
+                        admission.previous_stop = Some(if decision.reason == "retention_budget" {
+                            StopReason::AdmissionClosed
+                        } else {
+                            StopReason::Infrastructure
+                        });
+                    }
+                    IterationClass::Cancelled
+                        if !matches!(
+                            admission.previous_stop,
+                            Some(StopReason::Infrastructure | StopReason::AdmissionClosed)
+                        ) =>
+                    {
+                        admission.previous_stop = Some(StopReason::Cancelled);
+                    }
+                    _ => {}
+                }
+                if !attempt_counted && admission.previous_stop.is_none() {
+                    admission.previous_stop = Some(StopReason::Cancelled);
+                }
+                search.report.elapsed = admission.clock.now().saturating_sub(search.started);
+                self.runs.borrow_mut().clear();
+                self.frozen_outputs.borrow_mut().clear();
+                tokio::task::yield_now().await;
+                continue;
             }
             let id = FailureId {
                 epoch: self.sequence.0.clone(),
@@ -938,6 +1194,61 @@ impl e::Context<'_> {
                 decision,
                 saved,
             });
+            if decision.class == IterationClass::CandidateFailure {
+                if let Some(budget) = shrink {
+                    let original = report.failures.last();
+                    if let Some(original) =
+                        original.filter(|failure| failure.saved == SaveOutcome::Promoted)
+                    {
+                        let (min, max) = size.ok_or(AdmissionError::State)?;
+                        let tuple = ShrinkTuple {
+                            seed,
+                            size: max,
+                            bytes: input_bytes.ok_or(AdmissionError::State)?,
+                        };
+                        let mut search = ShrinkSearch::new(
+                            min,
+                            tuple,
+                            original.id.clone(),
+                            super::shrink::candidate_verdict(decision).expect("candidate verdict"),
+                            budget,
+                            admission.clock.now(),
+                        );
+                        search.report.original_binaries = original.binaries;
+                        if let Some(problem) = self.problem {
+                            search.report.original_path = problem
+                                .dir
+                                .strip_prefix(self.workspace)
+                                .map_err(|_| AdmissionError::State)?
+                                .join("stress")
+                                .join("failures")
+                                .join(original.id.to_string());
+                        }
+                        self.events.offer(EventPayload::ShrinkStarted {
+                            from: tuple,
+                            budget,
+                        });
+                        search_counters = Some(admission.counters());
+                        shrinking = Some(search);
+                        // The original failure is the reason ordinary search stopped.
+                        if admission.previous_stop == Some(StopReason::Failure) {
+                            admission.previous_stop = None;
+                        }
+                        if std::fs::create_dir(self.dir.join("shrink")).is_err() {
+                            admission.previous_stop = Some(StopReason::Infrastructure);
+                        }
+                    } else {
+                        e::warnings::push(
+                            details,
+                            WireWarning {
+                                kind: WarningKind::ShrinkOriginalNotSaved,
+                                message: "shrinking skipped: original failure was not promoted"
+                                    .into(),
+                            },
+                        );
+                    }
+                }
+            }
             // No iteration evidence is retained in the ordinary execution maps.
             self.runs.borrow_mut().clear();
             self.frozen_outputs.borrow_mut().clear();
@@ -954,7 +1265,7 @@ impl e::Context<'_> {
                 },
             );
         }
-        report.counters = admission.counters();
+        report.counters = search_counters.unwrap_or_else(|| admission.counters());
         Ok(report)
     }
 }

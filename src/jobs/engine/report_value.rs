@@ -67,6 +67,7 @@ pub struct Hook {
 }
 #[derive(Clone, Debug)]
 pub enum WarningKind {
+    ShrinkOriginalNotSaved,
     SubmitTestDir,
     ToolUnpinned,
     Clipboard(crate::submit::clipboard::Clipboard),

@@ -529,6 +529,65 @@ def verify_two_pass_stress_bounds():
     print("two-pass stress: ten run records, nullable pass and timings fit 704 KiB; full report fits B_S 2 MiB")
 
 
+def verify_shrinking():
+    def doubling(minimum, maximum):
+        sizes = []
+        size = minimum
+        while size < maximum:
+            sizes.append(size)
+            next_size = min(maximum - 1, size * 2)
+            if next_size <= size:
+                break
+            size = next_size
+        return sizes
+
+    assert doubling(100, 100) == []
+    assert doubling(3, 100) == [3, 6, 12, 24, 48, 96, 99]
+    assert doubling(99, 100) == [99]
+    maximum = 2**63 - 1
+    assert doubling(maximum // 2, maximum) == [maximum // 2, maximum - 1]
+    sizes = doubling(1, maximum)
+    assert sizes[-1] == maximum - 1
+    assert all(a < b < maximum for a, b in zip(sizes, sizes[1:]))
+    refinement = sorted({48 + i * (96 - 48) // 9 for i in range(1, 9)})
+    assert refinement == [53, 58, 64, 69, 74, 80, 85, 90]
+    assert 5 * 9 + 2 + 2 * 9 + 3 == 68
+
+    original = dict(seed=U64, size=str(maximum), bytes=U64)
+    best = dict(seed=U64, size=str(maximum - 1), bytes=U64)
+    shrink = dict(attempts=1000, budget=dict(attempts=1000, time_us=U64, extra_seeds=64),
+                  **{"from": original, "to": best}, stop="admission_closed", elapsed_us=U64,
+                  original=FID, saved=None, best_attempt=999, summaries="shrink/",
+                  publication=dict(kind="not_promoted", reason="unsupported",
+                                   path="shrink/999.generator", message=TEXT))
+    assert len(encode(shrink)) <= 2048
+    roles = ["generator", "validator", "brute_run1", "brute_bridge", "brute_run2", "brute_checker",
+             "candidate_run1", "candidate_bridge", "candidate_run2", "candidate_checker"]
+    runs = [dict(role=role, **{"class": "nonzero_exit" if role == "candidate_checker" else "exited_zero"},
+                 record=dict(digest=None, path=f"shrink/999.{role}/record.json", error=None)) for role in roles]
+    attempt = dict(schema=1, attempt=999, seed=U64, size=str(maximum - 1),
+                   seeds=dict(generator=U64, interactor=None, solution=None),
+                   **{"class": "candidate_failure"}, candidate_verdict="wrong_answer",
+                   predicate=True, input_bytes=U64, runs=runs)
+    assert len(encode(attempt)) <= 16 * 1024
+    assert 1000 * 16 * 1024 == 16384000
+    for binary in [False, True]:
+        member, _ = stress_member(binary)
+        member["shrink"] = shrink
+        head = header(binary)
+        head["command"] = "stress"
+        head["executions"] = [entry(binary)] * 6
+        head["stress"] = member
+        assert len(encode(head)) + 24 * (756 - 741) < 2097152
+    started = dict(event="shrink_run_started", seq=U64, phase="shrink", attempt=999,
+                   run="999.candidate_run2", stage="run", role="candidate_run2", **{"pass": 2}, digest=HEX)
+    finished = dict(event="shrink_run_finished", seq=U64, phase="shrink", attempt=999,
+                    run="999.candidate_run2", role="candidate_run2", stage="run", **{"pass": 2}, summary=summary())
+    assert len(encode(started)) <= 9 * 1024
+    assert len(encode(finished)) <= 9 * 1024
+    print("shrinking: exact schedules, 68 attempts, upper-bound arithmetic, summary/report/event bounds")
+
+
 def verify_stress():
     """Report §§3.2, 3.7, 4.14, 7.3 for stress jobs, and the event fixtures."""
     assert len(encode(IRID)) == 43 and len(encode(FID)) == 78
@@ -570,7 +629,7 @@ def verify_stress():
     events = json.loads((ROOT / "iteration_events.json").read_bytes(), object_pairs_hook=unique)
     order = dict(iteration_started=["event", "seq", "iteration", "seed", "seeds"],
                  iteration_run_started=["event", "seq", "run", "stage", "role", "digest"],
-                 output_chunk=["event", "seq", "run", "stream", "bytes"],
+                 output_chunk=["event", "seq", "run", "phase", "attempt", "stream", "bytes"],
                  iteration_run_finished=["event", "seq", "run", "summary"],
                  iteration_finished=["event", "seq", "iteration", "class", "role", "reason", "saved"])
     irid = re.compile(r"(0|[1-9][0-9]{0,19})\.(" + "|".join(BATCH_ROLES) + ")")
@@ -1521,6 +1580,7 @@ if __name__ == "__main__":
     from two_pass_stress_oracle import verify as verify_two_pass_stress
     verify_two_pass_stress()
     verify_two_pass_stress_bounds()
+    verify_shrinking()
     verify_cli_judge_fingerprint()
     from output_only_oracle import verify as verify_output_only
     verify_output_only()

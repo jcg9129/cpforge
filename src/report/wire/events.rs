@@ -25,6 +25,54 @@ pub fn encode_event_header(
 }
 pub fn encode_event(v: &e::Event) -> Result<Vec<u8>> {
     let (name, mut fields) = match &v.payload {
+        e::EventPayload::ShrinkStarted { from, budget } => (
+            "shrink_started",
+            vec![
+                ("from", super::stress::shrink_tuple(from)),
+                ("budget", super::stress::shrink_budget(budget)?),
+            ],
+        ),
+        e::EventPayload::ShrinkAttemptStarted {
+            attempt,
+            size,
+            seed,
+            seeds,
+        } => (
+            "shrink_attempt_started",
+            vec![
+                ("attempt", n(*attempt)),
+                ("size", u(*size)),
+                ("seed", u(*seed)),
+                (
+                    "seeds",
+                    obj([
+                        (
+                            "interactor",
+                            stress_seed(seeds.as_ref().map(|s| s.interactor)),
+                        ),
+                        ("solution", stress_seed(seeds.as_ref().map(|s| s.solution))),
+                    ]),
+                ),
+            ],
+        ),
+        e::EventPayload::ShrinkAttemptFinished {
+            attempt,
+            decision,
+            candidate_verdict,
+            predicate,
+        } => (
+            "shrink_attempt_finished",
+            vec![
+                ("attempt", n(*attempt)),
+                ("class", s(decision.class.token())),
+                ("candidate_verdict", opt(*candidate_verdict, s)),
+                ("predicate", b(*predicate)),
+            ],
+        ),
+        e::EventPayload::ShrinkFinished { shrink } => (
+            "shrink_finished",
+            vec![("shrink", super::stress::shrink(shrink)?)],
+        ),
         e::EventPayload::IterationStarted {
             iteration,
             seed,
@@ -62,10 +110,51 @@ pub fn encode_event(v: &e::Event) -> Result<Vec<u8>> {
                 ),
             ],
         ),
+        e::EventPayload::ShrinkRunStarted {
+            run,
+            stage: v_stage,
+            digest,
+        } => {
+            if !run.shrink || run.iteration >= 1000 {
+                return Err(Error("invalid shrink run identity"));
+            }
+            (
+                "shrink_run_started",
+                vec![
+                    ("phase", s("shrink")),
+                    ("attempt", n(run.iteration as u32)),
+                    ("run", s(run.to_string())),
+                    ("stage", stage(*v_stage)),
+                    ("role", s(run.role.token())),
+                    ("pass", opt(run.role.pass(), n)),
+                    (
+                        "digest",
+                        hex(digest.as_ref().ok_or(Error("shrink run needs digest"))?),
+                    ),
+                ],
+            )
+        }
         e::EventPayload::IterationRunFinished { run, summary: v } => (
             "iteration_run_finished",
             vec![("run", s(run.to_string())), ("summary", summary(v)?)],
         ),
+        e::EventPayload::ShrinkRunFinished { run, summary: v } => {
+            if !run.shrink || run.iteration >= 1000 {
+                return Err(Error("invalid shrink run identity"));
+            }
+            (
+                "shrink_run_finished",
+                vec![
+                    ("phase", s("shrink")),
+                    ("attempt", n(run.iteration as u32)),
+                    ("run", s(run.to_string())),
+                    ("role", s(run.role.token())),
+                    ("stage", s(run.role.stage_token())),
+                    ("pass", opt(run.role.pass(), n)),
+                    ("summary", summary(v)?),
+                ],
+            )
+        }
         e::EventPayload::IterationFinished {
             iteration,
             decision,
@@ -128,6 +217,27 @@ pub fn encode_event(v: &e::Event) -> Result<Vec<u8>> {
                         match run {
                             e::RunIdentity::Report(id) => run_id(id.as_str())?,
                             e::RunIdentity::Iteration(id) => s(id.to_string()),
+                        },
+                    ),
+                    (
+                        "phase",
+                        match run {
+                            e::RunIdentity::Report(_) => Value::Null,
+                            e::RunIdentity::Iteration(id) => {
+                                s(if id.shrink { "shrink" } else { "search" })
+                            }
+                        },
+                    ),
+                    (
+                        "attempt",
+                        match run {
+                            e::RunIdentity::Iteration(id) if id.shrink && id.iteration < 1000 => {
+                                n(id.iteration as u32)
+                            }
+                            e::RunIdentity::Iteration(id) if id.shrink => {
+                                return Err(Error("invalid shrink run identity"));
+                            }
+                            _ => Value::Null,
                         },
                     ),
                     ("stream", s(stream_token(*stream))),

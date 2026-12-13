@@ -1,13 +1,19 @@
 //! Problem-owned stress roles and budgets; no filesystem or process work.
 use super::check::Validator;
 use super::judging::{
-    clean, entry_default, error, insert_default, millis, required, role, role_defaults, sourced,
+    clean, entry_default, error, generator_role, insert_default, millis, required, role,
+    role_defaults, sourced,
 };
 use super::*;
 use crate::report::{AnswerPolicy, CheckMode, Score, Scoring};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StressConfig {
+    pub size: Option<(u64, u64)>,
+    pub shrink: bool,
+    pub shrink_seeds: u32,
+    pub shrink_attempts: u32,
+    pub shrink_time_ms: u64,
     pub generator: Box<RoleSpec>,
     pub brute: Option<Box<RoleSpec>>,
     pub iterations: Sourced<u64>,
@@ -34,6 +40,26 @@ pub(super) fn defaults(root: &mut EffectiveNode) {
         RawValue::Integer(60),
         Some(TypedValue::Milliseconds(60_000)),
     );
+    for (key, value, typed) in [
+        ("shrink", RawValue::Boolean(false), None),
+        (
+            "shrink_seeds",
+            RawValue::Integer(8),
+            Some(TypedValue::Count(8)),
+        ),
+        (
+            "shrink_attempts",
+            RawValue::Integer(64),
+            Some(TypedValue::Count(64)),
+        ),
+        (
+            "shrink_time_s",
+            RawValue::Integer(30),
+            Some(TypedValue::Milliseconds(30_000)),
+        ),
+    ] {
+        insert_default(n, key, value, typed);
+    }
     if let EffectiveValue::Table(t) = &mut n.value {
         for key in ["generator", "brute"] {
             if let Some(r) = t.get_mut(key) {
@@ -100,7 +126,11 @@ fn stress_role(v: &mut Validator<'_>, n: &EffectiveNode) -> Option<Box<RoleSpec>
         RawValue::String("simple".into()),
         None,
     );
-    let mut role = role(v, &internal, false)?;
+    let mut role = if n.name == "generator" {
+        generator_role(v, &internal)
+    } else {
+        role(v, &internal, false)
+    }?;
     match &mut role.input {
         RoleInput::Built(b) => b.run.stdout_policy = CapPolicy::Kill,
         RoleInput::Prebuilt(p) => p.run.stdout_policy = CapPolicy::Kill,
@@ -129,9 +159,41 @@ pub(super) fn validate(
         return None;
     };
     let before = v.diagnostics.len();
+    let count = |n: &EffectiveNode| match n.typed {
+        Some(TypedValue::Count(n)) => Some(n),
+        _ => None,
+    };
+    let size = n.get("size").and_then(|size| {
+        required(v, size, "min");
+        required(v, size, "max");
+        let min = count(size.get("min")?)?;
+        let max = count(size.get("max")?)?;
+        if min > max {
+            error(v, size, "stress.size requires min <= max", None);
+        }
+        Some((min, max))
+    });
     required(v, n, "generator");
     let generator = n.get("generator").and_then(|r| stress_role(v, r));
     let brute = n.get("brute").and_then(|r| stress_role(v, r));
+    if let Some(generator) = &generator {
+        let run = match &generator.input {
+            RoleInput::Built(role) => &role.run,
+            RoleInput::Prebuilt(role) => &role.run,
+        };
+        let has_size = run
+            .deferred
+            .iter()
+            .any(|d| d.placeholder == Placeholder::Size);
+        if size.is_some() && !has_size {
+            error(
+                v,
+                n,
+                "stress.size requires {size} in generator run arguments",
+                None,
+            );
+        }
+    }
     if let Some(check) = check {
         if check.run_twice.as_ref().is_some_and(|r| r.checker_run1)
             && check.kind.value != CheckMode::Checker
@@ -188,6 +250,11 @@ pub(super) fn validate(
         return None;
     }
     Some(Box::new(StressConfig {
+        size,
+        shrink: n.get("shrink")?.boolean()?,
+        shrink_seeds: count(n.get("shrink_seeds")?)? as u32,
+        shrink_attempts: count(n.get("shrink_attempts")?)? as u32,
+        shrink_time_ms: millis(n.get("shrink_time_s")?).value,
         generator: generator?,
         brute,
         iterations: sourced(

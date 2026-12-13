@@ -1184,6 +1184,7 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         .map(|role| {
             let mut settled = SettledRun::unavailable(
                 IterationRunId {
+                    shrink: false,
                     iteration: u64::MAX,
                     role,
                 },
@@ -1218,6 +1219,34 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         diagnostics_dropped: u32::MAX,
     };
     let mut report = StressReport {
+        shrink: Some(e::stress::ShrinkReport {
+            attempts: 1000,
+            budget: e::stress::ShrinkBudget {
+                attempts: 1000,
+                time: Duration::from_micros(u64::MAX),
+                extra_seeds: 64,
+            },
+            from: e::stress::ShrinkTuple {
+                seed: u64::MAX,
+                size: i64::MAX as u64,
+                bytes: u64::MAX,
+            },
+            to: e::stress::ShrinkTuple {
+                seed: u64::MAX,
+                size: i64::MAX as u64 - 1,
+                bytes: u64::MAX,
+            },
+            stop: "admission_closed",
+            elapsed: Duration::from_micros(u64::MAX),
+            original: failure.id.clone(),
+            best_attempt: Some(999),
+            original_path: PathBuf::from("problems")
+                .join("p".repeat(64))
+                .join("stress")
+                .join("failures")
+                .join(failure.id.to_string()),
+            original_binaries: Binaries::None,
+        }),
         interactive: false,
         two_pass: true,
         replay: None,

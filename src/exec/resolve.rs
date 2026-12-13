@@ -143,6 +143,7 @@ pub enum ResolvedCommand {
 /// Programs selected, shell parts preserved, admission still outstanding.
 #[derive(Clone, Debug)]
 pub struct ResolvedStage {
+    pub size_arguments: Vec<(usize, Vec<Option<OsString>>)>,
     pub kind: StageKind,
     pub command: ResolvedCommand,
     pub cwd: PathBuf,
@@ -376,6 +377,7 @@ fn resolve_now(
         },
     };
     Ok(ResolvedStage {
+        size_arguments: prepared.size_arguments,
         kind: prepared.kind,
         command,
         cwd: prepared.cwd,

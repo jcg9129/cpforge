@@ -1088,6 +1088,7 @@ const WARNING: Schema = Read(|v| {
             ]),
         ),
         ("cleanup_unverified", Object(&[("runs", U32)])),
+        ("shrink_original_not_saved", Object(&[])),
         ("fact", Object(&[("outcome", FACT_OUTCOME)])),
         (
             "hook",
@@ -1246,7 +1247,54 @@ fn stress_run(v: &Json) -> Result<()> {
     Ok(())
 }
 
+const SHRINK_TUPLE: Schema = Object(&[("seed", U64), ("size", U64), ("bytes", U64)]);
+const SHRINK_SAVED: Schema = Variant(&[
+    (
+        "promoted",
+        Object(&[
+            ("path", Read(relative::<166>)),
+            ("binaries", Enum(&["all", "partial", "none"])),
+        ]),
+    ),
+    (
+        "not_promoted",
+        Object(&[
+            ("reason", TOKEN),
+            ("path", Read(relative::<85>)),
+            ("message", Nullable(&TEXT)),
+        ]),
+    ),
+    ("not_saved", Object(&[("reason", TOKEN)])),
+]);
+const SHRINK: Schema = Object(&[
+    ("attempts", U32),
+    (
+        "budget",
+        Object(&[("attempts", U32), ("time_us", U64), ("extra_seeds", U32)]),
+    ),
+    ("from", SHRINK_TUPLE),
+    ("to", SHRINK_TUPLE),
+    (
+        "stop",
+        Enum(&[
+            "schedule_exhausted",
+            "budget",
+            "attempts",
+            "cancelled",
+            "infrastructure",
+            "admission_closed",
+            "cleanup_failed",
+        ]),
+    ),
+    ("elapsed_us", U64),
+    ("original", FAILURE_ID),
+    ("saved", Nullable(&FAILURE_ID)),
+    ("best_attempt", Nullable(&U32)),
+    ("summaries", Enum(&["shrink/"])),
+    ("publication", SHRINK_SAVED),
+]);
 const STRESS: Schema = Object(&[
+    ("shrink", Nullable(&SHRINK)),
     ("mode", Enum(&["search", "replay", "replay_binaries"])),
     (
         "effective_judge",

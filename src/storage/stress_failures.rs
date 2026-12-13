@@ -391,6 +391,8 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
             "reason",
             "iteration",
             "start_seed",
+            "size",
+            "candidate_verdict",
             "check_kind",
             "source",
             "judge",
@@ -401,6 +403,29 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
             "file",
         ],
     )?;
+    if root.contains_key("size") && !(1..=i64::MAX as u64).contains(&number(root, "size")?) {
+        return Err("size is outside 1..=2^63-1".into());
+    }
+    if root.contains_key("candidate_verdict") {
+        token(
+            root,
+            "candidate_verdict",
+            &[
+                "wrong_answer",
+                "presentation_error",
+                "scored",
+                "nonzero_exit",
+                "signal",
+                "runtime_error",
+                "wall_deadline",
+                "output_budget",
+                "memory_limit",
+                "cpu_time_limit",
+                "session_limit",
+                "idle",
+            ],
+        )?;
+    }
     let name = id.to_string();
     if string(root, "id")? != name {
         return Err("id differs from entry name".into());

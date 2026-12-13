@@ -550,6 +550,7 @@ fn iteration_event_envelopes_golden_bytes() {
     use e::stress::{BatchDecision, BatchRole, FailureId, IterationClass, IterationRunId};
     let id = identity();
     let run = IterationRunId {
+        shrink: false,
         iteration: 10_004,
         role: BatchRole::Candidate,
     };
@@ -1272,4 +1273,107 @@ fn cgroup_recursive_attempt_keeps_its_result() {
     assert_eq!(attempts[0]["method"], "cgroup_recursive_kill");
     assert_eq!(attempts[0]["result"]["kind"], "ok");
     assert_eq!(attempts.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn shrink_report_and_events_have_bounded_separate_identities() {
+    use e::stress::{
+        BatchDecision, BatchRole, FailureId, IterationClass, IterationRunId, ShrinkBudget,
+        ShrinkReport, ShrinkTuple,
+    };
+    let original = FailureId::parse("f-0123456789abcdef0123456789abcdef-0-0").unwrap();
+    assert!(FailureId::parse(&format!("{original}-s")).is_err());
+    let budget = ShrinkBudget {
+        attempts: 1000,
+        time: Duration::from_secs(30),
+        extra_seeds: 64,
+    };
+    let from = ShrinkTuple {
+        seed: u64::MAX,
+        size: i64::MAX as u64,
+        bytes: u64::MAX,
+    };
+    let to = ShrinkTuple {
+        seed: 0,
+        size: 96,
+        bytes: u64::MAX,
+    };
+    let shrink = ShrinkReport {
+        attempts: 1000,
+        budget,
+        from,
+        to,
+        stop: "attempts",
+        elapsed: Duration::from_secs(31),
+        original,
+        best_attempt: Some(999),
+        original_path: PathBuf::from("problems")
+            .join("A")
+            .join("stress")
+            .join("failures")
+            .join("f-0123456789abcdef0123456789abcdef-0-0"),
+        original_binaries: e::stress::Binaries::All,
+    };
+    let value = super::stress::shrink(&shrink).unwrap();
+    let bytes = value::encode(&value);
+    assert!(bytes.len() <= 2048);
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["saved"], serde_json::Value::Null);
+    assert_eq!(value["publication"]["kind"], "not_promoted");
+    let run = IterationRunId {
+        shrink: true,
+        iteration: 999,
+        role: BatchRole::CandidateRun2,
+    };
+    let decision = BatchDecision {
+        class: IterationClass::CandidateFailure,
+        role: Some(run.role),
+        reason: "wrong_answer",
+        invariant: false,
+    };
+    let payloads = [
+        e::EventPayload::ShrinkStarted { from, budget },
+        e::EventPayload::ShrinkAttemptStarted {
+            attempt: 999,
+            size: 96,
+            seed: 0,
+            seeds: None,
+        },
+        e::EventPayload::ShrinkRunStarted {
+            run,
+            stage: e::Stage::Run,
+            digest: Some([0; 32]),
+        },
+        e::EventPayload::ShrinkRunFinished {
+            run,
+            summary: Arc::new(small_summary()),
+        },
+        e::EventPayload::ShrinkAttemptFinished {
+            attempt: 999,
+            decision,
+            candidate_verdict: Some("wrong_answer"),
+            predicate: true,
+        },
+        e::EventPayload::ShrinkFinished {
+            shrink: Box::new(shrink),
+        },
+    ];
+    for (seq, payload) in payloads.into_iter().enumerate() {
+        let bytes = encode_event(&e::Event {
+            seq: seq as u64,
+            payload,
+        })
+        .unwrap();
+        assert!(bytes.len() <= EVENT_BOUND);
+        let event: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(event["event"].as_str().unwrap().starts_with("shrink_"));
+        assert!(event.get("iteration").is_none());
+        assert!(event.get("execution").is_none());
+        if event.get("run").is_some() {
+            assert_eq!(event["phase"], "shrink");
+            assert_eq!(event["attempt"], 999);
+            assert_eq!(event["pass"], 2);
+            assert_eq!(event["run"], "999.candidate_run2");
+        }
+    }
 }

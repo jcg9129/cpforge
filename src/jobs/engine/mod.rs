@@ -2437,7 +2437,21 @@ impl Context<'_> {
             };
             let cwd = directory.join("cwd");
             match iteration.id.role {
-                BatchRole::Generator => args.push(iteration.seed.to_string().into()),
+                BatchRole::Generator => {
+                    if let Some(size) = iteration.size {
+                        for (index, fragments) in &stage.size_arguments {
+                            let mut value = std::ffi::OsString::new();
+                            for fragment in fragments {
+                                match fragment {
+                                    Some(literal) => value.push(literal),
+                                    None => value.push(size.to_string()),
+                                }
+                            }
+                            args[*index] = value;
+                        }
+                    }
+                    args.push(iteration.seed.to_string().into());
+                }
                 BatchRole::Validator
                     if iteration.validator_profile == report::JudgeProfile::Simple =>
                 {
@@ -2720,11 +2734,11 @@ impl Context<'_> {
                 })))
             } else {
                 if let Some(iteration) = iteration.as_ref() {
-                    self.events.offer(EventPayload::IterationRunStarted {
-                        run: iteration.id,
-                        stage: plan.stage,
-                        digest: spec.digest,
-                    });
+                    self.events.offer(EventPayload::stress_run_started(
+                        iteration.id,
+                        plan.stage,
+                        spec.digest,
+                    ));
                 } else {
                     self.events.offer(EventPayload::RunStarted {
                         run: report_run.clone().expect("ordinary run"),
@@ -2949,10 +2963,10 @@ impl Context<'_> {
         }
         if let Some(summary) = &summary {
             if let Some(iteration) = iteration.as_ref() {
-                self.events.offer(EventPayload::IterationRunFinished {
-                    run: iteration.id,
-                    summary: summary.clone(),
-                });
+                self.events.offer(EventPayload::stress_run_finished(
+                    iteration.id,
+                    summary.clone(),
+                ));
             } else {
                 self.events.offer(EventPayload::RunFinished {
                     run: report_run.clone().expect("ordinary run"),

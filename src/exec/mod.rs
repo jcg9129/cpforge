@@ -97,6 +97,9 @@ pub enum PreparedCommand {
 /// `environment` is exactly §4.3 steps 1–3; job admission owns step 4 (`CPF_*`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparedStage {
+    /// Native fragments for generator arguments containing a size placeholder.
+    /// A missing fragment is the declared size; literal braces stay literal.
+    pub size_arguments: Vec<(usize, Vec<Option<OsString>>)>,
     pub kind: StageKind,
     pub command: PreparedCommand,
     /// Producer output root, retained for lexical generated-program classification.

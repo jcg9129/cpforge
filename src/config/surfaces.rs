@@ -26,6 +26,7 @@ pub(super) enum Surface {
     Solution,
     Stress,
     StressRole,
+    StressSize,
     Outputs,
 }
 
@@ -70,7 +71,7 @@ pub const SCORING_DEFAULTS: &str = "aggregation = \"sum\"\n";
 pub const ROLE_DEFAULTS: &str = "support_files = []\nassets = []\n";
 pub const INTERACTOR_TEST_DEFAULTS: &str = "good = []\nbad = []\n";
 pub const INTERACTOR_SEED_DEFAULTS: &str = "seed = \"none\"\n";
-pub const STRESS_DEFAULTS: &str = "iterations = 10000\ntime_s = 60\n";
+pub const STRESS_DEFAULTS: &str = "iterations = 10000\ntime_s = 60\nshrink = false\nshrink_seeds = 8\nshrink_attempts = 64\nshrink_time_s = 30\n";
 pub const SUBMIT_STAGE_DEFAULTS: &str = "test = true\ndeadline_s = 60\n";
 // Remaining defaults derive from context: archive.default_root = first root,
 // submit.test_dir = OS temporary directory, submit.judge = site, stress.min_score
@@ -124,6 +125,7 @@ impl Validator<'_> {
             (S::Check, "interactor_test") => Some(S::InteractorTest),
             (S::Interactive, "interactor") => Some(S::Interactor),
             (S::Stress, "generator" | "brute") => Some(S::StressRole),
+            (S::Stress, "size") => Some(S::StressSize),
             _ => None,
         };
         if let Some(next) = nested {
@@ -316,7 +318,7 @@ impl Validator<'_> {
                 n.typed = Some(TypedValue::Milliseconds(0));
             }
             (S::Interactive, "idle_s" | "interactor_allowance_s" | "peer_allowance_s")
-            | (S::Stress, "time_s") => self.deadline(n),
+            | (S::Stress, "time_s" | "shrink_time_s") => self.deadline(n),
             (S::InteractorTest, "good" | "bad") => {
                 if let RawValue::Array(values) = &mut n.value {
                     for v in values {
@@ -350,6 +352,10 @@ impl Validator<'_> {
             (S::Role | S::StressRole, "deadline_s") => self.deadline(n),
             (S::Role | S::StressRole, "stdout_cap" | "stderr_cap")
             | (S::Interactor, "stderr_cap") => self.size(n, 1_u64 << 40),
+            (S::Stress, "shrink") => self.boolean(n),
+            (S::Stress, "shrink_seeds") => self.integer(n, 0, 64),
+            (S::Stress, "shrink_attempts") => self.integer(n, 1, 1000),
+            (S::StressSize, "min" | "max") => self.integer(n, 1, i64::MAX as u64),
             (S::Stress, "iterations") => self.integer(n, 1, i64::MAX as u64),
             (S::Stress, "min_score") => {
                 if let Some(s) = self.string(n) {

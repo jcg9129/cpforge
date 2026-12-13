@@ -10,6 +10,7 @@ const STDERR_RESERVATION: u64 = 1024 * 1024;
 #[derive(Debug)]
 pub(super) struct StressSession {
     pub iteration: u64,
+    pub shrink: bool,
     pub roles: [super::stress::BatchRole; 3],
     pub assets: [Vec<crate::jobs::roles::StagedFile>; 2],
     pub runs: Vec<super::stress::RetirementRun>,
@@ -54,13 +55,11 @@ impl Publication<'_, '_> {
         }
         let member = &mut self.members[index];
         if let Some(run) = member.iteration {
-            self.context
-                .events
-                .offer(EventPayload::IterationRunStarted {
-                    run,
-                    stage: member.plan.stage,
-                    digest: member.spec.as_ref().and_then(|s| s.digest),
-                });
+            self.context.events.offer(EventPayload::stress_run_started(
+                run,
+                member.plan.stage,
+                member.spec.as_ref().and_then(|s| s.digest),
+            ));
             return;
         }
         let metadata = member.metadata.as_mut().and_then(|m| m.split(512 * 1024));
@@ -237,6 +236,7 @@ impl Context<'_> {
             .map(|_| Arc::new(std::sync::Mutex::new(connected::SessionTracking::default())));
         let iteration_id = |index: usize| {
             stress.as_ref().map(|s| super::stress::IterationRunId {
+                shrink: s.shrink,
                 iteration: s.iteration,
                 role: s.roles[index],
             })
@@ -753,6 +753,7 @@ impl Context<'_> {
         let interactor_run = interactor.run.as_ref().expect("I").as_str();
         let warning_run = interactor_run
             .strip_prefix("iterations/")
+            .or_else(|| interactor_run.strip_prefix("shrink/"))
             .unwrap_or(interactor_run);
         if cleanup.transcript_removed {
             session.transcript = r::SessionTranscript::Removed;
@@ -790,9 +791,10 @@ impl Context<'_> {
         iteration: Option<super::stress::IterationRunId>,
         tracking: Option<&Arc<std::sync::Mutex<connected::SessionTracking>>>,
     ) -> Member {
-        let run = RunId(
-            iteration.map_or_else(|| format!("r{number:05}"), |id| format!("iterations/{id}")),
-        );
+        let run = RunId(iteration.map_or_else(
+            || format!("r{number:05}"),
+            |id| format!("{}/{id}", if id.shrink { "shrink" } else { "iterations" }),
+        ));
         let directory = run_directory(self.dir, &run);
         let recipe = if matches!(plan.recipe, Recipe::TargetRun) {
             target
@@ -1119,10 +1121,8 @@ impl Context<'_> {
             cwd_overflow_bytes: input.cwd_overflow_bytes,
         });
         if let Some(id) = member.iteration {
-            self.events.offer(EventPayload::IterationRunFinished {
-                run: id,
-                summary: summary.clone(),
-            });
+            self.events
+                .offer(EventPayload::stress_run_finished(id, summary.clone()));
             let tracking = tracking
                 .expect("stress tracking")
                 .lock()

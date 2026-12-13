@@ -29,9 +29,12 @@ pub use promotion::Binaries;
 pub(crate) use promotion::FailureSaver;
 pub use report::*;
 mod retirement;
+mod shrink;
 mod two_pass;
 pub use classification::*;
 pub use retirement::*;
+pub(crate) use shrink::ShrinkSearch;
+pub use shrink::{ShrinkBudget, ShrinkReport, ShrinkTuple};
 
 use super::CancelState;
 use crate::report::{InternalFailure, InternalLocus, Invariant};
@@ -183,6 +186,7 @@ impl BatchRole {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IterationRunId {
+    pub shrink: bool,
     pub iteration: u64,
     pub role: BatchRole,
 }
@@ -195,7 +199,8 @@ impl fmt::Display for IterationRunId {
 
 impl IterationRunId {
     pub fn directory(self, job: &Path) -> PathBuf {
-        job.join("iterations").join(self.to_string())
+        job.join(if self.shrink { "shrink" } else { "iterations" })
+            .join(self.to_string())
     }
 }
 
@@ -566,6 +571,7 @@ pub struct StressAdmission<T> {
     stop: Option<Stop>,
     counters: StressCounters,
     live: bool,
+    shrink: bool,
     #[cfg(any(test, feature = "storage-test-hooks"))]
     observer: Option<Observer>,
 }
@@ -602,9 +608,22 @@ impl<T: Clone> StressAdmission<T> {
             stop: None,
             counters: StressCounters::default(),
             live: false,
+            shrink: false,
             #[cfg(any(test, feature = "storage-test-hooks"))]
             observer: None,
         })
+    }
+
+    pub(super) fn shrink_attempt(&mut self, attempt: u32, seed: u64) {
+        self.schedule = Schedule::Replay {
+            iteration: u64::from(attempt),
+            seed,
+        };
+        self.shrink = true;
+        self.counters = StressCounters::default();
+        self.stop = None;
+        self.previous_stop = None;
+        self.first_check = None;
     }
 
     pub fn counters(&self) -> StressCounters {
@@ -793,6 +812,7 @@ impl<'a, T: Clone> LiveIteration<'a, T> {
                 continue;
             };
             let id = IterationRunId {
+                shrink: self.owner.shrink,
                 iteration: self.iteration,
                 role,
             };
@@ -809,6 +829,7 @@ impl<'a, T: Clone> LiveIteration<'a, T> {
             #[cfg(any(test, feature = "storage-test-hooks"))]
             if let (Some(peer), Some(observer)) = (peer, &self.owner.observer) {
                 observer(AdmissionPoint::RunAdmit(IterationRunId {
+                    shrink: self.owner.shrink,
                     iteration: self.iteration,
                     role: peer,
                 }));
@@ -920,6 +941,7 @@ impl<'a, T: Clone> LiveIteration<'a, T> {
     /// is the deciding run of S2 and is reported as `skipped{cancelled}`.
     pub fn cancelled(&self) -> Option<IterationRunId> {
         self.cancelled.map(|role| IterationRunId {
+            shrink: self.owner.shrink,
             iteration: self.iteration,
             role,
         })
@@ -1036,6 +1058,14 @@ impl<T> RetiringIteration<'_, T> {
 
     pub fn seed(&self) -> u64 {
         self.seed
+    }
+
+    pub(super) fn retain_shrink_best(&mut self, best: bool) {
+        self.disposition = if best {
+            Disposition::Keep
+        } else {
+            Disposition::Discard
+        };
     }
 
     pub fn disposition(&self) -> Disposition {

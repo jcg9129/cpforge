@@ -315,6 +315,7 @@ fn st_l03_cancelled_next_role_keeps_admitted_evidence() {
             if matches!(
                 point,
                 Point::StressRunAdmit(IterationRunId {
+                    shrink: false,
                     iteration: 7,
                     role: BatchRole::Candidate
                 })
@@ -350,13 +351,19 @@ fn st_l03_cancelled_next_role_keeps_admitted_evidence() {
         assert_eq!(admission.admit().unwrap_err().reason, StopReason::Cancelled);
         assert_eq!(admission.counters().retired, 8);
         for role in [BatchRole::Generator, BatchRole::Validator, BatchRole::Brute] {
-            let directory = IterationRunId { iteration: 7, role }.directory(&ready.dir);
+            let directory = IterationRunId {
+                shrink: false,
+                iteration: 7,
+                role,
+            }
+            .directory(&ready.dir);
             for name in ["spec.json", "record.json", "cleanup.log"] {
                 assert!(directory.join(name).is_file());
             }
         }
         assert!(
             !IterationRunId {
+                shrink: false,
                 iteration: 7,
                 role: BatchRole::Candidate
             }
@@ -418,6 +425,7 @@ fn st_l09_removal_failure_retains_bytes_and_closes_admission() {
         let mut admission = controller(100, CancelState::new());
         let mut persistence = JobPersistence::new(&ready).unwrap();
         let failed = IterationRunId {
+            shrink: false,
             iteration: 5,
             role: BatchRole::Candidate,
         }
@@ -503,11 +511,15 @@ fn st_l10_stalled_writer_skips_promotion_and_keeps_all_scratch() {
         drop(fake);
         for role in BatchRole::ALL {
             assert!(
-                IterationRunId { iteration: 0, role }
-                    .directory(&ready.dir)
-                    .join("out")
-                    .join("stdout")
-                    .is_file()
+                IterationRunId {
+                    shrink: false,
+                    iteration: 0,
+                    role
+                }
+                .directory(&ready.dir)
+                .join("out")
+                .join("stdout")
+                .is_file()
             );
         }
     });
@@ -659,6 +671,7 @@ fn saved_failure_still_promotes_when_r10_removal_fails() {
         let mut live = admission.admit().unwrap();
         let runs = records(&mut live, &ready, &mut Injected::default()).await;
         let failed = IterationRunId {
+            shrink: false,
             iteration: 0,
             role: BatchRole::Candidate,
         }

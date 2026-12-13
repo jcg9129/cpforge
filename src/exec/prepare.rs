@@ -27,6 +27,8 @@ pub fn prepare(
         platform,
         stage: stage.kind,
         errors: Vec::new(),
+        size_arguments: Vec::new(),
+        size_fragments: Vec::new(),
     };
     if stage != &ctx.plan {
         expansion.error(
@@ -170,6 +172,7 @@ pub fn prepare(
     }
     if expansion.errors.is_empty() {
         Ok(PreparedStage {
+            size_arguments: expansion.size_arguments,
             kind: stage.kind,
             command: command.expect("no program error"),
             artifact_dir,
@@ -194,6 +197,8 @@ struct Expansion<'a> {
     platform: Platform,
     stage: StageKind,
     errors: Vec<PrepareError>,
+    size_arguments: Vec<(usize, Vec<Option<OsString>>)>,
+    size_fragments: Vec<Option<OsString>>,
 }
 
 impl Expansion<'_> {
@@ -257,31 +262,40 @@ impl Expansion<'_> {
             return (before == self.errors.len()).then(|| path.as_os_str().to_owned());
         }
         let mut result = OsString::new();
+        self.size_fragments.clear();
         for (index, token) in text.tokens.iter().enumerate() {
-            match token {
+            let value = match token {
                 Token::Literal(literal) => {
                     if let Some(home) = text.expanded_home.as_ref().filter(|_| index == 0) {
-                        // Phase 1 captured the native home but left the leading
-                        // ~/ (or ~\) in this literal. Never tokenize the home.
                         if literal.starts_with("~/")
                             || (self.platform == Platform::Windows && literal.starts_with("~\\"))
                         {
-                            result.push(join(home, OsStr::new(&literal[2..]), self.platform));
+                            join(home, OsStr::new(&literal[2..]), self.platform).into_os_string()
                         } else {
-                            result.push(literal);
+                            literal.as_str().into()
                         }
                     } else {
-                        result.push(literal);
+                        literal.as_str().into()
                     }
                 }
                 Token::Placeholder(placeholder) => match self.ctx.scalar(*placeholder) {
                     Ok(value) => {
                         self.check_value(text, Some(*placeholder), &value);
-                        result.push(value);
+                        value
                     }
-                    Err(kind) => self.text_error(text, Some(*placeholder), kind),
+                    Err(kind) => {
+                        self.text_error(text, Some(*placeholder), kind);
+                        continue;
+                    }
                 },
-            }
+            };
+            result.push(&value);
+            self.size_fragments
+                .push(if matches!(token, Token::Placeholder(Placeholder::Size)) {
+                    None
+                } else {
+                    Some(value)
+                });
         }
         // Individual placeholders already received precise errors; this check
         // covers literal text and a captured native home without duplicating them.
@@ -320,6 +334,10 @@ impl Expansion<'_> {
                     Err(kind) => self.text_error(text, Some(*placeholder), kind),
                 }
             } else if let Some(value) = self.scalar(text) {
+                if text.tokens.contains(&Token::Placeholder(Placeholder::Size)) {
+                    self.size_arguments
+                        .push((args.len(), std::mem::take(&mut self.size_fragments)));
+                }
                 args.push(value);
             }
         }

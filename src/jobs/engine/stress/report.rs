@@ -113,6 +113,7 @@ pub struct ReplayReport {
 }
 #[derive(Clone, Debug)]
 pub struct StressReport {
+    pub shrink: Option<ShrinkReport>,
     pub replay: Option<ReplayReport>,
     pub schedule: Schedule,
     pub interactive: bool,
@@ -129,6 +130,7 @@ impl StressReport {
     pub(crate) fn new(schedule: Schedule) -> Self {
         Self {
             schedule,
+            shrink: None,
             interactive: false,
             two_pass: false,
             replay: None,
@@ -257,6 +259,24 @@ impl StressReport {
                 ));
             }
         }
+        if let Some(shrink) = &self.shrink {
+            lines.push(format!(
+                "shrink: {}/{} -> {}/{}, {} attempts ({})",
+                shrink.from.size,
+                shrink.from.bytes,
+                shrink.to.size,
+                shrink.to.bytes,
+                shrink.attempts,
+                shrink.stop
+            ));
+            lines.push(match shrink.best_attempt {
+                Some(attempt) => format!(
+                    "original: {}; best staged: shrink/{attempt}.generator/",
+                    shrink.original
+                ),
+                None => format!("original/best saved: {}", shrink.original),
+            });
+        }
         for failure in &self.failures {
             // Report §8: the id or "not saved", then the saved outcome.
             let (id, saved) = match failure.saved {
@@ -342,7 +362,11 @@ impl StressReport {
         let has = |class: IterationClass| self.counters.classes[class.index()] != 0;
         if internal || build == JobVerdict::InternalError {
             JobVerdict::InternalError
-        } else if build == JobVerdict::Infrastructure || has(IterationClass::Infrastructure) {
+        } else if build == JobVerdict::Infrastructure
+            || has(IterationClass::Infrastructure)
+            || self.stop.reason == StopReason::Infrastructure
+            || self.stop.reason == StopReason::AdmissionClosed
+        {
             JobVerdict::Infrastructure
         } else if build == JobVerdict::Cancelled
             || has(IterationClass::Cancelled)

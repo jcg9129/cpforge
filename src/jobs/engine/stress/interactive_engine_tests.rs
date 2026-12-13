@@ -2,6 +2,15 @@
 use super::*;
 
 fn interactive_request(ready: &ReadyJob<'_>, f: &Fixture, iterations: u64) -> StressRequest {
+    interactive_request_for(ready, f, iterations, false)
+}
+
+fn interactive_request_for(
+    ready: &ReadyJob<'_>,
+    f: &Fixture,
+    iterations: u64,
+    shrinking: bool,
+) -> StressRequest {
     f.write("problem/problem.toml", "schema=1\n[problem]\nid='local:p'\nkind='interactive'\n[config]\nlanguage='python'\n[check]\nkind='interactive'\nanswer='none'\nchecker={sources=['checker.py'],language='python',profile='testlib'}\nvalidator={sources=['val.py'],language='python',profile='simple'}\n[check.interactive]\nchecking='interactor+checker'\ninteractor={sources=['int.py'],language='python',profile='testlib'}\n");
     let config = crate::config::load_config(&crate::config::ConfigRequest {
         environment: crate::config::Environment::default(),
@@ -33,9 +42,25 @@ fn interactive_request(ready: &ReadyJob<'_>, f: &Fixture, iterations: u64) -> St
     };
     let solution = r#"read -r x; printf '%s\n' "$x""#;
     let interactor = r#"printf 'hello\n'; read -r x; printf '%s\n' "$x" > "$2"; printf '<result outcome="accepted"/>' > "$4""#;
-    let checker = r#"printf '<result outcome="accepted"/>' > "$4""#;
+    let checker = if shrinking {
+        r#"case "$2" in *brute_checker*) printf '<result outcome="accepted"/>' > "$4"; exit 0;; esac; read -r size seed < "$1"; if [ "$size" = 2 ] || [ "$seed" != 0 ]; then printf '<result outcome="wrong-answer"/>' > "$4"; exit 1; else printf '<result outcome="accepted"/>' > "$4"; fi"#
+    } else {
+        r#"printf '<result outcome="accepted"/>' > "$4""#
+    };
+    let mut generator = template(if shrinking {
+        r#"printf '%s %s\n' "$1" "$2""#
+    } else {
+        "printf '0\\n'"
+    });
+    if shrinking {
+        let crate::exec::ResolvedCommand::Argv { args, .. } = &mut generator.value.command else {
+            panic!("argv");
+        };
+        args.push("0".into());
+        generator.value.size_arguments = vec![(3, vec![None])];
+    }
     let templates = BatchTemplates::new(
-        template("printf '0\\n'"),
+        generator,
         Some(template("exit 0")),
         Some(template(solution)),
         template(solution),
@@ -61,6 +86,99 @@ fn interactive_request(ready: &ReadyJob<'_>, f: &Fixture, iterations: u64) -> St
     request.checker_profile = report::JudgeProfile::Testlib;
     request.clock = Box::<Clock>::default();
     request
+}
+
+#[test]
+fn shrinking_uses_the_session_pipeline_and_attempt_role_seeds() {
+    if !isolated(
+        "interactive::shrinking_uses_the_session_pipeline_and_attempt_role_seeds",
+        false,
+    ) {
+        return;
+    }
+    run_test(move || async move {
+        supervisor::init_process().unwrap();
+        let f = Fixture::new();
+        let ready = ready(&f, "python", 0, &Tools);
+        let budget = ready.budget.clone();
+        let directory = ready.dir.clone();
+        let mut request = interactive_request_for(&ready, &f, 1, true);
+        request.schedule = Schedule::Search {
+            start_seed: 0,
+            budget: SearchBudget {
+                iterations: 1,
+                time: Duration::from_secs(60),
+            },
+            keep_going: false,
+        };
+        request.size = Some((1, 2));
+        request.shrink = Some(ShrinkBudget {
+            attempts: 64,
+            time: Duration::from_secs(30),
+            extra_seeds: 8,
+        });
+        let config = request.interactive.as_mut().unwrap();
+        let settings = config.interactive.as_mut().unwrap();
+        settings.solution_seed.value = report::SeedMode::Env;
+        settings.interactor.seed = Some(settings.solution_seed.clone());
+        request.check_config = Some(Box::new(config.report_config()));
+        let engine = Engine::stress(ready, request).unwrap();
+        let mut executor = SupervisorExecutor::start().unwrap();
+        let mut persistence = JobPersistence::for_execution(&engine.ready, None).unwrap();
+        let report = engine
+            .run_stress(&mut executor, &mut persistence, &mut PromoteOriginal)
+            .await;
+        let summary = stress(&report);
+        assert_eq!(summary.counters.retired, 1);
+        assert_eq!(summary.counters.runs_started, 8);
+        assert_eq!(summary.counters.failing, 1);
+        let shrink = summary.shrink.as_ref().unwrap();
+        assert_eq!(shrink.attempts, 2);
+        assert_eq!(shrink.best_attempt, Some(1));
+        assert_eq!(shrink.to.size, 1);
+        assert_eq!(shrink.stop, "schedule_exhausted");
+        assert_ne!(shrink.to.seed, shrink.from.seed);
+        let attempt: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.join("shrink").join("1.json")).unwrap())
+                .unwrap();
+        assert_eq!(attempt["seeds"]["generator"], shrink.to.seed.to_string());
+        for (role, key, kind) in [
+            (BatchRole::Candidate, "CPF_SEED_SOLUTION", "solution"),
+            (BatchRole::Brute, "CPF_SEED_SOLUTION", "solution"),
+            (
+                BatchRole::CandidateInteractor,
+                "CPF_SEED_INTERACTOR",
+                "interactor",
+            ),
+            (
+                BatchRole::BruteInteractor,
+                "CPF_SEED_INTERACTOR",
+                "interactor",
+            ),
+        ] {
+            let expected = derived_seed(kind, shrink.to.seed).to_string();
+            assert_eq!(attempt["seeds"][kind], expected);
+            let path = directory
+                .join("shrink")
+                .join(format!("1.{}", role.token()))
+                .join("spec.json");
+            let spec: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            let entry = spec["env"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["name"]["utf8"] == key)
+                .unwrap();
+            assert_eq!(entry["value"]["utf8"], expected);
+        }
+        assert_eq!(
+            report.data().result.verdict,
+            report::JobVerdict::CandidateFailure
+        );
+        wire(&report);
+        drop((report, executor, persistence));
+        released_budget(&budget).await;
+    });
 }
 
 #[cfg(target_os = "macos")]

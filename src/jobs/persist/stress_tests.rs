@@ -19,7 +19,11 @@ fn fixture() -> (PathBuf, JobOwner, Arc<JobBudget>) {
 
 async fn enqueue(service: &mut JobPersistence, owner: &JobOwner, budget: &Arc<JobBudget>, k: u64) {
     for role in BatchRole::ALL {
-        let id = IterationRunId { iteration: k, role };
+        let id = IterationRunId {
+            shrink: false,
+            iteration: k,
+            role,
+        };
         std::fs::create_dir_all(id.directory(owner.directory())).unwrap();
         service
             .enqueue_iteration(IterationArtifacts {

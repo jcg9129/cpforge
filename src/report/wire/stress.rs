@@ -146,6 +146,14 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
     Ok(obj([
         ("mode", s(mode)),
         (
+            "shrink",
+            v.shrink
+                .as_ref()
+                .map(shrink)
+                .transpose()?
+                .unwrap_or(Value::Null),
+        ),
+        (
             "effective_judge",
             obj([
                 (
@@ -237,4 +245,75 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
             },
         ),
     ]))
+}
+
+pub(super) fn shrink_tuple(v: &ShrinkTuple) -> Value {
+    obj([
+        ("seed", u(v.seed)),
+        ("size", u(v.size)),
+        ("bytes", u(v.bytes)),
+    ])
+}
+pub(super) fn shrink_budget(v: &ShrinkBudget) -> Result<Value> {
+    Ok(obj([
+        ("attempts", n(v.attempts)),
+        ("time_us", dur(v.time)?),
+        ("extra_seeds", n(v.extra_seeds)),
+    ]))
+}
+pub(super) fn shrink(v: &ShrinkReport) -> Result<Value> {
+    if !(1..=1000).contains(&v.budget.attempts)
+        || v.attempts > v.budget.attempts
+        || v.budget.extra_seeds > 64
+        || !matches!(
+            v.stop,
+            "schedule_exhausted"
+                | "budget"
+                | "attempts"
+                | "cancelled"
+                | "infrastructure"
+                | "admission_closed"
+                | "cleanup_failed"
+        )
+    {
+        return Err(Error("invalid shrink summary"));
+    }
+    let publication = match v.best_attempt {
+        Some(attempt) => obj([
+            ("kind", s("not_promoted")),
+            ("reason", s("unsupported")),
+            ("path", s(format!("shrink/{attempt}.generator"))),
+            (
+                "message",
+                s("best evidence staged; publication is not implemented"),
+            ),
+        ]),
+        None => obj([
+            ("kind", s("promoted")),
+            ("path", rel(&v.original_path, 166)?),
+            ("binaries", s(v.original_binaries.token())),
+        ]),
+    };
+    let value = obj([
+        ("attempts", n(v.attempts)),
+        ("budget", shrink_budget(&v.budget)?),
+        ("from", shrink_tuple(&v.from)),
+        ("to", shrink_tuple(&v.to)),
+        ("stop", s(v.stop)),
+        ("elapsed_us", dur(v.elapsed)?),
+        ("original", s(v.original.to_string())),
+        (
+            "saved",
+            if v.best_attempt.is_none() {
+                s(v.original.to_string())
+            } else {
+                Value::Null
+            },
+        ),
+        ("best_attempt", opt(v.best_attempt, n)),
+        ("summaries", s("shrink/")),
+        ("publication", publication),
+    ]);
+    bounded(&value, 2048)?;
+    Ok(value)
 }

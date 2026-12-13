@@ -195,9 +195,18 @@ pub(super) fn stream(
         ),
         (
             "file",
-            file.map(|v| rel(v, if v.starts_with("iterations") { 64 } else { 17 }))
-                .transpose()?
-                .unwrap_or(Value::Null),
+            file.map(|v| {
+                rel(
+                    v,
+                    if v.starts_with("iterations") || v.starts_with("shrink") {
+                        64
+                    } else {
+                        17
+                    },
+                )
+            })
+            .transpose()?
+            .unwrap_or(Value::Null),
         ),
     ]))
 }
@@ -715,7 +724,16 @@ pub(super) fn reference(v: &e::ArtifactRef) -> Result<Value> {
             "path",
             v.path
                 .as_deref()
-                .map(|v| rel(v, if v.starts_with("iterations") { 64 } else { 18 }))
+                .map(|v| {
+                    rel(
+                        v,
+                        if v.starts_with("iterations") || v.starts_with("shrink") {
+                            64
+                        } else {
+                            18
+                        },
+                    )
+                })
                 .transpose()?
                 .unwrap_or(Value::Null),
         ),

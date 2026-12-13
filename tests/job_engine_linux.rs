@@ -365,6 +365,7 @@ async fn cancel_paused_run_setup(point: cpforge::jobs::engine::Point) {
     let output = job_dir.join("generated");
     let plan = ready.target.run.clone();
     let prepared = PreparedStage {
+        size_arguments: Vec::new(),
         kind: plan.kind,
         command: PreparedCommand::Argv {
             program: ProgramRequest::Path(output.join("tool")),

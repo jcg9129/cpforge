@@ -484,6 +484,7 @@ impl Context {
                         .ok_or(Reason::NoTestAnswer)
                 }
             }
+            P::Size => Ok("0".into()),
             P::Iteration => {
                 if !self.repeat_declared {
                     return Err(Reason::Undeclared {

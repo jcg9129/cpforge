@@ -593,7 +593,12 @@ fn overlaps(v: &mut Validator<'_>, n: &EffectiveNode) {
         }
     }
 }
-fn restrict_stage(v: &mut Validator<'_>, role: &EffectiveNode, stage: &ComposedStage) {
+fn restrict_stage(
+    v: &mut Validator<'_>,
+    role: &EffectiveNode,
+    stage: &ComposedStage,
+    generator: bool,
+) {
     v.stage(stage);
     if let Some(cwd) = stage.node.get("cwd").filter(|n| clean(n)) {
         if cwd.get("selector").and_then(EffectiveNode::string) != Some("run") {
@@ -606,6 +611,13 @@ fn restrict_stage(v: &mut Validator<'_>, role: &EffectiveNode, stage: &ComposedS
         }
     }
     for deferred in &stage.deferred {
+        if deferred.placeholder == Placeholder::Size && !generator {
+            v.error(
+                role.origin.clone(),
+                "{size} is only available to the stress generator",
+                Some(deferred.origin.clone()),
+            );
+        }
         if matches!(
             deferred.placeholder,
             Placeholder::ProblemDir
@@ -622,7 +634,7 @@ fn restrict_stage(v: &mut Validator<'_>, role: &EffectiveNode, stage: &ComposedS
         }
     }
 }
-fn built_role(v: &mut Validator<'_>, n: &EffectiveNode) -> Option<BuiltRole> {
+fn built_role(v: &mut Validator<'_>, n: &EffectiveNode, generator: bool) -> Option<BuiltRole> {
     let before = v.diagnostics.len();
     for key in ["sources", "language"] {
         required(v, n, key);
@@ -666,9 +678,9 @@ fn built_role(v: &mut Validator<'_>, n: &EffectiveNode) -> Option<BuiltRole> {
             }
         }
         if let Some(build) = &target.build {
-            restrict_stage(v, n, build);
+            restrict_stage(v, n, build, generator);
         }
-        restrict_stage(v, n, &target.run);
+        restrict_stage(v, n, &target.run, generator);
     }
     if v.diagnostics.len() != before || !clean(n) {
         return None;
@@ -705,6 +717,19 @@ fn built_role(v: &mut Validator<'_>, n: &EffectiveNode) -> Option<BuiltRole> {
     })
 }
 pub(super) fn role(v: &mut Validator<'_>, n: &EffectiveNode, interactor: bool) -> Option<RoleSpec> {
+    role_with_size(v, n, interactor, false)
+}
+
+pub(super) fn generator_role(v: &mut Validator<'_>, n: &EffectiveNode) -> Option<RoleSpec> {
+    role_with_size(v, n, false, true)
+}
+
+fn role_with_size(
+    v: &mut Validator<'_>,
+    n: &EffectiveNode,
+    interactor: bool,
+    generator: bool,
+) -> Option<RoleSpec> {
     let before = v.diagnostics.len();
     required(v, n, "profile");
     overlaps(v, n);
@@ -756,7 +781,7 @@ pub(super) fn role(v: &mut Validator<'_>, n: &EffectiveNode, interactor: bool) -
             })))
         }
     } else {
-        built_role(v, n).map(|r| RoleInput::Built(Box::new(r)))
+        built_role(v, n, generator).map(|r| RoleInput::Built(Box::new(r)))
     };
     if before != v.diagnostics.len() || !clean(n) {
         return None;
@@ -958,7 +983,7 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
                 .iter()
                 .filter_map(|s| {
                     overlaps(v, s);
-                    built_role(v, s)
+                    built_role(v, s, false)
                 })
                 .collect()
         };

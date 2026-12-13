@@ -408,6 +408,12 @@ pub struct StressArgs {
     pub time: Option<String>,
     #[arg(long, conflicts_with_all = ["replay", "replay_binaries"])]
     pub keep_going: bool,
+    #[arg(long, conflicts_with_all = ["replay", "replay_binaries", "keep_going"])]
+    pub shrink: bool,
+    #[arg(long, value_parser = shrink_attempt_budget, conflicts_with_all = ["replay", "replay_binaries", "keep_going"])]
+    pub shrink_attempts: Option<u32>,
+    #[arg(long, value_parser = duration, conflicts_with_all = ["replay", "replay_binaries", "keep_going"])]
+    pub shrink_time: Option<String>,
     #[command(flatten)]
     pub machine: MachineArgs,
     #[command(subcommand)]
@@ -716,6 +722,17 @@ impl Cli {
             Ok(())
         }
     }
+}
+
+fn shrink_attempt_budget(value: &str) -> Result<u32, String> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("expected a decimal attempt count in 1..=1000".into());
+    }
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (1..=1000).contains(n))
+        .ok_or_else(|| "expected a decimal attempt count in 1..=1000".into())
 }
 
 #[cfg(test)]

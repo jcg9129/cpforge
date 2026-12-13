@@ -383,6 +383,7 @@ fn batch_run_admission_cancellation_keeps_the_iteration() {
     engine.observe(move |point| {
         if point
             == AdmissionPoint::RunAdmit(IterationRunId {
+                shrink: false,
                 iteration: 7,
                 role: BatchRole::Candidate,
             })
@@ -412,6 +413,7 @@ fn batch_run_admission_cancellation_keeps_the_iteration() {
     assert_eq!(
         live.cancelled(),
         Some(IterationRunId {
+            shrink: false,
             iteration: 7,
             role: BatchRole::Candidate,
         })
@@ -697,7 +699,11 @@ fn replay_checks_builds_and_retires_exactly_one_saved_index() {
 fn iteration_id_has_unpadded_u64_identity_and_portable_components() {
     for k in [0, 9999, 10_000, 10_004, u64::MAX] {
         for role in BatchRole::ALL {
-            let id = IterationRunId { iteration: k, role };
+            let id = IterationRunId {
+                shrink: false,
+                iteration: k,
+                role,
+            };
             assert_eq!(id.to_string(), format!("{k}.{}", role.token()));
             assert_eq!(
                 id.directory(Path::new("job")),

@@ -79,6 +79,7 @@ struct Script {
     stall: Option<IterationRunId>,
     transfer: Option<IterationRunId>,
     fail: Option<IterationRunId>,
+    infrastructure_at: Option<IterationRunId>,
     child_file: Option<IterationRunId>,
     unverified: bool,
     unverified_at: Option<IterationRunId>,
@@ -98,6 +99,8 @@ struct Script {
     release_gate: Option<Arc<tokio::sync::Notify>>,
     writer: Option<tokio::task::JoinHandle<()>>,
     fail_checkers: bool,
+    shrink_pass: bool,
+    shrink_failures: Option<[u64; 2]>,
     failing_iterations: Option<[u64; 3]>,
     warning_at: Option<u64>,
     warn_every_generator: bool,
@@ -189,10 +192,16 @@ impl Executor for Script {
             }
             let mut outcome = root(
                 if self.fail == Some(id)
-                    || ((self.fail_checkers
-                        || self
-                            .failing_iterations
-                            .is_some_and(|ks| ks.contains(&id.iteration)))
+                    || (id.shrink
+                        && self
+                            .shrink_failures
+                            .is_some_and(|failures| failures.contains(&id.iteration))
+                        && id.role == BatchRole::Checker)
+                    || ((!id.shrink || !self.shrink_pass)
+                        && (self.fail_checkers
+                            || self
+                                .failing_iterations
+                                .is_some_and(|ks| ks.contains(&id.iteration)))
                         && id.role == BatchRole::Checker)
                 {
                     1
@@ -276,6 +285,9 @@ impl Executor for Script {
                     reason: supervisor::UnverifiedReason::Unsupported,
                 };
             }
+            if self.infrastructure_at == Some(id) {
+                outcome.errors.push(supervisor::SupervisorError::Reap);
+            }
             if let Some((_, cancel)) = self.cancel.as_ref().filter(|(at, _)| *at == id) {
                 cancel.request_cancel(CancelSource::Api);
                 outcome.stop_trigger = Some(supervisor::StopTrigger::Cancelled);
@@ -348,7 +360,11 @@ fn role_index(role: BatchRole) -> usize {
 }
 
 fn id(iteration: u64, role: BatchRole) -> IterationRunId {
-    IterationRunId { iteration, role }
+    IterationRunId {
+        shrink: false,
+        iteration,
+        role,
+    }
 }
 fn stress(report: &FinalizedReport) -> &StressReport {
     report.data().details.stress.as_deref().unwrap()
@@ -1454,6 +1470,18 @@ impl RetirementHooks for PromoteIterations {
                 assert_eq!(fs::read(capture.sink.as_ref().unwrap()).unwrap(), b"yes\n");
             }
             self.0 += 1;
+            SaveOutcome::Promoted
+        })
+    }
+}
+
+/// Inject only the original's publication boundary for any execution shape.
+struct PromoteOriginal;
+impl RetirementHooks for PromoteOriginal {
+    fn promote<'a>(&'a mut self, runs: &'a [RetirementRun]) -> JobFuture<'a, SaveOutcome> {
+        Box::pin(async move {
+            assert!(!runs.is_empty());
+            assert!(runs.iter().all(|run| !run.id.shrink));
             SaveOutcome::Promoted
         })
     }
@@ -2717,3 +2745,6 @@ fn two_pass_engine_replays_a_saved_failure_from_original_input() {
         released_budget(&budget).await;
     });
 }
+
+#[path = "shrink_engine_tests.rs"]
+mod shrink_tests;

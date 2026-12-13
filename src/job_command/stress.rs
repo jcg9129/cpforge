@@ -14,6 +14,9 @@ pub(crate) struct StressSearch {
     iterations: Option<u64>,
     time: Option<String>,
     keep_going: bool,
+    shrink: bool,
+    shrink_attempts: Option<u32>,
+    shrink_time: Option<String>,
     deadline: Option<String>,
     replay: Option<(String, bool)>,
 }
@@ -29,6 +32,9 @@ impl StressSearch {
             iterations: args.iterations,
             time: args.time.clone(),
             keep_going: args.keep_going,
+            shrink: args.shrink,
+            shrink_attempts: args.shrink_attempts,
+            shrink_time: args.shrink_time.clone(),
             deadline: args.deadline.clone(),
         }
     }
@@ -88,6 +94,45 @@ impl JobCommand for StressSearch {
                 time: Duration::from_millis(time),
             },
             keep_going: self.keep_going,
+        }))
+    }
+    fn stress_shrink(
+        &self,
+        config: &LoadedConfig,
+    ) -> Result<Option<crate::jobs::engine::stress::ShrinkBudget>, Error> {
+        if self.replay.is_some() {
+            return Ok(None);
+        }
+        let stress = config
+            .stress()
+            .map_err(|e| Error::Config(e.to_string()))?
+            .expect("stress");
+        if !(self.shrink
+            || self.shrink_attempts.is_some()
+            || self.shrink_time.is_some()
+            || stress.shrink)
+        {
+            return Ok(None);
+        }
+        if self.keep_going {
+            return Err(Error::Config(
+                "shrinking conflicts with --keep-going".into(),
+            ));
+        }
+        if stress.size.is_none() {
+            return Err(Error::Config("shrinking requires stress.size".into()));
+        }
+        let time = self
+            .shrink_time
+            .as_deref()
+            .map(crate::config::parse_deadline)
+            .transpose()
+            .map_err(|e| Error::Config(format!("--shrink-time: {e}")))?
+            .unwrap_or(stress.shrink_time_ms);
+        Ok(Some(crate::jobs::engine::stress::ShrinkBudget {
+            attempts: self.shrink_attempts.unwrap_or(stress.shrink_attempts),
+            time: Duration::from_millis(time),
+            extra_seeds: stress.shrink_seeds,
         }))
     }
     fn select_tests(
@@ -272,6 +317,10 @@ pub(super) fn prepare_request(
             .map_err(|e| Error::Config(e.to_string()))?;
     }
     let mut request = StressRequest::planned(templates, schedule, target.compare.value.clone());
+    request.size = config
+        .stress()
+        .map_err(|e| Error::Config(e.to_string()))?
+        .and_then(|s| s.size);
     request.two_pass = judging.check.run_twice.clone();
     request.answer_none = judging.check.answer.value == crate::report::AnswerPolicy::None;
     if judging.check.interactive.is_some() {

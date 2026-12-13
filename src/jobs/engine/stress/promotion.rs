@@ -72,6 +72,8 @@ pub(crate) struct FailureSaver {
 #[derive(Debug)]
 pub(super) struct SavingIteration {
     pub decision: BatchDecision,
+    pub size: Option<u64>,
+    pub candidate_verdict: Option<&'static str>,
     pub seed: u64,
     pub seeds: Option<crate::report::SessionSeeds>,
     pub start: u64,
@@ -411,6 +413,12 @@ impl FailureSaver {
             ("source", hex(&self.source)),
         ] {
             doc[key] = value(text);
+        }
+        if let Some(size) = iteration.size {
+            doc["size"] = value(size.to_string());
+        }
+        if let Some(verdict) = iteration.candidate_verdict {
+            doc["candidate_verdict"] = value(verdict);
         }
         if let Some(judge) = self.judge {
             doc["judge"] = value(hex(&judge));

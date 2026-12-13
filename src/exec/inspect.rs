@@ -76,6 +76,7 @@ pub(crate) fn inspect_program(
         },
     };
     let prepared = PreparedStage {
+        size_arguments: Vec::new(),
         kind: stage.kind,
         command,
         artifact_dir: None,

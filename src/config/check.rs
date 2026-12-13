@@ -214,6 +214,7 @@ impl Validator<'_> {
 
     pub(super) fn stage(&mut self, stage: &ComposedStage) {
         let node = &stage.node;
+        self.size_fields(stage, node, &[]);
         let command_blocked = self.blocked(stage, &[&["argv"], &["shell"]]);
         let argv = node.get("argv");
         let shell = node.get("shell");
@@ -299,6 +300,49 @@ impl Validator<'_> {
         }
         // Walk only tokenized fields. Scripts, interpreters and env are literal.
         self.command_placeholders(stage, node, &[]);
+    }
+
+    // Literal script/env values must not acquire a second expansion language.
+    fn size_fields(&mut self, stage: &ComposedStage, node: &EffectiveNode, path: &[String]) {
+        let uses_size = match &node.typed {
+            Some(super::TypedValue::Text(text)) => text
+                .tokens
+                .contains(&super::Token::Placeholder(Placeholder::Size)),
+            _ => node.string().is_some_and(|text| text.contains("{size}")),
+        };
+        if uses_size {
+            let argument = (path.first().is_some_and(|s| s == "argv")
+                && path.get(1).is_some_and(|index| index != "0"))
+                || (path.first().is_some_and(|s| s == "shell")
+                    && path.get(1).is_some_and(|s| s == "args"));
+            if stage.kind != StageKind::Run
+                || !argument
+                || self.merged.at(&["stress", "size"]).is_none()
+            {
+                self.error(
+                    node.origin.clone(),
+                    "{size} requires stress.size and generator run arguments",
+                    None,
+                );
+            }
+        }
+        match &node.value {
+            EffectiveValue::Table(table) => {
+                for (key, child) in table {
+                    let mut next = path.to_vec();
+                    next.push(key.clone());
+                    self.size_fields(stage, child, &next);
+                }
+            }
+            EffectiveValue::Array(array) => {
+                for (index, child) in array.iter().enumerate() {
+                    let mut next = path.to_vec();
+                    next.push(index.to_string());
+                    self.size_fields(stage, child, &next);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn submit_placeholders(&mut self, stage: &ComposedStage) {
@@ -799,6 +843,18 @@ pub fn check(merged: &MergedConfig, selection: &Selection) -> CheckReport {
                 stages::target(merged, name, selection.profile.as_deref(), Some(selection));
             if !marked(merged, &language_inputs) {
                 validator.target(&target);
+                if let Some(value) = target
+                    .run
+                    .deferred
+                    .iter()
+                    .find(|value| value.placeholder == Placeholder::Size)
+                {
+                    validator.error(
+                        value.origin.clone(),
+                        "{size} is only available to the stress generator",
+                        None,
+                    );
+                }
             }
             if let Some(limit) = selection.published_time_limit.as_ref().filter(|_| problem) {
                 if stages::derived_deadline(limit).is_none()

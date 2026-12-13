@@ -78,6 +78,12 @@ pub trait JobCommand {
     ) -> Result<Option<crate::jobs::engine::stress::Schedule>, Error> {
         Ok(None)
     }
+    fn stress_shrink(
+        &self,
+        _config: &LoadedConfig,
+    ) -> Result<Option<crate::jobs::engine::stress::ShrinkBudget>, Error> {
+        Ok(None)
+    }
     fn named(&self) -> Option<(&str, &[OsString])> {
         None
     }
@@ -919,7 +925,8 @@ fn run_job(
         // Judged jobs remove staged scratch before measuring each private cwd.
         ready.cwd_bytes = (kind == JobKind::Cmd || ready.judging.is_some() || file_io.is_some())
             .then_some(retention.cwd_bytes.value);
-        let stress_request = schedule
+        let shrink = command.stress_shrink(&config)?;
+        let mut stress_request = schedule
             .map(|schedule| {
                 stress::prepare_request(
                     &ready,
@@ -931,6 +938,9 @@ fn run_job(
                 )
             })
             .transpose()?;
+        if let Some(request) = &mut stress_request {
+            request.shrink = shrink;
+        }
         let request = if let Some(named) = &named {
             let bindings = ready.planned_target.as_ref().map(|p| p.command_bindings());
             let frozen: Vec<_> = ready
@@ -1379,6 +1389,7 @@ fn plan_invocation(
         .transpose()?;
     if replay.is_none() {
         command.stress_schedule(&config)?;
+        command.stress_shrink(&config)?;
     }
     if let Some(replay) = replay.as_deref().filter(|r| r.binaries) {
         replay.validate_programs(&config, target.as_ref().expect("stress target"))?;

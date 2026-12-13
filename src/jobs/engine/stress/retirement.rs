@@ -196,7 +196,7 @@ pub struct CleanupFailure {
 }
 
 impl CleanupFailure {
-    fn push(&mut self, path: PathBuf) {
+    pub(super) fn push(&mut self, path: PathBuf) {
         if self.paths.len() < 16 {
             self.paths.push(path);
         } else {
@@ -305,6 +305,7 @@ impl SaveOutcome {
 #[derive(Debug)]
 pub struct RetirementResult {
     pub saved: Option<SaveOutcome>,
+    pub(super) kept: Vec<(PathBuf, u64)>,
     pub cleanup_failed: CleanupFailure,
     /// R8 results for warning folding; only save attempts keep these in the report.
     pub records: Vec<SettledRun>,
@@ -486,7 +487,7 @@ impl RetirementBatch {
             .await
             .is_err()
             {
-                cleanup_failed.push(PathBuf::from("iterations").join(run.id.to_string()));
+                cleanup_failed.push(run.id.directory(std::path::Path::new("")));
             }
         }
         let resources_held = cleanup_failed.failed();
@@ -540,6 +541,44 @@ impl RetirementBatch {
             .collect();
         #[cfg(any(test, feature = "storage-test-hooks"))]
         self.point(k, RetirementStep::Evict);
+        let mut kept = Vec::new();
+        if disposition == Disposition::Keep
+            && !resources_held
+            && self.runs.first().is_some_and(|run| run.id.shrink)
+        {
+            for (id, retained, release, staging, auxiliary) in &scratch {
+                let mut bytes = retained
+                    .load(Ordering::Acquire)
+                    .min(release.committed())
+                    .checked_add(staging.committed())
+                    .ok_or(AdmissionError::State)?;
+                for charge in auxiliary {
+                    bytes = bytes
+                        .checked_add(charge.committed())
+                        .ok_or(AdmissionError::State)?;
+                }
+                if let Some(run) = settled.iter().find(|run| run.id == *id) {
+                    for reference in [&run.spec, &run.record, &run.cleanup] {
+                        if let Some(path) = &reference.path {
+                            let full = path
+                                .components()
+                                .fold(owner.directory().to_owned(), |p, c| p.join(c));
+                            match fs::metadata(full) {
+                                Ok(metadata) => {
+                                    bytes = bytes
+                                        .checked_add(metadata.len())
+                                        .ok_or(AdmissionError::State)?
+                                }
+                                Err(_) => {
+                                    cleanup_failed.push(id.directory(std::path::Path::new("")))
+                                }
+                            }
+                        }
+                    }
+                }
+                kept.push((id.directory(owner.directory()), bytes));
+            }
+        }
         self.runs.clear(); // R9, before the removal callback can observe us.
         #[cfg(any(test, feature = "storage-test-hooks"))]
         {
@@ -579,8 +618,7 @@ impl RetirementBatch {
                                     Ok(entry) => paths.push(entry.path()),
                                     Err(_) => {
                                         failed = true;
-                                        cleanup_failed
-                                            .push(PathBuf::from("iterations").join(id.to_string()));
+                                        cleanup_failed.push(id.directory(std::path::Path::new("")));
                                     }
                                 }
                             }
@@ -588,7 +626,7 @@ impl RetirementBatch {
                         }
                         Err(_) => {
                             failed = true;
-                            cleanup_failed.push(PathBuf::from("iterations").join(id.to_string()));
+                            cleanup_failed.push(id.directory(std::path::Path::new("")));
                             Vec::new()
                         }
                     }
@@ -649,6 +687,7 @@ impl RetirementBatch {
         }
         Ok(RetirementResult {
             saved,
+            kept,
             cleanup_failed,
             records,
         })
