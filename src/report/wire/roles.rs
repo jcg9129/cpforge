@@ -1,7 +1,6 @@
 //! Role snapshots, including lossless bounded previews, in Appendix A order.
 use super::{
     judging::{read_text, serialized, text as summary},
-    schema::*,
     value::*,
 };
 use crate::report as r;

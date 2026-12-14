@@ -1194,7 +1194,7 @@ impl<'probe> Engine<'probe> {
                                 .ok()
                                 .is_some_and(|root| {
                                     matches!(
-                                        std::fs::symlink_metadata(PathBuf::from(root)),
+                                        std::fs::symlink_metadata(std::path::PathBuf::from(root)),
                                         Err(error) if error.kind() == std::io::ErrorKind::NotFound
                                     )
                                 });
