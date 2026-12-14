@@ -1146,7 +1146,7 @@ mod execution {
         ]);
         status(&w.run(&["test"]), 0);
         let (first, _) = w.report();
-        let original = fs::read(first.join("builds/r00000/main")).unwrap();
+        let original = fs::read(first.join("builds/b00000/main")).unwrap();
         w.write("problems/A/main.cpp", "int main() { syntax error }\n");
         let output = w.run(&["test", "--json"]);
         status(&output, 3);
@@ -1163,10 +1163,10 @@ mod execution {
         }
         let second = w.jobs().into_iter().find(|dir| dir != &first).unwrap();
         assert!(!second.join("r00001").exists());
-        assert!(!second.join("builds/r00000/main").exists());
+        assert!(!second.join("builds/b00000/main").exists());
         assert_eq!(
             original,
-            fs::read(first.join("builds/r00000/main")).unwrap()
+            fs::read(first.join("builds/b00000/main")).unwrap()
         );
     }
 
@@ -1231,7 +1231,7 @@ mod execution {
             assert_eq!(report["build"]["result"]["kind"], "succeeded");
             assert_eq!(report["result"]["verdict"], "no_tests");
             assert!(report["tests"].as_array().unwrap().is_empty());
-            assert!(dir.join("builds/r00000/main").is_file());
+            assert!(dir.join("builds/b00000/main").is_file());
         }
     }
 

@@ -126,18 +126,28 @@ pub(super) fn report(build: BuildReport, artifact_count: usize) -> RoleBuild {
     };
     RoleBuild {
         execution: build.execution,
+        cache: build.cache,
+        artifact_digest: build.artifact_digest,
         build_id: build.build_id.as_ref().map(ToString::to_string),
-        output_root: build.build_id.map(|id| format!("builds/{id}")),
+        output_root: build
+            .output_root
+            .map(|_| format!("builds/{}", build.build_id.expect("build id"))),
         result,
         artifacts: build.artifacts.iter().map(|v| name(v)).collect(),
         artifacts_dropped,
     }
 }
 
-pub(super) fn skipped(execution: u32, reason: report::SkipReason) -> RoleBuild {
+pub(super) fn skipped(
+    execution: u32,
+    id: crate::build::BuildId,
+    reason: report::SkipReason,
+) -> RoleBuild {
     RoleBuild {
-        execution,
-        build_id: None,
+        execution: Some(execution),
+        cache: None,
+        artifact_digest: None,
+        build_id: Some(id.to_string()),
         output_root: None,
         result: if reason == report::SkipReason::Cancelled {
             RoleBuildResult::Cancelled

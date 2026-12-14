@@ -285,6 +285,9 @@ pub(crate) fn run(
         drop(guard);
         ready
     };
+    let mut policy = crate::config::cache::Policy::from_config(loaded.merged());
+    policy.enabled = args.cache.enabled(policy.enabled);
+    ready.cache_policy = policy;
     let guard = WorkspaceGuard::leased(&ready.owner);
     let out = ready.dir.join("submit").join("out");
     guard.create_dir_all(&out)?;
@@ -475,6 +478,9 @@ pub(crate) fn run(
     } else {
         Ok(())
     };
+    for line in crate::job_command::cache_summary(&report) {
+        crate::stderrln!("{line}");
+    }
     let submission = report
         .data()
         .details

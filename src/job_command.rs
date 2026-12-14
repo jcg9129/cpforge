@@ -621,7 +621,25 @@ pub fn run_with_config(
     machine: MachineArgs,
     config_path: Option<PathBuf>,
 ) -> Result<ExitCode, Error> {
-    run_job(command, problem, profile, machine, config_path, None)
+    run_with_cache_config(
+        command,
+        problem,
+        profile,
+        machine,
+        config_path,
+        Default::default(),
+    )
+}
+
+pub(crate) fn run_with_cache_config(
+    command: &impl JobCommand,
+    problem: Option<&str>,
+    profile: Option<String>,
+    machine: MachineArgs,
+    config_path: Option<PathBuf>,
+    cache: crate::cli::CacheArgs,
+) -> Result<ExitCode, Error> {
+    run_job(command, problem, profile, machine, config_path, None, cache)
 }
 
 struct SharedInvocation {
@@ -636,6 +654,7 @@ fn run_job(
     machine: MachineArgs,
     config_path: Option<PathBuf>,
     shared: Option<SharedInvocation>,
+    cache: crate::cli::CacheArgs,
 ) -> Result<ExitCode, Error> {
     let standalone = shared.is_none();
     let kind = command.kind();
@@ -922,6 +941,9 @@ fn run_job(
                 )
                 .map_err(ready_error)?
             };
+        let mut policy = crate::config::cache::Policy::from_config(config.merged());
+        policy.enabled = cache.enabled(policy.enabled);
+        ready.cache_policy = policy;
         // Judged jobs remove staged scratch before measuring each private cwd.
         ready.cwd_bytes = (kind == JobKind::Cmd || ready.judging.is_some() || file_io.is_some())
             .then_some(retention.cwd_bytes.value);
@@ -1061,6 +1083,7 @@ fn run_job(
             if let Err(error) = &delivered {
                 lines.push(format!("cpf: error: {error}"));
             }
+            lines.extend(cache_summary(&report));
             lines.extend(command.summary(&report));
             let writer = progress.expect("stderr writer");
             let finished = if kind == JobKind::Run {
@@ -1827,7 +1850,7 @@ pub(crate) fn preflight(
     } else {
         job.join("run").join("cwd")
     };
-    let outputs = job.join("builds").join("r00000");
+    let outputs = job.join("builds").join("b00000");
     let plan = build::preflight_target(
         target,
         PlanInputs {
@@ -1969,6 +1992,43 @@ pub(crate) fn final_warnings(report: &FinalizedReport) -> Vec<String> {
     lines
 }
 
+pub(crate) fn cache_summary(report: &FinalizedReport) -> Vec<String> {
+    let mut lines = Vec::new();
+    let data = report.data();
+    if let Some(cache) = data
+        .build
+        .as_ref()
+        .and_then(|build| build.cache.as_ref())
+        .filter(|cache| cache.hit)
+    {
+        lines.push(format!(
+            "build: OK (cache hit {}, from {})",
+            cache.key,
+            cache.source_job.as_deref().expect("hit source")
+        ));
+    }
+    for role in &data.details.roles {
+        if let Some(cache) = role
+            .build
+            .as_ref()
+            .and_then(|build| build.cache.as_ref())
+            .filter(|cache| cache.hit)
+        {
+            let name = role
+                .name
+                .as_ref()
+                .map_or(String::new(), |name| format!(" {name}"));
+            lines.push(format!(
+                "{}{name} build: OK (cache hit {}, from {})",
+                role.role.wire_token(),
+                cache.key,
+                cache.source_job.as_deref().expect("hit source")
+            ));
+        }
+    }
+    lines
+}
+
 fn build_summary(report: &FinalizedReport) -> Vec<String> {
     let data = report.data();
     let context = DisplayContext {
@@ -1980,7 +2040,10 @@ fn build_summary(report: &FinalizedReport) -> Vec<String> {
         ..DisplayContext::default().with_execution(
             data.build
                 .as_ref()
-                .and_then(|b| data.executions.get(b.execution as usize))
+                .and_then(|b| {
+                    b.execution
+                        .and_then(|index| data.executions.get(index as usize))
+                })
                 .and_then(|e| e.evidence.as_deref()),
         )
     };
@@ -2032,7 +2095,10 @@ fn build_summary(report: &FinalizedReport) -> Vec<String> {
                     .join(", ")
             ));
         }
-        if let Some(execution) = data.executions.get(build.execution as usize) {
+        if let Some(execution) = build
+            .execution
+            .and_then(|index| data.executions.get(index as usize))
+        {
             if let Some(ExecutionRecord::Started(root)) = execution.evidence.as_deref() {
                 if let Some(capture) = &root.stderr {
                     // A bounded read from our own capture, never a compiler pipe.

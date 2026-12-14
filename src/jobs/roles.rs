@@ -205,7 +205,15 @@ pub(super) fn prepare_roles<'probe>(
             .map(|e| {
                 build::allocate(
                     &area,
-                    BuildId::new(format!("r{:05}", e.index)).expect("plan build id"),
+                    BuildId::new(format!(
+                        "b{:05}",
+                        plan.executions
+                            .iter()
+                            .take_while(|prior| prior.index != e.index)
+                            .filter(|prior| prior.stage == super::engine::Stage::Build)
+                            .count()
+                    ))
+                    .expect("plan build id"),
                 )
             })
             .transpose()
@@ -418,7 +426,13 @@ pub(super) fn prepare_roles<'probe>(
             .map_err(|e| ReadyError::Judging(e.to_string()))?;
         let pending_build = match preflight.into_planned(outputs, inputs.build_bytes, inputs.probe)
         {
-            PlannedTarget::Build(pending) => Some(Box::new(pending)),
+            PlannedTarget::Build(mut pending) => {
+                pending.capture = Some(Box::new(build::cache::Capture {
+                    files: captured.files.files().to_vec(),
+                    external: false,
+                }));
+                Some(Box::new(pending))
+            }
             PlannedTarget::BuildFree(_) => None,
         };
         roles.push(ReadyRole {

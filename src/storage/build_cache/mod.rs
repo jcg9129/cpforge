@@ -1,4 +1,4 @@
-//! Opt-in build reuse primitives. No job execution uses this module yet.
+//! Opt-in build reuse primitives shared by managed job execution.
 //!
 //! Callers finish a typed `Recipe` after capture and executable resolution,
 //! acquire a key guard with the job cancellation token (without a workspace

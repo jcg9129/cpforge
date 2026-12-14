@@ -266,7 +266,7 @@ pub enum TestCommand {
     Disable { id: String },
 }
 
-/// Invocation-only cache policy; execution integration is deferred.
+/// Invocation-only cache policy, applied to every managed build.
 #[derive(Clone, Copy, Debug, Default, Args)]
 pub struct CacheArgs {
     /// Enable best-effort deterministic build reuse.

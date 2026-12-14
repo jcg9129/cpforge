@@ -978,3 +978,85 @@ fn two_pass_stress_modes_refuse_before_registration_on_windows() {
         f.no_job();
     }
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn cache_hits_among_solution_named_checker_and_bridge_misses_keep_references_contiguous() {
+    let settings = "[check]\nkind='checker'\nchecker={sources=['checker.sh'],language='script',profile='simple'}\n[check.checkers.named]\nsources=['named.sh']\nlanguage='script'\nprofile='simple'\n[check.run_twice]\nbridge={sources=['bridge.sh'],language='script',profile='testlib'}\n";
+    let f = Fixture::new(settings, SOLUTION);
+    f.write("cpforge.toml", "schema=1\n[languages.script]\nextensions=['sh']\nsources=['main.sh']\nartifacts={file='program.sh'}\n[languages.script.build]\nargv=['cp','{source}','{artifact}']\n[languages.script.run]\nargv=['sh','{artifact}']\n");
+    f.write("problems/p/checker.sh", "exit 0\n");
+    f.write("problems/p/named.sh", "exit 0\n");
+    f.write(
+        "problems/p/bridge.sh",
+        "cat \"$2\"\nprintf \"<result outcome='accepted'/>\" > \"$4\"\n",
+    );
+    f.write("problems/p/tests.toml", "schema=1\n[[test]]\nid='a'\ninput='tests/a.in'\nanswer='tests/a.ans'\norigin='custom'\nenabled=true\n[[test]]\nid='b'\ninput='tests/b.in'\nanswer='tests/b.ans'\norigin='custom'\nenabled=true\ncheck={checker='named'}\n");
+    f.write("problems/p/tests/b.in", "original\n");
+    f.write("problems/p/tests/b.ans", "ok\n");
+    let first_output = f.run(&["test", "--cache", "--json"], 0);
+    cpforge::report::wire::read::read_document_kind(&first_output.stdout).unwrap();
+    let first: Value = serde_json::from_slice(&first_output.stdout).unwrap();
+    assert_eq!(first["build"]["cache"]["hit"], false);
+    assert!(
+        first["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|role| role["build"]["cache"]["hit"] == false)
+    );
+    let uncached_output = f.run(&["test", "--no-cache", "--json"], 0);
+    let uncached: Value = serde_json::from_slice(&uncached_output.stdout).unwrap();
+    assert_eq!(first["fingerprints"], uncached["fingerprints"]);
+    let hit_output = f.run(&["test", "--cache", "--json"], 0);
+    let hit: Value = serde_json::from_slice(&hit_output.stdout).unwrap();
+    assert_eq!(first["fingerprints"], hit["fingerprints"]);
+    assert_eq!(hit["build"]["cache"]["hit"], true);
+    f.write(
+        "problems/p/main.sh",
+        format!("{SOLUTION}\n# changed solution\n"),
+    );
+    f.write(
+        "problems/p/bridge.sh",
+        "# changed bridge\ncat \"$2\"\nprintf \"<result outcome='accepted'/>\" > \"$4\"\n",
+    );
+    let output = f.run(&["test", "--cache", "--events"], 0);
+    let events: Vec<Value> = output
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect();
+    let second = &events.last().unwrap()["report"];
+    assert_eq!(second["build"]["cache"]["hit"], false);
+    let roles = second["roles"].as_array().unwrap();
+    let named = roles.iter().find(|role| role["name"] == "named").unwrap();
+    assert_eq!(named["build"]["cache"]["hit"], true);
+    assert!(named["build"]["execution"].is_null());
+    assert!(
+        roles
+            .iter()
+            .filter(|role| role["role"] == "bridge")
+            .all(|role| role["build"]["cache"]["hit"] == false)
+    );
+    for (index, execution) in second["executions"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(execution["index"], index);
+        assert_eq!(execution["run"], format!("r{index:05}"));
+    }
+    let started: Vec<_> = events
+        .iter()
+        .filter(|event| event["event"] == "run_started")
+        .map(|event| event["execution"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        started,
+        (0..second["executions"].as_array().unwrap().len() as u64).collect::<Vec<_>>()
+    );
+    for test in second["tests"].as_array().unwrap() {
+        let passes = &test["passes"];
+        for field in ["run1", "bridge", "run2"] {
+            let execution = passes[field].as_u64().unwrap() as usize;
+            assert_eq!(second["executions"][execution]["role"]["test"], test["id"]);
+        }
+    }
+}

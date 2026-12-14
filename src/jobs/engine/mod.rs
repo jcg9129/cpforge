@@ -39,6 +39,7 @@
 //! the immutable report once; `FinalizedReport::persistence` retains that result
 //! separately from the frozen value and the terminal slot is then filled.
 
+mod build_cache;
 mod cancel;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod connected;
@@ -795,6 +796,7 @@ impl<'probe> Engine<'probe> {
             })
             .collect();
         let context = Context {
+            cache_hits: Default::default(),
             file_io: file_io.as_ref(),
             testlib: &testlib,
             staged: &staged,
@@ -826,6 +828,7 @@ impl<'probe> Engine<'probe> {
         let mut executions = Vec::with_capacity(plan.len() + after_test.len());
         let mut tests = Vec::new();
         let mut build = None;
+        let mut cache_hits = std::collections::BTreeSet::new();
         let submitted = ready
             .capture_report
             .as_ref()
@@ -910,7 +913,9 @@ impl<'probe> Engine<'probe> {
         }
         let mut artifact_runs = 0_u32;
         let mut plan = plan.into_iter().peekable();
-        while let Some(planned) = plan.next() {
+        let mut retry_planned = None;
+        let mut identity_retries = 0_u8;
+        while let Some(planned) = retry_planned.take().or_else(|| plan.next()) {
             if kind == JobKind::Cmd && executions.len() == 1 {
                 crate::storage::crash::barrier("command.between_iterations");
             }
@@ -1000,6 +1005,249 @@ impl<'probe> Engine<'probe> {
                     }
                 }
             }
+            let mut cache_attempt = None;
+            let mut cache_provenance = None;
+            let mut cached_copy = None;
+            let mut cached_stage = None;
+            if ready.cache_policy.enabled
+                && planned.stage == Stage::Build
+                && skip.is_none()
+                && !report_refused
+            {
+                let pending = active_target.pending.as_ref().expect("prepared build");
+                let consumers = generated
+                    .iter()
+                    .filter(|(_, stage)| stage.uses_output_root(pending.output_root()))
+                    .map(|(_, stage)| stage.clone())
+                    .collect();
+                let cache_plan =
+                    Box::new(build::cache::Plan::from(pending.as_ref()).with_consumers(consumers));
+                let cache_workspace = ready.workspace.clone();
+                let cache_policy = ready.cache_policy.clone();
+                let cache_budget = ready.budget.clone();
+                let cache_cancel = cancel.token();
+                let decision = build_cache::work(executor, ready.owner.clone(), move || {
+                    build::cache::begin(
+                        &cache_plan,
+                        &cache_workspace,
+                        &cache_policy,
+                        &cache_budget,
+                        output_events,
+                        &cache_cancel,
+                    )
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    Err(crate::storage::build_cache::StoreError::Io(
+                        std::io::Error::other("cache worker unavailable"),
+                    ))
+                });
+                match decision {
+                    Ok(build::cache::Decision::Skip(reason)) => {
+                        if let Some(reason) = reason {
+                            build_cache::warning(
+                                &mut details,
+                                "uncacheable",
+                                None,
+                                format!("build cache ineligible: {reason}"),
+                            );
+                        }
+                    }
+                    Ok(build::cache::Decision::Hit(attempt, copy, stage)) => {
+                        cache_provenance = Some(report::BuildCache {
+                            hit: true,
+                            key: attempt.guard.key().into(),
+                            source_job: Some(copy.manifest.source_job.clone()),
+                        });
+                        cached_copy = Some(copy);
+                        cached_stage = Some(stage);
+                        cache_attempt = Some(attempt);
+                    }
+                    Ok(build::cache::Decision::Miss(attempt, reason)) => {
+                        let key = attempt.guard.key().to_owned();
+                        if reason == crate::storage::build_cache::MissReason::Corrupt {
+                            build_cache::warning(
+                                &mut details,
+                                "corrupt",
+                                Some(key.clone()),
+                                "corrupt build cache entry removed",
+                            );
+                        }
+                        if reason == crate::storage::build_cache::MissReason::Io {
+                            build_cache::warning(
+                                &mut details,
+                                "io",
+                                Some(key),
+                                "build cache read failed; building in the job",
+                            );
+                        } else {
+                            cache_provenance = Some(report::BuildCache {
+                                hit: false,
+                                key,
+                                source_job: None,
+                            });
+                            cache_attempt = Some(attempt);
+                        }
+                    }
+                    Err(error) => {
+                        if matches!(
+                            error,
+                            crate::storage::build_cache::StoreError::Destination(_)
+                        ) {
+                            context.external_setup_failed.set(Some(0));
+                        } else if !matches!(
+                            error,
+                            crate::storage::build_cache::StoreError::Cancelled
+                        ) {
+                            build_cache::warning(
+                                &mut details,
+                                build_cache::error_reason(&error),
+                                None,
+                                format!("build cache unavailable: {error}"),
+                            );
+                        }
+                    }
+                }
+            }
+            if let Some(copy) = cached_copy {
+                let mut attempt = cache_attempt.take().expect("hit pin");
+                let pending = active_target.pending.take().expect("prepared build");
+                let id = pending.id().clone();
+                let output_root = pending.output_root().to_owned();
+                let artifact_count = pending.required_outputs().len();
+                let artifacts = pending
+                    .required_outputs()
+                    .iter()
+                    .filter_map(|path| {
+                        path.strip_prefix(&output_root)
+                            .ok()
+                            .map(|path| path.as_os_str().to_owned())
+                    })
+                    .take(16)
+                    .collect();
+                let validated = pending.accept_cache_hit(*cached_stage.expect("validated hit"));
+                active_target.validated = Some(validated);
+                let _ = attempt.reservation.commit(copy.manifest.artifact.bytes());
+                if let Err(error) = attempt.guard.mark_used(
+                    report::wire::timestamp(SystemTime::now()).expect("current timestamp"),
+                ) {
+                    build_cache::warning(
+                        &mut details,
+                        "io",
+                        Some(attempt.guard.key().into()),
+                        format!("build cache usage update failed: {error}"),
+                    );
+                }
+                let built = BuildReport {
+                    execution: None,
+                    cache: cache_provenance,
+                    artifact_digest: Some(report::ArtifactDigest::from(&copy.manifest.artifact)),
+                    build_id: Some(id),
+                    output_root: Some(output_root),
+                    result: BuildResult::Succeeded,
+                    artifacts,
+                };
+                if let Role::RoleBuild { role } = planned.role {
+                    details
+                        .roles
+                        .iter_mut()
+                        .find(|r| {
+                            r.role == role && role_build_names.get(&planned.index) == Some(&r.name)
+                        })
+                        .expect("role report")
+                        .build = Some(role_builds::report(built, artifact_count));
+                } else {
+                    build = Some(built);
+                }
+                cache_hits.insert(planned.index);
+                context.cache_hits.set(cache_hits.len() as u32);
+                executions.push(skipped(planned, SkipReason::BuildNotSucceeded));
+                continue;
+            }
+            let mut cache_scratch_charge = None;
+            let mut cache_work = None;
+            let mut compiler_changed = false;
+            if let Some(attempt) = &cache_attempt {
+                match attempt.guard.fresh_work_tree().and_then(|work| {
+                    cache_scratch_charge = Some(attempt.prepare(
+                        active_target.pending.as_mut().expect("prepared build"),
+                        &work,
+                        &ready.budget,
+                        &cancel.token(),
+                    )?);
+                    if !attempt
+                        .unchanged(active_target.pending.as_ref().expect("prepared build"))?
+                    {
+                        compiler_changed = true;
+                        return Err(crate::storage::build_cache::StoreError::Io(
+                            std::io::Error::other("build executable changed"),
+                        ));
+                    }
+                    Ok(work)
+                }) {
+                    Ok(work) => cache_work = Some(work),
+                    Err(error) => {
+                        if let Some(charge) = &mut cache_scratch_charge {
+                            let removed = attempt
+                                .recipe
+                                .render(&[crate::storage::build_cache::Part::WorkRoot])
+                                .ok()
+                                .is_some_and(|root| {
+                                    matches!(
+                                        std::fs::symlink_metadata(PathBuf::from(root)),
+                                        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                                    )
+                                });
+                            if !removed {
+                                let bytes = charge.bytes();
+                                let _ = charge.commit(bytes);
+                            }
+                        }
+                        active_target
+                            .pending
+                            .as_mut()
+                            .expect("prepared build")
+                            .producer = None;
+                        cache_provenance = None;
+                        if !compiler_changed {
+                            build_cache::warning(
+                                &mut details,
+                                build_cache::error_reason(&error),
+                                Some(attempt.guard.key().into()),
+                                format!("stable build preparation failed: {error}"),
+                            );
+                        }
+                    }
+                }
+            }
+            if compiler_changed {
+                drop(cache_work);
+                drop(cache_scratch_charge);
+                drop(cache_attempt);
+                if identity_retries < 3 {
+                    identity_retries += 1;
+                    retry_planned = Some(planned);
+                    continue;
+                }
+                // Repeated replacement is an I/O fallback, bounded just like
+                // key-lock contention. No old key is published.
+                build_cache::warning(
+                    &mut details,
+                    "digest_unavailable",
+                    None,
+                    "build executable keeps changing; building in the job",
+                );
+                cache_work = None;
+                cache_scratch_charge = None;
+                cache_attempt = None;
+            }
+            if cache_work.is_none() {
+                drop(cache_work);
+                cache_attempt = None;
+                cache_scratch_charge = None;
+                cache_work = None;
+            }
+            identity_retries = 0;
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             if let Some(config) = interactive_config
                 .as_deref()
@@ -1204,13 +1452,87 @@ impl<'probe> Engine<'probe> {
                                 && role_build_names.get(&execution.plan.index) == Some(&r.name)
                         })
                         .expect("role report")
-                        .build = Some(role_builds::skipped(execution.plan.index, reason));
+                        .build = Some(role_builds::skipped(
+                        execution.plan.index,
+                        active_target
+                            .pending
+                            .as_ref()
+                            .expect("planned build")
+                            .id()
+                            .clone(),
+                        reason,
+                    ));
                     builds_succeeded = false;
                 } else {
                     let mut post = PostBuild::default();
+                    let mut copied_bytes = None;
+                    let mut copy_failed = false;
+                    let mut copy_cancelled = false;
+                    let mut stable_overflow = None;
+                    if execution.result.class == Some(RunClass::ExitedZero) {
+                        if let (Some(attempt), Some(work)) = (&cache_attempt, &cache_work) {
+                            let pending = active_target.pending.as_ref().expect("prepared build");
+                            stable_overflow =
+                                crate::storage::measure_owned_tree(work.root(), &work.output())
+                                    .ok()
+                                    .filter(|measurement| {
+                                        measurement.bytes > pending.build_bytes_limit()
+                                    })
+                                    .map(|measurement| {
+                                        build::cache::overflow_post(
+                                            pending,
+                                            &work.output(),
+                                            measurement.bytes,
+                                        )
+                                    });
+                            if stable_overflow.is_none() {
+                                match attempt.copy_output(
+                                    &work.output(),
+                                    active_target.pending.as_ref().expect("prepared build"),
+                                    &cancel.token(),
+                                ) {
+                                    Ok(bytes) => copied_bytes = Some(bytes),
+                                    Err(error) => {
+                                        copied_bytes = Some(
+                                            crate::storage::measure_owned_tree(
+                                                pending.output_root().parent().expect("build area"),
+                                                pending.output_root(),
+                                            )
+                                            .map_or(
+                                                attempt.reservation.bytes(),
+                                                |measurement| {
+                                                    measurement
+                                                        .bytes
+                                                        .min(attempt.reservation.bytes())
+                                                },
+                                            ),
+                                        );
+                                        copy_failed = true;
+                                        copy_cancelled = matches!(
+                                            error,
+                                            crate::storage::build_cache::StoreError::Cancelled
+                                        );
+                                        if !copy_cancelled {
+                                            build_cache::warning(
+                                                &mut details,
+                                                "io",
+                                                Some(attempt.guard.key().into()),
+                                                format!("build output copy failed: {error}"),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let pending = active_target.pending.take().expect("prepared build");
-                    let id = execution.run.as_ref().map(|_| pending.id().clone());
-                    let root = id.as_ref().map(|_| pending.output_root().to_owned());
+                    let id = Some(pending.id().clone());
+                    let root = execution
+                        .run
+                        .as_ref()
+                        .map(|_| pending.output_root().to_owned());
+                    let declaration = build::cache::declaration(&pending).ok();
+                    let build_bytes = pending.build_bytes_limit();
                     let artifact_count = pending.required_outputs().len();
                     let artifacts: Vec<_> = pending
                         .required_outputs()
@@ -1249,14 +1571,140 @@ impl<'probe> Engine<'probe> {
                             Ok(Err(_)) | Err(()) => post.invariant = Some(Invariant::BuildEvidence),
                         }
                     }
-                    let result = report::build_result(&execution.result, &post);
+                    if let Some(overflow) = stable_overflow {
+                        post = overflow;
+                        active_target.validated = None;
+                        if let Some(root) = &root {
+                            let _ = crate::storage::remove_owned_tree(
+                                root.parent().expect("job build area"),
+                                root,
+                            );
+                        }
+                    }
+                    if copy_failed {
+                        active_target.validated = None;
+                    }
+                    let result = if copy_cancelled {
+                        BuildResult::Cancelled
+                    } else if copy_failed {
+                        BuildResult::Infrastructure {
+                            causes: report::InfrastructureCauses::new([
+                                report::InfrastructureCause::NotStarted {
+                                    reason: NotStartedReason::Setup,
+                                },
+                            ]),
+                        }
+                    } else {
+                        report::build_result(&execution.result, &post)
+                    };
                     if let BuildResult::InternalError { invariant } = result {
                         record_internal(&cancel, invariant, InternalLocus::Build);
                     }
                     let succeeded = result == BuildResult::Succeeded;
                     builds_succeeded &= succeeded;
+                    let mut described = if succeeded {
+                        declaration.as_ref().and_then(|declaration| {
+                            build_cache::describe(
+                                root.as_deref().expect("build root"),
+                                declaration,
+                                build_bytes,
+                                &cancel.token(),
+                                &mut details,
+                                cache_provenance.as_ref().map(|cache| cache.key.clone()),
+                            )
+                        })
+                    } else {
+                        None
+                    };
+                    let mut unmanifestable = false;
+                    if let (Some(attempt), Some((artifact, tree))) = (&cache_attempt, &described) {
+                        if succeeded && cache_work.is_some() {
+                            match crate::storage::build_cache::Manifest::new(
+                                attempt.recipe.clone(),
+                                ready.id.to_string(),
+                                report::wire::timestamp(SystemTime::now())
+                                    .expect("current timestamp"),
+                                artifact.clone(),
+                                tree.clone(),
+                            ) {
+                                Ok(manifest) => match attempt
+                                    .guard
+                                    .publish(&manifest, root.as_deref().expect("build root"))
+                                {
+                                    Ok(crate::storage::build_cache::Publication::Uncacheable(
+                                        _,
+                                    )) => build_cache::warning(
+                                        &mut details,
+                                        "uncacheable",
+                                        Some(attempt.guard.key().into()),
+                                        "build exceeds the cache entry cap",
+                                    ),
+                                    Err(error) => {
+                                        if matches!(
+                                            error,
+                                            crate::storage::build_cache::StoreError::Invalid(_)
+                                        ) {
+                                            unmanifestable = true;
+                                        } else {
+                                            cache_provenance = None;
+                                        }
+                                        build_cache::warning(
+                                            &mut details,
+                                            build_cache::error_reason(&error),
+                                            Some(attempt.guard.key().into()),
+                                            format!("build cache publication failed: {error}"),
+                                        );
+                                    }
+                                    _ => {}
+                                },
+                                Err(error) => {
+                                    unmanifestable = true;
+                                    build_cache::warning(
+                                        &mut details,
+                                        if error == crate::storage::build_cache::Invalid::TooLarge {
+                                            "manifest_too_large"
+                                        } else {
+                                            "uncacheable"
+                                        },
+                                        Some(attempt.guard.key().into()),
+                                        "build cache manifest unavailable",
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if unmanifestable
+                        && described.as_ref().is_some_and(|(artifact, _)| {
+                            matches!(artifact, crate::storage::build_cache::Artifact::Tree { .. })
+                        })
+                    {
+                        described = None;
+                    }
+                    if let Some(work) = cache_work.take() {
+                        if let Err(error) = work.finish() {
+                            if let Some(charge) = &mut cache_scratch_charge {
+                                let bytes = charge.bytes();
+                                let _ = charge.commit(bytes);
+                            }
+                            build_cache::warning(
+                                &mut details,
+                                "io",
+                                cache_provenance.as_ref().map(|cache| cache.key.clone()),
+                                format!("build cache scratch cleanup failed: {error}"),
+                            );
+                        }
+                    }
+                    drop(cache_work);
+                    drop(cache_scratch_charge.take());
+                    if let (Some(attempt), Some(bytes)) = (&mut cache_attempt, copied_bytes) {
+                        let _ = attempt.reservation.commit(bytes);
+                    }
                     let built = BuildReport {
-                        execution: execution.plan.index,
+                        execution: Some(execution.plan.index),
+                        cache: cache_provenance,
+                        artifact_digest: described
+                            .as_ref()
+                            .map(|(artifact, _)| report::ArtifactDigest::from(artifact)),
                         build_id: id,
                         output_root: root,
                         result,
@@ -1692,7 +2140,11 @@ impl<'probe> Engine<'probe> {
             Ok(score) => details.score = score,
             Err(invariant) => record_internal(&cancel, invariant, InternalLocus::Job),
         }
-        let primary: Vec<_> = executions.iter().map(|e| e.result.clone()).collect();
+        let primary: Vec<_> = executions
+            .iter()
+            .filter(|e| !cache_hits.contains(&e.plan.index))
+            .map(|e| e.result.clone())
+            .collect();
         let test_verdicts: Vec<_> = tests.iter().filter_map(|t| t.verdict.clone()).collect();
         // Probe/selection failures have precedence over the deliberately skipped
         // test plan. Deriving an ordinary test verdict from only NotRun entries
@@ -2014,6 +2466,7 @@ impl<'probe> Engine<'probe> {
         context.phase_point(Point::BeforeSnapshot);
         let hook_results: Vec<_> = executions
             .iter()
+            .filter(|execution| !cache_hits.contains(&execution.plan.index))
             .skip(primary.len())
             .map(|e| e.result.clone())
             .collect();
@@ -2037,11 +2490,23 @@ impl<'probe> Engine<'probe> {
                 target.local_limits.clone_from(&root.limits);
             }
         }
+        build_cache::compact(
+            &cache_hits,
+            &mut executions,
+            &mut tests,
+            &mut build,
+            &mut details,
+        );
         let mut report = {
             let mut state = cancel.lock();
             if state.internal.is_some() {
                 result.verdict = JobVerdict::InternalError;
                 result.internal = state.internal.clone();
+            }
+            if let Some(failure) = &mut result.internal {
+                if let InternalLocus::Execution { index } = &mut failure.locus {
+                    *index -= cache_hits.range(..*index).count() as u32;
+                }
             }
             let cancellation = state.intent;
             let late_cancellation = cancellation.is_some_and(|c| c.phase != CancelPhase::Primary);
@@ -2217,6 +2682,7 @@ struct Context<'a> {
     cwd_walker: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(any(test, feature = "storage-test-hooks"))]
     observer: Option<&'a Observation>,
+    cache_hits: std::cell::Cell<u32>,
 }
 
 impl Context<'_> {
@@ -2273,6 +2739,12 @@ impl Context<'_> {
         admission_closed: &mut bool,
         iteration: &mut Option<stress::IterationExecution>,
     ) -> ExecutionReport {
+        let execution_index = if iteration.is_some() {
+            plan.index
+        } else {
+            plan.index - self.cache_hits.get()
+        };
+
         let admitted_at = std::time::Instant::now();
         let report_run = if iteration.is_some() {
             None
@@ -2640,7 +3112,7 @@ impl Context<'_> {
             let mut spec = ExecutionSpec {
                 connected_peer: None,
                 run: run.clone(),
-                execution: plan.index,
+                execution: execution_index,
                 stage: plan.stage,
                 role: plan.role.clone(),
                 command,
@@ -2703,7 +3175,7 @@ impl Context<'_> {
                     .enqueue(PendingArtifacts {
                         finalized: false,
                         run: report_run.clone().expect("ordinary run"),
-                        execution: plan.index,
+                        execution: execution_index,
                         spec: spec.clone(),
                         record: None,
                         metadata: spec_metadata,
@@ -2742,7 +3214,7 @@ impl Context<'_> {
                 } else {
                     self.events.offer(EventPayload::RunStarted {
                         run: report_run.clone().expect("ordinary run"),
-                        execution: plan.index,
+                        execution: execution_index,
                         stage: plan.stage,
                         role: plan.role.clone(),
                         digest: spec.digest,
@@ -2798,7 +3270,7 @@ impl Context<'_> {
                     .enqueue(PendingArtifacts {
                         finalized: true,
                         run: report_run.clone().expect("ordinary run"),
-                        execution: plan.index,
+                        execution: execution_index,
                         spec: spec.clone(),
                         record: record.clone(),
                         metadata: metadata.take(),

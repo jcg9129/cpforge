@@ -129,6 +129,7 @@ pub(crate) fn run(
     problem: Option<&str>,
     profile: Option<String>,
     config_path: Option<PathBuf>,
+    cache: crate::cli::CacheArgs,
 ) -> Result<ExitCode, Error> {
     let test = TestRunCommand::new(cases, deadline)?;
     let cancel = CancelState::new();
@@ -212,6 +213,7 @@ pub(crate) fn run(
                     cancel: cancel.job_state(),
                     plan: prepared.take(),
                 }),
+                cache,
             );
             let own = match result {
                 Ok(status) => status,

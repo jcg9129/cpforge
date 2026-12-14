@@ -324,13 +324,75 @@ pub(super) fn build_result(v: &r::BuildResult) -> Result<Value> {
         ]),
     })
 }
-pub(super) fn build(v: &e::BuildReport, root: &Path) -> Result<Value> {
-    if !matches!(v.result, r::BuildResult::Succeeded) && !v.artifacts.is_empty() {
-        return Err(Error("only successful builds have validated artifacts"));
+pub(super) fn build_id(v: &str) -> Result<Value> {
+    if v.len() != 6 || !v.starts_with('b') || !v.as_bytes()[1..].iter().all(u8::is_ascii_digit) {
+        return Err(Error("invalid build id"));
+    }
+    Ok(s(v))
+}
+pub(super) fn build_cache(v: Option<&r::BuildCache>) -> Result<Value> {
+    let Some(v) = v else {
+        return Ok(Value::Null);
+    };
+    if v.key.len() != 64
+        || !v
+            .key
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || v.hit != v.source_job.is_some()
+    {
+        return Err(Error("invalid build cache provenance"));
+    }
+    if let Some(job) = &v.source_job {
+        crate::storage::job::JobId::parse(job).map_err(|_| Error("invalid cache source job"))?;
     }
     Ok(obj([
-        ("execution", n(v.execution)),
-        ("build_id", opt(v.build_id.as_ref(), |v| s(v.as_str()))),
+        ("hit", b(v.hit)),
+        ("key", s(&v.key)),
+        ("source_job", opt(v.source_job.as_deref(), s)),
+    ]))
+}
+pub(super) fn artifact_digest(v: Option<&r::ArtifactDigest>) -> Result<Value> {
+    let Some(v) = v else {
+        return Ok(Value::Null);
+    };
+    if !matches!(v.kind, "file" | "tree")
+        || v.sha256.len() != 64
+        || !v
+            .sha256
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(Error("invalid artifact digest"));
+    }
+    Ok(obj([
+        ("kind", s(v.kind)),
+        ("sha256", s(&v.sha256)),
+        ("bytes", u(v.bytes)),
+    ]))
+}
+pub(super) fn build(v: &e::BuildReport, root: &Path) -> Result<Value> {
+    let hit = v.cache.as_ref().is_some_and(|cache| cache.hit);
+    let succeeded = matches!(v.result, r::BuildResult::Succeeded);
+    if v.execution.is_none() != hit
+        || (!succeeded && (hit || !v.artifacts.is_empty() || v.artifact_digest.is_some()))
+    {
+        return Err(Error("inconsistent build cache evidence"));
+    }
+    let id = build_id(
+        v.build_id
+            .as_ref()
+            .ok_or(Error("missing build id"))?
+            .as_str(),
+    )?;
+    Ok(obj([
+        ("execution", opt(v.execution, n)),
+        ("build_id", id),
+        ("cache", build_cache(v.cache.as_ref())?),
+        (
+            "artifact_digest",
+            artifact_digest(v.artifact_digest.as_ref())?,
+        ),
         (
             "output_root",
             v.output_root
@@ -778,6 +840,24 @@ pub(super) fn hook(v: &Hook) -> Result<Value> {
 }
 pub(super) fn warning(v: &Warning) -> Result<Value> {
     match &v.kind {
+        WarningKind::BuildCache { reason, key }
+            if !matches!(
+                *reason,
+                "cache_busy"
+                    | "corrupt"
+                    | "io"
+                    | "uncacheable"
+                    | "manifest_too_large"
+                    | "digest_unavailable"
+            ) || key.as_ref().is_some_and(|key| {
+                key.len() != 64
+                    || !key
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }) =>
+        {
+            return Err(Error("invalid cache warning"));
+        }
         WarningKind::Prune { detail, .. }
             if !matches!(
                 *detail,
@@ -817,6 +897,10 @@ pub(super) fn warning(v: &Warning) -> Result<Value> {
         _ => {}
     }
     let (kind, mut fields) = match &v.kind {
+        WarningKind::BuildCache { reason, key } => (
+            "build_cache",
+            vec![("reason", token(reason)?), ("key", opt(key.as_deref(), s))],
+        ),
         WarningKind::ShrinkOriginalNotSaved => ("shrink_original_not_saved", Vec::new()),
         WarningKind::SubmitTestDir => ("submit_test_dir", vec![("detail", s("leftover"))]),
         WarningKind::ToolUnpinned => ("tool_unpinned", Vec::new()),

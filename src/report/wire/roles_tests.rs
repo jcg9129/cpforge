@@ -14,9 +14,11 @@ fn built(header: r::Header) -> r::RoleReport {
             entry: Some(preview(b"checker.cpp")),
         },
         build: Some(r::RoleBuild {
-            execution: 0,
-            build_id: Some("r00000".into()),
-            output_root: Some("builds/r00000".into()),
+            execution: Some(0),
+            cache: None,
+            artifact_digest: None,
+            build_id: Some("b00000".into()),
+            output_root: Some("builds/b00000".into()),
             result: r::RoleBuildResult::Succeeded,
             artifacts: vec![preview(b"program")],
             artifacts_dropped: 0,
@@ -177,7 +179,7 @@ fn role_build_results_round_trip() {
     ] {
         let build = v.build.as_mut().unwrap();
         build.result = B::Skipped { reason };
-        build.build_id = None;
+        build.build_id = Some("b00000".into());
         build.output_root = None;
         round_trip(&v);
     }
@@ -187,8 +189,8 @@ fn role_build_results_round_trip() {
     build.result = B::Cancelled;
     round_trip(&v);
     let build = v.build.as_mut().unwrap();
-    build.build_id = Some("r00000".into());
-    build.output_root = Some("builds/r00000".into());
+    build.build_id = Some("b00000".into());
+    build.output_root = Some("builds/b00000".into());
     round_trip(&v);
     v.build.as_mut().unwrap().output_root = None;
     assert!(roles::role(&v).is_err());
@@ -203,7 +205,7 @@ fn invalid_role_evidence_is_rejected() {
     v.capture.counts[0] = 2;
     assert!(roles::role(&v).is_err());
     let mut v = original.clone();
-    v.build.as_mut().unwrap().output_root = Some("builds/r00001".into());
+    v.build.as_mut().unwrap().output_root = Some("builds/b00001".into());
     assert!(roles::role(&v).is_err());
     assert!(roles::roles(&[original.clone(), original.clone()], false).is_err());
     let mut validator = original.clone();
@@ -353,9 +355,11 @@ pub(super) fn maximal_role(byte: u8) -> r::RoleReport {
         content_sha256: [0xff; 32],
     };
     v.build = Some(r::RoleBuild {
-        execution: u32::MAX,
-        build_id: Some("r99999".into()),
-        output_root: Some("builds/r99999".into()),
+        execution: Some(u32::MAX),
+        cache: None,
+        artifact_digest: None,
+        build_id: Some("b99999".into()),
+        output_root: Some("builds/b99999".into()),
         result: r::RoleBuildResult::Failed {
             cause: Box::new(r::RoleBuildCause::MissingOutput {
                 names: vec![full; 16],
@@ -373,7 +377,7 @@ fn role_size_vectors_escape_both_full_capture_lists_and_build_together() {
     let bytes = encode(&checked_array(&values, 3, roles::role).unwrap());
     assert_eq!(bytes, include_bytes!("fixtures/role_size_vectors.json"));
     for v in &values {
-        assert!(round_trip(v).len() <= 21454);
+        assert!(round_trip(v).len() <= 22040);
     }
 }
 #[test]
@@ -722,4 +726,41 @@ fn role_and_warning_string_tokens_reject_externally_tagged_objects() {
             "{path}: {invalid}"
         );
     }
+}
+
+#[test]
+fn build_cache_hit_miss_and_skip_evidence_round_trips() {
+    let mut role = built(candidate(true));
+    let build = role.build.as_mut().unwrap();
+    build.execution = None;
+    build.cache = Some(r::BuildCache {
+        hit: true,
+        key: "a".repeat(64),
+        source_job: Some("20261214000000000-0123456789abcdef".into()),
+    });
+    build.artifact_digest = Some(r::ArtifactDigest {
+        kind: "file",
+        sha256: "b".repeat(64),
+        bytes: 42,
+    });
+    round_trip(&role);
+    let build = role.build.as_mut().unwrap();
+    build.execution = Some(0);
+    assert!(roles::role(&role).is_err());
+    let build = role.build.as_mut().unwrap();
+    build.cache = Some(r::BuildCache {
+        hit: false,
+        key: "a".repeat(64),
+        source_job: None,
+    });
+    round_trip(&role);
+    let build = role.build.as_mut().unwrap();
+    build.cache = None;
+    build.artifact_digest = None;
+    build.output_root = None;
+    build.artifacts.clear();
+    build.result = r::RoleBuildResult::Skipped {
+        reason: r::SkipReason::BuildNotSucceeded,
+    };
+    round_trip(&role);
 }

@@ -342,7 +342,7 @@ fn st_p07_untrusted_paths_hashes_links_and_replacement_programs_never_run() {
         .into_iter()
         .find(|p| p.file_name().unwrap() == build["job"]["id"].as_str().unwrap())
         .unwrap();
-    fs::copy(built.join("builds").join("r00000").join("sol"), &preserved).unwrap();
+    fs::copy(built.join("builds").join("b00000").join("sol"), &preserved).unwrap();
     f.run(&["stress", "--replay-binaries", id(&saved)], 8);
     assert!(!f.path("sentinel").exists());
     assert!(

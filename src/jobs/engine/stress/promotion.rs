@@ -200,6 +200,9 @@ impl FailureSaver {
             if program.origin != "built" {
                 continue;
             }
+            // Cache hits have no execution spec. The failure manifest still
+            // requires a build spec digest; neither the cache key nor the
+            // artefact digest is a substitute for that provenance.
             program.build_digest = executions
                 .iter()
                 .find(|e| match e.plan.role {

@@ -361,6 +361,92 @@ impl Context {
         })
     }
 
+    /// Preserve managed paths as slots; literals are never searched for paths.
+    pub(crate) fn cache_arguments(
+        &self,
+        sources: &[crate::storage::build_cache::Native],
+        artifact: Option<&crate::storage::build_cache::Native>,
+        platform: crate::config::Platform,
+    ) -> Result<Vec<crate::storage::build_cache::Value>, crate::storage::build_cache::Invalid> {
+        use crate::config::{StageCommand, Token};
+        use crate::storage::build_cache::{Invalid, Native, Part};
+        let StageCommand::Argv(argv) = &self.plan.command else {
+            return Err(Invalid::Malformed);
+        };
+        let mut args = Vec::new();
+        for text in argv.iter().skip(1) {
+            if text.tokens == [Token::Placeholder(Placeholder::Sources)] {
+                args.extend(
+                    sources
+                        .iter()
+                        .map(|path| vec![Part::Source { path: path.clone() }]),
+                );
+                continue;
+            }
+            if let Some(path) = &text.path {
+                args.push(vec![Part::Literal {
+                    value: Native(path.as_os_str().to_owned()),
+                }]);
+                continue;
+            }
+            let mut value = Vec::new();
+            for (index, token) in text.tokens.iter().enumerate() {
+                let part = match token {
+                    Token::Literal(literal) => {
+                        let literal = match text.expanded_home.as_ref().filter(|_| index == 0) {
+                            Some(home)
+                                if literal.starts_with("~/")
+                                    || (platform == crate::config::Platform::Windows
+                                        && literal.starts_with("~\\")) =>
+                            {
+                                crate::config::syntax::join(
+                                    home,
+                                    std::ffi::OsStr::new(&literal[2..]),
+                                    platform,
+                                )
+                                .into_os_string()
+                            }
+                            _ => literal.into(),
+                        };
+                        Part::Literal {
+                            value: Native(literal),
+                        }
+                    }
+                    Token::Placeholder(Placeholder::Source) => {
+                        if sources.len() != 1 {
+                            return Err(Invalid::Malformed);
+                        }
+                        Part::Source {
+                            path: sources[0].clone(),
+                        }
+                    }
+                    Token::Placeholder(Placeholder::Artifact) => Part::Output {
+                        path: artifact.cloned().ok_or(Invalid::Malformed)?,
+                    },
+                    Token::Placeholder(Placeholder::ArtifactDir) => Part::Output {
+                        path: Native("".into()),
+                    },
+                    Token::Placeholder(placeholder) => Part::Literal {
+                        value: Native(self.scalar(*placeholder).map_err(|_| Invalid::Malformed)?),
+                    },
+                };
+                match part {
+                    Part::Literal { value: literal } if literal.0.is_empty() => {}
+                    Part::Literal { value: literal } => {
+                        if let Some(Part::Literal { value: previous }) = value.last_mut() {
+                            previous.0.push(literal.0);
+                        } else {
+                            value.push(Part::Literal { value: literal });
+                        }
+                    }
+                    part => value.push(part),
+                }
+            }
+            args.push(value);
+        }
+        Ok(args)
+    }
+
     pub(super) fn sources(&self) -> Result<&[PathBuf], Reason> {
         self.target().map(|target| target.sources.as_slice())
     }

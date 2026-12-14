@@ -14,6 +14,8 @@
 //! The filesystem stability assumptions of storage §1 still apply: validation
 //! does not make outputs immutable or prove which inputs a compiler read.
 
+pub(crate) mod cache;
+
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
@@ -334,6 +336,9 @@ pub(crate) struct StageRecipe {
 
 impl StageRecipe {
     pub(crate) fn prepare(self, cwd: PathBuf) -> Result<ResolvedStage, PrepareErrors> {
+        if self.stage.kind == crate::config::StageKind::Build && self.stage.shared_cwd {
+            return Ok(self.stage);
+        }
         if !self.build {
             return self.recipe.run(&self.stage, cwd);
         }
@@ -399,6 +404,8 @@ pub struct PendingBuild<'probe> {
     arguments: ExpandedArguments,
     build_bytes: u64,
     probe: ProbeRef<'probe>,
+    pub(crate) capture: Option<Box<cache::Capture>>,
+    pub(crate) producer: Option<Box<ResolvedStage>>,
 }
 
 impl PendingBuild<'_> {
@@ -418,7 +425,7 @@ impl PendingBuild<'_> {
     pub(crate) fn stage_recipe(&self) -> StageRecipe {
         StageRecipe {
             recipe: self.recipe.clone(),
-            stage: self.build.clone(),
+            stage: self.producer.as_deref().unwrap_or(&self.build).clone(),
             build: true,
         }
     }
@@ -440,21 +447,32 @@ impl PendingBuild<'_> {
             arguments,
             build_bytes,
             probe: _,
+            capture,
+            producer,
         } = self;
         move |outcome| {
-            finish_build(
-                PendingBuild {
-                    outputs,
-                    build,
-                    run,
-                    recipe,
-                    required,
-                    arguments,
-                    build_bytes,
-                    probe: ProbeRef(&exec::NativeProbe),
-                },
-                outcome,
-            )
+            let pending = PendingBuild {
+                outputs,
+                build,
+                run,
+                recipe,
+                required,
+                arguments,
+                build_bytes,
+                probe: ProbeRef(&exec::NativeProbe),
+                capture,
+                producer,
+            };
+            finish_build(pending, outcome)
+        }
+    }
+    /// The creation worker has already validated the verified copy and every
+    /// generated consumer. Transfer that evidence without a producer outcome.
+    pub(crate) fn accept_cache_hit(self, stage: ResolvedStage) -> ValidatedBuild {
+        ValidatedBuild {
+            outputs: self.outputs,
+            recipe: self.recipe,
+            stage,
         }
     }
     pub fn expanded_arguments(&self) -> &ExpandedArguments {
@@ -525,6 +543,8 @@ impl TargetPreflight {
                 arguments,
                 build_bytes,
                 probe: ProbeRef(probe),
+                capture: None,
+                producer: None,
             })
         } else {
             let Resolution::Resolved(stage) = run else {
@@ -853,6 +873,17 @@ pub fn finish_build(
     if !outcome.successful([pending.build.stdout.policy, pending.build.stderr.policy]) {
         return Err(fail(BuildFailureKind::ProducerFailed(Box::new(outcome))));
     }
+    validate_outputs(pending)
+}
+
+fn validate_outputs(pending: PendingBuild<'_>) -> Result<ValidatedBuild, BuildFailure> {
+    let fail = |kind| BuildFailure {
+        id: pending.outputs.id.clone(),
+        output_root: pending.outputs.root.clone(),
+        post_build: Box::new(PostBuild::from_failure_kind(&kind, &pending.outputs.root)),
+        kind: Box::new(kind),
+        over_cap: None,
+    };
     let root = &pending.outputs.root;
     storage::checked_path(&pending.outputs.area, root, false)
         .map_err(|error| fail(output_error(error)))?;

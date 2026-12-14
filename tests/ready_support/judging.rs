@@ -374,7 +374,7 @@ fn role_capture_hashes_copies_and_freezes_every_declared_file() {
             .as_ref()
             .unwrap()
             .output_root(),
-        dir.join("builds/r00000")
+        dir.join("builds/b00000")
     );
     assert!(matches!(
         *judging.roles[0].runs[0].stage,
@@ -736,7 +736,7 @@ fn role_stages_preserve_language_artifacts_and_role_entry() {
     let role = &ready.judging.as_ref().unwrap().roles[0];
     assert_eq!(
         role.pending_build.as_ref().unwrap().output_root(),
-        dir.join("builds/r00001")
+        dir.join("builds/b00001")
     );
     let Some(cpforge::config::Artifacts::Dir { required }) = &role.target.artifacts else {
         panic!()

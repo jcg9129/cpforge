@@ -1879,6 +1879,26 @@ fn saved_argv_and_build_identities_match_frozen_specs() {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn cached_solution_generator_and_brute_keep_iteration_indices_independent() {
+    let f = Fixture::new();
+    f.write("cpforge.toml", "schema=1\n[languages.python]\nartifacts={file='program.py'}\n[languages.python.build]\nargv=['cp','{source}','{artifact}']\n[languages.python.run]\nargv=['python3','-B','{artifact}']\n");
+    for hit in [false, true] {
+        let report = f
+            .search(&["--cache", "--seed", "0", "--iterations", "1"], 0)
+            .unwrap();
+        assert_eq!(report["build"]["cache"]["hit"], hit);
+        for role in report["roles"].as_array().unwrap() {
+            assert_eq!(role["build"]["cache"]["hit"], hit);
+        }
+        if hit {
+            assert!(report["executions"].as_array().unwrap().is_empty());
+        }
+        assert_eq!(report["result"]["verdict"], "passed");
+    }
+}
+
 #[path = "cli_stress/interactive.rs"]
 mod interactive;
 

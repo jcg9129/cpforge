@@ -67,6 +67,10 @@ pub struct Hook {
 }
 #[derive(Clone, Debug)]
 pub enum WarningKind {
+    BuildCache {
+        reason: &'static str,
+        key: Option<String>,
+    },
     ShrinkOriginalNotSaved,
     SubmitTestDir,
     ToolUnpinned,

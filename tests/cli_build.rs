@@ -72,7 +72,9 @@ mod execution {
             workspace
         }
         fn path(&self, relative: &str) -> PathBuf {
-            self.0.join(relative)
+            relative
+                .split('/')
+                .fold(self.0.clone(), |path, part| path.join(part))
         }
         fn write(&self, relative: &str, bytes: &str) {
             let path = self.path(relative);
@@ -203,7 +205,7 @@ mod execution {
         assert_eq!(report["schema"], 1);
         assert_eq!(report["command"], "build");
         assert_eq!(report["result"]["verdict"], "succeeded");
-        assert!(dir.join("builds/r00000/main").is_file());
+        assert!(dir.join("builds/b00000/main").is_file());
         assert!(dir.join("inputs/src/value.h").is_file());
         assert_eq!(
             fs::read(dir.join("inputs/src/main.cpp")).unwrap(),
@@ -231,7 +233,7 @@ mod execution {
         let (dir, report) = w.report();
         assert_eq!(report["result"]["verdict"], "build_failed");
         assert!(report["build"]["artifacts"].as_array().unwrap().is_empty());
-        assert!(!dir.join("builds/r00000/main").exists());
+        assert!(!dir.join("builds/b00000/main").exists());
         assert_eq!(report["executions"].as_array().unwrap().len(), 1);
         assert_eq!(document(&output)["result"], report["result"]);
     }
@@ -257,7 +259,7 @@ mod execution {
         status(&output, 0);
         let (dir, report) = w.report();
         assert_eq!(report["result"]["verdict"], "succeeded");
-        assert!(dir.join("builds/r00000/Main.class").is_file());
+        assert!(dir.join("builds/b00000/Main.class").is_file());
     }
 
     #[test]
@@ -485,18 +487,18 @@ mod execution {
         let w = Workspace::new(Some("cpp"));
         status(&w.run(&["build"]), 0);
         let (first, _) = w.report();
-        let original = fs::read(first.join("builds/r00000/main")).unwrap();
+        let original = fs::read(first.join("builds/b00000/main")).unwrap();
         w.write("problems/A/main.cpp", "int main() { return 42; }\n");
         status(&w.run(&["build"]), 0);
         let second = w.jobs().into_iter().find(|dir| dir != &first).unwrap();
         assert_ne!(first, second);
         assert_ne!(
             original,
-            fs::read(second.join("builds/r00000/main")).unwrap()
+            fs::read(second.join("builds/b00000/main")).unwrap()
         );
         assert_eq!(
             original,
-            fs::read(first.join("builds/r00000/main")).unwrap()
+            fs::read(first.join("builds/b00000/main")).unwrap()
         );
         let second_report =
             wire::read::read_json(&fs::read(second.join("report.json")).unwrap()).unwrap();
@@ -516,6 +518,401 @@ mod execution {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn opt_in_cache_hit_has_only_a_verified_job_copy_and_no_execution() {
+        let w = Workspace::new(Some("cpp"));
+        let first_output = w.run(&["build", "--cache", "--json"]);
+        status(&first_output, 0);
+        let first = document(&first_output);
+        assert_eq!(first["build"]["cache"]["hit"], false);
+        assert_eq!(first["build"]["execution"], 0);
+        let first_dir = w.jobs()[0].clone();
+        let original = fs::read(first_dir.join("builds").join("b00000").join("main")).unwrap();
+        let second_output = w.run(&["build", "--cache", "--json"]);
+        status(&second_output, 0);
+        let second = document(&second_output);
+        assert_eq!(second["build"]["result"]["kind"], "succeeded");
+        assert_eq!(second["build"]["cache"]["hit"], true);
+        assert_eq!(second["build"]["cache"]["source_job"], first["job"]["id"]);
+        assert_eq!(
+            second["build"]["artifact_digest"],
+            first["build"]["artifact_digest"]
+        );
+        assert!(second["build"]["execution"].is_null());
+        assert!(second["executions"].as_array().unwrap().is_empty());
+        let second_dir = w.jobs().into_iter().find(|dir| dir != &first_dir).unwrap();
+        assert!(!second_dir.join("r00000").exists());
+        assert_eq!(
+            original,
+            fs::read(second_dir.join("builds").join("b00000").join("main")).unwrap()
+        );
+        let key = second["build"]["cache"]["key"].as_str().unwrap();
+        let cache = w.0.join(".cpforge").join("cache").join("builds").join(key);
+        assert!(!cache.join("build").exists());
+        let human = w.run(&["build", "--cache"]);
+        status(&human, 0);
+        assert!(
+            String::from_utf8_lossy(&human.stderr)
+                .contains(&format!("build: OK (cache hit {key}, from "))
+        );
+    }
+
+    #[test]
+    fn no_cache_performs_no_lookup_even_when_both_flags_are_set() {
+        let w = Workspace::new(Some("cpp"));
+        let first = w.run(&["build", "--cache", "--json"]);
+        status(&first, 0);
+        let key = document(&first)["build"]["cache"]["key"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let manifest =
+            w.0.join(".cpforge")
+                .join("cache")
+                .join("builds")
+                .join(key)
+                .join("entry")
+                .join("manifest.json");
+        fs::write(&manifest, b"corrupt sentinel").unwrap();
+        let output = w.run(&["build", "--cache", "--no-cache", "--json"]);
+        status(&output, 0);
+        let report = document(&output);
+        assert!(report["build"]["cache"].is_null());
+        assert_eq!(report["executions"].as_array().unwrap().len(), 1);
+        assert_eq!(fs::read(&manifest).unwrap(), b"corrupt sentinel");
+    }
+
+    #[test]
+    fn cache_failures_are_fresh_compile_errors_every_time() {
+        let w = Workspace::new(Some("cpp"));
+        w.write("problems/A/main.cpp", "invalid source\n");
+        for _ in 0..2 {
+            let output = w.run(&["build", "--cache", "--json"]);
+            status(&output, 3);
+            let report = document(&output);
+            assert_eq!(report["build"]["cache"]["hit"], false);
+            assert_eq!(report["build"]["result"]["kind"], "failed");
+            assert_eq!(report["executions"][0]["run"], "r00000");
+            assert!(report["build"]["artifact_digest"].is_null());
+            let key = report["build"]["cache"]["key"].as_str().unwrap();
+            assert!(
+                !w.0.join(".cpforge")
+                    .join("cache")
+                    .join("builds")
+                    .join(key)
+                    .join("entry")
+                    .exists()
+            );
+        }
+    }
+
+    #[test]
+    fn cache_missing_and_oversized_outputs_fail_fresh_with_normal_precedence() {
+        for (script, cause) in [
+            ("true", "missing_output"),
+            (
+                "printf 123456789012345678901234567890 > \"$1/main\"",
+                "output_too_large",
+            ),
+            (
+                "printf 123456789012345678901234567890 > \"$1/extra\"",
+                "missing_output",
+            ),
+        ] {
+            let w = Workspace::new(Some("cpp"));
+            w.write("cpforge.toml", &format!("schema=1\n[retention]\nbuild_bytes=16\n[languages.cpp.build]\nargv=['sh','-c','{script}','cpf','{{artifact_dir}}']\n[languages.cpp.run]\nargv=['cat','{{artifact}}']\n"));
+            for _ in 0..2 {
+                let output = w.run(&["build", "--cache", "--json"]);
+                status(&output, 3);
+                let report = document(&output);
+                assert_eq!(report["build"]["result"]["cause"]["kind"], cause);
+                assert_eq!(report["build"]["cache"]["hit"], false);
+                assert_eq!(report["executions"][0]["run"], "r00000");
+                assert!(report["build"]["artifact_digest"].is_null());
+                let key = report["build"]["cache"]["key"].as_str().unwrap();
+                assert!(
+                    !w.path(".cpforge/cache/builds")
+                        .join(key)
+                        .join("entry")
+                        .exists()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cache_source_support_recipe_environment_and_salt_changes_miss() {
+        let w = Workspace::new(Some("cpp"));
+        w.write("problems/A/problem.toml", "schema=1\n[problem]\nid='local:A'\n[config]\nlanguage='cpp'\nsupport_files=['header.h']\nsolution_files=['solution.h']\n");
+        w.write("problems/A/header.h", "// first\n");
+        w.write("problems/A/solution.h", "// solution first\n");
+        let mut keys = std::collections::BTreeSet::new();
+        for change in 0..7 {
+            match change {
+                1 => w.write("problems/A/main.cpp", "int main() { return 1; }\n"),
+                2 => w.write("problems/A/header.h", "// changed\n"),
+                3 => w.write("cpforge.toml", "schema=1\n[build]\ncache_salt='changed'\n"),
+                4 => w.write(
+                    "cpforge.toml",
+                    "schema=1\n[build]\ncache_salt='changed'\n[build.env]\nBUILD_FLAG='first'\n",
+                ),
+                5 => w.write(
+                    "cpforge.toml",
+                    "schema=1\n[build]\ncache_salt='changed'\n[build.env]\nBUILD_FLAG='value'\n",
+                ),
+                6 => w.write("problems/A/solution.h", "// solution changed\n"),
+                _ => {}
+            }
+            let output = w.run(&["build", "--cache", "--json"]);
+            status(&output, 0);
+            let report = document(&output);
+            assert_eq!(report["build"]["cache"]["hit"], false);
+            assert!(keys.insert(report["build"]["cache"]["key"].as_str().unwrap().to_owned()));
+        }
+    }
+
+    #[test]
+    fn cache_compiler_identity_flags_declaration_source_path_and_mode_changes_miss() {
+        use std::os::unix::fs::PermissionsExt;
+        let w = Workspace::new(Some("cpp"));
+        // Compiler fixtures live outside the source workspace, just like an
+        // installed tool. No PATH re-resolution is involved in the build.
+        let tools = Workspace::new(Some("cpp"));
+        let mut compiler = tools.path("compiler");
+        let script = "#!/bin/sh\ncp \"$1\" \"$2\"\n";
+        fs::write(&compiler, script).unwrap();
+        fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(
+            w.path("problems/A/main.cpp"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        let mut keys = std::collections::BTreeSet::new();
+        for change in 0..8 {
+            match change {
+                1 => fs::write(&compiler, format!("{script}# compiler changed\n")).unwrap(),
+                2 => {
+                    let next = tools.path("other-compiler");
+                    fs::copy(&compiler, &next).unwrap();
+                    compiler = next;
+                }
+                3 => fs::set_permissions(
+                    w.path("problems/A/main.cpp"),
+                    fs::Permissions::from_mode(0o600),
+                )
+                .unwrap(),
+                4 => fs::rename(
+                    w.path("problems/A/main.cpp"),
+                    w.path("problems/A/renamed.cpp"),
+                )
+                .unwrap(),
+                _ => {}
+            }
+            let path = toml_edit::Value::from(compiler.to_str().unwrap());
+            let artifact = if change >= 5 { "other" } else { "main" };
+            let flag = if change >= 6 { ", '--flag'" } else { "" };
+            let removed = if change >= 7 {
+                "env_remove=['LANG']\n"
+            } else {
+                ""
+            };
+            w.write("cpforge.toml", &format!("schema=1\n[languages.cpp]\nartifacts={{file='{artifact}'}}\n[languages.cpp.build]\nargv=[{path},'{{source}}','{{artifact}}'{flag}]\n{removed}[languages.cpp.run]\nargv=['cat','{{artifact}}']\n"));
+            if change >= 4 {
+                w.write("problems/A/problem.toml", "schema=1\n[problem]\nid='local:A'\n[config]\nlanguage='cpp'\nsources=['renamed.cpp']\n");
+            }
+            let output = wait(
+                w.command(&["build", "--cache", "--json"])
+                    .env("LANG", "C")
+                    .spawn()
+                    .unwrap(),
+            );
+            status(&output, 0);
+            let report = document(&output);
+            assert_eq!(report["build"]["cache"]["hit"], false);
+            assert!(keys.insert(report["build"]["cache"]["key"].as_str().unwrap().to_owned()));
+        }
+    }
+
+    #[test]
+    fn cache_stable_paths_survive_entry_removal_and_contain_no_job_id() {
+        let w = Workspace::new(Some("cpp"));
+        w.write(
+            "problems/A/main.cpp",
+            "#include <cstdio>\nint main() { std::puts(__FILE__); }\n",
+        );
+        let output = w.run(&["build", "--cache", "--json"]);
+        status(&output, 0);
+        let first = document(&output);
+        let key = first["build"]["cache"]["key"].as_str().unwrap();
+        let dir = w.jobs()[0].clone();
+        let bytes = fs::read(dir.join("builds").join("b00000").join("main")).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains(first["job"]["id"].as_str().unwrap()));
+        assert!(text.contains(key));
+        let spec = wire::read::read_json(&fs::read(dir.join("r00000").join("spec.json")).unwrap())
+            .unwrap();
+        let root =
+            w.0.join(".cpforge")
+                .join("cache")
+                .join("builds")
+                .join(key)
+                .join("build");
+        assert_eq!(spec["cwd"]["utf8"], root.join("cwd").to_str().unwrap());
+        fs::remove_dir_all(root.parent().unwrap().join("entry")).unwrap();
+        fs::create_dir_all(root.join("cwd")).unwrap();
+        fs::write(root.join("cwd").join("stale"), b"old scratch").unwrap();
+        let output = w.run(&["build", "--cache", "--json"]);
+        status(&output, 0);
+        let next = document(&output);
+        assert_eq!(next["build"]["cache"]["hit"], false);
+        assert_eq!(next["build"]["cache"]["key"], key);
+        assert_eq!(
+            next["build"]["artifact_digest"],
+            first["build"]["artifact_digest"]
+        );
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn directory_artifacts_preserve_empty_directories_and_digest_on_hit() {
+        let w = Workspace::new(Some("cpp"));
+        w.write(
+            "cpforge.toml",
+            r#"schema=1
+[languages.cpp]
+artifacts={dir=true,required=['main']}
+[languages.cpp.build]
+argv=['sh','-c','mkdir -p "$2/empty"; cp "$1" "$2/main"','cpf','{source}','{artifact_dir}']
+[languages.cpp.run]
+argv=['cat','{artifact_dir}/main']
+"#,
+        );
+        let first_output = w.run(&["build", "--cache", "--json"]);
+        status(&first_output, 0);
+        let first = document(&first_output);
+        assert_eq!(first["build"]["artifact_digest"]["kind"], "tree");
+        let output = w.run(&["build", "--cache", "--json"]);
+        status(&output, 0);
+        let hit = document(&output);
+        assert_eq!(hit["build"]["cache"]["hit"], true);
+        assert_eq!(
+            hit["build"]["artifact_digest"],
+            first["build"]["artifact_digest"]
+        );
+        let job = hit["job"]["id"].as_str().unwrap();
+        let root =
+            w.0.join(".cpforge")
+                .join("runs")
+                .join(job)
+                .join("builds")
+                .join("b00000");
+        assert!(root.join("empty").is_dir());
+        assert_eq!(
+            fs::read(root.join("main")).unwrap(),
+            fs::read(w.path("problems/A/main.cpp")).unwrap()
+        );
+    }
+
+    #[test]
+    fn cache_entry_cap_warns_and_shell_builds_report_ineligibility() {
+        let w = Workspace::new(Some("cpp"));
+        w.write("cpforge.toml", "schema=1\n[build]\ncache_bytes=1\n");
+        let output = w.run(&["build", "--cache", "--json"]);
+        status(&output, 0);
+        let report = document(&output);
+        assert!(
+            report["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| warning["kind"] == "build_cache"
+                    && warning["reason"] == "uncacheable")
+        );
+        let compiler = if cfg!(target_os = "macos") {
+            "g++-14"
+        } else {
+            "g++"
+        };
+        w.write("cpforge.toml", &format!("schema=1\n[languages.cpp.build]\nshell={{interpreter=['sh','-c'],script='exec {compiler} \"$1\" -o \"$2\"',args=['{{source}}','{{artifact}}']}}\n"));
+        let output = w.run(&["build", "--cache", "--json"]);
+        status(&output, 0);
+        let report = document(&output);
+        assert!(report["build"]["cache"].is_null());
+        assert!(
+            report["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| warning["kind"] == "build_cache"
+                    && warning["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("shell")))
+        );
+    }
+
+    #[test]
+    fn cache_explicit_cwd_build_is_ineligible() {
+        let w = Workspace::new(Some("cpp"));
+        // The capture guard requires an explicit cwd outside the workspace.
+        // Use the system temporary directory, which the compiler only reads
+        // as its cwd; all inputs and outputs remain managed absolute paths.
+        let cwd = toml_edit::Value::from(std::env::temp_dir().to_str().unwrap());
+        w.write(
+            "cpforge.toml",
+            &format!("schema=1\n[languages.cpp.build.cwd]\npath={cwd}\n"),
+        );
+        let output = w.run(&["build", "--cache", "--json"]);
+        status(&output, 0);
+        let report = document(&output);
+        assert!(report["build"]["cache"].is_null());
+        assert!(
+            report["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| warning["kind"] == "build_cache"
+                    && warning["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("cwd")))
+        );
+        assert!(!w.path(".cpforge/cache").exists());
+    }
+
+    #[test]
+    fn unmanifestable_directory_keeps_normal_build_validity() {
+        let w = Workspace::new(Some("cpp"));
+        w.write("cpforge.toml", r#"schema=1
+[languages.cpp]
+artifacts={dir=true,required=['main']}
+[languages.cpp.build]
+argv=['sh','-c','cp "$1" "$2/main"; ln -s main "$2/link"; mkfifo "$2/pipe"','cpf','{source}','{artifact_dir}']
+[languages.cpp.run]
+argv=['cat','{artifact_dir}/main']
+"#);
+        for _ in 0..2 {
+            let output = w.run(&["build", "--cache", "--json"]);
+            status(&output, 0);
+            let report = document(&output);
+            assert_eq!(report["build"]["cache"]["hit"], false);
+            assert!(report["build"]["artifact_digest"].is_null());
+            assert!(
+                report["warnings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|warning| warning["kind"] == "build_cache"
+                        && warning["reason"] == "uncacheable")
+            );
+            let key = report["build"]["cache"]["key"].as_str().unwrap();
+            assert!(
+                !w.path(".cpforge/cache/builds")
+                    .join(key)
+                    .join("entry")
+                    .exists()
+            );
+        }
     }
 
     #[test]

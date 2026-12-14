@@ -153,7 +153,7 @@ fn cpp_two_tests_through_the_real_supervisor() {
                 .as_ref()
                 .unwrap()
                 .as_str(),
-            "r00000"
+            "b00000"
         );
         assert!(
             report

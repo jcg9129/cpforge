@@ -129,7 +129,7 @@ impl Plan {
             target
                 .build
                 .as_ref()
-                .map(|_| job.join("builds").join(format!("r{prefix:05}")))
+                .map(|_| job.join("builds").join("b00000"))
                 .as_deref(),
         )
         .map_err(super::super::config_error)?;

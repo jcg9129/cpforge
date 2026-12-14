@@ -503,7 +503,7 @@ fn external_seam_keeps_only_artifact_and_provided_files_and_preserves_job_eviden
                 run.join("record.json").is_file() && run.join("spec.json").is_file()
             })
         });
-        assert!(job.join("builds").join("r00003").is_dir());
+        assert!(job.join("builds").join("b00000").is_dir());
         assert!(
             job.join("inputs")
                 .join("src")
@@ -536,7 +536,7 @@ fn artifact_run_setup_failure_keeps_normal_test_admission() {
         .unwrap()
         .unwrap()
         .path();
-    fs::remove_file(job.join("builds").join("r00002").join("main")).unwrap();
+    fs::remove_file(job.join("builds").join("b00000").join("main")).unwrap();
     release(&t.f, "submit.test_started#1");
     let output = Fixture::finish(child);
     assert_eq!(output.status.code(), Some(10), "{output:?}");
@@ -831,5 +831,38 @@ fn sb_s14_interactive_artifact_test_runs_passing_and_failing_sessions() {
         assert_eq!(report["submission"]["tested"], false);
         assert!(report["submission"]["id"].is_string());
         assert!(report["tests"].as_array().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn submit_artifact_build_stays_uncached_while_judge_build_hits() {
+    let t = Tested::new();
+    for hit in [false, true] {
+        let output = t.f.run(&["--cache", "--json"], &[], 0);
+        cpforge::report::wire::read::read_document_kind(&output.stdout).unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(report["build"]["cache"].is_null());
+        assert_eq!(report["build"]["build_id"], "b00000");
+        assert!(report["build"]["execution"].is_u64());
+        let checker = report["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|role| role["role"] == "checker")
+            .unwrap();
+        assert_eq!(checker["build"]["cache"]["hit"], hit);
+        assert_eq!(checker["build"]["execution"].is_null(), hit);
+        assert!(
+            report["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| warning["kind"] == "build_cache"
+                    && warning["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("external_artifact")))
+        );
+        t.tests(&report, "passed");
+        t.removed(&report);
     }
 }

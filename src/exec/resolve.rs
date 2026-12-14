@@ -157,7 +157,7 @@ pub struct ResolvedStage {
 }
 
 /// Immediate resolution or a consumer waiting for its producer.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Resolution {
     Resolved(ResolvedStage),
     AwaitingProducer(DeferredStage),

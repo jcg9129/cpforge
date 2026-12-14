@@ -77,7 +77,7 @@ pub fn check_capture(
     job: &Path,
     platform: Platform,
 ) -> Result<CaptureCheck, GuardError> {
-    check_inner(stage, arguments, cwd, workspace, job, platform, false)
+    check_inner(stage, arguments, cwd, workspace, job, platform, false, None)
 }
 
 /// Submission tests also reject the job's captured workspace inputs.
@@ -89,7 +89,30 @@ pub(crate) fn check_artifact_capture(
     job: &Path,
     platform: Platform,
 ) -> Result<CaptureCheck, GuardError> {
-    check_inner(stage, arguments, cwd, workspace, job, platform, true)
+    check_inner(stage, arguments, cwd, workspace, job, platform, true, None)
+}
+
+/// The only additional managed area is the currently locked key's work tree.
+#[allow(clippy::too_many_arguments)] // Same guard plus the pinned stable work tree.
+pub(crate) fn check_cache_capture(
+    stage: &StagePlan,
+    arguments: &ExpandedArguments,
+    cwd: &Path,
+    workspace: &Path,
+    job: &Path,
+    work: &Path,
+    platform: Platform,
+) -> Result<CaptureCheck, GuardError> {
+    check_inner(
+        stage,
+        arguments,
+        cwd,
+        workspace,
+        job,
+        platform,
+        false,
+        Some(work),
+    )
 }
 
 #[allow(clippy::too_many_arguments)] // Same guard with one additional rejected area.
@@ -101,6 +124,7 @@ fn check_inner(
     job: &Path,
     platform: Platform,
     reject_inputs: bool,
+    work: Option<&Path>,
 ) -> Result<CaptureCheck, GuardError> {
     let texts = match &stage.command {
         StageCommand::Argv(argv) => argv,
@@ -128,8 +152,12 @@ fn check_inner(
     }
     let mut inputs = job.clone();
     inputs.apply(b"inputs", platform);
+    let work = work.map(|path| lexical(path.as_os_str().as_encoded_bytes(), platform));
     let forbidden = |path: &LexicalPath| {
-        (path.inside(&workspace) && !path.inside(&job)) || (reject_inputs && path.inside(&inputs))
+        (path.inside(&workspace)
+            && !path.inside(&job)
+            && !work.as_ref().is_some_and(|work| path.inside(work)))
+            || (reject_inputs && path.inside(&inputs))
     };
     if forbidden(&cwd) {
         return Err(GuardError::CwdPath);

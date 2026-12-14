@@ -291,8 +291,17 @@ fn max_capture(binary: bool) -> Value {
 fn max_build(binary: bool) -> Value {
     obj([
         ("execution", n(u32::MAX)),
-        ("build_id", s("r99999")),
-        ("output_root", s("builds/r99999")),
+        ("build_id", s("b99999")),
+        (
+            "cache",
+            obj([
+                ("hit", b(false)),
+                ("key", s("f".repeat(64))),
+                ("source_job", Value::Null),
+            ]),
+        ),
+        ("artifact_digest", Value::Null),
+        ("output_root", s("builds/b99999")),
         (
             "result",
             obj([
@@ -308,7 +317,7 @@ fn max_build(binary: bool) -> Value {
             ]),
         ),
         ("artifacts", Value::Array(vec![])),
-        ("artifacts_dropped", n(u32::MAX)),
+        ("artifacts_dropped", n(0)),
     ])
 }
 fn max_diagnostic(binary: bool) -> Value {
@@ -705,7 +714,7 @@ fn every_arithmetic_row_in_both_native_forms() {
         row("warning", &max_warning(binary), 741, 768);
         row("hook", &max_hook(), 244, 244);
         row("capture", &max_capture(binary), 13311, 13311);
-        row("build", &max_build(binary), 6664, 6664);
+        row("build", &max_build(binary), 7176, 7176);
         row(
             "report header",
             &max_header(binary),
@@ -1095,9 +1104,11 @@ fn actual_engine_values_fill_every_available_cap() {
     // capture adapters, in addition to the conservative structural maxima.
     for name in ["\"".repeat(512), "\n".repeat(512)] {
         let build = e::BuildReport {
-            execution: u32::MAX,
-            build_id: None,
-            output_root: None,
+            execution: Some(u32::MAX),
+            cache: None,
+            artifact_digest: None,
+            build_id: Some(crate::build::BuildId::new("b99999").unwrap()),
+            output_root: Some(std::path::PathBuf::from("builds").join("b99999")),
             result: r::BuildResult::Failed {
                 cause: r::BuildCause::MissingOutput {
                     names: vec![name.clone().into(); 20],
@@ -1107,7 +1118,7 @@ fn actual_engine_values_fill_every_available_cap() {
             artifacts: vec![],
         };
         let value = super::schema::build(&build, std::path::Path::new(".")).unwrap();
-        assert!(encode(&value).len() <= 6664);
+        assert!(encode(&value).len() <= 7176);
         let capture = e::CaptureReport {
             outputs: Vec::new(),
             check: crate::jobs::CaptureCheck::Unchecked {

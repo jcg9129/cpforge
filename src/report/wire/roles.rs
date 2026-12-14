@@ -102,17 +102,22 @@ fn build_cause(v: &r::RoleBuildCause) -> Result<Value> {
 }
 fn build(v: &r::RoleBuild) -> Result<Value> {
     use r::RoleBuildResult as B;
-    // `build_id` and `output_root` are null iff the build was skipped; a
-    // build skipped for cancellation reports the result `cancelled` (§2.3).
+    // Build ids exist independently of admission. Only materialized outputs
+    // have a root; cancelled builds may or may not have reached admission.
     let unstarted = match v.result {
         B::Skipped { .. } => Some(true),
         B::Cancelled => None,
         _ => Some(false),
     };
-    if v.build_id.is_none() != v.output_root.is_none()
-        || unstarted.is_some_and(|skipped| skipped != v.build_id.is_none())
+    let hit = v.cache.as_ref().is_some_and(|cache| cache.hit);
+    if v.execution.is_none() != hit
+        || v.build_id.is_none()
+        || unstarted.is_some_and(|skipped| skipped != v.output_root.is_none())
         || (!matches!(v.result, B::Succeeded)
-            && (!v.artifacts.is_empty() || v.artifacts_dropped != 0))
+            && (hit
+                || !v.artifacts.is_empty()
+                || v.artifacts_dropped != 0
+                || v.artifact_digest.is_some()))
     {
         return Err(Error("invalid role build evidence"));
     }
@@ -159,7 +164,7 @@ fn build(v: &r::RoleBuild) -> Result<Value> {
     let id = v
         .build_id
         .as_deref()
-        .map(run_id)
+        .map(super::schema::build_id)
         .transpose()?
         .unwrap_or(Value::Null);
     if let (Some(id), Some(root)) = (&v.build_id, &v.output_root) {
@@ -168,8 +173,13 @@ fn build(v: &r::RoleBuild) -> Result<Value> {
         }
     }
     let value = obj([
-        ("execution", n(v.execution)),
+        ("execution", opt(v.execution, n)),
         ("build_id", id),
+        ("cache", super::schema::build_cache(v.cache.as_ref())?),
+        (
+            "artifact_digest",
+            super::schema::artifact_digest(v.artifact_digest.as_ref())?,
+        ),
         (
             "output_root",
             v.output_root
@@ -182,7 +192,7 @@ fn build(v: &r::RoleBuild) -> Result<Value> {
         ("artifacts", previews(&v.artifacts)?),
         ("artifacts_dropped", n(v.artifacts_dropped)),
     ]);
-    bounded(&value, 6664)?;
+    bounded(&value, 7176)?;
     Ok(value)
 }
 pub(super) fn role(v: &r::RoleReport) -> Result<Value> {
@@ -471,7 +481,25 @@ fn read_build(v: &Json) -> Result<r::RoleBuild> {
         _ => return Err(Error("unknown role build result")),
     };
     Ok(r::RoleBuild {
-        execution: super::read::read_u32(member(v, "execution")?)?,
+        execution: optional(member(v, "execution")?, super::read::read_u32)?,
+        cache: optional(member(v, "cache")?, |v| {
+            Ok(r::BuildCache {
+                hit: boolean(member(v, "hit")?)?,
+                key: string(member(v, "key")?)?.into(),
+                source_job: optional(member(v, "source_job")?, |v| Ok(string(v)?.into()))?,
+            })
+        })?,
+        artifact_digest: optional(member(v, "artifact_digest")?, |v| {
+            Ok(r::ArtifactDigest {
+                kind: match string(member(v, "kind")?)? {
+                    "file" => "file",
+                    "tree" => "tree",
+                    _ => return Err(Error("invalid artifact kind")),
+                },
+                sha256: string(member(v, "sha256")?)?.into(),
+                bytes: super::read::read_u64(member(v, "bytes")?)?,
+            })
+        })?,
         build_id: optional(member(v, "build_id")?, |v| -> Result<String> {
             Ok(string(v)?.to_owned())
         })?,
@@ -552,6 +580,18 @@ pub fn read_roles(v: &Json, stress: bool) -> Result<Vec<r::RoleReport>> {
 
 pub fn read_judge_warning(v: &Json) -> Result<super::Warning> {
     let kind = match tag(v)? {
+        "build_cache" => super::WarningKind::BuildCache {
+            reason: match string(member(v, "reason")?)? {
+                "cache_busy" => "cache_busy",
+                "corrupt" => "corrupt",
+                "io" => "io",
+                "uncacheable" => "uncacheable",
+                "manifest_too_large" => "manifest_too_large",
+                "digest_unavailable" => "digest_unavailable",
+                _ => return Err(Error("invalid cache reason")),
+            },
+            key: optional(member(v, "key")?, |v| Ok(string(v)?.into()))?,
+        },
         "judge_scratch" => super::WarningKind::JudgeScratch {
             run: string(member(v, "run")?)?.into(),
             detail: parsed(member(v, "detail")?)?,

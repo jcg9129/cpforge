@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fmt;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -145,6 +145,9 @@ fn capture_checked(
     let opened = open_sources(target_files, problem_dir)?;
     let mut files = Vec::with_capacity(opened.len());
     for (index, (source, relative, mut file)) in opened.into_iter().enumerate() {
+        let metadata = file
+            .metadata()
+            .map_err(|error| StorageError::io(problem_dir.join(&relative), error))?;
         let copy = inputs
             .copy(&prefix.join(relative), &mut file)
             .map_err(|error| match error {
@@ -156,6 +159,17 @@ fn capture_checked(
                 }
                 error => CaptureError::Inputs(error),
             })?;
+        // Cache keys and stable inputs use the captured mode, independently
+        // of the process umask. Never carry set-id bits into managed inputs.
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            fs::Permissions::from_mode(metadata.permissions().mode() & 0o777)
+        };
+        #[cfg(windows)]
+        let permissions = metadata.permissions();
+        fs::set_permissions(&copy.path, permissions)
+            .map_err(|error| StorageError::io(&copy.path, error))?;
         if index == 0 {
             crate::storage::crash::barrier("inputs.source_copied");
         }

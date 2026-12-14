@@ -993,6 +993,11 @@ pub fn describe_artifact(
         if !collisions.insert(codec::collision(&native)) {
             return Err(Invalid::Malformed.into());
         }
+        // Unix refuses opening a no-follow link before a handle can expose
+        // its type. Classify it as unmanifestable, rather than digest I/O.
+        if sys::is_link(&fs::symlink_metadata(&path)?) {
+            return Err(Invalid::Malformed.into());
+        }
         let metadata = open_node(&path)?.metadata()?;
         if sys::is_link(&metadata) {
             return Err(Invalid::Malformed.into());

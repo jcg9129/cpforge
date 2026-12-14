@@ -115,6 +115,7 @@ pub struct ReadyJob<'probe> {
 /// Only preparation can construct this capability.
 #[derive(Debug)]
 pub struct ReadyExecutionJob<'probe> {
+    pub(crate) cache_policy: crate::config::cache::Policy,
     pub(crate) owner: JobOwner,
     pub(crate) workspace: PathBuf,
     pub(crate) problem: Option<ProblemBinding>,
@@ -138,6 +139,7 @@ pub struct ReadyExecutionJob<'probe> {
 impl<'probe> From<ReadyJob<'probe>> for ReadyExecutionJob<'probe> {
     fn from(ready: ReadyJob<'probe>) -> Self {
         Self {
+            cache_policy: Default::default(),
             owner: ready.owner,
             workspace: ready.workspace,
             problem: Some(ready.problem),
@@ -161,6 +163,11 @@ impl<'probe> From<ReadyJob<'probe>> for ReadyExecutionJob<'probe> {
 }
 
 impl ReadyExecutionJob<'_> {
+    pub fn with_build_cache(mut self, policy: crate::config::cache::Policy) -> Self {
+        self.cache_policy = policy;
+        self
+    }
+
     /// Set the post-run cwd measurement limit that job commands take from
     /// `[retention] cwd_bytes`; for engine tests that bypass the commands.
     #[doc(hidden)]
@@ -194,6 +201,7 @@ pub(crate) fn prepare_command_job(
         .map_err(|_| ReadyError::FailedInputs)?;
     let (problem, report) = selected.map_or((None, None), |(p, r)| (Some(p), Some(r)));
     Ok(ReadyExecutionJob {
+        cache_policy: Default::default(),
         owner: registered.owner,
         workspace,
         problem,
@@ -364,13 +372,12 @@ fn prepare_job_inner<'probe>(
     };
     let area = BuildArea::new(create("builds")?).map_err(ReadyError::Storage)?;
     let outputs = if target.build.is_some() {
-        let id = BuildId::new(format!("r{:05}", submission.map_or(0, |(_, n, _)| n)))
-            .expect("first build admission id");
+        let id = BuildId::new("b00000").expect("first build admission id");
         Some(build::allocate(&area, id).map_err(ReadyError::Storage)?)
     } else {
         None
     };
-    let (planned_target, capture_check) = if target.output_only.is_some() {
+    let (mut planned_target, capture_check) = if target.output_only.is_some() {
         (None, CaptureCheck::Checked)
     } else {
         let planned_target = build::plan_target(
@@ -557,6 +564,12 @@ fn prepare_job_inner<'probe>(
         .publications
         .push((registered.dir.join("inputs/capture.json"), published));
 
+    if let Some(PlannedTarget::Build(pending)) = &mut planned_target {
+        pending.capture = Some(Box::new(build::cache::Capture {
+            files: sources.files().to_vec(),
+            external: submission.is_some(),
+        }));
+    }
     Ok(ReadyJob {
         owner: registered.owner,
         workspace: inputs.workspace_root,

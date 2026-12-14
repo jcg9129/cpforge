@@ -374,6 +374,17 @@ pub trait Executor {
         })
     }
 
+    /// Run cache filesystem work on the same creation worker as run setup.
+    fn cache_work(
+        &mut self,
+        work: Box<dyn FnOnce() + Send>,
+    ) -> JobFuture<'_, Result<(), StartFailure>> {
+        Box::pin(async move {
+            work();
+            Ok(())
+        })
+    }
+
     /// Judge evidence and scratch removal (E §2.1 steps 1-2) when no post-run
     /// worker could be admitted: run on the job's creation thread, waiting no
     /// later than `deadline` (`cwd_unmeasured_timeout` past it).
@@ -493,6 +504,18 @@ impl Executor for SupervisorExecutor {
                     let _owner = owner;
                     complete_build(finish(outcome), generated)
                 })
+                .await
+                .map_err(start_failure)
+        })
+    }
+
+    fn cache_work(
+        &mut self,
+        work: Box<dyn FnOnce() + Send>,
+    ) -> JobFuture<'_, Result<(), StartFailure>> {
+        Box::pin(async move {
+            self.creator
+                .prepare(&CancelToken::new(), work)
                 .await
                 .map_err(start_failure)
         })

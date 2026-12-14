@@ -114,7 +114,7 @@ def capture(binary=False):
 
 
 def build(binary=False):
-    return dict(execution=U32, build_id="r99999", output_root="builds/r99999", result=dict(kind="failed", cause=dict(kind="missing_output", names=[native(128, binary)] * 16, names_dropped=U32)), artifacts=[], artifacts_dropped=U32)
+    return dict(execution=U32, build_id="b99999", cache=dict(hit=False, key=HEX, source_job=None), artifact_digest=None, output_root="builds/b99999", result=dict(kind="failed", cause=dict(kind="missing_output", names=[native(128, binary)] * 16, names_dropped=U32)), artifacts=[], artifacts_dropped=0)
 
 
 def diagnostic(binary=False):
@@ -443,7 +443,7 @@ def verify_roles():
             assert (h["kind"] != "not_applicable") == (v["profile"] == "testlib")
         build_value = v["build"]
         if build_value is not None:
-            assert list(build_value) == ["execution", "build_id", "output_root", "result", "artifacts", "artifacts_dropped"]
+            assert list(build_value) == ["execution", "build_id", "cache", "artifact_digest", "output_root", "result", "artifacts", "artifacts_dropped"]
             assert build_value["output_root"] == "builds/" + build_value["build_id"]
             for a in build_value["artifacts"]:
                 preview(a)
@@ -451,8 +451,8 @@ def verify_roles():
                 assert build_value["artifacts"] == [] and build_value["artifacts_dropped"] == 0
                 for name in build_value["result"]["cause"].get("names", []):
                     preview(name)
-            assert len(encode(build_value)) <= 6664
-        assert len(encode(v)) <= 21454
+            assert len(encode(build_value)) <= 7176
+        assert len(encode(v)) <= 22040
     provenance = fixture("role_provenance.json")
     assert [v["provenance"]["header"].get("reason", v["provenance"]["header"].get("pinned")) for v in provenance] == [True, False, "ambiguous", "not_beside_sources", "none", "angle_include"]
     vectors = fixture("role_size_vectors.json")
@@ -930,7 +930,7 @@ def verify():
         for key in ["job", "workspace", "problem", "result", "warnings", "warnings_dropped", "events", "timing", "persistence"]:
             refusal[key] = head[key]
         refusal["refusal"] = dict([("class", TOKEN), ("error", dict(kind=TOKEN, message=TEXT, path=native(256, binary))), ("diagnostics", [diagnostic(binary)] * 64), ("diagnostics_dropped", U32)])
-        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 482, 482), ("RunSummary", summary(), 8749, 9216), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 10826, 11264), ("tests entry with diagnostic", test(signal(), check()), 3037, 3584), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3037, 3584), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 6664, 6664), ("report header", head, 120954, 163840), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104018, 110592), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 8848, 9216), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
+        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 482, 482), ("RunSummary", summary(), 8749, 9216), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 10826, 11264), ("tests entry with diagnostic", test(signal(), check()), 3037, 3584), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3037, 3584), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 7176, 7176), ("report header", head, 120954, 163840), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104018, 110592), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 8848, 9216), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
         # Every shape uses the same header allowance.
         assert len(encode(head)) <= 163840
         for name, value, total, bound in rows:

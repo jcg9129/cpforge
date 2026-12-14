@@ -316,7 +316,9 @@ pub struct TestReport {
 
 #[derive(Clone, Debug)]
 pub struct BuildReport {
-    pub execution: u32,
+    pub execution: Option<u32>,
+    pub cache: Option<report::BuildCache>,
+    pub artifact_digest: Option<report::ArtifactDigest>,
     pub build_id: Option<BuildId>,
     pub output_root: Option<PathBuf>,
     pub result: BuildResult,

@@ -98,8 +98,39 @@ pub enum RoleBuildCause {
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildCache {
+    pub hit: bool,
+    pub key: String,
+    pub source_job: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactDigest {
+    pub kind: &'static str,
+    pub sha256: String,
+    pub bytes: u64,
+}
+impl From<&crate::storage::build_cache::Artifact> for ArtifactDigest {
+    fn from(artifact: &crate::storage::build_cache::Artifact) -> Self {
+        use crate::storage::build_cache::Artifact;
+        match artifact {
+            Artifact::File { sha256, bytes, .. } => Self {
+                kind: "file",
+                sha256: sha256.clone(),
+                bytes: *bytes,
+            },
+            Artifact::Tree { sha256, bytes } => Self {
+                kind: "tree",
+                sha256: sha256.clone(),
+                bytes: *bytes,
+            },
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleBuild {
-    pub execution: u32,
+    pub execution: Option<u32>,
+    pub cache: Option<BuildCache>,
+    pub artifact_digest: Option<ArtifactDigest>,
     pub build_id: Option<String>,
     pub output_root: Option<String>,
     pub result: RoleBuildResult,

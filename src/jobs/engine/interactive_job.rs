@@ -67,7 +67,7 @@ impl Publication<'_, '_> {
             .enqueue(PendingArtifacts {
                 finalized: false,
                 run: member.run.clone(),
-                execution: member.plan.index,
+                execution: member.plan.index - self.context.cache_hits.get(),
                 writable: member.writable && metadata.is_some(),
                 spec: member.spec.clone(),
                 record: None,
@@ -77,7 +77,7 @@ impl Publication<'_, '_> {
             .await;
         self.context.events.offer(EventPayload::RunStarted {
             run: member.run.clone(),
-            execution: member.plan.index,
+            execution: member.plan.index - self.context.cache_hits.get(),
             stage: member.plan.stage,
             role: member.plan.role.clone(),
             digest: member.spec.as_ref().and_then(|s| s.digest),
@@ -157,7 +157,7 @@ impl connected::SessionObserver for Publication<'_, '_> {
                 .enqueue(PendingArtifacts {
                     finalized: true,
                     run: member.run.clone(),
-                    execution: member.plan.index,
+                    execution: member.plan.index - self.context.cache_hits.get(),
                     writable: member.writable && member.metadata.is_some(),
                     spec: member.spec.clone(),
                     record: Some(record.clone()),
@@ -929,7 +929,11 @@ impl Context<'_> {
                 },
                 run: iteration
                     .map_or_else(|| RunIdentity::Report(run.clone()), RunIdentity::Iteration),
-                execution: plan.index,
+                execution: if iteration.is_some() {
+                    plan.index
+                } else {
+                    plan.index - self.cache_hits.get()
+                },
                 role: plan.role.clone(),
                 stage: plan.stage,
                 command,

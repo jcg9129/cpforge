@@ -128,45 +128,48 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
 
         Some(Command::Cmd {
-            cache: _,
+            cache,
             name,
             profile,
             machine,
             extra,
         }) => {
-            return job_command::run_with_config(
+            return job_command::run_with_cache_config(
                 &job_command::NamedCommand { name, extra },
                 cli.problem.as_deref(),
                 profile,
                 machine,
                 cli.config,
+                cache,
             );
         }
         Some(Command::Build {
             profile,
             machine,
-            cache: _,
+            cache,
         }) => {
-            return job_command::run_with_config(
+            return job_command::run_with_cache_config(
                 &job_command::BuildCommand,
                 cli.problem.as_deref(),
                 profile,
                 machine,
                 cli.config,
+                cache,
             );
         }
         Some(Command::Run {
             profile,
             deadline,
-            cache: _,
+            cache,
         }) => {
             // Raw mode does not flatten machine options: clap rejects them (2).
-            return job_command::run_with_config(
+            return job_command::run_with_cache_config(
                 &job_command::RunCommand { deadline },
                 cli.problem.as_deref(),
                 profile,
                 transport::MachineArgs::default(),
                 cli.config,
+                cache,
             );
         }
         Some(Command::Stress(args)) => {
@@ -174,16 +177,17 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
                 return stress_list::run(cli.problem.as_deref(), *json);
             }
             let command = job_command::StressSearch::new(&args);
-            return job_command::run_with_config(
+            return job_command::run_with_cache_config(
                 &command,
                 cli.problem.as_deref(),
                 args.profile,
                 args.machine,
                 cli.config,
+                args.cache,
             );
         }
         Some(Command::InteractorTest {
-            cache: _,
+            cache,
             cases,
             profile,
             deadline,
@@ -194,10 +198,11 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
                 cli.problem.as_deref(),
                 profile,
                 cli.config,
+                cache,
             );
         }
         Some(Command::Test {
-            cache: _,
+            cache,
             command,
             rerun,
             cases,
@@ -217,12 +222,13 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
                     .map(|()| exit::ExitCode::Success);
             }
             let command = job_command::TestRunCommand::with_rerun(cases, deadline, rerun)?;
-            return job_command::run_with_config(
+            return job_command::run_with_cache_config(
                 &command,
                 cli.problem.as_deref(),
                 profile,
                 machine,
                 cli.config,
+                cache,
             );
         }
         Some(Command::Status {

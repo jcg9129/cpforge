@@ -152,7 +152,7 @@ fn cpp_role_builds_succeed_in_separate_fresh_outputs() {
         assert_ne!(roots[0], roots[2]);
         assert!(roots.iter().all(|root| root.is_dir()));
         let build = data.details.roles[0].build.as_ref().unwrap();
-        let execution = &data.executions[build.execution as usize];
+        let execution = &data.executions[build.execution.unwrap() as usize];
         assert_eq!(execution.program.as_ref(), Some(&expected.program));
         let reference = execution.spec.as_ref().unwrap();
         assert_eq!(reference.error, None);
@@ -181,8 +181,11 @@ fn cpp_role_builds_succeed_in_separate_fresh_outputs() {
             .fold(dir.clone(), |p, c| p.join(c.as_os_str()));
         let record = wire::read::read_json(&fs::read(record_path).unwrap()).unwrap();
         let doc = wire::read::read_json(&wire::encode_report(&report).unwrap()).unwrap();
-        assert_eq!(doc["roles"][0]["build"]["execution"], build.execution);
-        let recorded_ref = &doc["executions"][build.execution as usize]["spec"];
+        assert_eq!(
+            doc["roles"][0]["build"]["execution"],
+            build.execution.unwrap()
+        );
+        let recorded_ref = &doc["executions"][build.execution.unwrap() as usize]["spec"];
         assert_eq!(record["spec"]["digest"], recorded_ref["digest"]);
         assert_eq!(record["spec"]["path"], recorded_ref["path"]);
         assert_eq!(record["spec"].as_object().unwrap().len(), 2);
@@ -228,7 +231,7 @@ fn failed_checker_skips_the_validator_build_and_every_test_execution() {
                 reason: SkipReason::BuildNotSucceeded
             }
         );
-        assert!(validator.build_id.is_none());
+        assert!(validator.build_id.is_some());
         assert!(validator.output_root.is_none());
         for execution in &data.executions[1..] {
             assert_eq!(

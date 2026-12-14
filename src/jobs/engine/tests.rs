@@ -350,13 +350,13 @@ fn plan_build_first_manifest_order_and_run_ids() {
         ["r00000", "r00001", "r00002"]
     );
     let build = report.data().build.as_ref().unwrap();
-    assert_eq!(build.build_id.as_ref().unwrap().as_str(), "r00000");
+    assert_eq!(build.build_id.as_ref().unwrap().as_str(), "b00000");
     assert!(
         build
             .output_root
             .as_ref()
             .unwrap()
-            .ends_with(std::path::Path::new("builds").join("r00000"))
+            .ends_with(std::path::Path::new("builds").join("b00000"))
     );
     assert_eq!(
         report
