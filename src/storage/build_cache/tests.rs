@@ -377,7 +377,7 @@ impl Fixture {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         fs::create_dir(&root).unwrap();
-        let store = Store::new(&root).unwrap();
+        let store = Store::new(&root, u64::MAX).unwrap();
         let mut m = if tree { tree_manifest() } else { manifest() };
         m.recipe.cache_root = Native::new(store.cache_root());
         m = Manifest::new(m.recipe, m.source_job, m.created_at, m.artifact, m.tree).unwrap();
@@ -522,7 +522,7 @@ fn workspace_aliases_locate_the_same_store_without_creating_it() {
     let f = Fixture::new(false);
     let alias = f.root.join("alias");
     std::os::unix::fs::symlink(&f.root, &alias).unwrap();
-    let store = Store::new(&alias).unwrap();
+    let store = Store::new(&alias, u64::MAX).unwrap();
     assert_eq!(store.root(), f.store.root());
     assert!(!store.root().exists());
     let guard = store
@@ -884,11 +884,19 @@ fn input_handle_modes_artifact_description_and_usage_roundtrip() {
 #[test]
 fn raw_native_paths_roundtrip_without_lossy_conversion() {
     use std::os::unix::ffi::OsStringExt;
-    let path = Native(std::ffi::OsString::from_vec(vec![b's', 0xff]));
+    let path = Native(std::ffi::OsString::from_vec(vec![b'/', b'c', 0xff]));
     let mut m = manifest();
-    m.recipe.inputs[0].path = path.clone();
-    m.recipe.lists.sources[0] = path.clone();
-    m.recipe.argv = vec![vec![Part::Source { path }]];
+    m.recipe.program = path.clone();
+    m.recipe.argv = vec![vec![Part::Literal { value: path }]];
+    // Managed relative paths obey portable-component policy; native absolute
+    // paths and literal values still retain their full lossless wire encoding.
+    assert_eq!(
+        super::codec::relative(
+            &Native(std::ffi::OsString::from_vec(vec![b's', 0xff])),
+            false
+        ),
+        Err(Invalid::Malformed)
+    );
     let m = Manifest::new(m.recipe, m.source_job, m.created_at, m.artifact, m.tree).unwrap();
     assert_eq!(Manifest::decode(&m.encode().unwrap(), &m.key).unwrap(), m);
     for native in [
@@ -969,7 +977,7 @@ fn recipe_builder_uses_the_composed_stage_and_frozen_inputs() {
     let f = Fixture::new(false);
     fs::write(f.root.join("cpforge.toml"), "schema=1\n").unwrap();
     let path = f.root.join("user.toml");
-    fs::write(&path, "schema=1\n[build]\nenv={CHANGED='yes',REMOVED=false}\nenv_remove=['ANOTHER_REMOVAL']\nstdout_cap=1234\n").unwrap();
+    fs::write(&path, "schema=1\n[build]\nenv={CHANGED='{source}/job-id',REMOVED=false}\nenv_remove=['ANOTHER_REMOVAL']\nstdout_cap=1234\n").unwrap();
     let loaded = load_config(&ConfigRequest {
         current_dir: f.root.clone(),
         workspace_root: Some(f.root.clone()),
@@ -988,7 +996,7 @@ fn recipe_builder_uses_the_composed_stage_and_frozen_inputs() {
         argv: vec![vec![Part::Source {
             path: Native::new("s"),
         }]],
-        final_environment: vec![("CHANGED".into(), "yes".into())],
+        final_environment: vec![("CHANGED".into(), "{source}/job-id".into())],
         cache_env: vec!["SDK".into()],
         limits: Vec::new(),
         output_events: true,
@@ -1002,6 +1010,17 @@ fn recipe_builder_uses_the_composed_stage_and_frozen_inputs() {
     assert_eq!(recipe.stdout.budget, 1234);
     assert!(recipe.stdout.events);
     assert_eq!(recipe.inputs.len(), 1);
+    assert_eq!(
+        recipe
+            .env
+            .iter()
+            .find(|e| e.name.0 == "CHANGED")
+            .unwrap()
+            .value,
+        Some(vec![Part::Literal {
+            value: Native::new("{source}/job-id")
+        }])
+    );
     for name in ["REMOVED", "ANOTHER_REMOVAL", "SDK"] {
         assert_eq!(
             recipe.env.iter().find(|e| e.name.0 == name).unwrap().value,
@@ -1071,4 +1090,340 @@ fn publication_rejects_and_evicts_a_corrupt_winner_without_overwriting_it() {
             Publication::Published
         );
     }
+}
+
+#[test]
+fn every_managed_relative_component_uses_portable_name_rules() {
+    use super::codec::{join_relative, relative};
+    let base = if cfg!(windows) {
+        PathBuf::from(r"C:\managed")
+    } else {
+        PathBuf::from("/managed")
+    };
+    for path in [
+        "sub/D:payload.exe",
+        "D:payload.exe",
+        "D:/payload.exe",
+        r"\\server\share\payload.exe",
+        r"sub/\\server\share",
+        r"\\?\C:\payload.exe",
+        r"sub/\\?\C:\payload.exe",
+        "a:b",
+        "sub/a:b",
+        "CON",
+        "sub/nul.txt",
+        "sub/COM¹.txt",
+        "sub/CONOUT$",
+        ".",
+        "..",
+        "sub/.",
+        "sub/..",
+        "sub/./a",
+        "sub/../a",
+        "",
+        "/a",
+        "a/",
+        "a//b",
+        "a///b",
+        r"a\b",
+        "sub/trailing.",
+        "sub/trailing ",
+        "sub/.CPF-temp",
+        "sub/\0",
+        "sub/\u{7f}",
+    ] {
+        let path = Native::new(path);
+        assert_eq!(relative(&path, false), Err(Invalid::Malformed), "{path:?}");
+        if !path.0.is_empty() {
+            assert_eq!(
+                join_relative(&base, &path),
+                Err(Invalid::Malformed),
+                "{path:?}"
+            );
+        }
+        let mut recipe = recipe();
+        recipe.argv = vec![vec![Part::Output { path: path.clone() }]];
+        if !path.0.is_empty() {
+            assert_eq!(recipe.key(), Err(Invalid::Malformed), "{path:?}");
+            assert_eq!(
+                recipe.render(&recipe.argv[0]),
+                Err(Invalid::Malformed),
+                "{path:?}"
+            );
+        }
+    }
+    assert_eq!(relative(&Native::new(""), true), Ok(()));
+    assert_eq!(join_relative(&base, &Native::new("")), Ok(base.clone()));
+    for path in ["sub/program.exe", "é/源.cpp", "COM10/a"] {
+        let expected = path.split('/').fold(base.clone(), |mut p, c| {
+            p.push(c);
+            p
+        });
+        assert_eq!(join_relative(&base, &Native::new(path)), Ok(expected));
+    }
+    assert_eq!(
+        relative(&Native::new(format!("sub/{}", "a".repeat(256))), false),
+        Err(Invalid::Malformed)
+    );
+    let mut recipe = recipe();
+    recipe.inputs.push(Input {
+        path: Native::new("dir/É"),
+        ..recipe.inputs[0].clone()
+    });
+    recipe.inputs.push(Input {
+        path: Native::new("DIR/e\u{301}"),
+        ..recipe.inputs[0].clone()
+    });
+    recipe
+        .lists
+        .sources
+        .extend([Native::new("dir/É"), Native::new("DIR/e\u{301}")]);
+    recipe
+        .inputs
+        .sort_by_key(|i| super::key::native_bytes(&i.path.0));
+    assert_eq!(recipe.validate(), Err(Invalid::Malformed));
+}
+
+#[test]
+fn publication_cap_includes_manifest_usage_and_logical_artifact_before_staging() {
+    for tree in [false, true] {
+        let f = Fixture::new(tree);
+        let manifest_bytes = f.manifest.encode().unwrap().len() as u64;
+        let usage_bytes = Usage::new(f.manifest.key.clone(), f.manifest.created_at.clone())
+            .unwrap()
+            .encode()
+            .unwrap()
+            .len() as u64;
+        let total = manifest_bytes + usage_bytes + f.manifest.artifact.bytes();
+        let store = Store::new(&f.root, total - 1).unwrap();
+        let pin = store
+            .acquire(&f.manifest.key, Duration::ZERO, &CancelToken::new())
+            .unwrap();
+        // Even a missing source cannot trigger staging or copying on refusal.
+        assert_eq!(
+            pin.publish(&f.manifest, &f.root.join("absent")).unwrap(),
+            Publication::Uncacheable(UncacheableReason::CacheBytes)
+        );
+        assert!(!f.entry().exists());
+        assert!(fs::read_dir(store.root()).unwrap().all(|e| {
+            !e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".staging-")
+        }));
+        drop(pin);
+        let store = Store::new(&f.root, total).unwrap();
+        let pin = store
+            .acquire(&f.manifest.key, Duration::ZERO, &CancelToken::new())
+            .unwrap();
+        assert_eq!(
+            pin.publish(&f.manifest, &f.source).unwrap(),
+            Publication::Published
+        );
+        pin.mark_used(f.manifest.created_at.clone()).unwrap();
+        let stored = fs::read(f.entry().join("manifest.json")).unwrap().len() as u64
+            + fs::read(store.root().join(&f.manifest.key).join("usage.json"))
+                .unwrap()
+                .len() as u64
+            + f.manifest.artifact.bytes();
+        assert_eq!(stored, total);
+    }
+    assert!(super::store::entry_fits(1, 2, u64::MAX - 3, u64::MAX));
+    assert!(!super::store::entry_fits(1, 2, u64::MAX - 2, u64::MAX));
+    assert!(!super::store::entry_fits(u64::MAX, 1, 0, u64::MAX));
+}
+
+#[test]
+fn expired_lock_budget_never_attempts_an_available_retry() {
+    let start = Instant::now();
+    let mut attempts = 0;
+    let result = super::store::wait_for_lock(Duration::from_millis(5), &CancelToken::new(), || {
+        attempts += 1;
+        // Model a key becoming available during the final sleep.
+        Ok(attempts > 1)
+    });
+    assert!(matches!(result, Err(StoreError::CacheBusy)));
+    assert_eq!(attempts, 1);
+    assert!(start.elapsed() >= Duration::from_millis(5));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(super::store::wait_for_lock(Duration::ZERO, &CancelToken::new(), || Ok(true)).is_ok());
+}
+
+#[test]
+fn nested_tree_paths_keep_manifest_separators_and_copy_modes() {
+    let mut f = Fixture::new(true);
+    fs::create_dir(f.source.join("nested")).unwrap();
+    fs::create_dir(f.source.join("nested").join("inner")).unwrap();
+    fs::write(
+        f.source.join("nested").join("inner").join("file"),
+        b"nested",
+    )
+    .unwrap();
+    let (artifact, tree) = describe_artifact(
+        &f.source,
+        &f.manifest.declaration,
+        &[],
+        11,
+        &CancelToken::new(),
+    )
+    .unwrap();
+    assert!(tree.iter().any(|row| row.path().0 == "nested/inner/file"));
+    f.manifest = Manifest::new(
+        f.manifest.recipe.clone(),
+        f.manifest.source_job.clone(),
+        f.manifest.created_at.clone(),
+        artifact,
+        tree,
+    )
+    .unwrap();
+    assert_eq!(
+        Manifest::decode(&f.manifest.encode().unwrap(), &f.manifest.key).unwrap(),
+        f.manifest
+    );
+    let pin = f.guard();
+    assert_eq!(
+        pin.publish(&f.manifest, &f.source).unwrap(),
+        Publication::Published
+    );
+    let copy = f.root.join("copy");
+    assert!(matches!(
+        pin.lookup(&f.manifest.recipe, &copy, 11).unwrap(),
+        Lookup::Hit(_)
+    ));
+    assert_eq!(
+        fs::read(copy.join("nested").join("inner").join("file")).unwrap(),
+        b"nested"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn opened_storage_capability_cannot_be_redirected_by_an_ancestor_swap() {
+    use crate::storage::StorageDirectory;
+    use std::ffi::OsStr;
+    use std::io::Write;
+    let f = Fixture::new(false);
+    let original = f.root.join("parent");
+    let moved = f.root.join("moved");
+    let outside = f.root.join("outside");
+    fs::create_dir(&original).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("sentinel"), b"untouched").unwrap();
+    let parent = StorageDirectory::open(&original).unwrap();
+    // Deterministically arrange the interleaving between checking/opening the
+    // parent and creating beneath it that a concurrent attacker can cause.
+    fs::rename(&original, &moved).unwrap();
+    std::os::unix::fs::symlink(&outside, &original).unwrap();
+    let child = parent.create_directory(OsStr::new("child")).unwrap();
+    child
+        .create_file(OsStr::new("file"))
+        .unwrap()
+        .write_all(b"owned")
+        .unwrap();
+    let permissions = child.file.metadata().unwrap().permissions();
+    child.set_permissions(permissions).unwrap();
+    child
+        .rename_to(OsStr::new("file"), &parent, OsStr::new("published"), false)
+        .unwrap();
+    assert_eq!(fs::read(moved.join("published")).unwrap(), b"owned");
+    assert!(!outside.join("published").exists());
+    assert!(!outside.join("child").exists());
+    assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"untouched");
+    assert!(StorageDirectory::create_all(&original.join("escape")).is_err());
+    let pin = f.guard();
+    assert!(matches!(
+        pin.publish(&f.manifest, &original),
+        Err(StoreError::Io(_))
+    ));
+    pin.publish(&f.manifest, &f.source).unwrap();
+    assert!(matches!(
+        pin.lookup(&f.manifest.recipe, &original.join("copy"), 5),
+        Err(StoreError::Destination(_))
+    ));
+    assert!(!outside.join("copy").exists());
+    super::store::remove_tree_if_present(&original).unwrap();
+    assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"untouched");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_absolute_roots_and_native_values_roundtrip_and_render() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    for root in [
+        r"C:\cache",
+        r"C:/cache",
+        r"\\server\share\cache",
+        r"\\?\C:\cache",
+        r"\\?\UNC\server\share\cache",
+    ] {
+        let mut recipe = recipe();
+        recipe.cache_root = Native::new(root);
+        let mut program: Vec<u16> = r"C:\compiler-".encode_utf16().collect();
+        program.extend([0xd800, b'.' as u16, b'e' as u16, b'x' as u16, b'e' as u16]);
+        recipe.program = Native(OsString::from_wide(&program));
+        let literal = Native(OsString::from_wide(&[0xdc00, 0xd83d, 0xde00]));
+        recipe.argv = vec![vec![Part::Literal {
+            value: literal.clone(),
+        }]];
+        assert_eq!(
+            super::key::native_bytes(&literal.0),
+            [0x00, 0xdc, 0x3d, 0xd8, 0x00, 0xde]
+        );
+        let m = Manifest::new(
+            recipe,
+            "20261214000000000-0123456789abcdef".into(),
+            "2026-12-14T00:00:00.000Z".into(),
+            Artifact::File {
+                mode: 0o644,
+                bytes: 0,
+                sha256: sha256(b""),
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(Manifest::decode(&m.encode().unwrap(), &m.key).unwrap(), m);
+        assert_eq!(
+            m.recipe
+                .render(&m.recipe.argv[0])
+                .unwrap()
+                .encode_wide()
+                .collect::<Vec<_>>(),
+            literal.0.encode_wide().collect::<Vec<_>>()
+        );
+        let output = m
+            .recipe
+            .render(&[Part::Output {
+                path: Native::new("sub/program.exe"),
+            }])
+            .unwrap();
+        let expected = PathBuf::from(root)
+            .join("builds")
+            .join(&m.key)
+            .join("build")
+            .join("output")
+            .join("sub")
+            .join("program.exe");
+        assert_eq!(PathBuf::from(output), expected);
+        let mut unsafe_recipe = m.recipe;
+        unsafe_recipe.cache_root = Native::new(r"C:cache");
+        assert_eq!(unsafe_recipe.validate(), Err(Invalid::Malformed));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn opened_storage_capability_pins_windows_ancestors() {
+    use crate::storage::StorageDirectory;
+    use std::ffi::OsStr;
+    let f = Fixture::new(false);
+    let parent = f.root.join("parent");
+    fs::create_dir(&parent).unwrap();
+    fs::create_dir(parent.join("child")).unwrap();
+    let directory = StorageDirectory::open(&parent.join("child")).unwrap();
+    assert!(fs::rename(&parent, f.root.join("moved")).is_err());
+    directory.create_directory(OsStr::new("owned")).unwrap();
+    assert!(parent.join("child").join("owned").is_dir());
+    drop(directory);
+    fs::rename(&parent, f.root.join("moved")).unwrap();
 }

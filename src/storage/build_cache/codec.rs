@@ -1,6 +1,6 @@
 use super::{key::native_bytes, *};
 use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 // Inspect only the version envelope first. A future schema can legitimately
 // contain scalar forms that schema 1 disallows; never evict it for that reason.
@@ -48,47 +48,38 @@ fn text(value: &Native) -> Result<(), Invalid> {
 }
 pub(super) fn relative(value: &Native, empty: bool) -> Result<(), Invalid> {
     text(value)?;
-    let bytes = value.0.as_encoded_bytes();
-    if bytes.is_empty() {
+    let path = value.0.to_str().ok_or(Invalid::Malformed)?;
+    if path.is_empty() {
         return require(empty);
     }
-    require(
-        !bytes.starts_with(b"/")
-            && !bytes.starts_with(b"\\\\")
-            && !(bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
-            && (!cfg!(windows) || !bytes.contains(&b'\\'))
-            && bytes
-                .split(|b| *b == b'/')
-                .all(|p| !p.is_empty() && p != b"." && p != b".."),
-    )?;
-    require(
-        Path::new(&value.0)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_))),
-    )
+    for component in path.split('/') {
+        crate::names::PortableComponent::new(component).map_err(|_| Invalid::Malformed)?;
+    }
+    Ok(())
 }
 pub(super) fn join_relative(base: &Path, value: &Native) -> Result<PathBuf, Invalid> {
     relative(value, true)?;
     let mut result = base.to_path_buf();
-    for component in Path::new(&value.0).components() {
-        let Component::Normal(name) = component else {
-            return Err(Invalid::Malformed);
-        };
-        result.push(name);
+    if !value.0.is_empty() {
+        for component in value.0.to_str().ok_or(Invalid::Malformed)?.split('/') {
+            result.push(component);
+        }
     }
     Ok(result)
 }
 pub(super) fn collision(path: &Native) -> Vec<Vec<u8>> {
-    Path::new(&path.0)
-        .components()
-        .map(|c| {
-            c.as_os_str().to_str().map_or_else(
-                || native_bytes(c.as_os_str()),
-                |s| crate::names::collision_key(s).into_bytes(),
-            )
-        })
+    if path.0.is_empty() {
+        return Vec::new();
+    }
+    // Callers validate portable components before computing collision keys.
+    path.0
+        .to_str()
+        .unwrap_or_default()
+        .split('/')
+        .map(|s| crate::names::collision_key(s).into_bytes())
         .collect()
 }
+
 fn unique_paths(paths: &[Native]) -> Result<(), Invalid> {
     let mut seen = BTreeSet::new();
     for path in paths {
@@ -185,17 +176,6 @@ impl Recipe {
             }
         }
         declaration(&self.declaration)?;
-        if windows {
-            let declaration_paths: Vec<_> = match &self.declaration {
-                Declaration::File { name } => vec![name],
-                Declaration::Dir { required } => required.iter().collect(),
-            };
-            require(
-                declaration_paths
-                    .iter()
-                    .all(|p| !p.0.as_encoded_bytes().contains(&b'\\')),
-            )?;
-        }
         text(&self.language)?;
         require(!self.language.0.is_empty())?;
         if let Some(entry) = &self.entry {
@@ -224,7 +204,6 @@ impl Recipe {
         }
         require(!captured.is_empty() && captured == listed)?;
         for input in &self.inputs {
-            require(!windows || !input.path.0.as_encoded_bytes().contains(&b'\\'))?;
             require(mode(input.mode, false, windows) && file_digest(input.bytes, &input.sha256))?;
         }
         // In component order, any file/descendant conflict is adjacent. This
@@ -252,7 +231,6 @@ impl Recipe {
                     }
                     Part::Output { path } => {
                         relative(path, true)?;
-                        require(!windows || !path.0.as_encoded_bytes().contains(&b'\\'))?;
                         literal = false;
                     }
                     Part::Cwd | Part::WorkRoot => literal = false,
@@ -503,7 +481,6 @@ impl Manifest {
                 let mut previous = None;
                 for row in &self.tree {
                     relative(row.path(), true)?;
-                    require(!windows || !row.path().0.as_encoded_bytes().contains(&b'\\'))?;
                     let raw = native_bytes(&row.path().0);
                     require(previous.as_ref().is_none_or(|prev| prev < &raw))?;
                     previous = Some(raw);
@@ -515,9 +492,8 @@ impl Manifest {
                         ) && paths.insert(collision(row.path())),
                     )?;
                     if !row.path().0.is_empty() {
-                        let parent = Path::new(&row.path().0)
-                            .parent()
-                            .ok_or(Invalid::Malformed)?;
+                        let path = row.path().0.to_str().ok_or(Invalid::Malformed)?;
+                        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
                         require(directories.contains(&Native::new(parent)))?;
                     }
                     match row {

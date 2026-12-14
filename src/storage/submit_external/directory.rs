@@ -1,6 +1,6 @@
 //! Directory capabilities for the external scratch lifecycle. Unix operations
 //! use only opened parents; Windows pins ancestors and checks handle identity.
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 #[cfg(windows)]
 use std::fs;
 use std::fs::File;
@@ -25,6 +25,14 @@ impl Directory {
     }
 
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
+        Self::open_path(path, false)
+    }
+
+    pub(in crate::storage) fn create_all(path: &Path) -> io::Result<Self> {
+        Self::open_path(path, true)
+    }
+
+    fn open_path(path: &Path, create: bool) -> io::Result<Self> {
         let root = path
             .ancestors()
             .last()
@@ -48,12 +56,25 @@ impl Directory {
             let Component::Normal(name) = component else {
                 return Err(io::Error::other("invalid external directory component"));
             };
-            directory = directory.child(name)?;
+            directory = match directory.child(name) {
+                Ok(child) => child,
+                Err(e) if create && e.kind() == io::ErrorKind::NotFound => {
+                    match directory.create_directory(name) {
+                        Ok(child) => child,
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                            directory.child(name)?
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                Err(e) => return Err(e),
+            };
         }
         Ok(directory)
     }
 
     pub(crate) fn child(&self, name: &OsStr) -> io::Result<Self> {
+        single_component(name)?;
         self.check()?;
         let path = self.path.join(name);
         #[cfg(unix)]
@@ -104,7 +125,49 @@ impl Directory {
         Ok(())
     }
 
+    pub(in crate::storage) fn names(&self) -> io::Result<Vec<OsString>> {
+        self.check()?;
+        crate::storage::walk::native::names(&self.file, &self.path)
+    }
+
+    pub(in crate::storage) fn sync(&self) -> io::Result<()> {
+        self.check()?;
+        #[cfg(unix)]
+        self.file.sync_all()?;
+        Ok(())
+    }
+
+    pub(in crate::storage) fn set_permissions(
+        &self,
+        permissions: std::fs::Permissions,
+    ) -> io::Result<()> {
+        self.check()?;
+        #[cfg(unix)]
+        {
+            self.file.set_permissions(permissions)
+        }
+        #[cfg(windows)]
+        {
+            fs::set_permissions(&self.path, permissions)
+        }
+    }
+
+    pub(in crate::storage) fn rename_to(
+        &self,
+        name: &OsStr,
+        to: &Self,
+        target: &OsStr,
+        replace: bool,
+    ) -> io::Result<()> {
+        single_component(name)?;
+        single_component(target)?;
+        self.check()?;
+        to.check()?;
+        crate::storage::walk::directory_rename(self, name, to, &to.path.join(target), replace)
+    }
+
     pub(crate) fn create_directory(&self, name: &OsStr) -> io::Result<Self> {
+        single_component(name)?;
         self.check()?;
         #[cfg(unix)]
         {
@@ -126,6 +189,7 @@ impl Directory {
 
     /// Creation mode is filtered by umask on Unix; Windows inherits its ACL.
     pub(crate) fn create_file_mode(&self, name: &OsStr, mode: u32) -> io::Result<File> {
+        single_component(name)?;
         self.check()?;
         #[cfg(unix)]
         {
@@ -166,6 +230,7 @@ impl Directory {
     /// Open without following the leaf. Callers must check the handle's type
     /// before reading; Unix special files are opened non-blocking.
     pub(crate) fn open_read_handle(&self, name: &OsStr) -> io::Result<File> {
+        single_component(name)?;
         self.check()?;
         #[cfg(unix)]
         {
@@ -214,5 +279,21 @@ impl Directory {
             });
         }
         Err(io::Error::other("empty external file path"))
+    }
+}
+
+// Reject native prefix syntax before joining even a single component. Portable
+// user-name policy belongs to callers; owned native trees can contain raw names.
+pub(in crate::storage) fn single_component(name: &OsStr) -> io::Result<()> {
+    if cfg!(windows) && name.as_encoded_bytes().contains(&b':') {
+        return Err(io::Error::other("invalid directory capability component"));
+    }
+    let mut components = Path::new(name).components();
+    if matches!(components.next(), Some(Component::Normal(part)) if part == name)
+        && components.next().is_none()
+    {
+        Ok(())
+    } else {
+        Err(io::Error::other("invalid directory capability component"))
     }
 }

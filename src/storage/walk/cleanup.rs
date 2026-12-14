@@ -285,7 +285,7 @@ fn move_item(
         if let Some(index) = delete_index {
             super::super::crash::barrier(&format!("archive.before_delete_move#{index}"));
         }
-        rename(&from, name, &to, target)
+        rename(&from, name, &to, target, false)
     })?;
     super::super::crash::fsync_trace("rename", target);
     // Sync all created destination ancestors, as well as the source parent.
@@ -301,11 +301,12 @@ fn move_item(
     Ok(())
 }
 
-fn rename(
+pub(in crate::storage) fn rename(
     from: &StorageDirectory,
     name: &OsStr,
     #[cfg_attr(windows, allow(unused_variables))] to: &StorageDirectory,
     target: &Path,
+    replace: bool,
 ) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -316,6 +317,22 @@ fn rename(
                 .file_name()
                 .ok_or_else(|| io::Error::other("missing name"))?,
         ))?;
+        if replace {
+            // SAFETY: live parents and terminated single-component names.
+            let result = unsafe {
+                libc::renameat(
+                    from.file.as_raw_fd(),
+                    source.as_ptr(),
+                    to.file.as_raw_fd(),
+                    target_name.as_ptr(),
+                )
+            };
+            return if result == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            };
+        }
         #[cfg(target_os = "linux")]
         let result = unsafe {
             // SAFETY: live parent descriptors and terminated single-component names.
@@ -352,7 +369,11 @@ fn rename(
     }
     #[cfg(windows)]
     {
-        sys::rename_exclusive(&from.path().join(name), target)
+        if replace {
+            sys::replace(&from.path().join(name), target)
+        } else {
+            sys::rename_exclusive(&from.path().join(name), target)
+        }
     }
 }
 

@@ -1,7 +1,11 @@
 use super::{codec, *};
-use crate::{storage::sys, supervisor::CancelToken};
+use crate::{
+    storage::{StorageDirectory as Directory, sys},
+    supervisor::CancelToken,
+};
 use sha2::{Digest, Sha256};
-use std::fs::{self, File, OpenOptions};
+use std::ffi::OsStr;
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -55,6 +59,12 @@ pub enum Publication {
     Published,
     Existing,
     Newer,
+    Uncacheable(UncacheableReason),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UncacheableReason {
+    CacheBytes,
 }
 
 /// Locating the store canonicalizes the existing workspace root, allowing
@@ -63,10 +73,12 @@ pub enum Publication {
 #[derive(Clone, Debug)]
 pub struct Store {
     root: PathBuf,
+    cache_bytes: u64,
 }
 impl Store {
-    pub fn new(workspace: &Path) -> Result<Self, StoreError> {
-        if !workspace.is_absolute() {
+    /// `cache_bytes` is the effective workspace retained-entry cap.
+    pub fn new(workspace: &Path, cache_bytes: u64) -> Result<Self, StoreError> {
+        if !workspace.is_absolute() || cache_bytes == 0 {
             return Err(Invalid::Malformed.into());
         }
         let workspace = super::super::paths::plain(&fs::canonicalize(workspace)?);
@@ -75,6 +87,7 @@ impl Store {
         }
         Ok(Self {
             root: workspace.join(".cpforge").join("cache").join("builds"),
+            cache_bytes,
         })
     }
     /// Absolute builds directory, for diagnostics and maintenance.
@@ -100,46 +113,67 @@ impl Store {
         if !codec::hex(key) {
             return Err(Invalid::Malformed.into());
         }
-        checked_directory(&self.root.join(".locks"), true)?;
-        let path = self.root.join(".locks").join(format!("{key}.lock"));
-        let file = match sys::open_lease(&path, true) {
+        let locks = checked_directory(&self.root.join(".locks"), true)?;
+        let name = format!("{key}.lock");
+        let path = locks.path().join(&name);
+        let file = match locks.create_file(OsStr::new(&name)) {
             Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => sys::open_lease(&path, false)?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                locks.open_file(OsStr::new(&name))?
+            }
             Err(e) => return Err(e.into()),
         };
-        let start = Instant::now();
-        let bound = wait.min(Duration::from_secs(5));
-        loop {
-            if cancel.is_cancelled() {
-                return Err(StoreError::Cancelled);
-            }
-            if sys::try_lock(&file)? {
-                if !sys::same_file(&file, &path)? {
-                    sys::unlock(&file);
-                    return Err(Invalid::Malformed.into());
-                }
-                checked_directory(&self.root.join(key), true)?;
-                return Ok(KeyGuard {
-                    root: self.root.clone(),
-                    key: key.into(),
-                    file,
-                    cancel: cancel.clone(),
-                });
-            }
-            let Some(remaining) = bound.checked_sub(start.elapsed()).filter(|d| !d.is_zero())
-            else {
-                return Err(StoreError::CacheBusy);
-            };
-            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+        wait_for_lock(wait, cancel, || sys::try_lock(&file))?;
+        if !sys::same_file(&file, &path)? {
+            sys::unlock(&file);
+            return Err(Invalid::Malformed.into());
         }
+        let guard = KeyGuard {
+            root: self.root.clone(),
+            cache_bytes: self.cache_bytes,
+            key: key.into(),
+            file,
+            cancel: cancel.clone(),
+        };
+        checked_directory(&self.root.join(key), true)?;
+        Ok(guard)
     }
 }
+// Keep one immediate attempt, even with a zero budget. Every retry checks
+// real elapsed time before asking the OS; a late wake cannot acquire the key.
+pub(super) fn wait_for_lock(
+    wait: Duration,
+    cancel: &CancelToken,
+    mut attempt: impl FnMut() -> io::Result<bool>,
+) -> Result<(), StoreError> {
+    let start = Instant::now();
+    let bound = wait.min(Duration::from_secs(5));
+    let mut first_attempt = true;
+    loop {
+        if !first_attempt && start.elapsed() >= bound {
+            return Err(StoreError::CacheBusy);
+        }
+        first_attempt = false;
+        if cancel.is_cancelled() {
+            return Err(StoreError::Cancelled);
+        }
+        if attempt()? {
+            return Ok(());
+        }
+        let Some(remaining) = bound.checked_sub(start.elapsed()).filter(|d| !d.is_zero()) else {
+            return Err(StoreError::CacheBusy);
+        };
+        std::thread::sleep(remaining.min(Duration::from_millis(10)));
+    }
+}
+
 /// The exclusive guard is also the copy/build pin. Keep it until current
 /// generated-program validation and reservation checks pass. Dropping it (or
 /// calling `unpin`) releases the OS lock, including after a failed operation.
 #[derive(Debug)]
 pub struct KeyGuard {
     root: PathBuf,
+    cache_bytes: u64,
     key: String,
     file: File,
     cancel: CancelToken,
@@ -192,8 +226,9 @@ impl KeyGuard {
             root,
             active: true,
         };
+        let directory = Directory::open(&tree.root)?;
         for name in ["inputs", "cwd", "output"] {
-            fs::create_dir(tree.root.join(name))?;
+            directory.create_directory(OsStr::new(name))?;
         }
         Ok(tree)
     }
@@ -239,9 +274,11 @@ impl KeyGuard {
             }
             return self.reject(MissReason::Corrupt);
         }
-        checked_directory(destination.parent().ok_or(Invalid::Malformed)?, false)
+        let parent = Directory::open(destination.parent().ok_or(Invalid::Malformed)?)
             .map_err(StoreError::Destination)?;
-        fs::create_dir(destination).map_err(StoreError::Destination)?;
+        let destination_directory = parent
+            .create_directory(destination.file_name().ok_or(Invalid::Malformed)?)
+            .map_err(StoreError::Destination)?;
         let result = copy_artifact(
             &entry.join("artifact"),
             destination,
@@ -249,6 +286,7 @@ impl KeyGuard {
             &self.cancel,
         );
         if let Err(error) = result {
+            drop(destination_directory);
             let _ = remove_tree_if_present(destination);
             return match error {
                 StoreError::Destination(_) | StoreError::Cancelled => Err(error),
@@ -256,6 +294,7 @@ impl KeyGuard {
             };
         }
         if let Err(error) = verify_artifact(destination, &manifest, &self.cancel) {
+            drop(destination_directory);
             let _ = remove_tree_if_present(destination);
             return Err(if self.cancel.is_cancelled() {
                 StoreError::Cancelled
@@ -263,6 +302,9 @@ impl KeyGuard {
                 StoreError::Destination(error)
             });
         }
+        destination_directory
+            .verify_path()
+            .map_err(StoreError::Destination)?;
         Ok(Lookup::Hit(Box::new(VerifiedCopy {
             directory: destination.to_path_buf(),
             manifest: Box::new(manifest),
@@ -274,7 +316,17 @@ impl KeyGuard {
             let quarantine = self
                 .root
                 .join(format!(".reclaim-{}-{}", self.key, nonce()?));
-            if sys::rename_exclusive(&self.entry(), &quarantine).is_err() {
+            let moved = (|| -> io::Result<()> {
+                let from = Directory::open(&self.directory())?;
+                let to = Directory::open(&self.root)?;
+                from.rename_to(
+                    OsStr::new("entry"),
+                    &to,
+                    quarantine.file_name().ok_or_else(invalid_io)?,
+                    false,
+                )
+            })();
+            if moved.is_err() {
                 return Ok(Lookup::Miss(MissReason::Io));
             }
         }
@@ -286,6 +338,19 @@ impl KeyGuard {
     pub fn publish(&self, manifest: &Manifest, source: &Path) -> Result<Publication, StoreError> {
         let bytes = manifest.encode()?;
         self.validate_recipe(&manifest.recipe)?;
+        // Reserve the eventual fixed-size usage record as well as the complete
+        // manifest and logical artefact bytes. No staging exists on refusal.
+        let usage_bytes = Usage::new(self.key.clone(), manifest.created_at.clone())?
+            .encode()?
+            .len() as u64;
+        if !entry_fits(
+            bytes.len() as u64,
+            usage_bytes,
+            manifest.artifact.bytes(),
+            self.cache_bytes,
+        ) {
+            return Ok(Publication::Uncacheable(UncacheableReason::CacheBytes));
+        }
         verify_artifact(source, manifest, &self.cancel).map_err(|e| {
             if self.cancel.is_cancelled() {
                 StoreError::Cancelled
@@ -299,34 +364,43 @@ impl KeyGuard {
         let staging_path = self
             .root
             .join(format!(".staging-{}-{}", self.key, nonce()?));
-        fs::create_dir(&staging_path)?;
+        let builds = Directory::open(&self.root)?;
+        builds.create_directory(staging_path.file_name().ok_or(Invalid::Malformed)?)?;
         let staging = Staging(staging_path);
-        let entry = staging.0.join("entry");
-        fs::create_dir(&entry)?;
-        let artifact = entry.join("artifact");
-        fs::create_dir(&artifact)?;
-        copy_artifact(source, &artifact, manifest, &self.cancel).map_err(|error| match error {
+        let staging_directory = Directory::open(&staging.0)?;
+        let entry_directory = staging_directory.create_directory(OsStr::new("entry"))?;
+        let artifact_directory = entry_directory.create_directory(OsStr::new("artifact"))?;
+        let artifact = artifact_directory.path();
+        copy_artifact(source, artifact, manifest, &self.cancel).map_err(|error| match error {
             StoreError::Destination(error) => StoreError::Io(error),
             other => other,
         })?;
-        verify_artifact(&artifact, manifest, &self.cancel).map_err(|e| {
+        verify_artifact(artifact, manifest, &self.cancel).map_err(|e| {
             if self.cancel.is_cancelled() {
                 StoreError::Cancelled
             } else {
                 StoreError::Io(e)
             }
         })?;
-        let path = entry.join("manifest.json");
-        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        let mut file = entry_directory.create_file(OsStr::new("manifest.json"))?;
         file.write_all(&bytes)?;
         file.sync_all()?;
-        sys::sync_dir(&entry)?;
+        drop(file);
+        entry_directory.sync()?;
         if self.cancel.is_cancelled() {
             return Err(StoreError::Cancelled);
         }
-        match sys::rename_exclusive(&entry, &self.entry()) {
+        let target = Directory::open(&self.directory())?;
+        // Windows pins deny rename of open directories. Release child handles
+        // before moving their name, retaining both parents throughout.
+        drop(artifact_directory);
+        drop(entry_directory);
+        match staging_directory.rename_to(OsStr::new("entry"), &target, OsStr::new("entry"), false)
+        {
             Ok(()) => {
-                sys::sync_dir(&self.directory())?;
+                target.sync()?;
+                drop(staging_directory);
+                drop(staging);
                 Ok(Publication::Published)
             }
             Err(e)
@@ -341,22 +415,22 @@ impl KeyGuard {
     /// caller reports failure as a warning; it does not invalidate a hit.
     pub fn mark_used(&self, time: String) -> Result<(), StoreError> {
         let bytes = Usage::new(self.key.clone(), time)?.encode()?;
-        let path = self.directory().join(format!(".usage-{}", nonce()?));
+        let parent = Directory::open(&self.directory())?;
+        let name = format!(".usage-{}", nonce()?);
         let result = (|| -> io::Result<()> {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)?;
+            let mut file = parent.create_file(OsStr::new(&name))?;
             file.write_all(&bytes)?;
             file.sync_all()?;
-            sys::replace(&path, &self.directory().join("usage.json"))?;
-            sys::sync_dir(&self.directory())
+            drop(file);
+            parent.rename_to(OsStr::new(&name), &parent, OsStr::new("usage.json"), true)?;
+            parent.sync()
         })();
         if result.is_err() {
-            let _ = fs::remove_file(path);
+            let _ = remove_tree_if_present(&parent.path().join(name));
         }
         result.map_err(StoreError::Io)
     }
+
     fn winner(&self, expected: &Manifest) -> Result<Publication, StoreError> {
         let bytes = match read_bounded(&self.entry().join("manifest.json"), MANIFEST_LIMIT as u64) {
             Ok(bytes) => bytes,
@@ -450,54 +524,28 @@ fn invalid_io() -> io::Error {
         "unsafe or corrupt build cache entry",
     )
 }
-fn checked_directory(path: &Path, create: bool) -> io::Result<()> {
-    let mut current = PathBuf::new();
-    for component in path.components() {
-        if matches!(
-            component,
-            std::path::Component::ParentDir | std::path::Component::CurDir
-        ) {
-            return Err(invalid_io());
-        }
-        current.push(component);
-        match fs::symlink_metadata(&current) {
-            Ok(meta) if meta.is_dir() && !sys::is_link(&meta) => {}
-            Ok(_) => return Err(invalid_io()),
-            Err(e) if create && e.kind() == io::ErrorKind::NotFound => {
-                match fs::create_dir(&current) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                        checked_directory(&current, false)?
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            Err(e) => return Err(e),
-        }
+fn checked_directory(path: &Path, create: bool) -> io::Result<Directory> {
+    if create {
+        Directory::create_all(path)
+    } else {
+        Directory::open(path)
     }
-    Ok(())
 }
 fn open_file(path: &Path) -> io::Result<File> {
-    checked_directory(path.parent().ok_or_else(invalid_io)?, false)?;
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options.open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() || sys::is_link(&meta) {
-        return Err(invalid_io());
-    }
-    Ok(file)
+    let parent = Directory::open(path.parent().ok_or_else(invalid_io)?)?;
+    parent.open_file(path.file_name().ok_or_else(invalid_io)?)
 }
+fn open_node(path: &Path) -> io::Result<File> {
+    let parent = Directory::open(path.parent().ok_or_else(invalid_io)?)?;
+    parent.open_read_handle(path.file_name().ok_or_else(invalid_io)?)
+}
+pub(super) fn entry_fits(manifest: u64, usage: u64, artifact: u64, cap: u64) -> bool {
+    manifest
+        .checked_add(usage)
+        .and_then(|n| n.checked_add(artifact))
+        .is_some_and(|n| n <= cap)
+}
+
 fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let file = open_file(path)?;
     if file.metadata()?.len() > limit {
@@ -511,17 +559,11 @@ fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 pub(super) fn remove_tree_if_present(path: &Path) -> io::Result<()> {
-    let parent = path.parent().ok_or_else(invalid_io)?;
-    checked_directory(parent, false)?;
-    // Reuse the handle-relative storage walker: it rejects mount/device
-    // boundaries, never follows links, and repairs owned read-only trees.
+    let parent = Directory::open(path.parent().ok_or_else(invalid_io)?)?;
+    // Reuse the storage walker through the opened parent: no reopening a
+    // mutable ancestor by path, including while removing corrupt links.
     let report =
-        crate::storage::walk::remove_owned_tree(parent, path).map_err(|error| {
-            match error.kind {
-                crate::storage::ErrorKind::Io { source, .. } => source,
-                kind => io::Error::other(format!("{kind:?}")),
-            }
-        })?;
+        crate::storage::walk::remove_child_tree(&parent, path.file_name().ok_or_else(invalid_io)?)?;
     if let Some((_, error)) = report.errors.into_iter().next() {
         return Err(error);
     }
@@ -562,7 +604,8 @@ fn directory_mode(meta: &fs::Metadata) -> u32 {
     }
 }
 fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
-    let mut permissions = fs::symlink_metadata(path)?.permissions();
+    let directory = Directory::open(path)?;
+    let mut permissions = directory.file.metadata()?.permissions();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -572,7 +615,7 @@ fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     {
         permissions.set_readonly(mode & 0o200 == 0);
     }
-    fs::set_permissions(path, permissions)
+    directory.set_permissions(permissions)
 }
 fn check_file(
     path: &Path,
@@ -649,9 +692,9 @@ fn verify_artifact(root: &Path, manifest: &Manifest, cancel: &CancelToken) -> io
         let mut current = root.to_path_buf();
         let mut components = Path::new(&name.0).components().peekable();
         while let Some(component) = components.next() {
-            let mut children = fs::read_dir(&current)?;
-            let child = children.next().ok_or_else(invalid_io)??;
-            if child.file_name() != component.as_os_str() || children.next().is_some() {
+            let directory = Directory::open(&current)?;
+            let children = directory.names()?;
+            if children.len() != 1 || children[0] != component.as_os_str() {
                 return Err(invalid_io());
             }
             current.push(component);
@@ -670,13 +713,14 @@ fn verify_artifact(root: &Path, manifest: &Manifest, cancel: &CancelToken) -> io
             return Err(invalid_io());
         }
         let path = root.join(&relative);
-        let meta = fs::symlink_metadata(&path)?;
+        let meta = open_node(&path)?.metadata()?;
         if sys::is_link(&meta) || (!meta.is_dir() && !meta.is_file()) {
             return Err(invalid_io());
         }
         if meta.is_dir() {
-            for entry in fs::read_dir(path)? {
-                let child = relative.join(entry?.file_name());
+            let directory = Directory::open(&path)?;
+            for name in directory.names()? {
+                let child = relative.join(name);
                 if !expected.contains(&child) {
                     return Err(invalid_io());
                 }
@@ -691,7 +735,7 @@ fn verify_artifact(root: &Path, manifest: &Manifest, cancel: &CancelToken) -> io
         let path = codec::join_relative(root, row.path()).map_err(|_| invalid_io())?;
         match row {
             TreeEntry::Directory { mode, .. } => {
-                let meta = fs::symlink_metadata(path)?;
+                let meta = Directory::open(&path)?.file.metadata()?;
                 if !meta.is_dir() || directory_mode(&meta) != mode {
                     return Err(invalid_io());
                 }
@@ -709,8 +753,9 @@ fn verify_artifact(root: &Path, manifest: &Manifest, cancel: &CancelToken) -> io
 fn verify_entry(entry: &Path, manifest: &Manifest, cancel: &CancelToken) -> io::Result<()> {
     checked_directory(entry, false)?;
     let mut names = std::collections::BTreeSet::new();
-    for child in fs::read_dir(entry)? {
-        names.insert(child?.file_name());
+    let directory = Directory::open(entry)?;
+    for name in directory.names()? {
+        names.insert(name);
         if names.len() > 2 {
             return Err(invalid_io());
         }
@@ -751,7 +796,7 @@ fn copy_artifact(
                 sha256,
                 ..
             } => {
-                checked_directory(dst.parent().ok_or(Invalid::Malformed)?, true)
+                let parent = checked_directory(dst.parent().ok_or(Invalid::Malformed)?, true)
                     .map_err(StoreError::Destination)?;
                 let input = open_file(&src)?;
                 let metadata = input.metadata()?;
@@ -760,10 +805,8 @@ fn copy_artifact(
                 }
                 let mut input = input.take(bytes.saturating_add(1));
                 let mut hash = Sha256::new();
-                let mut output = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&dst)
+                let mut output = parent
+                    .create_file(dst.file_name().ok_or(Invalid::Malformed)?)
                     .map_err(StoreError::Destination)?;
                 let mut total = 0_u64;
                 let mut buffer = [0; 64 * 1024];
@@ -812,10 +855,14 @@ fn copy_artifact(
         let path = codec::join_relative(destination, row.path())?;
         if matches!(row, TreeEntry::Directory { .. }) {
             set_mode(&path, row.mode()).map_err(StoreError::Destination)?;
-            sys::sync_dir(&path).map_err(StoreError::Destination)?;
+            Directory::open(&path)
+                .and_then(|d| d.sync())
+                .map_err(StoreError::Destination)?;
         }
     }
-    sys::sync_dir(destination).map_err(StoreError::Destination)?;
+    Directory::open(destination)
+        .and_then(|d| d.sync())
+        .map_err(StoreError::Destination)?;
     Ok(())
 }
 
@@ -946,7 +993,7 @@ pub fn describe_artifact(
         if !collisions.insert(codec::collision(&native)) {
             return Err(Invalid::Malformed.into());
         }
-        let metadata = fs::symlink_metadata(&path)?;
+        let metadata = open_node(&path)?.metadata()?;
         if sys::is_link(&metadata) {
             return Err(Invalid::Malformed.into());
         }
@@ -955,8 +1002,9 @@ pub fn describe_artifact(
                 path: native,
                 mode: directory_mode(&metadata),
             });
-            for child in fs::read_dir(path)? {
-                pending.push(relative.join(child?.file_name()));
+            let directory = Directory::open(&path)?;
+            for name in directory.names()? {
+                pending.push(relative.join(name));
                 if rows.len() + pending.len() > TREE_LIMIT {
                     return Err(Invalid::TooLarge.into());
                 }

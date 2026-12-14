@@ -258,6 +258,8 @@ pub(super) const ALLOW: &[&str] = &[
 /// Select final values from the composed environment. Fixed names are included
 /// even when absent. Prefix families include every observed/effective name.
 /// `edited_names` includes both sets and removals, including tombstones.
+/// Config §5.1 never expands placeholders in env values; retain them literally,
+/// including strings resembling managed paths or placeholders.
 pub fn keyed_environment(
     final_environment: &[(OsString, OsString)],
     edited_names: &[OsString],

@@ -1,4 +1,5 @@
 mod cleanup;
+pub(in crate::storage) use cleanup::rename as directory_rename;
 pub(crate) use cleanup::{
     CleanupEntry, cleanup_capture, cleanup_inspect, cleanup_inventory, cleanup_measure,
     cleanup_move, cleanup_prune, cleanup_unlink,
@@ -267,6 +268,41 @@ pub(crate) fn remove_purge_tree(root: &Path, path: &Path) -> Result<WalkReport, 
     )
 }
 
+/// Remove an owned child through its already opened parent. The caller keeps
+/// the capability (and Windows ancestor pins) alive until traversal completes.
+pub(in crate::storage) fn remove_child_tree(
+    parent: &super::StorageDirectory,
+    name: &OsStr,
+) -> io::Result<WalkReport> {
+    super::submit_external::directory::single_component(name)?;
+    parent.check()?;
+    let path = parent.path().join(name);
+    let info = match native::info(&parent.file, name, &path) {
+        Ok(info) => info,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(WalkReport::default()),
+        Err(e) => return Err(e),
+    };
+    let mut walker = owned_remover(info.device)?;
+    walker.visit(parent.file.try_clone()?, name, &path, info);
+    Ok(walker.report)
+}
+
+fn owned_remover(device: u64) -> io::Result<Walker<'static>> {
+    Ok(Walker {
+        _scope: std::marker::PhantomData,
+        #[cfg(feature = "storage-test-hooks")]
+        test_hooks: None,
+        action: Action::Remove,
+        #[cfg(feature = "storage-test-hooks")]
+        purged_files: 0,
+        device,
+        mounts: mount_points()?,
+        report: WalkReport::default(),
+        child_bytes: None,
+        on_entry: None,
+    })
+}
+
 /// Remove the very directory whose ownership was proven by the caller.
 /// Never reopen its root through its mutable pathname.
 pub(super) fn remove_opened_tree(
@@ -288,19 +324,7 @@ pub(super) fn remove_opened_tree(
             "external directory changed before removal",
         ));
     }
-    let mut walker = Walker {
-        _scope: std::marker::PhantomData,
-        #[cfg(feature = "storage-test-hooks")]
-        test_hooks: None,
-        action: Action::Remove,
-        #[cfg(feature = "storage-test-hooks")]
-        purged_files: 0,
-        device: info.device,
-        mounts: mount_points()?,
-        report: WalkReport::default(),
-        child_bytes: None,
-        on_entry: None,
-    };
+    let mut walker = owned_remover(info.device)?;
     if walker.mounts.contains(path) {
         walker.report.skipped.push(Skipped {
             path: path.into(),
@@ -858,7 +882,7 @@ pub(super) mod native {
         }
     }
 
-    pub(super) fn names(directory: &File, _path: &Path) -> io::Result<Vec<OsString>> {
+    pub(in crate::storage) fn names(directory: &File, _path: &Path) -> io::Result<Vec<OsString>> {
         // SAFETY: directory is live; fcntl creates a separately owned close-on-exec descriptor.
         let fd = unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         if fd < 0 {
@@ -1017,7 +1041,7 @@ pub(super) mod native {
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)
     }
-    pub(super) fn names(_directory: &File, path: &Path) -> io::Result<Vec<OsString>> {
+    pub(in crate::storage) fn names(_directory: &File, path: &Path) -> io::Result<Vec<OsString>> {
         fs::read_dir(path)?
             .map(|e| e.map(|e| e.file_name()))
             .collect()
