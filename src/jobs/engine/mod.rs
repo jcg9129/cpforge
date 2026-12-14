@@ -2449,7 +2449,18 @@ impl<'probe> Engine<'probe> {
                 }
             };
         warnings.extend(settlement_warnings);
-        if cache_used {
+        // Retention applies at every job end (S §6.6), not only after cache use;
+        // a workspace without a cache has nothing to enumerate.
+        if cache_used
+            || std::fs::symlink_metadata(
+                ready
+                    .workspace
+                    .join(".cpforge")
+                    .join("cache")
+                    .join("builds"),
+            )
+            .is_ok()
+        {
             build_cache::evict(executor, &ready, &mut details).await;
         }
 

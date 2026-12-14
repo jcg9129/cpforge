@@ -105,7 +105,11 @@ impl Store {
                             result.entries.push(entry);
                         }
                         if !leftovers.is_empty() {
-                            result.leftovers.insert(name.into(), leftovers);
+                            result
+                                .leftovers
+                                .entry(name.into())
+                                .or_default()
+                                .extend(leftovers);
                         }
                     }
                     Err(error) => result.errors.push((path, error)),

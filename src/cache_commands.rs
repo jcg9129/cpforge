@@ -127,7 +127,7 @@ fn clear_command(json: bool, config_path: Option<PathBuf>) -> Result<ExitCode, E
             .lock()
             .write_all(output.as_bytes())
             .and_then(|()| io::stdout().flush())
-            .map_err(|error| Error::Workspace(error.to_string()))
+            .map_err(|error| Error::Delivery(error.to_string()))
     };
     match result {
         Ok(()) => Ok(signals.finish(status)),
