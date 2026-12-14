@@ -1580,6 +1580,8 @@ def verify_cli_judge_fingerprint():
 
 
 if __name__ == "__main__":
+    from cache_clear_oracle import verify as verify_cache_clear
+    verify_cache_clear()
     verify()
     from two_pass_stress_oracle import verify as verify_two_pass_stress
     verify_two_pass_stress()

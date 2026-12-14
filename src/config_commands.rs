@@ -1256,6 +1256,63 @@ fn tool_lines(
     output
 }
 
+fn cache_doctor(
+    output: &mut String,
+    loaded: &LoadedConfig,
+    request: &ConfigRequest,
+    selected: bool,
+) {
+    let policy = config::cache::Policy::from_config(loaded.merged());
+    let _ = writeln!(
+        output,
+        "build cache: opt-in ({})",
+        if policy.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        }
+    );
+    if let Some(root) = &request.workspace_root {
+        match crate::storage::build_cache::Store::new(root, policy.bytes) {
+            Ok(store) => {
+                let _ = writeln!(output, "build cache location: {}", store.root().display());
+                match store.inventory() {
+                    Ok(inventory) if inventory.errors.is_empty() => {
+                        let _ = writeln!(output, "build cache size: {} bytes", inventory.bytes);
+                        let _ = writeln!(output, "build cache entries: {}", inventory.entries.len());
+                    }
+                    Ok(_) | Err(_) => output.push_str("build cache size: unavailable (io)\nbuild cache entries: unavailable (io)\n"),
+                }
+            }
+            Err(_) => output.push_str("build cache location: unavailable (io)\nbuild cache size: unavailable (io)\nbuild cache entries: unavailable (io)\n"),
+        }
+    } else {
+        output.push_str("build cache location: unavailable (no_workspace)\nbuild cache size: unavailable (no_workspace)\nbuild cache entries: unavailable (no_workspace)\n");
+    }
+    let _ = writeln!(output, "build cache cap: {} bytes", policy.bytes);
+    let eligibility = if !selected {
+        Err("no_target")
+    } else if let Some(target) = loaded.universe().selected.as_ref() {
+        config::cache::eligibility(target, false).map_err(|reason| match reason {
+            "shell" | "no_argv" => "shell_stage",
+            "external_artifact" => "external_artifact_test",
+            "cwd" => "cwd",
+            "no_build" => "build_free",
+            "no_captured_inputs" => "no_captured_inputs",
+            "no_artifacts" => "no_artifacts",
+            _ => "io",
+        })
+    } else {
+        Err("build_free")
+    };
+    match eligibility {
+        Ok(()) => output.push_str("build cache eligibility: eligible\n"),
+        Err(reason) => {
+            let _ = writeln!(output, "build cache eligibility: ineligible ({reason})");
+        }
+    }
+}
+
 pub(crate) fn doctor(
     problem: Option<&str>,
     config_path: Option<PathBuf>,
@@ -1287,6 +1344,7 @@ pub(crate) fn doctor(
     if !invalid {
         output.push_str(&tool_lines(&loaded, &request, selected.as_ref()));
     }
+    cache_doctor(&mut output, &loaded, &request, selected.is_some());
     let supported = cfg!(any(target_os = "linux", target_os = "macos"));
     let _ = writeln!(
         output,

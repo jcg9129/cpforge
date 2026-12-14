@@ -2465,7 +2465,9 @@ selected target (`no_target` otherwise). An inaccessible cache prints
 `unavailable (<reason>)` for size/count; it never claims zero. Doctor does
 not populate, evict or create the cache, and exits 0 for diagnostic
 unavailability. Reasons are `shell_stage`, `cwd`, `external_artifact_test`,
-`build_free`, `prebuilt`, `no_target`, `io`, `no_workspace`. Outside a
+`build_free`, `prebuilt`, `no_captured_inputs`, `no_artifacts` (C §9.3
+eligibility: captured inputs and declared artefacts required), `no_target`,
+`io`, `no_workspace`. Outside a
 workspace, cache location/size/entries are `unavailable (no_workspace)`;
 cap/enablement can still reflect user/default policy. Fsck reports corrupt entries
 and crash leftovers; repair follows the same lock/verification rules.

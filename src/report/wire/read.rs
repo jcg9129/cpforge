@@ -97,7 +97,37 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
         validate_file_io_members(&value)?;
         super::judging::validate_members(&value)?;
     }
+    if kind == crate::report::DocumentKind::CacheClear {
+        read_cache_clear(bytes)?;
+    }
     Ok(kind)
+}
+
+pub fn read_cache_clear(bytes: &[u8]) -> Result<super::CacheClear> {
+    if bytes.len() > 256 {
+        return Err(Error("cache clear document exceeds bound"));
+    }
+    let value = read_json(bytes)?;
+    if member(&value, "schema")?.as_u64() != Some(1)
+        || member(&value, "document")?.as_str() != Some("cache_clear")
+        || !matches!(
+            member(&value, "platform")?.as_str(),
+            Some("unix" | "windows")
+        )
+    {
+        return Err(Error("invalid cache clear envelope"));
+    }
+    let result = super::CacheClear {
+        removed: read_u64(member(&value, "removed")?)?,
+        bytes: read_u64(member(&value, "bytes")?)?,
+        busy: read_u64(member(&value, "busy")?)?,
+        errors: read_u64(member(&value, "errors")?)?,
+        exit: read_u32(member(&value, "exit")?)?,
+    };
+    if !matches!(result.exit, 0 | 6 | 8) {
+        return Err(Error("invalid cache clear exit"));
+    }
+    Ok(result)
 }
 
 pub(super) fn member<'a>(value: &'a serde_json::Value, key: &str) -> Result<&'a serde_json::Value> {

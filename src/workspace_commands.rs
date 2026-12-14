@@ -128,15 +128,28 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
     };
     let leftovers = reclaim_leftovers(&runs);
     let mut partial = false;
-    let mut cache_reclaim = None;
+    let mut cache_reclaims = Vec::new();
     let selection = if apply {
         let selection = prune::select_and_rename(&guard, prune::PrunePolicy::zero());
         if cache_exists {
-            match stage_cache(&guard, &cache) {
-                Ok(target) => cache_reclaim = Some(target),
-                Err(error) => {
-                    crate::stderrln!("cpf: warning: .cpforge/cache/ not removed: {error}");
-                    partial = true;
+            // Keep builds/ and its permanent lock inodes in place. Other
+            // disposable cache content retains clean's existing job-reclaim path.
+            let directory = storage::StorageDirectory::open(&cache)
+                .map_err(|error| Error::Workspace(error.to_string()))?;
+            for name in directory
+                .names()
+                .map_err(|error| Error::Workspace(error.to_string()))?
+            {
+                if name == "builds" {
+                    continue;
+                }
+                let child = cache.join(&name);
+                match stage_cache(&guard, &child) {
+                    Ok(target) => cache_reclaims.push((name, target)),
+                    Err(error) => {
+                        crate::stderrln!("cpf: warning: {} not removed: {error}", child.display());
+                        partial = true;
+                    }
                 }
             }
         }
@@ -214,8 +227,42 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
                 let _ = writeln!(output, "removed .cpforge/runs/{id}/");
             }
         }
-        if cache_reclaim.as_deref().is_some_and(removed) {
-            output.push_str("removed .cpforge/cache/\n");
+        for (name, path) in &cache_reclaims {
+            if removed(path) {
+                let _ = writeln!(output, "removed .cpforge/cache/{}", name.to_string_lossy());
+            }
+        }
+        let store = storage::build_cache::Store::new(&root, u64::MAX)
+            .map_err(|error| Error::Workspace(error.to_string()))?;
+        let cache_report = store.maintain(
+            storage::build_cache::Maintenance::Clear,
+            &crate::supervisor::CancelToken::new(),
+        );
+        partial |= cache_report.errors != 0;
+        for finding in &cache_report.findings {
+            crate::stderrln!("build cache: {finding}");
+        }
+        if cache_report.removed != 0 {
+            let _ = writeln!(
+                output,
+                "build cache: cleared {} entries ({} bytes)",
+                cache_report.removed, cache_report.bytes
+            );
+        }
+        if cache_report.busy != 0 {
+            let _ = writeln!(output, "build cache: busy {} entries", cache_report.busy);
+        }
+        // Only remove an empty cache directory; builds/.locks is permanent.
+        if cache_exists {
+            match storage::walk::cleanup_prune(&cache) {
+                Ok(true) => output.push_str("removed .cpforge/cache/\n"),
+                Ok(false) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    partial = true;
+                    crate::stderrln!("cpf: warning: {}: {error}", cache.display());
+                }
+            }
         }
         for name in &leftovers {
             if removed(&selection.runs_dir.join(name)) {

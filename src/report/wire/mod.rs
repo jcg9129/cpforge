@@ -11,6 +11,8 @@
 //! The engine also supplies the already-selected pre-delivery status;
 //! encoding has no process-status, publication, delivery, or settlement effects.
 mod artifacts;
+mod cache;
+pub use cache::{CacheClear, encode_cache_clear};
 mod events;
 mod fetch;
 pub(crate) use fetch::encode_fetch;

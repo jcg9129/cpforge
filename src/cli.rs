@@ -96,6 +96,13 @@ pub enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// Remove build-cache entries under their key locks.
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
+    },
+    /// Apply configured job retention and build-cache LRU eviction.
+    Prune,
     /// Inspect configuration, toolchains and machine capabilities.
     Doctor,
 
@@ -221,6 +228,16 @@ pub enum Command {
         /// Workspace directory (defaults to the current directory).
         #[arg(default_value = ".")]
         path: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CacheCommand {
+    /// Clear supported build entries, skipping busy keys and keeping newer entries.
+    Clear {
+        /// Write the cache maintenance document to stdout.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -689,6 +706,9 @@ impl Cli {
                 | Command::Quarantine { .. },
             ) if self.problem.is_some() => {
                 Some("--problem cannot be used with this command; use its target operand")
+            }
+            Some(Command::Prune | Command::Cache { .. }) if self.problem.is_some() => {
+                Some("--problem cannot be used with cache or retention maintenance")
             }
             Some(Command::Notes {
                 reference: None, ..

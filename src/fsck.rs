@@ -29,13 +29,33 @@ pub(crate) fn run(apply: bool, config_path: Option<PathBuf>) -> Result<ExitCode,
     };
     inspection.inspect(config_path)?;
     let result = if apply { inspection.apply() } else { Ok(()) };
+    let mut output = std::mem::take(&mut inspection.output);
+    drop(inspection);
+    drop(guard);
+    let store = storage::build_cache::Store::new(&root, u64::MAX)
+        .map_err(|error| Error::Workspace(error.to_string()))?;
+    let cache = store.maintain(
+        if apply {
+            storage::build_cache::Maintenance::Repair
+        } else {
+            storage::build_cache::Maintenance::Inspect
+        },
+        &crate::supervisor::CancelToken::new(),
+    );
+    for finding in &cache.findings {
+        let _ = writeln!(output, "build cache: {finding}");
+    }
     let mut stdout = io::stdout().lock();
     stdout
-        .write_all(inspection.output.as_bytes())
+        .write_all(output.as_bytes())
         .and_then(|()| stdout.flush())
         .map_err(|e| Error::Workspace(format!("cannot write output: {e}")))?;
     result?;
-    Ok(ExitCode::Success)
+    Ok(if cache.errors != 0 {
+        ExitCode::Workspace
+    } else {
+        ExitCode::Success
+    })
 }
 
 struct Inspection<'a, 'g> {

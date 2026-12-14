@@ -641,6 +641,76 @@ stderr_cap='1KiB'
     }
 
     #[test]
+    fn job_end_evicts_to_the_effective_cap_after_a_cache_hit() {
+        let w = Workspace::new(Some("cpp"));
+        let first_output = w.run(&["build", "--cache", "--json"]);
+        status(&first_output, 0);
+        let first = document(&first_output);
+        w.write("problems/A/main.cpp", "int main() { return 1; }\n");
+        let second_output = w.run(&["build", "--cache", "--json"]);
+        status(&second_output, 0);
+        let second = document(&second_output);
+        let store = cpforge::storage::build_cache::Store::new(&w.0, u64::MAX).unwrap();
+        let inventory = store.inventory().unwrap();
+        assert_eq!(inventory.entries.len(), 2);
+        let cap = inventory.bytes - 1;
+        w.write(
+            "cpforge.toml",
+            &format!("schema=1\n[build]\ndeadline_s=90\ncache_bytes={cap}\n"),
+        );
+        let hit_output = w.run(&["build", "--cache", "--json"]);
+        status(&hit_output, 0);
+        let hit = document(&hit_output);
+        assert_eq!(hit["build"]["cache"]["hit"], true);
+        let inventory = store.inventory().unwrap();
+        assert_eq!(inventory.entries.len(), 1);
+        assert!(inventory.bytes <= cap);
+        assert_eq!(
+            inventory.entries[0].key,
+            second["build"]["cache"]["key"].as_str().unwrap()
+        );
+        assert!(
+            !store
+                .root()
+                .join(first["build"]["cache"]["key"].as_str().unwrap())
+                .exists()
+        );
+        let first_job = w
+            .path(".cpforge/runs")
+            .join(first["job"]["id"].as_str().unwrap());
+        assert!(
+            first_job
+                .join("builds")
+                .join("b00000")
+                .join("main")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn job_end_cache_maintenance_failure_only_warns() {
+        let w = Workspace::new(Some("cpp"));
+        status(&w.run(&["build", "--cache", "--json"]), 0);
+        w.write(".cpforge/cache/builds/unrecognized", "keep");
+        let output = w.run(&["build", "--cache", "--json"]);
+        status(&output, 0);
+        let report = document(&output);
+        assert!(
+            report["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| {
+                    warning["kind"] == "build_cache"
+                        && warning["message"]
+                            .as_str()
+                            .is_some_and(|message| message.contains("retention"))
+                })
+        );
+        assert!(w.path(".cpforge/cache/builds/unrecognized").exists());
+    }
+
+    #[test]
     fn no_cache_performs_no_lookup_even_when_both_flags_are_set() {
         let w = Workspace::new(Some("cpp"));
         let first = w.run(&["build", "--cache", "--json"]);

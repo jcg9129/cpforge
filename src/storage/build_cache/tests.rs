@@ -9,6 +9,304 @@ fn unlimited_budget() -> std::sync::Arc<crate::storage::budget::JobBudget> {
     std::sync::Arc::new(crate::storage::budget::JobBudget::new(u64::MAX))
 }
 
+fn publish_fixture(f: &Fixture, manifest: &Manifest) {
+    let guard = f
+        .store
+        .acquire(&manifest.key, Duration::ZERO, &CancelToken::new())
+        .unwrap();
+    assert_eq!(
+        guard
+            .publish(manifest, &f.source, &unlimited_budget())
+            .unwrap(),
+        Publication::Published
+    );
+}
+
+fn salted_manifest(f: &Fixture, salt: &str) -> Manifest {
+    let mut recipe = f.manifest.recipe.clone();
+    recipe.salt = Native::new(salt);
+    Manifest::new(
+        recipe,
+        f.manifest.source_job.clone(),
+        f.manifest.created_at.clone(),
+        f.manifest.artifact.clone(),
+        f.manifest.tree.clone(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn maintenance_inventory_is_read_only_and_usage_falls_back_to_creation() {
+    let f = Fixture::new(false);
+    assert!(f.store.inventory().unwrap().entries.is_empty());
+    assert!(!f.store.root().exists());
+    publish_fixture(&f, &f.manifest);
+    let inventory = f.store.inventory().unwrap();
+    assert_eq!(inventory.entries.len(), 1);
+    assert_eq!(inventory.entries[0].last_used_at, f.manifest.created_at);
+    let usage_path = f.store.root().join(&f.manifest.key).join("usage.json");
+    fs::write(&usage_path, b"bad usage").unwrap();
+    assert_eq!(
+        f.store.inventory().unwrap().entries[0].last_used_at,
+        f.manifest.created_at
+    );
+    let guard = f.guard();
+    guard.mark_used("2026-12-14T01:00:00.000Z".into()).unwrap();
+    let expected = fs::metadata(f.entry().join("manifest.json")).unwrap().len()
+        + 5
+        + fs::metadata(usage_path).unwrap().len();
+    let inventory = f.store.inventory().unwrap();
+    assert_eq!(inventory.bytes, expected);
+    assert_eq!(
+        inventory.entries[0].last_used_at,
+        "2026-12-14T01:00:00.000Z"
+    );
+}
+
+#[test]
+fn lru_uses_timestamp_then_key_bytes_and_skips_pins_without_waiting() {
+    let f = Fixture::new(false);
+    let second = salted_manifest(&f, "second");
+    publish_fixture(&f, &f.manifest);
+    publish_fixture(&f, &second);
+    let inventory = f.store.inventory().unwrap();
+    assert!(inventory.entries[0].key.as_bytes() < inventory.entries[1].key.as_bytes());
+    let oldest = inventory.entries[0].key.clone();
+    let newest = inventory.entries[1].key.clone();
+    let store = Store::new(&f.root, inventory.bytes - inventory.entries[0].bytes).unwrap();
+    let pin = f
+        .store
+        .acquire(&oldest, Duration::ZERO, &CancelToken::new())
+        .unwrap();
+    let start = Instant::now();
+    let report = store.maintain(Maintenance::Evict, &CancelToken::new());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!((report.busy, report.removed, report.errors), (1, 1, 0));
+    assert!(store.root().join(&oldest).join("entry").exists());
+    assert!(!store.root().join(&newest).exists());
+    let report = store.maintain(Maintenance::Clear, &CancelToken::new());
+    assert_eq!((report.busy, report.removed, report.errors), (1, 0, 0));
+    drop(pin);
+    let report = store.maintain(Maintenance::Clear, &CancelToken::new());
+    assert_eq!((report.busy, report.removed, report.errors), (0, 1, 0));
+}
+
+#[test]
+fn equal_timestamps_evict_by_key_and_recent_usage_overrides_creation() {
+    for update_usage in [false, true] {
+        let f = Fixture::new(false);
+        let second = salted_manifest(&f, "second");
+        publish_fixture(&f, &f.manifest);
+        publish_fixture(&f, &second);
+        let inventory = f.store.inventory().unwrap();
+        let first = &inventory.entries[0];
+        let second = &inventory.entries[1];
+        if update_usage {
+            f.store
+                .acquire(&first.key, Duration::ZERO, &CancelToken::new())
+                .unwrap()
+                .mark_used("2026-12-15T00:00:00.000Z".into())
+                .unwrap();
+        }
+        let inventory = f.store.inventory().unwrap();
+        let cap = inventory.bytes - inventory.entries[0].bytes;
+        let report = Store::new(&f.root, cap)
+            .unwrap()
+            .maintain(Maintenance::Evict, &CancelToken::new());
+        assert_eq!((report.removed, report.errors), (1, 0));
+        let removed = if update_usage {
+            &second.key
+        } else {
+            &first.key
+        };
+        assert!(!f.store.root().join(removed).exists());
+    }
+}
+
+#[test]
+fn racing_clear_skips_a_same_key_miss_through_publication() {
+    let f = Fixture::new(false);
+    let guard = f.guard();
+    let work = guard.fresh_work_tree().unwrap();
+    fs::write(work.cwd().join("working"), b"still building").unwrap();
+    let store = f.store.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        sender
+            .send(store.maintain(Maintenance::Clear, &CancelToken::new()))
+            .unwrap();
+    });
+    let report = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+    worker.join().unwrap();
+    assert_eq!((report.busy, report.removed, report.errors), (1, 0, 0));
+    assert!(work.cwd().join("working").exists());
+    assert_eq!(
+        guard
+            .publish(&f.manifest, &f.source, &unlimited_budget())
+            .unwrap(),
+        Publication::Published
+    );
+    work.finish().unwrap();
+    drop(guard);
+    let destination = f.root.join("copy");
+    assert!(matches!(
+        f.guard()
+            .lookup(&f.manifest.recipe, &destination, u64::MAX, |_| Ok(()))
+            .unwrap(),
+        Lookup::Hit(_)
+    ));
+    let report = f.store.maintain(Maintenance::Clear, &CancelToken::new());
+    assert_eq!((report.removed, report.errors), (1, 0));
+    assert_eq!(fs::read(destination.join("a")).unwrap(), b"hello");
+}
+
+#[test]
+fn crash_leftovers_require_their_key_lock_and_newer_manifests_are_kept() {
+    let f = Fixture::new(false);
+    publish_fixture(&f, &f.manifest);
+    let key = &f.manifest.key;
+    let staging = f
+        .store
+        .root()
+        .join(format!(".staging-{key}-0123456789abcdef"));
+    let reclaim = f
+        .store
+        .root()
+        .join(format!(".reclaim-{key}-fedcba9876543210"));
+    fs::create_dir(&staging).unwrap();
+    fs::create_dir(&reclaim).unwrap();
+    fs::write(staging.join("partial"), b"partial").unwrap();
+    fs::write(reclaim.join("partial"), b"partial").unwrap();
+    let pin = f.guard();
+    let report = f.store.maintain(Maintenance::Clear, &CancelToken::new());
+    assert_eq!(report.busy, 1);
+    assert!(staging.exists() && reclaim.exists());
+    drop(pin);
+    fs::write(f.entry().join("manifest.json"), b"{\"schema\":2}").unwrap();
+    let report = f.store.maintain(Maintenance::Evict, &CancelToken::new());
+    assert_eq!((report.newer, report.errors, report.removed), (1, 0, 0));
+    assert!(!staging.exists() && !reclaim.exists());
+    let report = f.store.maintain(Maintenance::Clear, &CancelToken::new());
+    assert_eq!((report.newer, report.errors, report.removed), (1, 1, 0));
+    assert!(f.entry().exists());
+    let staging = f
+        .store
+        .root()
+        .join(format!(".staging-{key}-0123456789abcdef"));
+    fs::create_dir(&staging).unwrap();
+    fs::create_dir(staging.join("entry")).unwrap();
+    fs::write(
+        staging.join("entry").join("manifest.json"),
+        b"{\"schema\":2}",
+    )
+    .unwrap();
+    let report = f.store.maintain(Maintenance::Clear, &CancelToken::new());
+    assert_eq!((report.newer, report.errors), (2, 2));
+    assert!(staging.exists());
+}
+
+#[test]
+fn fsck_checks_artifact_bytes_and_repairs_only_unlocked_supported_entries() {
+    let f = Fixture::new(false);
+    publish_fixture(&f, &f.manifest);
+    fs::write(f.entry().join("artifact").join("a"), b"wrong").unwrap();
+    let report = f.store.maintain(Maintenance::Inspect, &CancelToken::new());
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|finding| finding.contains("corrupt build cache entry"))
+    );
+    assert!(f.entry().exists());
+    let pin = f.guard();
+    let report = f.store.maintain(Maintenance::Repair, &CancelToken::new());
+    assert_eq!(report.busy, 1);
+    assert!(f.entry().exists());
+    drop(pin);
+    let report = f.store.maintain(Maintenance::Repair, &CancelToken::new());
+    assert_eq!((report.removed, report.errors), (1, 0));
+}
+
+#[test]
+fn corrupt_entry_and_key_files_are_reported_and_removed_under_their_locks() {
+    for key_file in [false, true] {
+        let f = Fixture::new(false);
+        drop(f.guard());
+        let key_path = f.store.root().join(&f.manifest.key);
+        let path = if key_file {
+            super::store::remove_tree_if_present(&key_path).unwrap();
+            key_path
+        } else {
+            key_path.join("entry")
+        };
+        fs::write(path, b"broken").unwrap();
+        let report = f.store.maintain(Maintenance::Inspect, &CancelToken::new());
+        assert_eq!(report.errors, 0);
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.contains("corrupt build cache entry"))
+        );
+        let report = f.store.maintain(Maintenance::Repair, &CancelToken::new());
+        assert_eq!((report.removed, report.errors, report.bytes), (1, 0, 6));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn corrupt_entry_link_is_repaired_without_following_it() {
+    let f = Fixture::new(false);
+    drop(f.guard());
+    std::os::unix::fs::symlink(&f.source, f.entry()).unwrap();
+    let report = f.store.maintain(Maintenance::Repair, &CancelToken::new());
+    assert_eq!((report.removed, report.errors), (1, 0));
+    assert_eq!(fs::read(f.source.join("a")).unwrap(), b"hello");
+}
+
+#[test]
+fn ordinary_job_pruning_does_not_wait_for_or_remove_build_cache_entries() {
+    let f = Fixture::new(false);
+    publish_fixture(&f, &f.manifest);
+    let pin = f.guard();
+    let runs = f.root.join(".cpforge").join("runs");
+    let job = runs.join("20261214000000000-0123456789abcdef");
+    fs::create_dir_all(&job).unwrap();
+    fs::write(job.join("payload"), b"disposable").unwrap();
+    let root = f.root.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let lock = crate::storage::WorkspaceLock::new(&root).unwrap();
+        let guard = lock.acquire("prune").unwrap();
+        let selected = crate::storage::prune::select_and_rename(
+            &guard,
+            crate::storage::prune::PrunePolicy::zero(),
+        );
+        drop(guard);
+        let reclaimed = crate::storage::prune::reclaim(&selected.runs_dir);
+        sender.send((selected, reclaimed)).unwrap();
+    });
+    let (selected, reclaimed) = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+    worker.join().unwrap();
+    assert_eq!(selected.renamed.len(), 1);
+    assert!(reclaimed.errors.is_empty() && reclaimed.walk.errors.is_empty());
+    assert!(!job.exists());
+    assert!(f.entry().exists());
+    drop(pin);
+}
+
+#[test]
+fn cancelled_maintenance_does_not_remove_entries() {
+    let f = Fixture::new(false);
+    publish_fixture(&f, &f.manifest);
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let report = f.store.maintain(Maintenance::Clear, &cancel);
+    assert!(report.cancelled);
+    assert_eq!(report.removed, 0);
+    assert!(f.entry().exists());
+}
+
 fn recipe() -> Recipe {
     Recipe {
         key_version: KEY_VERSION.into(),

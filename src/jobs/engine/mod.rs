@@ -829,6 +829,7 @@ impl<'probe> Engine<'probe> {
         let mut tests = Vec::new();
         let mut build = None;
         let mut cache_hits = std::collections::BTreeSet::new();
+        let mut cache_used = false;
         let submitted = ready
             .capture_report
             .as_ref()
@@ -1058,6 +1059,7 @@ impl<'probe> Engine<'probe> {
                         }
                     }
                     Ok(build::cache::Decision::Hit(attempt, copy, stage)) => {
+                        cache_used = true;
                         cache_provenance = Some(report::BuildCache {
                             hit: true,
                             key: attempt.guard.key().into(),
@@ -1068,6 +1070,7 @@ impl<'probe> Engine<'probe> {
                         cache_attempt = Some(attempt);
                     }
                     Ok(build::cache::Decision::Miss(attempt, reason)) => {
+                        cache_used = true;
                         let key = attempt.guard.key().to_owned();
                         if reason == crate::storage::build_cache::MissReason::Corrupt {
                             build_cache::warning(
@@ -1094,6 +1097,7 @@ impl<'probe> Engine<'probe> {
                         }
                     }
                     Err(error) => {
+                        cache_used = true;
                         if matches!(
                             error,
                             crate::storage::build_cache::StoreError::Destination(_)
@@ -2445,6 +2449,10 @@ impl<'probe> Engine<'probe> {
                 }
             };
         warnings.extend(settlement_warnings);
+        if cache_used {
+            build_cache::evict(executor, &ready, &mut details).await;
+        }
+
         if kind == JobKind::Stress {
             warnings::fold(&mut details, &mut warnings);
         }

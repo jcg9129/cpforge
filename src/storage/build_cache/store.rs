@@ -72,8 +72,8 @@ pub enum UncacheableReason {
 /// are fixed; callers cannot redirect publication through configured paths.
 #[derive(Clone, Debug)]
 pub struct Store {
-    root: PathBuf,
-    cache_bytes: u64,
+    pub(super) root: PathBuf,
+    pub(super) cache_bytes: u64,
 }
 impl Store {
     /// `cache_bytes` is the effective workspace retained-entry cap.
@@ -107,6 +107,16 @@ impl Store {
         wait: Duration,
         cancel: &CancelToken,
     ) -> Result<KeyGuard, StoreError> {
+        self.acquire_inner(key, wait, cancel, true)
+    }
+
+    pub(super) fn acquire_inner(
+        &self,
+        key: &str,
+        wait: Duration,
+        cancel: &CancelToken,
+        create_key: bool,
+    ) -> Result<KeyGuard, StoreError> {
         if cancel.is_cancelled() {
             return Err(StoreError::Cancelled);
         }
@@ -135,7 +145,9 @@ impl Store {
             file,
             cancel: cancel.clone(),
         };
-        checked_directory(&self.root.join(key), true)?;
+        if create_key {
+            checked_directory(&self.root.join(key), true)?;
+        }
         Ok(guard)
     }
 }
@@ -532,7 +544,7 @@ impl Drop for Staging {
         }
     }
 }
-fn nonce() -> io::Result<String> {
+pub(super) fn nonce() -> io::Result<String> {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
     Ok(format!("{:016x}", u64::from_le_bytes(bytes)))
@@ -575,7 +587,7 @@ pub(super) fn entry_fits(manifest: u64, usage: u64, artifact: u64, cap: u64) -> 
         .is_some_and(|n| n <= cap)
 }
 
-fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+pub(super) fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let file = open_file(path)?;
     if file.metadata()?.len() > limit {
         return Err(invalid_io());
@@ -779,7 +791,11 @@ fn verify_artifact(root: &Path, manifest: &Manifest, cancel: &CancelToken) -> io
     }
     Ok(())
 }
-fn verify_entry(entry: &Path, manifest: &Manifest, cancel: &CancelToken) -> io::Result<()> {
+pub(super) fn verify_entry(
+    entry: &Path,
+    manifest: &Manifest,
+    cancel: &CancelToken,
+) -> io::Result<()> {
     checked_directory(entry, false)?;
     let mut names = std::collections::BTreeSet::new();
     let directory = Directory::open(entry)?;

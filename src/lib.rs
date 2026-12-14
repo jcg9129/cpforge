@@ -16,6 +16,7 @@ extern crate self as cpforge;
 mod add;
 pub mod archive;
 pub mod build;
+mod cache_commands;
 pub mod cancel_signals;
 pub mod cli;
 pub mod compare;
@@ -123,6 +124,12 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         Some(Command::Config { command }) => {
             return config_commands::run(command, cli.problem.as_deref(), cli.config);
         }
+        Some(Command::Cache {
+            command: cli::CacheCommand::Clear { json },
+        }) => {
+            return cache_commands::clear(json, cli.config);
+        }
+        Some(Command::Prune) => return cache_commands::prune(cli.config),
         Some(Command::Doctor) => {
             return config_commands::doctor(cli.problem.as_deref(), cli.config);
         }

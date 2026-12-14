@@ -29,6 +29,40 @@ pub(super) async fn work<T: Send + 'static>(
     })
 }
 
+pub(super) async fn evict(
+    executor: &mut dyn Executor,
+    ready: &crate::jobs::ReadyExecutionJob<'_>,
+    details: &mut ReportDetails,
+) {
+    let workspace = ready.workspace.clone();
+    let cap = ready.cache_policy.bytes;
+    let result = work(executor, ready.owner.clone(), move || {
+        c::Store::new(&workspace, cap).map(|store| {
+            store.maintain(
+                c::Maintenance::Evict,
+                &crate::supervisor::CancelToken::new(),
+            )
+        })
+    })
+    .await;
+    match result {
+        Ok(Ok(report)) => {
+            if report.errors != 0 || report.newer != 0 {
+                warning(
+                    details,
+                    "io",
+                    None,
+                    format!(
+                        "build cache retention: {} errors; {} newer entries kept",
+                        report.errors, report.newer
+                    ),
+                );
+            }
+        }
+        _ => warning(details, "io", None, "build cache retention unavailable"),
+    }
+}
+
 pub(super) fn warning(
     details: &mut ReportDetails,
     reason: &'static str,

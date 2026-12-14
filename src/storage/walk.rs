@@ -287,6 +287,31 @@ pub(in crate::storage) fn remove_child_tree(
     Ok(walker.report)
 }
 
+/// Measure through the same pinned parent used by cache entry enumeration.
+/// Unlike removal, absence is reported so callers can recheck a candidate.
+pub(in crate::storage) fn measure_child_tree(
+    parent: &super::StorageDirectory,
+    name: &OsStr,
+) -> io::Result<WalkReport> {
+    super::submit_external::directory::single_component(name)?;
+    parent.check()?;
+    let path = parent.path().join(name);
+    let info = native::info(&parent.file, name, &path)?;
+    let mut walker = owned_remover(info.device)?;
+    walker.action = Action::Measure;
+    walker.visit(parent.file.try_clone()?, name, &path, info);
+    Ok(walker.report)
+}
+
+pub(in crate::storage) fn child_is_directory(
+    parent: &super::StorageDirectory,
+    name: &OsStr,
+) -> io::Result<bool> {
+    super::submit_external::directory::single_component(name)?;
+    parent.check()?;
+    Ok(native::info(&parent.file, name, &parent.path().join(name))?.kind == Kind::Directory)
+}
+
 fn owned_remover(device: u64) -> io::Result<Walker<'static>> {
     Ok(Walker {
         _scope: std::marker::PhantomData,

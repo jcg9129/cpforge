@@ -19,6 +19,7 @@ pub enum DocumentKind {
     Archive,
     Restore,
     Fetch,
+    CacheClear,
 }
 impl DocumentKind {
     pub const fn token(self) -> &'static str {
@@ -38,6 +39,7 @@ impl DocumentKind {
             Self::Archive => "archive",
             Self::Restore => "restore",
             Self::Fetch => "fetch",
+            Self::CacheClear => "cache_clear",
         }
     }
 }
@@ -86,6 +88,7 @@ mod tests {
             DocumentKind::Archive,
             DocumentKind::Restore,
             DocumentKind::Fetch,
+            DocumentKind::CacheClear,
         ] {
             let bytes = serde_json::to_vec(&kind).unwrap();
             assert_eq!(bytes, format!("\"{}\"", kind.token()).as_bytes());
