@@ -241,6 +241,7 @@ impl KeyGuard {
         recipe: &Recipe,
         destination: &Path,
         build_bytes: u64,
+        reserve_copy: impl FnOnce(u64) -> Result<(), StoreError>,
     ) -> Result<Lookup, StoreError> {
         self.validate_recipe(recipe)?;
         let entry = self.entry();
@@ -274,6 +275,7 @@ impl KeyGuard {
             }
             return self.reject(MissReason::Corrupt);
         }
+        reserve_copy(manifest.artifact.bytes())?;
         let parent = Directory::open(destination.parent().ok_or(Invalid::Malformed)?)
             .map_err(StoreError::Destination)?;
         let destination_directory = parent
@@ -335,7 +337,12 @@ impl KeyGuard {
     /// Prepare a complete immutable entry beside the destination, sync its
     /// content and manifest (written last), then publish without replacement.
     /// The source is a validated job artifact root, not compiler scratch.
-    pub fn publish(&self, manifest: &Manifest, source: &Path) -> Result<Publication, StoreError> {
+    pub fn publish(
+        &self,
+        manifest: &Manifest,
+        source: &Path,
+        budget: &std::sync::Arc<crate::storage::budget::JobBudget>,
+    ) -> Result<Publication, StoreError> {
         let bytes = manifest.encode()?;
         self.validate_recipe(&manifest.recipe)?;
         // Reserve the eventual fixed-size usage record as well as the complete
@@ -361,13 +368,25 @@ impl KeyGuard {
         if fs::symlink_metadata(self.entry()).is_ok() {
             return self.winner(manifest);
         }
+        let charge = budget
+            .reserve(
+                manifest
+                    .artifact
+                    .bytes()
+                    .checked_add(bytes.len() as u64)
+                    .ok_or(Invalid::Malformed)?,
+            )
+            .map_err(|error| StoreError::Io(io::Error::other(error)))?;
         let staging_path = self
             .root
             .join(format!(".staging-{}-{}", self.key, nonce()?));
         let builds = Directory::open(&self.root)?;
         builds.create_directory(staging_path.file_name().ok_or(Invalid::Malformed)?)?;
-        let staging = Staging(staging_path);
-        let staging_directory = Directory::open(&staging.0)?;
+        let mut staging = Staging {
+            path: staging_path,
+            charge: Some(charge),
+        };
+        let staging_directory = Directory::open(&staging.path)?;
         let entry_directory = staging_directory.create_directory(OsStr::new("entry"))?;
         let artifact_directory = entry_directory.create_directory(OsStr::new("artifact"))?;
         let artifact = artifact_directory.path();
@@ -398,6 +417,8 @@ impl KeyGuard {
         match staging_directory.rename_to(OsStr::new("entry"), &target, OsStr::new("entry"), false)
         {
             Ok(()) => {
+                // The entry now belongs to the cache, even if syncing its parent fails.
+                drop(staging.charge.take());
                 target.sync()?;
                 drop(staging_directory);
                 drop(staging);
@@ -497,10 +518,18 @@ impl Drop for WorkTree<'_> {
         }
     }
 }
-struct Staging(PathBuf);
+struct Staging {
+    path: PathBuf,
+    charge: Option<crate::storage::budget::Reservation>,
+}
 impl Drop for Staging {
     fn drop(&mut self) {
-        let _ = remove_tree_if_present(&self.0);
+        if remove_tree_if_present(&self.path).is_err() {
+            if let Some(charge) = &mut self.charge {
+                let bytes = charge.bytes();
+                let _ = charge.commit(bytes);
+            }
+        }
     }
 }
 fn nonce() -> io::Result<String> {
@@ -1046,4 +1075,61 @@ pub fn describe_artifact(
         },
         rows,
     ))
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    use crate::storage::budget::{BudgetUsage, JobBudget};
+    use std::sync::Arc;
+
+    #[test]
+    fn staging_releases_only_after_removal_and_retains_failed_cleanup() {
+        let root = std::env::current_dir()
+            .unwrap()
+            .join(format!(".publication-budget-{}", nonce().unwrap()));
+        fs::create_dir(&root).unwrap();
+        let parent = root.join("parent");
+        let moved = root.join("moved");
+        fs::create_dir(&parent).unwrap();
+        let budget = Arc::new(JobBudget::new(5));
+        for removal_fails in [false, true] {
+            let path = parent.join("staging");
+            fs::create_dir(&path).unwrap();
+            let staging = Staging {
+                path: path.clone(),
+                charge: Some(budget.reserve(5).unwrap()),
+            };
+            fs::write(path.join("artifact"), b"hello").unwrap();
+            assert_eq!(budget.usage().reserved, 5);
+            if removal_fails {
+                // An ancestor replacement prevents confirmed staging cleanup,
+                // on Windows as well as Unix, without permissions/root quirks.
+                fs::rename(&parent, &moved).unwrap();
+                fs::write(&parent, b"blocked").unwrap();
+            }
+            drop(staging);
+            if removal_fails {
+                assert_eq!(
+                    budget.usage(),
+                    BudgetUsage {
+                        retained: 5,
+                        reserved: 0
+                    }
+                );
+                assert_eq!(
+                    fs::read(moved.join("staging").join("artifact")).unwrap(),
+                    b"hello"
+                );
+                fs::remove_file(&parent).unwrap();
+                fs::rename(&moved, &parent).unwrap();
+                remove_tree_if_present(&path).unwrap();
+                budget.release_retained(5).unwrap();
+            } else {
+                assert!(!path.exists());
+            }
+            assert_eq!(budget.usage(), BudgetUsage::default());
+        }
+        remove_tree_if_present(&root).unwrap();
+    }
 }

@@ -348,6 +348,20 @@ fn hash(table: &dyn TableLike, key: &str) -> Result<(), String> {
         Err(format!("{key} must be 64 lowercase hex digits"))
     }
 }
+fn build_provenance(build: &dyn TableLike, origin: &str) -> Result<(), String> {
+    match (
+        build.contains_key("spec_sha256"),
+        build.contains_key("cache_key"),
+    ) {
+        (true, false) if origin == "built" => hash(build, "spec_sha256"),
+        (false, true) if origin == "built" => hash(build, "cache_key"),
+        (false, false) if origin != "built" => Ok(()),
+        _ => Err(
+            "built roles need exactly one build spec or cache key; other roles need neither".into(),
+        ),
+    }
+}
+
 fn tables<'a>(doc: &'a DocumentMut, key: &str, cap: usize) -> Result<Vec<&'a Table>, String> {
     let item = doc.get(key).ok_or_else(|| format!("missing {key}"))?;
     // An empty array is the TOML spelling of an empty array of tables.
@@ -819,6 +833,7 @@ pub(crate) fn validate(
                 "role",
                 "origin",
                 "spec_sha256",
+                "cache_key",
                 "content_sha256",
                 "program",
                 "omitted",
@@ -836,11 +851,7 @@ pub(crate) fn validate(
         declared.insert(role);
         let origin = token(*build, "origin", &["built", "build_free", "prebuilt"])?;
         hash(*build, "content_sha256")?;
-        if origin == "built" {
-            hash(*build, "spec_sha256")?;
-        } else if build.contains_key("spec_sha256") {
-            return Err("spec_sha256 on a non-built role".into());
-        }
+        build_provenance(*build, origin)?;
         match (build.get("program"), build.get("omitted")) {
             (Some(_), None) => {
                 if string(*build, "program")? != format!("bin/{role}") {
@@ -1123,6 +1134,83 @@ fn decision(class: &str, role: &str, reason: &str, shape: &str) -> Result<(), St
 
 #[cfg(test)]
 mod memory_tests {
+    #[test]
+    fn build_provenance_accepts_cache_keys_and_rejects_ambiguous_or_nonbuilt_keys() {
+        use toml_edit::{DocumentMut, value};
+        let digest = "0".repeat(64);
+        let name = "f-0123456789abcdef0123456789abcdef-0-0";
+        let id = super::FailureId::parse(name).unwrap();
+        let manifest = format!(
+            r#"schema = 1
+id = '{name}'
+problem = 'local:A'
+job = '20261124101500123-0123456789abcdef'
+created_at = '2026-11-24T10:15:03.456Z'
+cpf_version = '0.3.0'
+os = 'linux'
+arch = 'x86_64'
+shape = 'batch'
+class = 'generator_failure'
+role = 'generator'
+reason = 'nonzero_exit'
+iteration = '0'
+start_seed = '42'
+check_kind = 'compare'
+source = '{digest}'
+[seeds]
+generator = '42'
+[[run]]
+role = 'generator'
+stage = 'generator'
+argv = [{{utf8 = '/usr/bin/python3'}}]
+spec_sha256 = '{digest}'
+class = 'nonzero_exit'
+[[build]]
+role = 'candidate'
+origin = 'built'
+content_sha256 = '{digest}'
+omitted = 'io'
+[[build]]
+role = 'generator'
+origin = 'build_free'
+content_sha256 = '{digest}'
+omitted = 'io'
+[[file]]
+path = 'input'
+bytes = '0'
+sha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+"#
+        );
+        let check = |origin: &str, spec: Option<&str>, cache: Option<&str>| {
+            let mut doc: DocumentMut = manifest.parse().unwrap();
+            let build = doc["build"]
+                .as_array_of_tables_mut()
+                .unwrap()
+                .get_mut(0)
+                .unwrap();
+            build["origin"] = value(origin);
+            if let Some(spec) = spec {
+                build["spec_sha256"] = value(spec);
+            }
+            if let Some(cache) = cache {
+                build["cache_key"] = value(cache);
+            }
+            super::validate(&doc, &id, "local:A")
+        };
+        check("built", None, Some(&digest)).unwrap();
+        check("built", Some(&digest), None).unwrap();
+        assert!(check("built", Some(&digest), Some(&digest)).is_err());
+        assert!(check("built", None, None).is_err());
+        for origin in ["build_free", "prebuilt"] {
+            assert!(check(origin, None, Some(&digest)).is_err());
+            assert!(check(origin, Some(&digest), None).is_err());
+            check(origin, None, None).unwrap();
+        }
+        for invalid in ["a".repeat(63), "A".repeat(64), "z".repeat(64)] {
+            assert!(check("built", None, Some(&invalid)).is_err());
+        }
+    }
+
     #[test]
     fn two_pass_unverified_passes_are_judge_failures_only() {
         for role in [

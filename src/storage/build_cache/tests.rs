@@ -5,6 +5,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+fn unlimited_budget() -> std::sync::Arc<crate::storage::budget::JobBudget> {
+    std::sync::Arc::new(crate::storage::budget::JobBudget::new(u64::MAX))
+}
+
 fn recipe() -> Recipe {
     Recipe {
         key_version: KEY_VERSION.into(),
@@ -431,20 +435,22 @@ fn complete_entries_copy_and_verify_with_current_bounds() {
         assert!(!f.store.root().exists());
         let pin = f.guard();
         assert!(matches!(
-            pin.lookup(&f.manifest.recipe, &f.root.join("miss"), 5)
+            pin.lookup(&f.manifest.recipe, &f.root.join("miss"), 5, |_| Ok(()))
                 .unwrap(),
             Lookup::Miss(MissReason::Absent)
         ));
         assert_eq!(
-            pin.publish(&f.manifest, &f.source).unwrap(),
+            pin.publish(&f.manifest, &f.source, &unlimited_budget())
+                .unwrap(),
             Publication::Published
         );
         assert_eq!(
-            pin.publish(&f.manifest, &f.source).unwrap(),
+            pin.publish(&f.manifest, &f.source, &unlimited_budget())
+                .unwrap(),
             Publication::Existing
         );
         let result = pin
-            .lookup(&f.manifest.recipe, &f.root.join("copy"), 5)
+            .lookup(&f.manifest.recipe, &f.root.join("copy"), 5, |_| Ok(()))
             .unwrap();
         let Lookup::Hit(hit) = result else {
             panic!("expected hit");
@@ -454,7 +460,7 @@ fn complete_entries_copy_and_verify_with_current_bounds() {
             assert!(hit.directory.join("empty").is_dir());
         }
         assert!(matches!(
-            pin.lookup(&f.manifest.recipe, &f.root.join("too-small"), 4)
+            pin.lookup(&f.manifest.recipe, &f.root.join("too-small"), 4, |_| Ok(()))
                 .unwrap(),
             Lookup::Miss(MissReason::BuildBytes)
         ));
@@ -473,7 +479,8 @@ fn corrupt_content_mode_manifest_and_extra_paths_are_evicted() {
     ] {
         let f = Fixture::new(true);
         let pin = f.guard();
-        pin.publish(&f.manifest, &f.source).unwrap();
+        pin.publish(&f.manifest, &f.source, &unlimited_budget())
+            .unwrap();
         match corruption {
             "content" => fs::write(f.entry().join("artifact").join("a"), b"wrong").unwrap(),
             "manifest" => fs::write(f.entry().join("manifest.json"), b"{}").unwrap(),
@@ -508,7 +515,7 @@ fn corrupt_content_mode_manifest_and_extra_paths_are_evicted() {
             _ => unreachable!(),
         }
         assert!(matches!(
-            pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5)
+            pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5, |_| Ok(()))
                 .unwrap(),
             Lookup::Miss(MissReason::Corrupt)
         ));
@@ -528,10 +535,12 @@ fn workspace_aliases_locate_the_same_store_without_creating_it() {
     let guard = store
         .acquire(&f.manifest.key, Duration::ZERO, &CancelToken::new())
         .unwrap();
-    guard.publish(&f.manifest, &f.source).unwrap();
+    guard
+        .publish(&f.manifest, &f.source, &unlimited_budget())
+        .unwrap();
     assert!(matches!(
         guard
-            .lookup(&f.manifest.recipe, &f.root.join("copy"), 5)
+            .lookup(&f.manifest.recipe, &f.root.join("copy"), 5, |_| Ok(()))
             .unwrap(),
         Lookup::Hit(_)
     ));
@@ -543,7 +552,8 @@ fn links_in_artifacts_or_manifest_components_are_never_followed() {
     for manifest_link in [false, true] {
         let f = Fixture::new(false);
         let pin = f.guard();
-        pin.publish(&f.manifest, &f.source).unwrap();
+        pin.publish(&f.manifest, &f.source, &unlimited_budget())
+            .unwrap();
         let path = if manifest_link {
             f.entry().join("manifest.json")
         } else {
@@ -552,7 +562,7 @@ fn links_in_artifacts_or_manifest_components_are_never_followed() {
         fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(f.source.join("a"), path).unwrap();
         assert!(matches!(
-            pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5)
+            pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5, |_| Ok(()))
                 .unwrap(),
             Lookup::Miss(MissReason::Corrupt)
         ));
@@ -599,7 +609,9 @@ fn same_key_races_publish_one_immutable_winner() {
                     .store
                     .acquire(&f.manifest.key, Duration::from_secs(2), &CancelToken::new())
                     .unwrap();
-                guard.publish(&f.manifest, &f.source).unwrap()
+                guard
+                    .publish(&f.manifest, &f.source, &unlimited_budget())
+                    .unwrap()
             }
         };
         let a = scope.spawn(launch(barrier.clone()));
@@ -622,7 +634,7 @@ fn same_key_races_publish_one_immutable_winner() {
     });
     let pin = f.guard();
     assert!(matches!(
-        pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5)
+        pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5, |_| Ok(()))
             .unwrap(),
         Lookup::Hit(_)
     ));
@@ -651,13 +663,14 @@ fn stale_work_and_incomplete_staging_are_never_hits() {
     )
     .unwrap();
     assert!(matches!(
-        pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5)
+        pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5, |_| Ok(()))
             .unwrap(),
         Lookup::Miss(MissReason::Absent)
     ));
-    pin.publish(&f.manifest, &f.source).unwrap();
+    pin.publish(&f.manifest, &f.source, &unlimited_budget())
+        .unwrap();
     assert!(matches!(
-        pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5)
+        pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5, |_| Ok(()))
             .unwrap(),
         Lookup::Hit(_)
     ));
@@ -666,10 +679,11 @@ fn stale_work_and_incomplete_staging_are_never_hits() {
 fn newer_entries_are_kept_and_destination_errors_are_not_corrupt_misses() {
     let f = Fixture::new(false);
     let pin = f.guard();
-    pin.publish(&f.manifest, &f.source).unwrap();
+    pin.publish(&f.manifest, &f.source, &unlimited_budget())
+        .unwrap();
     fs::create_dir(f.root.join("copy")).unwrap();
     assert!(matches!(
-        pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5),
+        pin.lookup(&f.manifest.recipe, &f.root.join("copy"), 5, |_| Ok(())),
         Err(StoreError::Destination(_))
     ));
     assert!(f.entry().exists());
@@ -681,13 +695,14 @@ fn newer_entries_are_kept_and_destination_errors_are_not_corrupt_misses() {
     )
     .unwrap();
     assert!(matches!(
-        pin.lookup(&f.manifest.recipe, &f.root.join("newer"), 5)
+        pin.lookup(&f.manifest.recipe, &f.root.join("newer"), 5, |_| Ok(()))
             .unwrap(),
         Lookup::Miss(MissReason::Newer)
     ));
     assert!(f.entry().exists());
     assert_eq!(
-        pin.publish(&f.manifest, &f.source).unwrap(),
+        pin.publish(&f.manifest, &f.source, &unlimited_budget())
+            .unwrap(),
         Publication::Newer
     );
 }
@@ -864,7 +879,9 @@ fn input_handle_modes_artifact_description_and_usage_roundtrip() {
             .is_err()
         );
         let guard = f.guard();
-        guard.publish(&f.manifest, &f.source).unwrap();
+        guard
+            .publish(&f.manifest, &f.source, &unlimited_budget())
+            .unwrap();
         guard.mark_used("2026-12-14T01:02:03.000Z".into()).unwrap();
         let usage = Usage::decode(
             &fs::read(f.store.root().join(&f.manifest.key).join("usage.json")).unwrap(),
@@ -1044,10 +1061,12 @@ fn cancellation_preserves_committed_entries_and_never_returns_a_copy() {
         .store
         .acquire(&f.manifest.key, Duration::from_secs(1), &cancel)
         .unwrap();
-    guard.publish(&f.manifest, &f.source).unwrap();
+    guard
+        .publish(&f.manifest, &f.source, &unlimited_budget())
+        .unwrap();
     cancel.cancel();
     assert!(matches!(
-        guard.lookup(&f.manifest.recipe, &f.root.join("cancelled"), 5),
+        guard.lookup(&f.manifest.recipe, &f.root.join("cancelled"), 5, |_| Ok(())),
         Err(StoreError::Cancelled)
     ));
     assert!(f.entry().exists());
@@ -1083,16 +1102,21 @@ fn publication_rejects_and_evicts_a_corrupt_winner_without_overwriting_it() {
     for corrupt_manifest in [false, true] {
         let f = Fixture::new(false);
         let pin = f.guard();
-        pin.publish(&f.manifest, &f.source).unwrap();
+        pin.publish(&f.manifest, &f.source, &unlimited_budget())
+            .unwrap();
         if corrupt_manifest {
             fs::write(f.entry().join("manifest.json"), b"{}").unwrap();
         } else {
             fs::write(f.entry().join("artifact").join("a"), b"wrong").unwrap();
         }
-        assert!(pin.publish(&f.manifest, &f.source).is_err());
+        assert!(
+            pin.publish(&f.manifest, &f.source, &unlimited_budget())
+                .is_err()
+        );
         assert!(!f.entry().exists());
         assert_eq!(
-            pin.publish(&f.manifest, &f.source).unwrap(),
+            pin.publish(&f.manifest, &f.source, &unlimited_budget())
+                .unwrap(),
             Publication::Published
         );
     }
@@ -1207,7 +1231,8 @@ fn publication_cap_includes_manifest_usage_and_logical_artifact_before_staging()
             .unwrap();
         // Even a missing source cannot trigger staging or copying on refusal.
         assert_eq!(
-            pin.publish(&f.manifest, &f.root.join("absent")).unwrap(),
+            pin.publish(&f.manifest, &f.root.join("absent"), &unlimited_budget())
+                .unwrap(),
             Publication::Uncacheable(UncacheableReason::CacheBytes)
         );
         assert!(!f.entry().exists());
@@ -1223,7 +1248,8 @@ fn publication_cap_includes_manifest_usage_and_logical_artifact_before_staging()
             .acquire(&f.manifest.key, Duration::ZERO, &CancelToken::new())
             .unwrap();
         assert_eq!(
-            pin.publish(&f.manifest, &f.source).unwrap(),
+            pin.publish(&f.manifest, &f.source, &unlimited_budget())
+                .unwrap(),
             Publication::Published
         );
         pin.mark_used(f.manifest.created_at.clone()).unwrap();
@@ -1288,12 +1314,14 @@ fn nested_tree_paths_keep_manifest_separators_and_copy_modes() {
     );
     let pin = f.guard();
     assert_eq!(
-        pin.publish(&f.manifest, &f.source).unwrap(),
+        pin.publish(&f.manifest, &f.source, &unlimited_budget())
+            .unwrap(),
         Publication::Published
     );
     let copy = f.root.join("copy");
     assert!(matches!(
-        pin.lookup(&f.manifest.recipe, &copy, 11).unwrap(),
+        pin.lookup(&f.manifest.recipe, &copy, 11, |_| Ok(()))
+            .unwrap(),
         Lookup::Hit(_)
     ));
     assert_eq!(
@@ -1338,12 +1366,13 @@ fn opened_storage_capability_cannot_be_redirected_by_an_ancestor_swap() {
     assert!(StorageDirectory::create_all(&original.join("escape")).is_err());
     let pin = f.guard();
     assert!(matches!(
-        pin.publish(&f.manifest, &original),
+        pin.publish(&f.manifest, &original, &unlimited_budget()),
         Err(StoreError::Io(_))
     ));
-    pin.publish(&f.manifest, &f.source).unwrap();
+    pin.publish(&f.manifest, &f.source, &unlimited_budget())
+        .unwrap();
     assert!(matches!(
-        pin.lookup(&f.manifest.recipe, &original.join("copy"), 5),
+        pin.lookup(&f.manifest.recipe, &original.join("copy"), 5, |_| Ok(())),
         Err(StoreError::Destination(_))
     ));
     assert!(!outside.join("copy").exists());
@@ -1432,4 +1461,92 @@ fn opened_storage_capability_pins_windows_ancestors() {
     assert!(parent.join("child").join("owned").is_dir());
     drop(directory);
     fs::rename(&parent, f.root.join("moved")).unwrap();
+}
+
+#[test]
+fn lookup_reserves_only_a_verified_copys_actual_size() {
+    use crate::storage::budget::{BudgetUsage, JobBudget};
+    use std::sync::Arc;
+    let f = Fixture::new(false);
+    let pin = f.guard();
+    let budget = Arc::new(JobBudget::new(5));
+    assert!(matches!(
+        pin.lookup(&f.manifest.recipe, &f.root.join("miss"), u64::MAX, |_| {
+            panic!("a miss must not reserve copy bytes")
+        })
+        .unwrap(),
+        Lookup::Miss(MissReason::Absent)
+    ));
+    pin.publish(&f.manifest, &f.source, &unlimited_budget())
+        .unwrap();
+    let mut charge = None;
+    let destination = f.root.join("hit");
+    assert!(matches!(
+        pin.lookup(&f.manifest.recipe, &destination, u64::MAX, |bytes| {
+            assert_eq!(bytes, 5);
+            assert!(!destination.exists());
+            charge = Some(budget.reserve(bytes).unwrap());
+            Ok(())
+        })
+        .unwrap(),
+        Lookup::Hit(_)
+    ));
+    assert_eq!(
+        budget.usage(),
+        BudgetUsage {
+            retained: 0,
+            reserved: 5
+        }
+    );
+    charge.as_mut().unwrap().commit(5).unwrap();
+    assert_eq!(
+        budget.usage(),
+        BudgetUsage {
+            retained: 5,
+            reserved: 0
+        }
+    );
+    let refused = f.root.join("refused");
+    assert!(matches!(
+        pin.lookup(&f.manifest.recipe, &refused, u64::MAX, |bytes| {
+            budget
+                .reserve(bytes)
+                .map(drop)
+                .map_err(|error| StoreError::Destination(std::io::Error::other(error)))
+        }),
+        Err(StoreError::Destination(_))
+    ));
+    assert!(!refused.exists());
+    assert!(f.entry().exists());
+}
+
+#[test]
+fn publication_budget_refusal_keeps_job_copy_and_success_transfers_charge() {
+    use crate::storage::budget::{BudgetUsage, JobBudget};
+    use std::sync::Arc;
+    let f = Fixture::new(false);
+    let pin = f.guard();
+    let bytes = f.manifest.artifact.bytes() + f.manifest.encode().unwrap().len() as u64;
+    let budget = Arc::new(JobBudget::new(bytes - 1));
+    assert!(matches!(
+        pin.publish(&f.manifest, &f.source, &budget),
+        Err(StoreError::Io(_))
+    ));
+    assert_eq!(fs::read(f.source.join("a")).unwrap(), b"hello");
+    assert!(!f.entry().exists());
+    assert!(!fs::read_dir(f.store.root()).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".staging-")
+    }));
+    assert_eq!(budget.usage(), BudgetUsage::default());
+    let budget = Arc::new(JobBudget::new(bytes));
+    assert_eq!(
+        pin.publish(&f.manifest, &f.source, &budget).unwrap(),
+        Publication::Published
+    );
+    assert_eq!(budget.usage(), BudgetUsage::default());
+    assert_eq!(fs::read(f.source.join("a")).unwrap(), b"hello");
 }

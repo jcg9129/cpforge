@@ -560,6 +560,87 @@ mod execution {
     }
 
     #[test]
+    fn actual_copy_bytes_leave_persistence_headroom_on_miss_and_hit() {
+        let w = Workspace::new(Some("cpp"));
+        w.write(
+            "cpforge.toml",
+            "schema=1\n[retention]\njob_bytes='16MiB'\nbuild_bytes='1GiB'\n",
+        );
+        for hit in [false, true] {
+            let output = w.run(&["build", "--cache", "--json"]);
+            status(&output, 0);
+            let report = document(&output);
+            assert_eq!(report["build"]["cache"]["hit"], hit);
+            assert_eq!(report["build"]["result"]["kind"], "succeeded");
+            let job = w
+                .path(".cpforge/runs")
+                .join(report["job"]["id"].as_str().unwrap());
+            assert!(job.join("report.json").is_file());
+            if !hit {
+                assert!(job.join("r00000").join("spec.json").is_file());
+                assert!(job.join("r00000").join("record.json").is_file());
+            }
+        }
+    }
+
+    #[test]
+    fn publication_budget_refusal_warns_and_uses_the_fresh_job_copy() {
+        let w = Workspace::new(Some("python"));
+        w.write("cpforge.toml", r#"schema=1
+[retention]
+job_bytes='16MiB'
+build_bytes='1GiB'
+[languages.python]
+artifacts={file='program.py'}
+[languages.python.build]
+argv=['python3','-c','import pathlib,sys; pathlib.Path(sys.argv[1]).write_bytes(b"print(123)\n#" + b"x" * (10 * 1024 * 1024 - 12))','{artifact}']
+[languages.python.run]
+argv=['python3','-B','{artifact}']
+stdout_cap='1KiB'
+stderr_cap='1KiB'
+"#);
+        w.write("problems/A/tests.toml", "schema=1\n[[test]]\nid='a'\ninput='tests/a.in'\nanswer='tests/a.ans'\norigin='custom'\nenabled=true\n");
+        w.write("problems/A/tests/a.in", "");
+        w.write("problems/A/tests/a.ans", "123\n");
+        let output = w.run(&["test", "--cache", "--json"]);
+        status(&output, 0);
+        let report = document(&output);
+        assert_eq!(report["build"]["result"]["kind"], "succeeded");
+        assert!(report["build"]["cache"].is_null());
+        assert_eq!(report["build"]["artifact_digest"]["bytes"], "10485760");
+        assert_eq!(report["executions"].as_array().unwrap().len(), 2);
+        assert_eq!(report["tests"][0]["verdict"]["kind"], "passed");
+        assert!(
+            report["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| warning["kind"] == "build_cache"
+                    && warning["reason"] == "io"
+                    && warning["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("build cache publication failed"))
+        );
+        let job = w
+            .path(".cpforge/runs")
+            .join(report["job"]["id"].as_str().unwrap());
+        assert_eq!(
+            fs::metadata(job.join("builds").join("b00000").join("program.py"))
+                .unwrap()
+                .len(),
+            10 * 1024 * 1024
+        );
+        assert!(job.join("report.json").is_file());
+        let cache = w.path(".cpforge/cache/builds");
+        for entry in fs::read_dir(cache).unwrap() {
+            let entry = entry.unwrap();
+            assert!(!entry.path().join("entry").exists());
+            assert!(!entry.file_name().to_string_lossy().starts_with(".staging-"));
+        }
+    }
+
+    #[test]
     fn no_cache_performs_no_lookup_even_when_both_flags_are_set() {
         let w = Workspace::new(Some("cpp"));
         let first = w.run(&["build", "--cache", "--json"]);
@@ -645,7 +726,7 @@ mod execution {
     #[test]
     fn cache_source_support_recipe_environment_and_salt_changes_miss() {
         let w = Workspace::new(Some("cpp"));
-        w.write("problems/A/problem.toml", "schema=1\n[problem]\nid='local:A'\n[config]\nlanguage='cpp'\nsupport_files=['header.h']\nsolution_files=['solution.h']\n");
+        w.write("problems/A/problem.toml", "schema=1\n[problem]\nid='local:A'\n[config]\nlanguage='cpp'\nsupport_files=['header.h','solution.h']\nsolution_files=['solution.h']\n");
         w.write("problems/A/header.h", "// first\n");
         w.write("problems/A/solution.h", "// solution first\n");
         let mut keys = std::collections::BTreeSet::new();

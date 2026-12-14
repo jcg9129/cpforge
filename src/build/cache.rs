@@ -63,7 +63,7 @@ impl Plan {
 pub(crate) struct Attempt {
     pub guard: c::KeyGuard,
     pub recipe: c::Recipe,
-    pub reservation: Reservation,
+    reservation: std::sync::Mutex<Reservation>,
 }
 
 #[derive(Debug)]
@@ -320,14 +320,21 @@ pub(crate) fn begin(
             recipe.program_sha256 = current;
             continue;
         }
-        // Copy allowance is promised before lookup, including on a hit. Destination
-        // refusal must never be mistaken for a corrupt source or an ordinary miss.
-        let mut reservation = budget
-            .reserve(pending.build_bytes)
-            .map_err(|e| c::StoreError::Destination(io::Error::other(e)))?;
-        // Planning exclusively allocated this empty directory; lookup creates it.
-        fs::remove_dir(pending.output_root()).map_err(c::StoreError::Destination)?;
-        let lookup = guard.lookup(&recipe, pending.output_root(), pending.build_bytes);
+        // A miss copies nothing. Promise only the verified hit's actual bytes,
+        // before lookup creates any destination files.
+        let mut reservation = budget.reserve(0).expect("zero-byte reservation");
+        remove_empty_output(pending.output_root())?;
+        let lookup = guard.lookup(
+            &recipe,
+            pending.output_root(),
+            pending.build_bytes,
+            |bytes| {
+                reservation = budget
+                    .reserve(bytes)
+                    .map_err(|error| c::StoreError::Destination(io::Error::other(error)))?;
+                Ok(())
+            },
+        );
         let lookup = match lookup {
             Ok(c::Lookup::Hit(copy)) => {
                 let current = match program_digest(&pending.build) {
@@ -347,7 +354,7 @@ pub(crate) fn begin(
                         Box::new(Attempt {
                             guard,
                             recipe,
-                            reservation,
+                            reservation: std::sync::Mutex::new(reservation),
                         }),
                         copy,
                         Box::new(stage),
@@ -366,7 +373,7 @@ pub(crate) fn begin(
                 Box::new(Attempt {
                     guard,
                     recipe,
-                    reservation,
+                    reservation: std::sync::Mutex::new(reservation),
                 }),
                 reason,
             )),
@@ -376,6 +383,14 @@ pub(crate) fn begin(
     Err(c::StoreError::Io(io::Error::other(
         "build executable keeps changing",
     )))
+}
+
+fn remove_empty_output(root: &Path) -> Result<(), c::StoreError> {
+    match fs::remove_dir(root) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(c::StoreError::Destination(error)),
+    }
 }
 
 /// Every fallback starts with an empty job output, including failures observed
@@ -400,6 +415,7 @@ fn restore_empty(pending: &Plan, reservation: &mut Reservation) -> Result<(), c:
             return Err(c::StoreError::Destination(error));
         }
     }
+    reservation.commit(0).expect("removed copy charge");
     fs::create_dir(root).map_err(c::StoreError::Destination)
 }
 
@@ -459,6 +475,20 @@ impl Probe for OutputProbe<'_> {
 }
 
 impl Attempt {
+    pub(crate) fn copy_bytes(&self) -> u64 {
+        self.reservation
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .bytes()
+    }
+    pub(crate) fn commit_copy(&self, bytes: u64) {
+        self.reservation
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .commit(bytes)
+            .expect("copy stays within reservation");
+    }
+
     pub(crate) fn prepare(
         &self,
         pending: &mut PendingBuild<'_>,
@@ -510,7 +540,7 @@ impl Attempt {
                 .find(|file| relative(file) == input.path)
                 .ok_or_else(error)?;
             let destination = join(&work.inputs(), &input.path);
-            copy_file(&source.copy_path, &destination, input.bytes)?;
+            copy_file(&source.copy_path, &destination, input.bytes, cancel)?;
             let mut opened = fs::File::open(&destination)?;
             if c::captured_input(input.path.clone(), &mut opened, false, input.bytes, cancel)?
                 != *input
@@ -554,20 +584,32 @@ impl Attempt {
         &self,
         source: &Path,
         pending: &PendingBuild<'_>,
+        budget: &Arc<JobBudget>,
         cancel: &CancelToken,
     ) -> Result<u64, c::StoreError> {
+        let size = storage::measure_owned_tree(source.parent().ok_or_else(error)?, source)
+            .map_err(|error| c::StoreError::Destination(io::Error::other(error)))?
+            .bytes;
+        if size > pending.build_bytes {
+            return Err(error());
+        }
+        *self
+            .reservation
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = budget
+            .reserve(size)
+            .map_err(|error| c::StoreError::Destination(io::Error::other(error)))?;
         let mut bytes = 0;
-        copy_tree(
-            source,
-            pending.output_root(),
-            pending.build_bytes,
-            &mut bytes,
-            cancel,
-        )?;
+        copy_tree(source, pending.output_root(), size, &mut bytes, cancel)?;
         Ok(bytes)
     }
 }
-fn copy_file(source: &Path, destination: &Path, expected: u64) -> io::Result<u64> {
+fn copy_file(
+    source: &Path,
+    destination: &Path,
+    expected: u64,
+    cancel: &CancelToken,
+) -> Result<u64, c::StoreError> {
     use std::io::{Read, Write};
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)?;
@@ -575,21 +617,42 @@ fn copy_file(source: &Path, destination: &Path, expected: u64) -> io::Result<u64
     let mut source = fs::File::open(source)?;
     let metadata = source.metadata()?;
     if !metadata.is_file() || metadata.len() != expected {
-        return Err(io::Error::other("build copy source changed"));
+        return Err(io::Error::other("build copy source changed").into());
     }
     let mut destination = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(destination)?;
-    let bytes = io::copy(&mut (&mut source).take(expected), &mut destination)?;
+    let bytes = copy_chunks(&mut (&mut source).take(expected), &mut destination, cancel)?;
     let mut extra = [0];
     if bytes != expected || source.read(&mut extra)? != 0 {
-        return Err(io::Error::other("build copy source changed"));
+        return Err(io::Error::other("build copy source changed").into());
     }
     destination.flush()?;
     destination.set_permissions(metadata.permissions())?;
     Ok(bytes)
 }
+/// Keep cancellation responsive even while copying a single large file.
+fn copy_chunks(
+    source: &mut impl io::Read,
+    destination: &mut impl io::Write,
+    cancel: &CancelToken,
+) -> Result<u64, c::StoreError> {
+    let mut buffer = vec![0; 1024 * 1024];
+    let mut bytes = 0;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(c::StoreError::Cancelled);
+        }
+        let read = source.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(bytes);
+        }
+        destination.write_all(&buffer[..read])?;
+        bytes += read as u64;
+    }
+}
+
 fn copy_tree(
     source: &Path,
     destination: &Path,
@@ -619,11 +682,90 @@ fn copy_tree(
                 .checked_add(metadata.len())
                 .filter(|bytes| *bytes <= bound)
                 .ok_or_else(error)?;
-            copy_file(&entry.path(), &destination, metadata.len())
-                .map_err(c::StoreError::Destination)?;
+            copy_file(&entry.path(), &destination, metadata.len(), cancel).map_err(|error| {
+                match error {
+                    c::StoreError::Io(error) => c::StoreError::Destination(error),
+                    other => other,
+                }
+            })?;
         }
     }
     fs::set_permissions(destination, fs::metadata(source)?.permissions())
         .map_err(c::StoreError::Destination)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookup_output_can_be_absent_or_empty_but_never_replace_a_file() {
+        let root = std::env::current_dir()
+            .unwrap()
+            .join(format!(".lookup-output-{}", BuildId::generate().unwrap()));
+        remove_empty_output(&root).unwrap();
+        fs::create_dir(&root).unwrap();
+        remove_empty_output(&root).unwrap();
+        assert!(!root.exists());
+        fs::write(&root, b"keep").unwrap();
+        assert!(matches!(
+            remove_empty_output(&root),
+            Err(c::StoreError::Destination(_))
+        ));
+        assert_eq!(fs::read(&root).unwrap(), b"keep");
+        fs::remove_file(root).unwrap();
+    }
+
+    #[test]
+    fn large_file_copy_checks_cancellation_between_bounded_chunks() {
+        struct CancellingWriter {
+            cancel: CancelToken,
+            bytes: usize,
+        }
+        impl io::Write for CancellingWriter {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.bytes += bytes.len();
+                self.cancel.cancel();
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let cancel = CancelToken::new();
+        let mut destination = CancellingWriter {
+            cancel: cancel.clone(),
+            bytes: 0,
+        };
+        let mut source = io::Read::take(io::repeat(7), 4 * 1024 * 1024);
+        assert!(matches!(
+            copy_chunks(&mut source, &mut destination, &cancel),
+            Err(c::StoreError::Cancelled)
+        ));
+        assert_eq!(destination.bytes, 1024 * 1024);
+        // Cancellation before the first chunk writes no bytes.
+        destination.bytes = 0;
+        assert!(matches!(
+            copy_chunks(&mut source, &mut destination, &cancel),
+            Err(c::StoreError::Cancelled)
+        ));
+        assert_eq!(destination.bytes, 0);
+    }
+
+    #[test]
+    fn copy_chunks_preserves_short_final_chunk() {
+        let source = vec![7; 1024 * 1024 + 19];
+        let mut destination = Vec::new();
+        assert_eq!(
+            copy_chunks(
+                &mut source.as_slice(),
+                &mut destination,
+                &CancelToken::new()
+            )
+            .unwrap(),
+            source.len() as u64
+        );
+        assert_eq!(source, destination);
+    }
 }

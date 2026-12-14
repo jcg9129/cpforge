@@ -3730,6 +3730,15 @@ async fn released_budget(budget: &crate::storage::budget::JobBudget) {
     }
 }
 
+#[test]
+fn caught_boxes_large_unpolled_subfutures_before_returning() {
+    let payload = [0_u8; 64 * 1024];
+    let future = caught(async move {
+        std::hint::black_box(payload);
+    });
+    assert!(std::mem::size_of_val(&future) < 1024);
+}
+
 #[cfg(all(
     feature = "storage-test-hooks",
     any(target_os = "linux", target_os = "macos")

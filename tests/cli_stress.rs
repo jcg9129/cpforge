@@ -1899,6 +1899,54 @@ fn cached_solution_generator_and_brute_keep_iteration_indices_independent() {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn cached_builds_save_failures_with_cache_keys_and_are_listed() {
+    let f = Fixture::new();
+    f.write("cpforge.toml", "schema=1\n[languages.python]\nartifacts={file='program.py'}\n[languages.python.build]\nargv=['cp','{source}','{artifact}']\n[languages.python.run]\nargv=['python3','-B','{artifact}']\n");
+    f.program("main.py", "print('wrong')\n");
+    for hit in [false, true] {
+        let report = f
+            .search(&["--cache", "--seed", "0", "--iterations", "1"], 1)
+            .unwrap();
+        assert_eq!(report["build"]["cache"]["hit"], hit);
+        assert_eq!(report["stress"]["failures"][0]["saved"]["kind"], "promoted");
+        let manifest = verify_failure(&failure_path(&f, &report, 0));
+        for build in manifest["build"].as_array_of_tables().unwrap() {
+            assert_eq!(build["origin"].as_str(), Some("built"));
+            if hit {
+                let cache = if build["role"].as_str() == Some("candidate") {
+                    &report["build"]["cache"]
+                } else {
+                    &report["roles"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|role| role["role"].as_str() == build["role"].as_str())
+                        .unwrap()["build"]["cache"]
+                };
+                assert_eq!(build["cache_key"].as_str(), cache["key"].as_str());
+                assert!(build.get("spec_sha256").is_none());
+            } else {
+                assert!(build.get("cache_key").is_none());
+                assert_eq!(build["spec_sha256"].as_str().unwrap().len(), 64);
+            }
+        }
+        if hit {
+            assert!(report["executions"].as_array().unwrap().is_empty());
+        }
+        let listed = wire::read::read_json(&f.run(&["stress", "ls", "--json"], 0).stdout).unwrap();
+        assert!(
+            listed["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == report["stress"]["failures"][0]["id"]
+                    && entry["state"] == "valid")
+        );
+    }
+}
+
 #[path = "cli_stress/interactive.rs"]
 mod interactive;
 

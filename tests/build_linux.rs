@@ -259,50 +259,56 @@ async fn drain(mut reader: ParentReader) -> Vec<u8> {
     }
 }
 
-async fn launch(stage: ResolvedStage, stdin: StdinSpec) -> Execution {
-    let command = stage.launch_command(Platform::host()).unwrap();
-    assert_eq!(command.launch_kind, LaunchKind::Native);
-    let stdout = stdout_pipe().unwrap();
-    let stderr = stdout_pipe().unwrap();
-    let wall_deadline = Duration::from_millis(stage.deadline.milliseconds.value);
-    // Explicit test adapter, as in exec_linux. Job admission owns CPF_*,
-    // normalized limits and persistent sinks; these fixtures need none of them.
-    let spec = ProgramSpec {
-        program: command.program,
-        args: command.args,
-        cwd: stage.cwd,
-        env: stage.environment,
-        stdin,
-        stdout: OutputSpec::Pipe(stdout.child),
-        stderr: OutputSpec::Pipe(stderr.child),
-        limits: Vec::new(),
-        measure: Vec::new(),
-    };
-    let root = spawn_root(spec, admit().unwrap(), &SpawnOptions::default()).unwrap();
-    let (stdout, stderr, outcome) = tokio::join!(
-        drain(stdout.parent),
-        drain(stderr.parent),
-        wait_root(
-            root,
-            RunControls {
-                wall_deadline,
-                cancel: CancelToken::new(),
-                events: None,
-            }
-        )
-    );
-    Execution {
-        stdout,
-        stderr,
-        outcome,
-    }
+// Box before returning the future: repeated builds otherwise embed every
+// launch state in the enclosing test future on debug/MSRV stacks.
+fn launch(stage: ResolvedStage, stdin: StdinSpec) -> impl Future<Output = Execution> {
+    Box::pin(async move {
+        let command = stage.launch_command(Platform::host()).unwrap();
+        assert_eq!(command.launch_kind, LaunchKind::Native);
+        let stdout = stdout_pipe().unwrap();
+        let stderr = stdout_pipe().unwrap();
+        let wall_deadline = Duration::from_millis(stage.deadline.milliseconds.value);
+        // Explicit test adapter, as in exec_linux. Job admission owns CPF_*,
+        // normalized limits and persistent sinks; these fixtures need none of them.
+        let spec = ProgramSpec {
+            program: command.program,
+            args: command.args,
+            cwd: stage.cwd,
+            env: stage.environment,
+            stdin,
+            stdout: OutputSpec::Pipe(stdout.child),
+            stderr: OutputSpec::Pipe(stderr.child),
+            limits: Vec::new(),
+            measure: Vec::new(),
+        };
+        let root = spawn_root(spec, admit().unwrap(), &SpawnOptions::default()).unwrap();
+        let (stdout, stderr, outcome) = tokio::join!(
+            drain(stdout.parent),
+            drain(stderr.parent),
+            wait_root(
+                root,
+                RunControls {
+                    wall_deadline,
+                    cancel: CancelToken::new(),
+                    events: None,
+                }
+            )
+        );
+        Execution {
+            stdout,
+            stderr,
+            outcome,
+        }
+    })
 }
 
-async fn compile(pending: PendingBuild<'_>) -> ValidatedBuild {
-    let execution = launch(pending.build_stage().clone(), StdinSpec::Null).await;
-    execution.success();
-    build::finish_build(pending, BuildExecutionOutcome::from(&execution.outcome))
-        .unwrap_or_else(|error| panic!("{error}\n{}", execution.diagnostics()))
+fn compile(pending: PendingBuild<'_>) -> impl Future<Output = ValidatedBuild> {
+    Box::pin(async move {
+        let execution = launch(pending.build_stage().clone(), StdinSpec::Null).await;
+        execution.success();
+        build::finish_build(pending, BuildExecutionOutcome::from(&execution.outcome))
+            .unwrap_or_else(|error| panic!("{error}\n{}", execution.diagnostics()))
+    })
 }
 
 async fn run(build: &ValidatedBuild, dir: &Directory, name: &str, input: &str) -> Vec<u8> {

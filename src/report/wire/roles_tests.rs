@@ -192,7 +192,11 @@ fn role_build_results_round_trip() {
     build.build_id = Some("b00000".into());
     build.output_root = Some("builds/b00000".into());
     round_trip(&v);
+    // §4.16 allocates ids before admission; cancellation can leave no output.
     v.build.as_mut().unwrap().output_root = None;
+    round_trip(&v);
+    // A successful build, including a hit, must have a materialized job root.
+    v.build.as_mut().unwrap().result = B::Succeeded;
     assert!(roles::role(&v).is_err());
 }
 #[test]

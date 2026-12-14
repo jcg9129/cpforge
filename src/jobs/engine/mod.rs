@@ -1026,16 +1026,20 @@ impl<'probe> Engine<'probe> {
                 let cache_policy = ready.cache_policy.clone();
                 let cache_budget = ready.budget.clone();
                 let cache_cancel = cancel.token();
-                let decision = build_cache::work(executor, ready.owner.clone(), move || {
-                    build::cache::begin(
-                        &cache_plan,
-                        &cache_workspace,
-                        &cache_policy,
-                        &cache_budget,
-                        output_events,
-                        &cache_cancel,
-                    )
-                })
+                let decision = Box::pin(build_cache::work(
+                    executor,
+                    ready.owner.clone(),
+                    move || {
+                        build::cache::begin(
+                            &cache_plan,
+                            &cache_workspace,
+                            &cache_policy,
+                            &cache_budget,
+                            output_events,
+                            &cache_cancel,
+                        )
+                    },
+                ))
                 .await
                 .unwrap_or_else(|_| {
                     Err(crate::storage::build_cache::StoreError::Io(
@@ -1110,7 +1114,7 @@ impl<'probe> Engine<'probe> {
                 }
             }
             if let Some(copy) = cached_copy {
-                let mut attempt = cache_attempt.take().expect("hit pin");
+                let attempt = cache_attempt.take().expect("hit pin");
                 let pending = active_target.pending.take().expect("prepared build");
                 let id = pending.id().clone();
                 let output_root = pending.output_root().to_owned();
@@ -1127,7 +1131,7 @@ impl<'probe> Engine<'probe> {
                     .collect();
                 let validated = pending.accept_cache_hit(*cached_stage.expect("validated hit"));
                 active_target.validated = Some(validated);
-                let _ = attempt.reservation.commit(copy.manifest.artifact.bytes());
+                attempt.commit_copy(copy.manifest.artifact.bytes());
                 if let Err(error) = attempt.guard.mark_used(
                     report::wire::timestamp(SystemTime::now()).expect("current timestamp"),
                 ) {
@@ -1489,6 +1493,7 @@ impl<'probe> Engine<'probe> {
                                 match attempt.copy_output(
                                     &work.output(),
                                     active_target.pending.as_ref().expect("prepared build"),
+                                    &ready.budget,
                                     &cancel.token(),
                                 ) {
                                     Ok(bytes) => copied_bytes = Some(bytes),
@@ -1499,11 +1504,9 @@ impl<'probe> Engine<'probe> {
                                                 pending.output_root(),
                                             )
                                             .map_or(
-                                                attempt.reservation.bytes(),
+                                                attempt.copy_bytes(),
                                                 |measurement| {
-                                                    measurement
-                                                        .bytes
-                                                        .min(attempt.reservation.bytes())
+                                                    measurement.bytes.min(attempt.copy_bytes())
                                                 },
                                             ),
                                         );
@@ -1627,10 +1630,11 @@ impl<'probe> Engine<'probe> {
                                 artifact.clone(),
                                 tree.clone(),
                             ) {
-                                Ok(manifest) => match attempt
-                                    .guard
-                                    .publish(&manifest, root.as_deref().expect("build root"))
-                                {
+                                Ok(manifest) => match attempt.guard.publish(
+                                    &manifest,
+                                    root.as_deref().expect("build root"),
+                                    &ready.budget,
+                                ) {
                                     Ok(crate::storage::build_cache::Publication::Uncacheable(
                                         _,
                                     )) => build_cache::warning(
@@ -1696,8 +1700,8 @@ impl<'probe> Engine<'probe> {
                     }
                     drop(cache_work);
                     drop(cache_scratch_charge.take());
-                    if let (Some(attempt), Some(bytes)) = (&mut cache_attempt, copied_bytes) {
-                        let _ = attempt.reservation.commit(bytes);
+                    if let (Some(attempt), Some(bytes)) = (&cache_attempt, copied_bytes) {
+                        attempt.commit_copy(bytes);
                     }
                     let built = BuildReport {
                         execution: Some(execution.plan.index),
@@ -2053,7 +2057,7 @@ impl<'probe> Engine<'probe> {
         drop(submitted_by_test);
         if let Some(mut request) = stress {
             if let Some(saver) = &mut request.saver {
-                saver.builds(&executions);
+                saver.builds(&executions, build.as_ref(), &details.roles);
             }
             // Even a caught adapter panic must produce a stress document.
             details.stress = Some(Box::new(stress::StressReport::new(request.schedule)));
@@ -3684,7 +3688,7 @@ pub(super) fn exceed(policy: CapPolicy) -> crate::supervisor::Exceed {
         CapPolicy::Discard => crate::supervisor::Exceed::Discard,
     }
 }
-async fn caught<T>(future: impl Future<Output = T>) -> Result<T, ()> {
+fn caught<T>(future: impl Future<Output = T>) -> impl Future<Output = Result<T, ()>> {
     let mut future = Box::pin(future);
     poll_fn(
         move |cx| match catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(cx))) {
@@ -3693,7 +3697,6 @@ async fn caught<T>(future: impl Future<Output = T>) -> Result<T, ()> {
             Err(_) => Poll::Ready(Err(())),
         },
     )
-    .await
 }
 /// Count the entries the plan can serialize, including skipped commands. A
 /// `cmd` job opens a `tests[]` entry for each run of consecutive commands

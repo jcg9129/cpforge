@@ -45,6 +45,7 @@ struct Program {
     origin: &'static str,
     content: [u8; 32],
     build_digest: Option<[u8; 32]>,
+    cache_key: Option<String>,
     root: Option<PathBuf>,
     files: Vec<(PathBuf, PathBuf)>, // absolute captured file, relative destination
 }
@@ -122,6 +123,7 @@ impl FailureSaver {
             },
             content: storage::facts::fingerprint::captured_content_fingerprint(&copies)?,
             build_digest: None,
+            cache_key: None,
             root: pending.map(|p| p.output_root().to_owned()),
             files: copies
                 .iter()
@@ -149,6 +151,7 @@ impl FailureSaver {
                 },
                 content: role.report.capture.content_sha256,
                 build_digest: None,
+                cache_key: None,
                 root: role
                     .pending_build
                     .as_ref()
@@ -195,23 +198,41 @@ impl FailureSaver {
         })
     }
 
-    pub(crate) fn builds(&mut self, executions: &[ExecutionReport]) {
+    pub(crate) fn builds(
+        &mut self,
+        executions: &[ExecutionReport],
+        candidate: Option<&crate::jobs::engine::BuildReport>,
+        roles: &[crate::report::RoleReport],
+    ) {
         for program in &mut self.programs {
             if program.origin != "built" {
                 continue;
             }
-            // Cache hits have no execution spec. The failure manifest still
-            // requires a build spec digest; neither the cache key nor the
-            // artefact digest is a substitute for that provenance.
-            program.build_digest = executions
-                .iter()
-                .find(|e| match e.plan.role {
-                    Role::Build => program.role == "candidate",
-                    Role::RoleBuild { role } => role.wire_token() == program.role,
-                    _ => false,
-                })
-                .and_then(|e| e.spec.as_ref())
-                .and_then(|s| s.digest);
+            let cache = if program.role == "candidate" {
+                candidate.and_then(|build| build.cache.as_ref())
+            } else {
+                roles
+                    .iter()
+                    .find(|role| role.role.wire_token() == program.role)
+                    .and_then(|role| role.build.as_ref())
+                    .and_then(|build| build.cache.as_ref())
+            };
+            program.cache_key = cache
+                .filter(|cache| cache.hit)
+                .map(|cache| cache.key.clone());
+            program.build_digest = if program.cache_key.is_some() {
+                None
+            } else {
+                executions
+                    .iter()
+                    .find(|e| match e.plan.role {
+                        Role::Build => program.role == "candidate",
+                        Role::RoleBuild { role } => role.wire_token() == program.role,
+                        _ => false,
+                    })
+                    .and_then(|e| e.spec.as_ref())
+                    .and_then(|s| s.digest)
+            };
         }
     }
 
@@ -667,8 +688,11 @@ impl FailureSaver {
             table["origin"] = value(program.origin);
             table["content_sha256"] = value(hex(&program.content));
             if program.origin == "built" {
-                table["spec_sha256"] =
-                    value(hex(&program.build_digest.ok_or(NotSavedReason::Io)?));
+                match (&program.build_digest, &program.cache_key) {
+                    (Some(digest), None) => table["spec_sha256"] = value(hex(digest)),
+                    (None, Some(key)) => table["cache_key"] = value(key.clone()),
+                    _ => return Err(NotSavedReason::Io),
+                }
             }
             let destination = staged.join("bin").join(program.role);
             let before = *retained;
