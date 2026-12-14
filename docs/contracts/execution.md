@@ -519,7 +519,10 @@ declaration or lowered `build_bytes` cannot authorise an oversized hit.
 Job destination I/O/reservation failure is infrastructure (10), not a
 corrupt-entry miss that retries endlessly. A cache read/publication failure
 falls back to a fresh job-local build with a warning; it never permits an
-unverified artefact to run. Cancellation stops lookup/copy/build normally.
+unverified artefact to run. A publication failure after a miss is not a
+read failure: that miss already built afresh in this invocation, and the
+verified job copy stays in use with a warning and no entry; nothing is
+rebuilt. Cancellation stops lookup/copy/build normally.
 
 **Artefact identity.** For a file, record byte count, mode and SHA-256 of
 the file used. For a directory record every directory (including empty

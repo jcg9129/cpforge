@@ -672,7 +672,8 @@ result = "passed"                  # optional: the judge's own result kind (repo
 [[build]]                          # one per role build or build-free / prebuilt role, in §3.1 build order
 role = "candidate"
 origin = "built"                   # "built" | "build_free" | "prebuilt"
-spec_sha256 = "…"                  # the build's spec digest; required for built roles, absent otherwise
+spec_sha256 = "…"                  # optional: the build's spec digest, for a built role whose build executed in this job
+cache_key = "…"                    # optional: the build-cache key (E §2.2), for a built role satisfied by a cache hit
 content_sha256 = "…"               # captured files of the role (report contract §4.4 roles[].capture.content_sha256)
 program = "bin/candidate"          # optional: the preserved program's directory; absent with `omitted`
 omitted = "too_large"              # optional: "too_large" | "job_cap" | "retention_budget" | "io"
@@ -689,6 +690,10 @@ sha256 = "…"
   (`out`, `err`, `judge`), a side (`transcript`) or a build role (`bin`);
   depth ≤ 16; ≤ 4 096 entries; no two paths with equal collision keys;
   `failure.toml` never listed.
+- `[[build]]` of a `built` role has exactly one of `spec_sha256` (its build
+  ran in the job) and `cache_key` (a hit, report contract §4.16
+  `cache.hit`; no build execution exists, E §2.2); `build_free` and
+  `prebuilt` roles have neither. Both are 64 lowercase hex characters.
 - **Preserved program** of a role (`bin/<role>/…`): a built role's
   validated artifact set (C §6.3, paths relative to the build's output
   root); a build-free role's captured files (paths as captured); a
