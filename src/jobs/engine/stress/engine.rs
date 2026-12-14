@@ -257,6 +257,7 @@ impl e::Context<'_> {
             builds_succeeded,
             clock,
         )?;
+        admission.save_slots = if shrink.is_some() { 2 } else { 1 };
         #[cfg(any(test, feature = "storage-test-hooks"))]
         {
             if !matches!(schedule, Schedule::Replay { .. }) {
@@ -273,6 +274,7 @@ impl e::Context<'_> {
         let mut shrinking: Option<ShrinkSearch> = None;
         let mut search_counters = None;
         let mut best_runs = Vec::new();
+        let mut best_publication: Option<Box<super::promotion::BestAttempt>> = None;
         let mut best_summary: Option<super::shrink::AttemptSummary> = None;
         let mut shrink_size = None;
         let mut attempt_counted = false;
@@ -320,9 +322,6 @@ impl e::Context<'_> {
                             iteration: Some(search.report.original.iteration),
                         };
                         report.shrink = Some(search.report.clone());
-                        self.events.offer(EventPayload::ShrinkFinished {
-                            shrink: Box::new(search.report.clone()),
-                        });
                         break;
                     }
                 }
@@ -336,9 +335,6 @@ impl e::Context<'_> {
                         search.report.stop = stop.reason.token();
                         search.report.elapsed = admission_at.saturating_sub(search.started);
                         report.shrink = Some(search.report.clone());
-                        self.events.offer(EventPayload::ShrinkFinished {
-                            shrink: Box::new(search.report.clone()),
-                        });
                     }
                     break;
                 }
@@ -977,6 +973,37 @@ impl e::Context<'_> {
                 }
             });
             drop(sessions);
+            let publication = (keep_best && saver.is_some()).then(|| {
+                Box::new(super::promotion::BestAttempt {
+                    iteration: super::promotion::SavingIteration {
+                        decision,
+                        size: shrink_size,
+                        candidate_verdict: super::shrink::candidate_verdict(decision),
+                        seed,
+                        seeds: delivered_seeds.clone(),
+                        start: match schedule {
+                            Schedule::Search { start_seed, .. } => start_seed,
+                            Schedule::Replay { seed, .. } => seed,
+                        },
+                        answer: if two_pass.is_some() {
+                            passes.oracle_success
+                        } else {
+                            interactive.is_none()
+                                && !invalid_answer
+                                && evidence.iter().any(|run| {
+                                    run.role == BatchRole::Brute
+                                        && run.class == RunClass::ExitedZero
+                                        && run.stdout_complete
+                                })
+                        },
+                        evidence: evidence.clone(),
+                    },
+                    runs: runs
+                        .iter()
+                        .map(RetirementRun::publication_snapshot)
+                        .collect(),
+                })
+            });
             let batch = RetirementBatch::new(runs, finalized_at)?;
             #[cfg(any(test, feature = "storage-test-hooks"))]
             let batch = if let Some(observer) = self.observer.cloned() {
@@ -1078,6 +1105,7 @@ impl e::Context<'_> {
                         }
                     }
                     best_runs.extend(result.kept);
+                    best_publication = publication;
                 }
                 if attempt_counted {
                     search.completed(
@@ -1171,6 +1199,7 @@ impl e::Context<'_> {
                 continue;
             }
             let id = FailureId {
+                shrunk: false,
                 epoch: self.sequence.0.clone(),
                 sequence: self.sequence.1,
                 iteration: k,
@@ -1217,6 +1246,7 @@ impl e::Context<'_> {
                             admission.clock.now(),
                         );
                         search.report.original_binaries = original.binaries;
+                        search.report.publication_binaries = original.binaries;
                         if let Some(problem) = self.problem {
                             search.report.original_path = problem
                                 .dir
@@ -1226,6 +1256,7 @@ impl e::Context<'_> {
                                 .join("failures")
                                 .join(original.id.to_string());
                         }
+                        search.report.publication_path = search.report.original_path.clone();
                         self.events.offer(EventPayload::ShrinkStarted {
                             from: tuple,
                             budget,
@@ -1257,6 +1288,33 @@ impl e::Context<'_> {
             // An injected executor may return only ready futures. Let event
             // consumers and cancellation producers run between retirements.
             tokio::task::yield_now().await;
+        }
+        if let Some(shrink) = &mut report.shrink {
+            if let (Some(saver), Some(best)) = (&mut saver, &best_publication) {
+                saver.child(shrink, &best.iteration, &best.runs);
+                report.binaries_bytes = saver.binaries_bytes;
+                for warning in saver.warnings() {
+                    e::warnings::push(details, warning);
+                }
+                let leftovers = saver.take_cleanup_failures();
+                if !leftovers.is_empty()
+                    && !matches!(
+                        report.stop.reason,
+                        StopReason::Infrastructure
+                            | StopReason::AdmissionClosed
+                            | StopReason::Cancelled
+                    )
+                {
+                    report.stop.reason = StopReason::CleanupFailed;
+                    shrink.stop = "cleanup_failed";
+                }
+                for path in leftovers {
+                    report.cleanup_failed.push(path);
+                }
+            }
+            self.events.offer(EventPayload::ShrinkFinished {
+                shrink: Box::new(shrink.clone()),
+            });
         }
         if unverified != 0 {
             e::warnings::push(

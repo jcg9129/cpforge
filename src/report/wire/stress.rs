@@ -105,13 +105,14 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
                     .join(failure.id.to_string());
                 obj([
                     ("kind", s("promoted")),
-                    ("path", rel(&path, 166)?),
+                    ("path", rel(&path, 168)?),
                     ("binaries", s(failure.binaries.token())),
                 ])
             }
         };
         Ok(obj([
             ("id", s(failure.id.to_string())),
+            ("original", Value::Null),
             ("iteration", u(failure.id.iteration)),
             ("seed", u(failure.seed)),
             ("class", s(failure.decision.class.token())),
@@ -218,6 +219,8 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
             v.replay.as_ref().map_or(Value::Null, |replay| {
                 obj([
                     ("of", s(&replay.of)),
+                    ("requested", s(&replay.requested)),
+                    ("resolved", s(&replay.of)),
                     ("original_class", s(&replay.original_class)),
                     ("reproduced", b(replay.reproduced)),
                     ("from_input", b(replay.from_input)),
@@ -278,21 +281,24 @@ pub(super) fn shrink(v: &ShrinkReport) -> Result<Value> {
     {
         return Err(Error("invalid shrink summary"));
     }
-    let publication = match v.best_attempt {
-        Some(attempt) => obj([
+    let publication = match v.publication {
+        SaveOutcome::Promoted => obj([
+            ("kind", s("promoted")),
+            ("path", rel(&v.publication_path, 168)?),
+            ("binaries", s(v.publication_binaries.token())),
+        ]),
+        SaveOutcome::Staged(reason) => obj([
             ("kind", s("not_promoted")),
-            ("reason", s("unsupported")),
-            ("path", s(format!("shrink/{attempt}.generator"))),
+            ("reason", s(reason.token())),
+            ("path", rel(&v.publication_path, 87)?),
             (
                 "message",
-                s("best evidence staged; publication is not implemented"),
+                s(format!("child publication failed: {}", reason.token())),
             ),
         ]),
-        None => obj([
-            ("kind", s("promoted")),
-            ("path", rel(&v.original_path, 166)?),
-            ("binaries", s(v.original_binaries.token())),
-        ]),
+        SaveOutcome::NotSaved(reason) => {
+            obj([("kind", s("not_saved")), ("reason", s(reason.token()))])
+        }
     };
     let value = obj([
         ("attempts", n(v.attempts)),
@@ -304,8 +310,10 @@ pub(super) fn shrink(v: &ShrinkReport) -> Result<Value> {
         ("original", s(v.original.to_string())),
         (
             "saved",
-            if v.best_attempt.is_none() {
-                s(v.original.to_string())
+            if v.publication == SaveOutcome::Promoted {
+                let mut id = v.original.clone();
+                id.shrunk = v.best_attempt.is_some();
+                s(id.to_string())
             } else {
                 Value::Null
             },

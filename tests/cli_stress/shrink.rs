@@ -16,7 +16,7 @@ fn configure(f: &Fixture, stress: &str) {
 }
 
 #[test]
-fn batch_shrink_keeps_original_and_stages_best() {
+fn batch_shrink_publishes_child_and_all_consumers_prefer_it() {
     let f = Fixture::new();
     configure(&f, "size={min=3,max=100}\nshrink=true\nshrink_seeds=0\n");
     let Some(doc) = f.search(&["--seed", "42", "--iterations", "1"], 1) else {
@@ -32,12 +32,36 @@ fn batch_shrink_keeps_original_and_stages_best() {
     assert_eq!(shrink["to"]["size"], "40");
     assert_eq!(shrink["attempts"], 11);
     assert_eq!(shrink["stop"], "schedule_exhausted");
-    assert_eq!(shrink["publication"]["kind"], "not_promoted");
-    assert!(shrink["saved"].is_null());
+    assert_eq!(shrink["publication"]["kind"], "promoted");
+    let original_id = shrink["original"].as_str().unwrap();
+    let child_id = format!("{original_id}-s");
+    assert_eq!(shrink["saved"], child_id);
+    assert_eq!(shrink["publication"]["binaries"], "all");
     let failures = f.path("problems/A/stress/failures");
-    assert_eq!(fs::read_dir(&failures).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&failures).unwrap().count(), 2);
     let original = failures.join(shrink["original"].as_str().unwrap());
     assert_eq!(fs::read(original.join("input")).unwrap(), b"100\n");
+    let original_manifest = fs::read(original.join("failure.toml")).unwrap();
+    let child = failures.join(&child_id);
+    super::verify_failure(&child);
+    let manifest: toml_edit::DocumentMut = fs::read_to_string(child.join("failure.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(manifest["size"].as_str(), Some("40"));
+    assert_eq!(manifest["iteration"].as_str(), Some("0"));
+    assert_eq!(manifest["shrunk_from"]["id"].as_str(), Some(original_id));
+    assert_eq!(manifest["shrunk_from"]["seed"].as_str(), Some("42"));
+    assert_eq!(manifest["shrunk_from"]["size"].as_str(), Some("100"));
+    assert_eq!(manifest["shrunk_from"]["input_bytes"].as_str(), Some("4"));
+    assert_eq!(manifest["shrink"]["attempt"].as_str(), Some("10"));
+    assert_eq!(manifest["shrink"]["attempts"].as_str(), Some("11"));
+    assert_eq!(fs::read(child.join("input")).unwrap(), b"40\n");
+    assert_eq!(fs::read(child.join("out").join("brute")).unwrap(), b"40\n");
+    assert_eq!(
+        fs::read(child.join("out").join("candidate")).unwrap(),
+        b"-1\n"
+    );
     let job = f
         .jobs()
         .into_iter()
@@ -53,6 +77,22 @@ fn batch_shrink_keeps_original_and_stages_best() {
         .unwrap(),
         b"40\n"
     );
+    for run in manifest["run"].as_array_of_tables().unwrap() {
+        let role = run["role"].as_str().unwrap();
+        let spec: Value = serde_json::from_slice(
+            &fs::read(
+                job.join("shrink")
+                    .join(format!("10.{role}"))
+                    .join("spec.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            run["spec_sha256"].as_str(),
+            Some(spec_digest::published_spec_digest(&spec).as_str())
+        );
+    }
     let entries: Vec<_> = fs::read_dir(job.join("shrink"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -76,17 +116,100 @@ fn batch_shrink_keeps_original_and_stages_best() {
             }
         }
     }
-    let replay = f.run(
-        &[
-            "stress",
-            "--replay",
-            shrink["original"].as_str().unwrap(),
-            "--json",
-        ],
-        1,
+    let human = f.run(&["stress", "ls"], 0);
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains(original_id) && human.contains(&child_id));
+    let listing = f.run(&["stress", "ls", "--json"], 0);
+    let listing = wire::read::read_json(&listing.stdout).unwrap();
+    assert_eq!(listing["entries"].as_array().unwrap().len(), 2);
+    assert!(
+        listing["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["state"] == "valid")
     );
-    let replay = wire::read::read_json(&replay.stdout).unwrap();
-    assert!(replay["stress"]["shrink"].is_null());
+    for selector in ["--replay", "--replay-binaries"] {
+        for requested in [original_id, child_id.as_str()] {
+            let output = f.run(&["stress", selector, requested, "--json"], 1);
+            let replay = wire::read::read_json(&output.stdout).unwrap();
+            assert!(replay["stress"]["shrink"].is_null());
+            assert_eq!(replay["stress"]["replay"]["requested"], requested);
+            assert_eq!(replay["stress"]["replay"]["resolved"], child_id);
+            let replay_job = f
+                .jobs()
+                .into_iter()
+                .find(|job| job.file_name().unwrap() == replay["job"]["id"].as_str().unwrap())
+                .unwrap();
+            assert_eq!(
+                fs::read(replay_job.join("inputs").join("replay").join("input")).unwrap(),
+                b"40\n"
+            );
+            assert_eq!(replay["stress"]["runs"], "2");
+        }
+    }
+    f.run(&["test", "add", "--from-stress", original_id], 0);
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-1.in")).unwrap(),
+        b"40\n"
+    );
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-1.ans")).unwrap(),
+        b"40\n"
+    );
+    // A valid manifest with mismatched provenance and a malformed manifest both
+    // refuse every consumer before admission or test publication.
+    let child_manifest = fs::read(child.join("failure.toml")).unwrap();
+    for corruption in ["hash", "malformed", "payload", "missing"] {
+        match corruption {
+            "hash" => super::replay::edit_manifest(&child, |doc| {
+                doc["shrunk_from"]["input_sha256"] = toml_edit::value("0".repeat(64))
+            }),
+            "malformed" => fs::write(child.join("failure.toml"), b"invalid [").unwrap(),
+            "payload" => fs::write(child.join("input"), b"bad").unwrap(),
+            "missing" => fs::remove_file(child.join("failure.toml")).unwrap(),
+            _ => unreachable!(),
+        }
+        for selector in ["--replay", "--replay-binaries"] {
+            f.run(&["stress", selector, original_id, "--json"], 8);
+        }
+        f.run(&["test", "add", "--from-stress", original_id], 8);
+        fs::write(child.join("failure.toml"), &child_manifest).unwrap();
+        fs::write(child.join("input"), b"40\n").unwrap();
+        assert!(!f.path("problems/A/tests/stress-2.in").exists());
+    }
+    #[cfg(unix)]
+    {
+        fs::remove_file(child.join("failure.toml")).unwrap();
+        std::os::unix::fs::symlink(original.join("failure.toml"), child.join("failure.toml"))
+            .unwrap();
+        for selector in ["--replay", "--replay-binaries"] {
+            f.run(&["stress", selector, original_id, "--json"], 8);
+        }
+        f.run(&["test", "add", "--from-stress", original_id], 8);
+        fs::remove_file(child.join("failure.toml")).unwrap();
+        fs::write(child.join("failure.toml"), &child_manifest).unwrap();
+    }
+    fs::remove_dir_all(&child).unwrap();
+    for selector in ["--replay", "--replay-binaries"] {
+        let output = f.run(&["stress", selector, original_id, "--json"], 1);
+        let replay = wire::read::read_json(&output.stdout).unwrap();
+        assert_eq!(replay["stress"]["replay"]["requested"], original_id);
+        assert_eq!(replay["stress"]["replay"]["resolved"], original_id);
+    }
+    f.run(&["test", "add", "--from-stress", original_id], 0);
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-2.in")).unwrap(),
+        b"100\n"
+    );
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-2.ans")).unwrap(),
+        b"100\n"
+    );
+    assert_eq!(
+        fs::read(original.join("failure.toml")).unwrap(),
+        original_manifest
+    );
 }
 
 #[test]
@@ -279,4 +402,116 @@ shell={interpreter=['sh','-c'],script='exec python3 "$1" "$2" "$3"',args=['{sour
     );
     let doc = f.search(&["--seed", "42", "--iterations", "1"], 0).unwrap();
     assert_eq!(doc["stress"]["classes"][0]["class"], "passed");
+}
+
+#[test]
+fn child_publication_collision_reports_staging_and_keeps_original() {
+    let f = Fixture::new();
+    configure(&f, "size={min=3,max=100}\nshrink=true\nshrink_seeds=0\n");
+    let id = "f-0123456789abcdef0123456789abcdef-0-0";
+    let child_id = format!("{id}-s");
+    let child = f.path("problems/A/stress/failures").join(&child_id);
+    fs::create_dir_all(&child).unwrap();
+    fs::write(child.join("sentinel"), b"kept").unwrap();
+    let Some(doc) = f.search(&["--seed", "42", "--iterations", "1"], 1) else {
+        return;
+    };
+    let shrink = &doc["stress"]["shrink"];
+    assert!(shrink["saved"].is_null());
+    assert_eq!(shrink["publication"]["kind"], "not_promoted");
+    assert_eq!(shrink["publication"]["reason"], "exists");
+    assert!(
+        shrink["publication"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("exists")
+    );
+    let staged = shrink["publication"]["path"]
+        .as_str()
+        .unwrap()
+        .split('/')
+        .fold(f.jobs()[0].clone(), |path, part| path.join(part));
+    super::verify_failure(&staged);
+    assert_eq!(fs::read(staged.join("input")).unwrap(), b"40\n");
+    assert_eq!(fs::read(child.join("sentinel")).unwrap(), b"kept");
+    let original = f.path("problems/A/stress/failures").join(id);
+    assert_eq!(fs::read(original.join("input")).unwrap(), b"100\n");
+    // A present incomplete child is an error, never a fallback replay source.
+    f.run(&["stress", "--replay", id, "--json"], 8);
+    fs::remove_dir_all(child).unwrap();
+    let output = f.run(&["stress", "--replay", id, "--json"], 1);
+    assert_eq!(
+        wire::read::read_json(&output.stdout).unwrap()["stress"]["replay"]["resolved"],
+        id
+    );
+}
+
+#[cfg(all(unix, feature = "storage-test-hooks"))]
+#[test]
+fn interrupted_child_publication_exposes_only_committed_complete_failures() {
+    for point in ["stress.failure_staged#2", "dir_noclobber.renamed#2"] {
+        let f = Fixture::new();
+        configure(&f, "size={min=3,max=100}\nshrink=true\nshrink_seeds=0\n");
+        f.program("main.py", "print(-1)\n");
+        let args = [
+            "stress",
+            "--json",
+            "--seed",
+            "42",
+            "--iterations",
+            "1",
+            "--shrink-attempts",
+            "1",
+        ];
+        let output = Fixture::finish_output(f.start(&args, &[("CPF_STORAGE_CRASH_AT", point)]));
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(&format!("CPF-CRASH-AT {point}")),
+            "{output:?}"
+        );
+        let id = "f-0123456789abcdef0123456789abcdef-0-0";
+        let child_id = format!("{id}-s");
+        let failures = f.path("problems/A/stress/failures");
+        let original = failures.join(id);
+        super::verify_failure(&original);
+        let before = fs::read(original.join("failure.toml")).unwrap();
+        let committed = point.starts_with("dir_noclobber");
+        let child = failures.join(&child_id);
+        assert_eq!(child.exists(), committed);
+        let listing = f.run(&["stress", "ls", "--json"], 0);
+        let listing = wire::read::read_json(&listing.stdout).unwrap();
+        assert_eq!(
+            listing["entries"].as_array().unwrap().len(),
+            if committed { 2 } else { 1 }
+        );
+        assert!(
+            listing["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry["state"] == "valid")
+        );
+        if committed {
+            super::verify_failure(&child);
+        }
+        for selector in ["--replay", "--replay-binaries"] {
+            let output = f.run(&["stress", selector, id, "--json"], 1);
+            let replay = wire::read::read_json(&output.stdout).unwrap();
+            assert_eq!(
+                replay["stress"]["replay"]["resolved"],
+                if committed { child_id.as_str() } else { id }
+            );
+        }
+        f.run(&["test", "add", "--from-stress", id], 0);
+        let expected: &[u8] = if committed { b"3\n" } else { b"100\n" };
+        assert_eq!(
+            fs::read(f.path("problems/A/tests/stress-1.in")).unwrap(),
+            expected
+        );
+        assert_eq!(
+            fs::read(f.path("problems/A/tests/stress-1.ans")).unwrap(),
+            expected
+        );
+        assert_eq!(fs::read(original.join("failure.toml")).unwrap(), before);
+    }
 }

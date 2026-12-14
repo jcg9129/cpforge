@@ -8,7 +8,7 @@ fn id(doc: &Value) -> &str {
 fn failure(f: &Fixture, id: &str) -> PathBuf {
     f.path("problems/A/stress/failures").join(id)
 }
-fn edit_manifest(path: &Path, change: impl FnOnce(&mut DocumentMut)) {
+pub(super) fn edit_manifest(path: &Path, change: impl FnOnce(&mut DocumentMut)) {
     let manifest = path.join("failure.toml");
     let mut doc: DocumentMut = fs::read_to_string(&manifest).unwrap().parse().unwrap();
     change(&mut doc);

@@ -999,8 +999,11 @@ configured shrink plus keep-going is 7). `--shrink-attempts` is 1..1000.
 A committed improvement has id `<original-id>-s`, with `shrunk_from`
 pointing to the immutable original. Ordinary replay and `test add
 --from-stress` given the original id prefer its verified committed shrunk
-sibling; malformed children refuse (8). Both ids are listed. Cancellation
-or publication failure never loses the original.
+sibling. An absent sibling falls back to the original; an unreadable,
+malformed or mismatched sibling refuses (8). A `-s` id selects that child
+directly. Replay reports both requested and resolved ids, and `stress ls`
+lists both directories separately. Cancellation or publication failure
+keeps the original; a failed publication reports the staged best and error.
 
 `cpf stress ls` lists the saved failures with their class, reason,
 iteration and seed; `--json` writes the `stress_failures` document

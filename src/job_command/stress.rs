@@ -376,6 +376,7 @@ pub(super) fn prepare_request(
 
 /// Metadata is classified once, after the platform boundary and before admission.
 pub(super) struct ReplaySource {
+    requested: String,
     directory: PathBuf,
     failure: Box<crate::storage::stress_failures::Failure>,
     pub(super) binaries: bool,
@@ -411,6 +412,7 @@ impl ReplaySource {
             )));
         }
         Ok(Box::new(Self {
+            requested: id.to_owned(),
             directory,
             failure,
             binaries,
@@ -456,6 +458,7 @@ impl ReplaySource {
     fn report(&self) -> crate::jobs::engine::stress::ReplayReport {
         crate::jobs::engine::stress::ReplayReport {
             of: self.failure.id.clone(),
+            requested: self.requested.clone(),
             original_class: self.failure.class.clone(),
             reproduced: false,
             from_input: self.failure.class != "generator_failure",

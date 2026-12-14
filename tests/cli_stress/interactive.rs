@@ -539,3 +539,87 @@ fn interactive_direct_and_relay_sessions_deliver_argv_or_no_seeds() {
         );
     }
 }
+
+#[test]
+fn shrunk_child_preserves_every_delivered_seed_and_best_session_run() {
+    let f = Fixture::new();
+    configure(&f, true, true);
+    let interpreter = if cfg!(windows) { "python" } else { "python3" };
+    f.write("cpforge.toml", &format!("schema=1\n[languages.sized_generator]\nsources=['gen.py']\nbuild=false\n[languages.sized_generator.run]\nargv=['{interpreter}', '{{source}}', '{{size}}']\n"));
+    let problem = f.path("problems/A/problem.toml");
+    let mut text = fs::read_to_string(&problem).unwrap().replace(
+        "sources = ['gen.py'], language = 'python'",
+        "sources = ['gen.py'], language = 'sized_generator'",
+    );
+    text.push_str("size={min=1,max=2}\nshrink=true\nshrink_seeds=1\n");
+    fs::write(problem, text).unwrap();
+    // Encoding both arguments in one integer keeps the ordinary validator and
+    // interactor intact. Only the candidate follow-up checker rejects it.
+    f.program(
+        "gen.py",
+        "import sys\nprint(int(sys.argv[1])*10**20+int(sys.argv[-1]))\n",
+    );
+    f.program("checker.py", r#"import pathlib,sys
+size,seed=divmod(int(pathlib.Path(sys.argv[1]).read_text()),10**20)
+reject='brute_checker' not in sys.argv[2] and (size==2 or seed!=0)
+pathlib.Path(sys.argv[4]).write_text("<result outcome='"+('wrong-answer' if reject else 'accepted')+"'/>")
+sys.exit(1 if reject else 0)
+"#);
+    let Some(doc) = f.search(&["--seed", "0", "--iterations", "1"], 1) else {
+        return;
+    };
+    let shrink = &doc["stress"]["shrink"];
+    assert_eq!(shrink["attempts"], 2);
+    assert_eq!(shrink["best_attempt"], 1);
+    assert_eq!(shrink["publication"]["kind"], "promoted");
+    let id = shrink["original"].as_str().unwrap();
+    let child_id = shrink["saved"].as_str().unwrap();
+    let path = failure_dir(&f, child_id);
+    let manifest = super::verify_failure(&path);
+    let generator_seed = shrink["to"]["seed"]
+        .as_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert_ne!(generator_seed, 0);
+    assert_eq!(
+        manifest["seeds"]["generator"].as_str(),
+        Some(generator_seed.to_string().as_str())
+    );
+    assert_eq!(manifest["shrink"]["attempt"].as_str(), Some("1"));
+    assert_eq!(manifest["shape"].as_str(), Some("interactive"));
+    let mut seeds = Vec::new();
+    for role in ["interactor", "solution"] {
+        let expected =
+            cpforge::jobs::engine::stress::derived_seed(role, generator_seed).to_string();
+        assert_eq!(manifest["seeds"][role].as_str(), Some(expected.as_str()));
+        seeds.push(expected);
+    }
+    let job = f
+        .jobs()
+        .into_iter()
+        .find(|job| job.file_name().unwrap() == doc["job"]["id"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(manifest["run"].as_array_of_tables().unwrap().len(), 8);
+    for run in manifest["run"].as_array_of_tables().unwrap() {
+        let role = run["role"].as_str().unwrap();
+        let spec: Value = serde_json::from_slice(
+            &fs::read(
+                job.join("shrink")
+                    .join(format!("1.{role}"))
+                    .join("spec.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            run["spec_sha256"].as_str(),
+            Some(spec_digest::published_spec_digest(&spec).as_str())
+        );
+    }
+    for binaries in [false, true] {
+        let replay = replay_seeds(&f, id, binaries, 1, [&seeds[0], &seeds[1]]);
+        assert_eq!(replay["stress"]["replay"]["requested"], id);
+        assert_eq!(replay["stress"]["replay"]["resolved"], child_id);
+    }
+}

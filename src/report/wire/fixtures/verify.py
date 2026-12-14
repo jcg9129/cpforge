@@ -504,9 +504,9 @@ def stress_member(binary=False):
     aggregate = dict([("class", TOKEN), ("count", U64), ("first", dict(iteration=U64, seed=U64)), ("diagnostics", [diag] * 16), ("diagnostics_dropped", U32)])
     run = dict([("role", TOKEN), ("class", cls()), ("record", dict(digest=HEX, path="x" * 64, error=persist()))])
     saved = dict(kind="not_promoted", reason=TOKEN, path="x" * 85, message=TEXT)
-    ref = dict([("id", FID), ("iteration", U64), ("seed", U64), ("class", TOKEN), ("role", TOKEN), ("reason", TOKEN), ("saved", saved), ("runs", [run] * 8)])
+    ref = dict([("id", FID), ("original", FID), ("iteration", U64), ("seed", U64), ("class", TOKEN), ("role", TOKEN), ("reason", TOKEN), ("saved", saved), ("runs", [run] * 8)])
     timing = dict(role=TOKEN, runs=U64, wall_us=dict(min=U64, max=U64, total=U64))
-    member = dict([("mode", TOKEN), ("shape", TOKEN), ("seeds", dict(start=U64, last=U64)), ("budget", dict(iterations=U64, time_us=U64)), ("stop", dict(reason=TOKEN, iteration=U64)), ("iterations", dict(admitted=U64, retired=U64, saved=U32, promoted=U32, not_saved=U64)), ("runs", U64), ("captured_bytes", U64), ("binaries_bytes", U64), ("classes", [aggregate] * 8), ("failures", [ref] * 20), ("failures_dropped", U64), ("timing", [timing] * 8), ("replay", dict(of=FID, original_class=TOKEN, reproduced=False, from_input=False, binaries=False)), ("cleanup_failed", dict(paths=[native(256, binary)] * 16, paths_dropped=U32))])
+    member = dict([("mode", TOKEN), ("shape", TOKEN), ("seeds", dict(start=U64, last=U64)), ("budget", dict(iterations=U64, time_us=U64)), ("stop", dict(reason=TOKEN, iteration=U64)), ("iterations", dict(admitted=U64, retired=U64, saved=U32, promoted=U32, not_saved=U64)), ("runs", U64), ("captured_bytes", U64), ("binaries_bytes", U64), ("classes", [aggregate] * 8), ("failures", [ref] * 20), ("failures_dropped", U64), ("timing", [timing] * 8), ("replay", dict(of=FID, requested=FID, resolved=FID, original_class=TOKEN, reproduced=False, from_input=False, binaries=False)), ("cleanup_failed", dict(paths=[native(256, binary)] * 16, paths_dropped=U32))])
     return member, [("StressDiag", diag, 2401, 2401), ("class aggregate", aggregate, 38631, 38631), ("failure run", run, 1681, 1681), ("failure ref", ref, 14186, 14186), ("stress member", member, 605717, 606208)]
 
 
@@ -558,9 +558,13 @@ def verify_shrinking():
     shrink = dict(attempts=1000, budget=dict(attempts=1000, time_us=U64, extra_seeds=64),
                   **{"from": original, "to": best}, stop="admission_closed", elapsed_us=U64,
                   original=FID, saved=None, best_attempt=999, summaries="shrink/",
-                  publication=dict(kind="not_promoted", reason="unsupported",
-                                   path="shrink/999.generator", message=TEXT))
+                  publication=dict(kind="not_promoted", reason="io",
+                                   path="failures/" + FID + "-s", message=TEXT))
     assert len(encode(shrink)) <= 2048
+    committed = dict(shrink, saved=FID + "-s", publication=dict(kind="promoted",
+                     path="problems/" + "p" * 64 + "/stress/failures/" + FID + "-s", binaries="partial"))
+    assert len(encode(committed)) <= 2048
+    assert len(encode(FID + "-s")) == 80
     roles = ["generator", "validator", "brute_run1", "brute_bridge", "brute_run2", "brute_checker",
              "candidate_run1", "candidate_bridge", "candidate_run2", "candidate_checker"]
     runs = [dict(role=role, **{"class": "nonzero_exit" if role == "candidate_checker" else "exited_zero"},

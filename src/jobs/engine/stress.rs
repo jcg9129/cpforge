@@ -578,6 +578,7 @@ pub struct StressAdmission<T> {
     counters: StressCounters,
     live: bool,
     shrink: bool,
+    save_slots: u64,
     #[cfg(any(test, feature = "storage-test-hooks"))]
     observer: Option<Observer>,
 }
@@ -615,6 +616,7 @@ impl<T: Clone> StressAdmission<T> {
             counters: StressCounters::default(),
             live: false,
             shrink: false,
+            save_slots: 1,
             #[cfg(any(test, feature = "storage-test-hooks"))]
             observer: None,
         })
@@ -983,7 +985,11 @@ impl<'a, T: Clone> LiveIteration<'a, T> {
         let disposition = if matches!(self.owner.schedule, Schedule::Replay { .. }) {
             Disposition::Keep
         } else if class.failing() {
-            if earlier_failures < SAVE_ATTEMPTS {
+            if earlier_failures
+                .checked_add(1)
+                .and_then(|count| count.checked_mul(self.owner.save_slots))
+                .is_some_and(|slots| slots <= SAVE_ATTEMPTS)
+            {
                 Disposition::Save
             } else {
                 Disposition::Count

@@ -1199,6 +1199,7 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
         .collect::<Vec<_>>();
     let failure = FailureRef {
         id: FailureId {
+            shrunk: false,
             epoch: crate::storage::job::Epoch::parse(&"f".repeat(32)).unwrap(),
             sequence: u64::MAX,
             iteration: u64::MAX,
@@ -1246,6 +1247,9 @@ fn actual_stress_member_at_its_caps_fits_its_row_and_rejects_more() {
                 .join("failures")
                 .join(failure.id.to_string()),
             original_binaries: Binaries::None,
+            publication: e::stress::SaveOutcome::Staged(e::stress::NotPromotedReason::Io),
+            publication_path: PathBuf::from("shrink").join("999.generator"),
+            publication_binaries: e::stress::Binaries::None,
         }),
         interactive: false,
         two_pass: true,
@@ -1504,7 +1508,7 @@ fn document_kind_maxima_and_submit_reservation() {
             (
                 "id",
                 s(format!(
-                    "f-{}-18446744073709551615-18446744073709551615",
+                    "f-{}-18446744073709551615-18446744073709551615-s",
                     "f".repeat(32)
                 )),
             ),
@@ -1517,6 +1521,7 @@ fn document_kind_maxima_and_submit_reservation() {
             ("created_at", s("9999-12-31T23:59:59.999Z")),
             ("binaries", tok()),
         ]);
+        bounded(&entry, 1536).unwrap();
         let failures = document(
             "stress_failures",
             "windows",

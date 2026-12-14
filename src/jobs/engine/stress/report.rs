@@ -12,6 +12,7 @@ pub struct FailureId {
     pub epoch: Epoch,
     pub sequence: u64,
     pub iteration: u64,
+    pub shrunk: bool,
 }
 impl FailureId {
     pub fn parse(value: &str) -> Result<Self, &'static str> {
@@ -33,19 +34,29 @@ impl FailureId {
         };
         let sequence = number(fields.next())?;
         let iteration = number(fields.next())?;
-        if fields.next().is_some() {
-            return Err("extra failure id field");
-        }
+        let shrunk = match fields.next() {
+            None => false,
+            Some("s") if fields.next().is_none() => true,
+            _ => return Err("extra failure id field"),
+        };
         Ok(Self {
             epoch,
             sequence,
             iteration,
+            shrunk,
         })
     }
 }
 impl std::fmt::Display for FailureId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "f-{}-{}-{}", self.epoch, self.sequence, self.iteration)
+        write!(
+            f,
+            "f-{}-{}-{}{}",
+            self.epoch,
+            self.sequence,
+            self.iteration,
+            if self.shrunk { "-s" } else { "" }
+        )
     }
 }
 
@@ -106,6 +117,7 @@ pub struct FailureRef {
 #[derive(Clone, Debug)]
 pub struct ReplayReport {
     pub of: String,
+    pub requested: String,
     pub original_class: String,
     pub reproduced: bool,
     pub from_input: bool,
@@ -269,12 +281,24 @@ impl StressReport {
                 shrink.attempts,
                 shrink.stop
             ));
-            lines.push(match shrink.best_attempt {
-                Some(attempt) => format!(
-                    "original: {}; best staged: shrink/{attempt}.generator/",
-                    shrink.original
-                ),
-                None => format!("original/best saved: {}", shrink.original),
+            lines.push(match shrink.publication {
+                SaveOutcome::Promoted => {
+                    let mut best = shrink.original.clone();
+                    best.shrunk = shrink.best_attempt.is_some();
+                    format!("original: {}; best saved: {best}", shrink.original)
+                }
+                outcome => {
+                    let reason = match outcome {
+                        SaveOutcome::Staged(reason) => reason.token(),
+                        SaveOutcome::NotSaved(reason) => reason.token(),
+                        SaveOutcome::Promoted => unreachable!(),
+                    };
+                    format!(
+                        "original: {}; best staged: {}; publication failed: {reason}",
+                        shrink.original,
+                        shrink.publication_path.display()
+                    )
+                }
             });
         }
         for failure in &self.failures {
@@ -319,7 +343,8 @@ impl StressReport {
                 .find(|c| self.counters.classes[c.index()] != 0)
                 .map_or("none", IterationClass::token);
             lines.push(format!(
-                "replay {}: {} (saved {}, replay {current})",
+                "replay {} -> {}: {} (saved {}, replay {current})",
+                replay.requested,
                 replay.of,
                 if replay.reproduced {
                     "reproduced"

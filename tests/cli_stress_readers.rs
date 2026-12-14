@@ -1072,3 +1072,268 @@ fn isolated_listing_json_closed_stdout() {
     assert!(!f.path(".cpforge/runs").exists());
     assert!(!f.path(".cpforge/lock").exists());
 }
+
+fn manifest_argv(parts: &[&str]) -> toml_edit::Item {
+    let mut argv = toml_edit::Array::new();
+    for part in parts {
+        let mut native = toml_edit::InlineTable::new();
+        native.insert("utf8", toml_edit::Value::from(*part));
+        argv.push(toml_edit::Value::InlineTable(native));
+    }
+    toml_edit::Item::Value(toml_edit::Value::Array(argv))
+}
+
+/// A complete old-compatible original and child, with distinct payloads and an
+/// extra attempt seed. The manifest's iteration stays the original's number.
+fn saved_pair(f: &Fixture, sequence: u64, iteration: u64) -> (PathBuf, PathBuf) {
+    let old = f.failure(sequence);
+    let id = format!("f-0123456789abcdef0123456789abcdef-{sequence}-{iteration}");
+    let original = old.with_file_name(&id);
+    if original != old {
+        fs::rename(old, &original).unwrap();
+    }
+    edit(&original, |doc| {
+        doc["id"] = value(id.clone());
+        doc["iteration"] = value(iteration.to_string());
+        doc["start_seed"] = value("0");
+        doc["seeds"]["generator"] = value(iteration.to_string());
+        doc["size"] = value("100");
+        doc["candidate_verdict"] = value("wrong_answer");
+        doc["class"] = value("candidate_failure");
+        doc["role"] = value("candidate");
+        doc["reason"] = value("token_mismatch");
+        doc["answer"] = value("out/brute");
+        let runs = doc["run"].as_array_of_tables_mut().unwrap();
+        runs.get_mut(0).unwrap()["class"] = value("exited_zero");
+        runs.get_mut(0).unwrap()["argv"] =
+            manifest_argv(&["/usr/bin/python3", "/gen.py", "100", &iteration.to_string()]);
+        let template = runs.get(0).unwrap().clone();
+        for (role, stage) in [("brute", "brute"), ("candidate", "run")] {
+            let mut run = template.clone();
+            run["role"] = value(role);
+            run["stage"] = value(stage);
+            run["argv"] = manifest_argv(&["/usr/bin/python3", &format!("/{role}.py")]);
+            runs.push(run);
+        }
+        let builds = doc["build"].as_array_of_tables_mut().unwrap();
+        let mut brute = builds.get(1).unwrap().clone();
+        brute["role"] = value("brute");
+        builds.push(brute);
+        let files = doc["file"].as_array_of_tables_mut().unwrap();
+        let mut answer = files.get(0).unwrap().clone();
+        answer["path"] = value("out/brute");
+        files.push(answer);
+    });
+    fs::create_dir(original.join("out")).unwrap();
+    fs::write(original.join("out").join("brute"), b"x").unwrap();
+    let child = original.with_file_name(format!("{id}-s"));
+    fs::create_dir(&child).unwrap();
+    fs::create_dir(child.join("out")).unwrap();
+    fs::write(child.join("input"), b"y").unwrap();
+    fs::write(child.join("out").join("brute"), b"y").unwrap();
+    fs::copy(original.join("failure.toml"), child.join("failure.toml")).unwrap();
+    edit(&child, |doc| {
+        use sha2::{Digest, Sha256};
+        doc["id"] = value(format!("{id}-s"));
+        doc["size"] = value("1");
+        doc["seeds"]["generator"] = value("999");
+        doc["run"]
+            .as_array_of_tables_mut()
+            .unwrap()
+            .get_mut(0)
+            .unwrap()["argv"] = manifest_argv(&["/usr/bin/python3", "/gen.py", "1", "999"]);
+        let mut from = toml_edit::Table::new();
+        from["id"] = value(id.clone());
+        from["seed"] = value(iteration.to_string());
+        from["size"] = value("100");
+        from["input_bytes"] = value("1");
+        from["input_sha256"] = value(format!("{:x}", Sha256::digest(b"x")));
+        doc["shrunk_from"] = toml_edit::Item::Table(from);
+        let mut shrink = toml_edit::Table::new();
+        shrink["attempt"] = value("1");
+        shrink["attempts"] = value("2");
+        shrink["stop"] = value("schedule_exhausted");
+        shrink["elapsed_us"] = value("10");
+        doc["shrink"] = toml_edit::Item::Table(shrink);
+        for file in doc["file"].as_array_of_tables_mut().unwrap().iter_mut() {
+            file["sha256"] = value(format!("{:x}", Sha256::digest(b"y")));
+        }
+    });
+    (original, child)
+}
+
+#[test]
+fn shrunk_reader_roundtrip_maximum_id_and_portable_import_preference() {
+    let f = Fixture::new();
+    let (original, child) = saved_pair(&f, u64::MAX, u64::MAX);
+    let original_id = original.file_name().unwrap().to_str().unwrap();
+    let child_id = child.file_name().unwrap().to_str().unwrap();
+    assert_eq!(serde_json::to_vec(child_id).unwrap().len(), 80);
+    let listing = f.listing();
+    let rows = listing["entries"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row["state"], "valid", "{row}");
+        assert!(serde_json::to_vec(row).unwrap().len() <= 1536);
+    }
+    let before = fs::read(original.join("failure.toml")).unwrap();
+    for requested in [original_id, child_id] {
+        f.run(
+            &["test", "add", "--problem", "A", "--from-stress", requested],
+            0,
+        );
+    }
+    for n in [1, 2] {
+        assert_eq!(
+            fs::read(f.path(&format!("problems/A/tests/stress-{n}.in"))).unwrap(),
+            b"y"
+        );
+        assert_eq!(
+            fs::read(f.path(&format!("problems/A/tests/stress-{n}.ans"))).unwrap(),
+            b"y"
+        );
+    }
+    let manifest = fs::read(child.join("failure.toml")).unwrap();
+    for defect in ["hash", "id", "malformed", "missing", "payload"] {
+        match defect {
+            "hash" => edit(&child, |doc| {
+                doc["shrunk_from"]["input_sha256"] = value("0".repeat(64))
+            }),
+            "id" => edit(&child, |doc| {
+                doc["shrunk_from"]["id"] = value("f-0123456789abcdef0123456789abcdef-0-0")
+            }),
+            "malformed" => fs::write(child.join("failure.toml"), "invalid [").unwrap(),
+            "missing" => fs::remove_file(child.join("failure.toml")).unwrap(),
+            "payload" => fs::write(child.join("input"), "z").unwrap(),
+            _ => unreachable!(),
+        }
+        f.run(
+            &[
+                "test",
+                "add",
+                "--problem",
+                "A",
+                "--from-stress",
+                original_id,
+            ],
+            8,
+        );
+        assert!(!f.path("problems/A/tests/stress-3.in").exists());
+        fs::write(child.join("failure.toml"), &manifest).unwrap();
+        fs::write(child.join("input"), b"y").unwrap();
+    }
+    fs::remove_file(child.join("failure.toml")).unwrap();
+    if link_file(&original.join("failure.toml"), &child.join("failure.toml")) {
+        f.run(
+            &[
+                "test",
+                "add",
+                "--problem",
+                "A",
+                "--from-stress",
+                original_id,
+            ],
+            8,
+        );
+        fs::remove_file(child.join("failure.toml")).unwrap();
+    }
+    fs::write(child.join("failure.toml"), &manifest).unwrap();
+    // A child requested directly remains usable without its original.
+    let hidden = original.with_file_name("original-hidden");
+    fs::rename(&original, &hidden).unwrap();
+    f.run(
+        &["test", "add", "--problem", "A", "--from-stress", child_id],
+        0,
+    );
+    fs::rename(hidden, &original).unwrap();
+    fs::remove_dir_all(child).unwrap();
+    f.run(
+        &[
+            "test",
+            "add",
+            "--problem",
+            "A",
+            "--from-stress",
+            original_id,
+        ],
+        0,
+    );
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-4.in")).unwrap(),
+        b"x"
+    );
+    assert_eq!(
+        fs::read(f.path("problems/A/tests/stress-4.ans")).unwrap(),
+        b"x"
+    );
+    assert_eq!(fs::read(original.join("failure.toml")).unwrap(), before);
+}
+
+#[test]
+fn shrunk_metadata_rejects_invalid_tables_counts_and_recursive_ids() {
+    let f = Fixture::new();
+    let (original, child) = saved_pair(&f, 1, 0);
+    let manifest = fs::read(child.join("failure.toml")).unwrap();
+    for defect in [
+        "from",
+        "shrink",
+        "attempt",
+        "attempts",
+        "stop",
+        "elapsed",
+        "size",
+        "verdict",
+        "unknown",
+        "same_size",
+        "wrong_verdict",
+        "input",
+    ] {
+        edit(&child, |doc| match defect {
+            "from" => {
+                doc.remove("shrunk_from");
+            }
+            "shrink" => {
+                doc.remove("shrink");
+            }
+            "attempt" => doc["shrink"]["attempt"] = value("2"),
+            "attempts" => doc["shrink"]["attempts"] = value("1001"),
+            "stop" => doc["shrink"]["stop"] = value("minimal"),
+            "elapsed" => doc["shrink"]["elapsed_us"] = value(10),
+            "size" => {
+                doc.remove("size");
+            }
+            "verdict" => {
+                doc.remove("candidate_verdict");
+            }
+            "unknown" => doc["shrunk_from"]["other"] = value("0"),
+            "same_size" => doc["size"] = value("100"),
+            "wrong_verdict" => doc["candidate_verdict"] = value("scored"),
+            "input" => {
+                doc["file"]
+                    .as_array_of_tables_mut()
+                    .unwrap()
+                    .get_mut(0)
+                    .unwrap()["path"] = value("err/generator");
+            }
+            _ => unreachable!(),
+        });
+        let listing = f.listing();
+        assert_eq!(
+            listing["entries"][1]["state"], "malformed",
+            "{defect}: {listing}"
+        );
+        fs::write(child.join("failure.toml"), &manifest).unwrap();
+    }
+    let recursive = child.with_file_name(format!(
+        "{}-s",
+        child.file_name().unwrap().to_str().unwrap()
+    ));
+    fs::create_dir(recursive).unwrap();
+    edit(&original, |doc| {
+        let child_doc: DocumentMut = String::from_utf8(manifest).unwrap().parse().unwrap();
+        doc["shrunk_from"] = child_doc["shrunk_from"].clone();
+    });
+    let listing = f.listing();
+    assert_eq!(listing["entries"][0]["state"], "malformed");
+    assert_eq!(listing["entries"][2]["state"], "unexpected");
+}

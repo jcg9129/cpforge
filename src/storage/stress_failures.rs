@@ -64,6 +64,13 @@ pub(crate) struct Failure {
     pub arch: String,
     pub answer: Option<String>,
     pub files: Vec<FailureFile>,
+    pub shrunk_from: Option<ShrunkFrom>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ShrunkFrom {
+    pub id: String,
+    pub input_sha256: String,
 }
 
 #[derive(Debug)]
@@ -74,7 +81,7 @@ pub(crate) struct FailureFile {
 }
 
 /// Resolve through the shared classifier, including blocked structural parents.
-pub(crate) fn load(
+fn load_direct(
     problem_dir: &Path,
     problem: &str,
     id: &str,
@@ -93,6 +100,42 @@ pub(crate) fn load(
         )
     })?;
     Ok((path, failure))
+}
+
+/// Prefer only a committed, valid child. A present invalid child is an error.
+pub(crate) fn load(
+    problem_dir: &Path,
+    problem: &str,
+    id: &str,
+) -> Result<(PathBuf, Box<Failure>), String> {
+    let parsed = FailureId::parse(id).map_err(str::to_owned)?;
+    let (directory, original) = load_direct(problem_dir, problem, id)?;
+    if parsed.shrunk {
+        return Ok((directory, original));
+    }
+    let child_id = format!("{id}-s");
+    let child_path = directory.with_file_name(&child_id);
+    match fs::symlink_metadata(&child_path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((directory, original)),
+        Err(error) => return Err(format!("{child_id}: {error}")),
+        Ok(_) => {}
+    }
+    let (path, child) = load_direct(problem_dir, problem, &child_id)?;
+    let provenance = child
+        .shrunk_from
+        .as_ref()
+        .ok_or_else(|| format!("{child_id}: missing shrunk_from"))?;
+    let input = original
+        .files
+        .iter()
+        .find(|file| file.path == "input")
+        .ok_or_else(|| format!("{id}: missing listed input"))?;
+    if provenance.id != original.id || provenance.input_sha256 != input.sha256 {
+        return Err(format!(
+            "{child_id}: shrunk_from differs from original id or input hash"
+        ));
+    }
+    Ok((path, child))
 }
 
 impl Failure {
@@ -372,7 +415,11 @@ fn file_path(path: &str) -> Result<(), String> {
     }
 }
 
-fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure, String> {
+pub(crate) fn validate(
+    doc: &DocumentMut,
+    id: &FailureId,
+    problem: &str,
+) -> Result<Failure, String> {
     let root = doc.as_table();
     keys(
         root,
@@ -393,6 +440,8 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
             "start_seed",
             "size",
             "candidate_verdict",
+            "shrunk_from",
+            "shrink",
             "check_kind",
             "source",
             "judge",
@@ -426,6 +475,60 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
             ],
         )?;
     }
+    let shrunk_from = if id.shrunk {
+        let from = root
+            .get("shrunk_from")
+            .and_then(Item::as_table_like)
+            .ok_or("shrunk child needs shrunk_from")?;
+        keys(from, &["id", "seed", "size", "input_bytes", "input_sha256"])?;
+        let mut original_id = id.clone();
+        original_id.shrunk = false;
+        if string(from, "id")? != original_id.to_string() {
+            return Err("shrunk_from id differs from original id".into());
+        }
+        number(from, "seed")?;
+        if !(1..=i64::MAX as u64).contains(&number(from, "size")?) {
+            return Err("shrunk_from size is outside 1..=2^63-1".into());
+        }
+        number(from, "input_bytes")?;
+        hash(from, "input_sha256")?;
+        let shrink = root
+            .get("shrink")
+            .and_then(Item::as_table_like)
+            .ok_or("shrunk child needs shrink")?;
+        keys(shrink, &["attempt", "attempts", "stop", "elapsed_us"])?;
+        let attempts = number(shrink, "attempts")?;
+        if !(1..=1000).contains(&attempts) || number(shrink, "attempt")? >= attempts {
+            return Err("invalid shrink attempt counts".into());
+        }
+        token(
+            shrink,
+            "stop",
+            &[
+                "schedule_exhausted",
+                "budget",
+                "attempts",
+                "cancelled",
+                "infrastructure",
+                "admission_closed",
+                "cleanup_failed",
+            ],
+        )?;
+        number(shrink, "elapsed_us")?;
+        if number(root, "size")? >= number(from, "size")? {
+            return Err("shrunk size must be smaller than original size".into());
+        }
+        string(root, "candidate_verdict")?;
+        Some(ShrunkFrom {
+            id: original_id.to_string(),
+            input_sha256: string(from, "input_sha256")?.into(),
+        })
+    } else {
+        if root.contains_key("shrunk_from") || root.contains_key("shrink") {
+            return Err("shrink provenance on an original failure".into());
+        }
+        None
+    };
     let name = id.to_string();
     if string(root, "id")? != name {
         return Err("id differs from entry name".into());
@@ -472,6 +575,9 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
             "candidate_failure",
         ],
     )?;
+    if (id.shrunk || root.contains_key("candidate_verdict")) && class != "candidate_failure" {
+        return Err("shrink metadata requires candidate_failure".into());
+    }
     let role = token(root, "role", roles)?;
     let reason = token(
         root,
@@ -528,6 +634,18 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
         ],
     )?;
     decision(class, role, reason, shape)?;
+    if root.contains_key("candidate_verdict") {
+        let expected = match reason {
+            "score_below_threshold" => "scored",
+            "wrong_answer" | "presentation_error" | "nonzero_exit" | "signal" | "runtime_error"
+            | "wall_deadline" | "output_budget" | "memory_limit" | "cpu_time_limit"
+            | "session_limit" | "idle" => reason,
+            _ => "wrong_answer",
+        };
+        if string(root, "candidate_verdict")? != expected {
+            return Err("candidate_verdict differs from candidate failure reason".into());
+        }
+    }
     let iteration = number(root, "iteration")?;
     if iteration != id.iteration {
         return Err("iteration differs from id".into());
@@ -544,7 +662,17 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
         .ok_or("seeds must be a table")?;
     keys(seeds, &["generator", "interactor", "solution"])?;
     let seed = number(seeds, "generator")?;
-    if start.checked_add(iteration) != Some(seed) {
+    let original_seed = if id.shrunk {
+        number(
+            root.get("shrunk_from")
+                .and_then(Item::as_table_like)
+                .expect("validated provenance"),
+            "seed",
+        )?
+    } else {
+        seed
+    };
+    if start.checked_add(iteration) != Some(original_seed) {
         return Err("generator seed differs from start_seed + iteration".into());
     }
     for key in ["interactor", "solution"] {
@@ -793,6 +921,9 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
         }
         answer_listed |= path == answer_path;
     }
+    if id.shrunk && !paths.contains("input") {
+        return Err("shrunk child needs a listed input".into());
+    }
     if programs != listed_programs {
         return Err("preserved program has no listed files".into());
     }
@@ -827,6 +958,7 @@ fn validate(doc: &DocumentMut, id: &FailureId, problem: &str) -> Result<Failure,
             .map(|_| string(root, "answer").map(str::to_owned))
             .transpose()?,
         files: payloads,
+        shrunk_from,
         id: name,
         class: class.into(),
         role: role.into(),

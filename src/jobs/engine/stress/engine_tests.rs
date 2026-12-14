@@ -196,13 +196,13 @@ impl Executor for Script {
                         && self
                             .shrink_failures
                             .is_some_and(|failures| failures.contains(&id.iteration))
-                        && id.role == BatchRole::Checker)
+                        && matches!(id.role, BatchRole::Checker | BatchRole::CandidateChecker))
                     || ((!id.shrink || !self.shrink_pass)
                         && (self.fail_checkers
                             || self
                                 .failing_iterations
                                 .is_some_and(|ks| ks.contains(&id.iteration)))
-                        && id.role == BatchRole::Checker)
+                        && matches!(id.role, BatchRole::Checker | BatchRole::CandidateChecker))
                 {
                     1
                 } else {
@@ -2707,6 +2707,7 @@ fn two_pass_engine_replays_a_saved_failure_from_original_input() {
         };
         req.input = Some((input, 4));
         req.replay = Some(ReplayReport {
+            requested: "f-0123456789abcdef0123456789abcdef-0-0".into(),
             of: failure_id,
             original_class: failure.class,
             reproduced: false,

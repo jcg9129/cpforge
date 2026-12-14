@@ -574,26 +574,9 @@ fn group_name(value: &str) -> Result<String, String> {
 }
 
 fn failure_id(value: &str) -> Result<String, String> {
-    let parts: Vec<_> = value.split('-').collect();
-    let decimal = |s: &str| {
-        !s.is_empty()
-            && (s == "0" || !s.starts_with('0'))
-            && s.bytes().all(|b| b.is_ascii_digit())
-            && s.parse::<u64>().is_ok()
-    };
-    if parts.len() == 4
-        && parts[0] == "f"
-        && parts[1].len() == 32
-        && parts[1]
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        && decimal(parts[2])
-        && decimal(parts[3])
-    {
-        Ok(value.to_owned())
-    } else {
-        Err("expected f-<32 lowercase hex epoch>-<job>-<iteration>".into())
-    }
+    crate::jobs::engine::stress::FailureId::parse(value)
+        .map(|_| value.to_owned())
+        .map_err(|_| "expected f-<32 lowercase hex epoch>-<job>-<iteration>[-s]".into())
 }
 /// Classifies a fetch operand for the `--only` / `--all-in-section` usage
 /// rules: (contest selection, CSES task URL). URLs are normalized as in sites
@@ -752,7 +735,13 @@ mod tests {
         }
         assert_eq!(seed("0"), Ok(0));
         assert_eq!(seed("18446744073709551615"), Ok(u64::MAX));
-        assert!(failure_id("f-0123456789abcdef0123456789abcdef-0-0").is_ok());
+        for suffix in ["", "-s"] {
+            let id = format!(
+                "f-0123456789abcdef0123456789abcdef-18446744073709551615-18446744073709551615{suffix}"
+            );
+            assert!(failure_id(&id).is_ok());
+        }
+        assert!(failure_id("f-0123456789abcdef0123456789abcdef-0-0-s-s").is_err());
         for value in ["f-0123456789abcdef0123456789abcdef-01-0", "f-ABC-0-0"] {
             assert!(failure_id(value).is_err());
         }

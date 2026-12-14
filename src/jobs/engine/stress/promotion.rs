@@ -65,6 +65,7 @@ pub(crate) struct FailureSaver {
     pub(super) binaries_bytes: u64,
     pub(super) binaries: Binaries,
     iteration: Option<Box<SavingIteration>>,
+    original_input: Option<(u64, String)>,
     warnings: Vec<WireWarning>,
     leftovers: Vec<PathBuf>,
 }
@@ -79,6 +80,12 @@ pub(super) struct SavingIteration {
     pub start: u64,
     pub answer: bool,
     pub evidence: Vec<BatchRunEvidence>,
+}
+
+#[derive(Debug)]
+pub(super) struct BestAttempt {
+    pub iteration: SavingIteration,
+    pub runs: Vec<RetirementRun>,
 }
 
 impl FailureSaver {
@@ -182,6 +189,7 @@ impl FailureSaver {
             binaries_bytes: 0,
             binaries: Binaries::None,
             iteration: None,
+            original_input: None,
             warnings: Vec::new(),
             leftovers: Vec::new(),
         })
@@ -227,6 +235,7 @@ impl FailureSaver {
     fn save(&mut self, runs: &[RetirementRun]) -> SaveOutcome {
         let iteration = self.iteration.take().expect("saving iteration");
         let id = FailureId {
+            shrunk: false,
             epoch: self.sequence.0.clone(),
             sequence: self.sequence.1,
             iteration: runs
@@ -253,6 +262,7 @@ impl FailureSaver {
                 runs,
                 &mut retained,
                 &mut programs_bytes,
+                None,
             )
         })();
         if let Err(reason) = result {
@@ -276,6 +286,62 @@ impl FailureSaver {
                 .expect("promoted accounting");
         }
         outcome
+    }
+
+    /// Copy the completed best attempt, preserving its staged evidence even if
+    /// staging or publication fails. Programs consume the same per-job cap.
+    pub(super) fn child(
+        &mut self,
+        report: &mut ShrinkReport,
+        iteration: &SavingIteration,
+        runs: &[RetirementRun],
+    ) {
+        let mut id = report.original.clone();
+        id.shrunk = true;
+        let parent = self.owner.directory().join("failures");
+        let staged = parent.join(id.to_string());
+        let mut retained = 0;
+        let mut programs_bytes = 0;
+        let mut created = false;
+        let result = (|| {
+            storage::checked_path(self.owner.directory(), &parent, false)
+                .map_err(|_| NotSavedReason::Io)?;
+            fs::create_dir(&staged).map_err(|_| NotSavedReason::Io)?;
+            created = true;
+            self.stage(
+                &staged,
+                &id,
+                iteration,
+                runs,
+                &mut retained,
+                &mut programs_bytes,
+                Some(report),
+            )
+        })();
+        if let Err(reason) = result {
+            if !created || removed(self.owner.directory(), &staged) {
+                self.budget
+                    .release_retained(retained)
+                    .expect("child staging accounting");
+            } else {
+                self.leftovers
+                    .push(PathBuf::from("failures").join(id.to_string()));
+            }
+            report.publication = SaveOutcome::NotSaved(reason);
+            return;
+        }
+        self.binaries_bytes += programs_bytes;
+        report.publication_path = PathBuf::from("failures").join(id.to_string());
+        report.publication_binaries = self.binaries;
+        storage::crash::point("stress.failure_staged");
+        storage::crash::barrier("stress.promote");
+        report.publication = self.publish(&staged, &id);
+        if report.publication == SaveOutcome::Promoted {
+            self.budget
+                .release_retained(retained)
+                .expect("child publication accounting");
+            report.publication_path = report.original_path.with_file_name(id.to_string());
+        }
     }
 
     fn publish(&mut self, staged: &Path, id: &FailureId) -> SaveOutcome {
@@ -370,6 +436,7 @@ impl FailureSaver {
         runs: &[RetirementRun],
         retained: &mut u64,
         programs_bytes: &mut u64,
+        child: Option<&ShrinkReport>,
     ) -> Result<(), NotSavedReason> {
         let mut doc = DocumentMut::new();
         doc["schema"] = value(1);
@@ -419,6 +486,26 @@ impl FailureSaver {
         }
         if let Some(verdict) = iteration.candidate_verdict {
             doc["candidate_verdict"] = value(verdict);
+        }
+        if let Some(shrink) = child {
+            let (bytes, digest) = self.original_input.as_ref().ok_or(NotSavedReason::Io)?;
+            let mut from = Table::new();
+            from["id"] = value(shrink.original.to_string());
+            from["seed"] = value(shrink.from.seed.to_string());
+            from["size"] = value(shrink.from.size.to_string());
+            from["input_bytes"] = value(bytes.to_string());
+            from["input_sha256"] = value(digest.clone());
+            doc["shrunk_from"] = Item::Table(from);
+            let mut summary = Table::new();
+            summary["attempt"] = value(shrink.best_attempt.ok_or(NotSavedReason::Io)?.to_string());
+            summary["attempts"] = value(shrink.attempts.to_string());
+            summary["stop"] = value(shrink.stop);
+            summary["elapsed_us"] = value(
+                u64::try_from(shrink.elapsed.as_micros())
+                    .map_err(|_| NotSavedReason::Io)?
+                    .to_string(),
+            );
+            doc["shrink"] = Item::Table(summary);
         }
         if let Some(judge) = self.judge {
             doc["judge"] = value(hex(&judge));
@@ -502,10 +589,13 @@ impl FailureSaver {
                 ),
             ] {
                 if let (Some(source), Some(name)) = (capture.and_then(|c| c.sink.as_ref()), name) {
-                    let bytes = move_file(self.owner.directory(), source, staged, &name)?;
+                    let bytes =
+                        self.stage_payload(source, staged, &name, child.is_some(), retained)?;
                     *retained += bytes;
-                    run.retained_bytes.fetch_sub(bytes, Ordering::AcqRel);
-                    run.release.moved(bytes).map_err(|_| NotSavedReason::Io)?;
+                    if child.is_none() {
+                        run.retained_bytes.fetch_sub(bytes, Ordering::AcqRel);
+                        run.release.moved(bytes).map_err(|_| NotSavedReason::Io)?;
+                    }
                     files.push((name, None));
                 }
             }
@@ -517,11 +607,14 @@ impl FailureSaver {
                     .join(artifact);
                 if source.try_exists().map_err(|_| NotSavedReason::Io)? {
                     let name = format!("judge/{}/{artifact}", run.id.role.token());
-                    let bytes = move_file(self.owner.directory(), &source, staged, &name)?;
+                    let bytes =
+                        self.stage_payload(&source, staged, &name, child.is_some(), retained)?;
                     *retained += bytes;
-                    run.staging_release
-                        .moved(bytes)
-                        .map_err(|_| NotSavedReason::Io)?;
+                    if child.is_none() {
+                        run.staging_release
+                            .moved(bytes)
+                            .map_err(|_| NotSavedReason::Io)?;
+                    }
                     files.push((name, None));
                 }
             }
@@ -543,14 +636,21 @@ impl FailureSaver {
                             .into_string()
                             .map_err(|_| NotSavedReason::Io)?;
                         let name = format!("transcript/{side}/{name}");
-                        let bytes =
-                            move_file(self.owner.directory(), &entry.path(), staged, &name)?;
+                        let bytes = self.stage_payload(
+                            &entry.path(),
+                            staged,
+                            &name,
+                            child.is_some(),
+                            retained,
+                        )?;
                         *retained += bytes;
-                        run.auxiliary
-                            .last()
-                            .ok_or(NotSavedReason::Io)?
-                            .moved(bytes)
-                            .map_err(|_| NotSavedReason::Io)?;
+                        if child.is_none() {
+                            run.auxiliary
+                                .last()
+                                .ok_or(NotSavedReason::Io)?
+                                .moved(bytes)
+                                .map_err(|_| NotSavedReason::Io)?;
+                        }
                         files.push((name, None));
                     }
                 }
@@ -614,6 +714,9 @@ impl FailureSaver {
                 None => hash_file(&joined(staged, &name)).map_err(|_| NotSavedReason::Io)?,
             };
             let mut table = Table::new();
+            if name == "input" && child.is_none() {
+                self.original_input = Some((bytes, sha256.clone()));
+            }
             table["path"] = value(name);
             table["bytes"] = value(bytes.to_string());
             table["sha256"] = value(sha256);
@@ -623,6 +726,10 @@ impl FailureSaver {
         let bytes = doc.to_string().into_bytes();
         if bytes.len() > MANIFEST_CAP {
             return Err(NotSavedReason::ManifestTooLarge);
+        }
+        if child.is_some() {
+            crate::storage::stress_failures::validate(&doc, id, &self.problem.id)
+                .map_err(|_| NotSavedReason::Io)?;
         }
         let mut reservation = self
             .budget
@@ -641,6 +748,54 @@ impl FailureSaver {
         result.map_err(|_| NotSavedReason::Io)?;
         storage::sync_owned_tree(self.owner.directory(), staged).map_err(|_| NotSavedReason::Io)?;
         Ok(())
+    }
+
+    fn stage_payload(
+        &self,
+        source: &Path,
+        staged: &Path,
+        name: &str,
+        copying: bool,
+        retained: &mut u64,
+    ) -> Result<u64, NotSavedReason> {
+        if !copying {
+            return move_file(self.owner.directory(), source, staged, name);
+        }
+        storage::checked_path(self.owner.directory(), source, false)
+            .map_err(|_| NotSavedReason::Io)?;
+        let mut input = crate::storage::stress_failures::open_regular(source)
+            .map_err(|_| NotSavedReason::Io)?;
+        let length = input.metadata().map_err(|_| NotSavedReason::Io)?.len();
+        let mut reservation = self
+            .budget
+            .reserve(length)
+            .map_err(|_| NotSavedReason::RetentionBudget)?;
+        let destination = joined(staged, name);
+        fs::create_dir_all(destination.parent().expect("payload parent"))
+            .map_err(|_| NotSavedReason::Io)?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&destination)
+            .map_err(|_| NotSavedReason::Io)?;
+        let mut actual = 0;
+        let result = copy_hashed(&mut input, &mut output, length, &mut actual)
+            .and_then(|_| output.sync_all());
+        // Failed copies are removed before their reservation is released.
+        if result.is_err() {
+            drop(output);
+            if fs::remove_file(&destination).is_err() {
+                reservation
+                    .commit(actual)
+                    .expect("partial child payload accounting");
+                *retained += actual;
+            }
+            return Err(NotSavedReason::Io);
+        }
+        reservation
+            .commit(actual)
+            .expect("child payload accounting");
+        Ok(actual)
     }
 
     fn copy_program(

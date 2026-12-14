@@ -78,7 +78,12 @@ impl Fixture {
     fn run(&self, args: &[&str], code: i32) -> Output {
         Self::finish(self.start(args, &[]), args, code)
     }
-    fn finish(mut child: std::process::Child, args: &[&str], code: i32) -> Output {
+    fn finish(child: std::process::Child, args: &[&str], code: i32) -> Output {
+        let output = Self::finish_output(child);
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        output
+    }
+    fn finish_output(mut child: std::process::Child) -> Output {
         let mut stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();
         let out = std::thread::spawn(move || {
@@ -103,13 +108,11 @@ impl Fixture {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        let output = Output {
+        Output {
             status,
             stdout: out.join().unwrap(),
             stderr: err.join().unwrap(),
-        };
-        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
-        output
+        }
     }
     fn jobs(&self) -> Vec<PathBuf> {
         fs::read_dir(self.path(".cpforge/runs"))

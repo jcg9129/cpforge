@@ -1252,7 +1252,7 @@ const SHRINK_SAVED: Schema = Variant(&[
     (
         "promoted",
         Object(&[
-            ("path", Read(relative::<166>)),
+            ("path", Read(relative::<168>)),
             ("binaries", Enum(&["all", "partial", "none"])),
         ]),
     ),
@@ -1260,7 +1260,7 @@ const SHRINK_SAVED: Schema = Variant(&[
         "not_promoted",
         Object(&[
             ("reason", TOKEN),
-            ("path", Read(relative::<85>)),
+            ("path", Read(relative::<87>)),
             ("message", Nullable(&TEXT)),
         ]),
     ),
@@ -1378,6 +1378,7 @@ const STRESS: Schema = Object(&[
         List(
             &Object(&[
                 ("id", Nullable(&FAILURE_ID)),
+                ("original", Nullable(&FAILURE_ID)),
                 ("iteration", U64),
                 ("seed", U64),
                 ("class", ITERATION_CLASS),
@@ -1389,7 +1390,7 @@ const STRESS: Schema = Object(&[
                         (
                             "promoted",
                             Object(&[
-                                ("path", Read(relative::<166>)),
+                                ("path", Read(relative::<168>)),
                                 ("binaries", Enum(&["all", "partial", "none"])),
                             ]),
                         ),
@@ -1397,7 +1398,7 @@ const STRESS: Schema = Object(&[
                             "not_promoted",
                             Object(&[
                                 ("reason", TOKEN),
-                                ("path", Read(relative::<85>)),
+                                ("path", Read(relative::<87>)),
                                 ("message", Nullable(&TEXT)),
                             ]),
                         ),
@@ -1428,6 +1429,8 @@ const STRESS: Schema = Object(&[
         "replay",
         Nullable(&Object(&[
             ("of", FAILURE_ID),
+            ("requested", FAILURE_ID),
+            ("resolved", FAILURE_ID),
             ("original_class", ITERATION_CLASS),
             ("reproduced", BOOL),
             ("from_input", BOOL),

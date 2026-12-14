@@ -1504,6 +1504,14 @@ fn st_f02_saved_failure_id_canonical_parse_print_vectors() {
         assert_eq!(id.to_string(), text);
         assert_eq!((id.sequence, id.iteration), (sequence, iteration));
         assert!(text.len() <= 76);
+        let child = format!("{text}-s");
+        let parsed = FailureId::parse(&child).unwrap();
+        assert!(parsed.shrunk);
+        assert_eq!(parsed.to_string(), child);
+        assert!(serde_json::to_vec(&child).unwrap().len() <= 80);
+        if sequence == u64::MAX {
+            assert_eq!(serde_json::to_vec(&child).unwrap().len(), 80);
+        }
     }
     for text in [
         format!("f-{}-0-0", epoch.to_uppercase()),
@@ -1516,6 +1524,8 @@ fn st_f02_saved_failure_id_canonical_parse_print_vectors() {
         format!("f-{epoch}-18446744073709551616-0"),
         format!("f-{epoch}-0-18446744073709551616"),
         format!("f-{epoch}-0-0-extra"),
+        format!("f-{epoch}-0-0-s-s"),
+        format!("f-{epoch}-0-0-S"),
         format!("f-{epoch}-0-0-"),
     ] {
         assert!(FailureId::parse(&text).is_err(), "{text}");
@@ -1632,4 +1642,24 @@ fn two_pass_admission_orders_ten_runs_and_reserves_all_counters() {
         .unwrap();
     assert_eq!(admission.counters().runs_started, 10);
     assert_eq!(admission.counters().captured_bytes, 51200);
+}
+
+#[test]
+fn shrinking_reserves_pairs_within_the_twenty_directory_save_cap() {
+    let mut engine = admission(11, true);
+    // Admission-layer harness: production refuses keep-going with shrinking.
+    engine.save_slots = 2;
+    for k in 0..11 {
+        let disposition = finish(engine.admit().unwrap(), IterationClass::CandidateFailure);
+        assert_eq!(
+            disposition,
+            if k < 10 {
+                Disposition::Save
+            } else {
+                Disposition::Count
+            }
+        );
+    }
+    assert_eq!(engine.counters().saved, 10);
+    assert_eq!(engine.counters().failures_dropped, 1);
 }

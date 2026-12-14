@@ -684,3 +684,194 @@ fn replacing_best_removes_old_evidence_and_stops_on_partial_removal() {
         }
     });
 }
+
+#[test]
+fn saved_child_uses_best_attempt_and_preserves_original_on_publication_failure() {
+    run_test(move || async move {
+        for two_pass in [false, true] {
+            for obstruction in ["none", "published", "staging"] {
+                let f = Fixture::new();
+                let (ready, mut req) = saving_fixture_for_shape(&f, 2, two_pass);
+                let budget = ready.budget.clone();
+                let directory = ready.dir.clone();
+                let original_id = FailureId {
+                    epoch: ready.sequence.0.clone(),
+                    sequence: ready.sequence.1,
+                    iteration: 1,
+                    shrunk: false,
+                };
+                let child_id = format!("{original_id}-s");
+                let failures = f.path("problem").join("stress").join("failures");
+                let child = failures.join(&child_id);
+                let staged = directory.join("failures").join(&child_id);
+                let obstruction_path = match obstruction {
+                    "published" => Some(child.clone()),
+                    "staging" => Some(staged.clone()),
+                    _ => None,
+                };
+                if let Some(path) = &obstruction_path {
+                    fs::create_dir_all(path).unwrap();
+                    fs::write(path.join("sentinel"), b"kept").unwrap();
+                }
+                req.schedule = Schedule::Search {
+                    start_seed: 19,
+                    budget: SearchBudget {
+                        iterations: 2,
+                        time: Duration::from_secs(60),
+                    },
+                    keep_going: false,
+                };
+                req.size = Some((1, 100));
+                req.shrink = Some(ShrinkBudget {
+                    attempts: 1,
+                    time: Duration::from_secs(30),
+                    extra_seeds: 0,
+                });
+                let original_bytes = Arc::new(std::sync::Mutex::new(None));
+                let observed = original_bytes.clone();
+                let original_path = failures.join(original_id.to_string());
+                let snapshot_path = original_path.clone();
+                let mut persistence = JobPersistence::for_execution(&ready, None).unwrap();
+                let mut fake = Script {
+                    failing_iterations: Some([1, 1, 1]),
+                    shrink_failures: Some([0, 0]),
+                    ..Default::default()
+                };
+                let report = Engine::stress(ready, req)
+                    .unwrap()
+                    .observe(move |point| {
+                        if matches!(point, Point::StressRunAdmit(run) if run.shrink) {
+                            let mut snapshot = observed.lock().unwrap();
+                            if snapshot.is_none() {
+                                *snapshot =
+                                    Some(fs::read(snapshot_path.join("failure.toml")).unwrap());
+                            }
+                        }
+                    })
+                    .run_stress(&mut fake, &mut persistence, &mut NoRetirementHooks)
+                    .await;
+                let summary = stress(&report);
+                let shrink = summary.shrink.as_ref().unwrap();
+                assert_eq!(shrink.best_attempt, Some(0));
+                assert_eq!(shrink.to.size, 1);
+                assert_eq!(summary.counters.admitted, 2);
+                assert_eq!(summary.counters.retired, 2);
+                assert_eq!(summary.counters.saved, 1);
+                assert_eq!(summary.counters.promoted, 1);
+                assert_eq!(summary.failures.len(), 1);
+                assert_eq!(
+                    fs::read(original_path.join("failure.toml")).unwrap(),
+                    original_bytes.lock().unwrap().as_ref().unwrap().as_slice()
+                );
+                let output = wire(&report);
+                let encoded = report::wire::encode_report_data(report.data()).unwrap();
+                assert_eq!(report::wire::read::read_json(&encoded).unwrap(), output);
+                if obstruction == "none" {
+                    assert_eq!(shrink.publication, SaveOutcome::Promoted);
+                    assert_eq!(output["stress"]["shrink"]["saved"], child_id);
+                    let entry = crate::storage::stress_failures::classify(&child, "local:p");
+                    assert_eq!(entry.state, "valid", "{entry:?}");
+                    let manifest: toml_edit::DocumentMut =
+                        fs::read_to_string(child.join("failure.toml"))
+                            .unwrap()
+                            .parse()
+                            .unwrap();
+                    assert_eq!(manifest["iteration"].as_str(), Some("1"));
+                    assert_eq!(manifest["size"].as_str(), Some("1"));
+                    assert_eq!(manifest["seeds"]["generator"].as_str(), Some("20"));
+                    assert_eq!(
+                        manifest["shrunk_from"]["id"].as_str(),
+                        Some(original_id.to_string().as_str())
+                    );
+                    assert_eq!(
+                        manifest["shape"].as_str(),
+                        Some(if two_pass { "run_twice" } else { "batch" })
+                    );
+                    assert_eq!(
+                        manifest["run"].as_array_of_tables().unwrap().len(),
+                        if two_pass { 8 } else { 5 }
+                    );
+                    for file in entry.failure.unwrap().files {
+                        assert!(
+                            child
+                                .join(file.path.split('/').collect::<PathBuf>())
+                                .is_file()
+                        );
+                    }
+                    let (_, selected) = crate::storage::stress_failures::load(
+                        &f.path("problem"),
+                        "local:p",
+                        &original_id.to_string(),
+                    )
+                    .unwrap();
+                    assert_eq!(selected.id, child_id);
+                    let program_bytes: u64 = manifest["file"]
+                        .as_array_of_tables()
+                        .unwrap()
+                        .iter()
+                        .filter(|file| file["path"].as_str().unwrap().starts_with("bin/"))
+                        .map(|file| file["bytes"].as_str().unwrap().parse::<u64>().unwrap())
+                        .sum();
+                    assert!(program_bytes > 0);
+                    assert_eq!(summary.binaries_bytes, program_bytes * 2);
+                } else {
+                    assert!(output["stress"]["shrink"]["saved"].is_null());
+                    assert_eq!(
+                        output["stress"]["shrink"]["publication"]["kind"],
+                        if obstruction == "published" {
+                            "not_promoted"
+                        } else {
+                            "not_saved"
+                        }
+                    );
+                    assert_eq!(
+                        fs::read(obstruction_path.as_ref().unwrap().join("sentinel")).unwrap(),
+                        b"kept"
+                    );
+                    if obstruction == "published" {
+                        assert_eq!(
+                            shrink.publication,
+                            SaveOutcome::Staged(NotPromotedReason::Exists)
+                        );
+                        assert_eq!(
+                            crate::storage::stress_failures::classify(&staged, "local:p").state,
+                            "valid"
+                        );
+                        assert!(
+                            crate::storage::stress_failures::load(
+                                &f.path("problem"),
+                                "local:p",
+                                &original_id.to_string()
+                            )
+                            .is_err()
+                        );
+                        fs::remove_dir_all(&child).unwrap();
+                    } else {
+                        assert_eq!(
+                            shrink.publication,
+                            SaveOutcome::NotSaved(NotSavedReason::Io)
+                        );
+                        assert!(!child.exists());
+                    }
+                    let (_, selected) = crate::storage::stress_failures::load(
+                        &f.path("problem"),
+                        "local:p",
+                        &original_id.to_string(),
+                    )
+                    .unwrap();
+                    assert_eq!(selected.id, original_id.to_string());
+                }
+                assert!(
+                    directory
+                        .join("shrink")
+                        .join("0.generator")
+                        .join("out")
+                        .join("stdout")
+                        .is_file()
+                );
+                drop((report, persistence, fake));
+                released_budget(&budget).await;
+            }
+        }
+    });
+}

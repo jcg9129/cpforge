@@ -29,6 +29,9 @@ pub struct ShrinkReport {
     pub best_attempt: Option<u32>,
     pub original_path: std::path::PathBuf,
     pub original_binaries: super::Binaries,
+    pub publication: super::SaveOutcome,
+    pub publication_path: std::path::PathBuf,
+    pub publication_binaries: super::Binaries,
 }
 
 /// A size appears once per phase; no multiplication can overflow a u64.
@@ -123,6 +126,11 @@ impl ShrinkSearch {
                     .join("failures")
                     .join(id.to_string()),
                 original_binaries: super::Binaries::None,
+                publication: super::SaveOutcome::Promoted,
+                publication_path: std::path::PathBuf::from("stress")
+                    .join("failures")
+                    .join(id.to_string()),
+                publication_binaries: super::Binaries::None,
             },
         }
     }
@@ -167,6 +175,10 @@ impl ShrinkSearch {
         if best {
             self.report.to = tuple;
             self.report.best_attempt = Some(self.report.attempts - 1);
+            self.report.publication =
+                super::SaveOutcome::Staged(super::NotPromotedReason::Unsupported);
+            self.report.publication_path = std::path::PathBuf::from("shrink")
+                .join(format!("{}.generator", self.report.attempts - 1));
         }
         self.all_passed &= passed;
         if matched || self.seed_index >= self.report.budget.extra_seeds {

@@ -143,6 +143,25 @@ pub struct RetirementRun {
     pub auxiliary: Vec<RunRelease>,
 }
 
+impl RetirementRun {
+    /// Bounded snapshot for child publication after retirement. Reservations
+    /// remain with the retirement owner; this snapshot never releases them.
+    pub(super) fn publication_snapshot(&self) -> Self {
+        Self {
+            id: self.id,
+            encoded_spec: self.encoded_spec.clone(),
+            digest: self.digest,
+            record: self.record.clone(),
+            metadata: None,
+            writable: self.writable,
+            release: self.release.clone(),
+            retained_bytes: self.retained_bytes.clone(),
+            staging_release: self.staging_release.clone(),
+            auxiliary: self.auxiliary.clone(),
+        }
+    }
+}
+
 /// Ownership handed to the job's one persistence worker in R5.
 #[derive(Debug)]
 pub struct IterationArtifacts {

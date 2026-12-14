@@ -583,6 +583,7 @@ fn iteration_event_envelopes_golden_bytes() {
                 invariant: false,
             },
             saved: Some(FailureId {
+                shrunk: false,
                 epoch: id.sequence.0.clone(),
                 sequence: id.sequence.1,
                 iteration: 10_004,
@@ -1282,7 +1283,7 @@ fn shrink_report_and_events_have_bounded_separate_identities() {
         ShrinkReport, ShrinkTuple,
     };
     let original = FailureId::parse("f-0123456789abcdef0123456789abcdef-0-0").unwrap();
-    assert!(FailureId::parse(&format!("{original}-s")).is_err());
+    assert!(FailureId::parse(&format!("{original}-s")).unwrap().shrunk);
     let budget = ShrinkBudget {
         attempts: 1000,
         time: Duration::from_secs(30),
@@ -1298,7 +1299,7 @@ fn shrink_report_and_events_have_bounded_separate_identities() {
         size: 96,
         bytes: u64::MAX,
     };
-    let shrink = ShrinkReport {
+    let mut shrink = ShrinkReport {
         attempts: 1000,
         budget,
         from,
@@ -1313,6 +1314,9 @@ fn shrink_report_and_events_have_bounded_separate_identities() {
             .join("failures")
             .join("f-0123456789abcdef0123456789abcdef-0-0"),
         original_binaries: e::stress::Binaries::All,
+        publication: e::stress::SaveOutcome::Staged(e::stress::NotPromotedReason::Io),
+        publication_path: PathBuf::from("shrink").join("999.generator"),
+        publication_binaries: e::stress::Binaries::None,
     };
     let value = super::stress::shrink(&shrink).unwrap();
     let bytes = value::encode(&value);
@@ -1320,6 +1324,22 @@ fn shrink_report_and_events_have_bounded_separate_identities() {
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(value["saved"], serde_json::Value::Null);
     assert_eq!(value["publication"]["kind"], "not_promoted");
+    shrink.publication =
+        e::stress::SaveOutcome::NotSaved(e::stress::NotSavedReason::RetentionBudget);
+    let staged = super::stress::shrink(&shrink).unwrap();
+    let staged: serde_json::Value = serde_json::from_slice(&value::encode(&staged)).unwrap();
+    assert_eq!(staged["publication"]["kind"], "not_saved");
+    assert_eq!(staged["publication"]["reason"], "retention_budget");
+    shrink.publication = e::stress::SaveOutcome::Promoted;
+    shrink.publication_path = shrink
+        .original_path
+        .with_file_name(format!("{}-s", shrink.original));
+    shrink.publication_binaries = e::stress::Binaries::All;
+    let committed = super::stress::shrink(&shrink).unwrap();
+    let committed: serde_json::Value = serde_json::from_slice(&value::encode(&committed)).unwrap();
+    assert_eq!(committed["saved"], format!("{}-s", shrink.original));
+    assert_eq!(committed["publication"]["kind"], "promoted");
+    assert_eq!(committed["publication"]["binaries"], "all");
     let run = IterationRunId {
         shrink: true,
         iteration: 999,
