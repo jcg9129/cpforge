@@ -2244,7 +2244,10 @@ adds `shrink: <from-size>/<from-bytes> -> <to-size>/<to-bytes>,
 <attempts> attempts (<stop>)`, then original/best saved ids or publication
 warning, within the ordinary 512-byte line/final-output bounds.
 `publication` uses §4.14 Saved for the best result, including a staging path
-and error if child publication failed. `best_attempt` null means original retained; saved is the committed best
+and error if child publication failed. When staging the child copy itself
+fails (`not_saved{reason}`, the shared §4.14 shape, which has no path), the
+best attempt's evidence stays at `shrink/<best_attempt>.<role>/` and is
+located through `best_attempt` and `summaries`. `best_attempt` null means original retained; saved is the committed best
 id (original when unchanged), null if child publication failed. `summaries`
 is `shrink/` (≤7); individual attempts stay out of the report, with their
 bounded records in storage. `attempts` counts admitted attempts only.
