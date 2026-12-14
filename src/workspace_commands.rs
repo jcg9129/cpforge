@@ -254,7 +254,7 @@ pub(crate) fn clean(apply: bool) -> Result<ExitCode, Error> {
         }
         // Only remove an empty cache directory; builds/.locks is permanent.
         if cache_exists {
-            match storage::walk::cleanup_prune(&cache) {
+            match storage::cleanup_prune(&cache) {
                 Ok(true) => output.push_str("removed .cpforge/cache/\n"),
                 Ok(false) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}

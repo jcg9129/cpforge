@@ -125,7 +125,7 @@ impl Directory {
         Ok(())
     }
 
-    pub(in crate::storage) fn names(&self) -> io::Result<Vec<OsString>> {
+    pub(crate) fn names(&self) -> io::Result<Vec<OsString>> {
         self.check()?;
         crate::storage::walk::native::names(&self.file, &self.path)
     }
