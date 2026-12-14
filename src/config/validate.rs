@@ -20,7 +20,11 @@ enum Context {
     Profiles,
     Profile,
     Commands,
-    Stage { command: bool, overlays: bool },
+    Stage {
+        command: bool,
+        overlays: bool,
+        policy: bool,
+    },
     Shell,
     Cwd,
     Env,
@@ -236,6 +240,7 @@ impl<'a> Validator<'a> {
                         Context::Stage {
                             command: false,
                             overlays: true,
+                            policy: key == "build" && matches!(self.kind, LayerKind::DefaultUser | LayerKind::OverrideUser | LayerKind::Workspace),
                         },
                         active,
                         overlaid,
@@ -279,6 +284,7 @@ impl<'a> Validator<'a> {
                     _ => Context::Stage {
                         command: true,
                         overlays: true,
+                        policy: false,
                     },
                 };
                 self.table(n, next, active, overlaid);
@@ -290,6 +296,7 @@ impl<'a> Validator<'a> {
                     Context::Stage {
                         command: false,
                         overlays: matches!(ctx, Context::Language),
+                        policy: false,
                     },
                     active,
                     overlaid,
@@ -315,7 +322,24 @@ impl<'a> Validator<'a> {
                 }
                 _ => self.unknown(n),
             },
-            Context::Stage { command, .. } => match key {
+            Context::Stage { command, policy, .. } => match key {
+                "cache" if policy => self.boolean(n),
+                "cache_bytes" if policy => self.size(n, u64::MAX),
+                "cache_salt" if policy => {
+                    if let Some(value) = self.string(n) {
+                        if value.len() > 1024 || value.contains('\0') {
+                            self.error(n, "cache salt must contain no NUL and at most 1024 bytes");
+                        }
+                    }
+                }
+                "cache_env" if policy => {
+                    self.strings(n, StringRule::EnvName, lexical, active);
+                    if matches!(&n.value, RawValue::Array(values) if values.len() > 64) {
+                        self.error(n, "cache_env allows at most 64 names");
+                    }
+                }
+                "cache" | "cache_bytes" | "cache_salt" | "cache_env" =>
+                    self.reject(n, "build cache policy is allowed only in global build tables in user/workspace layers"),
                 "argv" => self.strings(n, StringRule::Argv, lexical, active),
                 "shell" => self.table(n, Context::Shell, active, overlaid),
                 "cwd" => self.table(n, Context::Cwd, active, overlaid),

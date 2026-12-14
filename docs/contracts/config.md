@@ -1725,7 +1725,7 @@ checks the ordinary limits. After capture, before any lookup, cpf finishes
 the key from the captured bytes. Phase 4 validates the artefact declaration
 and `retention.build_bytes` on both fresh builds and verified hit copies.
 Failure diagnostics are never reused. `config show --origin` shows all
-three policy keys and eligibility/reason separately from the build stage;
+four policy keys and eligibility/reason separately from the build stage;
 `config check` does not create or populate the cache.
 
 The cache does not trace dependencies. Headers/libraries outside capture,

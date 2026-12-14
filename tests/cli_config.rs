@@ -693,3 +693,23 @@ fn status_and_archive_effective_values_have_exact_origins() {
         }
     }
 }
+
+#[test]
+fn build_cache_policy_is_inspectable_and_check_never_creates_a_cache() {
+    let f = Fixture::new(true);
+    f.write("cpforge.toml", "schema=1\ndefault_language='cpp'\n[build]\ncache=true\ncache_salt='local'\ncache_bytes='2GiB'\ncache_env=['CUSTOM_SDK']\n");
+    let doc = json(&f.run(&["config", "show", "--json", "--origin"], 0));
+    assert_eq!(doc["config"]["build_cache"]["cache"], true);
+    assert_eq!(doc["config"]["build_cache"]["cache_salt"], "local");
+    assert!(doc["config"]["build_cache"]["cache_env"].is_array());
+    assert_eq!(doc["config"]["build_cache"]["eligibility"], "eligible");
+    assert!(doc["config"]["target"]["build"].get("cache").is_none());
+    f.run(&["config", "check"], 0);
+    assert!(!f.0.join(".cpforge").join("cache").exists());
+    f.write(
+        "cpforge.toml",
+        "schema=1\n[build.windows]\ncache_salt=1\ncache_bytes=0\ncache_env=['CPF_JOB_ID']\n",
+    );
+    f.run(&["config", "check"], 7);
+    assert!(!f.0.join(".cpforge").join("cache").exists());
+}

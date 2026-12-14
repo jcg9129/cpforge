@@ -246,6 +246,11 @@ fn row_history(merged: &MergedConfig, prefix: &[String]) -> StageHistory {
         .iter()
         .filter_map(|(p, events)| {
             p.strip_prefix(prefix)
+                .filter(|relative| {
+                    !relative
+                        .first()
+                        .is_some_and(|key| super::cache::POLICY_KEYS.contains(&key.as_str()))
+                })
                 .map(|relative| (relative.to_vec(), events.clone()))
         })
         .collect()
@@ -260,6 +265,10 @@ fn apply_row(
 ) {
     let keys: Vec<_> = prefix.iter().map(String::as_str).collect();
     if let Some(higher) = merged.at(&keys) {
+        let mut higher = higher.clone();
+        if let EffectiveValue::Table(fields) = &mut higher.value {
+            fields.retain(|key, _| !super::cache::POLICY_KEYS.contains(&key.as_str()));
+        }
         if history.is_empty() {
             // The first existence contribution has no lower stage to reset.
             *node = higher.clone();
@@ -599,6 +608,12 @@ pub(super) fn target(
                     let mut events = BTreeMap::new();
                     node_history(n, &[], &mut events);
                     for (relative, mut e) in events {
+                        if relative
+                            .first()
+                            .is_some_and(|key| super::cache::POLICY_KEYS.contains(&key.as_str()))
+                        {
+                            continue;
+                        }
                         for event in &mut e {
                             event.kind = EventKind::Ignored;
                         }

@@ -16,6 +16,7 @@ pub(crate) use archive_root::{
     check_layout as check_archive_layout, validate_marker as validate_archive_marker,
 };
 pub mod budget;
+pub mod build_cache;
 pub(crate) mod crash;
 mod edit;
 pub mod facts;

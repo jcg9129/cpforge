@@ -231,6 +231,7 @@ impl Validator<'_> {
                     Context::Stage {
                         command: false,
                         overlays: false,
+                        policy: false,
                     },
                     active,
                     overlaid,

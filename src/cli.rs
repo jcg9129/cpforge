@@ -59,6 +59,8 @@ pub enum Command {
     Stress(StressArgs),
     /// Check an interactor against declared good and bad solutions.
     InteractorTest {
+        #[command(flatten)]
+        cache: CacheArgs,
         #[arg(long = "case")]
         cases: Vec<String>,
         #[arg(long)]
@@ -99,6 +101,8 @@ pub enum Command {
 
     /// Run a configured command in a managed job.
     Cmd {
+        #[command(flatten)]
+        cache: CacheArgs,
         name: String,
         #[arg(long)]
         profile: Option<String>,
@@ -110,6 +114,8 @@ pub enum Command {
     },
     /// Compile the selected problem in a fresh job directory.
     Build {
+        #[command(flatten)]
+        cache: CacheArgs,
         /// Select a language profile for this build.
         #[arg(long)]
         profile: Option<String>,
@@ -118,6 +124,8 @@ pub enum Command {
     },
     /// Build and run the selected problem once with console I/O.
     Run {
+        #[command(flatten)]
+        cache: CacheArgs,
         /// Select a language profile.
         #[arg(long)]
         profile: Option<String>,
@@ -127,6 +135,8 @@ pub enum Command {
     },
     /// Run selected tests, or manage the problem's test catalog.
     Test {
+        #[command(flatten)]
+        cache: CacheArgs,
         /// Rerun eligible failed sessions with their recorded seeds.
         #[arg(long, value_parser = job_id)]
         rerun: Option<String>,
@@ -254,6 +264,23 @@ pub enum TestCommand {
     Enable { id: String },
     /// Disable a registered test.
     Disable { id: String },
+}
+
+/// Invocation-only cache policy; execution integration is deferred.
+#[derive(Clone, Copy, Debug, Default, Args)]
+pub struct CacheArgs {
+    /// Enable best-effort deterministic build reuse.
+    #[arg(long)]
+    pub cache: bool,
+    /// Disable build reuse, including when --cache is also supplied.
+    #[arg(long)]
+    pub no_cache: bool,
+}
+
+impl CacheArgs {
+    pub fn enabled(self, configured: bool) -> bool {
+        !self.no_cache && (self.cache || configured)
+    }
 }
 
 /// Requested output color policy (stored for future commands).
@@ -391,6 +418,8 @@ pub struct SearchArgs {
 #[derive(Debug, Args)]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct StressArgs {
+    #[command(flatten)]
+    pub cache: CacheArgs,
     #[arg(long, conflicts_with = "replay_binaries")]
     pub profile: Option<String>,
     /// Validated as for `cpf test` (a configuration error, not a usage error).
@@ -430,6 +459,8 @@ pub enum StressCommand {
 
 #[derive(Debug, Args)]
 pub struct SubmitArgs {
+    #[command(flatten)]
+    pub cache: CacheArgs,
     #[arg(long, conflicts_with_all = ["profile", "judge", "events"])]
     pub source_copy: bool,
     #[arg(long)]

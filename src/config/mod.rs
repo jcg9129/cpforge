@@ -82,6 +82,7 @@
 
 pub mod api;
 mod built_in;
+pub mod cache;
 mod check;
 mod compose;
 mod env;

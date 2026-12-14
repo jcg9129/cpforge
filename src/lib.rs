@@ -128,6 +128,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
 
         Some(Command::Cmd {
+            cache: _,
             name,
             profile,
             machine,
@@ -141,7 +142,11 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
                 cli.config,
             );
         }
-        Some(Command::Build { profile, machine }) => {
+        Some(Command::Build {
+            profile,
+            machine,
+            cache: _,
+        }) => {
             return job_command::run_with_config(
                 &job_command::BuildCommand,
                 cli.problem.as_deref(),
@@ -150,7 +155,11 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
                 cli.config,
             );
         }
-        Some(Command::Run { profile, deadline }) => {
+        Some(Command::Run {
+            profile,
+            deadline,
+            cache: _,
+        }) => {
             // Raw mode does not flatten machine options: clap rejects them (2).
             return job_command::run_with_config(
                 &job_command::RunCommand { deadline },
@@ -174,6 +183,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             );
         }
         Some(Command::InteractorTest {
+            cache: _,
             cases,
             profile,
             deadline,
@@ -187,6 +197,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             );
         }
         Some(Command::Test {
+            cache: _,
             command,
             rerun,
             cases,

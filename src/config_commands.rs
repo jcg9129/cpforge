@@ -574,6 +574,47 @@ fn archive_defaults(root: &mut EffectiveNode) {
 fn effective_tree(loaded: &LoadedConfig) -> EffectiveNode {
     let mut root = loaded.merged().root.clone();
     archive_defaults(&mut root);
+    let policy = config::cache::Policy::from_config(loaded.merged());
+    let mut cache_policy = empty("build_cache");
+    for (key, value) in [
+        ("cache", RawValue::Boolean(policy.enabled)),
+        ("cache_salt", RawValue::String(policy.salt)),
+        ("cache_bytes", RawValue::Integer(1 << 30)),
+    ] {
+        let leaf = loaded
+            .merged()
+            .at(&["build", key])
+            .cloned()
+            .unwrap_or_else(|| {
+                let mut leaf = empty(key);
+                leaf.value = EffectiveValue::Scalar(value);
+                leaf
+            });
+        insert(&mut cache_policy, key, leaf);
+    }
+    let environment = loaded
+        .merged()
+        .at(&["build", "cache_env"])
+        .cloned()
+        .unwrap_or_else(|| {
+            let mut node = empty("cache_env");
+            node.value = EffectiveValue::Array(Vec::new());
+            node
+        });
+    insert(&mut cache_policy, "cache_env", environment);
+    let mut eligibility = empty("eligibility");
+    let reason = loaded
+        .universe()
+        .selected
+        .as_ref()
+        .map_or("no_target", |target| {
+            config::cache::eligibility(target, false)
+                .err()
+                .unwrap_or("eligible")
+        });
+    eligibility.value = EffectiveValue::Scalar(RawValue::String(reason.into()));
+    insert(&mut cache_policy, "eligibility", eligibility);
+    insert(&mut root, "build_cache", cache_policy);
     if root.get("compare").is_none() {
         insert(&mut root, "compare", default_compare());
     }
