@@ -965,10 +965,16 @@ fn malformed_recipe_limits_values_lists_and_salt_are_rejected() {
             "{pointer}"
         );
     }
+    // Each value stays within the per-value bound on every native encoding
+    // (UTF-16 doubles it on Windows); only the whole manifest is too large.
     let mut huge = m;
-    huge.recipe.argv = vec![vec![Part::Literal {
-        value: Native::new("x".repeat(MANIFEST_LIMIT)),
-    }]];
+    huge.recipe.argv = (0..8)
+        .map(|_| {
+            vec![Part::Literal {
+                value: Native::new("x".repeat(MANIFEST_LIMIT / 4)),
+            }]
+        })
+        .collect();
     assert_eq!(huge.encode(), Err(Invalid::TooLarge));
 }
 #[test]
