@@ -30,8 +30,10 @@ pub fn published_spec_digest(spec: &Value) -> String {
     let stdin = &spec["stdin"];
     let kind = stdin["kind"].as_str().unwrap();
     bytes(&mut hash, kind.as_bytes());
-    if kind == "file" {
-        native(&mut hash, &stdin["path"]);
+    match kind {
+        "file" => native(&mut hash, &stdin["path"]),
+        "connected" => bytes(&mut hash, stdin["peer"].as_str().unwrap().as_bytes()),
+        _ => {}
     }
     for name in ["stdout", "stderr"] {
         let stream = &spec[name];
@@ -42,6 +44,8 @@ pub fn published_spec_digest(spec: &Value) -> String {
             "file" => native(&mut hash, &sink["path"]),
             "forward" => bytes(&mut hash, sink["stream"].as_str().unwrap().as_bytes()),
             "discard" => {}
+            // Session pairs (E §2.1): the peer run id names the other end.
+            "connected" => bytes(&mut hash, sink["peer"].as_str().unwrap().as_bytes()),
             other => panic!("invalid persisted sink {other}"),
         }
         hash.update(
@@ -57,8 +61,16 @@ pub fn published_spec_digest(spec: &Value) -> String {
             .unwrap()
             .to_le_bytes(),
     );
-    assert!(spec["deadline_group"].is_null());
-    bytes(&mut hash, b"none");
+    match spec["deadline_group"].as_str() {
+        Some(group) => {
+            bytes(&mut hash, b"some");
+            bytes(&mut hash, group.as_bytes());
+        }
+        None => {
+            assert!(spec["deadline_group"].is_null());
+            bytes(&mut hash, b"none");
+        }
+    }
     let limits = spec["limits"].as_array().unwrap();
     hash.update((limits.len() as u64).to_le_bytes());
     for limit in limits {
