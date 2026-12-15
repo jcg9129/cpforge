@@ -245,7 +245,7 @@ fn interactive_search_and_replay_ignore_catalog_judges_and_dependent_groups() {
     Fixture::class(&search, "candidate_failure", "score_below_threshold");
     let id = search["stress"]["failures"][0]["id"].as_str().unwrap();
     f.problem("", check, "min_score='50'");
-    let replay = f.search(&["--replay", id], 0).unwrap();
+    let replay = replay::replay(&f, id, false, 0);
     for report in [&search, &replay] {
         assert_eq!(
             report["stress"]["effective_judge"],

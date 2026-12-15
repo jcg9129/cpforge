@@ -4,9 +4,10 @@
 //! The engine owns all finalized evidence; encoding requires no supplemental metadata.
 //!
 //! E §2 and §6 define spec/record contents and limits, but do not prescribe
-//! JSON document names or nested object spellings. `execution_spec` and
-//! `run_record` follow declaration order, with report vocabulary for shared
-//! variants. Config tables live under `config`, preserving effective key order.
+//! JSON nested object spellings. Spec and record files are versioned internal
+//! metadata without a report `document` kind; they follow declaration order,
+//! with report vocabulary for shared variants. Config tables live under
+//! `config`, preserving effective key order.
 //! These encodings do not compute or change the independent binary spec digest.
 //! The engine also supplies the already-selected pre-delivery status;
 //! encoding has no process-status, publication, delivery, or settlement effects.

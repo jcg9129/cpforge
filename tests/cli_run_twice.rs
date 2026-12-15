@@ -291,7 +291,7 @@ fn pass1_failures_skip_bridge_and_pass2_and_preserve_the_class() {
 fn cpu_limits_short_circuit_each_stage_and_reset_for_each_pass() {
     for bridge in [false, true] {
         let settings = if bridge {
-            "[check.run_twice]\nbridge={sources=['bridge.sh'],language='script',profile='testlib',deadline_s=30,limits={cpu_time=1}}\n"
+            "[check.run_twice]\nbridge={sources=['bridge.sh'],language='cpu_bridge',profile='testlib',deadline_s=30}\n"
         } else {
             "[config.run]\ndeadline_s=30\nlimits={cpu_time=1}\n"
         };
@@ -303,6 +303,14 @@ fn cpu_limits_short_circuit_each_stage_and_reset_for_each_pass() {
                 "exec python3 -c 'while True: pass'\n"
             },
         );
+        if bridge {
+            // C §9.1.2: role limits come from the language run stage.
+            let config = fs::read_to_string(f.path("cpforge.toml")).unwrap();
+            f.write(
+                "cpforge.toml",
+                format!("{config}\n[languages.cpu_bridge]\nbuild=false\n[languages.cpu_bridge.run]\nargv=['sh','{source}']\nlimits={{cpu_time=1}}\n"),
+            );
+        }
         f.write(
             "problems/p/bridge.sh",
             "exec python3 -c 'while True: pass'\n",
@@ -1113,10 +1121,11 @@ fn cache_hits_among_solution_named_checker_and_bridge_misses_keep_references_con
         let output = f.run_env(
             &["test", "--cache", "--json"],
             &[("CPF_STORAGE_CRASH_AT", "build_cache.before_lookup")],
-            10,
+            8,
         );
         let refused: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(refused["outcome"], "refused");
+        assert_eq!(refused["refusal"]["class"], "workspace");
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(stdout.contains("job byte budget exceeded"));
         assert!(

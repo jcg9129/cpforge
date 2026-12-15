@@ -704,8 +704,9 @@ fn spec_record_manifest_and_global_config_mapping() {
         measure: vec![],
     };
     let encoded = encode_spec(&spec).unwrap();
-    assert!(encoded.starts_with(b"{\"schema\":1,\"document\":"));
+    assert!(encoded.starts_with(b"{\"schema\":1,\"platform\":\"unix\","));
     let value = read::read_json(&encoded).unwrap();
+    assert!(value.get("document").is_none());
     assert_eq!(value["program"]["bytes_b64"], "YQo=");
     assert_eq!(value["stdout"]["budget"], u64::MAX.to_string());
     let summary = small_summary();
@@ -720,8 +721,9 @@ fn spec_record_manifest_and_global_config_mapping() {
         execution: &summary.record,
     })
     .unwrap();
-    assert!(encoded.starts_with(b"{\"schema\":1,\"document\":"));
-    read::read_json(&encoded).unwrap();
+    assert!(encoded.starts_with(b"{\"schema\":1,\"platform\":\"unix\","));
+    let value = read::read_json(&encoded).unwrap();
+    assert!(value.get("document").is_none());
     let id = identity();
     let encoded = encode_capture_manifest(
         "unix",
@@ -1126,6 +1128,8 @@ fn site_error_wire_and_document_kind_envelope() {
     for invalid in [
         r#"{"schema":2,"document":"fetch","platform":"unix"}"#,
         r#"{"schema":1,"document":"unknown","platform":"unix"}"#,
+        r#"{"schema":1,"document":"execution_spec","platform":"unix"}"#,
+        r#"{"schema":1,"document":"run_record","platform":"unix"}"#,
         r#"{"schema":1,"document":{"fetch":null},"platform":"unix"}"#,
         r#"{"schema":1,"document":"fetch","platform":"other"}"#,
         r#"{"schema":1,"document":"fetch","document":"notes","platform":"unix"}"#,

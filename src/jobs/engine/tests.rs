@@ -3083,8 +3083,11 @@ fn scripted_persistence_publishes_three_thousand_complete_executions_then_report
             let spec_path = spec.path.as_ref().unwrap();
             let record_path = record.path.as_ref().unwrap();
             let stored_spec = crate::report::wire::read::read_json(&files[spec_path]).unwrap();
-            assert_eq!(stored_spec["document"], "execution_spec");
+            assert_eq!(stored_spec["schema"], 1);
+            assert!(stored_spec.get("document").is_none());
             let stored_record = crate::report::wire::read::read_json(&files[record_path]).unwrap();
+            assert_eq!(stored_record["schema"], 1);
+            assert!(stored_record.get("document").is_none());
             // Stored records name the spec with `/` on every platform.
             let wire_spec_path = spec_path
                 .iter()

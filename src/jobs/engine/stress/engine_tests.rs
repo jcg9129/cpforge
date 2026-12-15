@@ -2547,8 +2547,13 @@ impl RetirementHooks for IndependentUsage {
                 execution: run.record.as_ref(),
             })
             .unwrap();
-            report::wire::read::read_document_kind(&bytes).unwrap();
-            let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let record = report::wire::read::read_json(&bytes).unwrap();
+            assert_eq!(record["schema"], 1);
+            assert_eq!(
+                record["platform"],
+                if cfg!(windows) { "windows" } else { "unix" }
+            );
+            assert!(record.get("document").is_none());
             assert_eq!(
                 record["execution"]["timing"]["wall_us"],
                 (units * 100).to_string()

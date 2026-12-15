@@ -1,12 +1,23 @@
 //! E §2 fixes native spec encoding, but E supplies no JSON member/variant
-//! spellings for spec or record. These schema-1 documents use its declaration
-//! order and the report vocabulary. The binary spec digest is independent.
+//! spellings for spec or record. This versioned internal metadata uses its
+//! declaration order and the report vocabulary. The binary spec digest is independent.
 use super::{native::*, run::*, schema::*, value::*};
 use crate::jobs::engine as e;
 use crate::supervisor as p;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
+
+// Spec and record files are E §2/§6 metadata, not report §3 documents:
+// neither has a document kind in the report contract's schema-1 inventory.
+fn metadata(platform: &str, mut fields: Vec<(&'static str, Value)>) -> Result<Value> {
+    if !matches!(platform, "unix" | "windows") {
+        return Err(Error("invalid platform"));
+    }
+    let mut members = vec![("schema", n(1)), ("platform", s(platform))];
+    members.append(&mut fields);
+    Ok(Value::Object(members))
+}
 
 #[derive(Clone, Debug)]
 pub enum SpecStdin {
@@ -71,8 +82,7 @@ pub fn encode_spec(v: &Spec) -> Result<Vec<u8>> {
         return Err(Error("spec deadline must be positive"));
     }
     bounded(
-        &document(
-            "execution_spec",
+        &metadata(
             v.platform,
             vec![
                 ("stage", stage(v.stage)),
@@ -323,8 +333,7 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
         }
     };
     bounded(
-        &document(
-            "run_record",
+        &metadata(
             v.platform,
             vec![
                 ("spec", spec),

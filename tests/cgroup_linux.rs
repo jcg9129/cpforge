@@ -2058,7 +2058,7 @@ fn stress_oom_admission_matrix(f: &Fixture, group: &Path) {
             let status = bounded_status(&mut command, &node);
             assert_eq!(
                 status.code(),
-                Some(if failing.contains('_') { 5 } else { 1 }),
+                Some(if failing == "candidate" { 1 } else { 5 }),
                 "{}",
                 fs::read_to_string(root.join("stderr")).unwrap()
             );

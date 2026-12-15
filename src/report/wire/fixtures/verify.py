@@ -816,7 +816,12 @@ def verify():
         raw = path.read_bytes()
         value = json.loads(raw, object_pairs_hook=unique)
         assert encode(value) == raw, path
-        if "schema" in value:
+        if path.name == "transferred_record.json":
+            # E §2/§6 internal metadata has no report document kind.
+            assert list(value) == ["schema", "platform", "spec", "execution", "transcript", "cpu_limit", "stdout", "stderr", "output_file", "measurements", "limits", "supervisor_errors", "notes"], path
+            assert raw.startswith(b'{"schema":1,"platform":"unix",'), path
+            assert value["execution"] == {"kind": "transferred"}, path
+        elif "schema" in value:
             assert raw.startswith(b'{"schema":1,"document":'), path
         vectors = value if isinstance(value, list) else [value]
         for vector in vectors:

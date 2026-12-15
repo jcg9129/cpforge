@@ -37,7 +37,7 @@ fn save(f: &Fixture) -> Option<Value> {
     f.program("main.py", "print('wrong')\n");
     f.search(&["--seed", "42", "--iterations", "1"], 1)
 }
-fn replay(f: &Fixture, id: &str, binaries: bool, code: i32) -> Value {
+pub(super) fn replay(f: &Fixture, id: &str, binaries: bool, code: i32) -> Value {
     let out = f.run(
         &[
             "stress",
