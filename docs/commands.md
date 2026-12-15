@@ -1,3 +1,131 @@
+# Command guide
+
+Commands below describe the shipped CLI. Boolean flags default to off and
+optional operands/values are unset unless a default is stated. Repeat a
+repeatable flag with its value (`--case a --case b`), rather than supplying
+several values after one flag. Unknown commands/options are usage errors (2).
+
+## Global options
+
+```text
+cpf [--color <auto|always|never>] [--problem <ref>] [--config <file>] <command>
+cpf --help
+cpf --version
+```
+
+- `--color` defaults to `auto`; currently parsed and stored for future
+  rendering support.
+- `--problem <ref>` selects one problem for the invocation: name,
+  `local:<name>`, `site:<native>` or `<contest>/<label>`. Otherwise selection
+  uses the current problem directory, then the saved `switch` selection.
+- `--config <file>` replaces the default user configuration for this
+  invocation and disables hooks; workspace/problem layers still apply.
+- `-h` / `--help` shows help at each command level; `-V` / `--version` is
+  a top-level option. With no command, cpf prints help.
+
+Global options may appear after the subcommand. `--problem` is rejected
+with `fetch`, `tag`, `untag`, `mark`, `archive`, `restore`, `quarantine`,
+`cache` and `prune`; use target operands where available. `notes` accepts
+it only without its own operand. It selects a problem, never a contest.
+
+## Workspace and selection
+
+```text
+cpf init [<path>]
+cpf add <name> [--contest <name>] [--label <label>] [--language <language>]
+cpf current [--path]
+cpf switch <reference>
+```
+
+`init` initialises an existing directory (default `.`). `add` creates
+`problems/<name>` with identity `local:<name>`; `--language` records the
+language and selects its configured template. Omitted language uses the
+effective default when available; a source is created only with a template.
+`--contest` also registers contest membership; `--label` requires it and
+otherwise no label is recorded. `current` prints the selected identity,
+or its absolute directory with `--path`. `switch` saves an existing
+problem reference (name, identity or contest/label) and runs configured
+selection hooks.
+
+## Build, test and console run
+
+```text
+cpf build [--profile <name>] [--cache] [--no-cache] [--json | --events[=output]]
+cpf test [--case <id>]... [--profile <name>] [--deadline <duration>]
+         [--cache] [--no-cache] [--json | --events[=output]]
+cpf run [--profile <name>] [--deadline <duration>] [--cache] [--no-cache]
+```
+
+`build` compiles the selected solution. `test` builds and judges enabled
+catalog tests in order; `--case` runs exactly the named ids in supplied
+order, including disabled tests on ordinary batch/interactive problems.
+Repeated ids are allowed for ordinary tests. Grouped/output-only problems
+refuse disabled selections. `run` builds then runs once with console I/O;
+it accepts neither `--json` nor `--events`. `--profile` selects a configured
+language profile; omitting it uses the target's default settings.
+
+`--deadline` is a positive duration such as `500ms`, `2s`, `1m`, from 1 ms
+to 24 h after rounding. It overrides only solution execution, separately
+for each two-pass run. Without an override, configured `deadline_s` wins;
+the run default is published time × 2 + 1 s, or 10 s without a published
+finite time. The build default is 60 s. See [judging](judging.md) for
+comparators, checker roles, limits and problem kinds, and the sections
+below for reruns and transcript playback.
+
+`--json` emits a finished job report. `--events` streams events;
+`--events=output` also streams program output. `output` is the only value,
+and requires `=`; `--events output` is not the value syntax. These modes
+conflict. They are supported by `build`, `test`, `cmd` and `stress`;
+`submit-prep` instead has a valueless `--events`. Cache flags and defaults
+are described under [build reuse](#build-reuse-and-cache-maintenance).
+
+## Test catalog commands
+
+```text
+cpf test add --input <file-or-> [--answer <file-or->] [--group <name>]
+cpf test add --from-stress <failure-id> [--group <name>]
+cpf test register <input> [--answer <file> | --no-answer] [--id <id>]
+cpf test ls
+cpf test enable <id>
+cpf test disable <id>
+```
+
+`add` copies a custom input and optional answer; either may be `-` for
+stdin, but not both. Omitted answer means no reference answer. `--input`
+is required except with `--from-stress`, which conflicts with both input
+and answer and promotes saved failure evidence. `--group` assigns a declared
+scoring group; it is available on `add`, including promotion, only.
+
+`register` records existing files without copying them. Paths are relative
+to the current directory, even with `--problem`; an omitted answer option
+infers a sibling `.ans` if present. `--no-answer` suppresses inference;
+`--id` overrides the default valid, available input stem. `ls` lists
+registered tests, unregistered inputs and stray answers. `enable`/`disable`
+edit the exact id. See [catalog details](../README.md#test-catalogs).
+Job options such as `--case`, `--profile`, machine output and playback
+cannot be combined with catalog subcommands.
+
+## Configuration inspection
+
+```text
+cpf config show [--origin] [--json] [--profile <name>]
+cpf config check [--tools]
+cpf config paths
+cpf doctor
+```
+
+`show` prints effective declarative values and derived defaults; `--origin`
+adds provenance, `--profile` selects a target profile, and `--json` emits
+`config_show`. `check` validates all layers/languages/profiles/commands;
+`--tools` also locates external programs without executing them (missing
+tools are informative). `paths` lists discovered files and existence.
+`doctor` adds runtime capability probes, cache status and deferred features.
+These commands create no jobs or workspace changes and run no hooks.
+Only `show` accepts machine output; `doctor --json`, `check --json` and
+`paths --json` are usage errors. See the
+[configuration contract](contracts/config.md#10-cpf-config) for the inspection
+schema and validation rules.
+
 # Configured commands
 
 `cpf test` and `cpf interactor-test` support interactive judging on Linux
@@ -98,9 +226,10 @@ Samples are sequential, count shared pages more than once, can miss short
 spikes, and have unbounded overshoot. Descendants
 that leave the group escape sampling. The reported primary peak is the
 root's lifetime peak physical footprint (excluding descendants), or a
-partial sampled root peak if the final read is unavailable. Windows' local
-mechanism remains `job_commit`. All sizes accept integer bytes or binary/
-decimal size strings and round up to pages with checked arithmetic.
+partial sampled root peak if the final read is unavailable. Windows' declared
+mechanism is `job_commit`, but job execution and enforcement are unavailable.
+All sizes accept integer bytes or binary/decimal size strings and round up
+to pages with checked arithmetic.
 
 `cpf doctor` reports cgroup memory accounting and limit availability with
 reasons (`not_delegated`, `interface_unavailable`, `accounting_failed`,
@@ -137,14 +266,15 @@ Required ownership, containment and pids installation failures remain
 
 `limits.cpu_time = 2` is integer seconds 1..=86 400, installed as
 `RLIMIT_CPU` soft=request and hard=request+1. Duration strings/floats are
-invalid. Linux supports it; macOS 13+ support is claimed only after CI
-validates signals/accounting, otherwise the limit is refused in phase 3.
+invalid. Linux supports it; macOS currently refuses it in phase 3 with
+`not_validated` (the contract requires signal/accounting validation first).
 Doctor reports pids/CPU capability and reasons. Each child inherits limits
 but gets its own per-process CPU allowance, not a shared tree budget.
 The report keeps requested and effective soft/hard values. `cpu_time_limit`
 is `TLE`, "time limit (cpu)", exit 1 for solution/program failures. It is a
 classification policy, not proof: root SIGXCPU or non-cpf SIGKILL **and**
-waited user+system CPU (root plus waited descendants) ≥ soft. Evidence is
+waited user+system CPU (root plus waited descendants) ≥ soft − 100 ms
+for SIGXCPU, or ≥ soft for SIGKILL. Evidence is
 `cpu_limit{signal, cpu_us}`, never a stop fact. Earlier committed wall or
 other stops win. After observation of a qualifying natural CPU exit, an
 uncommitted wall trigger and later wall reconciliation cannot replace it;
@@ -239,8 +369,11 @@ and connected pipes, without the judge's private paths.
 Relay mode is the default. Failed tests retain bounded dialogue transcripts
 under the interactor run; the report describes any gaps or write failures.
 Passing tests remove the transcript and extracted `tout`, keeping the judge
-reports. `mode = "direct"` connects the children directly: counters are `null`
-and the transcript is `unavailable`. A nonzero `idle_s` watchdog is allowed
+reports. Format 2 retains ordered events (`events.jsonl`), raw directional
+bytes (`s_to_i.bin`, `i_to_s.bin`) and counters/digests (`meta.json`);
+only complete, gap-free session traces qualify for playback.
+`mode = "direct"` connects the children directly: counters are `null` and
+the transcript is `unavailable`. A nonzero `idle_s` watchdog is allowed
 only in relay mode and measures time without successful forwarding.
 
 `interactor_allowance_s` extends the interactor's deadline beyond the
@@ -711,7 +844,7 @@ Filters are the same for `ls`, `status` and `search`:
 | `--tag <t>` | with that tag (repeat: all of them) |
 | `--site <s>` | from that site (`local`, `atcoder`, `cses`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
-| `--created`, `--updated`, `--solved <range>` | with that date in the range |
+| `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |
 
 A range is a day `2026-11-24`, `2026-11-01..2026-11-24` (inclusive),
@@ -844,9 +977,11 @@ failing eligible stage decides; reports/human labels identify run 1, bridge
 or run 2 (C §9.7, E §2.3, report §2.17).
 
 `cpf build` builds S once; `cpf run` refuses (7, "run-twice needs cpf test").
-Two-pass `cpf stress` (including replay) currently refuses before admission
-with exit 7. Submission artifact testing supports two-pass. File-based I/O,
-interactor-test and persistent multi-case sessions remain refused.
+Two-pass `cpf stress` search, shrinking and replay run both sides through
+both passes and their optional bridge. Brute pass 2 supplies the answer;
+a final checker self-checks the brute before the candidate runs. Submission
+artifact testing supports two-pass. File-based I/O, interactor-test,
+custom `for_each_test` commands and persistent multi-case sessions refuse.
 `CPF_RUN` is injected last, only into S/brute passes; there
 is no `{run}` placeholder or persistent process shared between passes.
 
@@ -854,10 +989,10 @@ is no `{run}` placeholder or persistent process shared between passes.
 
 ```
 cpf test --replay-transcript <job>/<test-id-or-run-id> [--replay-binaries] [--eager]
-         [--profile <p>] [--deadline <d>] [--cache | --no-cache]
+         [--profile <p>] [--deadline <d>] [--cache] [--no-cache]
          [--json | --events[=output]]
 cpf stress --replay-transcript <failure-id> [--replay-binaries] [--eager]
-           [--profile <p>] [--deadline <d>] [--cache | --no-cache]
+           [--profile <p>] [--deadline <d>] [--cache] [--no-cache]
            [--json | --events[=output]]
 ```
 
@@ -875,8 +1010,13 @@ identifying different sessions as test id and run id also refuses with 7
 (C §9.6).
 Current S is built by default. `--replay-binaries` uses preserved S on the
 same OS/arch (missing program is 7); it is a valueless modifier in this
-syntax and conflicts with profile (2). Without transcript playback, stress
-keeps its ordinary `--replay-binaries <failure-id>` syntax.
+syntax and conflicts with profile (2). Retained job reports have no explicit
+OS/architecture fields: portable Python/Java files alone cannot prove a host
+match and refuse preserved playback (7); matching native headers can establish
+compatibility. Programs retained before playback support may lack the needed
+evidence. Saved stress failures carry explicit OS/architecture. Without
+transcript playback, stress keeps its ordinary
+`--replay-binaries <failure-id>` syntax.
 
 Paced mode feeds only the prefixes actually forwarded I→S, gated on the
 recorded count of S bytes observed at each partial write, and reproduces
@@ -904,12 +1044,13 @@ Interactor-side replay remains refused.
 
 # Stress testing
 
-Stress supports batch and interactive problems on Linux and macOS.
+Stress supports batch, interactive and two-pass problems on Linux and macOS.
 
 ```
 cpf [--problem <ref>] stress [--profile <p>] [--deadline <d>] [--seed <u64>]
                              [--iterations <n>] [--time <duration>] [--keep-going]
-                             [--json | --events[=output]]
+                             [--shrink] [--shrink-attempts <n>] [--shrink-time <duration>]
+                             [--cache] [--no-cache] [--json | --events[=output]]
 cpf [--problem <ref>] stress --replay <id> [--profile <p>] [--deadline <d>] [--json | --events[=output]]
 cpf [--problem <ref>] stress --replay-binaries <id> [--json | --events[=output]]
 cpf [--problem <ref>] stress ls [--json]
@@ -921,10 +1062,11 @@ until a budget is used up or an iteration fails. The generator and
 brute-force reference come from `[stress]` in `problem.toml` (configuration
 contract §9.2); the optional validator and judging come from `[check]` (§9.1).
 Each iteration `k` uses seed `start + k`:
-`--seed` sets the start, otherwise a random start is printed and recorded,
+`--seed` sets the start (decimal u64 without a sign or leading zeroes,
+except `0`), otherwise a random start is printed and recorded,
 so the run can be repeated (stress contract §3.2). The budgets are
-`--iterations` (default `[stress] iterations`, 10 000) and `--time`
-(default `[stress] time_s`, 60 s); the time budget only stops new
+`--iterations` (positive decimal u64; default `[stress] iterations`,
+10 000) and `--time` (default `[stress] time_s`, 60 s); the time budget only stops new
 iterations. Without `--keep-going` the first failing iteration stops the
 job; an infrastructure failure always does (§5). The job is a managed job
 like `cpf test`: `--json` prints its report, `--events` streams iteration
@@ -938,6 +1080,10 @@ input and derived interactor and solution seeds. The brute must pass or
 receive full credit before the candidate runs. Interactive stress requires
 a brute and `answer = "none"`; transcripts are evidence, never compared.
 An interactive iteration starts at most eight runs (two-pass at most ten).
+Two-pass stress uses fresh brute and candidate passes with `CPF_RUN=1`/`2`;
+each side runs its own bridge. Its final checker must accept/full-score the
+brute self-check before any candidate stage starts. Replay uses the saved
+original input through the complete two-pass pipeline.
 Judge failures and reference failures
 are reported separately from candidate failures.
 
@@ -953,6 +1099,10 @@ reproduced" with the saved and replay classes. A passing replay does not
 prove a fix or promise deterministic behavior or equivalent timing. The
 generator runs again only for a saved generator failure; other replays use
 a verified copy of the saved input. Replay never saves another failure.
+Ordinary `--replay-binaries <id>` conflicts with `--profile` and
+`--deadline` (2); transcript playback instead permits a deadline override
+and uses a valueless binary modifier. `stress ls` cannot be combined with
+search/replay/cache job options.
 
 Size-guided search is configured and invoked as follows:
 
@@ -994,7 +1144,9 @@ gives attempts/from/to/stop, never `minimal`; per-attempt records live under
 `shrink/`. Stop reasons include `schedule_exhausted`, `budget`, `attempts`
 and interruption/infrastructure reasons (stress §8.1). Shrinking conflicts
 with `--keep-going` and all replay selectors (2 for explicit flags; a
-configured shrink plus keep-going is 7). `--shrink-attempts` is 1..1000.
+configured shrink plus keep-going is 7). `--shrink-attempts` is 1..1000;
+`--shrink-time` uses the positive duration grammar (1 ms–24 h). Supplying
+either budget flag also enables shrinking, even without `--shrink`.
 
 A committed improvement has id `<original-id>-s`, with `shrunk_from`
 pointing to the immutable original. Ordinary replay and `test add
@@ -1053,6 +1205,7 @@ cpf test add --from-stress f-0123456789abcdef0123456789abcdef-12-417
 
 ```
 cpf [--problem <ref>] interactor-test [--case <id>]... [--profile <p>] [--deadline <d>]
+                                    [--cache] [--no-cache]
 ```
 
 `cpf interactor-test` checks an interactive problem's interactor against
@@ -1118,7 +1271,7 @@ problem-kind checks.
 ```
 cpf [--problem <ref>] submit-prep [--source-copy] [--no-test] [--profile <p>]
                                   [--judge <name>] [--copy | --no-copy]
-                                  [--json | --events]
+                                  [--cache] [--no-cache] [--json | --events]
 ```
 
 `cpf submit-prep` prepares what you submit to the judge and keeps it as an
@@ -1172,10 +1325,17 @@ document in source copy; stage mode uses the job report (report contract
 current submission is `stale` (sources changed since); `cpf clean`
 removes the versions that are not current.
 
+`cpf submit` is a visible alias of `cpf submit-prep`. `--judge <name>`
+overrides the submit stage's configured `judge` value (otherwise the
+problem's non-local site is used). A local problem must configure a judge
+or supply `--judge` if its stage uses `{judge}`. `--copy` and `--no-copy`
+conflict; `--no-copy` overrides configured clipboard copying.
+
 `--profile`, `--judge` or `--events` with source copy are usage errors
-(2). Answer, multi-file and other unsupported problem kinds are refused
-(7). On Windows, source copy works; stage mode is refused with status 10
-before anything is created (7 first for a configuration error).
+(2). Unsupported problem kinds are refused (7); output-only file-set
+submission and two-pass artifact testing are supported as described above.
+On Windows, source copy works; stage mode is refused with status 10 before
+anything is created (7 first for a configuration error).
 
 | Status | Source copy | Stage mode |
 |---|---|---|
@@ -1212,6 +1372,14 @@ preservation of remaining subtrees; `--apply` moves them to quarantine and
 closes the transaction. Problem and contest archives, their restore, and
 listing and searching snapshots in archive roots are available (see
 "Archived listing and search").
+
+`--cleanup <mode>` accepts `trash`, `quarantine`, `delete` or `keep`
+(default selected keep profile's cleanup, then `archive.cleanup`, then `trash`).
+`--on-existing <mode>` accepts `error`, `reuse-identical` or `new`
+(default configured `archive.on_existing`, otherwise `error`).
+`--to` overrides the destination root; `--keep-profile` selects a configured
+keep profile. The remaining archive defaults come from `[archive]`.
+
 Network filesystems warn `network_root` and do not block publication;
 network and cloud-synced roots are outside the storage guarantees (cloud sync
 cannot be detected). Root arguments require absolute paths or `~/` (7).
@@ -1219,7 +1387,7 @@ cannot be detected). Root arguments require absolute paths or `~/` (7).
 The plan reports complete existing snapshots of the same identity directly
 under the expanded layout, newest first, on stderr (also with `--json`, whose
 schema has no existing-snapshot field). Invalid manifests are reported separately.
-Apply checks existing snapshots again under the root lock: the default refuses
+Apply checks existing snapshots again under the root lock: the default `error` policy refuses
 `snapshot_exists` (8); `--on-existing new` publishes another snapshot;
 `--on-existing reuse-identical` reuses the newest equivalent snapshot, rehashing
 its payload and reporting `reused: true` without creating a snapshot.

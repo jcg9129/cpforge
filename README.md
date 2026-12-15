@@ -3,18 +3,26 @@
 cpforge is a Rust command-line workspace for competitive programming. It
 manages problems and tests, builds and runs batch solutions under explicit
 limits, compares outputs, and supports custom checkers, validators, scored
-problems, file-based input/output and seeded stress testing.
+problems, subtasks, file-based input/output, output-only and two-pass
+problems, and seeded stress testing.
 
 ## Current status
 
 Early development. The following commands are implemented:
 
 - Workspace and selection: `init`, `add`, `current`, `switch`.
-- Build and execution: `build`, `test`, `run`, `cmd`.
+- Build and execution: `build`, `test`, `run`, `cmd`, with optional
+  [build reuse, `cache clear` and `prune`](docs/commands.md#build-reuse-and-cache-maintenance).
+- [Resource limits](docs/judging.md#resource-limits): Linux cgroup v2 memory/pids
+  and CPU time; macOS sampled physical-footprint memory limits.
+- [Subtasks/groups](docs/judging.md#subtasks-and-groups) with min/mean scoring and
+  `requires`, plus [per-test checker overrides](docs/judging.md#per-test-checker-overrides).
+- [Output-only](docs/judging.md#output-only-problems) file sets and
+  [two-pass](docs/judging.md#two-pass-problems) solutions with an optional bridge.
 - Test catalogs: `test add`, `test register`, `test ls`, `test enable`,
   `test disable`, including `test add --from-stress`.
 - Stress testing: `stress` searches, `--replay`, `--replay-binaries`,
-  and `stress ls`.
+  `stress ls`, and [bounded size-guided shrinking](docs/commands.md#stress-testing).
 - Fetching: AtCoder problems and contests, CSES problemset tasks and
   sections, safe refetching, offline HTTP cache, JSON output and history.
   Request spacing and cooldowns are shared across `cpf` processes.
@@ -38,10 +46,13 @@ Windows, job commands (`build`, `test`, `interactor-test`, `run`, `cmd`, `stress
 archiving, `stress ls`, promotion of saved failures to tests, and source-copy
 `submit-prep` (including `--copy`) work on every OS.
 
-Batch and interactive stress searches reuse judges and validators, build each role once,
+Batch, interactive and two-pass stress searches reuse judges and validators,
+build each role once,
 and save up to 20 failures per job under the problem's `stress/failures/`
 directory, with evidence and preserved programs within fixed size caps.
-Replay uses current sources or verified preserved programs.
+Replay uses current sources or verified preserved programs. Format-2 interactive
+transcripts support diagnostic [playback](docs/commands.md#transcript-playback)
+with `--replay-transcript` and optional `--eager` feeding.
 
 `cpf test` judges interactive problems on Linux and macOS using connected
 solution/interactor sessions and optional follow-up checkers. Relay sessions
@@ -171,11 +182,23 @@ cpf status
 ```
 
 `cpf test` builds and judges enabled tests; `--case` selects exact test ids,
-including disabled ones. `cpf run` builds and runs once with console I/O.
+including disabled ones on ordinary batch/interactive problems. `cpf run`
+builds and runs once with console I/O.
 See [configuring judging](docs/judging.md) for comparators, checkers,
-validators, answers, scores and file I/O. With `[stress]` configured in
-`problem.toml`, `cpf stress` searches for failures; the
+validators, answers, group scores, resource limits and problem kinds. With
+`[stress]` configured in `problem.toml`, `cpf stress` searches for failures; the
 [command guide](docs/commands.md#stress-testing) covers replay and promotion.
+
+Build reuse and size-guided shrinking are opt-in (shrinking needs generator
+size settings); playback selects a retained failed interactive session:
+
+```sh
+cpf test --cache
+cpf stress --shrink --shrink-attempts 64 --shrink-time 30s
+cpf test --replay-transcript <job>/<test-id> --eager
+cpf cache clear
+cpf prune
+```
 
 Fetch a remote problem by URL, then refetch it by its recorded identity:
 

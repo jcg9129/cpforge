@@ -24,9 +24,22 @@ Also implemented:
 - Judging with simple and testlib checkers and validators, answer files and
   scored problems.
 - File-based input and output for batch problems.
-- Seeded stress testing of batch and interactive problems with `cpf stress`, saved failures,
+- Subtasks/groups with weighted `min`/`mean` scoring, dependency graphs
+  (`requires`), explicit catalog assignments and per-test checker overrides.
+- Linux cgroup v2 memory accounting/limits and task-count limits, plus
+  per-process CPU-time limits; macOS physical-footprint accounting and
+  sampled group memory limits. `doctor` reports runtime availability.
+- Optional deterministic-build reuse, `cpf cache clear` and `cpf prune`.
+- Output-only file-set judging and local submission packaging.
+- Two-pass (`run_twice`) judging with fresh solution processes, pass
+  environment, optional testlib bridge, stress/replay and artifact testing.
+- Seeded stress testing of batch, interactive and two-pass problems with
+  `cpf stress`, saved failures,
   `cpf stress ls`, replay with current sources or preserved programs, and
-  promotion with `cpf test add --from-stress`.
+  promotion with `cpf test add --from-stress`. Bounded size-guided shrinking
+  saves improvements beside the original failure.
+- Format-2 interactive transcripts and solution-side diagnostic playback
+  with `--replay-transcript`, preserved programs and optional `--eager`.
 - Remote problem identities, tags, workflow status, notes, `cpf ls` with
   filters, `cpf ls --archived`, and `cpf search` across a workspace and
   archive roots, including `--root`.
@@ -54,14 +67,13 @@ Limits of this version:
 
 ## Next
 
-Not planned for the first release, and refused when requested: parallel test
-execution, a build cache, cgroup accounting, subtasks, output-only and
-multi-case problems, stress shrinking, byte-stream replay of interactive
-sessions, per-test checker overrides, retained download originals, and
-CSES contests.
+- Windows process supervisor (job commands currently refuse).
+- Parallel test execution (`--jobs` is the only feature in `doctor`'s
+  deferred list; the CLI does not accept it).
+- Persistent multi-case sessions and interactor-side transcript playback.
+- Retained download originals and CSES contests.
 
-No release date is set. Whether to publish a pre-release is decided once
-the items above are done.
+No release date is set.
 
 ## After that
 
@@ -71,15 +83,28 @@ the items above are done.
 
 ## Later
 
-Windows supervisor, cgroup accounting, parallel test execution, a build
-cache and editor integration. Hardened isolation, automatic submission and broader
-test generation would need separate designs.
+- Editor integration.
+- Hardened isolation, automatic submission and broader test generation
+  would need separate designs.
 
 ## Known caveats
 
 - Local execution is not a sandbox and does not promise judge-equivalent
-  timing. Processes that leave their process group are outside containment,
-  and cleanup confirmation is an observation, not proof.
+  timing. Processes that escape both process-group and any cgroup
+  containment may survive; cleanup confirmation is an observation, not proof.
+- macOS memory enforcement samples group physical footprints at a 10 ms
+  target interval. It can miss spikes and has no overshoot bound; the
+  displayed primary peak covers the root only. CPU-time limits remain
+  unavailable on macOS (`not_validated`); pids limits are Linux-only.
+- Transcript playback is a diagnostic heuristic: matching bytes and
+  termination do not establish acceptance or reproduce interactor causality.
+  Preserved playback requires OS/architecture evidence. Retained portable
+  programs (such as Python/Java) in job reports lack that evidence and
+  refuse; matching native executable headers can establish compatibility.
+  Programs saved before playback support may therefore be ineligible.
+- Build-cache keys do not cover all external headers, libraries, compiler
+  backends or host state. Bypass/clear the cache or change its salt after
+  those change.
 - The relay target of 35 µs or less per round trip in release mode has not
   been verified on a quiet machine.
 - Minimum platform versions are declared but not verified.

@@ -21,12 +21,11 @@ The selected problem's `[check]` appears under `check`, with judging defaults
 and provenance for role paths and array elements. Built roles name `sources`,
 `language` and a judging `profile` (`simple` or `testlib`); prebuilt roles use
 `program`. Answer policies, scoring, display and interactive declarations are
-validated during inspection. Checker and validator execution is supported
-for batch problems on Linux and macOS. Interactive problems still refuse
-before admission with "unsupported in this version" (exit 7).
-Tests selected by `cpf test` that hold a reserved per-test `check` key also
-refuse before admission; unselected entries, and commands run over the tests,
-leave the key inert.
+validated during inspection. Judging on Linux and macOS supports batch,
+interactive, output-only and two-pass problems. Per-test comparator and named
+checker overrides are supported except on interactive problems; unknown
+checker references refuse even on disabled catalog entries. See
+[configuring judging](judging.md) for examples and platform limits.
 
 Only configured environment entries and removals appear, including tombstones;
 the process's inherited environment is never included.
