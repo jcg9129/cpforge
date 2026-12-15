@@ -1280,7 +1280,7 @@ fn role_build_failure_and_creation_failure_with_and_without_selected_tests() {
                         fs::read_to_string(fixture.path("problems/A/problem.toml")).unwrap();
                     fixture.write(
                         "problems/A/problem.toml",
-                        problem.replace("[problem]", "[problem]\nkind='interactive'"),
+                        &problem.replace("[problem]", "[problem]\nkind='interactive'"),
                     );
                 } else {
                     fixture.problem(&format!("[check]\n{checker}validator = {{ sources = ['judge.py'], language = 'failing', profile = 'simple' }}\n"));

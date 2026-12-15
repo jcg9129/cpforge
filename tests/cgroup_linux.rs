@@ -1240,6 +1240,9 @@ async fn playback_oom(f: &Fixture, owner: &JobOwner) {
     let mut source_spec =
         c::SessionSpec::new(source_program(), source_program(), Duration::from_secs(30));
     source_spec.creator = Some(creator.clone());
+    // cgroup preparation is attempted once per process; an ownerless first
+    // attempt would leave the later playback without delegation.
+    source_spec.owner = Some(owner.clone());
     source_spec.transcript = Some(f.path(&["source-transcript"]));
     let source_outcome = Box::new(c::run_session(source_spec).await);
     assert!(matches!(
