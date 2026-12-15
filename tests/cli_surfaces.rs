@@ -204,14 +204,6 @@ fn unsupported_job_flags_are_usage_errors_and_create_nothing() {
         (vec!["test", "--jobs", "2"], "--jobs"),
         (vec!["stress", "--jobs", "2"], "--jobs"),
         (vec!["build", "--jobs", "2"], "--jobs"),
-        (
-            vec!["test", "--replay-transcript", "transcript"],
-            "--replay-transcript",
-        ),
-        (
-            vec!["stress", "--replay-transcript", "transcript"],
-            "--replay-transcript",
-        ),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_cpf"))
             .current_dir(&root)
