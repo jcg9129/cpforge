@@ -308,7 +308,7 @@ fn cpu_limits_short_circuit_each_stage_and_reset_for_each_pass() {
             let config = fs::read_to_string(f.path("cpforge.toml")).unwrap();
             f.write(
                 "cpforge.toml",
-                format!("{config}\n[languages.cpu_bridge]\nbuild=false\n[languages.cpu_bridge.run]\nargv=['sh','{source}']\nlimits={{cpu_time=1}}\n"),
+                format!("{config}\n[languages.cpu_bridge]\nbuild=false\n[languages.cpu_bridge.run]\nargv=['sh','{{source}}']\nlimits={{cpu_time=1}}\n"),
             );
         }
         f.write(

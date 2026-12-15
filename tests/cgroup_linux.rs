@@ -1974,8 +1974,9 @@ fn stress_oom_admission_matrix(f: &Fixture, group: &Path) {
                     marker.to_str().unwrap()
                 );
                 let is_failed = failing == role || failing.ends_with(&format!("_{role}"));
-                // For shared judges the side is identified by the engine's
-                // private output/report operands, which contain its run token.
+                // The report is iterations/0.<side>_<role>/cwd/report.
+                // Compare the run directory exactly: the fixture root itself
+                // contains the failing role, even in the other side's operands.
                 let body = if matches!(role, "interactor" | "checker") {
                     let side = if failing.starts_with("brute") {
                         "brute"
@@ -1984,7 +1985,7 @@ fn stress_oom_admission_matrix(f: &Fixture, group: &Path) {
                     };
                     let failure = if is_failed {
                         format!(
-                            "if any('{side}_{role}' in arg for arg in sys.argv):\n sys.argv=['fixture','child_oom']; runpy.run_path({:?},run_name='__main__'); sys.exit(0)\n",
+                            "if pathlib.Path(sys.argv[4]).parent.parent.name == '0.{side}_{role}':\n sys.argv=['fixture','child_oom']; runpy.run_path({:?},run_name='__main__'); sys.exit(0)\n",
                             fixture.to_str().unwrap()
                         )
                     } else {
@@ -2002,7 +2003,7 @@ fn stress_oom_admission_matrix(f: &Fixture, group: &Path) {
                         };
                         let hold = if failing == failed_side {
                             format!(
-                                "if any('{failed_side}_interactor' in arg for arg in sys.argv):\n while True: signal.pause()\n"
+                                "if pathlib.Path(sys.argv[4]).parent.parent.name == '0.{failed_side}_interactor':\n while True: signal.pause()\n"
                             )
                         } else {
                             String::new()
@@ -2064,6 +2065,12 @@ fn stress_oom_admission_matrix(f: &Fixture, group: &Path) {
             );
             let report = r::wire::read::read_json(&fs::read(root.join("stdout")).unwrap()).unwrap();
             let failure = &report["stress"]["failures"][0];
+            let runs = failure["runs"].as_array().unwrap();
+            let failing_roles: Vec<_> = runs
+                .iter()
+                .filter(|run| run["class"]["kind"] == "memory_limit")
+                .map(|run| &run["role"])
+                .collect();
             assert_eq!(
                 failure["class"],
                 if failing.contains('_') {
@@ -2072,11 +2079,17 @@ fn stress_oom_admission_matrix(f: &Fixture, group: &Path) {
                     "oracle_failure"
                 } else {
                     "candidate_failure"
-                }
+                },
+                "{checking}/{failing}: failing roles={failing_roles:?}; stress failure={failure}"
             );
-            assert_eq!(failure["role"], failing);
-            assert_eq!(failure["reason"], "memory_limit");
-            let runs = failure["runs"].as_array().unwrap();
+            assert_eq!(
+                failure["role"], failing,
+                "{checking}/{failing}: failing roles={failing_roles:?}; stress failure={failure}"
+            );
+            assert_eq!(
+                failure["reason"], "memory_limit",
+                "{checking}/{failing}: failing roles={failing_roles:?}; stress failure={failure}"
+            );
             if failing.starts_with("brute") {
                 assert!(
                     !runs
