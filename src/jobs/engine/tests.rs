@@ -1439,6 +1439,7 @@ fn orphan_skip_conditions_preserve_coverage_and_name_execution_locus() {
     assert_eq!(counts.primary.skipped, 1);
     assert_eq!(counts.primary.invalid, 1);
     let result = report::job_verdict(&report::JobInput {
+        playback: false,
         roles: &[],
         scoring: crate::report::Scoring::PassFail,
         kind: JobKind::Cmd,

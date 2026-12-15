@@ -114,3 +114,41 @@ fn maximum_replay_sources_counters_and_transcript_error_fit_section_budget() {
         assert!(read_transcript_replay(&super::super::read::read_json(&bytes).unwrap()).is_ok());
     }
 }
+
+#[test]
+fn playback_envelope_links_raw_run_and_rejects_judging_and_wrong_exit() {
+    let reports =
+        super::super::read::read_json(include_bytes!("../fixtures/playback_reports.json")).unwrap();
+    let mut report = reports[0].clone();
+    envelope(&report).unwrap();
+    for (pointer, replacement) in [
+        ("/replay/execution", 1.into()),
+        ("/replay/transcript/dir", "r00001/transcript".into()),
+        ("/result/pre_delivery_exit/code", 1.into()),
+        ("/tests", serde_json::json!([{}])),
+        ("/roles", serde_json::json!([{}])),
+        ("/fact", serde_json::json!({})),
+        ("/executions/0/coverage/kind", "skipped".into()),
+        ("/result/verdict", "infrastructure".into()),
+        ("/replay", Json::Null),
+    ] {
+        let mut invalid = report.clone();
+        *invalid.pointer_mut(pointer).unwrap() = replacement;
+        assert!(envelope(&invalid).is_err(), "{pointer}");
+    }
+    report["result"]["cancellation"] =
+        serde_json::json!({"source":"api", "requested_at_us":"1", "phase":"primary"});
+    report["result"]["pre_delivery_exit"]["code"] = 6.into();
+    envelope(&report).unwrap();
+}
+
+#[test]
+fn complete_test_and_stress_playback_reports_pass_the_retained_report_reader() {
+    let reports =
+        super::super::read::read_json(include_bytes!("../fixtures/playback_reports.json")).unwrap();
+    for report in reports.as_array().unwrap() {
+        let bytes = serde_json::to_vec(report).unwrap();
+        super::super::read::validate_job_source(report, bytes.len()).unwrap();
+        envelope(report).unwrap();
+    }
+}

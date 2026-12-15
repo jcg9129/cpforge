@@ -166,6 +166,7 @@ impl PlannedExecution {
 /// separately from a supervisor's physical resources.
 #[derive(Clone, Debug)]
 pub struct ExecutionSpec {
+    pub playback: bool,
     /// Other member of a connected test pair; ordinary executions have none.
     pub connected_peer: Option<RunId>,
     pub run: RunIdentity,
@@ -506,4 +507,13 @@ pub struct SeededTest {
     pub rerun: report::TestRerun,
     pub seeds: report::SessionSeeds,
     pub verdict: report::SessionVerdict,
+}
+
+/// Reliable comparison is absent when cancellation or observation fails.
+#[derive(Clone, Debug)]
+pub struct PlaybackObservation {
+    pub diagnostic: Option<crate::supervisor::session::playback::Diagnostic>,
+    pub s_bytes: u64,
+    pub i_bytes: u64,
+    pub transcript: report::SessionTranscript,
 }

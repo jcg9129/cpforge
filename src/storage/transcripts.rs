@@ -112,29 +112,41 @@ pub fn load_test(root: &Path, problem: &str, selector: &str) -> Result<Box<Sourc
         .ok_or_else(|| workspace("missing source executions"))?;
     let mut candidates = Vec::new();
     let mut occurrences = Vec::new();
-    for test in tests.iter().filter(|test| !test["session"].is_null()) {
-        let index = test["solution"]
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .ok_or_else(|| workspace("invalid solution execution index"))?;
-        let execution = executions
-            .get(index)
-            .ok_or_else(|| workspace("missing solution execution"))?;
-        let run = execution["run"]
-            .as_str()
-            .ok_or_else(|| ineligible("session has no admitted solution run"))?;
+    for test in tests {
+        let run = if test["solution"].is_null() {
+            None
+        } else {
+            let index = test["solution"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| workspace("invalid solution execution index"))?;
+            executions
+                .get(index)
+                .ok_or_else(|| workspace("missing solution execution"))?["run"]
+                .as_str()
+                .map(str::to_owned)
+        };
         candidates.push(CandidateSession {
             test: test["id"]
                 .as_str()
                 .ok_or_else(|| workspace("invalid test id"))?
                 .into(),
-            run: run.into(),
+            run,
         });
         occurrences.push(test);
     }
     let selected =
         select_occurrence(&candidates, suffix).map_err(|e| ineligible(&e.to_string()))?;
     let occurrence = occurrences[selected];
+    let run = candidates[selected]
+        .run
+        .as_ref()
+        .ok_or_else(|| ineligible("session has no admitted solution run"))?;
+    if occurrence["session"].is_null() {
+        return Err(ineligible(
+            "source has no complete format-2 session transcript",
+        ));
+    }
     let session = wire::read::read_session(&occurrence["session"]).map_err(workspace)?;
     if !failed(&session.verdict) {
         return Err(ineligible("source is not a retained failed test session"));
@@ -208,7 +220,7 @@ pub fn load_test(root: &Path, problem: &str, selector: &str) -> Result<Box<Sourc
         origin: Origin::Job {
             job: job.into(),
             test: selected.test.clone(),
-            run: selected.run.clone(),
+            run: run.clone(),
         },
         transcript,
     }))

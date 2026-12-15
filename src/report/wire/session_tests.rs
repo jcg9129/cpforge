@@ -843,6 +843,7 @@ fn interactive_mapping_rows_i01_through_i20() {
                 }
             );
             let result = r::job_verdict(&r::JobInput {
+                playback: false,
                 kind: r::JobKind::Test,
                 scoring,
                 build: None,

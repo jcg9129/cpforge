@@ -8,7 +8,7 @@ use crate::supervisor::{
 };
 use serde_json::Value as Json;
 
-fn section(replay: &TranscriptReplay) -> Result<Value> {
+pub(super) fn section(replay: &TranscriptReplay) -> Result<Value> {
     let (kind, job, test, run, failure) = match &replay.source {
         Origin::Job { job, test, run } => {
             crate::storage::job::JobId::parse(job).map_err(|_| Error("invalid replay job"))?;
@@ -215,6 +215,118 @@ pub fn read_transcript_replay(value: &Json) -> Result<TranscriptReplay> {
     let expected = super::read::read_json(&encode_transcript_replay(&replay)?)?;
     required(value, &expected)?;
     Ok(replay)
+}
+
+/// Cross-section invariants for the diagnostic job shape (§4.16).
+pub(super) fn envelope(value: &Json) -> Result<()> {
+    let replay = &value["replay"];
+    if replay.is_null() {
+        if value["result"]["verdict"] == "diagnostic"
+            || value["stress"]["mode"] == "replay_transcript"
+        {
+            return Err(Error("diagnostic job requires replay evidence"));
+        }
+        return Ok(());
+    }
+    let replay = read_transcript_replay(replay)?;
+    if !matches!(value["command"].as_str(), Some("test" | "stress"))
+        || ["tests", "aggregates", "roles", "hooks"]
+            .into_iter()
+            .any(|key| value[key].as_array().is_none_or(|rows| !rows.is_empty()))
+        || !value["fact"].is_null()
+        || !value["result"]["score"].is_null()
+    {
+        return Err(Error("invalid playback job populations"));
+    }
+    if (value["command"] == "stress") != matches!(replay.source, Origin::Failure { .. }) {
+        return Err(Error("playback source does not match command"));
+    }
+    let executions = value["executions"]
+        .as_array()
+        .ok_or(Error("missing playback executions"))?;
+    let execution = executions
+        .get(replay.execution as usize)
+        .ok_or(Error("missing playback execution"))?;
+    if executions.is_empty()
+        || executions.len() > 2
+        || replay.execution as usize != executions.len() - 1
+        || execution["index"].as_u64() != Some(u64::from(replay.execution))
+        || execution["stage"] != "run"
+        || execution["role"]["kind"] != "raw"
+        || executions[..executions.len() - 1]
+            .iter()
+            .any(|e| e["stage"] != "build" || e["role"]["kind"] != "build")
+    {
+        return Err(Error(
+            "playback plans only a solution build and one raw run",
+        ));
+    }
+    if let SessionTranscript::Complete { dir, .. } | SessionTranscript::Gapped { dir, .. } =
+        &replay.transcript
+    {
+        let run = execution["run"]
+            .as_str()
+            .ok_or(Error("playback trace has no admitted run"))?;
+        if dir != &format!("{run}/transcript") {
+            return Err(Error("playback trace belongs to another run"));
+        }
+    }
+    if execution["coverage"]["kind"] == "started"
+        && super::read::read_u64(&execution["summary"]["stdout"]["observed"])? != replay.s_bytes
+    {
+        return Err(Error("playback byte count disagrees with observed stdout"));
+    }
+    if execution["coverage"]["kind"] != "started" && replay.diagnostic.is_some() {
+        return Err(Error("unadmitted playback has a diagnostic outcome"));
+    }
+    if matches!(
+        value["result"]["verdict"].as_str(),
+        Some("build_failed" | "infrastructure" | "cancelled")
+    ) && replay.diagnostic.is_some()
+    {
+        return Err(Error("unreliable playback has a diagnostic outcome"));
+    }
+    if value["result"]["verdict"] == "diagnostic"
+        && (value["result"]["primary_verdict"] != "diagnostic"
+            || value["result"]["cancellation"].is_null()
+                && value["result"]["pre_delivery_exit"]["code"].as_i64()
+                    != Some(i64::from(!replay.successful())))
+    {
+        return Err(Error("inconsistent diagnostic verdict or exit status"));
+    }
+    if value["command"] == "stress" {
+        let stress = &value["stress"];
+        if stress["mode"] != "replay_transcript"
+            || stress["stop"]["reason"] != "replay_transcript"
+            || !stress["stop"]["iteration"].is_null()
+            || !stress["seeds"]["last"].is_null()
+            || ["budget", "replay", "shrink", "cleanup_failed"]
+                .into_iter()
+                .any(|key| !stress[key].is_null())
+            || ["classes", "failures", "timing"]
+                .into_iter()
+                .any(|key| stress[key].as_array().is_none_or(|rows| !rows.is_empty()))
+            || [
+                "runs",
+                "captured_bytes",
+                "binaries_bytes",
+                "failures_dropped",
+            ]
+            .into_iter()
+            .any(|key| stress[key] != "0")
+            || ["admitted", "retired", "not_saved"]
+                .into_iter()
+                .any(|key| stress["iterations"][key] != "0")
+            || ["saved", "promoted"]
+                .into_iter()
+                .any(|key| stress["iterations"][key] != 0)
+        {
+            return Err(Error("invalid transcript playback stress summary"));
+        }
+    } else if !value["stress"].is_null() {
+        return Err(Error("test playback cannot carry stress counters"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

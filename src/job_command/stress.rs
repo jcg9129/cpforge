@@ -54,11 +54,7 @@ impl JobCommand for StressSearch {
         JobKind::Stress
     }
     fn operation(&self) -> Operation {
-        if self.playback.is_some() {
-            Operation::Build
-        } else {
-            Operation::Stress
-        }
+        Operation::Stress
     }
     fn deadline_ms(&self) -> Result<Option<u64>, Error> {
         self.deadline

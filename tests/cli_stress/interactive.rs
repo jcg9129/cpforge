@@ -695,3 +695,91 @@ sys.exit(1 if reject else 0)
         assert_eq!(replay["stress"]["replay"]["resolved"], child_id);
     }
 }
+
+#[test]
+fn transcript_playback_of_saved_candidate_survives_source_job_pruning() {
+    for preserved in [false, true] {
+        let f = Fixture::new();
+        configure(&f, false, false);
+        f.program("main.py", "input()\ninput()\nprint(-1,flush=True)\n");
+        let Some(saved) = f.search(&["--seed", "37", "--iterations", "1"], 1) else {
+            return;
+        };
+        let id = failure_id(&saved);
+        let manifest = verify_failure(&failure_dir(&f, id));
+        let source_meta = fs::read(
+            failure_dir(&f, id)
+                .join("transcript")
+                .join("candidate")
+                .join("meta.json"),
+        )
+        .unwrap();
+        fs::remove_dir_all(
+            f.path(".cpforge/runs")
+                .join(saved["job"]["id"].as_str().unwrap()),
+        )
+        .unwrap();
+        for name in ["gen.py", "brute.py", "int.py", "checker.py", "val.py"] {
+            fs::remove_file(f.path("problems/A").join(name)).unwrap();
+        }
+        if preserved {
+            fs::remove_file(f.path("problems/A/main.py")).unwrap();
+        }
+        let mut args = vec!["stress", "--replay-transcript", id, "--json"];
+        if preserved {
+            args.push("--replay-binaries");
+        }
+        let output = f.run(&args, 0);
+        let report = wire::read::read_json(&output.stdout).unwrap();
+        wire::read::read_document_kind(&output.stdout).unwrap();
+        assert_eq!(report["result"]["verdict"], "diagnostic");
+        assert_eq!(report["result"]["pre_delivery_exit"]["code"], 0);
+        assert_eq!(report["replay"]["outcome"], "matched");
+        assert_eq!(report["replay"]["termination_matches"], true);
+        assert_eq!(report["replay"]["source"]["failure"], id);
+        assert_eq!(report["replay"]["source"]["run"], "0.candidate");
+        assert_eq!(report["replay"]["source"]["kind"], "failure");
+        assert!(report["replay"]["source"]["job"].is_null());
+        assert!(report["replay"]["source"]["test"].is_null());
+        assert_eq!(report["stress"]["mode"], "replay_transcript");
+        assert_eq!(report["stress"]["stop"]["reason"], "replay_transcript");
+        assert_eq!(report["stress"]["seeds"]["start"], manifest["seed"]);
+        assert_eq!(report["stress"]["seeds"]["start"], "37");
+        assert!(report["stress"]["seeds"]["last"].is_null());
+        for field in ["budget", "replay", "shrink", "cleanup_failed"] {
+            assert!(report["stress"][field].is_null(), "{field}");
+        }
+        for field in [
+            "runs",
+            "captured_bytes",
+            "binaries_bytes",
+            "failures_dropped",
+        ] {
+            assert_eq!(report["stress"][field], "0", "{field}");
+        }
+        for field in ["admitted", "retired", "not_saved"] {
+            assert_eq!(report["stress"]["iterations"][field], "0", "{field}");
+        }
+        for field in ["saved", "promoted"] {
+            assert_eq!(report["stress"]["iterations"][field], 0, "{field}");
+        }
+        for field in ["classes", "failures", "timing"] {
+            assert_eq!(report["stress"][field], serde_json::json!([]), "{field}");
+        }
+        for field in ["tests", "aggregates", "roles", "hooks"] {
+            assert_eq!(report[field], serde_json::json!([]), "{field}");
+        }
+        assert!(report["fact"].is_null());
+        assert_eq!(report["executions"].as_array().unwrap().len(), 1);
+        assert_eq!(report["executions"][0]["role"]["kind"], "raw");
+        let job = f.path(report["job"]["dir"].as_str().unwrap());
+        assert_eq!(
+            fs::read(job.join("inputs").join("transcript").join("meta.json")).unwrap(),
+            source_meta
+        );
+        let run = report["executions"][0]["run"].as_str().unwrap();
+        let meta = fs::read(job.join(run).join("transcript").join("meta.json")).unwrap();
+        assert_eq!(wire::read::read_json(&meta).unwrap()["mode"], "playback");
+        assert!(serde_json::to_vec(&report["replay"]).unwrap().len() <= 2048);
+    }
+}

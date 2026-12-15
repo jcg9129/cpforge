@@ -901,6 +901,7 @@ impl Context<'_> {
                 command.args.push(value.to_string().into());
             }
             let mut spec = ExecutionSpec {
+                playback: false,
                 connected_peer: if checker {
                     None
                 } else if let Some(id) = iteration {
@@ -1231,6 +1232,10 @@ fn program(member: &Member, dir: &Path) -> s::ProgramSpec {
             measure: Vec::new(),
         };
     };
+    program_spec(spec)
+}
+
+pub(super) fn program_spec(spec: &ExecutionSpec) -> s::ProgramSpec {
     s::ProgramSpec {
         program: spec.command.program.clone(),
         args: spec.command.args.clone(),

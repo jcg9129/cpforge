@@ -334,6 +334,7 @@ impl JudgedDisplayEvidence {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LabelToken {
+    Diagnostic,
     Ok,
     WrongAnswer,
     OutputRejected,
@@ -357,6 +358,7 @@ pub enum LabelToken {
 impl LabelToken {
     pub const fn wire_token(self) -> &'static str {
         match self {
+            Self::Diagnostic => "DIAGNOSTIC",
             Self::Ok => "OK",
             Self::WrongAnswer => "WA",
             Self::OutputRejected => "OUTPUT-REJECTED",
@@ -672,6 +674,7 @@ pub fn label(subject: LabelSubject<'_>, context: &DisplayContext) -> DisplayLabe
         },
         LabelSubject::Job(verdict) => (
             match verdict {
+                JobVerdict::Diagnostic => Some(LabelToken::Diagnostic),
                 JobVerdict::InternalError => Some(LabelToken::Internal),
                 JobVerdict::Infrastructure | JobVerdict::StressCleanupFailed => {
                     Some(LabelToken::Infrastructure)

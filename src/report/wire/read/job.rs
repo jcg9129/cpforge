@@ -1300,7 +1300,10 @@ const SHRINK: Schema = Object(&[
 ]);
 const STRESS: Schema = Object(&[
     ("shrink", Nullable(&SHRINK)),
-    ("mode", Enum(&["search", "replay", "replay_binaries"])),
+    (
+        "mode",
+        Enum(&["search", "replay", "replay_binaries", "replay_transcript"]),
+    ),
     (
         "effective_judge",
         Object(&[
@@ -1331,6 +1334,7 @@ const STRESS: Schema = Object(&[
                     "time_budget",
                     "counter_limit",
                     "replay",
+                    "replay_transcript",
                 ]),
             ),
             ("iteration", Nullable(&U64)),
@@ -1551,10 +1555,15 @@ const REPORT: Schema = Object(&[
     ("timing", TIMING),
     ("refusal", NULL),
     ("stress", Nullable(&STRESS)),
+    (
+        "replay",
+        Nullable(&Read(|v| wire::read_transcript_replay(v).map(|_| ()))),
+    ),
 ]);
 
 pub(super) fn validate(v: &Json) -> Result<()> {
     REPORT.validate(v)?;
+    wire::playback::envelope(v)?;
     if let Some(persistence) = v.get("persistence") {
         Object(&[
             (

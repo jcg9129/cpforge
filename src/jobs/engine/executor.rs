@@ -334,6 +334,30 @@ pub trait Executor {
     fn session_options(&self, _run: &super::RunIdentity) -> crate::supervisor::SpawnOptions {
         crate::supervisor::SpawnOptions::default()
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn playback_options(&self) -> crate::supervisor::SpawnOptions {
+        crate::supervisor::SpawnOptions::default()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[allow(clippy::too_many_arguments)] // Same admission capabilities as an ordinary execution plus verified playback policy.
+    fn execute_playback(
+        &mut self,
+        spec: Arc<ExecutionSpec>,
+        cancel: CancelToken,
+        events: RunEvents,
+        resources: RunResources,
+        source: Arc<crate::supervisor::session::playback::VerifiedTranscript>,
+        eager: bool,
+        budget: Arc<crate::storage::budget::JobBudget>,
+    ) -> JobFuture<'_, (ExecutionRecord, super::PlaybackObservation)> {
+        let creator = self.session_creator();
+        let options = self.playback_options();
+        Box::pin(super::playback::execute(
+            creator, options, spec, cancel, events, resources, source, eager, budget,
+        ))
+    }
+
     /// Process-free fixtures may finish judge scratch on their calling task.
     #[cfg(test)]
     fn inline_judge(&self) -> bool {
@@ -449,6 +473,9 @@ impl SupervisorExecutor {
 impl Executor for SupervisorExecutor {
     fn session_creator(&self) -> Option<Arc<crate::supervisor::Creator>> {
         Some(self.creator())
+    }
+    fn playback_options(&self) -> crate::supervisor::SpawnOptions {
+        self.options.clone()
     }
     fn prepare_run(
         &mut self,

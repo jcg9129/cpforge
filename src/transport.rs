@@ -350,6 +350,12 @@ pub fn delivered_status(
             })
         },
         verdict: Some(report.data().result.verdict),
+        diagnostic_matched: report
+            .data()
+            .details
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.successful()),
         score_full: matches!(
             report.data().details.score,
             Some(crate::report::AggregateScore::Points { full: true, .. })

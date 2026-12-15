@@ -385,7 +385,7 @@ def verify_judging():
     print("batch judging: result/validation/score vectors; full 4 KiB message + 1 KiB diagnostic fit T")
 
 
-REPORT_MEMBERS = ["schema", "document", "platform", "outcome", "cpf_version", "command", "job", "workspace", "problem", "target", "capture", "fingerprints", "build", "roles", "executions", "tests", "aggregates", "result", "fact", "submission", "hooks", "hooks_dropped", "warnings", "warnings_dropped", "events", "timing", "refusal", "stress"]
+REPORT_MEMBERS = ["schema", "document", "platform", "outcome", "cpf_version", "command", "job", "workspace", "problem", "target", "capture", "fingerprints", "build", "roles", "executions", "tests", "aggregates", "result", "fact", "submission", "hooks", "hooks_dropped", "warnings", "warnings_dropped", "events", "timing", "refusal", "stress", "replay"]
 TEST_MEMBERS = ["id", "solution", "passes", "origin", "answer", "input_sha256", "answer_sha256", "executions", "class", "check", "diagnostic", "verdict", "score", "validation", "judges", "session", "rerun", "check_override", "output_file"]
 BY_VERDICT = ["passed", "output_rejected", "wrong_answer", "unchecked", "checker_failed", "wall_deadline", "output_budget", "memory_limit", "cpu_time_limit", "signal", "nonzero_exit", "cancelled", "infrastructure", "not_run", "internal_error", "presentation_error", "scored", "session_limit", "idle"]
 

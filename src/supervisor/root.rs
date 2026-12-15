@@ -259,6 +259,8 @@ pub enum SupervisorError {
     Kill(i32),
     Reap,
     ReapTimeout,
+    /// A managed transport worker failed independently of output capture.
+    Worker,
 }
 
 #[derive(Clone, Debug)]

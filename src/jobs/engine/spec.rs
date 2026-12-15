@@ -6,7 +6,7 @@ use std::time::Duration;
 impl ExecutionSpec {
     pub fn wire_spec(&self) -> wire::Spec {
         let capture = |name: &str, cap: &crate::config::StreamCap| p::StreamPolicy {
-            sink: if matches!(self.role, super::Role::Raw) {
+            sink: if matches!(self.role, super::Role::Raw) && !self.playback {
                 p::Sink::Forward(if name == "stdout" {
                     p::Stream::Stdout
                 } else {
@@ -51,6 +51,8 @@ impl ExecutionSpec {
             env: self.resolved.environment.clone(),
             stdin: if let Some(peer) = &self.connected_peer {
                 wire::SpecStdin::Connected(peer.as_str().into())
+            } else if self.playback {
+                wire::SpecStdin::Playback
             } else if matches!(self.role, super::Role::Raw) {
                 wire::SpecStdin::Forward
             } else {
@@ -131,6 +133,7 @@ impl ExecutionSpec {
         match &spec.stdin {
             wire::SpecStdin::Null => bytes(&mut hash, b"null"),
             wire::SpecStdin::Forward => bytes(&mut hash, b"forward"),
+            wire::SpecStdin::Playback => bytes(&mut hash, b"playback"),
             wire::SpecStdin::Connected(peer) => {
                 bytes(&mut hash, b"connected");
                 bytes(&mut hash, peer.as_bytes());

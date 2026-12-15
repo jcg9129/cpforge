@@ -1598,3 +1598,6 @@ mod rerun;
 
 #[path = "cli_interactive/transcript_source.rs"]
 mod transcript_source;
+
+#[path = "cli_interactive/playback.rs"]
+mod playback;

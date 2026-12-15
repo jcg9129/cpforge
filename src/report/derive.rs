@@ -587,6 +587,7 @@ pub fn hook_outcome(execution: &ExecutionResult) -> HookOutcome {
 /// `after_test` executions belong only in `coverage_counts`' hooks population.
 #[derive(Clone, Copy, Debug)]
 pub struct JobInput<'a> {
+    pub playback: bool,
     pub kind: JobKind,
     pub scoring: Scoring,
     pub build: Option<&'a BuildResult>,
@@ -701,7 +702,7 @@ fn primary_verdict(input: &JobInput<'_>) -> JobVerdict {
     };
     let has_test = |token: &str| input.tests.iter().any(|v| v.wire_token() == token);
     let relevant = |token: &str| {
-        if input.kind == JobKind::Test {
+        if input.kind == JobKind::Test && !input.playback {
             has_test(token)
         } else {
             has_class(token)
@@ -739,6 +740,9 @@ fn primary_verdict(input: &JobInput<'_>) -> JobVerdict {
         })
     {
         return JobVerdict::BuildFailed;
+    }
+    if input.playback {
+        return JobVerdict::Diagnostic;
     }
     for (token, verdict) in [
         ("wall_deadline", JobVerdict::WallDeadline),

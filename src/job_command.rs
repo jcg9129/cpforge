@@ -45,6 +45,7 @@ use crate::tests_store::TestStore;
 use crate::transport::{self, Delivery, MachineArgs, MachineMode};
 
 mod interactor;
+mod playback;
 mod rerun;
 mod stress;
 mod warnings;
@@ -348,11 +349,7 @@ impl JobCommand for TestRunCommand {
         JobKind::Test
     }
     fn operation(&self) -> Operation {
-        if self.playback.is_some() {
-            Operation::Build
-        } else {
-            Operation::Test
-        }
+        Operation::Test
     }
     fn deadline_ms(&self) -> Result<Option<u64>, Error> {
         self.deadline
@@ -733,6 +730,7 @@ fn run_job(
             tests,
             baseline,
             replay,
+            playback,
         } = *plan;
         let hook_plans = if kind == JobKind::Test && command.publishes_run_fact() {
             config
@@ -784,7 +782,7 @@ fn run_job(
             },
             output_file: file_io.as_ref().is_some_and(|io| io.output.is_some()),
         };
-        if kind == JobKind::Test {
+        if kind == JobKind::Test && playback.is_none() {
             let check = config
                 .judging()
                 .map_err(|e| Error::Config(e.to_string()))?
@@ -822,7 +820,9 @@ fn run_job(
                 diagnostics.len() - 63
             ));
         }
-        let schedule = if let Some(replay) = &replay {
+        let schedule = if playback.is_some() {
+            None
+        } else if let Some(replay) = &replay {
             Some(replay.schedule())
         } else {
             command.stress_schedule(&config)?
@@ -854,6 +854,9 @@ fn run_job(
         });
         refusal.timing.started_at = registered.started_at;
         check_cancel(&cancel)?;
+        if let Some(playback) = &playback {
+            playback.freeze(&registered)?;
+        }
         let replay_input = replay
             .as_ref()
             .map(|r| r.freeze_input(&registered))
@@ -869,7 +872,9 @@ fn run_job(
             )?;
         }
         let mut ready: crate::jobs::ReadyExecutionJob<'_> =
-            if replay.as_ref().is_some_and(|r| r.binaries) {
+            if replay.as_ref().is_some_and(|r| r.binaries)
+                || playback.as_ref().is_some_and(|p| p.preserved())
+            {
                 let mut ready = crate::jobs::prepare_command_job(
                     registered,
                     root.clone(),
@@ -899,7 +904,8 @@ fn run_job(
                 };
                 // Test jobs freeze even an empty selection, as before; build, raw
                 // run and commands without tests only capture the target.
-                let ready = if matches!(kind, JobKind::Build | JobKind::Run)
+                let ready = if playback.is_some()
+                    || matches!(kind, JobKind::Build | JobKind::Run)
                     || (kind == JobKind::Cmd && tests.is_empty())
                 {
                     prepare_build_job(registered, target, inputs)
@@ -963,7 +969,11 @@ fn run_job(
         // Judged jobs remove staged scratch before measuring each private cwd.
         ready.cwd_bytes = (kind == JobKind::Cmd || ready.judging.is_some() || file_io.is_some())
             .then_some(retention.cwd_bytes.value);
-        let shrink = command.stress_shrink(&config)?;
+        let shrink = if playback.is_none() {
+            command.stress_shrink(&config)?
+        } else {
+            None
+        };
         let mut stress_request = schedule
             .map(|schedule| {
                 stress::prepare_request(
@@ -979,7 +989,9 @@ fn run_job(
         if let Some(request) = &mut stress_request {
             request.shrink = shrink;
         }
-        let request = if let Some(named) = &named {
+        let request = if let Some(playback) = &playback {
+            playback.request(&ready, &baseline)?
+        } else if let Some(named) = &named {
             let bindings = ready.planned_target.as_ref().map(|p| p.command_bindings());
             let frozen: Vec<_> = ready
                 .manifest
@@ -1046,6 +1058,9 @@ fn run_job(
         .file_io(file_io)
         .map_err(|e| Error::Config(e.to_string()))?
         .output_events(mode.output_chunks());
+        if let Some(playback) = playback {
+            engine = engine.transcript_playback(playback.source, playback.eager, kind);
+        }
         if !command.publishes_run_fact() {
             engine = engine.without_run_fact();
         }
@@ -1100,7 +1115,14 @@ fn run_job(
                 lines.push(format!("cpf: error: {error}"));
             }
             lines.extend(cache_summary(&report));
-            lines.extend(command.summary(&report));
+            if let Some(replay) = &report.data().details.replay {
+                if report.data().result.verdict == JobVerdict::BuildFailed {
+                    lines.extend(build_summary(&report));
+                }
+                lines.extend(replay.human_lines());
+            } else {
+                lines.extend(command.summary(&report));
+            }
             let writer = progress.expect("stderr writer");
             let finished = if kind == JobKind::Run {
                 writer.finish_raw_lines(&lines)
@@ -1199,6 +1221,7 @@ struct InvocationPlan {
     tests: Vec<Identifier>,
     baseline: Baseline,
     replay: Option<Box<stress::ReplaySource>>,
+    playback: Option<Box<playback::Plan>>,
 }
 
 fn problem_binding(selected: &Selected) -> ProblemBinding {
@@ -1417,32 +1440,41 @@ fn plan_invocation(
             "unsupported platform: build/test/run/cmd execution requires Linux or macOS".into(),
         ));
     }
-    if let Some(playback) = command.transcript_playback() {
-        if config
-            .problem_kind()
-            .map_err(|e| Error::Config(e.to_string()))?
-            != "interactive"
-        {
-            return Err(Error::Config(
-                "transcript playback requires an interactive problem".into(),
-            ));
+    if let Some(options) = command.transcript_playback() {
+        let playback = playback::Plan::load(
+            command.kind(),
+            root,
+            selected.as_ref().expect("playback selection"),
+            &config,
+            target.as_ref().expect("playback target"),
+            options,
+        )?;
+        let baseline = Baseline::capture();
+        if !playback.preserved() {
+            let selected = selected.as_ref().expect("playback selection");
+            let retention = config
+                .retention()
+                .map_err(|e| Error::Config(e.to_string()))?;
+            preflight(
+                selected,
+                target.as_ref().expect("target"),
+                &baseline,
+                &problem_binding(selected),
+                retention.build_bytes.value,
+                None,
+            )?;
         }
-        let selected = selected.as_ref().expect("playback selection");
-        let identity = selected.identity.to_string();
-        let source = if command.kind() == JobKind::Stress {
-            crate::storage::transcripts::load_failure(&selected.dir, &identity, &playback.selector)
-        } else {
-            crate::storage::transcripts::load_test(root, &identity, &playback.selector)
-        };
-        let _source = source.map_err(|error| match error {
-            crate::storage::transcripts::Error::Ineligible(message) => Error::Config(message),
-            crate::storage::transcripts::Error::Workspace(message) => Error::Workspace(message),
-        })?;
-        // Keep the source-validation boundary closed until the diagnostic job
-        // planner/report path can carry it through build and execution.
-        return Err(Error::Config(
-            "transcript playback job integration is unavailable".into(),
-        ));
+        return Ok(Box::new(InvocationPlan {
+            config,
+            selected,
+            presentation,
+            target,
+            named: None,
+            tests: Vec::new(),
+            baseline,
+            replay: None,
+            playback: Some(playback),
+        }));
     }
     let replay = command
         .replay()
@@ -1673,6 +1705,7 @@ fn plan_invocation(
         tests,
         baseline,
         replay,
+        playback: None,
     }))
 }
 

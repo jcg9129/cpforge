@@ -51,6 +51,7 @@ mod interactive_job;
 mod judge_files;
 mod judging;
 mod persistence;
+mod playback;
 mod report_value;
 mod role_builds;
 mod spec;
@@ -188,6 +189,7 @@ type Observer = dyn Fn(Point) + Send + Sync;
 
 #[derive(Debug)]
 pub struct Engine<'probe> {
+    playback: Option<Box<playback::Request>>,
     submission: Option<Box<crate::submit::stage::State>>,
     ready: ReadyExecutionJob<'probe>,
     stress: Option<Box<stress::StressRequest>>,
@@ -373,6 +375,7 @@ impl<'probe> Engine<'probe> {
             return Err(PlanError::TooManyExecutions);
         }
         let engine = Self {
+            playback: None,
             submission: None,
             ready,
             stress: None,
@@ -450,6 +453,18 @@ impl<'probe> Engine<'probe> {
         self.submission = Some(state);
         self.validate_report_reservation()?;
         Ok(self)
+    }
+
+    pub(crate) fn transcript_playback(
+        mut self,
+        source: Box<crate::storage::transcripts::Source>,
+        eager: bool,
+        kind: JobKind,
+    ) -> Self {
+        self.kind = kind;
+        self.run_fact = false;
+        self.playback = Some(Box::new(playback::Request { source, eager }));
+        self
     }
 
     /// Install one recorded input per selected occurrence.
@@ -630,6 +645,7 @@ impl<'probe> Engine<'probe> {
         retirement: &mut dyn stress::RetirementHooks,
     ) -> Arc<FinalizedReport> {
         let Self {
+            playback,
             mut submission,
             mut ready,
             stress,
@@ -656,6 +672,27 @@ impl<'probe> Engine<'probe> {
         let mut details = report_details(&ready, capture_enabled, comparator.clone(), kind);
         if !run_fact {
             details.fact = None;
+        }
+        details.replay = playback.as_ref().map(|p| {
+            Box::new(report::TranscriptReplay::pending(
+                &p.source,
+                p.eager,
+                plan.iter()
+                    .find(|p| matches!(p.role, Role::Raw))
+                    .expect("playback run")
+                    .index,
+            ))
+        });
+        if let Some(playback) = &playback {
+            if let crate::storage::transcripts::Origin::Failure { seed, .. } =
+                playback.source.origin
+            {
+                let mut stress =
+                    stress::StressReport::new(stress::Schedule::Replay { iteration: 0, seed });
+                stress.interactive = true;
+                stress.stop.reason = stress::StopReason::Replay;
+                details.stress = Some(Box::new(stress));
+            }
         }
         details.shape = report_shape;
         if let Some(target) = &mut details.target {
@@ -796,6 +833,9 @@ impl<'probe> Engine<'probe> {
             })
             .collect();
         let context = Context {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            playback: playback.as_deref(),
+            playback_observation: Default::default(),
             cache_hits: Default::default(),
             file_io: file_io.as_ref(),
             testlib: &testlib,
@@ -895,7 +935,7 @@ impl<'probe> Engine<'probe> {
         let report_refused = report_reservation.is_none();
         let planned_count = (plan.len() + after_test.len()) as u32;
         persistence.configure(
-            if kind == JobKind::Stress {
+            if kind == JobKind::Stress && playback.is_none() {
                 6 + 10 * 21
             } else {
                 planned_count
@@ -2148,6 +2188,14 @@ impl<'probe> Engine<'probe> {
             Ok(score) => details.score = score,
             Err(invariant) => record_internal(&cancel, invariant, InternalLocus::Job),
         }
+        if let (Some(replay), Some(observation)) =
+            (&mut details.replay, context.playback_observation.take())
+        {
+            replay.diagnostic = observation.diagnostic;
+            replay.s_bytes = observation.s_bytes;
+            replay.i_bytes = observation.i_bytes;
+            replay.transcript = observation.transcript;
+        }
         let primary: Vec<_> = executions
             .iter()
             .filter(|e| !cache_hits.contains(&e.plan.index))
@@ -2164,6 +2212,7 @@ impl<'probe> Engine<'probe> {
         let mut result = {
             let mut state = cancel.lock();
             let mut result = report::job_verdict(&report::JobInput {
+                playback: playback.is_some(),
                 roles: &details.roles,
                 scoring,
                 kind: if artifact_test { JobKind::Test } else { kind },
@@ -2182,7 +2231,7 @@ impl<'probe> Engine<'probe> {
                 internal_before_freeze: state.internal.as_ref(),
                 internal_after_freeze: None,
             });
-            if let Some(stress) = &details.stress {
+            if let Some(stress) = details.stress.as_ref().filter(|_| playback.is_none()) {
                 let verdict = stress.verdict(result.primary_verdict, state.internal.is_some());
                 result.primary_verdict = verdict;
                 result.verdict = verdict;
@@ -2395,6 +2444,7 @@ impl<'probe> Engine<'probe> {
                     .map(|execution| execution.result.clone())
                     .collect();
                 let verdict = report::job_verdict(&report::JobInput {
+                    playback: false,
                     roles: &[],
                     scoring: crate::report::Scoring::PassFail,
                     kind,
@@ -2471,7 +2521,10 @@ impl<'probe> Engine<'probe> {
         #[cfg(any(test, feature = "storage-test-hooks"))]
         context.phase_point(Point::Closure);
         let dropped = events.close();
-        if let (Some(progress), Some(stress)) = (&progress, &details.stress) {
+        if let (Some(progress), Some(stress)) = (
+            &progress,
+            details.stress.as_ref().filter(|_| playback.is_none()),
+        ) {
             for line in stress.result_lines(cancel.start.elapsed()) {
                 progress.result(&line);
             }
@@ -2513,6 +2566,9 @@ impl<'probe> Engine<'probe> {
                 target.local_limits.clone_from(&root.limits);
             }
         }
+        if let Some(replay) = &mut details.replay {
+            replay.execution -= cache_hits.range(..replay.execution).count() as u32;
+        }
         build_cache::compact(
             &cache_hits,
             &mut executions,
@@ -2552,6 +2608,10 @@ impl<'probe> Engine<'probe> {
             // recorded cancellation still wins exit precedence (§5.2 row 5).
             details.pre_delivery_exit =
                 pre_delivery_exit(kind, result.verdict, cancellation, details.score.as_ref());
+            if result.verdict == JobVerdict::Diagnostic && cancellation.is_none() {
+                details.pre_delivery_exit.code =
+                    i64::from(!details.replay.as_ref().is_some_and(|r| r.successful()));
+            }
             if let Some(failure) = details
                 .submission
                 .as_ref()
@@ -2682,6 +2742,9 @@ fn record_hook(details: &mut ReportDetails, execution: &ExecutionReport) {
 }
 
 struct Context<'a> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    playback: Option<&'a playback::Request>,
+    playback_observation: std::cell::RefCell<Option<PlaybackObservation>>,
     file_io: Option<&'a report::FileIo>,
     workspace: &'a Path,
     problem: Option<&'a crate::exec::ProblemBinding>,
@@ -2709,6 +2772,17 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    fn playback_is_absent(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.playback.is_none()
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            true
+        }
+    }
+
     #[cfg(any(test, feature = "storage-test-hooks"))]
     fn point(&self, point: Point) {
         if let Some(observer) = self.observer {
@@ -3048,7 +3122,7 @@ impl Context<'_> {
         let mut metadata = None;
         let mut resources = None;
         if failure.is_none() && stage.is_some() && command.is_some() {
-            let amount = if matches!(plan.role, Role::Raw) {
+            let amount = if matches!(plan.role, Role::Raw) && self.playback_is_absent() {
                 Some(0) // Console forwarding retains no output files (E §5.4).
             } else {
                 stage.as_ref().and_then(|s| {
@@ -3133,6 +3207,7 @@ impl Context<'_> {
         }
         let spec = stage.zip(command).map(|(resolved, command)| {
             let mut spec = ExecutionSpec {
+                playback: !self.playback_is_absent() && matches!(plan.role, Role::Raw),
                 connected_peer: None,
                 run: run.clone(),
                 execution: execution_index,
@@ -3244,17 +3319,30 @@ impl Context<'_> {
                     });
                 }
                 caught(async {
+                    let events = RunEvents {
+                        events: self.events.clone(),
+                        run: run.clone(),
+                        output: self.output_events,
+                    };
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    if let Some(playback) = self.playback.filter(|_| matches!(plan.role, Role::Raw))
+                    {
+                        let (record, observation) = executor
+                            .execute_playback(
+                                spec.clone(),
+                                self.cancel.token(),
+                                events,
+                                resources,
+                                playback.source.transcript.clone(),
+                                playback.eager,
+                                self.budget.clone(),
+                            )
+                            .await;
+                        self.playback_observation.replace(Some(observation));
+                        return record;
+                    }
                     executor
-                        .execute(
-                            spec.clone(),
-                            self.cancel.token(),
-                            RunEvents {
-                                events: self.events.clone(),
-                                run: run.clone(),
-                                output: self.output_events,
-                            },
-                            resources,
-                        )
+                        .execute(spec.clone(), self.cancel.token(), events, resources)
                         .await
                 })
                 .await
@@ -3824,6 +3912,7 @@ fn report_details(
 ) -> ReportDetails {
     let target = ready.target.as_ref().filter(|_| capture);
     ReportDetails {
+        replay: None,
         submission: None,
         stress: None,
         shape: None,

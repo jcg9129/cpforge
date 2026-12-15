@@ -135,6 +135,7 @@ impl From<supervisor::SupervisorError> for SupervisorErrorKind {
             supervisor::SupervisorError::Kill(_) => Self::Kill,
             supervisor::SupervisorError::Reap => Self::Reap,
             supervisor::SupervisorError::ReapTimeout => Self::ReapTimeout,
+            supervisor::SupervisorError::Worker => Self::Worker,
         }
     }
 }
@@ -687,6 +688,7 @@ pub type CommandOutcome = ExecutionResult;
 
 tokens! {
     pub enum JobVerdict {
+        Diagnostic => "diagnostic",
         InternalError => "internal_error", Infrastructure => "infrastructure", Cancelled => "cancelled",
         SubmitVersionMismatch => "submit_version_mismatch", SubmitFailed => "submit_failed",
         StressCleanupFailed => "stress_cleanup_failed", CandidateFailure => "candidate_failure",

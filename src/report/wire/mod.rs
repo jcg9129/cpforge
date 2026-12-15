@@ -164,7 +164,10 @@ pub fn report_reservation(
 pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
     if v.command == crate::report::JobKind::Stress {
         if v.executions.len() > 6
-            || v.executions.iter().any(|e| e.plan.stage != e::Stage::Build)
+            || v.executions.iter().any(|e| {
+                e.plan.stage != e::Stage::Build
+                    && !(v.details.replay.is_some() && matches!(e.plan.role, e::Role::Raw))
+            })
             || !v.tests.is_empty()
             || !v.aggregates.is_empty()
             || v.details.stress.is_none()
@@ -485,11 +488,23 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
                 .transpose()?
                 .unwrap_or(Value::Null),
         ),
+        (
+            "replay",
+            meta.replay
+                .as_deref()
+                .map(playback::section)
+                .transpose()?
+                .unwrap_or(Value::Null),
+        ),
     ];
     if let Some(persist) = persist {
         fields.push(("persistence", persistence(persist)?));
     }
-    document("job_report", v.platform, fields)
+    let value = document("job_report", v.platform, fields)?;
+    if meta.replay.is_some() {
+        playback::envelope(&read::read_json(&encode(&value))?)?;
+    }
+    Ok(value)
 }
 /// Persisted report.json: deliberately excludes its own persistence outcome.
 pub fn encode_report(report: &e::FinalizedReport) -> Result<Vec<u8>> {
@@ -617,6 +632,7 @@ fn refusal_value(v: &Refusal) -> Result<Value> {
                 ]),
             ),
             ("stress", Value::Null),
+            ("replay", Value::Null),
             ("persistence", persistence(&ReportPersistence::Refusal)?),
         ],
     )

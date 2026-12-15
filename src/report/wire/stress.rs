@@ -18,6 +18,9 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
     if v.replay.as_ref().is_some_and(|r| r.binaries) {
         mode = "replay_binaries";
     }
+    if report.details.replay.is_some() {
+        mode = "replay_transcript";
+    }
     let last = match v.schedule {
         Schedule::Search { start_seed, .. } => v
             .counters
@@ -164,7 +167,14 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
                         .target
                         .as_ref()
                         .and_then(|t| t.check.as_ref())
-                        .map_or("compare", |c| c.kind.wire_token())),
+                        .map_or(
+                            if report.details.replay.is_some() {
+                                "interactive"
+                            } else {
+                                "compare"
+                            },
+                            |c| c.kind.wire_token(),
+                        )),
                 ),
                 ("overrides_ignored", b(true)),
                 ("groups_applicable", b(false)),
@@ -185,7 +195,14 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
         (
             "stop",
             obj([
-                ("reason", s(v.stop.reason.token())),
+                (
+                    "reason",
+                    s(if report.details.replay.is_some() {
+                        "replay_transcript"
+                    } else {
+                        v.stop.reason.token()
+                    }),
+                ),
                 ("iteration", opt(v.stop.iteration, u)),
             ]),
         ),

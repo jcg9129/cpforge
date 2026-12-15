@@ -151,6 +151,7 @@ pub(super) fn passing() -> e::ReportData {
     };
     e::ReportData {
         details: e::ReportDetails {
+            replay: None,
             submission: None,
             stress: None,
             shape: None,

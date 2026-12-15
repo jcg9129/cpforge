@@ -1469,6 +1469,7 @@ fn orphan_fixtures_propagate_to_internal_job_result() {
         let verdict = test_verdict(&execution, &check);
         assert_eq!(verdict, TestVerdict::InternalError { invariant }, "{name}");
         let result = job_verdict(&JobInput {
+            playback: false,
             roles: &[],
             scoring: crate::report::Scoring::PassFail,
             kind: JobKind::Test,
@@ -1485,6 +1486,7 @@ fn orphan_fixtures_propagate_to_internal_job_result() {
     }
     let build = build_result(&skipped(SkipReason::StopPolicy), &PostBuild::default());
     let result = job_verdict(&JobInput {
+        playback: false,
         roles: &[],
         scoring: crate::report::Scoring::PassFail,
         kind: JobKind::Build,
@@ -1887,6 +1889,7 @@ fn job_verdict_fixtures() {
     }
     for row in rows {
         let actual = job_verdict(&JobInput {
+            playback: false,
             roles: &[],
             scoring: crate::report::Scoring::PassFail,
             kind: row.kind,
@@ -1914,6 +1917,7 @@ fn job_verdict_fixtures() {
         locus: InternalLocus::Execution { index: 2 },
     };
     let actual = job_verdict(&JobInput {
+        playback: false,
         roles: &[],
         scoring: crate::report::Scoring::PassFail,
         kind: JobKind::Test,
@@ -3355,4 +3359,65 @@ fn cpu_class_precedence_counts_and_display_are_explicit() {
             .iter()
             .any(|q| q.wire_token() == "cpu_time_limit")
     );
+}
+
+#[test]
+fn playback_reduction_checks_raw_solution_before_selecting_diagnostic() {
+    for kind in [JobKind::Test, JobKind::Stress] {
+        for (primary, build, expected) in [
+            (
+                vec![started(RunClass::ExitedZero)],
+                None,
+                JobVerdict::Diagnostic,
+            ),
+            (
+                vec![started(RunClass::NonzeroExit { code: 7 })],
+                None,
+                JobVerdict::Diagnostic,
+            ),
+            (
+                vec![started(RunClass::WallDeadline)],
+                None,
+                JobVerdict::Diagnostic,
+            ),
+            (
+                vec![started(RunClass::MemoryLimit)],
+                None,
+                JobVerdict::Diagnostic,
+            ),
+            (
+                vec![started(RunClass::CpuTimeLimit)],
+                None,
+                JobVerdict::Diagnostic,
+            ),
+            (vec![started(infra())], None, JobVerdict::Infrastructure),
+            (
+                vec![started(RunClass::Cancelled)],
+                None,
+                JobVerdict::Cancelled,
+            ),
+            (
+                vec![skipped(SkipReason::BuildNotSucceeded)],
+                Some(BuildResult::Failed {
+                    cause: BuildCause::Run(RunClass::NonzeroExit { code: 1 }),
+                }),
+                JobVerdict::BuildFailed,
+            ),
+        ] {
+            let result = job_verdict(&JobInput {
+                playback: true,
+                roles: &[],
+                scoring: Scoring::PassFail,
+                kind,
+                build: build.as_ref(),
+                primary: &primary,
+                tests: &[],
+                selected_tests: 0,
+                internal_before_freeze: None,
+                internal_after_freeze: None,
+            });
+            assert_eq!(result.primary_verdict, expected);
+            assert_eq!(result.verdict, expected);
+        }
+    }
 }

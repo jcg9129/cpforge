@@ -39,6 +39,7 @@ pub struct ExitInputs {
     pub cancellation: bool,
     pub switch_hook: bool,
     pub score_full: bool,
+    pub diagnostic_matched: bool,
 }
 
 /// First matching row of report §5.2. Signal termination is performed separately
@@ -94,6 +95,7 @@ pub fn exit_status(input: &ExitInputs) -> ExitCode {
                     | V::SessionLimit
                     | V::Idle,
                 ) => ExitCode::Failed,
+                Some(V::Diagnostic) if !input.diagnostic_matched => ExitCode::Failed,
                 Some(V::Scored) if !input.score_full => ExitCode::Failed,
                 Some(V::Unchecked | V::NoTests | V::NoIterations) => ExitCode::NotVerified,
                 _ => ExitCode::Success,
@@ -345,6 +347,7 @@ mod tests {
             crate::report::TestVerdict::WrongAnswer,
         ];
         let result = crate::report::job_verdict(&crate::report::JobInput {
+            playback: false,
             roles: &[],
             scoring: crate::report::Scoring::PassFail,
             kind: crate::report::JobKind::Test,
@@ -413,6 +416,53 @@ mod tests {
                     ..ExitInputs::default()
                 }),
                 code
+            );
+        }
+    }
+    #[test]
+    fn diagnostic_requires_both_bytes_and_termination_and_keeps_exit_precedence() {
+        for matched in [false, true] {
+            let input = ExitInputs {
+                verdict: Some(JobVerdict::Diagnostic),
+                diagnostic_matched: matched,
+                ..ExitInputs::default()
+            };
+            assert_eq!(
+                exit_status(&input),
+                if matched {
+                    ExitCode::Success
+                } else {
+                    ExitCode::Failed
+                }
+            );
+            assert_eq!(
+                exit_status(&ExitInputs {
+                    machine_output: true,
+                    delivery_failed: true,
+                    ..input
+                }),
+                ExitCode::Delivery
+            );
+            assert_eq!(
+                exit_status(&ExitInputs {
+                    cancellation: true,
+                    ..input
+                }),
+                ExitCode::Cancelled
+            );
+            assert_eq!(
+                exit_status(&ExitInputs {
+                    failure: Some(FailureClass::Workspace),
+                    ..input
+                }),
+                ExitCode::Workspace
+            );
+            assert_eq!(
+                exit_status(&ExitInputs {
+                    verdict: Some(JobVerdict::BuildFailed),
+                    ..input
+                }),
+                ExitCode::BuildFailed
             );
         }
     }

@@ -372,6 +372,8 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
     let reliable = !cancel.is_cancelled()
         && execution.errors.is_empty()
         && state.error.is_none()
+        && execution.status != s::Termination::Unknown
+        && !matches!(execution.termination.cleanup, s::Cleanup::Incomplete { .. })
         && execution
             .stdout
             .as_ref()

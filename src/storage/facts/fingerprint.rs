@@ -149,6 +149,31 @@ fn encode_source(
         bytes(out, &path)?;
         contents(out, file)?;
     }
+    encode_source_settings(out, target)
+}
+
+/// Verify an owned captured snapshot without reopening prunable source paths.
+pub(crate) fn source_fingerprint_bytes(
+    files: &[(PathBuf, &[u8])],
+    target: &TargetPlan,
+) -> io::Result<[u8; 32]> {
+    let mut out = HashWriter(Sha256::new());
+    bytes(&mut out, b"cpf-fp-source-v1")?;
+    let mut files: Vec<_> = files
+        .iter()
+        .map(|(path, content)| (path_bytes(path), *content))
+        .collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    count(&mut out, files.len() as u64)?;
+    for (path, content) in files {
+        bytes(&mut out, &path)?;
+        bytes(&mut out, content)?;
+    }
+    encode_source_settings(&mut out, target)?;
+    Ok(out.0.finalize().into())
+}
+
+fn encode_source_settings(out: &mut impl Write, target: &TargetPlan) -> io::Result<()> {
     // The profile name precedes the covered build settings; no profile is the
     // empty string (profile names are non-empty identifiers).
     bytes(

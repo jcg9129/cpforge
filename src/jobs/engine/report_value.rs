@@ -140,6 +140,7 @@ pub struct PreDeliveryExit {
 }
 #[derive(Clone, Debug)]
 pub struct ReportDetails {
+    pub replay: Option<Box<crate::report::TranscriptReplay>>,
     pub submission: Option<Box<Submission>>,
     pub stress: Option<Box<super::stress::StressReport>>,
     /// The planned shape; None means comparison without file-I/O evidence.

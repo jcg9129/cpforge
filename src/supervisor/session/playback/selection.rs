@@ -5,23 +5,32 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CandidateSession {
     pub test: String,
-    pub run: String,
+    pub run: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectionError {
     pub runs: Vec<String>,
+    pub unadmitted: usize,
 }
 impl fmt::Display for SelectionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.runs.is_empty() {
+        if self.runs.is_empty() && self.unadmitted == 0 {
             f.write_str("no retained failed session matches the transcript selector")
         } else {
             write!(
                 f,
                 "ambiguous transcript selector; select a solution run: {}",
                 self.runs.join(", ")
-            )
+            )?;
+            if self.unadmitted != 0 {
+                write!(
+                    f,
+                    "; {} session occurrence(s) have no admitted solution run",
+                    self.unadmitted
+                )?;
+            }
+            Ok(())
         }
     }
 }
@@ -37,14 +46,18 @@ pub fn select_occurrence(
     let matches: Vec<_> = sessions
         .iter()
         .enumerate()
-        .filter(|(_, session)| session.test == suffix || session.run == suffix)
+        .filter(|(_, session)| session.test == suffix || session.run.as_deref() == Some(suffix))
         .collect();
     match matches.as_slice() {
         [(index, _)] => Ok(*index),
         _ => Err(SelectionError {
+            unadmitted: matches
+                .iter()
+                .filter(|(_, session)| session.run.is_none())
+                .count(),
             runs: matches
                 .into_iter()
-                .map(|(_, session)| session.run.clone())
+                .filter_map(|(_, session)| session.run.clone())
                 .collect(),
         }),
     }
@@ -57,7 +70,7 @@ mod tests {
     fn occurrence(test: &str, run: &str) -> CandidateSession {
         CandidateSession {
             test: test.into(),
-            run: run.into(),
+            run: Some(run.into()),
         }
     }
     #[test]
@@ -89,5 +102,22 @@ mod tests {
         let error = select_occurrence(&sessions, "r00002").unwrap_err();
         assert_eq!(error.runs, ["r00000", "r00002"]);
         assert!(error.to_string().contains("r00000, r00002"));
+    }
+    #[test]
+    fn unadmitted_occurrences_participate_without_inventing_a_run_id() {
+        let sessions = [
+            CandidateSession {
+                test: "a".into(),
+                run: None,
+            },
+            occurrence("a", "r00002"),
+            occurrence("b", "r00004"),
+        ];
+        let error = select_occurrence(&sessions, "a").unwrap_err();
+        assert_eq!(error.runs, ["r00002"]);
+        assert_eq!(error.unadmitted, 1);
+        assert_eq!(select_occurrence(&sessions, "r00002"), Ok(1));
+        assert_eq!(select_occurrence(&sessions, "b"), Ok(2));
+        assert_eq!(select_occurrence(&sessions[..1], "a"), Ok(0));
     }
 }

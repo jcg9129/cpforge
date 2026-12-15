@@ -10,6 +10,7 @@ use std::time::Duration;
 
 #[derive(Clone, Debug)]
 pub enum SpecStdin {
+    Playback,
     Null,
     File(PathBuf),
     Forward,
@@ -90,6 +91,7 @@ pub fn encode_spec(v: &Spec) -> Result<Vec<u8>> {
                 (
                     "stdin",
                     match &v.stdin {
+                        SpecStdin::Playback => kind("playback"),
                         SpecStdin::Null => kind("null"),
                         SpecStdin::File(path) => obj([
                             ("kind", s("file")),
@@ -276,6 +278,7 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
                         p::SupervisorError::Kill(v) => ("kill", Some(*v)),
                         p::SupervisorError::Reap => ("reap", None),
                         p::SupervisorError::ReapTimeout => ("reap_timeout", None),
+                        p::SupervisorError::Worker => ("worker", None),
                     };
                     obj([("kind", s(error)), ("os_error", opt(os_error, i))])
                 })
