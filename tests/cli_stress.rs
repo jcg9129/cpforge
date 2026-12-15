@@ -130,7 +130,7 @@ impl Fixture {
         // The CLI contract requires a finite wall budget. Put it beyond the
         // unchanged 180 s process watchdog so only iterations can end this
         // search successfully, regardless of runner speed.
-        let doc = self.search_with_time(args, code, "24h")?;
+        let doc = self.search_with_time(args, code, "1440m")?;
         assert_eq!(doc["stress"]["stop"]["reason"], "iterations", "{doc}");
         Some(doc)
     }
