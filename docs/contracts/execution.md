@@ -2429,8 +2429,10 @@ events: u64, s_read: u64, i_read: u64, s_forwarded: u64, i_forwarded: u64,
 events_sha256: hex64, s_sha256: hex64, i_sha256: hex64}`; counts/digests
 cover finalized files. `mode` is session/playback; `idle_us` records the
 source session watchdog bound, null when disabled, so a saved trace never
-needs its prunable source job to determine pacing. A complete trace has all files, no gap/write failure,
-terminal events and matching counters. Failed/gapped status in the run
+needs its prunable source job to determine pacing. A complete trace has all files, no gap or transcript write failure,
+terminal events and matching counters. A transport `write_failed` event
+or a `broken_pipe`/`teardown` close is recorded session evidence, not
+incompleteness: such a trace stays complete when everything else holds. Failed/gapped status in the run
 record is authoritative even if meta could not be finalized. Each event
 line is canonical JSON (≤ 512 bytes including newline), with common fields
 `seq: u64` (consecutive from 0), `at_us: dur` (observation since session
