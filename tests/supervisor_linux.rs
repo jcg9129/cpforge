@@ -3349,7 +3349,7 @@ fn linux_capabilities_report_support_and_runtime_probes() {
         for capability in &report.observers {
             assert!(capability.compiled);
         }
-        assert_eq!(report.deferred.len(), 2);
+        assert_eq!(report.deferred.len(), 1);
         for capability in &report.deferred {
             assert!(!capability.compiled);
             assert_eq!(
