@@ -170,8 +170,12 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
     #[cfg(target_os = "macos")]
     let _ = owner;
     let worker_retention = retention.clone();
+    let runtime = tokio::runtime::Handle::current();
     let wiring = creator
         .prepare(&cancel, move || {
+            // Like session preparation, pipe registration on the creation
+            // thread needs the caller's I/O reactor.
+            let _enter = runtime.enter();
             let mut files = sys::TranscriptFiles::create(&directory)?;
             files.hold_resources(worker_retention, retained);
             let (input, destination) = sys::input_pipe()?;
@@ -401,7 +405,12 @@ fn failed(failure: c::StartFailure) -> Box<PlaybackOutcome> {
         diagnostic: None,
         s_bytes: 0,
         i_bytes: 0,
-        transcript: c::TranscriptOutcome::inactive(c::SessionMode::Relay),
+        transcript: c::TranscriptOutcome {
+            status: c::TranscriptStatus::Unavailable,
+            dropped_bytes: 0,
+            excerpt: false,
+            directions: std::array::from_fn(|_| c::TranscriptStatistics::default()),
+        },
         transport_error: None,
     })
 }

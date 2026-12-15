@@ -79,6 +79,8 @@ def expected_stage():
 def verify_stage():
     raw = (ROOT / "submit_stage.json").read_bytes()
     value = expected_stage()
+    assert list(value)[-3:] == ["refusal", "stress", "replay"]
+    assert value["replay"] is None
     assert json.loads(raw) == value
     assert json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode() == raw
     assert len(json.dumps(value["submission"], separators=(",", ":")).encode()) <= 20 * 1024

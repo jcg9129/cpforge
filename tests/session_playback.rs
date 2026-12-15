@@ -125,8 +125,10 @@ impl Fixture {
     ) -> Arc<VerifiedTranscript> {
         let input = format!("write:stdout:{input_bytes}:b");
         let read = format!("read-exactly:{input_bytes}");
+        // After the exact read, echo waits for EOF without printing the
+        // decimal byte count that drain-stdin would add to the source.
         let mut spec = Box::new(c::SessionSpec::new(
-            self.program(&["write:stdout:6:a", &read, "drain-stdin", "exit:0"]),
+            self.program(&["write:stdout:6:a", &read, "echo", "exit:0"]),
             self.program(&["read-exactly:6", &input, "exit:0"]),
             Duration::from_secs(10),
         ));
@@ -227,7 +229,7 @@ fn paced_and_eager_feed_under_backpressure_and_close_after_final_prefixes() {
                     "write:stdout:6:a",
                     "sleep:50",
                     "read-exactly:131072",
-                    "drain-stdin",
+                    "echo",
                     "exit:0",
                 ],
                 eager,
@@ -273,7 +275,7 @@ fn matching_bytes_keep_a_separate_raw_termination_comparison() {
             let outcome = run_playback(fixture.spec(
                 source.clone(),
                 name,
-                &["write:stdout:6:a", "read-exactly:4", "drain-stdin", exit],
+                &["write:stdout:6:a", "read-exactly:4", "echo", exit],
                 false,
             ))
             .await;
@@ -300,7 +302,7 @@ fn mismatch_short_excess_and_idle_outcomes_are_stable_after_final_drain() {
                     "write:stdout:1:X",
                     "sleep:20",
                     "write:stdout:12:z",
-                    "drain-stdin",
+                    "echo",
                     "exit:0",
                 ][..],
                 Outcome::Diverged,
@@ -316,7 +318,7 @@ fn mismatch_short_excess_and_idle_outcomes_are_stable_after_final_drain() {
             ),
             (
                 "excess",
-                &["write:stdout:7:a", "drain-stdin", "exit:0"][..],
+                &["write:stdout:7:a", "echo", "exit:0"][..],
                 Outcome::ExtraOutput,
                 Some(6),
                 Some(b'a'),
@@ -357,12 +359,7 @@ fn observation_compares_bytes_beyond_output_retention_and_preserves_wall_stop() 
         let mut spec = fixture.spec(
             source.clone(),
             "clipped",
-            &[
-                "write:stdout:6:a",
-                "read-exactly:4",
-                "drain-stdin",
-                "exit:0",
-            ],
+            &["write:stdout:6:a", "read-exactly:4", "echo", "exit:0"],
             false,
         );
         if let s::OutputSpec::Capture(policy) = &mut spec.program.stdout {
@@ -393,12 +390,7 @@ fn output_budget_stop_keeps_matching_observed_bytes_separate_from_termination() 
         let mut spec = fixture.spec(
             source,
             "output-limit",
-            &[
-                "write:stdout:6:a",
-                "read-exactly:4",
-                "drain-stdin",
-                "exit:0",
-            ],
+            &["write:stdout:6:a", "read-exactly:4", "echo", "exit:0"],
             false,
         );
         if let s::OutputSpec::Capture(policy) = &mut spec.program.stdout {
@@ -437,12 +429,7 @@ fn cancellation_and_capture_failure_leave_diagnostic_absent() {
         let mut spec = fixture.spec(
             source,
             "capture",
-            &[
-                "write:stdout:6:a",
-                "read-exactly:4",
-                "drain-stdin",
-                "exit:0",
-            ],
+            &["write:stdout:6:a", "read-exactly:4", "echo", "exit:0"],
             false,
         );
         spec.program.stdout = s::OutputSpec::Capture(s::StreamPolicy {
@@ -483,6 +470,14 @@ fn transcript_reservation_refuses_before_solution_admission() {
             })
         ));
         assert!(outcome.diagnostic.is_none());
+        assert!(matches!(
+            outcome.transcript.status,
+            c::TranscriptStatus::Unavailable
+        ));
+        assert!(matches!(
+            outcome.transcript.report("unused/transcript"),
+            cpforge::report::SessionTranscript::Unavailable { format: None }
+        ));
         assert!(!path.exists());
         assert_eq!(s::debug_counters().slots_in_use, 0);
         fixture.release_job().await;
