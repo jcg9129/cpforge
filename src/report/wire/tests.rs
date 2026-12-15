@@ -28,6 +28,7 @@ pub(super) fn small_summary() -> e::RunSummary {
         observation: e::SummaryEvidence::default(),
         class: r::RunClass::ExitedZero,
         record: Arc::new(e::ExecutionRecord::Started(Box::new(p::RootOutcome {
+            transcript: None,
             cpu_limit: None,
             output_file: None,
             #[cfg(all(

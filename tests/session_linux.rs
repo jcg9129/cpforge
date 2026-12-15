@@ -497,6 +497,7 @@ fn fixture_02_sink_gone_reaches_writer_as_sigpipe() {
             ],
             &["exit:0"],
         );
+        spec.transcript = Some(directory.0.clone());
         let observed = CancelToken::new();
         spec.exit_observed[1] = Some(observed.clone());
         let (outcome, ()) = tokio::join!(run_session(spec), async {
@@ -521,6 +522,17 @@ fn fixture_02_sink_gone_reaches_writer_as_sigpipe() {
                 .transitions
                 .contains(&RelayState::SinkGone)
         );
+        directory.assert_events(&outcome.record);
+        let events = directory.index("s_to_i");
+        let failure = events
+            .iter()
+            .position(|e| e["kind"] == "write_failed")
+            .unwrap();
+        let close = events.iter().position(|e| e["kind"] == "close").unwrap();
+        assert!(failure < close);
+        assert_eq!(events[failure]["offset"], events[close]["offset"]);
+        assert_eq!(events[failure]["os_error"], libc::EPIPE);
+        assert_eq!(events[close]["reason"], "broken_pipe");
     });
 }
 #[test]
@@ -1421,39 +1433,109 @@ impl TranscriptDirectory {
         Self(path)
     }
     fn index(&self, direction: &str) -> Vec<serde_json::Value> {
-        std::fs::read_to_string(self.0.join(format!("{direction}.jsonl")))
+        std::fs::read_to_string(self.0.join("events.jsonl"))
             .unwrap()
             .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
+            .map(|line| {
+                assert!(line.len() < 512);
+                serde_json::from_str::<serde_json::Value>(line).unwrap()
+            })
+            .filter(|event| {
+                direction == "events"
+                    || event["direction"] == direction
+                    || (event["kind"] == "root_exit"
+                        && event["side"]
+                            == if direction == "s_to_i" {
+                                "solution"
+                            } else {
+                                "interactor"
+                            })
+            })
             .collect()
     }
+    fn meta(&self) -> serde_json::Value {
+        let bytes = std::fs::read(self.0.join("meta.json")).unwrap();
+        assert!(bytes.len() <= 1024);
+        serde_json::from_slice(&bytes).unwrap()
+    }
     fn assert_events(&self, record: &SessionRecord) -> Vec<serde_json::Value> {
-        // Design §5.4 specifies process events and observation order, without a
-        // JSON envelope. The transcript currently embeds the runtime Event;
-        // report §4.6's flat, kind-tagged Fact is a separate wire format.
+        use sha2::{Digest, Sha256};
         let entries = self.index("events");
-        let expected: Vec<_> = record
-            .events()
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event.fact,
-                    Fact::Started { .. } | Fact::StopRequested { .. } | Fact::RootExited { .. }
-                )
-            })
-            .collect();
-        assert_eq!(entries.len(), expected.len());
-        let mut time = 0;
-        for (entry, event) in entries.iter().zip(expected) {
-            let observed = entry["time_ns"].as_u64().unwrap();
-            assert!(observed >= time);
-            time = observed;
-            let expected: serde_json::Value = serde_json::from_str(&event.to_json()).unwrap();
-            assert_eq!(entry["event"], expected);
-            assert_eq!(entry["event"]["obs_seq"], event.obs_seq);
-            assert_eq!(entry["event"]["decision_pos"], event.obs_seq);
+        let meta = self.meta();
+        assert_eq!(meta["schema"], 2);
+        assert_eq!(meta["mode"], "session");
+        assert_eq!(meta["complete"], true);
+        assert_eq!(number(&meta["events"]), entries.len() as u64);
+        for (file, field) in [
+            ("events.jsonl", "events_sha256"),
+            ("s_to_i.bin", "s_sha256"),
+            ("i_to_s.bin", "i_sha256"),
+        ] {
+            let bytes = std::fs::read(self.0.join(file)).unwrap();
+            assert_eq!(meta[field], format!("{:x}", Sha256::digest(&bytes)));
         }
-        entries
+        let mut time = 0;
+        let mut read = [0; 2];
+        let mut forwarded = [0; 2];
+        let mut closed = [false; 2];
+        for (seq, event) in entries.iter().enumerate() {
+            assert_eq!(number(&event["seq"]), seq as u64);
+            let at = number(&event["at_us"]);
+            assert!(at >= time);
+            time = at;
+            if event["kind"] == "root_exit" {
+                assert!(event["direction"].is_null());
+                continue;
+            }
+            let d = if event["direction"] == "s_to_i" {
+                0
+            } else {
+                assert_eq!(event["direction"], "i_to_s");
+                1
+            };
+            match event["kind"].as_str().unwrap() {
+                "read" => {
+                    assert_eq!(number(&event["offset"]), read[d]);
+                    read[d] += event["bytes"].as_u64().unwrap();
+                }
+                "forward" | "close" => {
+                    assert!(!closed[d]);
+                    assert_eq!(number(&event["offset"]), forwarded[d]);
+                    assert_eq!(number(&event["s_observed"]), read[0]);
+                    assert_eq!(number(&event["s_delivered"]), forwarded[0]);
+                    if event["kind"] == "forward" {
+                        forwarded[d] += event["bytes"].as_u64().unwrap();
+                        assert!(forwarded[d] <= read[d]);
+                    } else {
+                        closed[d] = true;
+                    }
+                }
+                "eof" => assert_eq!(number(&event["offset"]), read[d]),
+                "write_failed" => assert_eq!(number(&event["offset"]), forwarded[d]),
+                kind => panic!("unexpected complete event: {kind}"),
+            }
+        }
+        assert_eq!(closed, [true; 2]);
+        for (d, prefix) in ["s", "i"].into_iter().enumerate() {
+            assert_eq!(number(&meta[format!("{prefix}_read")]), read[d]);
+            assert_eq!(number(&meta[format!("{prefix}_forwarded")]), forwarded[d]);
+        }
+        let roots: Vec<_> = entries
+            .into_iter()
+            .filter(|e| e["kind"] == "root_exit")
+            .collect();
+        for side in ["solution", "interactor"] {
+            assert_eq!(roots.iter().filter(|e| e["side"] == side).count(), 1);
+        }
+        assert_eq!(
+            roots.len(),
+            record
+                .events()
+                .iter()
+                .filter(|e| matches!(e.fact, Fact::RootExited { .. }))
+                .count()
+        );
+        roots
     }
 }
 impl Drop for TranscriptDirectory {
@@ -1464,12 +1546,17 @@ impl Drop for TranscriptDirectory {
     }
 }
 
+fn number(value: &serde_json::Value) -> u64 {
+    value.as_str().unwrap().parse().unwrap()
+}
+
 #[test]
 fn transcript_raw_bytes_offsets_and_root_events_are_complete() {
     test(async {
         let directory = TranscriptDirectory::new();
         let mut spec = spec(&["write-hex:stdout:4096:ff"], &["read-exactly:4096"]);
         spec.transcript = Some(directory.0.clone());
+        spec.idle = Some(Duration::from_secs(5));
         let outcome = run_session(spec).await;
         trace(&outcome);
         assert!(matches!(
@@ -1478,69 +1565,23 @@ fn transcript_raw_bytes_offsets_and_root_events_are_complete() {
         ));
         assert!(!outcome.transcript.excerpt);
         assert_eq!(
-            std::fs::read(directory.0.join("s2i.bin")).unwrap(),
+            std::fs::read(directory.0.join("s_to_i.bin")).unwrap(),
             vec![0xff; 4096]
         );
         assert!(
-            std::fs::read(directory.0.join("i2s.bin"))
+            std::fs::read(directory.0.join("i_to_s.bin"))
                 .unwrap()
                 .is_empty()
         );
-        let index = directory.index("s2i");
-        let mut read = 0;
-        let mut forwarded = 0;
-        let mut time = 0;
-        for entry in &index {
-            let observed = entry["time_ns"].as_u64().unwrap();
-            assert!(observed >= time);
-            time = observed;
-            match entry["kind"].as_str().unwrap() {
-                "chunk" => {
-                    assert_eq!(entry["offset"], read);
-                    assert_eq!(entry["file_offset"], read);
-                    read += entry["length"].as_u64().unwrap();
-                }
-                "forwarded" => {
-                    assert_eq!(entry["offset"], forwarded);
-                    forwarded += entry["length"].as_u64().unwrap();
-                }
-                _ => {}
-            }
-        }
-        assert_eq!(read, 4096);
-        assert_eq!(
-            forwarded,
-            outcome
-                .solution_to_interactor
-                .as_relay()
-                .unwrap()
-                .bytes_forwarded
+        assert_eq!(directory.assert_events(&outcome.record).len(), 2);
+        assert_eq!(directory.meta()["idle_us"], "5000000");
+        assert!(directory.index("s_to_i").iter().any(|e| e["kind"] == "eof"));
+        assert!(
+            directory
+                .index("s_to_i")
+                .iter()
+                .any(|e| e["kind"] == "close")
         );
-        assert!(index.iter().any(|e| e["kind"] == "eof"));
-        assert!(index.iter().any(|e| e["kind"] == "half_close"));
-        let final_record = index.last().unwrap();
-        assert_eq!(final_record["kind"], "final");
-        assert_eq!(final_record["read_offset"], read);
-        assert_eq!(final_record["forwarded_offset"], forwarded);
-        let events = directory.assert_events(&outcome.record);
-        assert_eq!(events.len(), 4);
-        // Report §4.6: roles are `solution`, `interactor`, `checker`.
-        for role in ["solution", "interactor"] {
-            assert_eq!(
-                events
-                    .iter()
-                    .filter(|e| e["event"]["fact"]["Started"]["role"] == role)
-                    .count(),
-                1
-            );
-            assert_eq!(
-                events
-                    .iter()
-                    .filter(|e| e["event"]["fact"]["RootExited"]["role"] == role)
-                    .count(),
-                1
-            );
-        }
     });
 }
 
@@ -1572,17 +1613,24 @@ fn fixture_09_blocked_transcript_queue_does_not_block_forwarding() {
         ));
         assert!(outcome.transcript.excerpt);
         let stats = &outcome.transcript.directions[0];
-        assert_eq!(stats.gaps.len(), 1);
-        assert!(stats.gaps[0].records > 1);
+        assert!(!stats.gaps.is_empty());
+        assert!(stats.gaps.iter().map(|g| g.records).sum::<u64>() > 1);
         assert!(stats.further_gaps.is_none());
         assert_eq!(
             directory
-                .index("s2i")
+                .index("s_to_i")
                 .iter()
                 .filter(|e| e["kind"] == "gap")
                 .count(),
-            1
+            stats.gaps.len()
         );
+        assert_eq!(directory.meta()["complete"], false);
+        let mut at = 0;
+        for (seq, event) in directory.index("events").iter().enumerate() {
+            assert_eq!(number(&event["seq"]), seq as u64);
+            assert!(number(&event["at_us"]) >= at);
+            at = number(&event["at_us"]);
+        }
     });
 }
 
@@ -1611,6 +1659,29 @@ fn fixture_10_permanent_transcript_failure_is_reported_in_outcome() {
         assert!(outcome.transcript.excerpt);
         assert!(stop(&outcome, Role::S).is_none());
         assert!(stop(&outcome, Role::I).is_none());
+        assert!(
+            std::fs::read(directory.0.join("meta.json"))
+                .unwrap()
+                .is_empty()
+        );
+        let execution = cpforge::jobs::engine::ExecutionRecord::Started(Box::new(
+            root(&outcome.interactor).clone(),
+        ));
+        let spec = cpforge::jobs::engine::ArtifactRef {
+            digest: Some([0; 32]),
+            path: Some("r00002/spec.json".into()),
+            error: None,
+        };
+        let bytes = cpforge::report::wire::encode_record(&cpforge::report::wire::Record {
+            platform: "unix",
+            spec: &spec,
+            execution: &execution,
+        })
+        .unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(record["transcript"]["kind"], "failed");
+        assert_eq!(record["transcript"]["format"], 2);
+        assert_eq!(record["transcript"]["at_offset"], "0");
     });
 }
 
@@ -1651,38 +1722,28 @@ fn fixture_11_cancellation_records_the_exact_partial_forward() {
             TranscriptStatus::Complete
         ));
         let stats = outcome.solution_to_interactor.as_relay().unwrap();
-        let index = directory.index("s2i");
-        let chunks: Vec<_> = index.iter().filter(|e| e["kind"] == "chunk").collect();
-        let writes: Vec<_> = index.iter().filter(|e| e["kind"] == "forwarded").collect();
+        let index = directory.index("s_to_i");
+        let chunks: Vec<_> = index.iter().filter(|e| e["kind"] == "read").collect();
+        let writes: Vec<_> = index.iter().filter(|e| e["kind"] == "forward").collect();
         assert_eq!(writes.len(), 1);
-        assert_eq!(writes[0]["length"], 4096);
-        assert!(chunks[0]["length"].as_u64().unwrap() > 4096);
-        let forwarded: u64 = writes.iter().map(|e| e["length"].as_u64().unwrap()).sum();
-        assert_eq!(forwarded, stats.bytes_forwarded);
-        assert!(stats.bytes_read > forwarded);
-        assert_eq!(index.last().unwrap()["forwarded_offset"], forwarded);
-        assert_eq!(index.last().unwrap()["read_offset"], stats.bytes_read);
+        assert_eq!(writes[0]["bytes"], 4096);
+        assert!(chunks[0]["bytes"].as_u64().unwrap() > 4096);
         assert_eq!(
-            std::fs::read(directory.0.join("s2i.bin")).unwrap().len() as u64,
+            number(&writes[0]["s_observed"]),
+            chunks[0]["bytes"].as_u64().unwrap()
+        );
+        assert_eq!(number(&writes[0]["s_delivered"]), 0);
+        assert_eq!(stats.bytes_forwarded, 4096);
+        assert!(stats.bytes_read > stats.bytes_forwarded);
+        let close = index.iter().find(|e| e["kind"] == "close").unwrap();
+        assert_eq!(number(&close["offset"]), 4096);
+        assert_eq!(close["reason"], "teardown");
+        assert!(number(&close["seq"]) > number(&writes[0]["seq"]));
+        assert_eq!(
+            std::fs::read(directory.0.join("s_to_i.bin")).unwrap().len() as u64,
             stats.bytes_read
         );
-        let events = directory.assert_events(&outcome.record);
-        assert_eq!(
-            events
-                .iter()
-                .filter(|e| e["event"]["fact"].get("StopRequested").is_some())
-                .count(),
-            2
-        );
-        for role in ["solution", "interactor"] {
-            assert_eq!(
-                events
-                    .iter()
-                    .filter(|e| e["event"]["fact"]["StopRequested"]["role"] == role)
-                    .count(),
-                1
-            );
-        }
+        assert_eq!(directory.assert_events(&outcome.record).len(), 2);
     });
 }
 
@@ -1715,23 +1776,19 @@ fn fixture_12_metadata_saturation_is_bounded() {
                 .bytes_forwarded,
             100000
         );
-        for (name, stats) in ["s2i", "i2s"]
+        for (name, stats) in ["s_to_i", "i_to_s"]
             .into_iter()
             .zip(&outcome.transcript.directions)
         {
-            assert_eq!(stats.retained_records, 65_536);
+            assert!(stats.retained_records <= 65_536);
             assert!(stats.retained_bytes <= 1024 * 1024);
             assert!(stats.gaps.len() <= 64);
             let index = directory.index(name);
             assert_eq!(
-                index
-                    .iter()
-                    .filter(|e| e["kind"] != "gap" && e["kind"] != "further_gaps")
-                    .count() as u64,
+                index.iter().filter(|e| e["kind"] != "gap").count() as u64,
                 stats.retained_records
             );
-            assert!(index.iter().filter(|e| e["kind"] == "gap").count() <= 64);
-            assert!(index.iter().filter(|e| e["kind"] == "further_gaps").count() <= 1);
+            assert!(index.iter().filter(|e| e["kind"] == "gap").count() <= 65);
             assert!(
                 stats
                     .gaps
@@ -1741,8 +1798,13 @@ fn fixture_12_metadata_saturation_is_bounded() {
                     .sum::<u64>()
                     >= 100000
             );
-            assert_eq!(index.last().unwrap()["forwarded_offset"], 100000);
+            assert_eq!(directory.meta()["complete"], false);
         }
+        let retained = std::fs::read_dir(&directory.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().metadata().unwrap().len())
+            .sum::<u64>();
+        assert!(retained <= 69_273_600);
     });
 }
 
@@ -1770,7 +1832,7 @@ fn transcript_byte_retention_cap_is_an_excerpt() {
         let stats = &outcome.transcript.directions[0];
         assert!(stats.retained_bytes <= 1024 * 1024);
         assert_eq!(
-            std::fs::metadata(directory.0.join("s2i.bin"))
+            std::fs::metadata(directory.0.join("s_to_i.bin"))
                 .unwrap()
                 .len(),
             stats.retained_bytes
@@ -2118,13 +2180,7 @@ fn assert_setup_not_started(outcome: &SessionOutcome) {
 #[test]
 fn every_transcript_path_rejects_existing_files_fifos_and_symlinks_before_admission() {
     test(async {
-        for name in [
-            "s2i.bin",
-            "i2s.bin",
-            "s2i.jsonl",
-            "i2s.jsonl",
-            "events.jsonl",
-        ] {
+        for name in ["s_to_i.bin", "i_to_s.bin", "meta.json", "events.jsonl"] {
             for kind in ["file", "fifo", "symlink"] {
                 let directory = TranscriptDirectory::new();
                 std::fs::create_dir_all(&directory.0).unwrap();
@@ -2202,43 +2258,33 @@ fn dropping_session_joins_delayed_transcript_workers_and_aborts_relays() {
 }
 
 #[test]
-fn transcript_process_events_are_written_while_roots_are_alive() {
+fn transcript_root_exits_are_written_while_the_peer_is_alive() {
     test(async {
         let directory = TranscriptDirectory::new();
-        let mut spec = spec(&["hold"], &["hold"]);
+        let mut spec = spec(&["exit:0"], &["hold"]);
         spec.transcript = Some(directory.0.clone());
         let cancel = spec.cancel.clone();
         let (outcome, ()) = tokio::join!(run_session(spec), async {
-            loop {
-                let bytes =
-                    std::fs::read_to_string(directory.0.join("events.jsonl")).unwrap_or_default();
-                if bytes.lines().count() == 2 {
-                    let entries = directory.index("events");
-                    assert!(
-                        entries
-                            .iter()
-                            .all(|entry| entry["event"]["fact"].get("Started").is_some())
-                    );
-                    for role in ["solution", "interactor"] {
-                        assert_eq!(
-                            entries
-                                .iter()
-                                .filter(|entry| entry["event"]["fact"]["Started"]["role"] == role)
-                                .count(),
-                            1
-                        );
-                    }
-                    cancel.cancel();
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(2)).await;
-            }
+            until(|| {
+                std::fs::read_to_string(directory.0.join("events.jsonl"))
+                    .unwrap_or_default()
+                    .contains("root_exit")
+            })
+            .await;
+            let entries = directory.index("events");
+            let exits: Vec<_> = entries
+                .iter()
+                .filter(|e| e["kind"] == "root_exit")
+                .collect();
+            assert_eq!(exits.len(), 1);
+            assert_eq!(exits[0]["side"], "solution");
+            cancel.cancel();
         });
         assert!(matches!(
             outcome.transcript.status,
             TranscriptStatus::Complete
         ));
-        assert_eq!(directory.assert_events(&outcome.record).len(), 6);
+        assert_eq!(directory.assert_events(&outcome.record).len(), 2);
     });
 }
 
@@ -2260,18 +2306,120 @@ fn inherited_dialogue_handles_through_final_drain_leave_transcript_complete() {
             "{:?}",
             outcome.transcript
         );
-        assert_eq!(directory.index("events").len(), 4);
-        for (name, stats) in ["s2i", "i2s"].into_iter().zip([
+        assert_eq!(directory.assert_events(&outcome.record).len(), 2);
+        for (name, stats) in ["s_to_i", "i_to_s"].into_iter().zip([
             outcome.solution_to_interactor.as_relay().unwrap(),
             outcome.interactor_to_solution.as_relay().unwrap(),
         ]) {
             let entries = directory.index(name);
-            let final_record = entries.last().unwrap();
-            assert_eq!(final_record["kind"], "final");
-            assert_eq!(final_record["read_offset"], stats.bytes_read);
-            assert_eq!(final_record["forwarded_offset"], stats.bytes_forwarded);
+            let close = entries.iter().find(|e| e["kind"] == "close").unwrap();
+            assert_eq!(close["reason"], "teardown");
+            assert_eq!(number(&close["offset"]), stats.bytes_forwarded);
             assert!(!stats.source_eof);
         }
         assert_eq!(debug_counters().credits_in_use, 1);
+    });
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn interactor_exit_drains_pending_pipe_before_solution_eof() {
+    test(async {
+        let directory = TranscriptDirectory::new();
+        let mut spec = spec(&["drain-stdin"], &["write-hex:stdout:4096:ab", "exit:0"]);
+        spec.transcript = Some(directory.0.clone());
+        let gate = CancelToken::new();
+        let exited = CancelToken::new();
+        spec.relay_start_gate = Some(gate.clone());
+        spec.exit_observed[1] = Some(exited.clone());
+        let (outcome, ()) = tokio::join!(run_session(spec), async {
+            exited.cancelled().await;
+            // Every byte is still in I's pipe when its root exit is recorded.
+            gate.cancel();
+        });
+        trace(&outcome);
+        let stats = outcome.interactor_to_solution.as_relay().unwrap();
+        assert_eq!(stats.bytes_read, 4096);
+        assert_eq!(stats.bytes_forwarded, 4096);
+        assert_eq!(stats.delivery_incomplete.bytes, 0);
+        assert!(stats.source_eof);
+        assert!(stop(&outcome, Role::S).is_none());
+        assert_eq!(
+            root(&outcome.solution).status,
+            Termination::Exited { code: 0 }
+        );
+        assert_eq!(
+            std::fs::read(directory.0.join("i_to_s.bin")).unwrap(),
+            vec![0xab; 4096]
+        );
+        assert_eq!(directory.assert_events(&outcome.record).len(), 2);
+        let events = directory.index("events");
+        let exit = events
+            .iter()
+            .position(|e| e["kind"] == "root_exit" && e["side"] == "interactor")
+            .unwrap();
+        let last_forward = events
+            .iter()
+            .rposition(|e| e["kind"] == "forward" && e["direction"] == "i_to_s")
+            .unwrap();
+        let close = events
+            .iter()
+            .position(|e| e["kind"] == "close" && e["direction"] == "i_to_s")
+            .unwrap();
+        assert!(exit < last_forward && last_forward < close);
+        assert_eq!(events[close]["reason"], "eof");
+        assert_eq!(events[close]["offset"], "4096");
+    });
+}
+
+#[test]
+fn interactor_exit_preserves_queued_output_to_a_blocked_solution() {
+    test(async {
+        let directory = TranscriptDirectory::new();
+        std::fs::create_dir_all(&directory.0).unwrap();
+        let release = directory.0.join("read-now");
+        let mut spec = spec(
+            &[&format!("wait-file:{}", release.display()), "drain-stdin"],
+            &["write:stdout:262144", "exit:0"],
+        );
+        spec.transcript = Some(directory.0.clone());
+        let exited = CancelToken::new();
+        spec.exit_observed[1] = Some(exited.clone());
+        let (outcome, ()) = tokio::join!(run_session(spec), async {
+            exited.cancelled().await;
+            std::fs::write(&release, b"").unwrap();
+        });
+        trace(&outcome);
+        let stats = outcome.interactor_to_solution.as_relay().unwrap();
+        assert_eq!(stats.bytes_read, 262144);
+        assert_eq!(stats.bytes_forwarded, 262144);
+        assert_eq!(stats.delivery_incomplete.bytes, 0);
+        assert!(stats.source_eof);
+        assert!(stop(&outcome, Role::S).is_none());
+        assert_eq!(
+            root(&outcome.solution).status,
+            Termination::Exited { code: 0 }
+        );
+        assert_eq!(
+            std::fs::read(directory.0.join("s_to_i.bin")).unwrap(),
+            b"262144\n"
+        );
+        directory.assert_events(&outcome.record);
+        let events = directory.index("events");
+        let exit = events
+            .iter()
+            .position(|e| e["kind"] == "root_exit" && e["side"] == "interactor")
+            .unwrap();
+        let last_forward = events
+            .iter()
+            .rposition(|e| e["kind"] == "forward" && e["direction"] == "i_to_s")
+            .unwrap();
+        let close = events
+            .iter()
+            .position(|e| e["kind"] == "close" && e["direction"] == "i_to_s")
+            .unwrap();
+        assert!(exit < last_forward && last_forward < close);
+        assert_eq!(events[close]["offset"], "262144");
+        assert_eq!(events[close]["reason"], "eof");
     });
 }

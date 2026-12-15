@@ -1047,7 +1047,7 @@ def session_base(verdict):
     return dict(policy="interactive_v7", checking="interactor", mode="relay", verdict=verdict,
                 decided_by=dict(kind="invariant", rule="emission"), facts=[],
                 deadlines=dict(solution_us="1000000", interactor_us="2000000", session_us="3000000", peer_allowance_us="1000000", idle_us=None),
-                directions=[], transcript=dict(kind="removed"),
+                directions=[], transcript=dict(kind="removed", format=None),
                 seeds=dict(solution=dict(kind="none"), interactor=dict(kind="env", value="42")),
                 early_reader_close=False, sigpipe_normalised=False,
                 timing=dict(elapsed_us="123", solution_cpu_us=None, interactor_cpu_us=None), idle=None)
@@ -1357,6 +1357,11 @@ def session_read(value):
     assert (transcript["kind"] == "unavailable") == (value["mode"] == "direct")
     assert value["mode"] != "direct" or value["idle"] is None
     assert transcript["kind"] in ["complete", "gapped", "failed", "unavailable", "removed"]
+    # Legacy statuses without a format are diagnostic excerpts too.
+    transcript_format = transcript.get("format")
+    assert transcript_format is None or type(transcript_format) is int and 0 <= transcript_format <= U32
+    if transcript["kind"] in ["removed", "unavailable"]:
+        assert transcript_format is None
     if transcript["kind"] in ["complete", "gapped"]:
         assert re.fullmatch(r"r[0-9]{5}/transcript", transcript["dir"])
     if transcript["kind"] == "gapped":
@@ -1419,7 +1424,7 @@ def verify_sessions():
     assert sizes == session_size_vectors()
     for value in sizes:
         assert encode(session_read(json.loads(encode(value)))) == encode(value)
-        assert len(encode(value)) <= 18842 and len(encode(value["facts"])) <= 13074
+        assert len(encode(value)) <= 18874 and len(encode(value["facts"])) <= 13074
     report = json.loads((ROOT / "interactive_report.json").read_bytes(), object_pairs_hook=unique)
     assert report == interactive_report_vector()
     session_read(report["tests"][0]["session"])
@@ -1437,8 +1442,8 @@ def verify_sessions():
     # The session row includes the rerun value as well as the session.
     rerun_size = max(len(encode(rerun)) for rerun in reruns)
     assert rerun_size == 165
-    assert 18842 + rerun_size == 19007 <= 19456
-    for name, value, total, bound in [("session facts", maximum["facts"], 13074, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", maximum["transcript"], 347, 347), ("session", maximum, 19007, 19456)]:
+    assert 18874 + rerun_size == 19039 <= 19456
+    for name, value, total, bound in [("session facts", maximum["facts"], 13074, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", maximum["transcript"], 379, 379), ("session", maximum, 19039, 19456)]:
         actual = len(encode(value)) + (rerun_size if name == "session" else 0)
         assert actual <= total <= bound
         print(f"{name}: {actual} <= table {total} <= bound {bound}")
@@ -1472,14 +1477,14 @@ def session_size_vectors():
     value["facts"] = [dict(largest, obs_seq=i, decision_pos=i) for i in range(17)]
     value["deadlines"] = dict(solution_us=U64, interactor_us=U64, session_us=U64, peer_allowance_us=U64, idle_us=U64)
     value["directions"] = [dict(direction=d, read=U64, forwarded=U64, discarded_over_cap=U64, delivery_incomplete=U64, unread="unknown", queue_bytes=U64, queue_records=U32, end="sink_gone") for d in ["s_to_i", "i_to_s"]]
-    value["transcript"] = dict(kind="failed", error='"' * 129, at_offset=U64)
+    value["transcript"] = dict(kind="failed", format=2, error='"' * 129, at_offset=U64)
     value["seeds"] = dict(solution=dict(kind="argv", value=U64), interactor=dict(kind="env", value=U64))
     value["timing"] = dict(elapsed_us=U64, solution_cpu_us=U64, interactor_cpu_us=U64)
     value["idle"] = dict(limit_us=U64, elapsed_us=U64, read=[U64] * 2, forwarded=[U64] * 2, queued=[U64] * 2)
     values = [value]
-    for transcript in [dict(kind="complete", dir="r99999/transcript"), dict(kind="gapped", dir="r99999/transcript", gaps=U32, dropped_records=U64, dropped_bytes=U64), dict(kind="removed")]:
+    for transcript in [dict(kind="complete", format=2, dir="r99999/transcript"), dict(kind="gapped", format=2, dir="r99999/transcript", gaps=U32, dropped_records=U64, dropped_bytes=U64), dict(kind="removed", format=None)]:
         values.append(dict(value, transcript=transcript))
-    direct = dict(value, mode="direct", transcript=dict(kind="unavailable"), idle=None)
+    direct = dict(value, mode="direct", transcript=dict(kind="unavailable", format=None), idle=None)
     direct["directions"] = [dict(d, read=None, forwarded=None, discarded_over_cap=None, delivery_incomplete=None) for d in value["directions"]]
     values.append(direct)
     return values
@@ -1583,6 +1588,8 @@ if __name__ == "__main__":
     from cache_clear_oracle import verify as verify_cache_clear
     verify_cache_clear()
     verify()
+    from transcript_oracle import verify as verify_transcripts
+    verify_transcripts()
     from two_pass_stress_oracle import verify as verify_two_pass_stress
     verify_two_pass_stress()
     verify_two_pass_stress_bounds()

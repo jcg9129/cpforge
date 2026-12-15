@@ -1619,14 +1619,14 @@ fn serialized_session_rows_and_interactive_shapes_fit_bounds() {
         353,
         353,
     );
-    row("transcript", &fields("transcript"), 347, 347);
+    row("transcript", &fields("transcript"), 379, 379);
     // The session row also pays for a set rerun, whose null member is in
     // the base entry. Count both values in the independent oracle row.
     row_size(
         "session",
         encode(&session).len()
             + encode(&session::rerun(&session_tests::max_rerun()).unwrap()).len(),
-        19007,
+        19039,
         19456,
     );
     for binary in [false, true] {

@@ -113,9 +113,11 @@ pub struct SessionDirection {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SessionTranscript {
     Complete {
+        format: Option<u32>,
         dir: String,
     },
     Gapped {
+        format: Option<u32>,
         dir: String,
         gaps: u32,
         #[serde(with = "super::judging::duration")]
@@ -124,12 +126,17 @@ pub enum SessionTranscript {
         dropped_bytes: u64,
     },
     Failed {
+        format: Option<u32>,
         error: String,
         #[serde(with = "super::judging::duration")]
         at_offset: u64,
     },
-    Unavailable,
-    Removed,
+    Unavailable {
+        format: Option<u32>,
+    },
+    Removed {
+        format: Option<u32>,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

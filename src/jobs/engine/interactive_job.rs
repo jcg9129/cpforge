@@ -4,7 +4,7 @@ use crate::report::{self as r, interactive::InteractiveAuthority};
 use crate::supervisor::{self as s, session as c};
 use crate::tests_store::FrozenTest;
 
-const TRANSCRIPT_RESERVATION: u64 = 35_684_864;
+const TRANSCRIPT_RESERVATION: u64 = 69_273_600;
 const STDERR_RESERVATION: u64 = 1024 * 1024;
 
 #[derive(Debug)]
@@ -720,7 +720,7 @@ impl Context<'_> {
                 queued: idle.directions.iter().map(|d| d.bytes_queued).collect(),
             }),
         });
-        // Both transcript workers have joined. The credited post-run worker
+        // The transcript worker has joined. The credited post-run worker
         // owns the reservation and lease until measurement/removal really ends.
         let passed = stress.is_none() && outcome.verdict == r::TestVerdict::Passed;
         let cleanup = if stress.is_some() {
@@ -756,7 +756,7 @@ impl Context<'_> {
             .or_else(|| interactor_run.strip_prefix("shrink/"))
             .unwrap_or(interactor_run);
         if cleanup.transcript_removed {
-            session.transcript = r::SessionTranscript::Removed;
+            session.transcript = r::SessionTranscript::Removed { format: None };
         }
         if cleanup.transcript_kept || transcript_warning {
             warnings.push(WireWarning {
@@ -1345,50 +1345,9 @@ fn transcript(
     mode: r::InteractiveMode,
 ) -> r::SessionTranscript {
     if mode == r::InteractiveMode::Direct {
-        return r::SessionTranscript::Unavailable;
+        return r::SessionTranscript::Unavailable { format: None };
     }
-    let outcome = &session.transcript;
-    match &outcome.status {
-        c::TranscriptStatus::Failed { error, at_offset } => r::SessionTranscript::Failed {
-            error: error.as_str().into(),
-            at_offset: *at_offset,
-        },
-        c::TranscriptStatus::Gapped => {
-            let gaps: Vec<_> = outcome
-                .directions
-                .iter()
-                .flat_map(|d| d.gaps.iter().chain(d.further_gaps.iter()))
-                .collect();
-            r::SessionTranscript::Gapped {
-                dir: dir.into(),
-                gaps: gaps
-                    .iter()
-                    .map(|g| g.ranges.min(u32::MAX as u64) as u32)
-                    .fold(0_u32, u32::saturating_add),
-                dropped_records: gaps.iter().map(|g| g.records).sum(),
-                // Gap ranges also cover forwarding metadata and may merge
-                // across retained records. Count missing payload exactly.
-                dropped_bytes: [
-                    &session.solution_to_interactor,
-                    &session.interactor_to_solution,
-                ]
-                .into_iter()
-                .zip(&outcome.directions)
-                .map(|(direction, transcript)| {
-                    direction.as_relay().map_or(0, |relay| {
-                        relay.bytes_read.saturating_sub(transcript.retained_bytes)
-                    })
-                })
-                .sum(),
-            }
-        }
-        c::TranscriptStatus::Unavailable => r::SessionTranscript::Unavailable,
-        c::TranscriptStatus::Disabled => r::SessionTranscript::Failed {
-            error: "session did not start".into(),
-            at_offset: 0,
-        },
-        c::TranscriptStatus::Complete => r::SessionTranscript::Complete { dir: dir.into() },
-    }
+    session.transcript.report(dir)
 }
 /// Conservatively retains the full bound if a worker cannot measure the
 /// completed transcript, including when worker admission itself is refused.
@@ -1772,4 +1731,15 @@ fn run_directory(root: &Path, run: &RunId) -> std::path::PathBuf {
     run.as_str()
         .split('/')
         .fold(root.to_owned(), |p, c| p.join(c))
+}
+
+#[cfg(test)]
+mod transcript_reservation_tests {
+    #[test]
+    fn recording_reserves_both_direction_caps_gap_markers_and_meta() {
+        assert_eq!(
+            super::TRANSCRIPT_RESERVATION,
+            2 * (1024 * 1024 + (65_536 + 64 + 1) * 512) + 1024
+        );
+    }
 }

@@ -41,7 +41,7 @@ pub(super) use limits::{prepare_limits, probe_capabilities};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod transcript_file;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) use transcript_file::{TranscriptEvents, TranscriptFile, TranscriptFiles};
+pub(super) use transcript_file::TranscriptFiles;
 
 #[cfg(all(target_os = "linux", debug_assertions))]
 pub(super) use unix::resize_pipe;

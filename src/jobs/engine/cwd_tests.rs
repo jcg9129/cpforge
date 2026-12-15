@@ -264,6 +264,7 @@ fn fixed(summary: &RunSummary) -> RunSummary {
         observation: SummaryEvidence::default(),
         class: summary.class.clone(),
         record: Arc::new(ExecutionRecord::Started(Box::new(p::RootOutcome {
+            transcript: None,
             cpu_limit: None,
             output_file: None,
             milestones: None,

@@ -280,7 +280,7 @@ pub struct TranscriptGap {
 #[derive(Clone, Debug, Default)]
 pub struct TranscriptStatistics {
     pub retained_bytes: u64,
-    /// Includes the reserved final-offset record; excludes bounded gap markers.
+    /// Retained transport/process events; excludes bounded gap markers.
     pub retained_records: u64,
     pub gaps: Vec<TranscriptGap>,
     pub further_gaps: Option<TranscriptGap>,
@@ -295,13 +295,54 @@ pub enum TranscriptStatus {
 }
 #[derive(Clone, Debug)]
 pub struct TranscriptOutcome {
+    pub dropped_bytes: u64,
     pub status: TranscriptStatus,
     pub excerpt: bool,
     pub directions: [TranscriptStatistics; 2],
 }
 impl TranscriptOutcome {
+    pub(crate) fn report(&self, dir: &str) -> crate::report::SessionTranscript {
+        use crate::report::SessionTranscript as T;
+        match &self.status {
+            TranscriptStatus::Complete => T::Complete {
+                format: Some(2),
+                dir: dir.into(),
+            },
+            TranscriptStatus::Gapped => {
+                let gaps = self
+                    .directions
+                    .iter()
+                    .flat_map(|d| d.gaps.iter().chain(d.further_gaps.iter()));
+                let (ranges, records) = gaps.fold((0_u32, 0_u64), |(ranges, records), gap| {
+                    (
+                        ranges.saturating_add(gap.ranges.min(u32::MAX as u64) as u32),
+                        records.saturating_add(gap.records),
+                    )
+                });
+                T::Gapped {
+                    format: Some(2),
+                    dir: dir.into(),
+                    gaps: ranges,
+                    dropped_records: records,
+                    dropped_bytes: self.dropped_bytes,
+                }
+            }
+            TranscriptStatus::Failed { error, at_offset } => T::Failed {
+                format: Some(2),
+                error: error.as_str().into(),
+                at_offset: *at_offset,
+            },
+            TranscriptStatus::Disabled => T::Failed {
+                format: Some(2),
+                error: "session did not start".into(),
+                at_offset: 0,
+            },
+            TranscriptStatus::Unavailable => T::Unavailable { format: None },
+        }
+    }
     fn inactive(mode: SessionMode) -> Self {
         Self {
+            dropped_bytes: 0,
             status: if mode == SessionMode::Direct {
                 TranscriptStatus::Unavailable
             } else {
@@ -570,7 +611,7 @@ mod unix {
         let (mut transcript_writer, directions) = match transcript_files {
             Some(files) => {
                 let (writer, directions) =
-                    transcript::Writer::start(files, started, &spec.transcript_test);
+                    transcript::Writer::start(files, started, spec.idle, &spec.transcript_test);
                 (Some(writer), directions)
             }
             None => (None, [None, None]),
@@ -799,6 +840,11 @@ mod unix {
                     }
                     if let Some(root) = owned[index].as_mut() {
                         if let Ok(Some(status)) = root.session_observe(walls[index]).await {
+                            if let Some(writer) = &transcript_writer {
+                                writer.root_exit(role, status);
+                            }
+                            // Root exit never closes a relay destination. In particular,
+                            // I's final output continues to S until EOF/queue drainage.
                             pending.push(Fact::RootExited {
                                 role,
                                 status,
@@ -1192,7 +1238,10 @@ mod unix {
         );
         let mut pending = Vec::new();
         for (role, outcome) in [(Role::S, s_outcome), (Role::I, i_outcome)] {
-            if let Some(outcome) = outcome {
+            if let Some(mut outcome) = outcome {
+                if role == Role::I && spec.transcript.is_some() {
+                    outcome.transcript = Some(Box::new(transcript.clone()));
+                }
                 #[cfg(any(test, feature = "storage-test-hooks"))]
                 let outcome = {
                     let mut outcome = outcome;

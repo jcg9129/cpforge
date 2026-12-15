@@ -819,6 +819,7 @@ pub(in crate::supervisor) fn spawn_prepared(
         finalized: false,
         captures: Some(captures),
         outcome: Some(RootOutcome {
+            transcript: None,
             cpu_limit: None,
             output_file: None,
             #[cfg(feature = "storage-test-hooks")]

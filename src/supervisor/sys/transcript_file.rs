@@ -1,4 +1,4 @@
-//! Transcript paths are created before admission; workers own only regular files.
+//! Transcript paths are created before admission; the worker owns regular files.
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -17,47 +17,36 @@ fn create_new(path: &Path) -> io::Result<BufWriter<File>> {
 }
 
 pub(in crate::supervisor) struct TranscriptFiles {
-    pub directions: [TranscriptFile; 2],
-    pub events: TranscriptEvents,
+    raw: [BufWriter<File>; 2],
+    events: BufWriter<File>,
+    meta: BufWriter<File>,
 }
 impl TranscriptFiles {
     pub(in crate::supervisor) fn create(directory: &Path) -> io::Result<Self> {
         fs::create_dir_all(directory)?;
         Ok(Self {
-            directions: [
-                TranscriptFile::create(directory, "s2i")?,
-                TranscriptFile::create(directory, "i2s")?,
+            raw: [
+                create_new(&directory.join("s_to_i.bin"))?,
+                create_new(&directory.join("i_to_s.bin"))?,
             ],
-            events: TranscriptEvents(create_new(&directory.join("events.jsonl"))?),
+            events: create_new(&directory.join("events.jsonl"))?,
+            meta: create_new(&directory.join("meta.json"))?,
         })
     }
-}
-
-pub(in crate::supervisor) struct TranscriptFile {
-    raw: BufWriter<File>,
-    index: BufWriter<File>,
-}
-impl TranscriptFile {
-    fn create(directory: &Path, name: &str) -> io::Result<Self> {
-        Ok(Self {
-            raw: create_new(&directory.join(format!("{name}.bin")))?,
-            index: create_new(&directory.join(format!("{name}.jsonl")))?,
-        })
+    pub(in crate::supervisor) fn raw(&mut self, direction: usize, bytes: &[u8]) -> io::Result<()> {
+        self.raw[direction].write_all(bytes)
     }
-    pub(in crate::supervisor) fn write(&mut self, bytes: &[u8], json: &[u8]) -> io::Result<()> {
-        self.raw.write_all(bytes)?;
-        self.index.write_all(json)?;
-        self.index.write_all(b"\n")
+    pub(in crate::supervisor) fn event(&mut self, line: &[u8]) -> io::Result<()> {
+        self.events.write_all(line)?;
+        // Keep the live diagnostic stream visible, independently of raw buffering.
+        self.events.flush()
     }
-    pub(in crate::supervisor) fn finish(&mut self) -> io::Result<()> {
-        self.raw.flush()?;
-        self.index.flush()
-    }
-}
-pub(in crate::supervisor) struct TranscriptEvents(BufWriter<File>);
-impl TranscriptEvents {
-    pub(in crate::supervisor) fn write(&mut self, json: &[u8]) -> io::Result<()> {
-        self.0.write_all(json)?;
-        self.0.flush()
+    pub(in crate::supervisor) fn finish(&mut self, meta: &[u8]) -> io::Result<()> {
+        for raw in &mut self.raw {
+            raw.flush()?;
+        }
+        self.events.flush()?;
+        self.meta.write_all(meta)?;
+        self.meta.flush()
     }
 }

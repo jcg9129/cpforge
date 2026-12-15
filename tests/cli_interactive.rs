@@ -897,31 +897,63 @@ fn transcripts_are_removed_for_success_and_kept_for_failure_and_gaps() {
         let report = f.report(code, &[]);
         let transcript = &report["tests"][0]["session"]["transcript"];
         assert_eq!(transcript["kind"], expected, "{report}");
+        assert_eq!(
+            transcript["format"],
+            if expected == "removed" {
+                Value::Null
+            } else {
+                Value::from(2)
+            }
+        );
         let directory = f.run_path(&report, 1).join("transcript");
         assert_eq!(directory.exists(), code != 0);
+        let record: Value =
+            serde_json::from_slice(&fs::read(f.run_path(&report, 1).join("record.json")).unwrap())
+                .unwrap();
+        assert_eq!(record["transcript"]["format"], 2);
+        assert_eq!(
+            record["transcript"]["kind"],
+            if expected == "removed" {
+                "complete"
+            } else {
+                expected
+            }
+        );
         if expected == "gapped" {
+            assert_eq!(record["transcript"], *transcript);
             let mut records = 0;
             let mut bytes = 0;
             let mut gaps = 0;
-            for name in ["s2i.jsonl", "i2s.jsonl"] {
-                let index: Vec<Value> = fs::read_to_string(directory.join(name))
-                    .unwrap()
-                    .lines()
-                    .map(|line| serde_json::from_str(line).unwrap())
-                    .collect();
-                let payload = directory.join(name.replace(".jsonl", ".bin"));
-                bytes += index.last().unwrap()["read_offset"].as_u64().unwrap()
-                    - fs::metadata(payload).unwrap().len();
-                for entry in index {
-                    if entry["kind"] == "gap" || entry["kind"] == "further_gaps" {
-                        records += entry["gap"]["records"].as_u64().unwrap();
-                        gaps += entry["gap"]["ranges"].as_u64().unwrap();
-                    }
+            let meta: Value =
+                serde_json::from_slice(&fs::read(directory.join("meta.json")).unwrap()).unwrap();
+            assert_eq!(meta["complete"], false);
+            for (name, counter) in [("s_to_i.bin", "s_read"), ("i_to_s.bin", "i_read")] {
+                let retained = fs::metadata(directory.join(name)).unwrap().len();
+                // Read counters in meta cover retained files. The report's
+                // dialogue counters retain total live transport observations.
+                assert_eq!(meta[counter], retained.to_string());
+            }
+            let directions = report["tests"][0]["session"]["directions"]
+                .as_array()
+                .unwrap();
+            for (direction, name) in directions.iter().zip(["s_to_i.bin", "i_to_s.bin"]) {
+                bytes += direction["read"].as_str().unwrap().parse::<u64>().unwrap()
+                    - fs::metadata(directory.join(name)).unwrap().len();
+            }
+            for line in fs::read_to_string(directory.join("events.jsonl"))
+                .unwrap()
+                .lines()
+            {
+                assert!(line.len() < 512);
+                let entry: Value = serde_json::from_str(line).unwrap();
+                if entry["kind"] == "gap" {
+                    records += entry["records"].as_str().unwrap().parse::<u64>().unwrap();
+                    gaps += 1;
                 }
             }
             assert_eq!(transcript["dropped_records"], records.to_string());
             assert_eq!(transcript["dropped_bytes"], bytes.to_string());
-            assert_eq!(transcript["gaps"], gaps);
+            assert!(transcript["gaps"].as_u64().unwrap() >= gaps);
         }
     }
 }

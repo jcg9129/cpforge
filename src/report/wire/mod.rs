@@ -47,6 +47,11 @@ pub use native::{
     native_bytes,
 };
 pub use run::{encode_run_summary, ntstatus_name};
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn transcript_termination(status: crate::supervisor::Termination) -> value::Value {
+    run::status(status).expect("valid raw termination")
+}
 pub(crate) use schema::engine_warning;
 pub use schema::timestamp;
 pub use value::{Error, Result};

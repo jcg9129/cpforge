@@ -42,7 +42,7 @@ fn base(verdict: r::SessionVerdict) -> r::Session {
             idle_us: None,
         },
         directions: Vec::new(),
-        transcript: r::SessionTranscript::Removed,
+        transcript: r::SessionTranscript::Removed { format: None },
         seeds: r::SessionSeeds {
             solution: r::SessionSeed::None,
             interactor: r::SessionSeed::Env { value: 42 },
@@ -1046,6 +1046,7 @@ pub(super) fn max_session() -> r::Session {
         })
         .collect();
     v.transcript = r::SessionTranscript::Failed {
+        format: Some(2),
         error: "\"".repeat(129),
         at_offset: u64::MAX,
     };
@@ -1073,15 +1074,17 @@ fn session_maxima_and_optional_variants_fit_the_contract_bounds() {
     let mut values = vec![max_session()];
     for transcript in [
         r::SessionTranscript::Complete {
+            format: Some(2),
             dir: "r99999/transcript".into(),
         },
         r::SessionTranscript::Gapped {
+            format: Some(2),
             dir: "r99999/transcript".into(),
             gaps: u32::MAX,
             dropped_records: u64::MAX,
             dropped_bytes: u64::MAX,
         },
-        r::SessionTranscript::Removed,
+        r::SessionTranscript::Removed { format: None },
     ] {
         let mut v = max_session();
         v.transcript = transcript;
@@ -1089,7 +1092,7 @@ fn session_maxima_and_optional_variants_fit_the_contract_bounds() {
     }
     let mut direct = max_session();
     direct.mode = r::InteractiveMode::Direct;
-    direct.transcript = r::SessionTranscript::Unavailable;
+    direct.transcript = r::SessionTranscript::Unavailable { format: None };
     direct.idle = None;
     for d in &mut direct.directions {
         d.read = None;
@@ -1102,7 +1105,7 @@ fn session_maxima_and_optional_variants_fit_the_contract_bounds() {
     assert_eq!(bytes, include_bytes!("fixtures/session_size_vectors.json"));
     for v in values {
         let bytes = encode_session(&v).unwrap();
-        assert!(bytes.len() <= 18842);
+        assert!(bytes.len() <= 18874);
         let decoded = read::read_session(&read::read_json(&bytes).unwrap()).unwrap();
         assert_eq!(encode_session(&decoded).unwrap(), bytes);
         let facts = encode(&checked_array(&v.facts, 17, session::fact).unwrap());
@@ -1392,7 +1395,7 @@ fn test_rerun_round_trip_requires_all_members_and_canonical_bounds() {
     }
     let session = encode_session(&max_session()).unwrap();
     let rerun = encode(&session::rerun(&max_rerun()).unwrap());
-    assert!(session.len() + rerun.len() <= 19007);
+    assert!(session.len() + rerun.len() <= 19039);
     assert!(read::read_json(&session).unwrap().get("rerun").is_none());
     // The entry has the s=1 allowance even if the session did not start.
     let mut test = tests::passing().tests.remove(0);
@@ -1422,4 +1425,50 @@ fn test_rerun_round_trip_requires_all_members_and_canonical_bounds() {
     assert!(schema::test(&test).is_ok());
     test.rerun.as_mut().unwrap().reproduced = None;
     assert!(schema::test(&test).is_err());
+}
+
+#[test]
+fn transcript_format_is_explicit_and_legacy_statuses_remain_diagnostic() {
+    for format in [None, Some(1), Some(2), Some(u32::MAX)] {
+        let mut session = base(r::SessionVerdict::Passed);
+        session.transcript = r::SessionTranscript::Complete {
+            format,
+            dir: "r00002/transcript".into(),
+        };
+        let bytes = encode_session(&session).unwrap();
+        let value = read::read_json(&bytes).unwrap();
+        assert_eq!(
+            value["transcript"]["format"],
+            serde_json::to_value(format).unwrap()
+        );
+        assert_eq!(read::read_session(&value).unwrap(), session);
+    }
+    let mut session = base(r::SessionVerdict::Passed);
+    session.transcript = r::SessionTranscript::Complete {
+        format: None,
+        dir: "r00002/transcript".into(),
+    };
+    let mut legacy = read::read_json(&encode_session(&session).unwrap()).unwrap();
+    legacy["transcript"]
+        .as_object_mut()
+        .unwrap()
+        .remove("format");
+    assert_eq!(read::read_session(&legacy).unwrap(), session);
+    for invalid in [
+        serde_json::json!(-1),
+        serde_json::json!(4294967296_u64),
+        serde_json::json!("2"),
+        serde_json::json!({"value": 2}),
+    ] {
+        let mut value = legacy.clone();
+        value["transcript"]["format"] = invalid;
+        assert!(read::read_session(&value).is_err());
+    }
+    for transcript in [
+        r::SessionTranscript::Removed { format: Some(2) },
+        r::SessionTranscript::Unavailable { format: Some(2) },
+    ] {
+        session.transcript = transcript;
+        assert!(encode_session(&session).is_err());
+    }
 }

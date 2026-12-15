@@ -1,5 +1,6 @@
 //! Interactive search, replay, promotion and the eight-run iteration.
 use super::*;
+use sha2::{Digest, Sha256};
 
 const SOLUTION: &str = r#"import os,sys
 g = int(input())
@@ -291,12 +292,26 @@ fn st_i02_i05_seeded_sessions_save_replay_and_promote_without_answer() {
         );
     }
     for side in ["brute", "candidate"] {
-        assert!(
-            fs::read_dir(path.join("transcript").join(side))
-                .unwrap()
-                .count()
-                >= 3
-        );
+        let directory = path.join("transcript").join(side);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 4);
+        let meta: Value =
+            serde_json::from_slice(&fs::read(directory.join("meta.json")).unwrap()).unwrap();
+        assert_eq!(meta["schema"], 2);
+        assert_eq!(meta["mode"], "session");
+        assert_eq!(meta["complete"], true);
+        for (name, field) in [
+            ("events.jsonl", "events_sha256"),
+            ("s_to_i.bin", "s_sha256"),
+            ("i_to_s.bin", "i_sha256"),
+        ] {
+            assert_eq!(
+                meta[field],
+                format!(
+                    "{:x}",
+                    Sha256::digest(fs::read(directory.join(name)).unwrap())
+                )
+            );
+        }
     }
     assert_seed_delivery(
         &f,

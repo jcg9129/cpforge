@@ -263,6 +263,8 @@ pub enum SupervisorError {
 
 #[derive(Clone, Debug)]
 pub struct RootOutcome {
+    /// Recording status is immutable run evidence, independent of meta finalization.
+    pub transcript: Option<Box<super::session::TranscriptOutcome>>,
     pub output_file: Option<crate::report::OutputFile>,
     #[cfg(all(
         feature = "storage-test-hooks",

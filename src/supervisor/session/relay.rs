@@ -7,7 +7,6 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use std::time::Instant;
-use tokio::io::AsyncWriteExt;
 use tokio::net::unix::pipe::Sender;
 
 /// Coalesced progress; byte accounting remains owned by the direction's driver.
@@ -56,7 +55,7 @@ impl Counters {
     }
 }
 
-/// Each instance owns all its endpoints and state. No cross-direction locks.
+/// Each direction owns its endpoints; only nonblocking observations are sequenced.
 pub(super) struct Relay {
     #[cfg(all(
         feature = "storage-test-hooks",
@@ -163,6 +162,7 @@ impl Relay {
         self.stats.final_state != RelayState::Open
     }
     pub fn finish(mut self) -> RelayStatistics {
+        self.close_destination("teardown");
         self.transition(RelayState::Closed);
         self.stats.delivery_incomplete = DeliveryIncomplete {
             bytes: self.stats.bytes_read
@@ -175,9 +175,6 @@ impl Relay {
             },
         };
         self.counters.publish(&self.stats);
-        if let Some(transcript) = self.transcript.take() {
-            transcript.finish(self.stats.bytes_read, self.stats.bytes_forwarded);
-        }
         self.stats
     }
     pub async fn step(&mut self) {
@@ -185,7 +182,11 @@ impl Relay {
             std::future::pending::<()>().await;
         }
         if self.source.is_none() && self.queue.is_empty() {
-            self.destination.take();
+            self.close_destination(if self.stats.source_eof {
+                "eof"
+            } else {
+                "teardown"
+            });
             self.transition(if self.stats.source_eof {
                 RelayState::HalfClosed
             } else {
@@ -208,30 +209,55 @@ impl Relay {
                 .min(remaining.min(self.buffer.len() as u64) as usize)
         };
         enum Progress {
-            Read(ReadResult),
-            Write(io::Result<usize>),
+            Readable(io::Result<()>),
+            Writable(io::Result<()>),
         }
         let write_length = self.write_length();
         let progress = tokio::select! { biased;
             result = async {
-                let front = self.queue.front().expect("write enabled");
-                self.destination.as_mut().expect("live destination").write(&front[self.prefix..self.prefix + write_length]).await
-            }, if write_length > 0 => Progress::Write(result),
-            result = async { self.source.as_mut().expect("read enabled").read_chunk(&mut self.buffer[..length]).await }, if can_read => Progress::Read(result),
+                self.destination.as_ref().expect("live destination").writable().await
+            }, if write_length > 0 => Progress::Writable(result),
+            result = async { self.source.as_ref().expect("read enabled").readable().await }, if can_read => Progress::Readable(result),
             else => { std::future::pending::<()>().await; unreachable!() }
         };
-        match progress {
-            Progress::Read(ReadResult::Data(n)) => {
-                let forwarded = n.min(remaining.min(n as u64) as usize);
-                if let Some(transcript) = &mut self.transcript {
-                    transcript.record(
-                        "chunk",
-                        self.stats.bytes_read,
-                        n as u64,
-                        None,
-                        &self.buffer[..n],
-                    );
+        let result = match progress {
+            Progress::Writable(Ok(())) => {
+                self.try_forward();
+                return;
+            }
+            Progress::Writable(Err(error)) => {
+                if let Some(transcript) = &self.transcript {
+                    transcript.write_failed(&error);
                 }
+                self.failed(error);
+                return;
+            }
+            Progress::Readable(Err(error)) => Err(error),
+            Progress::Readable(Ok(())) => {
+                let source = self.source.as_ref().expect("read enabled");
+                match &self.transcript {
+                    Some(transcript) => transcript
+                        .read_with(&mut self.buffer[..length], |buffer| source.try_read(buffer)),
+                    None => source.try_read(&mut self.buffer[..length]),
+                }
+            }
+        };
+        let result = match result {
+            Ok(0) => ReadResult::Eof,
+            Ok(bytes) => ReadResult::Data(bytes),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                return;
+            }
+            Err(error) => ReadResult::Failed(error),
+        };
+        match result {
+            ReadResult::Data(n) => {
+                let forwarded = n.min(remaining.min(n as u64) as usize);
                 self.stats.bytes_read += n as u64;
                 self.stats.discarded_over_cap += (n - forwarded) as u64;
                 if forwarded > 0 {
@@ -251,16 +277,14 @@ impl Relay {
                 // we just read into has a writable destination.
                 self.try_forward();
             }
-            Progress::Read(ReadResult::Eof) => {
-                self.event("eof", self.stats.bytes_read, 0, None);
+            ReadResult::Eof => {
                 self.stats.source_eof = true;
                 self.source.take();
             }
-            Progress::Read(ReadResult::Failed(error)) => {
+            ReadResult::Failed(error) => {
                 self.error = Some(error.to_string());
                 self.source.take();
             }
-            Progress::Write(result) => self.wrote(result),
         }
     }
     fn write_length(&self) -> usize {
@@ -282,11 +306,16 @@ impl Relay {
         let Some(front) = self.queue.front() else {
             return;
         };
-        let result = self
-            .destination
-            .as_ref()
-            .expect("live destination")
-            .try_write(&front[self.prefix..self.prefix + length]);
+        let write = || {
+            self.destination
+                .as_ref()
+                .expect("live destination")
+                .try_write(&front[self.prefix..self.prefix + length])
+        };
+        let result = match &self.transcript {
+            Some(transcript) => transcript.write(write),
+            None => write(),
+        };
         self.wrote(result);
     }
     fn wrote(&mut self, result: io::Result<usize>) {
@@ -296,7 +325,6 @@ impl Relay {
                 "relay write returned zero",
             )),
             Ok(n) => {
-                self.event("forwarded", self.stats.bytes_forwarded, n as u64, None);
                 self.counters.last_forward_ns.store(
                     self.origin.elapsed().as_nanos().min(u64::MAX as u128) as u64,
                     Ordering::Release,
@@ -323,34 +351,35 @@ impl Relay {
             Err(error) => self.failed(error),
         }
     }
-    fn event(&mut self, kind: &'static str, offset: u64, length: u64, error: Option<String>) {
-        if let Some(transcript) = &mut self.transcript {
-            transcript.record(kind, offset, length, error, &[]);
+    fn close_destination(&mut self, reason: &str) {
+        if self.destination.is_some() {
+            if let Some(transcript) = &self.transcript {
+                transcript.close(reason, || {
+                    self.destination.take();
+                });
+            } else {
+                self.destination.take();
+            }
         }
     }
     fn transition(&mut self, state: RelayState) {
         if self.stats.final_state != state {
-            if state == RelayState::HalfClosed {
-                self.event("half_close", self.stats.bytes_forwarded, 0, None);
-            }
             self.stats.final_state = state;
             self.stats.transitions.push(state);
             debug_assert!(self.stats.transitions.len() <= 3);
         }
     }
     fn failed(&mut self, error: io::Error) {
-        self.event(
-            "write_failure",
-            self.stats.bytes_forwarded,
-            0,
-            Some(error.to_string()),
-        );
         if error.kind() != io::ErrorKind::BrokenPipe {
             self.error = Some(error.to_string());
         }
         self.transition(RelayState::SinkGone);
         // Never drain-and-discard: closing this read end delivers EPIPE upstream.
         self.source.take();
-        self.destination.take();
+        self.close_destination(if error.kind() == io::ErrorKind::BrokenPipe {
+            "broken_pipe"
+        } else {
+            "teardown"
+        });
     }
 }

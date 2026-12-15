@@ -271,6 +271,7 @@ impl Executor for Fake {
 
 fn root(code: i64) -> supervisor::RootOutcome {
     supervisor::RootOutcome {
+        transcript: None,
         cpu_limit: None,
         output_file: None,
         #[cfg(all(

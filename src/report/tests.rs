@@ -2854,6 +2854,7 @@ fn root_outcome() -> supervisor::RootOutcome {
         sink: None,
     };
     supervisor::RootOutcome {
+        transcript: None,
         cpu_limit: None,
         output_file: None,
         #[cfg(all(

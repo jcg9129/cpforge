@@ -113,6 +113,21 @@ pub struct ParentReader {
 }
 
 impl ParentReader {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) async fn readable(&self) -> io::Result<()> {
+        self.inner.readable().await
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn try_read(&self, buf: &mut [u8]) -> io::Result<usize> {
+        let length = buf.len().min(64 * 1024);
+        if length == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "read requires a nonempty buffer",
+            ));
+        }
+        self.inner.try_read(&mut buf[..length])
+    }
     /// Read up to 64 KiB, normalising native results per execution contract §5.1.
     /// An empty buffer is rejected rather than mistaken for EOF.
     pub async fn read_chunk(&mut self, buf: &mut [u8]) -> ReadResult {

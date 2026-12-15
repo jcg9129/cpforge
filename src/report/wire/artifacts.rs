@@ -327,6 +327,28 @@ pub fn encode_record(v: &Record<'_>) -> Result<Vec<u8>> {
                 ("spec", spec),
                 ("execution", execution),
                 (
+                    "transcript",
+                    match v.execution {
+                        e::ExecutionRecord::Started(root) => root
+                            .transcript
+                            .as_ref()
+                            .map(|outcome| {
+                                let dir = v
+                                    .spec
+                                    .path
+                                    .as_ref()
+                                    .and_then(|path| path.parent())
+                                    .map(|path| path.join("transcript"))
+                                    .unwrap_or_else(|| PathBuf::from("transcript"));
+                                let dir = dir.to_string_lossy().replace('\\', "/");
+                                super::session::transcript_status(&outcome.report(&dir))
+                            })
+                            .transpose()?
+                            .unwrap_or(Value::Null),
+                        _ => Value::Null,
+                    },
+                ),
+                (
                     "cpu_limit",
                     match v.execution {
                         e::ExecutionRecord::Started(root) => opt(root.cpu_limit, cpu_evidence),

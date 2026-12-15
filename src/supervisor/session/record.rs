@@ -274,15 +274,12 @@ impl Event {
 pub struct SessionRecord {
     events: Vec<Event>,
     #[serde(skip)]
-    observed: Vec<std::time::Instant>,
-    #[serde(skip)]
     checker_profile: crate::report::JudgeProfile,
 }
 impl Default for SessionRecord {
     fn default() -> Self {
         Self {
             events: Vec::with_capacity(32),
-            observed: Vec::with_capacity(32),
             checker_profile: crate::report::JudgeProfile::Testlib,
         }
     }
@@ -290,26 +287,6 @@ impl Default for SessionRecord {
 impl SessionRecord {
     pub fn events(&self) -> &[Event] {
         &self.events
-    }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(super) fn transcript_events(
-        &self,
-        origin: std::time::Instant,
-        cursor: &mut usize,
-    ) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        for (event, observed) in self.events.iter().zip(&self.observed).skip(*cursor) {
-            if matches!(
-                event.fact,
-                Fact::Started { .. } | Fact::StopRequested { .. } | Fact::RootExited { .. }
-            ) {
-                let entry = serde_json::json!({"time_ns": observed.saturating_duration_since(origin).as_nanos().min(u64::MAX as u128) as u64, "event": event});
-                serde_json::to_writer(&mut bytes, &entry).expect("bounded event JSON");
-                bytes.push(b'\n');
-            }
-        }
-        *cursor = self.events.len();
-        bytes
     }
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("bounded record JSON")
@@ -429,7 +406,6 @@ impl SessionRecord {
                 }
                 _ => self.events.len() as u64,
             };
-            self.observed.push(std::time::Instant::now());
             self.events.push(Event {
                 obs_seq: self.events.len() as u64,
                 decision_pos,
@@ -938,7 +914,6 @@ mod tests {
         }
         assert!(17 * (largest + 1) + 2 <= 16 * 1024);
         let record = SessionRecord {
-            observed: Vec::new(),
             checker_profile: crate::report::JudgeProfile::Testlib,
             events: (0..17)
                 .map(|seq| Event {

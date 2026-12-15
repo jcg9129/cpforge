@@ -451,7 +451,7 @@ pub(super) fn session(v: &r::Session) -> Result<Value> {
         bounded(&serialized(direction)?, 353)?;
     }
     if (v.mode == r::InteractiveMode::Direct)
-        != matches!(v.transcript, r::SessionTranscript::Unavailable)
+        != matches!(v.transcript, r::SessionTranscript::Unavailable { .. })
         || (v.mode == r::InteractiveMode::Direct && v.idle.is_some())
     {
         return Err(Error("session mode does not match transcript or watchdog"));
@@ -465,22 +465,24 @@ pub(super) fn session(v: &r::Session) -> Result<Value> {
         }
         bounded(&serialized(idle)?, 243)?;
     }
+    if matches!(
+        v.transcript,
+        r::SessionTranscript::Unavailable { format: Some(_) }
+            | r::SessionTranscript::Removed { format: Some(_) }
+    ) {
+        return Err(Error("inactive transcript format must be null"));
+    }
     let transcript = match &v.transcript {
-        r::SessionTranscript::Complete { dir } | r::SessionTranscript::Gapped { dir, .. } => {
+        r::SessionTranscript::Complete { dir, .. } | r::SessionTranscript::Gapped { dir, .. } => {
             let run = dir
                 .strip_suffix("/transcript")
                 .ok_or(Error("invalid transcript path"))?;
             super::schema::run_id(run)?;
             serialized(&v.transcript)?
         }
-        r::SessionTranscript::Failed { error, at_offset } => obj([
-            ("kind", s("failed")),
-            ("error", text(error)),
-            ("at_offset", u(*at_offset)),
-        ]),
-        _ => serialized(&v.transcript)?,
+        _ => transcript_status(&v.transcript)?,
     };
-    bounded(&transcript, 347)?;
+    bounded(&transcript, 379)?;
     let facts = checked_array(&v.facts, 17, fact)?;
     bounded(&facts, 16 * 1024)?;
     let value = obj([
@@ -524,7 +526,16 @@ pub fn read_session(v: &Json) -> Result<r::Session> {
         timing: parsed(member(v, "timing")?)?,
         idle: optional(member(v, "idle")?, parsed)?,
     };
-    required(v, &json(&session(&result)?)?)?;
+    let mut expected = json(&session(&result)?)?;
+    // Old recording statuses predate the format member. Preserve their
+    // diagnostic readability; encoding always emits an explicit nullable format.
+    if member(v, "transcript")?.get("format").is_none() {
+        expected["transcript"]
+            .as_object_mut()
+            .expect("status object")
+            .remove("format");
+    }
+    required(v, &expected)?;
     if let r::SessionTranscript::Failed { error, .. } = &result.transcript {
         if serde_json::to_string(error)
             .map_err(|_| Error("invalid transcript error"))?
@@ -536,6 +547,24 @@ pub fn read_session(v: &Json) -> Result<r::Session> {
     }
     Ok(result)
 }
+pub(super) fn transcript_status(value: &r::SessionTranscript) -> Result<Value> {
+    let value = match value {
+        r::SessionTranscript::Failed {
+            format,
+            error,
+            at_offset,
+        } => obj([
+            ("kind", s("failed")),
+            ("format", opt(*format, n)),
+            ("error", text(error)),
+            ("at_offset", u(*at_offset)),
+        ]),
+        _ => serialized(value)?,
+    };
+    bounded(&value, 379)?;
+    Ok(value)
+}
+
 pub fn encode_session(v: &r::Session) -> Result<Vec<u8>> {
     Ok(encode(&session(v)?))
 }
