@@ -23,8 +23,10 @@ fn color_controls_diagnostic_prefixes_and_leaves_stdout_json_identical() {
             assert!(stderr.contains("\x1b[31mcpf: error:\x1b[0m"), "{stderr}");
         }
         assert!(!output.stdout.contains(&0x1b));
-        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap();
-        documents.push(output.stdout);
+        let mut document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        // Only wall-clock timing may differ between invocations.
+        document.as_object_mut().unwrap().remove("timing");
+        documents.push(document);
     }
     for document in &documents[1..] {
         assert_eq!(*document, documents[0]);
