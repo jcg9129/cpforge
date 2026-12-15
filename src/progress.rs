@@ -373,7 +373,8 @@ impl ProgressWriter {
                         first_write = false;
                         crate::storage::crash::barrier("stderr.write");
                     }
-                    if !write_line(&mut writer, text.as_bytes(), &shared) {
+                    let styled = crate::color::human_line(&text, LINE_BYTES);
+                    if !write_line(&mut writer, styled.as_bytes(), &shared) {
                         if !shared.stopped() {
                             // A write error: discard every later line
                             // uncounted. Freeing happens outside the lock.

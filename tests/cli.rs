@@ -53,7 +53,10 @@ fn color_policies_are_accepted_but_still_require_a_command() {
     for color in ["auto", "always", "never"] {
         let output = cpf(&["--color", color]);
         assert_eq!(output.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&output.stderr).contains("Usage: cpf"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("Usage:"));
+        assert!(stderr.contains("cpf"));
+        assert_eq!(stderr.contains('\x1b'), color == "always");
     }
 }
 

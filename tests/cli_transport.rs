@@ -1,6 +1,69 @@
 use std::process::Command;
 
 #[test]
+fn color_controls_diagnostic_prefixes_and_leaves_stdout_json_identical() {
+    let mut documents = Vec::new();
+    for (choice, no_color, colored) in [
+        ("always", "1", true),
+        ("never", "", false),
+        ("auto", "", false),
+        ("auto", "1", false),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_cpf"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["test", "--color", choice, "--json"])
+            .env("NO_COLOR", no_color)
+            .env("TERM", "xterm")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(stderr.contains('\x1b'), colored, "{output:?}");
+        if colored {
+            assert!(stderr.contains("\x1b[31mcpf: error:\x1b[0m"), "{stderr}");
+        }
+        assert!(!output.stdout.contains(&0x1b));
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap();
+        documents.push(output.stdout);
+    }
+    for document in &documents[1..] {
+        assert_eq!(*document, documents[0]);
+    }
+}
+
+#[test]
+fn clap_help_usage_and_errors_follow_global_color_even_after_subcommands() {
+    for choice in ["always", "never", "auto"] {
+        for args in [
+            vec!["--color", choice],
+            vec!["--color", choice, "--help"],
+            vec!["--color", choice, "help", "test"],
+            vec!["test", "--color", choice, "--help"],
+            vec!["test", "--help", "--color", choice],
+            vec!["test", "--color", choice, "--unknown-option"],
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_cpf"))
+                .args(&args)
+                .env_remove("NO_COLOR")
+                .env("TERM", "xterm")
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(if args.contains(&"--help") || args.contains(&"help") {
+                    0
+                } else {
+                    2
+                }),
+                "{output:?}"
+            );
+            let colored = output.stderr.contains(&0x1b) || output.stdout.contains(&0x1b);
+            assert_eq!(colored, choice == "always", "{args:?}: {output:?}");
+        }
+    }
+}
+
+#[test]
 fn unavailable_machine_modes_and_conflicting_flags_are_usage_errors() {
     for args in [
         vec!["test", "--json", "--events"],

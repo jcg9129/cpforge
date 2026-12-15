@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 mod job;
+mod spec;
+pub(crate) use spec::spec_digest;
 
 #[derive(Debug)]
 struct Unique(serde_json::Value);

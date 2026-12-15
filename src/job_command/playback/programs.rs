@@ -81,11 +81,11 @@ impl Preserved {
                 }
                 files
             }
-            Origin::Job { job, .. } => {
+            Origin::Job { job, run, .. } => {
                 let directory = root.join(".cpforge").join("runs").join(job);
                 let report = wire::read::read_job_report(&directory.join("report.json"))
                     .map_err(workspace)?;
-                if target.build.is_none() {
+                let files = if target.build.is_none() {
                     let mut files = Vec::new();
                     for source in target.captured_files() {
                         let name: PathBuf = source.value.components().iter().collect();
@@ -224,22 +224,19 @@ impl Preserved {
                             files
                         }
                     }
-                }
+                };
+                verify_host_spec(
+                    &directory,
+                    &report,
+                    run,
+                    files.iter().any(|file| native(&file.bytes)),
+                )?;
+                files
             }
         };
         if files.is_empty() {
             return Err(Error::Config(
                 "no preserved solution program (absent or omitted)".into(),
-            ));
-        }
-        // Historical job reports record only the wire string platform (unix),
-        // which cannot prove the original OS/architecture. Native headers can
-        // establish compatibility; portable files alone cannot establish the
-        // host match required for preserved playback. Saved failures carry
-        // explicit OS/architecture and were checked above.
-        if matches!(origin, Origin::Job { .. }) && !files.iter().any(|file| native(&file.bytes)) {
-            return Err(Error::Config(
-                "retained solution has no OS/architecture evidence for preserved playback".into(),
             ));
         }
         let required: Vec<PathBuf> = if target.build.is_none() {
@@ -375,6 +372,66 @@ impl Preserved {
         };
         Ok(Recipe::Resolved(Box::new(stage)))
     }
+}
+fn verify_host_spec(
+    directory: &Path,
+    report: &serde_json::Value,
+    run: &str,
+    native_evidence: bool,
+) -> Result<(), Error> {
+    let execution = report["executions"]
+        .as_array()
+        .and_then(|executions| executions.iter().find(|execution| execution["run"] == run))
+        .ok_or_else(|| workspace("missing selected solution execution"))?;
+    let expected_path = format!("{run}/spec.json");
+    if execution["role"]["kind"] != "test" || execution["spec"]["path"] != expected_path {
+        return Err(workspace(
+            "spec does not belong to the selected solution run",
+        ));
+    }
+    let path = crate::storage::checked_path(directory, &Path::new(run).join("spec.json"), false)
+        .map_err(workspace)?;
+    let mut bytes = Vec::new();
+    crate::storage::stress_failures::open_regular(&path)
+        .map_err(workspace)?
+        .take(256 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(workspace)?;
+    if bytes.len() > 256 * 1024 {
+        return Err(workspace("source solution spec exceeds 256 KiB"));
+    }
+    let spec = wire::read::read_json(&bytes).map_err(workspace)?;
+    // Verify integrity before trusting any member as host evidence.
+    let actual = wire::read::spec_digest(&spec).map_err(workspace)?;
+    let mut digest = String::with_capacity(64);
+    for byte in actual {
+        use std::fmt::Write;
+        write!(digest, "{byte:02x}").expect("string write");
+    }
+    if execution["spec"]["digest"] != digest {
+        return Err(workspace("source solution spec digest mismatch"));
+    }
+    match (spec.get("os"), spec.get("arch")) {
+        (None, None) if !native_evidence => {
+            return Err(Error::Config("source job predates OS/architecture recording; retained solution has no OS/architecture evidence for preserved playback".into()));
+        }
+        (None, None) => {} // Legacy native programs still have their checked headers.
+        (Some(os), Some(arch)) => {
+            let os = os
+                .as_str()
+                .ok_or_else(|| workspace("invalid source spec os"))?;
+            let arch = arch
+                .as_str()
+                .ok_or_else(|| workspace("invalid source spec arch"))?;
+            if os != std::env::consts::OS || arch != std::env::consts::ARCH {
+                return Err(Error::Config(
+                    "retained solution OS/architecture does not match this host".into(),
+                ));
+            }
+        }
+        _ => return Err(workspace("incomplete source spec OS/architecture evidence")),
+    }
+    Ok(())
 }
 fn program_io(error: io::Error) -> Error {
     if error.kind() == io::ErrorKind::NotFound {

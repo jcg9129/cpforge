@@ -372,14 +372,30 @@ fn preserved_captured_solution_corruption_refuses_before_job_admission() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("fingerprint mismatch"));
 }
 
-#[test]
-fn preserved_portable_source_without_host_evidence_refuses_before_job_admission() {
-    let f = Fixture::new();
-    // This fixture's run command uses a current external tool. Its captured
-    // source alone has no native header or historical host metadata.
-    f.write("problems/A/main.sol", "portable source\n");
-    let original = source(&f);
-    let selector = selector(&original, "a");
+fn python_source(f: &Fixture) -> Value {
+    f.language("echo", "wa", "accepted", "");
+    let config = fs::read_to_string(f.path("cpforge.toml")).unwrap();
+    let fixture = serde_json::to_string(&fixture_path().to_string_lossy()).unwrap();
+    f.write(
+        "cpforge.toml",
+        &config.replace(
+            &format!("argv = [{fixture}, 'session-solution', 'echo']"),
+            "argv = ['python3', '{sources}']",
+        ),
+    );
+    f.write("problems/A/main.sol", "import sys\nfor line in sys.stdin.buffer:\n    sys.stdout.buffer.write(line)\n    sys.stdout.buffer.flush()\n");
+    f.report(1, &[])
+}
+
+fn solution_spec(f: &Fixture, report: &Value) -> (usize, PathBuf, Value) {
+    let index = report["tests"][0]["solution"].as_u64().unwrap() as usize;
+    let path = f.run_path(report, index).join("spec.json");
+    let spec = wire::read::read_json(&fs::read(&path).unwrap()).unwrap();
+    (index, path, spec)
+}
+
+fn assert_preserved_refusal(f: &Fixture, source: &Value, code: i32, message: &str) {
+    let selector = selector(source, "a");
     let sequence = fs::read(f.path(".cpforge/job-seq")).unwrap();
     let output = f.run(
         &[
@@ -391,7 +407,141 @@ fn preserved_portable_source_without_host_evidence_refuses_before_job_admission(
         ],
         &[],
     );
-    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert_eq!(output.status.code(), Some(code), "{output:?}");
     assert_eq!(fs::read(f.path(".cpforge/job-seq")).unwrap(), sequence);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("no OS/architecture evidence"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(message),
+        "{output:?}"
+    );
+}
+
+fn make_legacy_spec(f: &Fixture, report: &mut Value) {
+    rewrite_spec(f, report, |spec| {
+        for field in ["os", "arch"] {
+            spec.as_object_mut().unwrap().remove(field);
+        }
+    });
+}
+
+/// Rewrite the selected solution spec and keep every digest consistent, so
+/// only the edited evidence (not integrity) decides the outcome.
+fn rewrite_spec(f: &Fixture, report: &mut Value, edit: impl FnOnce(&mut Value)) {
+    use sha2::{Digest, Sha256};
+    let (index, path, mut spec) = solution_spec(f, report);
+    edit(&mut spec);
+    let digest = persisted_spec_digest(&spec);
+    fs::write(path, serde_json::to_vec(&spec).unwrap()).unwrap();
+    let record_path = f.run_path(report, index).join("record.json");
+    let mut record = wire::read::read_json(&fs::read(&record_path).unwrap()).unwrap();
+    record["spec"]["digest"] = digest.clone().into();
+    let record_bytes = serde_json::to_vec(&record).unwrap();
+    report["executions"][index]["spec"]["digest"] = digest.into();
+    report["executions"][index]["record"]["digest"] =
+        format!("{:x}", Sha256::digest(&record_bytes)).into();
+    fs::write(record_path, record_bytes).unwrap();
+    let mut persisted = report.clone();
+    persisted.as_object_mut().unwrap().remove("persistence");
+    fs::write(
+        f.path(report["job"]["dir"].as_str().unwrap())
+            .join("report.json"),
+        serde_json::to_vec(&persisted).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn preserved_python_solution_replays_from_its_recorded_host_after_source_removal() {
+    let f = Fixture::new();
+    let original = python_source(&f);
+    let (_, _, spec) = solution_spec(&f, &original);
+    assert_eq!(spec["os"], std::env::consts::OS);
+    assert_eq!(spec["arch"], std::env::consts::ARCH);
+    fs::remove_file(f.path("problems/A/main.sol")).unwrap();
+    let (report, _) = playback(&f, &original, "a", 0, &["--replay-binaries"]);
+    assert_eq!(report["replay"]["outcome"], "matched");
+    assert_eq!(report["replay"]["termination_matches"], true);
+    assert_eq!(report["executions"].as_array().unwrap().len(), 1);
+    assert!(report["build"].is_null());
+}
+
+#[test]
+fn preserved_python_foreign_host_and_legacy_specs_refuse_before_admission() {
+    let f = Fixture::new();
+    let pristine = python_source(&f);
+    for field in ["os", "arch"] {
+        let mut foreign = pristine.clone();
+        rewrite_spec(&f, &mut foreign, |spec| {
+            spec[field] = "different-host".into()
+        });
+        assert_preserved_refusal(&f, &foreign, 7, "OS/architecture does not match");
+        let mut host = pristine.clone();
+        rewrite_spec(&f, &mut host, |spec| {
+            spec[field] = match field {
+                "os" => std::env::consts::OS,
+                _ => std::env::consts::ARCH,
+            }
+            .into()
+        });
+    }
+    let mut original = pristine;
+    make_legacy_spec(&f, &mut original);
+    assert_preserved_refusal(&f, &original, 7, "job predates OS/architecture recording");
+}
+
+#[test]
+fn preserved_solution_spec_is_bounded_and_digest_verified_before_admission() {
+    let f = Fixture::new();
+    let original = python_source(&f);
+    let (_, path, spec) = solution_spec(&f, &original);
+    let mut corrupt = spec.clone();
+    corrupt["args"][0] = serde_json::json!({"utf8": "different-source"});
+    fs::write(&path, serde_json::to_vec(&corrupt).unwrap()).unwrap();
+    assert_preserved_refusal(&f, &original, 8, "spec digest mismatch");
+    fs::write(&path, vec![b' '; 256 * 1024 + 1]).unwrap();
+    assert_preserved_refusal(&f, &original, 8, "spec exceeds 256 KiB");
+    let duplicate = serde_json::to_string(&spec)
+        .unwrap()
+        .replacen("{", "{\"schema\":1,", 1);
+    fs::write(&path, duplicate).unwrap();
+    assert_preserved_refusal(&f, &original, 8, "invalid JSON");
+}
+
+#[test]
+fn legacy_native_solution_still_replays_with_matching_headers() {
+    let f = Fixture::new();
+    let mut original = source(&f);
+    make_legacy_spec(&f, &mut original);
+    let (report, _) = playback(&f, &original, "a", 0, &["--replay-binaries"]);
+    assert_eq!(report["replay"]["outcome"], "matched");
+}
+
+#[test]
+fn failing_test_job_colors_only_stderr_and_obeys_explicit_and_auto_choices() {
+    let f = Fixture::new();
+    f.language("echo", "wa", "accepted", "");
+    for (choice, no_color, expected) in [
+        ("always", "", true),
+        ("always", "1", true),
+        ("never", "", false),
+        ("auto", "", false),
+        ("auto", "1", false),
+    ] {
+        let output = f.run(
+            &["test", "--color", choice, "--json"],
+            &[("NO_COLOR", no_color), ("TERM", "xterm")],
+        );
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(output.stderr.contains(&0x1b), expected, "{output:?}");
+        if expected {
+            assert!(String::from_utf8_lossy(&output.stderr).contains("\x1b[31mWA\x1b[0m"));
+        }
+        assert!(!output.stdout.contains(&0x1b));
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let persisted = fs::read(
+            f.path(report["job"]["dir"].as_str().unwrap())
+                .join("report.json"),
+        )
+        .unwrap();
+        assert!(!persisted.contains(&0x1b));
+    }
 }

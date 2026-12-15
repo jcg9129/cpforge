@@ -98,10 +98,10 @@ No release date is set.
   unavailable on macOS (`not_validated`); pids limits are Linux-only.
 - Transcript playback is a diagnostic heuristic: matching bytes and
   termination do not establish acceptance or reproduce interactor causality.
-  Preserved playback requires OS/architecture evidence. Retained portable
-  programs (such as Python/Java) in job reports lack that evidence and
-  refuse; matching native executable headers can establish compatibility.
-  Programs saved before playback support may therefore be ineligible.
+  Preserved playback verifies OS/architecture from the selected solution
+  run's spec, including for retained Python/Java programs. Jobs predating
+  OS/architecture recording still refuse portable programs; matching native
+  executable headers remain eligible.
 - Build-cache keys do not cover all external headers, libraries, compiler
   backends or host state. Bypass/clear the cache or change its salt after
   those change.

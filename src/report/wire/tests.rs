@@ -707,6 +707,8 @@ fn spec_record_manifest_and_global_config_mapping() {
     assert!(encoded.starts_with(b"{\"schema\":1,\"platform\":\"unix\","));
     let value = read::read_json(&encoded).unwrap();
     assert!(value.get("document").is_none());
+    assert_eq!(value["os"], std::env::consts::OS);
+    assert_eq!(value["arch"], std::env::consts::ARCH);
     assert_eq!(value["program"]["bytes_b64"], "YQo=");
     assert_eq!(value["stdout"]["budget"], u64::MAX.to_string());
     let summary = small_summary();

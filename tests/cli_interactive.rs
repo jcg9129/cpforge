@@ -817,6 +817,11 @@ fn persisted_spec_digest(spec: &Value) -> String {
         assert!(spec[key].is_null());
         blob(&mut hash, b"none");
     }
+    if spec.get("os").is_some() {
+        for key in ["os", "arch"] {
+            text(&mut hash, &spec[key]);
+        }
+    }
     format!("{:x}", hash.finalize())
 }
 

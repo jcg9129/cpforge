@@ -85,6 +85,8 @@ pub fn encode_spec(v: &Spec) -> Result<Vec<u8>> {
         &metadata(
             v.platform,
             vec![
+                ("os", s(std::env::consts::OS)),
+                ("arch", s(std::env::consts::ARCH)),
                 ("stage", stage(v.stage)),
                 ("program", ns(&native_bytes(v.program.as_os_str()))),
                 ("args", array(&v.args, |v| ns(&native_bytes(v)))),

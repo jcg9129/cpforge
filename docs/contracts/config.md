@@ -1837,8 +1837,15 @@ validation follows the ordinary platform boundary and precedes admission.
 `--replay-transcript` is present. Otherwise stress keeps its existing
 `--replay-binaries <id>` syntax. For test playback it requires the source
 job's retained validated solution artefact (or captured build-free source);
-stress requires the saved candidate program. OS/arch must match. Missing
-program is refusal 7. Current solution stages/limits still compose normally;
+stress requires the saved candidate program. OS/arch must match. For a job
+source, evidence comes from the selected solution run's `spec.json` (E §2),
+read within its 256 KiB bound and verified against that execution's spec
+digest. Its `os` and `arch` must equal the host; native executable headers
+are also checked. Legacy specs without these members still permit matching
+native headers, but portable programs refuse with 7 and a message that the
+job predates OS/architecture recording. Saved stress failures retain their
+explicit OS/arch evidence. Missing program is refusal 7. Current solution
+stages/limits still compose normally;
 preserved executables are not commands taken from untrusted metadata.
 
 `--eager` is allowed only with transcript playback (otherwise usage 2).

@@ -102,5 +102,9 @@ pub fn published_spec_digest(spec: &Value) -> String {
                 .to_le_bytes(),
         );
     }
+    if let (Some(os), Some(arch)) = (spec["os"].as_str(), spec["arch"].as_str()) {
+        bytes(&mut hash, os.as_bytes());
+        bytes(&mut hash, arch.as_bytes());
+    }
     format!("{:x}", hash.finalize())
 }

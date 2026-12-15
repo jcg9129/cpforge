@@ -5,7 +5,8 @@
 macro_rules! stderrln {
     ($($arg:tt)*) => {{
         use ::std::io::Write as _;
-        let _ = ::std::writeln!(::std::io::stderr().lock(), $($arg)*);
+        let text = ::std::format!($($arg)*);
+        let _ = ::std::writeln!(::std::io::stderr().lock(), "{}", $crate::color::diagnostic(&text));
     }};
 }
 
@@ -19,6 +20,7 @@ pub mod build;
 mod cache_commands;
 pub mod cancel_signals;
 pub mod cli;
+pub mod color;
 pub mod compare;
 pub mod config;
 mod config_commands;
@@ -56,7 +58,7 @@ mod workspace;
 mod workspace_commands;
 mod workspace_files;
 
-use clap::{CommandFactory, error::ErrorKind};
+use clap::error::ErrorKind;
 
 use crate::{
     cli::{Cli, Command},
@@ -309,6 +311,6 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
         None => {}
     }
-    let help = Cli::command().render_help().to_string();
+    let help = color::missing_command_help();
     Err(clap::Error::raw(ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand, help).into())
 }

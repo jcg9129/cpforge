@@ -235,6 +235,9 @@ impl ExecutionSpec {
                 hash.update(output.budget.to_le_bytes());
             }
         }
+        // Host evidence extends the binary spec after the execution fields.
+        bytes(&mut hash, std::env::consts::OS.as_bytes());
+        bytes(&mut hash, std::env::consts::ARCH.as_bytes());
         hash.finalize().into()
     }
 }

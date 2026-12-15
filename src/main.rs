@@ -1,9 +1,4 @@
-use clap::{Parser, error::ErrorKind};
-use cpforge::{
-    cli::{Cli, Command},
-    error::Error,
-    exit::ExitCode,
-};
+use cpforge::{cli::Command, error::Error, exit::ExitCode};
 
 // The Rust runtime reopens closed standard descriptors before `main`; a
 // constructor therefore records a closed stdout first.
@@ -37,16 +32,13 @@ fn main() -> std::process::ExitCode {
                 .copied()
                 .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
                 .unwrap_or("unknown cause");
-            let _ = std::io::Write::write_fmt(
-                &mut std::io::stderr(),
-                format_args!("cpf: error: internal: command panicked: {reason}\n"),
-            );
+            cpforge::stderrln!("cpf: error: internal: command panicked: {reason}");
             ExitCode::Internal.into()
         }
     }
 }
 fn command() -> ExitCode {
-    let parsed = Cli::try_parse().map_err(Error::from);
+    let parsed = cpforge::color::parse().map_err(Error::from);
     if let Ok(cli) = &parsed {
         let filters = match &cli.command {
             Some(Command::Ls(args)) => Some(&args.filters),
@@ -73,15 +65,8 @@ fn command() -> ExitCode {
         Err(error) => {
             let code = error.exit_code();
             match error {
-                Error::Cli(error)
-                    if matches!(
-                        error.kind(),
-                        ErrorKind::DisplayHelp
-                            | ErrorKind::DisplayVersion
-                            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-                    ) =>
-                {
-                    if let Err(error) = error.print() {
+                Error::Cli(error) => {
+                    if let Err(error) = cpforge::color::print_clap_error(*error) {
                         cpforge::stderrln!("cpf: error: {error}");
                         return ExitCode::Internal;
                     }

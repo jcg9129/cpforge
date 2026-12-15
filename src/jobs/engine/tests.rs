@@ -1682,6 +1682,13 @@ fn disk_persistence_publishes_frozen_bytes_and_terminal_only_after_report() {
     ));
     assert_eq!(fake.specs[0].digest, Some(fake.specs[0].spec_digest()));
     let spec_bytes = fs::read(dir.join("r00000/spec.json")).unwrap();
+    let spec_value = wire::read::read_json(&spec_bytes).unwrap();
+    assert_eq!(spec_value["os"], std::env::consts::OS);
+    assert_eq!(spec_value["arch"], std::env::consts::ARCH);
+    assert_eq!(
+        wire::read::spec_digest(&spec_value).unwrap(),
+        fake.specs[0].spec_digest()
+    );
     assert_eq!(
         spec_bytes,
         wire::encode_spec(&fake.specs[0].wire_spec()).unwrap()

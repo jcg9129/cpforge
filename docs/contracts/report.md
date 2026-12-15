@@ -2933,6 +2933,18 @@ at start: as §6.3.
 
 ## 8. Human output (decisions D5, O3)
 
+`--color never` disables color and `always` enables it. The default `auto`
+is resolved once per process: stderr must be a terminal, `NO_COLOR` must be
+unset or empty, and `TERM` must not be `dumb`. Only stderr human output is
+styled, using ANSI SGR: the `cpf: error:` prefix is red, the `cpf: warning:`
+prefix yellow, and verdict tokens (including summary tokens) green for
+passed/accepted, red for failures, and yellow or dim for cancelled, skipped
+and unchecked results. Tokens alone are colored; layout ignores SGR bytes.
+Clap help, usage and errors follow the same resolved choice. Machine output
+and persisted files are never colored. SGR is applied after plain-text
+layout and queue accounting, within the line byte cap, so styling does not
+change report counters or queue admission.
+
 - Job commands write progress, per-test lines (label + qualifier, §2.8),
   the summary and warnings to **stderr** in every mode; stdout is reserved
   for machine output.

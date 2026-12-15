@@ -190,7 +190,10 @@ validators, answers, group scores, resource limits and problem kinds. With
 [command guide](docs/commands.md#stress-testing) covers replay and promotion.
 
 Build reuse and size-guided shrinking are opt-in (shrinking needs generator
-size settings); playback selects a retained failed interactive session:
+size settings); playback selects a retained failed interactive session.
+Add `--replay-binaries` to use its retained solution, including Python/Java,
+on the OS/architecture recorded in the selected solution run's spec. Older
+jobs without that evidence still require matching native executable headers:
 
 ```sh
 cpf test --cache

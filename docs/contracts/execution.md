@@ -148,7 +148,13 @@ versioned record (location: storage contract); `spec_digest` is SHA-256 over a c
 encoding: Unix `OsString` as raw bytes, Windows as WTF-16 code units,
 length-prefixed, fields in declaration order. `spec.json` encodes native
 values as report contract §3.3 `ns`; `spec_digest` is unaffected (it is
-computed over this binary encoding). Binary framing uses little-endian
+computed over this binary encoding). Each run's `spec.json` also records
+`os` and `arch` next to `platform`, using `std::env::consts::OS` and `ARCH`.
+These identify the host of the selected solution run for preserved transcript
+playback (C §9.6), including portable programs. The binary digest appends
+these two strings, in `os`, `arch` order, after all execution fields, each
+as length-prefixed UTF-8. Legacy specs with neither member use the original
+binary encoding without this suffix. Binary framing uses little-endian
 `u64` integers and vector counts, byte-length-prefixed native strings and
 enum tokens, and one byte (`0` or `1`) for booleans. Windows native strings
 contain little-endian WTF-16 code units; their length prefix counts bytes.

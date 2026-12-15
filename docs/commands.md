@@ -13,8 +13,11 @@ cpf --help
 cpf --version
 ```
 
-- `--color` defaults to `auto`; currently parsed and stored for future
-  rendering support.
+- `--color` defaults to `auto`: color requires a terminal on stderr,
+  `NO_COLOR` unset or empty, and `TERM` other than `dumb`. `always` and
+  `never` override this. Human stderr prefixes and verdict tokens use
+  restrained ANSI color; clap help/usage/errors follow the same choice.
+  Machine output and all files remain uncolored.
 - `--problem <ref>` selects one problem for the invocation: name,
   `local:<name>`, `site:<native>` or `<contest>/<label>`. Otherwise selection
   uses the current problem directory, then the saved `switch` selection.
@@ -1010,11 +1013,13 @@ identifying different sessions as test id and run id also refuses with 7
 (C §9.6).
 Current S is built by default. `--replay-binaries` uses preserved S on the
 same OS/arch (missing program is 7); it is a valueless modifier in this
-syntax and conflicts with profile (2). Retained job reports have no explicit
-OS/architecture fields: portable Python/Java files alone cannot prove a host
-match and refuse preserved playback (7); matching native headers can establish
-compatibility. Programs retained before playback support may lack the needed
-evidence. Saved stress failures carry explicit OS/architecture. Without
+syntax and conflicts with profile (2). For job sources the selected solution
+run's bounded, digest-verified `spec.json` supplies explicit OS/architecture,
+so retained Python/Java programs can replay on the same host platform.
+Native executable headers are also checked. Jobs predating OS/architecture
+recording still refuse portable programs (7, with a predates message);
+matching native headers remain eligible. Saved stress failures carry explicit
+OS/architecture. Without
 transcript playback, stress keeps its ordinary
 `--replay-binaries <failure-id>` syntax.
 

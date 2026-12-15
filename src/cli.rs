@@ -302,7 +302,7 @@ impl CacheArgs {
     }
 }
 
-/// Requested output color policy (stored for future commands).
+/// Requested stderr color policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum Color {
     Auto,
