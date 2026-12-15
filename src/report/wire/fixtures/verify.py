@@ -1357,8 +1357,8 @@ def session_read(value):
     assert (transcript["kind"] == "unavailable") == (value["mode"] == "direct")
     assert value["mode"] != "direct" or value["idle"] is None
     assert transcript["kind"] in ["complete", "gapped", "failed", "unavailable", "removed"]
-    # Legacy statuses without a format are diagnostic excerpts too.
-    transcript_format = transcript.get("format")
+    # Current writer vectors always carry the member, including null statuses.
+    transcript_format = transcript["format"]
     assert transcript_format is None or type(transcript_format) is int and 0 <= transcript_format <= U32
     if transcript["kind"] in ["removed", "unavailable"]:
         assert transcript_format is None
@@ -1439,14 +1439,27 @@ def verify_sessions():
                 else:
                     raise AssertionError(f"accepted object in place of string at {path}")
     maximum = sizes[0]
+    assert maximum["transcript"]["format"] == U32
+    assert len(encode(maximum["transcript"]["error"])) == 260
+    # The base table reserves a full token for kind. The amendment adds
+    # 32 bytes for format; its largest u32 needs only 20 bytes with the key.
+    transcript_maximum = dict(maximum["transcript"], kind=TOKEN)
+    legacy_transcript = dict(transcript_maximum)
+    del legacy_transcript["format"]
+    assert len(encode(legacy_transcript)) == 347
+    assert len(encode(transcript_maximum)) - len(encode(legacy_transcript)) == 20
+    assert all(len(encode(v["transcript"])) <= len(encode(transcript_maximum)) for v in sizes)
     # The session row includes the rerun value as well as the session.
     rerun_size = max(len(encode(rerun)) for rerun in reruns)
     assert rerun_size == 165
     assert 18874 + rerun_size == 19039 <= 19456
-    for name, value, total, bound in [("session facts", maximum["facts"], 13074, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", maximum["transcript"], 379, 379), ("session", maximum, 19039, 19456)]:
+    bounds = (ROOT / "bounds.txt").read_text().splitlines()
+    for name, value, total, bound in [("session facts", maximum["facts"], 13074, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", transcript_maximum, 347 + 32, 379), ("session", maximum, 19039, 19456)]:
         actual = len(encode(value)) + (rerun_size if name == "session" else 0)
         assert actual <= total <= bound
-        print(f"{name}: {actual} <= table {total} <= bound {bound}")
+        row = f"{name}: {actual} <= table {total} <= bound {bound}"
+        assert row in bounds, row
+        print(row)
     judge_sizes = json.loads((ROOT / "batch_size_vectors.json").read_bytes())
     for binary in [False, True]:
         for validator in [False, True]:
@@ -1477,12 +1490,12 @@ def session_size_vectors():
     value["facts"] = [dict(largest, obs_seq=i, decision_pos=i) for i in range(17)]
     value["deadlines"] = dict(solution_us=U64, interactor_us=U64, session_us=U64, peer_allowance_us=U64, idle_us=U64)
     value["directions"] = [dict(direction=d, read=U64, forwarded=U64, discarded_over_cap=U64, delivery_incomplete=U64, unread="unknown", queue_bytes=U64, queue_records=U32, end="sink_gone") for d in ["s_to_i", "i_to_s"]]
-    value["transcript"] = dict(kind="failed", format=2, error='"' * 129, at_offset=U64)
+    value["transcript"] = dict(kind="failed", format=U32, error='"' * 129, at_offset=U64)
     value["seeds"] = dict(solution=dict(kind="argv", value=U64), interactor=dict(kind="env", value=U64))
     value["timing"] = dict(elapsed_us=U64, solution_cpu_us=U64, interactor_cpu_us=U64)
     value["idle"] = dict(limit_us=U64, elapsed_us=U64, read=[U64] * 2, forwarded=[U64] * 2, queued=[U64] * 2)
     values = [value]
-    for transcript in [dict(kind="complete", format=2, dir="r99999/transcript"), dict(kind="gapped", format=2, dir="r99999/transcript", gaps=U32, dropped_records=U64, dropped_bytes=U64), dict(kind="removed", format=None)]:
+    for transcript in [dict(kind="complete", format=U32, dir="r99999/transcript"), dict(kind="gapped", format=U32, dir="r99999/transcript", gaps=U32, dropped_records=U64, dropped_bytes=U64), dict(kind="removed", format=None)]:
         values.append(dict(value, transcript=transcript))
     direct = dict(value, mode="direct", transcript=dict(kind="unavailable", format=None), idle=None)
     direct["directions"] = [dict(d, read=None, forwarded=None, discarded_over_cap=None, delivery_incomplete=None) for d in value["directions"]]

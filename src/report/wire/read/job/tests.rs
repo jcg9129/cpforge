@@ -143,6 +143,38 @@ fn complete_finished_report_vectors_require_every_nested_member_and_type() {
 }
 
 #[test]
+fn finished_session_reports_require_format_on_every_transcript_status() {
+    let mut original = reports().remove(1);
+    let vectors: Json =
+        serde_json::from_slice(include_bytes!("../../fixtures/session_size_vectors.json")).unwrap();
+    for vector in vectors.as_array().unwrap() {
+        let transcript = &vector["transcript"];
+        original["target"]["check"]["interactive"]["mode"] = vector["mode"].clone();
+        let session = &mut original["tests"][0]["session"];
+        session["transcript"] = transcript.clone();
+        session["mode"] = vector["mode"].clone();
+        if transcript.get("dir").is_some() {
+            session["transcript"]["dir"] = serde_json::json!("r00001/transcript");
+        }
+        validate_source(&original).unwrap();
+        let mut missing = original.clone();
+        missing["tests"][0]["session"]["transcript"]
+            .as_object_mut()
+            .unwrap()
+            .remove("format");
+        // Standalone legacy excerpts remain readable, but finished reports
+        // require the explicit member emitted by the current writer.
+        super::super::read_session(&missing["tests"][0]["session"]).unwrap();
+        assert!(validate_source(&missing).is_err(), "{transcript}");
+        for invalid in [serde_json::json!(false), serde_json::json!("2")] {
+            let mut wrong_type = original.clone();
+            wrong_type["tests"][0]["session"]["transcript"]["format"] = invalid;
+            assert!(validate_source(&wrong_type).is_err(), "{transcript}");
+        }
+    }
+}
+
+#[test]
 fn complete_report_validation_keeps_unknown_members_and_nullable_fields() {
     fn extend(value: &mut Json) {
         match value {

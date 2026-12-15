@@ -158,6 +158,64 @@ fn repeated_queue_saturation_keeps_only_bounded_gap_markers() {
     let further = state.stats[0].further_gaps.as_ref().unwrap();
     assert_eq!(further.records, 1000 - GAP_CAP as u64);
     assert_eq!(further.ranges, 1000 - GAP_CAP as u64);
+    assert_eq!(further.dropped_bytes, 0);
+    let line: serde_json::Value = serde_json::from_slice(&gap_line(0, further, 0)).unwrap();
+    assert_eq!(line["bytes"], "0");
+}
+
+#[tokio::test]
+async fn overflow_gaps_count_only_lost_payload_across_retained_reads() {
+    let ([s, i], receiver) = transport(1);
+    i.read(b"seed");
+    i.read(b"lost");
+    i.read(b"more");
+    receiver.try_recv().unwrap();
+    for _ in 0..=GAP_CAP {
+        s.read(b"abc"); // retained payload between dropped metadata events
+        s.write(|| Ok(1)).unwrap();
+        receiver.try_recv().unwrap();
+    }
+    s.read(b"kept");
+    s.read(b"lost");
+    assert_eq!(receiver.try_recv().unwrap().bytes.as_ref(), b"kept");
+    s.eof();
+    s.read(b"more");
+    receiver.try_recv().unwrap();
+    {
+        let state = s.shared.lock().unwrap();
+        let consecutive = &state.stats[1].gaps[0];
+        assert_eq!(consecutive.records, 2);
+        assert_eq!(consecutive.dropped_bytes, 8);
+        let further = state.stats[0].further_gaps.as_ref().unwrap();
+        assert_eq!(further.ranges, 3);
+        assert_eq!(further.records, 3);
+        assert_eq!(further.end_offset - further.start_offset, 12);
+        assert_eq!(further.dropped_bytes, 8);
+        let line: serde_json::Value = serde_json::from_slice(&gap_line(0, further, 0)).unwrap();
+        assert_eq!(line["bytes"], "8");
+    }
+    let writer = Writer {
+        handle: None,
+        shared: s.shared.clone(),
+        final_record: Arc::new(OnceLock::new()),
+        shutdown: Arc::new(Shutdown::default()),
+        event_cursor: 0,
+    };
+    let outcome = writer.finish(Instant::now() + Duration::from_secs(1)).await;
+    assert_eq!(outcome.dropped_bytes, 16);
+    match outcome.report("r00000/transcript") {
+        crate::report::SessionTranscript::Gapped {
+            gaps,
+            dropped_records,
+            dropped_bytes,
+            ..
+        } => {
+            assert_eq!(gaps, GAP_CAP as u32 + 4);
+            assert_eq!(dropped_records, GAP_CAP as u64 + 5);
+            assert_eq!(dropped_bytes, 16);
+        }
+        other => panic!("expected gapped transcript: {other:?}"),
+    }
 }
 
 #[test]

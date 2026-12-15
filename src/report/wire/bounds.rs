@@ -1619,7 +1619,16 @@ fn serialized_session_rows_and_interactive_shapes_fit_bounds() {
         353,
         353,
     );
-    row("transcript", &fields("transcript"), 379, 379);
+    // The base table reserves a full token for kind, not just today's
+    // "failed" spelling. §3.7.2a adds 32 bytes for the nullable u32 format.
+    let mut transcript = parsed["transcript"].clone();
+    transcript["kind"] = "x".repeat(32).into();
+    row(
+        "transcript",
+        &Value::Verbatim(serde_json::to_vec(&transcript).unwrap()),
+        347 + 32,
+        379,
+    );
     // The session row also pays for a set rerun, whose null member is in
     // the base entry. Count both values in the independent oracle row.
     row_size(

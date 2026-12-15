@@ -1046,7 +1046,7 @@ pub(super) fn max_session() -> r::Session {
         })
         .collect();
     v.transcript = r::SessionTranscript::Failed {
-        format: Some(2),
+        format: Some(u32::MAX),
         error: "\"".repeat(129),
         at_offset: u64::MAX,
     };
@@ -1074,11 +1074,11 @@ fn session_maxima_and_optional_variants_fit_the_contract_bounds() {
     let mut values = vec![max_session()];
     for transcript in [
         r::SessionTranscript::Complete {
-            format: Some(2),
+            format: Some(u32::MAX),
             dir: "r99999/transcript".into(),
         },
         r::SessionTranscript::Gapped {
-            format: Some(2),
+            format: Some(u32::MAX),
             dir: "r99999/transcript".into(),
             gaps: u32::MAX,
             dropped_records: u64::MAX,

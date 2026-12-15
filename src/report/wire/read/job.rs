@@ -898,7 +898,12 @@ const TEST: Schema = Object(&[
     ),
     (
         "session",
-        Nullable(&Read(|v| super::read_session(v).map(|_| ()))),
+        Nullable(&Read(|v| {
+            // Finished reports require the amended member on every status.
+            // The section reader also supports older diagnostic excerpts.
+            member(member(v, "transcript")?, "format")?;
+            super::read_session(v).map(|_| ())
+        })),
     ),
     (
         "rerun",

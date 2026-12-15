@@ -11,6 +11,29 @@ static LOCK: Mutex<()> = Mutex::new(());
 fn test(body: impl Future<Output = ()>) {
     test_with_timeout(Duration::from_secs(20), body);
 }
+fn run_test<F: Future<Output = ()>>(body: impl FnOnce() -> F + Send + 'static) {
+    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (send, receive) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            init_process().unwrap();
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    body().await;
+                    quiescent().await;
+                });
+        }));
+        let _ = send.send(result);
+    });
+    match receive.recv_timeout(Duration::from_secs(30)) {
+        Ok(Ok(())) => worker.join().unwrap(),
+        Ok(Err(error)) => std::panic::resume_unwind(error),
+        Err(_) => std::process::abort(),
+    }
+}
 fn test_with_timeout(timeout: Duration, body: impl Future<Output = ()>) {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     init_process().unwrap();
@@ -533,6 +556,61 @@ fn fixture_02_sink_gone_reaches_writer_as_sigpipe() {
         assert_eq!(events[failure]["offset"], events[close]["offset"]);
         assert_eq!(events[failure]["os_error"], libc::EPIPE);
         assert_eq!(events[close]["reason"], "broken_pipe");
+    });
+}
+#[test]
+fn solution_exit_before_interactor_writes_keeps_the_transcript_complete() {
+    run_test(move || async move {
+        let directory = TranscriptDirectory::new();
+        std::fs::create_dir_all(&directory.0).unwrap();
+        let release = directory.0.join("release");
+        let mut spec = spec(
+            &["exit:0"],
+            &[
+                &format!("wait-file:{}", release.display()),
+                "write:stdout:4",
+            ],
+        );
+        spec.transcript = Some(directory.0.clone());
+        let observed = CancelToken::new();
+        spec.exit_observed[0] = Some(observed.clone());
+        let (outcome, ()) = tokio::join!(run_session(spec), async {
+            observed.cancelled().await;
+            std::fs::write(&release, b"").unwrap();
+        });
+        trace(&outcome);
+        assert!(matches!(
+            outcome.transcript.status,
+            TranscriptStatus::Complete
+        ));
+        assert!(!outcome.transcript.excerpt);
+        assert_eq!(outcome.transcript.dropped_bytes, 0);
+        directory.assert_events(&outcome.record);
+        let events = directory.index("events");
+        let exit = events
+            .iter()
+            .position(|e| e["kind"] == "root_exit" && e["side"] == "solution")
+            .unwrap();
+        let failure = events
+            .iter()
+            .position(|e| e["kind"] == "write_failed" && e["direction"] == "i_to_s")
+            .unwrap();
+        let close = events
+            .iter()
+            .position(|e| e["kind"] == "close" && e["direction"] == "i_to_s")
+            .unwrap();
+        assert!(exit < failure && failure < close);
+        assert_eq!(events[failure]["os_error"], libc::EPIPE);
+        assert_eq!(events[close]["reason"], "broken_pipe");
+        assert_eq!(events[failure]["offset"], events[close]["offset"]);
+        let stats = outcome.interactor_to_solution.as_relay().unwrap();
+        assert_eq!(stats.bytes_read, 4);
+        assert_eq!(stats.bytes_forwarded, 0);
+        assert_eq!(stats.delivery_incomplete.bytes, 4);
+        assert_eq!(
+            std::fs::read(directory.0.join("i_to_s.bin")).unwrap().len(),
+            4
+        );
     });
 }
 #[test]

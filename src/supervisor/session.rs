@@ -273,6 +273,8 @@ pub struct TranscriptGap {
     pub last_record: u64,
     pub start_offset: u64,
     pub end_offset: u64,
+    /// Dropped payload only; the offset span may include retained reads.
+    pub dropped_bytes: u64,
     pub records: u64,
     /// One for an ordinary gap; counts merged ranges in the final counter.
     pub ranges: u64,

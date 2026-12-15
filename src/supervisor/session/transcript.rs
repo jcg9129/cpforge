@@ -122,6 +122,7 @@ impl Sequencer {
             last_record: seq,
             start_offset: offset,
             end_offset: offset.saturating_add(bytes.len() as u64),
+            dropped_bytes: bytes.len() as u64,
             records: 1,
             ranges: 1,
         };
@@ -166,6 +167,7 @@ fn merge(target: &mut TranscriptGap, next: &TranscriptGap) {
     target.last_record = next.last_record;
     target.start_offset = target.start_offset.min(next.start_offset);
     target.end_offset = target.end_offset.max(next.end_offset);
+    target.dropped_bytes += next.dropped_bytes;
     target.records += next.records;
 }
 fn micros(origin: Instant) -> u64 {
@@ -180,7 +182,7 @@ fn gap_line(direction: usize, gap: &TranscriptGap, at: u64) -> Vec<u8> {
         ("first", u(gap.first_record)),
         ("last", u(gap.last_record)),
         ("records", u(gap.records)),
-        ("bytes", u(gap.end_offset.saturating_sub(gap.start_offset))),
+        ("bytes", u(gap.dropped_bytes)),
     ]));
     line.push(b'\n');
     line
@@ -626,8 +628,12 @@ impl Writer {
         }
         let state = self.shared.lock().unwrap();
         let mut outcome = TranscriptOutcome {
-            dropped_bytes: state.read.iter().sum::<u64>()
-                - state.stats.iter().map(|d| d.retained_bytes).sum::<u64>(),
+            dropped_bytes: state
+                .stats
+                .iter()
+                .flat_map(|d| d.gaps.iter().chain(d.further_gaps.iter()))
+                .map(|gap| gap.dropped_bytes)
+                .sum(),
             status: TranscriptStatus::Complete,
             excerpt: false,
             directions: state.stats.clone(),

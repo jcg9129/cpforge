@@ -89,8 +89,8 @@ memory: measurement/sampling, limits/swap, sample trigger and local OOM evidence
 resources: CPU/pids installation, CPU evidence, local/hierarchical pids notes and natural exit facts
 session facts: 7257 <= table 13074 <= bound 16384
 Direction: 277 <= table 353 <= bound 353
-transcript: 321 <= table 347 <= bound 347
-session: 9373 <= table 19007 <= bound 19456
+transcript: 367 <= table 379 <= bound 379
+session: 9393 <= table 19039 <= bound 19456
 sessions: all verdicts, decisions, ten fact kinds, canonical scores and escaped text bounds
 ordinary judge fingerprint: original byte/SHA-256 vector and three OS facts
 file targets: captured/missing/oversize/I/O reports, native mapping fingerprints, zero-execution bound
