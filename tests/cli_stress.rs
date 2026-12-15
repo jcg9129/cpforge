@@ -233,7 +233,17 @@ fn interactive_search_and_replay_ignore_catalog_judges_and_dependent_groups() {
     );
     f.program("int.py", "import sys,pathlib\nprint('hello',flush=True)\nassert sys.stdin.readline()=='hello\\n'\npathlib.Path(sys.argv[2]).write_text('output')\nscore=100 if 'brute_interactor' in sys.argv[2] else 50\npathlib.Path(sys.argv[4]).write_text(f'<result outcome=\"points\" points=\"{score}\"/>')\nsys.exit(7)\n");
     let check = "[check]\nkind='interactive'\nanswer='none'\nscoring={points=true,scale=100,aggregation='groups'}\n[[check.groups]]\nname='base'\npoints=10\ntests=['compare']\n[[check.groups]]\nname='dependent'\npoints=20\ntests=['named']\nrequires=['base']\n[check.checkers.unused]\nsources=['missing.cpp']\nlanguage='cpp'\nprofile='testlib'\n[check.interactive]\nchecking='interactor'\ninteractor={sources=['int.py'],language='python',profile='testlib'}\n";
-    f.problem("", check, "min_score='51'");
+    let interactive = |stress: &str| {
+        f.problem("", check, stress);
+        let path = f.path("problems/A/problem.toml");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(
+            path,
+            text.replace("id = 'local:A'", "id = 'local:A'\nkind='interactive'"),
+        )
+        .unwrap();
+    };
+    interactive("min_score='51'");
     f.write("problems/A/tests.toml", "schema=1\n[[test]]\nid='compare'\ninput='tests/compare.in'\nanswer='tests/compare.ans'\norigin='custom'\nenabled=true\ncheck={compare={exact=true}}\n[[test]]\nid='named'\ninput='tests/named.in'\nanswer='tests/named.ans'\norigin='custom'\nenabled=true\ncheck={checker='unused'}\n");
     for name in ["compare", "named"] {
         f.write(&format!("problems/A/tests/{name}.in"), "catalog input");
@@ -244,7 +254,7 @@ fn interactive_search_and_replay_ignore_catalog_judges_and_dependent_groups() {
     };
     Fixture::class(&search, "candidate_failure", "score_below_threshold");
     let id = search["stress"]["failures"][0]["id"].as_str().unwrap();
-    f.problem("", check, "min_score='50'");
+    interactive("min_score='50'");
     let replay = replay::replay(&f, id, false, 0);
     for report in [&search, &replay] {
         assert_eq!(
