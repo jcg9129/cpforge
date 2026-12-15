@@ -26,6 +26,86 @@ fn shrinking_request(
     req
 }
 
+#[derive(Default)]
+struct UsagePromotion {
+    usage: IndependentUsage,
+    promotion: PromoteIterations,
+}
+impl RetirementHooks for UsagePromotion {
+    fn inspect_records(&mut self, runs: &[RetirementRun]) {
+        self.usage.inspect_records(runs);
+    }
+    fn promote<'a>(&'a mut self, runs: &'a [RetirementRun]) -> JobFuture<'a, SaveOutcome> {
+        self.promotion.promote(runs)
+    }
+}
+
+#[test]
+fn equal_size_bounds_report_zero_attempts_without_claiming_minimality() {
+    run_test(move || async move {
+        let f = Fixture::new();
+        let ready = ready(&f, "python", 0, &Tools);
+        let budget = ready.budget.clone();
+        let clock = Clock::default();
+        let mut req = shrinking_request(&ready, &clock, 10, Duration::from_secs(30));
+        req.size = Some((9, 9));
+        let mut persistence = JobPersistence::new(&ready).unwrap();
+        let mut fake = Script {
+            fail_checkers: true,
+            clock,
+            ..Default::default()
+        };
+        let report = Engine::stress(ready, req)
+            .unwrap()
+            .run_stress(
+                &mut fake,
+                &mut persistence,
+                &mut PromoteIterations::default(),
+            )
+            .await;
+        let shrink = stress(&report).shrink.as_ref().unwrap();
+        assert_eq!(shrink.attempts, 0);
+        assert_eq!(shrink.stop, "schedule_exhausted");
+        assert_eq!(shrink.from.size, 9);
+        assert_eq!(shrink.to, shrink.from);
+        assert_eq!(shrink.best_attempt, None);
+        assert_eq!(fake.calls, 5);
+        let json = wire(&report);
+        assert!(!json["stress"]["shrink"].to_string().contains("minimal"));
+        drop((report, persistence, fake));
+        released_budget(&budget).await;
+    });
+}
+
+#[test]
+fn shrink_run_records_keep_each_roles_usage_separate() {
+    run_test(move || async move {
+        let f = Fixture::new();
+        let ready = ready(&f, "python", 0, &Tools);
+        let budget = ready.budget.clone();
+        let clock = Clock::default();
+        let req = shrinking_request(&ready, &clock, 2, Duration::from_secs(30));
+        let mut persistence = JobPersistence::new(&ready).unwrap();
+        let mut fake = Script {
+            fail_checkers: true,
+            shrink_pass: true,
+            independent_usage: true,
+            clock,
+            ..Default::default()
+        };
+        let mut hooks = UsagePromotion::default();
+        let report = Engine::stress(ready, req)
+            .unwrap()
+            .run_stress(&mut fake, &mut persistence, &mut hooks)
+            .await;
+        assert_eq!(stress(&report).shrink.as_ref().unwrap().attempts, 2);
+        assert_eq!(hooks.usage.checked, 15); // search and two separate shrink pipelines
+        assert_eq!(stress(&report).counters.runs_started, 5);
+        drop((report, persistence, fake));
+        released_budget(&budget).await;
+    });
+}
+
 #[test]
 fn shrink_attempt_budget_does_not_grow_search_counters() {
     run_test(move || async move {

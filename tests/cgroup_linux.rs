@@ -353,6 +353,7 @@ fn delegated_cgroup_suite() {
             ),
             ("session_stopped", ""),
             ("oom", ""),
+            ("playback_oom", ""),
             ("stopped", ""),
             ("escape", ""),
             ("escape", "no_kill"),
@@ -970,6 +971,7 @@ fn isolated_cgroup_case() {
                 assert_eq!(class(&outcome), RunClass::MemoryLimit);
                 assert!(outcome.notes.iter().any(|note| matches!(note, s::Note::OomKillObserved { count, oom } if *count > 0 && *oom > 0)));
             }
+            "playback_oom" => playback_oom(&f, &owner).await,
             "stopped" => {
                 let creator = s::Creator::start().unwrap();
                 let cancel = s::CancelToken::new();
@@ -1225,6 +1227,65 @@ fn isolated_cgroup_case() {
         })
         .await;
     });
+}
+
+async fn playback_oom(f: &Fixture, owner: &JobOwner) {
+    use c::playback::{Evidence, Outcome, PlaybackSpec, VerifiedTranscript, run_playback};
+    let creator = Arc::new(s::Creator::start().unwrap());
+    let source_program = || {
+        let mut spec = program(f, "exit");
+        spec.limits.clear();
+        spec
+    };
+    let mut source_spec =
+        c::SessionSpec::new(source_program(), source_program(), Duration::from_secs(30));
+    source_spec.creator = Some(creator.clone());
+    source_spec.transcript = Some(f.path(&["source-transcript"]));
+    let source_outcome = Box::new(c::run_session(source_spec).await);
+    assert!(matches!(
+        source_outcome.transcript.status,
+        c::TranscriptStatus::Complete
+    ));
+    let source = Arc::new(
+        VerifiedTranscript::open(&f.path(&["source-transcript"]), &Evidence::default()).unwrap(),
+    );
+    let budget = Arc::new(cpforge::storage::budget::JobBudget::new(128 << 20));
+    let mut playback_program = program(f, "child_oom");
+    let capture = s::StreamPolicy {
+        sink: s::Sink::Memory,
+        budget: 1024,
+        on_exceed: s::Exceed::Discard,
+        events: false,
+    };
+    playback_program.stdout = s::OutputSpec::Capture(capture.clone());
+    playback_program.stderr = s::OutputSpec::Capture(capture);
+    let outcome = run_playback(Box::new(PlaybackSpec {
+        creator,
+        program: playback_program,
+        resources: c::SessionResources::new(owner.clone(), Arc::default()),
+        owner: owner.clone(),
+        budget: budget.clone(),
+        source,
+        eager: false,
+        transcript: owner.directory().join("playback-transcript"),
+        wall_deadline: Duration::from_secs(30),
+        cancel: s::CancelToken::new(),
+        events: None,
+        spawn_options: options(owner),
+        transcript_test: c::TranscriptTestOptions::default(),
+    }))
+    .await;
+    let c::RunRecord::Started(root) = &outcome.execution else {
+        panic!("{outcome:?}");
+    };
+    clean(root);
+    assert_eq!(root.status, s::Termination::Exited { code: 0 });
+    assert_eq!(class(root), RunClass::MemoryLimit);
+    assert!(root.notes.iter().any(
+        |note| matches!(note, s::Note::OomKillObserved { count, oom } if *count > 0 && *oom > 0)
+    ));
+    assert_eq!(outcome.diagnostic.unwrap().outcome, Outcome::Matched);
+    until(|| budget.usage().reserved == 0).await;
 }
 
 async fn session_case(f: &Fixture, owner: &JobOwner, judge: bool, direct: bool) {
@@ -1754,9 +1815,307 @@ fn cli_cases(f: &Fixture, group: &Path) {
         controls,
         fs::read_to_string(node.join("cgroup.subtree_control")).unwrap()
     );
+    for (fault, reason) in [
+        ("probe_missing_memory", "not_delegated"),
+        ("probe_missing_events", "interface_unavailable"),
+    ] {
+        let mut command = cli(&root, &["doctor"]);
+        command.env("CPF_STORAGE_CGROUP_FAULT", fault);
+        place(&mut command, &node);
+        assert!(bounded_status(&mut command, &node).success());
+        let output = fs::read_to_string(root.join("stdout")).unwrap();
+        for capability in ["cgroup memory accounting", "cgroup memory limit"] {
+            assert!(
+                output.contains(&format!("{capability}: unavailable ({reason})")),
+                "{output}"
+            );
+        }
+        assert_eq!(
+            controls,
+            fs::read_to_string(node.join("cgroup.subtree_control")).unwrap()
+        );
+        assert!(!root.join(".cpforge").join("runs").exists());
+        assert!(
+            !fs::read_dir(&node)
+                .unwrap()
+                .any(|entry| entry.unwrap().file_type().unwrap().is_dir())
+        );
+    }
     remove_tree(&node);
     for interactive in [false, true] {
         stress_cli(f, group, interactive);
+    }
+    stress_oom_admission_matrix(f, group);
+    two_pass_oom_short_circuits(f, group);
+    batch_oom_keeps_an_accepting_diagnostic_checker(f, group);
+}
+
+fn batch_oom_keeps_an_accepting_diagnostic_checker(f: &Fixture, group: &Path) {
+    let root = f.path(&["batch-diagnostic-oom"]);
+    configure_cli(&root, "solution", "checker", "testlib");
+    write_file(
+        &root,
+        &["problems", "A", "checker.py"],
+        "import pathlib,sys\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='accepted'/>\")\n",
+    );
+    write_file(
+        &root,
+        &["problems", "A", "problem.toml"],
+        "schema=1\n[problem]\nid='local:A'\nkind='batch'\n[config]\nlanguage='sol'\n[check]\nkind='checker'\nchecker={sources=['checker.py'],language='python',profile='testlib'}\nscoring={points=true,scale=100}\n",
+    );
+    let node = group.join("batch-diagnostic-oom");
+    fs::create_dir(&node).unwrap();
+    let mut command = cli(&root, &["test", "--json"]);
+    place(&mut command, &node);
+    assert_eq!(bounded_status(&mut command, &node).code(), Some(1));
+    let report = r::wire::read::read_json(&fs::read(root.join("stdout")).unwrap()).unwrap();
+    let test = &report["tests"][0];
+    assert_eq!(test["verdict"]["kind"], "memory_limit");
+    assert_eq!(test["check"]["kind"], "passed");
+    assert_eq!(test["diagnostic"], true);
+    assert_eq!(test["score"], "0");
+    assert_eq!(report["result"]["pre_delivery_exit"]["code"], 1);
+    assert_eq!(
+        report["executions"][1]["summary"]["class"]["kind"],
+        "exited_zero"
+    );
+    remove_tree(&node);
+}
+
+fn two_pass_oom_short_circuits(f: &Fixture, group: &Path) {
+    for bridge in [false, true] {
+        let name = if bridge {
+            "two-pass-bridge-oom"
+        } else {
+            "two-pass-solution-oom"
+        };
+        let root = f.path(&[name]);
+        configure_cli(&root, "solution", "interactor", "testlib");
+        write_file(&root, &["problems", "A", "main.py"], "print('first')\n");
+        let config = format!(
+            "schema=1\n[problem]\nid='local:A'\nkind='run_twice'\n[config]\nlanguage='{}'\n[check.run_twice]\nbridge={{sources=['main.sol'],language='sol',profile='testlib'}}\n",
+            if bridge { "python" } else { "sol" }
+        );
+        write_file(&root, &["problems", "A", "problem.toml"], &config);
+        let node = group.join(name);
+        fs::create_dir(&node).unwrap();
+        let mut command = cli(&root, &["test", "--json"]);
+        place(&mut command, &node);
+        assert_eq!(
+            bounded_status(&mut command, &node).code(),
+            Some(if bridge { 5 } else { 1 }),
+            "{}",
+            fs::read_to_string(root.join("stderr")).unwrap()
+        );
+        let report = r::wire::read::read_json(&fs::read(root.join("stdout")).unwrap()).unwrap();
+        assert_eq!(
+            report["tests"][0]["verdict"]["kind"],
+            if bridge {
+                "checker_failed"
+            } else {
+                "memory_limit"
+            }
+        );
+        if bridge {
+            assert_eq!(report["tests"][0]["check"]["role"], "bridge");
+            assert_eq!(report["tests"][0]["check"]["reason"], "memory_limit");
+        }
+        assert_eq!(
+            report["executions"][2]["coverage"]["reason"],
+            "not_eligible"
+        );
+        if !bridge {
+            assert_eq!(
+                report["executions"][1]["coverage"]["reason"],
+                "not_eligible"
+            );
+        }
+        remove_tree(&node);
+    }
+}
+
+fn stress_oom_admission_matrix(f: &Fixture, group: &Path) {
+    for checking in ["interactor", "checker", "interactor+checker"] {
+        for failing in [
+            "brute",
+            "candidate",
+            "brute_interactor",
+            "candidate_interactor",
+            "brute_checker",
+            "candidate_checker",
+        ] {
+            if checking == "interactor" && failing.ends_with("_checker") {
+                continue;
+            }
+            let name = format!("stress-oom-{checking}-{failing}");
+            let root = f.path(&[&name]);
+            configure_cli(&root, "checker", checking, "testlib");
+            write_file(
+                &root,
+                &["cpforge.toml"],
+                &format!("schema=1\n[languages.python.run]\nlimits={{cgroup_memory={LIMIT}}}\n"),
+            );
+            write_file(&root, &["problems", "A", "gen.py"], "print('input')\n");
+            let fixture = script();
+            // Started markers expose admissions; a peer of the failing
+            // solution waits for coordinator teardown.
+            for (source, role) in [
+                ("brute.py", "brute"),
+                ("main.py", "candidate"),
+                ("int.py", "interactor"),
+                ("check.py", "checker"),
+            ] {
+                let marker = root.join(format!("{role}-started"));
+                let prefix = format!(
+                    "import pathlib,sys,signal,runpy\npathlib.Path({:?}).write_text('started')\n",
+                    marker.to_str().unwrap()
+                );
+                let is_failed = failing == role || failing.ends_with(&format!("_{role}"));
+                // For shared judges the side is identified by the engine's
+                // private output/report operands, which contain its run token.
+                let body = if matches!(role, "interactor" | "checker") {
+                    let side = if failing.starts_with("brute") {
+                        "brute"
+                    } else {
+                        "candidate"
+                    };
+                    let failure = if is_failed {
+                        format!(
+                            "if any('{side}_{role}' in arg for arg in sys.argv):\n sys.argv=['fixture','child_oom']; runpy.run_path({:?},run_name='__main__'); sys.exit(0)\n",
+                            fixture.to_str().unwrap()
+                        )
+                    } else {
+                        String::new()
+                    };
+                    if role == "checker" {
+                        format!(
+                            "{failure}pathlib.Path(sys.argv[4]).write_text(\"<result outcome='accepted'/>\")\n"
+                        )
+                    } else {
+                        let failed_side = if failing.starts_with("brute") {
+                            "brute"
+                        } else {
+                            "candidate"
+                        };
+                        let hold = if failing == failed_side {
+                            format!(
+                                "if any('{failed_side}_interactor' in arg for arg in sys.argv):\n while True: signal.pause()\n"
+                            )
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "{failure}{hold}print('hello',flush=True)\nassert sys.stdin.readline()=='hello\\n'\npathlib.Path(sys.argv[2]).write_text('output')\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='accepted'/>\")\n"
+                        )
+                    }
+                } else if is_failed {
+                    format!(
+                        "sys.argv=['fixture','child_oom']; runpy.run_path({:?},run_name='__main__')\n",
+                        fixture.to_str().unwrap()
+                    )
+                } else if failing == format!("{role}_interactor") {
+                    "while True: signal.pause()\n".to_owned()
+                } else {
+                    "print(sys.stdin.readline(),end='',flush=True)\n".to_owned()
+                };
+                write_file(
+                    &root,
+                    &["problems", "A", source],
+                    &format!("{prefix}{body}"),
+                );
+            }
+            let checker = if checking == "interactor" {
+                ""
+            } else {
+                "checker={sources=['check.py'],language='python',profile='testlib'}\n"
+            };
+            write_file(
+                &root,
+                &["problems", "A", "problem.toml"],
+                &format!(
+                    "schema=1\n[problem]\nid='local:A'\nkind='interactive'\n[config]\nlanguage='python'\n[check]\nkind='interactive'\nanswer='none'\n{checker}[check.interactive]\nchecking='{checking}'\ninteractor={{sources=['int.py'],language='python',profile='testlib'}}\n[stress]\ngenerator={{sources=['gen.py'],language='python'}}\nbrute={{sources=['brute.py'],language='python'}}\n"
+                ),
+            );
+            let node = group.join(&name);
+            fs::create_dir(&node).unwrap();
+            let mut command = cli(
+                &root,
+                &[
+                    "stress",
+                    "--json",
+                    "--iterations",
+                    "1",
+                    "--seed",
+                    "0",
+                    "--time",
+                    "30s",
+                ],
+            );
+            place(&mut command, &node);
+            let status = bounded_status(&mut command, &node);
+            assert_eq!(
+                status.code(),
+                Some(if failing.contains('_') { 5 } else { 1 }),
+                "{}",
+                fs::read_to_string(root.join("stderr")).unwrap()
+            );
+            let report = r::wire::read::read_json(&fs::read(root.join("stdout")).unwrap()).unwrap();
+            let failure = &report["stress"]["failures"][0];
+            assert_eq!(
+                failure["class"],
+                if failing.contains('_') {
+                    "judge_failure"
+                } else if failing == "brute" {
+                    "oracle_failure"
+                } else {
+                    "candidate_failure"
+                }
+            );
+            assert_eq!(failure["role"], failing);
+            assert_eq!(failure["reason"], "memory_limit");
+            let runs = failure["runs"].as_array().unwrap();
+            if failing.starts_with("brute") {
+                assert!(
+                    !runs
+                        .iter()
+                        .any(|run| run["role"].as_str().unwrap().starts_with("candidate"))
+                );
+                assert!(!root.join("candidate-started").exists());
+            }
+            if failing.ends_with("_interactor") {
+                let side = failing.strip_suffix("_interactor").unwrap();
+                assert!(
+                    !runs
+                        .iter()
+                        .any(|run| run["role"] == format!("{side}_checker"))
+                );
+            }
+            let failed = runs.iter().find(|run| run["role"] == failing).unwrap();
+            assert_eq!(failed["class"]["kind"], "memory_limit");
+            let job = root
+                .join(".cpforge")
+                .join("runs")
+                .join(report["job"]["id"].as_str().unwrap());
+            let record = failed["record"]["path"]
+                .as_str()
+                .unwrap()
+                .split('/')
+                .fold(job, |path, part| path.join(part));
+            let record = r::wire::read::read_json(&fs::read(record).unwrap()).unwrap();
+            assert_eq!(record["execution"]["status"]["kind"], "exited");
+            assert_eq!(record["execution"]["status"]["code"], 0);
+
+            assert!(
+                record["notes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|note| note["kind"] == "oom_kill_observed"
+                        && note["count"].as_str().unwrap().parse::<u64>().unwrap() > 0
+                        && note["oom"].as_str().unwrap().parse::<u64>().unwrap() > 0)
+            );
+            remove_tree(&node);
+        }
     }
 }
 

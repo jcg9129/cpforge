@@ -170,6 +170,10 @@
 //! stdout has already failed.
 //! `persist.write` pauses the persistence worker before a write;
 //! `persist.report` pauses report publication while its job lease is held.
+//! Build-cache points: `build_cache.before_lookup` (before entry inspection),
+//! `build_cache.build_finished` (stable compiler output,
+//! before copying to the job), `build_cache.before_publish` (complete synced
+//! staging), and `build_cache.after_publish` (no-clobber rename committed).
 //! Saved-failure points: `stress.failure_staged`, `stress.failure_parents`,
 //! `stress.failure_published`, and `stress.iteration_persisted`. The barrier
 //! `stress.promote` pauses after staging and before lock acquisition.

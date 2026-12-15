@@ -1349,6 +1349,22 @@ fn batch_classification_rows_s1_to_s8_decide_class_role_and_reason() {
         (C::OracleFailure, Some(Brute), "invalid_answer")
     );
 
+    for (class, reason) in [
+        (RunClass::WallDeadline, "wall_deadline"),
+        (
+            RunClass::Signal {
+                signal: 15,
+                core_dumped: false,
+            },
+            "signal",
+        ),
+    ] {
+        assert_eq!(
+            decide(&upto(Brute, class), None, valid, false, None),
+            (C::OracleFailure, Some(Brute), reason)
+        );
+    }
+
     // S6: judge failures and unverified checking, never candidate failures.
     assert_eq!(
         decide(
@@ -1377,6 +1393,101 @@ fn batch_classification_rows_s1_to_s8_decide_class_role_and_reason() {
         (C::JudgeFailure, Some(Checker), "checking_unverified")
     );
 
+    for (class, reason, token) in [
+        (
+            JudgeFailClass::Crashed,
+            JudgeReason::WallDeadline,
+            "wall_deadline",
+        ),
+        (
+            JudgeFailClass::Crashed,
+            JudgeReason::OutputBudget,
+            "output_budget",
+        ),
+        (JudgeFailClass::Crashed, JudgeReason::Signal, "signal"),
+        (JudgeFailClass::Crashed, JudgeReason::ExitCode, "exit_code"),
+        (
+            JudgeFailClass::ReportInvalid,
+            JudgeReason::ReportMissing,
+            "report_missing",
+        ),
+        (
+            JudgeFailClass::ReportInvalid,
+            JudgeReason::ReportNotRegular,
+            "report_not_regular",
+        ),
+        (
+            JudgeFailClass::ReportInvalid,
+            JudgeReason::ReportUnreadable,
+            "report_unreadable",
+        ),
+        (
+            JudgeFailClass::ReportInvalid,
+            JudgeReason::ReportTooLarge,
+            "report_too_large",
+        ),
+        (
+            JudgeFailClass::ReportInvalid,
+            JudgeReason::ReportUndecodable,
+            "report_undecodable",
+        ),
+        (
+            JudgeFailClass::ReportInvalid,
+            JudgeReason::ReportMalformed,
+            "report_malformed",
+        ),
+        (
+            JudgeFailClass::ReportInvalid,
+            JudgeReason::ReportSchema,
+            "report_schema",
+        ),
+        (
+            JudgeFailClass::ReportInvalid,
+            JudgeReason::PointsInvalid,
+            "points_invalid",
+        ),
+        (
+            JudgeFailClass::ProtocolUnsupported,
+            JudgeReason::ExitUnsupported,
+            "exit_unsupported",
+        ),
+        (
+            JudgeFailClass::ProtocolUnsupported,
+            JudgeReason::OutcomeUnsupported,
+            "outcome_unsupported",
+        ),
+        (
+            JudgeFailClass::ProtocolUnsupported,
+            JudgeReason::PointsNotEnabled,
+            "points_not_enabled",
+        ),
+        (
+            JudgeFailClass::ReportInvalid,
+            JudgeReason::Disagreement,
+            "disagreement",
+        ),
+        (
+            JudgeFailClass::DeclaredFail,
+            JudgeReason::DeclaredFail,
+            "declared_fail",
+        ),
+    ] {
+        assert_eq!(
+            decide(
+                &full(ok()),
+                Some(judged(JudgedCheck::JudgeFailed {
+                    class,
+                    role: JudgeRole::Checker,
+                    reason,
+                })),
+                valid,
+                false,
+                None
+            ),
+            (C::JudgeFailure, Some(Checker), token)
+        );
+    }
+
     // S7: the candidate's class, a rejection, a mismatch or a low score.
     assert_eq!(
         decide(
@@ -1387,6 +1498,19 @@ fn batch_classification_rows_s1_to_s8_decide_class_role_and_reason() {
             None
         ),
         (C::CandidateFailure, Some(Candidate), "nonzero_exit")
+    );
+    assert_eq!(
+        decide(
+            &compare(RunClass::Signal {
+                signal: 15,
+                core_dumped: false
+            }),
+            None,
+            valid,
+            false,
+            None
+        ),
+        (C::CandidateFailure, Some(Candidate), "signal")
     );
     for (fail, token) in [
         (JudgeFail::WrongAnswer, "wrong_answer"),

@@ -1741,6 +1741,28 @@ fn run_directory(root: &Path, run: &RunId) -> std::path::PathBuf {
 #[cfg(test)]
 mod transcript_reservation_tests {
     #[test]
+    fn transcript_release_converts_the_bound_to_exact_retained_bytes() {
+        for bytes in [0, 1024, 4097, super::TRANSCRIPT_RESERVATION] {
+            let budget = std::sync::Arc::new(crate::storage::budget::JobBudget::new(
+                super::TRANSCRIPT_RESERVATION,
+            ));
+            let release = super::super::stress::RunRelease::default();
+            let retention = super::TranscriptRetention {
+                reservation: Some(budget.reserve(super::TRANSCRIPT_RESERVATION).unwrap()),
+                release: Some(release.clone()),
+                committed: Some(bytes),
+            };
+            assert_eq!(budget.usage().reserved, super::TRANSCRIPT_RESERVATION);
+            assert_eq!(budget.usage().retained, 0);
+            drop(retention);
+            assert_eq!(budget.usage().reserved, 0);
+            assert_eq!(budget.usage().retained, bytes);
+            release.moved(bytes).unwrap();
+            assert!(release.moved(1).is_err());
+        }
+    }
+
+    #[test]
     fn recording_reserves_both_direction_caps_gap_markers_and_meta() {
         assert_eq!(
             super::TRANSCRIPT_RESERVATION,

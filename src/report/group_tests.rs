@@ -265,6 +265,40 @@ fn maximum_total_and_blocked_line_have_exact_bounds() {
         total(&result),
         (score("64000000000"), score("64000000000"), true)
     );
+    for group in &mut groups {
+        group.policy = GroupPolicy::Min;
+    }
+    let near_maximum: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            (
+                id.as_str(),
+                &TestVerdict::Scored,
+                Some(score("999999999.999999999")),
+            )
+        })
+        .collect();
+    let partial = aggregate_groups(points("1000000000"), &groups, &near_maximum).unwrap();
+    assert_eq!(
+        total(&partial),
+        (score("63999999999.999999936"), score("64000000000"), false)
+    );
+    assert!(
+        partial
+            .groups()
+            .unwrap()
+            .iter()
+            .all(|group| group.state == GroupState::Partial)
+    );
+    assert_eq!(
+        wire::read::read_aggregate_score(&serde_json::to_value(&partial).unwrap()).unwrap(),
+        partial
+    );
+    let full = aggregate_groups(points("1000000000"), &groups, &tests).unwrap();
+    assert_eq!(
+        total(&full),
+        (score("64000000000"), score("64000000000"), true)
+    );
     groups[63].requires = ids[..63].to_vec();
     let tests: Vec<_> = ids
         .iter()

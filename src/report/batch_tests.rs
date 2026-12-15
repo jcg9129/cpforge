@@ -424,6 +424,7 @@ fn j_b16_ineligible_checker_and_diagnostic_collection() {
     for (class, verdict) in [
         (RunClass::WallDeadline, TestVerdict::WallDeadline),
         (RunClass::MemoryLimit, TestVerdict::MemoryLimit),
+        (RunClass::CpuTimeLimit, TestVerdict::CpuTimeLimit),
         (
             RunClass::Signal {
                 signal: 11,

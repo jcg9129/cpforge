@@ -9,7 +9,7 @@ use crate::supervisor::{
 };
 
 #[derive(Clone, Debug)]
-pub(super) struct RecordBuilder {
+pub(crate) struct RecordBuilder {
     pub events: Vec<Event>,
     pub authority: InteractiveAuthority,
     pub scoring: Scoring,

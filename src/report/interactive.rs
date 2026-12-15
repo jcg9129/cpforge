@@ -878,6 +878,6 @@ pub fn reduce(
 
 #[cfg(test)]
 #[path = "interactive/builder.rs"]
-mod builder;
+pub(crate) mod builder;
 #[cfg(test)]
 mod tests;

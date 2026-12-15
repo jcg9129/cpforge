@@ -2,6 +2,313 @@
 use super::*;
 use crate::report::{self as r, SessionVerdict as V};
 
+/// Feed the closed coordinator record through the same classification and
+/// admission gate used by the engine, without consulting any run summary.
+fn retire_closed_session(
+    record: &r::interactive::builder::RecordBuilder,
+    candidate: bool,
+    expected: (IterationClass, BatchRole, &'static str),
+) {
+    use crate::supervisor::session::{Fact, Role};
+    let reduced = record.reduction();
+    let template = |role| RunTemplate::new(role, 4096, 1024).unwrap();
+    let checking = record.authority.checking != r::InteractiveChecking::Interactor;
+    let templates = BatchTemplates::new(
+        template(BatchRole::Generator),
+        None,
+        Some(template(BatchRole::Brute)),
+        template(BatchRole::Candidate),
+        checking.then(|| template(BatchRole::Checker)),
+    )
+    .unwrap()
+    .interactive(template(BatchRole::BruteInteractor))
+    .unwrap();
+    let mut admission = StressAdmission::new(
+        templates,
+        Schedule::Replay {
+            iteration: 0,
+            seed: 0,
+        },
+        CancelState::new(),
+        true,
+        Box::<MonotonicClock>::default(),
+    )
+    .unwrap();
+    let mut live = admission.admit().unwrap();
+    let completion = RunCompletion {
+        started: true,
+        captured_bytes: 0,
+        gate: RunGate::Continue,
+        retention_refused: false,
+    };
+    assert_eq!(
+        live.admit_run().unwrap().unwrap().id.role,
+        BatchRole::Generator
+    );
+    live.record_finalized(completion).unwrap();
+    if candidate {
+        assert_eq!(live.admit_run().unwrap().unwrap().id.role, BatchRole::Brute);
+        let mut roles = vec![BatchRole::Brute, BatchRole::BruteInteractor];
+        if checking {
+            roles.push(BatchRole::BruteChecker);
+        }
+        live.session_finalized(
+            &roles
+                .into_iter()
+                .map(|role| (role, completion))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    }
+    let side = if candidate {
+        BatchRole::Candidate
+    } else {
+        BatchRole::Brute
+    };
+    assert_eq!(live.admit_run().unwrap().unwrap().id.role, side);
+    let mut completions: Vec<_> = record
+        .events
+        .iter()
+        .filter_map(|event| {
+            let Fact::Started { role } = event.fact else {
+                return None;
+            };
+            let role = match (candidate, role) {
+                (false, Role::S) => BatchRole::Brute,
+                (false, Role::I) => BatchRole::BruteInteractor,
+                (false, Role::Checker) => BatchRole::BruteChecker,
+                (true, Role::S) => BatchRole::Candidate,
+                (true, Role::I) => BatchRole::CandidateInteractor,
+                (true, Role::Checker) => BatchRole::CandidateChecker,
+            };
+            Some((role, completion))
+        })
+        .collect();
+    completions.sort_by_key(|(role, _)| role.index());
+    completions.last_mut().unwrap().1.gate = RunGate::Decided;
+    live.session_finalized(&completions).unwrap();
+    assert!(
+        live.admit_run().unwrap().is_none(),
+        "no candidate after a failed brute"
+    );
+    let evidence = BatchEvidence {
+        from_input: true,
+        runs: &[],
+        check: None,
+        validation: None,
+        invalid_answer: false,
+        min_score: None,
+    };
+    let failed = session(&reduced.verdict, checking);
+    let decision = if candidate {
+        live.classify_interactive(&evidence, Some(session(&V::Passed, checking)), Some(failed))
+    } else {
+        live.classify_interactive(&evidence, Some(failed), None)
+    };
+    assert_eq!(
+        (decision.class, decision.role, decision.reason),
+        (expected.0, Some(expected.1), expected.2)
+    );
+    assert!(!decision.invariant);
+    live.begin_retirement(decision.class)
+        .unwrap()
+        .complete(None, false)
+        .unwrap();
+    assert_eq!(admission.counters().retired, 1);
+    assert_eq!(admission.counters().classes[expected.0.index()], 1);
+}
+
+#[test]
+fn closed_memory_and_cpu_facts_gate_stress_sessions_in_every_mode() {
+    use crate::supervisor::session::{Fact, Role, StopCause, Teardown, ValidationResult};
+    use crate::supervisor::{CpuLimitEvidence, Termination};
+    for mode in [
+        r::InteractiveChecking::Interactor,
+        r::InteractiveChecking::Checker,
+        r::InteractiveChecking::InteractorChecker,
+    ] {
+        for candidate in [false, true] {
+            for role in [Role::S, Role::I, Role::Checker] {
+                if role == Role::Checker && mode == r::InteractiveChecking::Interactor {
+                    continue;
+                }
+                for memory in [false, true] {
+                    let mut record = r::interactive::builder::RecordBuilder::new(mode);
+                    if role == Role::Checker {
+                        record.finish_role(
+                            Role::S,
+                            ValidationResult::Ok(
+                                crate::supervisor::session::AuthorityResult::Passed,
+                            ),
+                        );
+                        record.finish_role(
+                            Role::I,
+                            ValidationResult::Ok(
+                                crate::supervisor::session::AuthorityResult::Passed,
+                            ),
+                        );
+                        record.decide_checker();
+                    }
+                    record.exit(
+                        role,
+                        if memory {
+                            Termination::Exited { code: 0 }
+                        } else {
+                            Termination::Signalled {
+                                signal: 24,
+                                core_dumped: false,
+                            }
+                        },
+                    );
+                    let event = record.events.iter_mut().find(|event| matches!(event.fact, Fact::RootExited { role: r, .. } if r == role)).unwrap();
+                    if let Fact::RootExited {
+                        memory_limit,
+                        cpu_limit,
+                        ..
+                    } = &mut event.fact
+                    {
+                        *memory_limit = memory;
+                        *cpu_limit = (!memory).then_some(CpuLimitEvidence {
+                            signal: 24,
+                            cpu_us: 2_000_000,
+                        });
+                    }
+                    if role != Role::Checker {
+                        record.wakeup(vec![Fact::StopRequested {
+                            role: if role == Role::S { Role::I } else { Role::S },
+                            cause: StopCause::Teardown(Teardown::PeerDecided),
+                        }]);
+                    }
+                    record.close();
+                    assert!(
+                        !record
+                            .events
+                            .iter()
+                            .any(|event| matches!(event.fact, Fact::AuthorityComplete { .. }))
+                    );
+                    if role != Role::S {
+                        assert!(record.events.iter().any(|event| matches!(event.fact, Fact::ValidationDone { role: r, outcome: ValidationResult::NotRead } if r == role)));
+                    }
+                    if role == Role::I {
+                        assert!(!record.events.iter().any(|event| matches!(
+                            event.fact,
+                            Fact::Started {
+                                role: Role::Checker
+                            }
+                        )));
+                    }
+                    let class = if role == Role::S {
+                        if candidate {
+                            IterationClass::CandidateFailure
+                        } else {
+                            IterationClass::OracleFailure
+                        }
+                    } else {
+                        IterationClass::JudgeFailure
+                    };
+                    let deciding = match (candidate, role) {
+                        (false, Role::S) => BatchRole::Brute,
+                        (false, Role::I) => BatchRole::BruteInteractor,
+                        (false, Role::Checker) => BatchRole::BruteChecker,
+                        (true, Role::S) => BatchRole::Candidate,
+                        (true, Role::I) => BatchRole::CandidateInteractor,
+                        (true, Role::Checker) => BatchRole::CandidateChecker,
+                    };
+                    retire_closed_session(
+                        &record,
+                        candidate,
+                        (
+                            class,
+                            deciding,
+                            if memory {
+                                "memory_limit"
+                            } else {
+                                "cpu_time_limit"
+                            },
+                        ),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sampled_stop_arbitration_and_commitment_feed_stress_retirement() {
+    use crate::supervisor::session::{Fact, OwnLimit, Role, StopCause, Teardown};
+    let memory = Fact::StopRequested {
+        role: Role::S,
+        cause: StopCause::OwnLimit(OwnLimit::Memory),
+    };
+    for other in [
+        StopCause::OwnLimit(OwnLimit::Wall),
+        StopCause::OwnLimit(OwnLimit::DialogueOutput),
+        StopCause::PeerAllowanceExpired,
+        StopCause::SessionLimit,
+        StopCause::Idle,
+        StopCause::Teardown(Teardown::Cancel),
+    ] {
+        for memory_first in [false, true] {
+            let mut record =
+                r::interactive::builder::RecordBuilder::new(r::InteractiveChecking::Interactor);
+            let trigger = if other == StopCause::Teardown(Teardown::Cancel) {
+                Fact::CancelRequested
+            } else {
+                Fact::StopRequested {
+                    role: Role::S,
+                    cause: other,
+                }
+            };
+            if other == StopCause::PeerAllowanceExpired {
+                record.finish_role(
+                    Role::I,
+                    crate::supervisor::session::ValidationResult::Ok(
+                        crate::supervisor::session::AuthorityResult::Passed,
+                    ),
+                );
+            }
+            record.wakeup(if memory_first {
+                vec![memory.clone(), trigger]
+            } else {
+                vec![trigger, memory.clone()]
+            });
+            record.close();
+            let (class, reason) = match other {
+                StopCause::OwnLimit(OwnLimit::Wall) => {
+                    (IterationClass::OracleFailure, "wall_deadline")
+                }
+                StopCause::OwnLimit(OwnLimit::DialogueOutput) => {
+                    (IterationClass::OracleFailure, "output_budget")
+                }
+                StopCause::Teardown(Teardown::Cancel) => (IterationClass::Cancelled, "cancelled"),
+                _ => (IterationClass::OracleFailure, "memory_limit"),
+            };
+            retire_closed_session(&record, false, (class, BatchRole::Brute, reason));
+        }
+    }
+    let mut record =
+        r::interactive::builder::RecordBuilder::new(r::InteractiveChecking::Interactor);
+    record.wakeup(vec![memory]);
+    let mut snapshot = record.clone();
+    snapshot.close();
+    let committed = snapshot.reduction();
+    record.wakeup(vec![Fact::StopRequested {
+        role: Role::S,
+        cause: StopCause::OwnLimit(OwnLimit::Wall),
+    }]);
+    record.close();
+    assert_eq!(record.reduction(), committed);
+    retire_closed_session(
+        &record,
+        false,
+        (
+            IterationClass::OracleFailure,
+            BatchRole::Brute,
+            "memory_limit",
+        ),
+    );
+}
+
 fn verdicts() -> Vec<(V, IterationClass, &'static str)> {
     use IterationClass as C;
     let score = |s| r::Score::parse(s).unwrap();

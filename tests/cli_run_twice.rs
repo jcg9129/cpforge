@@ -122,6 +122,16 @@ const BRIDGE: &str =
 
 #[test]
 fn two_pass_refusals_happen_before_registration() {
+    for flag in [
+        "--replay-interactor",
+        "--replay-interactor-transcript",
+        "--interactor-replay",
+    ] {
+        let f = Fixture::new("", SOLUTION);
+        let output = f.run(&["stress", flag, "unused", "--json"], 2);
+        assert!(String::from_utf8_lossy(&output.stderr).contains(flag));
+        f.no_job();
+    }
     for (args, message) in [
         (vec!["run"], "run-twice needs cpf test"),
         (vec!["interactor-test"], "interactor"),
@@ -276,6 +286,62 @@ fn pass1_failures_skip_bridge_and_pass2_and_preserve_the_class() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn cpu_limits_short_circuit_each_stage_and_reset_for_each_pass() {
+    for bridge in [false, true] {
+        let settings = if bridge {
+            "[check.run_twice]\nbridge={sources=['bridge.sh'],language='script',profile='testlib',deadline_s=30,limits={cpu_time=1}}\n"
+        } else {
+            "[config.run]\ndeadline_s=30\nlimits={cpu_time=1}\n"
+        };
+        let f = Fixture::new(
+            &format!("{settings}{}", if bridge { "" } else { BRIDGE }),
+            if bridge {
+                SOLUTION
+            } else {
+                "exec python3 -c 'while True: pass'\n"
+            },
+        );
+        f.write(
+            "problems/p/bridge.sh",
+            "exec python3 -c 'while True: pass'\n",
+        );
+        let report = f.test(if bridge { 5 } else { 1 });
+        assert_eq!(
+            report["tests"][0]["verdict"]["kind"],
+            if bridge {
+                "checker_failed"
+            } else {
+                "cpu_time_limit"
+            }
+        );
+        if bridge {
+            assert_eq!(report["tests"][0]["check"]["reason"], "cpu_time_limit");
+            assert_eq!(report["tests"][0]["check"]["role"], "bridge");
+        }
+        assert_eq!(
+            report["executions"][2]["coverage"]["reason"],
+            "not_eligible"
+        );
+    }
+    let f = Fixture::new(
+        "[config.run]\nargv=['python3','{source}']\ndeadline_s=30\nlimits={cpu_time=1}\n",
+        "import os,time\nstart=time.process_time()\nwhile time.process_time()-start < 0.6: pass\nprint('ok' if os.environ['CPF_RUN']=='2' else 'first')\n",
+    );
+    let report = f.test(0);
+    for execution in report["executions"].as_array().unwrap() {
+        let limit = execution["summary"]["limits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|limit| limit["kind"] == "cpu_time")
+            .unwrap();
+        assert_eq!(limit["effective_soft"], "1");
+        assert_eq!(limit["effective_hard"], "2");
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn bridge_rejections_protocol_and_own_failures_precede_pass2() {
@@ -316,6 +382,17 @@ fn bridge_rejections_protocol_and_own_failures_precede_pass2() {
         assert_eq!(report["tests"][0]["verdict"]["kind"], expected);
         assert!(report["tests"][0]["class"].is_null());
         assert_eq!(report["tests"][0]["check"]["role"], "bridge");
+        if let Some(message) = match exit {
+            1 if xml.contains("wrong-answer") => Some("bridge says no"),
+            2 => Some("bad form"),
+            3 => Some("broken judge"),
+            _ => None,
+        } {
+            assert_eq!(
+                report["tests"][0]["judges"][0]["message"]["head"]["utf8"],
+                message
+            );
+        }
         assert_eq!(
             report["executions"][2]["coverage"]["reason"],
             "not_eligible"
@@ -1012,6 +1089,43 @@ fn cache_hits_among_solution_named_checker_and_bridge_misses_keep_references_con
     let hit: Value = serde_json::from_slice(&hit_output.stdout).unwrap();
     assert_eq!(first["fingerprints"], hit["fingerprints"]);
     assert_eq!(hit["build"]["cache"]["hit"], true);
+    #[cfg(feature = "storage-test-hooks")]
+    {
+        // All four potential builds count even though the identical plan hit.
+        let shape = cpforge::report::wire::ReportShape {
+            judges: 2,
+            overrides: true,
+            named_roles: 1,
+            ..Default::default()
+        };
+        let bound = cpforge::report::wire::shaped_report_bound(
+            first["executions"].as_array().unwrap().len(),
+            2,
+            0,
+            shape,
+        )
+        .unwrap();
+        let config = fs::read_to_string(f.path("cpforge.toml")).unwrap();
+        f.write(
+            "cpforge.toml",
+            format!("{config}\n[retention]\njob_bytes={}\n", bound + bound / 2),
+        );
+        let output = f.run_env(
+            &["test", "--cache", "--json"],
+            &[("CPF_STORAGE_CRASH_AT", "build_cache.before_lookup")],
+            10,
+        );
+        let refused: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(refused["outcome"], "refused");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("job byte budget exceeded"));
+        assert!(
+            stdout.contains(&format!("requested {}", 2 * bound)),
+            "{stdout}"
+        );
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("CPF-CRASH-AT"));
+        f.write("cpforge.toml", config);
+    }
     f.write(
         "problems/p/main.sh",
         format!("{SOLUTION}\n# changed solution\n"),

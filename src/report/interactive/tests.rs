@@ -152,10 +152,27 @@ fn j_im04_memory_obeys_decision_positions_cancellation_and_infrastructure() {
             _ => SessionVerdict::Infrastructure,
         });
     }
-    let mut b = normal();
-    memory_exit(&mut b, Role::S, Termination::Exited { code: 0 });
-    b.wakeup(vec![Fact::CancelRequested]);
-    b.expect(SessionVerdict::MemoryLimit);
+    for later in 0..3 {
+        let mut b = normal();
+        memory_exit(&mut b, Role::S, Termination::Exited { code: 0 });
+        let decisive = exit_index(&b, Role::S) as u32;
+        match later {
+            0 => b.wakeup(vec![stopped(Role::I, StopCause::OwnLimit(OwnLimit::Wall))]),
+            1 => b.wakeup(vec![Fact::CancelRequested]),
+            _ => b.wakeup(vec![infrastructure(InfrastructureKind::Supervisor)]),
+        }
+        b.expect(if later == 2 {
+            SessionVerdict::Infrastructure
+        } else {
+            SessionVerdict::MemoryLimit
+        });
+        if later != 2 {
+            assert_eq!(
+                b.reduction().decided_by,
+                SessionDecision::Decisive { fact: decisive }
+            );
+        }
+    }
 }
 
 #[test]

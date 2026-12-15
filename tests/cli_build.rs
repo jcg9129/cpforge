@@ -530,6 +530,18 @@ mod execution {
         assert_eq!(first["build"]["execution"], 0);
         let first_dir = w.jobs()[0].clone();
         let original = fs::read(first_dir.join("builds").join("b00000").join("main")).unwrap();
+        let source = w.path("problems/A/main.cpp");
+        let before = fs::read(&source).unwrap();
+        let modified = fs::metadata(&source).unwrap().modified().unwrap();
+        let changed = modified + Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(changed))
+            .unwrap();
+        assert_ne!(fs::metadata(&source).unwrap().modified().unwrap(), modified);
+        assert_eq!(fs::read(&source).unwrap(), before);
         let second_output = w.run(&["build", "--cache", "--json"]);
         status(&second_output, 0);
         let second = document(&second_output);
@@ -923,6 +935,25 @@ stderr_cap='1KiB'
             next["build"]["artifact_digest"],
             first["build"]["artifact_digest"]
         );
+        let next_dir = w
+            .path(".cpforge/runs")
+            .join(next["job"]["id"].as_str().unwrap());
+        let next_spec =
+            wire::read::read_json(&fs::read(next_dir.join("r00000").join("spec.json")).unwrap())
+                .unwrap();
+        assert_eq!(next_spec["cwd"], spec["cwd"]);
+        assert_eq!(next_spec["program"], spec["program"]);
+        assert_eq!(next_spec["args"], spec["args"]);
+        assert!(spec["args"].as_array().unwrap().iter().any(|arg| {
+            arg["utf8"]
+                .as_str()
+                .is_some_and(|text| text.contains("/build/inputs/"))
+        }));
+        assert!(spec["args"].as_array().unwrap().iter().any(|arg| {
+            arg["utf8"]
+                .as_str()
+                .is_some_and(|text| text.contains("/build/output/"))
+        }));
         assert!(!root.exists());
     }
 
@@ -1063,6 +1094,131 @@ argv=['cat','{artifact_dir}/main']
                     .join("entry")
                     .exists()
             );
+        }
+    }
+
+    #[cfg(feature = "storage-test-hooks")]
+    #[test]
+    fn cache_build_and_publication_crashes_recover_only_committed_entries() {
+        for (point, committed) in [
+            ("build_cache.build_finished", false),
+            ("build_cache.before_publish", false),
+            ("build_cache.after_publish", true),
+        ] {
+            let w = Workspace::new(Some("cpp"));
+            w.write("cpforge.toml", r#"schema=1
+[languages.cpp.build]
+argv=['sh','-c','test ! -e dirty || exit 42; touch dirty; cp "$1" "$2"','fixture','{source}','{artifact}']
+[languages.cpp.run]
+argv=['cat','{artifact}']
+"#);
+            let mut command = w.command(&["build", "--cache", "--json"]);
+            command.env("CPF_STORAGE_CRASH_AT", point);
+            // SAFETY: only disable core dumps in the crash-test child.
+            unsafe {
+                command.pre_exec(|| {
+                    let limit = libc::rlimit {
+                        rlim_cur: 0,
+                        rlim_max: 0,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_CORE, &limit) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            let crashed = wait(command.spawn().unwrap());
+            assert!(!crashed.status.success(), "{crashed:?}");
+            assert!(
+                String::from_utf8_lossy(&crashed.stderr).contains(&format!("CPF-CRASH-AT {point}")),
+                "{crashed:?}"
+            );
+            let store = cpforge::storage::build_cache::Store::new(&w.0, u64::MAX).unwrap();
+            let keys: Vec<_> = fs::read_dir(store.root())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.file_name().unwrap().to_string_lossy().len() == 64)
+                .collect();
+            assert_eq!(keys.len(), 1);
+            assert!(keys[0].join("build").join("cwd").join("dirty").exists());
+            assert_eq!(keys[0].join("entry").exists(), committed);
+            let output = w.run(&["build", "--cache", "--json"]);
+            status(&output, 0);
+            let recovered = document(&output);
+            assert_eq!(recovered["build"]["cache"]["hit"], committed);
+            assert_eq!(recovered["build"]["result"]["kind"], "succeeded");
+            assert_eq!(
+                recovered["executions"].as_array().unwrap().len(),
+                usize::from(!committed)
+            );
+            let job = w
+                .path(".cpforge/runs")
+                .join(recovered["job"]["id"].as_str().unwrap());
+            assert_eq!(
+                fs::read(job.join("builds").join("b00000").join("main")).unwrap(),
+                fs::read(w.path("problems/A/main.cpp")).unwrap()
+            );
+            assert!(!keys[0].join("build").exists());
+        }
+    }
+
+    #[test]
+    fn producer_tree_row_and_manifest_overflow_warn_without_cache_entries() {
+        // The root is a row too: first exceed 4,096 rows by one, then
+        // stay at exactly 4,096 rows and exceed the encoded manifest bound.
+        for (count, width) in [(4096, 8), (4095, 240)] {
+            let w = Workspace::new(Some("cpp"));
+            let script = format!(
+                "import pathlib,sys; root=pathlib.Path(sys.argv[1]); [(root / (str(i).zfill({width}))).write_bytes(b\"x\") for i in range({count})]"
+            );
+            w.write(
+                "cpforge.toml",
+                &format!(
+                    r#"schema=1
+[languages.cpp]
+artifacts={{dir=true,required=['00000000']}}
+[languages.cpp.build]
+argv=['python3','-c','{script}','{{artifact_dir}}']
+[languages.cpp.run]
+argv=['cat','{{artifact_dir}}/00000000']
+"#
+                )
+                .replace(
+                    "required=['00000000']",
+                    &format!("required=['{:0width$}']", 0, width = width),
+                ),
+            );
+            for _ in 0..2 {
+                let output = w.run(&["build", "--cache", "--json"]);
+                status(&output, 0);
+                let report = document(&output);
+                assert_eq!(report["build"]["result"]["kind"], "succeeded");
+                assert_eq!(report["build"]["cache"]["hit"], false);
+                assert!(
+                    report["warnings"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|warning| warning["kind"] == "build_cache"
+                            && warning["reason"] == "manifest_too_large")
+                );
+                let key = report["build"]["cache"]["key"].as_str().unwrap();
+                assert!(
+                    !w.path(".cpforge/cache/builds")
+                        .join(key)
+                        .join("entry")
+                        .exists()
+                );
+                assert!(
+                    !fs::read_dir(w.path(".cpforge/cache/builds"))
+                        .unwrap()
+                        .any(|entry| entry
+                            .unwrap()
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(".staging-"))
+                );
+            }
         }
     }
 

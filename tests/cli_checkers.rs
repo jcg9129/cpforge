@@ -1240,7 +1240,7 @@ fn checker_cwd_limit_excludes_staged_files_and_preserves_extracted_report() {
 
 #[test]
 fn role_build_failure_and_creation_failure_with_and_without_selected_tests() {
-    for failed_role in ["checker", "validator"] {
+    for failed_role in ["checker", "validator", "interactor"] {
         for create_failed in [false, true] {
             for selected in [false, true] {
                 let fixture = Fixture::new();
@@ -1274,7 +1274,17 @@ fn role_build_failure_and_creation_failure_with_and_without_selected_tests() {
                 } else {
                     ""
                 };
-                fixture.problem(&format!("[check]\n{checker}validator = {{ sources = ['judge.py'], language = 'failing', profile = 'simple' }}\n"));
+                if failed_role == "interactor" {
+                    fixture.problem("[check]\nkind='interactive'\n[check.interactive]\nchecking='interactor'\ninteractor={sources=['judge.py'],language='failing',profile='testlib'}\n");
+                    let problem =
+                        fs::read_to_string(fixture.path("problems/A/problem.toml")).unwrap();
+                    fixture.write(
+                        "problems/A/problem.toml",
+                        problem.replace("[problem]", "[problem]\nkind='interactive'"),
+                    );
+                } else {
+                    fixture.problem(&format!("[check]\n{checker}validator = {{ sources = ['judge.py'], language = 'failing', profile = 'simple' }}\n"));
+                }
                 if !selected {
                     let catalog =
                         fs::read_to_string(fixture.path("problems/A/tests.toml")).unwrap();
@@ -1297,7 +1307,11 @@ fn role_build_failure_and_creation_failure_with_and_without_selected_tests() {
                 );
                 let roles = doc["roles"].as_array().unwrap();
                 // Report §4.4 omits the unused checker when selection is empty.
-                let first_role = if selected { failed_role } else { "validator" };
+                let first_role = if selected || failed_role == "interactor" {
+                    failed_role
+                } else {
+                    "validator"
+                };
                 assert_eq!(roles[0]["role"], first_role);
                 assert!(roles.iter().all(|role| role["name"].is_null()));
                 assert_eq!(

@@ -255,6 +255,7 @@ impl KeyGuard {
         build_bytes: u64,
         reserve_copy: impl FnOnce(u64) -> Result<(), StoreError>,
     ) -> Result<Lookup, StoreError> {
+        crate::storage::crash::point("build_cache.before_lookup");
         self.validate_recipe(recipe)?;
         let entry = self.entry();
         let bytes = match read_bounded(&entry.join("manifest.json"), MANIFEST_LIMIT as u64) {
@@ -426,9 +427,11 @@ impl KeyGuard {
         // before moving their name, retaining both parents throughout.
         drop(artifact_directory);
         drop(entry_directory);
+        crate::storage::crash::point("build_cache.before_publish");
         match staging_directory.rename_to(OsStr::new("entry"), &target, OsStr::new("entry"), false)
         {
             Ok(()) => {
+                crate::storage::crash::point("build_cache.after_publish");
                 // The entry now belongs to the cache, even if syncing its parent fails.
                 drop(staging.charge.take());
                 target.sync()?;

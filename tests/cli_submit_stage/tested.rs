@@ -449,6 +449,12 @@ fn testlib_works_and_full_scores_alone_are_publishable() {
             assert_eq!(t.f.manifest(&report)["test"]["score"].as_str(), Some("300"));
         }
         t.removed(&report);
+        let output = t.f.run(&["--json", "--no-test"], &[], 0);
+        let untested: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(untested["submission"]["tested"], false);
+        assert!(untested["submission"]["id"].is_string());
+        assert!(untested["tests"].as_array().unwrap().is_empty());
+        assert!(t.f.manifest(&untested).get("test").is_none());
     }
 }
 
@@ -791,17 +797,30 @@ fn publication_rechecks_the_complete_selected_file_set() {
 
 #[test]
 fn sb_s14_interactive_artifact_test_runs_passing_and_failing_sessions() {
-    for accepted in [true, false] {
+    for (checking, accepted) in [
+        ("interactor", true),
+        ("interactor", false),
+        ("checker", true),
+        ("checker", false),
+        ("interactor+checker", true),
+        ("interactor+checker", false),
+    ] {
         let t = Tested::new();
         t.config("python", "");
         t.problem("python", "sources=['main.py']\n", false);
         let problem = fs::read_to_string(t.f.path("problems/p/problem.toml"))
             .unwrap()
             .replace("kind='batch'", "kind='interactive'");
-        t.f.write("problems/p/problem.toml", format!("{problem}\n[check]\nkind='interactive'\nanswer='none'\n[check.interactive]\nchecking='interactor'\ninteractor={{sources=['int.py'],language='python',profile='testlib'}}\n"));
+        let checker = if checking == "interactor" {
+            ""
+        } else {
+            "checker={sources=['follow.py'],language='python',profile='testlib'}\n"
+        };
+        t.f.write("problems/p/follow.py", format!("import pathlib,sys\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='{}'/>\")\nsys.exit({})\n", if accepted { "accepted" } else { "wrong-answer" }, if accepted { 0 } else { 1 }));
+        t.f.write("problems/p/problem.toml", format!("{problem}\n[check]\nkind='interactive'\nanswer='none'\n{checker}[check.interactive]\nchecking='{checking}'\ninteractor={{sources=['int.py'],language='python',profile='testlib'}}\n"));
         t.f.write(
             "problems/p/main.py",
-            if accepted {
+            if accepted || checking != "interactor" {
                 "x=int(input())\nprint(x*2,flush=True)\n"
             } else {
                 "input()\nprint(-1,flush=True)\n"
@@ -823,6 +842,20 @@ fn sb_s14_interactive_artifact_test_runs_passing_and_failing_sessions() {
             assert_eq!(
                 test["session"]["verdict"]["kind"],
                 if accepted { "passed" } else { "rejected" }
+            );
+        }
+        if checking != "interactor" {
+            let checkers: Vec<_> = report["executions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|execution| execution["stage"] == "checker")
+                .collect();
+            assert_eq!(checkers.len(), 3);
+            assert!(
+                checkers
+                    .iter()
+                    .all(|execution| execution["coverage"]["kind"] == "started")
             );
         }
         t.removed(&report);

@@ -1519,6 +1519,7 @@ impl<'probe> Engine<'probe> {
                     let mut stable_overflow = None;
                     if execution.result.class == Some(RunClass::ExitedZero) {
                         if let (Some(attempt), Some(work)) = (&cache_attempt, &cache_work) {
+                            crate::storage::crash::point("build_cache.build_finished");
                             let pending = active_target.pending.as_ref().expect("prepared build");
                             stable_overflow =
                                 crate::storage::measure_owned_tree(work.root(), &work.output())

@@ -72,6 +72,7 @@ struct Script {
     calls: u64,
     incomplete_brute: Option<bool>, // false: infrastructure loss; true: Kill overflow
     timing_fixture: bool,
+    independent_usage: bool,
     clock: Clock,
     iteration_time: Duration,
     cancel: Option<(IterationRunId, CancelState)>,
@@ -245,6 +246,21 @@ impl Executor for Script {
                 } else {
                     outcome.stderr = Some(capture);
                 }
+            }
+            if self.independent_usage {
+                let units = id.role.index() as u64 + 1;
+                outcome.timing.wall = Some(Duration::from_micros(units * 100));
+                outcome.measurements.push(supervisor::Measurement {
+                    kind: supervisor::MetricKind::CpuTime,
+                    value: Some(units * 10),
+                    unit: supervisor::Unit::Microseconds,
+                    scope: supervisor::Scope::RootAndWaitedDescendants,
+                    aggregation: supervisor::Aggregation::Sum,
+                    completeness: supervisor::Completeness::Final,
+                    method: "wait4",
+                    reason: None,
+                    sampling: None,
+                });
             }
             if self.timing_fixture {
                 outcome.timing.wall = if id.role == BatchRole::Validator
@@ -2512,6 +2528,38 @@ fn retirement_orders_r1_through_r11_before_next_admission() {
 #[path = "interactive_engine_tests.rs"]
 mod interactive;
 
+#[derive(Default)]
+struct IndependentUsage {
+    checked: u64,
+}
+impl RetirementHooks for IndependentUsage {
+    fn inspect_records(&mut self, runs: &[RetirementRun]) {
+        for run in runs {
+            let units = run.id.role.index() as u64 + 1;
+            let reference = ArtifactRef {
+                digest: run.digest,
+                path: None,
+                error: None,
+            };
+            let bytes = report::wire::encode_record(&report::wire::Record {
+                platform: if cfg!(windows) { "windows" } else { "unix" },
+                spec: &reference,
+                execution: run.record.as_ref(),
+            })
+            .unwrap();
+            report::wire::read::read_document_kind(&bytes).unwrap();
+            let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                record["execution"]["timing"]["wall_us"],
+                (units * 100).to_string()
+            );
+            assert_eq!(record["measurements"][0]["kind"], "cpu_time");
+            assert_eq!(record["measurements"][0]["value"], (units * 10).to_string());
+            self.checked += 1;
+        }
+    }
+}
+
 #[test]
 fn two_pass_engine_injects_only_passes_and_gates_candidate_on_self_check() {
     run_test(move || async move {
@@ -2528,14 +2576,17 @@ fn two_pass_engine_injects_only_passes_and_gates_candidate_on_self_check() {
             let mut persistence = JobPersistence::new(&ready).unwrap();
             let mut executor = Script {
                 observe_passes: true,
+                independent_usage: true,
                 fail: reject.then_some(id(0, BatchRole::BruteChecker)),
                 ..Default::default()
             };
+            let mut usage = IndependentUsage::default();
             let report = Engine::stress(ready, req)
                 .unwrap()
-                .run_stress(&mut executor, &mut persistence, &mut NoRetirementHooks)
+                .run_stress(&mut executor, &mut persistence, &mut usage)
                 .await;
             let expected = if reject { 5 } else { 8 };
+            assert_eq!(usage.checked, expected);
             assert_eq!(stress(&report).counters.runs_started, expected);
             assert_eq!(stress(&report).counters.retired, 1);
             assert_eq!(
@@ -2749,3 +2800,84 @@ fn two_pass_engine_replays_a_saved_failure_from_original_input() {
 
 #[path = "shrink_engine_tests.rs"]
 mod shrink_tests;
+
+#[test]
+fn file_io_ten_thousand_execution_plan_is_refused_by_report_cap() {
+    run_test(move || async move {
+        let f = Fixture::new();
+        let ready = ready(&f, "python", 0, &Tools);
+        assert!(ready.target.build.is_none());
+        assert_eq!(
+            crate::jobs::plan::validate_test_plan(&ready.target, None, 10_000, 0, true)
+                .unwrap_err(),
+            crate::jobs::plan::PlanError::ReportCap,
+        );
+        assert!(crate::jobs::plan::validate_test_plan(&ready.target, None, 9_312, 0, true).is_ok());
+    });
+}
+
+#[test]
+fn high_iteration_output_and_warning_identities_use_the_engine_pipeline() {
+    run_test(move || async move {
+        let f = Fixture::new();
+        let ready = ready(&f, "python", 0, &Tools);
+        // Replay supplies the high identity directly, avoiding 50,000 unrelated
+        // run admissions before exercising the same event and warning paths.
+        let mut req = request(&ready, 1, true);
+        req.schedule = Schedule::Replay {
+            iteration: 10_003,
+            seed: 19,
+        };
+        req.replay = Some(ReplayReport {
+            requested: "f-0123456789abcdef0123456789abcdef-0-10003".into(),
+            of: "f-0123456789abcdef0123456789abcdef-0-10003".into(),
+            original_class: "generator_failure".into(),
+            reproduced: false,
+            from_input: false,
+            binaries: false,
+        });
+        let engine = Engine::stress(ready, req).unwrap().output_events(true);
+        let mut receiver = engine.events().subscribe().unwrap();
+        let mut fake = Script {
+            warning_at: Some(10_003),
+            fail: Some(id(10_003, BatchRole::Checker)),
+            ..Default::default()
+        };
+        let mut persistence = MemoryPersistence::default();
+        let mut hooks = NoHooks;
+        let drain = async {
+            let mut output = false;
+            while let Some(event) = receiver.recv().await {
+                let bytes = report::wire::encode_event(&event).unwrap();
+                assert!(bytes.len() < 9 * 1024);
+                let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                if value["event"] == "output_chunk" && value["run"] == "10003.candidate" {
+                    output = true;
+                }
+            }
+            assert!(output);
+            receiver.terminal().await
+        };
+        let (report, terminal) =
+            tokio::join!(engine.run(&mut fake, &mut persistence, &mut hooks), drain);
+        assert_eq!(fake.calls, 5);
+        assert_eq!(terminal.verdict, JobVerdict::CandidateFailure);
+        let value = wire(&report);
+        let warnings = value["warnings"].as_array().unwrap();
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w["detail"] == "cwd_overflow" && w["run"] == "10003.candidate")
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w["kind"] == "judge_scratch" && w["run"] == "10003.checker")
+        );
+        assert!(
+            warnings
+                .iter()
+                .all(|w| serde_json::to_vec(w).unwrap().len() <= 768)
+        );
+    });
+}

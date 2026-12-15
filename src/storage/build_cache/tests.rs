@@ -1036,6 +1036,24 @@ fn fixed_binary_key_and_tree_vectors() {
     );
 }
 #[test]
+fn asset_byte_changes_miss_without_changing_source_inputs() {
+    let mut original = recipe();
+    original.lists.assets.push(Native::new("z_dictionary"));
+    original.inputs.push(Input {
+        path: Native::new("z_dictionary"),
+        mode: 0o644,
+        bytes: 3,
+        sha256: sha256(b"old"),
+    });
+    let key = original.key().unwrap();
+    let mut changed = original.clone();
+    changed.inputs[1].sha256 = sha256(b"new");
+    assert_ne!(changed.key().unwrap(), key);
+    assert_eq!(changed.inputs[0], original.inputs[0]);
+    assert_eq!(changed.lists, original.lists);
+}
+
+#[test]
 fn covered_recipe_changes_change_keys_and_typed_literals_are_not_rewritten() {
     let original = recipe();
     let key = original.key().unwrap();
@@ -1847,4 +1865,15 @@ fn publication_budget_refusal_keeps_job_copy_and_success_transfers_charge() {
     );
     assert_eq!(budget.usage(), BudgetUsage::default());
     assert_eq!(fs::read(f.source.join("a")).unwrap(), b"hello");
+}
+
+#[test]
+fn os_tag_alone_changes_the_key() {
+    let mut original = recipe();
+    original.os = "linux".into();
+    original.program = Native::new("/compiler");
+    original.cache_root = Native::new("/cache");
+    let mut changed = original.clone();
+    changed.os = "macos".into();
+    assert_ne!(original.key().unwrap(), changed.key().unwrap());
 }
