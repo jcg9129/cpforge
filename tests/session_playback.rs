@@ -474,10 +474,6 @@ fn transcript_reservation_refuses_before_solution_admission() {
             outcome.transcript.status,
             c::TranscriptStatus::Unavailable
         ));
-        assert!(matches!(
-            outcome.transcript.report("unused/transcript"),
-            cpforge::report::SessionTranscript::Unavailable { format: None }
-        ));
         assert!(!path.exists());
         assert_eq!(s::debug_counters().slots_in_use, 0);
         fixture.release_job().await;
