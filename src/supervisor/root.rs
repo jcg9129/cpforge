@@ -112,6 +112,8 @@ pub enum UnverifiedReason {
     Io,
     InfoFailed,
     Truncated,
+    /// Reserved for the Windows supervisor query backend.
+    QueryFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -213,6 +215,8 @@ pub enum ObserverKind {
     Pidfd,
     Kqueue,
     Polling,
+    /// Reserved for the Windows process-handle observer.
+    ProcessHandle,
 }
 
 #[derive(Clone, Copy, Debug)]

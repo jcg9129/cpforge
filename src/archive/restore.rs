@@ -351,58 +351,43 @@ fn report(
             ])
         })
         .collect();
-    document(
-        "restore",
+    crate::archive::documents::restore(
         transport::platform(),
-        vec![
+        obj([
+            ("id", s(&source.sid)),
+            ("kind", s("problem")),
+            ("root", native(&source.root)),
+            ("path", s(&source.relative)),
+            ("complete", b(true)),
+        ]),
+        Value::Array(vec![obj([
+            ("problem", s(identity)),
+            ("dir", s(dir)),
             (
-                "snapshot",
+                "origin",
+                opt(doc["problem"].get("origin").and_then(Item::as_str), s),
+            ),
+            ("history", s(history)),
+        ])]),
+        Null,
+        array(
+            source.manifest["omissions"].as_array().expect("omissions"),
+            |v| {
                 obj([
-                    ("id", s(&source.sid)),
-                    ("kind", s("problem")),
-                    ("root", native(&source.root)),
-                    ("path", s(&source.relative)),
-                    ("complete", b(true)),
-                ]),
-            ),
-            (
-                "restored",
-                Value::Array(vec![obj([
-                    ("problem", s(identity)),
-                    ("dir", s(dir)),
-                    (
-                        "origin",
-                        opt(doc["problem"].get("origin").and_then(Item::as_str), s),
-                    ),
-                    ("history", s(history)),
-                ])]),
-            ),
-            ("contest", Null),
-            (
-                "omissions",
-                array(
-                    source.manifest["omissions"].as_array().expect("omissions"),
-                    |v| {
-                        obj([
-                            ("what", as_wire(&v["what"])),
-                            ("count", as_wire(&v["count"])),
-                            ("bytes", as_wire(&v["bytes"])),
-                        ])
-                    },
-                ),
-            ),
-            ("externals", Value::Array(externals)),
-            (
-                "findings",
-                array(
-                    findings
-                        .into_iter()
-                        .map(|f| f.split(':').next().expect("finding").to_owned())
-                        .collect::<BTreeSet<_>>(),
-                    s,
-                ),
-            ),
-        ],
+                    ("what", as_wire(&v["what"])),
+                    ("count", as_wire(&v["count"])),
+                    ("bytes", as_wire(&v["bytes"])),
+                ])
+            },
+        ),
+        Value::Array(externals),
+        array(
+            findings
+                .into_iter()
+                .map(|f| f.split(':').next().expect("finding").to_owned())
+                .collect::<BTreeSet<_>>(),
+            s,
+        ),
     )
     .map_err(|e| Error::Internal(e.to_string()))
 }

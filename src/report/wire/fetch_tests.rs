@@ -243,3 +243,38 @@ fn conflict_precedes_site_failure_in_bulk_fetch() {
         assert_eq!(value["problems"][i]["outcome"], "committed");
     }
 }
+
+#[test]
+fn adapter_limit_warnings_keep_their_wire_kind_and_field() {
+    let crate::sites::Resolved::Problem(reference) =
+        crate::sites::resolve("https://atcoder.jp/contests/abc400/tasks/abc400_a").unwrap()
+    else {
+        unreachable!()
+    };
+    let doc = crate::sites::Document::parse(
+        b"<span class=h2>A - Example</span><main id=task-statement><span class=lang-en></span></main>", None,
+    ).unwrap();
+    let (_, warnings) =
+        crate::sites::atcoder::parse(&doc, &reference, crate::sites::atcoder::Language::English)
+            .unwrap();
+    let limits: Vec<_> = warnings
+        .into_iter()
+        .filter(|w| w.starts_with("limits_unparsed"))
+        .collect();
+    assert_eq!(
+        limits,
+        ["limits_unparsed{time_ms}", "limits_unparsed{memory_bytes}"]
+    );
+    let mut out = outcome("committed");
+    out.problems[0].storage.warnings = limits;
+    let bytes = encode_fetch("unix", &out, &http(), 0).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        value["problems"][0]["warnings"],
+        serde_json::json!([
+            {"kind":"limits_unparsed","ordinal":null,"test":null,"detail":"time_ms"},
+            {"kind":"limits_unparsed","ordinal":null,"test":null,"detail":"memory_bytes"},
+        ])
+    );
+    assert_eq!(bytes, include_bytes!("fixtures/fetch_limits_unparsed.json"));
+}

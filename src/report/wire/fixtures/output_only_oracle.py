@@ -29,7 +29,7 @@ def reports():
         value["target"] = dict(kind="files", pattern=summary("outputs/{test}.out"), name="solution",
                                language=None, profile=None, build_free=True, compare=dict(kind="tokens"),
                                check=dict(kind="compare", answer="file", scoring=dict(kind="pass_fail"),
-                                          display="cpf", interactive=None), io=None, run_deadline=None,
+                                          display="cpf", interactive=None, run_twice=None), io=None, run_deadline=None,
                                published_limits=None, local_limits=[])
         value["capture"] = dict(check=dict(kind="checked"), sources=[], sources_dropped=0,
                                 support_files=[], support_files_dropped=0,

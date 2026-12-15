@@ -22,7 +22,16 @@ pub(super) fn config(v: &r::CheckConfig) -> Result<Value> {
     }
     r::test_score(v.scoring, &r::TestVerdict::Passed, None)
         .map_err(|_| Error("invalid scoring scale"))?;
-    serialized(v)
+    // Wire nullable members are required even when the fingerprint's compact
+    // semantic representation omits inactive settings.
+    Ok(obj([
+        ("kind", serialized(&v.kind)?),
+        ("answer", serialized(&v.answer)?),
+        ("scoring", serialized(&v.scoring)?),
+        ("display", serialized(&v.display)?),
+        ("interactive", serialized(&v.interactive)?),
+        ("run_twice", serialized(&v.run_twice)?),
+    ]))
 }
 pub(super) fn aggregate(v: &r::AggregateScore) -> Result<Value> {
     let json = serde_json::to_value(v).map_err(|_| Error("invalid aggregate score"))?;
@@ -202,7 +211,14 @@ pub(super) fn read_text(v: &Json, cap: usize, utf8: bool) -> Result<r::JudgeText
     Ok(result)
 }
 pub fn read_check_config(v: &Json) -> Result<r::CheckConfig> {
-    for key in ["kind", "answer", "scoring", "display", "interactive"] {
+    for key in [
+        "kind",
+        "answer",
+        "scoring",
+        "display",
+        "interactive",
+        "run_twice",
+    ] {
         member(v, key)?;
     }
     if let Some(interactive) = v.get("interactive").filter(|v| !v.is_null()) {

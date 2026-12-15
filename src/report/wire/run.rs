@@ -155,6 +155,7 @@ pub(super) fn cleanup(v: p::Cleanup) -> Value {
                     p::UnverifiedReason::Io => "io",
                     p::UnverifiedReason::InfoFailed => "info_failed",
                     p::UnverifiedReason::Truncated => "truncated",
+                    p::UnverifiedReason::QueryFailed => "query_failed",
                 }),
             ),
         ]),
@@ -537,6 +538,7 @@ pub(super) fn timing(v: &p::RootOutcome) -> Result<Value> {
                 p::ObserverKind::Pidfd => "pidfd",
                 p::ObserverKind::Kqueue => "kqueue",
                 p::ObserverKind::Polling => "polling",
+                p::ObserverKind::ProcessHandle => "process_handle",
             }),
         ),
     ]))

@@ -1,5 +1,5 @@
-//! Schema-1 document identities. Payload stubs reserve names without claiming
-//! to encode or validate documents whose feature implementation is pending.
+//! Schema-1 document identities. Semantic payload encoders live in the wire
+//! modules and their owning feature modules.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,28 +42,6 @@ impl DocumentKind {
             Self::CacheClear => "cache_clear",
         }
     }
-}
-
-macro_rules! pending_document {
-    ($($name:ident => $kind:ident),+ $(,)?) => {$(
-        /// Payload definition pending; this marker cannot be serialized as a document.
-        #[derive(Debug)]
-        pub struct $name { _pending: () }
-        impl $name {
-            pub const KIND: DocumentKind = DocumentKind::$kind;
-        }
-    )+};
-}
-pending_document! {
-    LsDocument => Ls,
-    SearchDocument => Search,
-    NotesDocument => Notes,
-    StressFailuresDocument => StressFailures,
-    SubmitDocument => Submit,
-    ArchivePlanDocument => ArchivePlan,
-    ArchiveDocument => Archive,
-    RestoreDocument => Restore,
-    FetchDocument => Fetch,
 }
 
 #[cfg(test)]

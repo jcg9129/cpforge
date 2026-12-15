@@ -491,22 +491,16 @@ fn plan_contest(args: &crate::cli::ArchiveArgs, config: Option<PathBuf>) -> Resu
     {
         warnings.push(s("root_not_in_roots"));
     }
-    let document = document(
-        "archive_plan",
+    let document = crate::archive::documents::plan(
         transport::platform(),
-        vec![
-            ("plan", s(&plan_hash)),
-            (
-                "target",
-                obj([
-                    ("kind", s("contest")),
-                    ("identity", s(&identity)),
-                    ("dir", s(name)),
-                ]),
-            ),
-            ("problems", Value::Array(problems)),
-            ("warnings", Value::Array(warnings)),
-        ],
+        s(&plan_hash),
+        obj([
+            ("kind", s("contest")),
+            ("identity", s(&identity)),
+            ("dir", s(name)),
+        ]),
+        Value::Array(problems),
+        Value::Array(warnings),
     )
     .map_err(|e| Error::Internal(e.to_string()))?;
     Ok(Plan {
@@ -1064,35 +1058,29 @@ fn snapshot_outcome(
     plan: &str,
 ) -> Result<Value, Error> {
     let sid = field(complete, "snapshot")?;
-    document(
-        "archive",
+    crate::archive::documents::archive(
         transport::platform(),
-        vec![
-            ("plan", s(plan)),
-            ("problems", Value::Array(outcomes)),
+        s(plan),
+        Value::Array(outcomes),
+        obj([
+            ("contest", value(&complete["dir"])),
             (
-                "contest",
+                "snapshot",
                 obj([
-                    ("contest", value(&complete["dir"])),
+                    ("id", s(sid)),
+                    ("kind", s("contest")),
+                    ("root", native_path(root)),
                     (
-                        "snapshot",
-                        obj([
-                            ("id", s(sid)),
-                            ("kind", s("contest")),
-                            ("root", native_path(root)),
-                            (
-                                "path",
-                                s(format!("{}/{sid}", field(&complete["layout"], "path")?)),
-                            ),
-                            ("complete", b(true)),
-                        ]),
+                        "path",
+                        s(format!("{}/{sid}", field(&complete["layout"], "path")?)),
                     ),
                     ("complete", b(true)),
-                    ("retired", b(retired)),
                 ]),
             ),
-            ("resumed", Value::Array(Vec::new())),
-        ],
+            ("complete", b(true)),
+            ("retired", b(retired)),
+        ]),
+        Value::Array(Vec::new()),
     )
     .map_err(|e| Error::Internal(e.to_string()))
 }

@@ -39,7 +39,7 @@ def expected_stage():
     value["fact"] = None
     value["target"] = dict(kind="program", pattern=None, name="solution", language="python", profile=None, build_free=True,
         compare=dict(kind="tokens"), check=dict(kind="compare", answer="file",
-        scoring=dict(kind="pass_fail"), display="cpf", interactive=None), io=None,
+        scoring=dict(kind="pass_fail"), display="cpf", interactive=None, run_twice=None), io=None,
         run_deadline=dict(us="3", source="configured"), published_limits=None, local_limits=[])
     file = dict(path=summary("main.py", 128), sha256=hashlib.sha256(b"pass\n").hexdigest(), bytes="5")
     encoded = (1).to_bytes(8, "little")
@@ -138,6 +138,24 @@ def verify_structural_bound():
     print("Submission: structural maximum 19066 <= bound 20480")
 
 
+def verify_preview_contract():
+    vectors = json.loads((ROOT.parents[2] / "src/report/wire/fixtures/submission_variants.json").read_bytes())
+    for value in [expected(), expected_stage()] + vectors:
+        submission = value.get("submission", value)
+        assert len(submission["files"]) == min(16, submission["files_count"])
+        assert "files_dropped" not in submission
+        publication = submission["publication"]
+        if publication["kind"] == "not_published":
+            assert "message" in publication
+            assert publication["message"] is None or isinstance(publication["message"], str)
+        for warning in value.get("warnings", []):
+            assert isinstance(warning["message"], str)
+    assert vectors[0]["publication"]["message"] is None
+    assert vectors[1]["publication"]["message"] == "publication failed"
+    assert vectors[2]["warnings"][0]["message"] == "clipboard helper failed"
+    print("submission variants: first 16 plus total 17, null/text publication, clipboard warning message")
+
+
 def verify():
     raw = (ROOT / "submit.json").read_bytes()
     value = expected()
@@ -152,3 +170,4 @@ if __name__ == "__main__":
     verify_stage()
     verify_manifest_size()
     verify_structural_bound()
+    verify_preview_contract()

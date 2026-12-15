@@ -129,7 +129,7 @@ def header(binary=False):
     compare = dict(kind="float")
     for key in ["abs", "rel", "rel_base", "combine", "ulps", "int_exact", "reserved_a", "reserved_b"]:
         compare[key] = dict(text="x" * 32, bits="f" * 16)
-    value["target"] = dict(kind="program", pattern=None, name="x" * 64, language="x" * 64, profile="x" * 64, build_free=False, compare=compare, check=dict(kind=TOKEN, answer=TOKEN, scoring=dict(kind=TOKEN, scale=SCORE, aggregation=TOKEN), display=TOKEN, interactive=dict(checking=TOKEN, mode=TOKEN, idle_us=U64, early_reader_close=False, interactor_allowance_us=U64, peer_allowance_us=U64, solution_seed=TOKEN, interactor_seed=TOKEN)), io=None, run_deadline=dict(us=U64, source=TOKEN), published_limits=dict(time_ms=U32, memory_bytes=U64), local_limits=[limit()] * 4)
+    value["target"] = dict(kind="program", pattern=None, name="x" * 64, language="x" * 64, profile="x" * 64, build_free=False, compare=compare, check=dict(kind=TOKEN, answer=TOKEN, scoring=dict(kind=TOKEN, scale=SCORE, aggregation=TOKEN), display=TOKEN, interactive=dict(checking=TOKEN, mode=TOKEN, idle_us=U64, early_reader_close=False, interactor_allowance_us=U64, peer_allowance_us=U64, solution_seed=TOKEN, interactor_seed=TOKEN), run_twice=None), io=None, run_deadline=dict(us=U64, source=TOKEN), published_limits=dict(time_ms=U32, memory_bytes=U64), local_limits=[limit()] * 4)
     value["capture"] = capture(binary)
     value["fingerprints"] = dict(source=HEX, tests=HEX, judge=HEX)
     value["build"] = build(binary)
@@ -320,7 +320,7 @@ def verify_judging():
     configs = fixture("batch_check_configs.json")
     assert [c["display"] for c in configs] == ["cpf", "judge_cf", "judge_cf"]
     for config in configs:
-        assert list(config) == ["kind", "answer", "scoring", "display", "interactive"]
+        assert list(config) == ["kind", "answer", "scoring", "display", "interactive", "run_twice"]
         assert config["interactive"] is None
     checks = fixture("batch_checks.json")
     for check_value in checks:
@@ -471,7 +471,7 @@ def verify_roles():
     configs = fixture("interactive_configs.json")
     assert len(configs) == 6
     for config in configs:
-        assert list(config) == ["kind", "answer", "scoring", "display", "interactive"] and config["kind"] == "interactive"
+        assert list(config) == ["kind", "answer", "scoring", "display", "interactive", "run_twice"] and config["kind"] == "interactive"
         i = config["interactive"]
         assert list(i) == ["checking", "mode", "idle_us", "early_reader_close", "interactor_allowance_us", "peer_allowance_us", "solution_seed", "interactor_seed"]
         assert i["checking"] in ["interactor", "checker", "interactor_checker"] and i["mode"] in ["relay", "direct"]
@@ -504,10 +504,10 @@ def stress_member(binary=False):
     aggregate = dict([("class", TOKEN), ("count", U64), ("first", dict(iteration=U64, seed=U64)), ("diagnostics", [diag] * 16), ("diagnostics_dropped", U32)])
     run = dict([("role", TOKEN), ("class", cls()), ("record", dict(digest=HEX, path="x" * 64, error=persist()))])
     saved = dict(kind="not_promoted", reason=TOKEN, path="x" * 85, message=TEXT)
-    ref = dict([("id", FID), ("original", FID), ("iteration", U64), ("seed", U64), ("class", TOKEN), ("role", TOKEN), ("reason", TOKEN), ("saved", saved), ("runs", [run] * 8)])
+    ref = dict([("id", FID), ("iteration", U64), ("seed", U64), ("class", TOKEN), ("role", TOKEN), ("reason", TOKEN), ("saved", saved), ("runs", [run] * 8)])
     timing = dict(role=TOKEN, runs=U64, wall_us=dict(min=U64, max=U64, total=U64))
     member = dict([("mode", TOKEN), ("shape", TOKEN), ("seeds", dict(start=U64, last=U64)), ("budget", dict(iterations=U64, time_us=U64)), ("stop", dict(reason=TOKEN, iteration=U64)), ("iterations", dict(admitted=U64, retired=U64, saved=U32, promoted=U32, not_saved=U64)), ("runs", U64), ("captured_bytes", U64), ("binaries_bytes", U64), ("classes", [aggregate] * 8), ("failures", [ref] * 20), ("failures_dropped", U64), ("timing", [timing] * 8), ("replay", dict(of=FID, requested=FID, resolved=FID, original_class=TOKEN, reproduced=False, from_input=False, binaries=False)), ("cleanup_failed", dict(paths=[native(256, binary)] * 16, paths_dropped=U32))])
-    return member, [("StressDiag", diag, 2401, 2401), ("class aggregate", aggregate, 38631, 38631), ("failure run", run, 1681, 1681), ("failure ref", ref, 14186, 14186), ("stress member", member, 605717, 606208)]
+    return member, [("StressDiag", diag, 2401, 2401), ("class aggregate", aggregate, 38631, 38631), ("failure run", run, 1681, 1681), ("failure ref", ref, 14186, 14186), ("stress member", member, 605845, 606208)]
 
 
 def verify_two_pass_stress_bounds():
@@ -626,7 +626,7 @@ def verify_stress():
         report = len(encode(head)) + 24 * (756 - 741)
         assert report <= 832193 <= 2097152, report
         print(f"{'base64' if binary else 'utf8'} stress report: header {stress_header} <= 167936, report {report} <= B_S 2097152")
-    assert 167936 + 6 * (11264 + 1) + 605717 + 10 == 841253
+    assert 167936 + 6 * (11264 + 1) + 605845 + 10 == 841381
     # §3.7.2a replaces B_S with 2 MiB (4 MiB reserved).
     assert 167936 + 6 * (11264 + 1) + 704 * 1024 + 32768 + 2048 < 2097152
     assert 2 * 2097152 == 4194304
@@ -1181,7 +1181,7 @@ def session_fact_vectors():
     statuses += [dict(kind="signalled", signal=I32, core_dumped=False), dict(kind="unknown")]
     facts += [dict(kind="root_exited", role="interactor", status=s, provenance=p, memory_limit=False, cpu_limit=None) for s in statuses for p in [dict(kind="natural"), dict(kind="stopped", by=U32)]]
     cleanups = [dict(kind="released"), dict(kind="confirmed"), dict(kind="incomplete", survivors=U32)]
-    cleanups += [dict(kind="unverified", reason=r) for r in ["namespace_unknown", "proc_filtered", "io", "root_not_observed", "observer_failed", "malformed", "scan_incomplete", "unsupported", "info_failed", "truncated"]]
+    cleanups += [dict(kind="unverified", reason=r) for r in ["namespace_unknown", "proc_filtered", "io", "root_not_observed", "observer_failed", "malformed", "scan_incomplete", "unsupported", "info_failed", "truncated", "query_failed"]]
     facts += [dict(kind="cleanup_result", role="interactor", cleanup=c) for c in cleanups]
     results = [dict(kind="passed"), dict(kind="rejected", fail="wrong_answer"), dict(kind="rejected", fail="presentation_error"), dict(kind="scored", raw="999999999.999999999", scale="1000000000")]
     for result in results:
@@ -1295,7 +1295,7 @@ def session_fact(value):
         if cleanup["kind"] == "incomplete":
             assert type(cleanup["survivors"]) is int and 0 <= cleanup["survivors"] <= U32
         if cleanup["kind"] == "unverified":
-            assert cleanup["reason"] in ["namespace_unknown", "proc_filtered", "io", "root_not_observed", "observer_failed", "malformed", "scan_incomplete", "unsupported", "info_failed", "truncated"]
+            assert cleanup["reason"] in ["namespace_unknown", "proc_filtered", "io", "root_not_observed", "observer_failed", "malformed", "scan_incomplete", "unsupported", "info_failed", "truncated", "query_failed"]
     assert len(encode(value)) <= 768
 
 
@@ -1512,7 +1512,7 @@ def interactive_report_vector():
     report["target"] = dict(kind="program", pattern=None, name="solution", language="python", profile=None, build_free=True, compare=None,
                             check=dict(kind="interactive", answer="file", scoring=dict(kind="pass_fail"), display="cpf",
                                        interactive=dict(checking="interactor", mode="relay", idle_us=None, early_reader_close=False,
-                                                        interactor_allowance_us="1000000", peer_allowance_us="1000000", solution_seed="none", interactor_seed="env")),
+                                                        interactor_allowance_us="1000000", peer_allowance_us="1000000", solution_seed="none", interactor_seed="env"), run_twice=None),
                             io=None, run_deadline=None, published_limits=None, local_limits=[])
     report["problem"]["kind"] = "interactive"
     report["tests"][0]["executions"]["count"] = 2
@@ -1598,6 +1598,8 @@ def verify_cli_judge_fingerprint():
 
 
 if __name__ == "__main__":
+    from schema_oracle import verify as verify_schema
+    verify_schema()
     from cache_clear_oracle import verify as verify_cache_clear
     verify_cache_clear()
     verify()

@@ -868,6 +868,8 @@ pub(super) fn warning(v: &Warning) -> Result<Value> {
                     | "measurement_incomplete"
                     | "reclaim_leftover"
                     | "reclaim_name_taken"
+                    | "test_dir_kept"
+                    | "test_dir_lost"
             ) =>
         {
             return Err(Error("invalid prune warning detail"));

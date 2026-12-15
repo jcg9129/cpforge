@@ -1,0 +1,1 @@
+[{"schema":1,"document":"config_show","platform":"unix","config":{}},{"schema":1,"document":"config_show","platform":"unix","config":{"integer":"-9223372036854775808","count":4294967295,"float":{"text":"-0e0","bits":"8000000000000000"},"boolean":true,"string":"é\n","native":{"bytes_b64":"YQo="},"array":[null,"value",{}]}}]

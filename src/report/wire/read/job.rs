@@ -1063,7 +1063,23 @@ const WARNING: Schema = Read(|v| {
     Variant(&[
         (
             "prune",
-            Object(&[("job", Nullable(&JOB_ID)), ("detail", TOKEN)]),
+            Object(&[
+                ("job", Nullable(&JOB_ID)),
+                (
+                    "detail",
+                    Enum(&[
+                        "rename_failed",
+                        "newer_schema",
+                        "lease_unreadable",
+                        "unmeasurable",
+                        "measurement_incomplete",
+                        "reclaim_leftover",
+                        "reclaim_name_taken",
+                        "test_dir_kept",
+                        "test_dir_lost",
+                    ]),
+                ),
+            ]),
         ),
         (
             "recovery",
@@ -1139,12 +1155,9 @@ const SUBMISSION: Schema = Object(&[
         "publication",
         Read(|v| match string(member(v, "kind")?)? {
             "published" => Object(&[("current", BOOL)]).validate(v),
-            "not_attempted" | "not_published" => {
-                TOKEN.validate(member(v, "reason")?)?;
-                if let Some(message) = v.get("message") {
-                    Nullable(&TEXT).validate(message)?;
-                }
-                Ok(())
+            "not_attempted" => Object(&[("reason", TOKEN)]).validate(v),
+            "not_published" => {
+                Object(&[("reason", TOKEN), ("message", Nullable(&TEXT))]).validate(v)
             }
             _ => Err(Error("unknown submission publication")),
         }),
@@ -1253,6 +1266,13 @@ fn stress_run(v: &Json) -> Result<()> {
 }
 
 const SHRINK_TUPLE: Schema = Object(&[("seed", U64), ("size", U64), ("bytes", U64)]);
+const NOT_SAVED_REASON: Schema = Enum(&[
+    "replay",
+    "resources_held",
+    "io",
+    "retention_budget",
+    "manifest_too_large",
+]);
 const SHRINK_SAVED: Schema = Variant(&[
     (
         "promoted",
@@ -1269,7 +1289,7 @@ const SHRINK_SAVED: Schema = Variant(&[
             ("message", Nullable(&TEXT)),
         ]),
     ),
-    ("not_saved", Object(&[("reason", TOKEN)])),
+    ("not_saved", Object(&[("reason", NOT_SAVED_REASON)])),
 ]);
 const SHRINK: Schema = Object(&[
     ("attempts", U32),
@@ -1387,7 +1407,6 @@ const STRESS: Schema = Object(&[
         List(
             &Object(&[
                 ("id", Nullable(&FAILURE_ID)),
-                ("original", Nullable(&FAILURE_ID)),
                 ("iteration", U64),
                 ("seed", U64),
                 ("class", ITERATION_CLASS),
@@ -1411,7 +1430,7 @@ const STRESS: Schema = Object(&[
                                 ("message", Nullable(&TEXT)),
                             ]),
                         ),
-                        ("not_saved", Object(&[("reason", TOKEN)])),
+                        ("not_saved", Object(&[("reason", NOT_SAVED_REASON)])),
                     ]),
                 ),
                 ("runs", List(&Read(stress_run), 10)),

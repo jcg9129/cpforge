@@ -355,26 +355,20 @@ pub(super) fn apply(source: Source) -> Result<(Value, ExitCode), Error> {
     for finding in &source.findings {
         eprintln!("cpf: {finding}");
     }
-    let report = document(
-        "restore",
+    let report = crate::archive::documents::restore(
         transport::platform(),
-        vec![
-            (
-                "snapshot",
-                obj([
-                    ("id", s(&source.sid)),
-                    ("kind", s("contest")),
-                    ("root", native(&source.root)),
-                    ("path", s(&source.relative)),
-                    ("complete", b(source.complete)),
-                ]),
-            ),
-            ("restored", Value::Array(restored)),
-            ("contest", opt(done.then_some(dir), s)),
-            ("omissions", Value::Array(omissions)),
-            ("externals", Value::Array(externals)),
-            ("findings", array(findings, s)),
-        ],
+        obj([
+            ("id", s(&source.sid)),
+            ("kind", s("contest")),
+            ("root", native(&source.root)),
+            ("path", s(&source.relative)),
+            ("complete", b(source.complete)),
+        ]),
+        Value::Array(restored),
+        opt(done.then_some(dir), s),
+        Value::Array(omissions),
+        Value::Array(externals),
+        array(findings, s),
     )
     .map_err(|e| Error::Internal(e.to_string()))?;
     Ok((report, exit))

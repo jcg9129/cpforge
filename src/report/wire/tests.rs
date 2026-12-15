@@ -1380,6 +1380,7 @@ fn shrink_report_and_events_have_bounded_separate_identities() {
             shrink: Box::new(shrink),
         },
     ];
+    let mut vectors = Vec::new();
     for (seq, payload) in payloads.into_iter().enumerate() {
         let bytes = encode_event(&e::Event {
             seq: seq as u64,
@@ -1387,6 +1388,7 @@ fn shrink_report_and_events_have_bounded_separate_identities() {
         })
         .unwrap();
         assert!(bytes.len() <= EVENT_BOUND);
+        vectors.push(Value::Verbatim(bytes.clone()));
         let event: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(event["event"].as_str().unwrap().starts_with("shrink_"));
         assert!(event.get("iteration").is_none());
@@ -1398,4 +1400,8 @@ fn shrink_report_and_events_have_bounded_separate_identities() {
             assert_eq!(event["run"], "999.candidate_run2");
         }
     }
+    assert_eq!(
+        encode(&Value::Array(vectors)),
+        include_bytes!("fixtures/shrink_events.json")
+    );
 }

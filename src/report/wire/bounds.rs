@@ -620,6 +620,8 @@ fn max_score() -> Value {
     s(format!("{}.{}", "9".repeat(14), "9".repeat(9)))
 }
 /// All interactive fields are present, including optional idle evidence.
+// The required inactive run_twice member adds 17 bytes, within the
+// preserved conservative header allowance (120954 bytes).
 fn max_check_config() -> Value {
     obj([
         ("kind", tok()),
@@ -646,6 +648,7 @@ fn max_check_config() -> Value {
                 ("interactor_seed", tok()),
             ]),
         ),
+        ("run_twice", Value::Null),
     ])
 }
 fn max_counts() -> Value {

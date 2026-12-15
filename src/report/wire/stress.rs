@@ -115,7 +115,6 @@ pub(super) fn stress(v: &StressReport, report: &e::ReportData) -> Result<Value> 
         };
         Ok(obj([
             ("id", s(failure.id.to_string())),
-            ("original", Value::Null),
             ("iteration", u(failure.id.iteration)),
             ("seed", u(failure.seed)),
             ("class", s(failure.decision.class.token())),

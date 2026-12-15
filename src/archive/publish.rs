@@ -511,36 +511,30 @@ fn outcome(
     } else {
         Null
     };
-    let value = document(
-        "archive",
+    let value = crate::archive::documents::archive(
         transport::platform(),
-        vec![
-            ("plan", s(&plan.plan)),
+        s(&plan.plan),
+        Value::Array(vec![obj([
+            ("problem", s(&plan.identity)),
             (
-                "problems",
-                Value::Array(vec![obj([
-                    ("problem", s(&plan.identity)),
-                    (
-                        "snapshot",
-                        obj([
-                            ("id", s(sid)),
-                            ("kind", s("problem")),
-                            ("root", native(&plan.root)),
-                            ("path", s(format!("{}/{sid}", plan.layout))),
-                            ("complete", b(true)),
-                        ]),
-                    ),
-                    ("reused", b(reused)),
-                    ("retirement", s(retirement)),
-                    ("reason", reason),
-                    ("txn", opt(result.txn.as_deref(), s)),
-                    ("selection_cleared", b(result.selection_cleared)),
-                    ("cleanup", result.cleanup()),
-                ])]),
+                "snapshot",
+                obj([
+                    ("id", s(sid)),
+                    ("kind", s("problem")),
+                    ("root", native(&plan.root)),
+                    ("path", s(format!("{}/{sid}", plan.layout))),
+                    ("complete", b(true)),
+                ]),
             ),
-            ("contest", Null),
-            ("resumed", Value::Array(Vec::new())),
-        ],
+            ("reused", b(reused)),
+            ("retirement", s(retirement)),
+            ("reason", reason),
+            ("txn", opt(result.txn.as_deref(), s)),
+            ("selection_cleared", b(result.selection_cleared)),
+            ("cleanup", result.cleanup()),
+        ])]),
+        Null,
+        Value::Array(Vec::new()),
     )
     .map_err(|e| Error::Internal(e.to_string()))?;
     Ok((

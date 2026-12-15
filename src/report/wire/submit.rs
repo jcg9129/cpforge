@@ -114,9 +114,7 @@ pub(crate) fn encode_submit(
                         members.push(("artefact", s("record")));
                         members.push(("detail", s(warning.detail)));
                     }
-                    if warning.kind != "clipboard" {
-                        members.push(("message", text(&warning.message)));
-                    }
+                    members.push(("message", text(&warning.message)));
                     Value::Object(members)
                 }),
             ),
@@ -150,13 +148,11 @@ pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
     let publication = match &value.publication {
         U::Published { current } => obj([("kind", s("published")), ("current", b(*current))]),
         U::NotAttempted { reason } => obj([("kind", s("not_attempted")), ("reason", s(*reason))]),
-        U::NotPublished { reason, message } => {
-            let mut fields = vec![("kind", s("not_published")), ("reason", s(*reason))];
-            if let Some(message) = message {
-                fields.push(("message", text(message)));
-            }
-            Value::Object(fields)
-        }
+        U::NotPublished { reason, message } => obj([
+            ("kind", s("not_published")),
+            ("reason", s(*reason)),
+            ("message", opt(message.as_deref(), text)),
+        ]),
     };
     let preparation = match &value.preparation {
         P::NotReached => kind("not_reached"),
@@ -254,6 +250,7 @@ pub(super) fn stage(value: &crate::jobs::engine::Submission) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jobs::engine as e;
     use crate::submit::clipboard::Clipboard;
 
     #[test]
@@ -297,6 +294,94 @@ mod tests {
             ]))
             .len()
                 <= 768
+        );
+    }
+
+    fn files() -> Vec<e::SubmissionFile> {
+        (0..17)
+            .map(|i| e::SubmissionFile {
+                path: format!("f{i:02}.cpp"),
+                sha256: "0".repeat(64),
+                bytes: 1,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn file_preview_totals_nullable_publication_and_clipboard_messages() {
+        let mut values = Vec::new();
+        for message in [None, Some("publication failed".to_owned())] {
+            let submission = e::Submission {
+                files_pattern: None,
+                tested: false,
+                test_check: None,
+                external_dir: None,
+                id: None,
+                publication: e::SubmissionPublication::NotPublished {
+                    reason: "io",
+                    message,
+                },
+                preparation: e::SubmissionPreparation::Selected,
+                path: None,
+                primary: None,
+                files: files(),
+                inputs_sha256: [0; 32],
+                tool_version: None,
+                judge: None,
+                submit_url: None,
+                clipboard: crate::submit::clipboard::Clipboard::NotRequested,
+            };
+            let value = stage(&submission).unwrap();
+            let mut report = super::super::tests::passing();
+            report.details.submission = Some(Box::new(submission));
+            report.command = crate::report::JobKind::Submit;
+            report.job.kind = crate::report::JobKind::Submit;
+            report.details.fact = None;
+            report.result.verdict = crate::report::JobVerdict::SubmitFailed;
+            report.result.primary_verdict = crate::report::JobVerdict::SubmitFailed;
+            report.details.pre_delivery_exit.code = 8;
+            let encoded = super::super::encode_report_data(&report).unwrap();
+            let mut parsed = super::super::read::read_json(&encoded).unwrap();
+            super::super::read::validate_job_source(&parsed, encoded.len()).unwrap();
+            parsed["submission"]["publication"]
+                .as_object_mut()
+                .unwrap()
+                .remove("message");
+            assert!(super::super::read::validate_job_source(&parsed, encoded.len()).is_err());
+            values.push(value);
+        }
+        let outcome = Outcome {
+            manifest: crate::submit::records::Manifest {
+                files_pattern: None,
+                mapping: vec![],
+                mapping_cap: 0,
+                id: "v-20261124T153012345Z-1a2b3c4d".into(),
+                problem: "local:p".into(),
+                created_at: "2026-11-24T15:30:12.345Z".into(),
+                language: "cpp".into(),
+                files: files(),
+                stage: None,
+            },
+            path: "/workspace/submit".into(),
+            current: true,
+            clipboard: crate::submit::clipboard::Clipboard::Failed {
+                reason: "exit",
+                message: "helper failed".into(),
+            },
+            warnings: vec![crate::submit::copy::Warning {
+                kind: "clipboard",
+                detail: "",
+                message: "clipboard helper failed".into(),
+                paths: 0,
+                first: None,
+            }],
+        };
+        values.push(Value::Verbatim(
+            encode_submit("unix", &outcome, None).unwrap(),
+        ));
+        assert_eq!(
+            encode(&Value::Array(values)),
+            include_bytes!("fixtures/submission_variants.json")
         );
     }
 }

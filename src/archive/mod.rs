@@ -2,6 +2,7 @@
 pub use crate::storage::{ArchiveRootGuard, ArchiveRootLock, resolve_archive_root};
 mod cleanup;
 pub(crate) mod contest;
+mod documents;
 pub(crate) mod maintenance;
 pub mod manifest;
 mod payload;
@@ -655,15 +656,12 @@ fn plan(
             },
         ),
     ]);
-    let document = document(
-        "archive_plan",
+    let document = crate::archive::documents::plan(
         transport::platform(),
-        vec![
-            ("plan", s(&plan_hash)),
-            ("target", target),
-            ("problems", Value::Array(vec![problem])),
-            ("warnings", Value::Array(warnings)),
-        ],
+        s(&plan_hash),
+        target,
+        Value::Array(vec![problem]),
+        Value::Array(warnings),
     )
     .map_err(|e| Error::Internal(e.to_string()))?;
     Ok(Planned {

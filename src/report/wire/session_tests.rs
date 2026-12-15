@@ -555,6 +555,7 @@ pub(super) fn fact_vectors() -> Vec<c::Event> {
         p::UnverifiedReason::Unsupported,
         p::UnverifiedReason::InfoFailed,
         p::UnverifiedReason::Truncated,
+        p::UnverifiedReason::QueryFailed,
     ] {
         facts.push(F::CleanupResult {
             role: Role::I,

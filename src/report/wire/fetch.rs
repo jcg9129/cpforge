@@ -2,10 +2,14 @@
 use super::value::*;
 use crate::{fetch::SelectionOutcome, http::cache::CachedDispatcher};
 
-/// Storage uses colon-separated payloads internally. Keep their meaning in the
+/// Storage uses colon payloads and adapters use limits_unparsed{field}. Keep their meaning in the
 /// four-field wire note; arbitrary I/O diagnostics belong in `detail`.
 pub(crate) fn note(message: &str) -> Value {
-    let (kind, payload) = message.split_once(':').unwrap_or((message, ""));
+    let (kind, payload) = match message {
+        "limits_unparsed{time_ms}" => ("limits_unparsed", "time_ms"),
+        "limits_unparsed{memory_bytes}" => ("limits_unparsed", "memory_bytes"),
+        _ => message.split_once(':').unwrap_or((message, "")),
+    };
     let (kind, payload) = if token(kind).is_ok() {
         (kind, payload)
     } else {

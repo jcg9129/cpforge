@@ -1261,7 +1261,15 @@ List of n items: 2 + Σ items + (n − 1).
   an enum with any data-carrying value is always a tagged object.
 - `[T; ≤n]`: a list bounded by its domain (it cannot exceed n). `[T; n]`: a
   capped list, followed immediately by `<name>_dropped: u32` (`0` when
-  nothing was dropped); which entries are kept is stated per list.
+  nothing was dropped); which entries are kept is stated per list. Submission
+  `files` is an explicit exception: the first 16 entries plus total
+  `files_count`, with no `files_dropped` (submission §9.2).
+- Reserved, no producer in this release: `containment_unavailable`,
+  `supervisor_error.pipe_read`, `supervisor_error.accounting`,
+  `cleanup.unverified.query_failed`, and observer `process_handle`.
+  These retain schema-1 slots for the parked Windows supervisor and future
+  accounting; adding enum values after the freeze requires a new schema.
+  Encoder vectors and independent oracle round trips cover the reservations.
 - Within schema 1 a writer may add members. Removing or renaming a member,
   changing a type or meaning, or adding an enum value is a new schema
   version. Before the first release, schema 1 is still being defined and
@@ -1325,14 +1333,14 @@ stated sum keeps that slack.
 | `tests[]` entry base | the comparison-only entry 2 868, its class widened to 204 (+ 35), `score` set (13 + 22), `validation`, `judges`, `session`, `output_file` null or empty (18 + 12 + 15 + 19), `rerun` null (13; counted in the `session` row when set) | 3 037 (3 015 + null override field 22) | **3 KiB** |
 | **`tests[]` entry** of a shape | base 3 037 + x × 1 KiB + v × `validation` + j × `judges[]` entry + s × `session` + o × (`output_file` 169 − 19) | | **T = 3 KiB + x × 1 KiB + v × 2.5 KiB + j × 11 KiB + s × 19 KiB + o × 192** |
 | **`roles[]` entry** | name field 74 + role, profile, origin 709, build 6 664, capture 13 355 (§4.2 capture plus `content_sha256`), provenance 594, keys | 21 528 | **22 KiB** |
-| judging header without named roles/group rows | prior 119 180 + base-header increase 1 180 + 3 names × 74 + new score metadata (≤ 256) | ≤ 120 838 | |
+| judging header without named roles/group rows | prior 119 180 + base-header increase 1 180 + 3 names × 74 + new score metadata (≤ 256) + inactive run_twice 17 | ≤ 120 855 | |
 | named checker roles | R ≤ 16 used named roles, each entry + comma within 22 KiB | ≤ 22 KiB × R | |
 | group score array | G ≤ 64 static rows, I ≤ N_t selected indices across rows (disjoint), keys/brackets inside header slack | ≤ 5 KiB × G + 12 × I | |
 | **`Submission`** | submission contract §9.2 (16 file entries of 521 dominate) | 16 942 | **17 KiB** (17 408) |
 | `StressDiag` | iteration, seed, role, reason, source, text `nsum(1024)` | 2 401 | |
 | class aggregate | class, count, `first` 66, 16 × `StressDiag` + dropped | 38 631 | |
 | failure run | role, class 1 122, record `Ref` (path ≤ 64) 497 | 1 681 | |
-| failure ref | `fid`, iteration, seed, 3 tokens, `saved` 433 (`not_promoted` with path ≤ 85 and text), 8 × failure run | 14 186 | |
+| failure ref | no child link (prior allowance retained as slack); `fid`, iteration, seed, 3 tokens, `saved` 433 (`not_promoted` with path ≤ 85 and text), 8 × failure run | 14 186 | |
 | **`stress` member** | effective_judge ≤ 128 + 2 tokens, seeds 62, budget 70, stop 80, iterations 144, 3 `u64`, 8 class aggregates 309 057, 20 failure refs 283 741, `failures_dropped`, 8 role timings 1 401, replay 192, `cleanup_failed` (16 × `nsum(256)` + dropped) 10 630, keys | 605 845 | **592 KiB** (606 208) |
 | **`stress_failures` entry** | name `nsum(256)`, state, detail text, `fid`, 4 tokens, iteration, seed, time, binaries | 1 391 | **1.5 KiB** |
 
@@ -1348,9 +1356,9 @@ bytes to a role or judge; judge entries still fit 11 KiB, role entries need
 
 | Document kind | Derivation | Bound |
 |---|---|---|
-| `job_report`, kinds `build`, `test`, `run`, `cmd`, `hook` | base header ≤ 120 838 + target.io 562 + stress/submission null 32 = 121 432 ≤ 128 KiB; add used named roles/group rows and indices; per execution entry + comma ≤ 11 KiB | **B_base = 128 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
-| `job_report`, kind `submit` | base header 121 432 − 4 + Submission 16 942 = 138 370 ≤ 145 KiB; same variable terms | **B_base = 145 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
-| `job_report`, kind `stress` | header prior 162 478 + 1 180 base increase + 5 × 74 names + 256 score metadata = 164 284 ≤ 164 KiB; report 167 936 + 6 × (11 264 + 1) + stress 605 845 + key 10 = 841 381 before the additions of §3.7.2a | **B_S = 2 MiB** (fixed; R = G = I = 0) |
+| `job_report`, kinds `build`, `test`, `run`, `cmd`, `hook` | base header ≤ 120 855 + target.io 562 + stress/submission null 32 = 121 449 ≤ 128 KiB; add used named roles/group rows and indices; per execution entry + comma ≤ 11 KiB | **B_base = 128 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
+| `job_report`, kind `submit` | base header 121 449 − 4 + Submission 16 942 = 138 387 ≤ 145 KiB; same variable terms | **B_base = 145 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
+| `job_report`, kind `stress` | header prior 162 478 + 1 180 base increase + 5 × 74 names + 256 score metadata + inactive run_twice 17 = 164 301 ≤ 164 KiB; report 167 936 + 6 × (11 264 + 1) + stress 605 845 + key 10 = 841 381 before the additions of §3.7.2a | **B_S = 2 MiB** (fixed; R = G = I = 0) |
 | `job_report`, refusal (§4.12) | header members a refusal can carry (job, workspace, problem, result, 24 warnings, events, timing, persistence) + refusal (class, error with `nsum(256)`, 64 × 1 237 + dropped) | prior 103 966 + 2 × 26 = 104 018 ≤ **104 KiB** |
 | `capture_manifest` (§4.2) | exact size computed before it is written | exact |
 | `event_stream` | header line: a few tokens and `cpf_version` (< 400); each event line: max of `run_finished` (summary + 99) 8 848, `iteration_run_finished` (summary + 124) 8 873, `output_chunk` (4 096 bytes → 5 464 base64 + 157) 5 621, with an `irid` 5 656, others ≤ 400; final envelope: the embedded document's bound + 28 (29 with the line feed) | **9 KiB** per line; final envelope B + 28 or B_S + 28 |
@@ -2119,7 +2127,7 @@ cumulative over the job.
   (`lock_busy`, `exists`, `cross_filesystem`, `unsupported`,
   `problem_changed`, `path_blocked`, `io`; `path` job-relative
   `failures/<id>` ≤ 87, where the staged directory stays),
-  `{"kind":"not_saved","reason":token}` (`cap`, `retention_budget`, `io`,
+  `{"kind":"not_saved","reason":token}` (`retention_budget`, `io`,
   `manifest_too_large`, `resources_held`, `replay`).
 - `FailureRun`: `{role: token, class: object?, record: Ref?}`: the run's
   §2.2 class (`null` without a record) and its persisted `record.json`
@@ -2254,12 +2262,14 @@ bounded records in storage. `attempts` counts admitted attempts only.
 `from.size` / `to.size` are generator size arguments; their bytes are
 actual captured input lengths, not claims of complexity.
 Search iteration/runs/class/timing counters exclude attempts; shrink
-records/events supply their usage separately. FailureRef gains
-`original: fid?` (null except shrunk child) and a best ref may name
-`shrink/<n>.<role>/record.json` (≤64). FailureRun lists and role timings
+records/events supply their usage separately. A shrunk child is reported
+only through `stress.shrink`, never as a second search `FailureRef`
+(stress §8.1). `FailureRef` has no `original` member; best-attempt records
+are located through `shrink.best_attempt` and `shrink.summaries`.
+FailureRun lists and role timings
 increase to ≤10 for two-pass. `fid` now allows the one `-s` suffix, max80.
 Ordinary stress replay gains `requested: fid, resolved: fid` because base
-id selection can prefer its shrunk sibling. A shrunk child's File/Build
+id selection can prefer its shrunk sibling. A shrunk child's saved manifest File/Build
 rows are its own, never assumed to share files with the original.
 
 **Playback.** Add required top-level `replay: object?`, null except
@@ -3995,6 +4005,7 @@ capped list followed by `<name>_dropped`, `[T; ≤n]` a bounded list.
 | `event_stream` (header line), then event envelopes and the final `report` envelope | job commands with `--events` | never | §7 | 9 KiB per line; final envelope bound + 28 |
 | `error` | non-job commands that fail in machine mode | never | §4.12 | 80 KiB |
 | `config_show` | `cpf config show --json` | never | C §10 | none |
+| `cache_clear` | `cpf cache clear --json` | never | §4.16 | 256 B |
 | `status` | `cpf status --json` | never | §6.1 | none |
 | `ls` | `cpf ls --json` (also `--archived`, `--contests`) | never | §6.1 | none |
 | `search` | `cpf search --json` | never | §6.1 | none |
@@ -4026,7 +4037,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
 `hook`, `stress`, `submit_prep`), `job`, `workspace`, `problem`, `target`,
 `capture`, `fingerprints`, `build`, `roles`, `executions`, `tests`,
 `aggregates`, `result`, `fact`, `submission`, `hooks` + `hooks_dropped`,
-`warnings` + `warnings_dropped`, `events`, `timing`, `refusal`, `stress`,
+`warnings` + `warnings_dropped`, `events`, `timing`, `refusal`, `stress`, `replay` (§4.16),
 `persistence` (stdout document and final envelope only).
 
 - `job` (§4.2): `id`, `dir`, `sequence` {`epoch`, `n`}, `kind` (job kinds
@@ -4035,10 +4046,10 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
 - `capture` and the capture manifest (§4.2): `check`, `sources` +
   dropped, `support_files` + dropped, `counts` {`sources`,
   `support_files`}, `bytes`, `lists_sha256`, `manifest`; manifest members
-  `job`, `check`, `sources`, `support_files`, `lists_sha256`, `roles`
-  [{`role`, `files`}]. `Check`: `checked`, `unchecked{reasons}` (reason
+  `job`, `outputs` (§4.16), `check`, `sources`, `support_files`, `lists_sha256`, `roles`
+  [{`role`, `name`, `files`}]. `Check`: `checked`, `unchecked{reasons}` (reason
   `shell_stage`).
-- `target` (§4.3): `name`, `language`, `profile`, `build_free`,
+- `target` (§4.3): `kind` (`program`, `files`), `pattern`, `name`, `language`, `profile`, `build_free`,
   `compare`, `check`, `io`, `run_deadline` {`us`, `source`: `configured`,
   `derived`, `default`, `cli`}, `published_limits` {`time_ms`,
   `memory_bytes`}, `local_limits`. `compare`: `tokens`, `exact`, `lines`,
@@ -4050,7 +4061,8 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `display` (`cpf`, `judge_cf`), `interactive` {`checking` (`interactor`,
   `checker`, `interactor_checker`), `mode` (`relay`, `direct`), `idle_us`,
   `early_reader_close`, `interactor_allowance_us`, `peer_allowance_us`,
-  `solution_seed`, `interactor_seed` (`none`, `env`, `argv`)}. `io`
+  `solution_seed`, `interactor_seed` (`none`, `env`, `argv`)},
+  `run_twice` {`bridge`, `checker_run1`} (nullable). `io`
   {`input`, `output`, `stdin` (`null_device`, `test_input`)}.
   `LocalLimit`: `kind` (`address_space`, `job_commit`, `cgroup_memory`,
   `sampled_memory`, `cgroup_pids`, `cpu_time`), `configured`,
@@ -4058,7 +4070,8 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `sampled_phys_footprint`, `cgroup_pids_max`, `rlimit_cpu`),
   `effective_soft`, `effective_hard`, `swap` (`zero`, `not_limited`, null), `outer` (`none`, `known{bytes}`, `unknown`).
 - `fingerprints`: `source`, `tests`, `judge`.
-- `build` (§4.4): `execution`, `build_id`, `output_root`, `result`,
+- `build` (§4.4): `execution`, `build_id`, `cache` {`hit`, `key`, `source_job`},
+  `artifact_digest` {`kind` (`file`, `tree`), `sha256`, `bytes`}, `output_root`, `result`,
   `artifacts` + dropped. `BuildResult`: `skipped{reason}`
   (`build_not_succeeded`, `admission_closed`, `submit_not_succeeded`),
   `succeeded`, `cancelled`, `infrastructure{causes, causes_dropped}`,
@@ -4067,17 +4080,18 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   names_dropped}`, `generated_program_invalid{name, reason}`,
   `output_too_large{bytes, cap}`.
 - `roles[]` (§4.4): `role` (`checker`, `validator`, `interactor`,
-  `generator`, `brute`), `name` (ident or null), `profile` (`testlib`, `simple`, `null`),
+  `generator`, `brute`, `bridge`), `name` (ident or null), `profile` (`testlib`, `simple`, `null`),
   `origin` (`built{language, entry}`, `prebuilt{program}`), `build`,
   `capture` (as `capture` without `manifest`, plus `content_sha256`),
   `provenance` (`built{header}`, `declared`). `Header`:
   `candidate{path, sha256, pinned}`, `not_identified{reason}` (`none`,
   `ambiguous`, `not_beside_sources`, `angle_include`), `not_applicable`.
 - `executions[]` (§4.5): `index`, `stage` (`build`, `run`, `command`,
-  `hook`, `checker`, `validator`, `interactor`, `submit`,
+  `hook`, `checker`, `validator`, `interactor`, `bridge`, `submit`,
   `submit_probe`), `role` (`build`, `test{test}`, `command{test,
   iteration}`, `raw`, `hook{name, trigger}`, `role_build{role}`,
-  `checker{test}`, `validator{test}`, `interactor{test}`, `submit`,
+  `checker{test}`, `validator{test}`, `interactor{test}`, `bridge{test}`,
+  `test{test, pass}` (two-pass), `submit`,
   `submit_probe`), `coverage` (`started`, `transferred`,
   `not_started{reason}`, `skipped{reason}`, `admitted`), `run`,
   `program`, `spec`, `record`, `summary`, `class`, `invariant`
@@ -4139,11 +4153,11 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `cwd_unmeasured_timeout`, `cwd_unmeasured_io`, `cwd_unmeasured_cancelled`
   (S §6.4; diagnostic only; at most one unmeasured reason and no simultaneous
   `cwd_overflow` or non-null `cwd_overflow_bytes`).
-- `tests[]` (§4.6): `id`, `origin` (`sample`, `custom`, `stress`,
+- `tests[]` (§4.6): `id`, `solution`, `passes` {`run1`, `bridge`, `run2`}, `origin` (`sample`, `custom`, `stress`,
   `imported`), `answer` (`absent`, `empty`, `present`), `input_sha256`,
   `answer_sha256`, `executions` {`first`, `count`}, `class`, `check`,
-  `diagnostic`, `verdict`, `score`, `validation`, `judges`, `session`, `check_override`,
-  `rerun` {`of_job`, `of_index`, `of_test`, `reproduced?`}, `output_file`. Check: `passed`, `failed{fail: wrong_answer, reason,
+  `diagnostic`, `verdict`, `score`, `validation`, `judges`, `session`,
+  `rerun` {`of_job`, `of_index`, `of_test`, `reproduced?`}, `check_override`, `output_file`. Check: `passed`, `failed{fail: wrong_answer, reason,
   diag}`, `unchecked{reason}` (`no_answer`, `checking_unverified`,
   `checking_interrupted`), `checker_failed{class: test_data_error, reason:
   invalid_answer, diag}`, `check_error{os_error}`, `not_admitted{reason}`
@@ -4168,7 +4182,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `out_of_range` {`index`, `o`}, `invalid_answer` {`index`, `a`},
   `incomplete_output`; `Item` {`offset`, `line`, `col`, `excerpt`,
   `truncated`}; `F` {`text`, `bits`}; `u64`/`u128` as decimal strings.
-  Test verdicts (§2.5): `passed`,
+  Test verdicts (§2.5): `passed`, `output_rejected{reason}`,
   `wrong_answer`, `unchecked`, `checker_failed`, `wall_deadline`,
   `output_budget`, `memory_limit`, `cpu_time_limit`, `signal`, `nonzero_exit`, `cancelled`,
   `infrastructure`, `not_run{reason}`, `internal_error{invariant}` (with
@@ -4176,7 +4190,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `session_limit`, `idle`. `judge_failed.class`: `declared_fail`,
   `protocol_unsupported`, `report_invalid`, `artefact_invalid`,
   `crashed`, `test_data_error`; `.role`: `checker`, `validator`,
-  `interactor`; `.reason`: `declared_fail`, `exit_unsupported`,
+  `interactor`, `bridge`; `.reason`: `declared_fail`, `exit_unsupported`,
   `outcome_unsupported`, `points_not_enabled`, `outside_authority`,
   `report_missing`, `report_not_regular`, `report_unreadable`,
   `report_too_large`, `report_undecodable`, `report_malformed`,
@@ -4210,7 +4224,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `delivery_incomplete`, `unread` (`none`, `unknown`), `queue_bytes`,
   `queue_records`, `end` (`eof`, `sink_gone`, `teardown`)), `transcript`
   (`complete{dir}`, `gapped{dir, gaps, dropped_records, dropped_bytes}`,
-  `failed{error, at_offset}`, `unavailable`, `removed`), `seeds`
+  `failed{error, at_offset}`, `unavailable`, `removed`; every variant has nullable `format`), `seeds`
   {`solution`, `interactor`: `none`, `env{value}`, `argv{value}`},
   `early_reader_close`, `sigpipe_normalised`, `timing` {`elapsed_us`,
   `solution_cpu_us`, `interactor_cpu_us`}, `idle` {`limit_us`,
@@ -4235,7 +4249,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `pre_delivery_exit` {`code`, `reraise` (`sigint`, `sigterm`, `null`)},
   `counts` {`primary`, `hooks` (`Cov`: `planned`, `started`,
   `not_started`, `transferred`, `skipped`, `admitted`, `invalid`),
-  `tests`, `by_verdict` (one `u32` per §2.5 token, 18 members),
+  `tests`, `by_verdict` (one `u32` per §2.5 token, 19 members),
   `by_class` (one per §2.2 class token, `skipped`, `unknown`)},
   `internal` {`invariant`, `locus` (`job`, `build`, `execution{index}`,
   `test{test}`, `phase{phase}`), `message`}, `score` (`points{aggregation,
@@ -4245,7 +4259,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   (`min`, `mean`), `requires`, `tests` (selected u32 indices), `state`
   (`full`, `partial`, `zero`, `blocked`, `incomplete`), optional `value`;
   selection `complete`/`partial`, null without groups.
-  Job verdicts (§2.7, §2.14): `internal_error`, `infrastructure`,
+  Job verdicts (§2.7, §2.14): `diagnostic`, `output_rejected`, `internal_error`, `infrastructure`,
   `cancelled`, `submit_version_mismatch`, `submit_failed`,
   `build_failed`, `wall_deadline`, `session_limit`, `idle`,
   `output_budget`, `memory_limit`, `cpu_time_limit`, `signal`, `nonzero_exit`, `checker_failed`,
@@ -4266,7 +4280,7 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `artifact_invalid{reason, path}`: `not_regular`, `name`, `empty`,
   `too_many`, `too_large`, `submit_file_missing`, `provided_collision`,
   `source_missing`, `manifest_too_large`; `not_reached`), `path`,
-  `primary`, `files` [{`path`, `sha256`, `bytes`}; 16] + dropped,
+  `primary`, `files` [{`path`, `sha256`, `bytes`}; first 16],
   `files_count`, `bytes`, `inputs_sha256`, `tested`, `tool_version`
   (`pinned{line}`, `mismatch{line}`, `unpinned`), `judge`, `submit_url`,
   `clipboard` (`not_requested`, `copied`, `skipped{reason}`:
@@ -4305,12 +4319,13 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `infrastructure`, `internal`), `error` {`kind`, `message`, `path`},
   `diagnostics` [`Diagnostic` {`file`, `key`, `line`, `col`, `message`};
   64] + dropped.
-- `stress` (§4.14): `mode` (`search`, `replay`, `replay_binaries`),
-  `shape` (`batch`, `interactive`), `seeds` {`start`, `last`}, `budget`
+- `stress` (§4.14): `mode` (`search`, `replay`, `replay_binaries`, `replay_transcript`),
+  `shrink` (§4.16), `effective_judge` {`kind`, `overrides_ignored`, `groups_applicable`},
+  `shape` (`batch`, `interactive`, `run_twice`), `seeds` {`start`, `last`}, `budget`
   {`iterations`, `time_us`}, `stop` {`reason`: `cancelled`,
   `build_failed`, `failure`, `infrastructure`, `admission_closed`,
   `cleanup_failed`, `iterations`, `time_budget`, `counter_limit`,
-  `replay`; `iteration`}, `iterations` {`admitted`, `retired`, `saved`,
+  `replay`, `replay_transcript`; `iteration`}, `iterations` {`admitted`, `retired`, `saved`,
   `promoted`, `not_saved`}, `runs`, `captured_bytes`, `binaries_bytes`,
   `classes` [`ClassAggregate`; ≤8] (`class`: `passed`,
   `generator_failure`, `validator_failure`, `oracle_failure`,
@@ -4322,15 +4337,16 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `seed`, `class`, `role`, `reason`, `saved` (`promoted{path,
   binaries}`: `all`, `partial`, `none`; `not_promoted{reason, path,
   message}`: `lock_busy`, `exists`, `cross_filesystem`, `unsupported`,
-  `problem_changed`, `path_blocked`, `io`; `not_saved{reason}`: `cap`,
+  `problem_changed`, `path_blocked`, `io`; `not_saved{reason}`:
   `retention_budget`, `io`, `manifest_too_large`, `resources_held`,
-  `replay`), `runs` [`FailureRun` {`role`, `class`, `record`}; ≤8]),
+  `replay`), `runs` [`FailureRun` {`role`, `class`, `pass`, `record`}; ≤10]),
   `timing` [`RoleTiming` {`role`, `runs`, `wall_us` {`min`, `max`,
-  `total`}}; ≤8], `replay` {`of`, `original_class`, `reproduced`,
+  `total`}}; ≤10], `replay` {`of`, `requested`, `resolved`, `original_class`, `reproduced`,
   `from_input`, `binaries`}, `cleanup_failed` {`paths` + dropped}. Run
   roles (stress contract §3.1): `generator`, `validator`, `brute`,
   `candidate`, `checker`, `brute_interactor`, `brute_checker`,
-  `candidate_interactor`, `candidate_checker`; deciding role also
+  `candidate_interactor`, `candidate_checker`, `brute_run1`, `brute_bridge`,
+  `brute_run2`, `candidate_run1`, `candidate_bridge`, `candidate_run2`; deciding role also
   `none`; reasons: stress contract §4.
 - `persistence` (§4.11): `report` (`published{path}`, `failed{error}`,
   `not_attempted{reason: refusal}`), `durability` (`ok`, `uncertain`,
@@ -4548,7 +4564,7 @@ nullability; it extends, rather than replaces, the preceding lists:
   Diag, reason-bearing missing WA and output_rejected verdict; result
   by_verdict.output_rejected.
 - Stress `shrink` including publication, requested/resolved replay ids,
-  failure original link, ten failure runs/timings; replay_transcript mode
+  child publication through `stress.shrink`, ten failure runs/timings; replay_transcript mode
   and stop, null budgets/zero iteration counters in that diagnostic mode.
 - Top-level replay and diagnostic result, all byte-outcome tokens, source
   ids including required S run (`rid` for job, `irid` for failure),

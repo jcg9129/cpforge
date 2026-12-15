@@ -805,6 +805,8 @@ pub fn encode_fingerprint_comparator(compare: &crate::config::Comparator) -> Res
 #[cfg(test)]
 mod bounds;
 #[cfg(test)]
+mod conformance_tests;
+#[cfg(test)]
 mod io_tests;
 #[cfg(test)]
 mod judging_tests;

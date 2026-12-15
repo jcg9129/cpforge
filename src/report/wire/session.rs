@@ -308,6 +308,7 @@ fn read_cleanup(v: &Json) -> Result<p::Cleanup> {
                 "unsupported" => p::UnverifiedReason::Unsupported,
                 "info_failed" => p::UnverifiedReason::InfoFailed,
                 "truncated" => p::UnverifiedReason::Truncated,
+                "query_failed" => p::UnverifiedReason::QueryFailed,
                 _ => return Err(Error("unknown cleanup reason")),
             },
         },
