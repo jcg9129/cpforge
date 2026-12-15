@@ -423,7 +423,8 @@ pub struct CheckConfig {
     pub scoring: Scoring,
     pub display: DisplayProfile,
     pub interactive: Option<InteractiveConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Nullable and always present on the wire (report §4.16).
+    #[serde(default)]
     pub run_twice: Option<RunTwiceConfig>,
 }
 impl Default for CheckConfig {

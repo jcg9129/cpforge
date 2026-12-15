@@ -188,7 +188,11 @@ fn missing_helper_and_absent_display_are_warnings() {
     assert_eq!(doc["submission"]["clipboard"], clipboard);
     assert_eq!(
         doc["warnings"],
-        serde_json::json!([{"kind":"clipboard", "outcome":clipboard}])
+        serde_json::json!([{
+            "kind":"clipboard",
+            "outcome":clipboard,
+            "message":"clipboard unavailable: tool_missing"
+        }])
     );
     #[cfg(target_os = "linux")]
     {
