@@ -778,6 +778,9 @@ async fn read(
         }
         match result {
             ReadResult::Data(n) => {
+                if let Some(events) = &state.events {
+                    events.observed(stream, &buffer[..n]);
+                }
                 let before = state.record.observed;
                 let Some(observed) = before.checked_add(n as u64) else {
                     state.loss(CaptureLoss::PipeRead(0));
@@ -821,6 +824,9 @@ async fn read(
                 }
             }
             ReadResult::Eof => {
+                if let Some(events) = &state.events {
+                    events.observed(stream, &[]);
+                }
                 state.record.eof = true;
                 break;
             }

@@ -1461,6 +1461,15 @@ impl Root {
         self.outcome().timing.create_end
     }
 
+    pub(in crate::supervisor) fn playback_start(&mut self, events: super::EventSender) -> Instant {
+        self.captures.as_ref().unwrap().set_events(Some(events));
+        self.outcome().timing.create_end
+    }
+
+    pub(in crate::supervisor) fn session_output_budget(&self) -> Option<super::Stream> {
+        *self.captures.as_ref().unwrap().budget_receiver().borrow()
+    }
+
     pub(in crate::supervisor) async fn session_observe(
         &mut self,
         wall: Duration,

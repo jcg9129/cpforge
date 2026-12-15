@@ -1603,6 +1603,8 @@ if __name__ == "__main__":
     verify()
     from transcript_oracle import verify as verify_transcripts
     verify_transcripts()
+    from playback_oracle import verify as verify_playback
+    verify_playback()
     from two_pass_stress_oracle import verify as verify_two_pass_stress
     verify_two_pass_stress()
     verify_two_pass_stress_bounds()

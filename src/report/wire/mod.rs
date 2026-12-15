@@ -21,6 +21,9 @@ mod judging;
 mod ls;
 mod model;
 mod native;
+mod playback;
+pub use playback::{encode_transcript_replay, read_transcript_replay};
+pub(crate) use session::read_status as read_termination;
 pub mod read;
 mod roles;
 mod run;
@@ -48,7 +51,6 @@ pub use native::{
 };
 pub use run::{encode_run_summary, ntstatus_name};
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn transcript_termination(status: crate::supervisor::Termination) -> value::Value {
     run::status(status).expect("valid raw termination")
 }

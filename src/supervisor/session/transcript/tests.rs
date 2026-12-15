@@ -3,6 +3,7 @@ use super::*;
 fn transport(capacity: usize) -> ([Direction; 2], mpsc::Receiver<Message>) {
     let (queue, receiver) = mpsc::sync_channel(capacity);
     let shared = Arc::new(Mutex::new(Sequencer {
+        mode: TranscriptMode::Session,
         queue: Some(queue),
         failure: Arc::new(OnceLock::new()),
         stats: std::array::from_fn(|_| TranscriptStatistics::default()),
@@ -270,4 +271,33 @@ fn nonblocking_read_and_observation_commit_share_the_transport_lock() {
     assert_eq!(events[0]["bytes"], 4);
     assert_eq!(events[2]["s_observed"], "4");
     assert_eq!(events[2]["s_delivered"], "0");
+}
+
+#[test]
+fn playback_completes_with_one_solution_exit_and_no_invented_interactor() {
+    let ([s, i], receiver) = transport(16);
+    s.shared.lock().unwrap().mode = TranscriptMode::Playback;
+    s.observed(b"answer");
+    i.observed(b"input");
+    i.write(|| Ok(5)).unwrap();
+    i.observed(&[]);
+    i.close("eof", || {});
+    s.observed(&[]);
+    s.close("teardown", || {});
+    assert!(!s.shared.lock().unwrap().complete());
+    root(
+        &s,
+        Role::S,
+        crate::supervisor::Termination::Exited { code: 0 },
+    );
+    assert!(s.shared.lock().unwrap().complete());
+    let events: Vec<_> = receiver.try_iter().map(event).collect();
+    let exits: Vec<_> = events
+        .iter()
+        .filter(|event| event["kind"] == "root_exit")
+        .collect();
+    assert_eq!(exits.len(), 1);
+    assert_eq!(exits[0]["side"], "solution");
+    s.shared.lock().unwrap().mode = TranscriptMode::Session;
+    assert!(!s.shared.lock().unwrap().complete());
 }

@@ -189,7 +189,19 @@ impl JobInputs<'_> {
         relative: &Path,
         reader: &mut impl Read,
     ) -> Result<FrozenFile, InputsError> {
-        let result = self.copy_inner(relative, reader);
+        let result = self.copy_inner(relative, reader, None);
+        self.finish(result)
+    }
+
+    /// Freeze a verified, bounded source with its entire exact length reserved
+    /// before any destination is created. Short or growing readers fail closed.
+    pub(crate) fn copy_exact(
+        &self,
+        relative: &Path,
+        reader: &mut impl Read,
+        bytes: u64,
+    ) -> Result<FrozenFile, InputsError> {
+        let result = self.copy_inner(relative, reader, Some(bytes));
         self.finish(result)
     }
 
@@ -197,6 +209,7 @@ impl JobInputs<'_> {
         &self,
         relative: &Path,
         reader: &mut impl Read,
+        exact: Option<u64>,
     ) -> Result<FrozenFile, InputsError> {
         self.ensure_active()?;
         if relative.as_os_str().is_empty()
@@ -209,6 +222,10 @@ impl JobInputs<'_> {
             })
             .into());
         }
+        let mut exact_reservation = exact
+            .map(|bytes| self.job.budget.reserve(bytes))
+            .transpose()
+            .map_err(InputsError::Budget)?;
         let relative = Path::new("inputs").join(relative);
         // Check from the job root, including inputs itself, before creating any
         // parent. Stable structural ancestors are the storage contract's premise.
@@ -232,11 +249,19 @@ impl JobInputs<'_> {
             };
             // Never trust an initial metadata length: a source may keep growing.
             // No allocation occurs before reserving this entire chunk.
-            let mut reservation = self
-                .job
-                .budget
-                .reserve(count as u64)
-                .map_err(InputsError::Budget)?;
+            let mut reservation = if let Some(reservation) = &mut exact_reservation {
+                reservation.split(count as u64).ok_or_else(|| {
+                    StorageError::io(
+                        &path,
+                        io::Error::other("verified input grew beyond its exact length"),
+                    )
+                })?
+            } else {
+                self.job
+                    .budget
+                    .reserve(count as u64)
+                    .map_err(InputsError::Budget)?
+            };
             let (written, result) = write_chunk(&mut file, &buffer[..count], &mut hash);
             // A failed write can still leave bytes. Retain every successful
             // write, releasing only unused headroom; partial files stay for prune.
@@ -248,6 +273,13 @@ impl JobInputs<'_> {
             len = len
                 .checked_add(written as u64)
                 .expect("copy length fits the shared budget");
+        }
+        if exact.is_some_and(|bytes| len != bytes) {
+            return Err(StorageError::io(
+                &path,
+                io::Error::other("verified input is shorter than its exact length"),
+            )
+            .into());
         }
         Ok(FrozenFile {
             path,
@@ -427,6 +459,73 @@ mod tests {
         assert_eq!(fs::read(job.dir.join("inputs/partial.in")).unwrap(), b"abc");
         assert_eq!(job.budget.usage().retained, before + 3);
         assert_eq!(job.budget.usage().reserved, 0);
+    }
+
+    #[test]
+    fn exact_copy_reserves_before_creation_and_hashes_written_bytes() {
+        let fixture = Fixture::new();
+        let job = fixture.job();
+        let before = job.budget.usage().retained;
+        let copy = job
+            .inputs()
+            .copy_exact(
+                &Path::new("transcript").join("meta.json"),
+                &mut &b"abc"[..],
+                3,
+            )
+            .unwrap();
+        assert_eq!(copy.len, 3);
+        assert_eq!(copy.sha256, <[u8; 32]>::from(Sha256::digest(b"abc")));
+        assert_eq!(fs::read(copy.path).unwrap(), b"abc");
+        assert_eq!(job.budget.usage().retained, before + 3);
+        assert_eq!(job.budget.usage().reserved, 0);
+
+        let unavailable = job.budget.limit() - job.budget.usage().retained + 1;
+        assert!(matches!(
+            job.inputs().copy_exact(
+                &Path::new("transcript").join("events.jsonl"),
+                &mut &b""[..],
+                unavailable,
+            ),
+            Err(InputsError::Budget(_))
+        ));
+        assert!(
+            !job.dir
+                .join("inputs")
+                .join("transcript")
+                .join("events.jsonl")
+                .exists()
+        );
+        assert_eq!(job.budget.usage().reserved, 0);
+    }
+
+    #[test]
+    fn exact_copy_rejects_short_and_growing_readers_and_accounts_partial_files() {
+        for (extra, exact, retained) in [(b"".as_slice(), 4, 3), (b"defg".as_slice(), 3, 3)] {
+            let fixture = Fixture::new();
+            let job = fixture.job();
+            let before = job.budget.usage().retained;
+            let mut reader = GrowingReader {
+                original: io::Cursor::new(b"abc".to_vec()),
+                extra: io::Cursor::new(extra.to_vec()),
+            };
+            assert!(matches!(
+                job.inputs()
+                    .copy_exact(Path::new("exact.bin"), &mut reader, exact),
+                Err(InputsError::Storage(_))
+            ));
+            assert_eq!(
+                fs::read(job.dir.join("inputs").join("exact.bin")).unwrap(),
+                b"abc"
+            );
+            assert_eq!(job.budget.usage().retained, before + retained);
+            assert_eq!(job.budget.usage().reserved, 0);
+            assert!(matches!(
+                job.inputs()
+                    .copy_exact(Path::new("retry.bin"), &mut &b""[..], 0),
+                Err(InputsError::Failed)
+            ));
+        }
     }
 
     #[test]

@@ -41,6 +41,7 @@ pub(crate) mod recovery;
 pub(crate) mod stress_failures;
 pub(crate) mod submit_external;
 mod sys;
+pub mod transcripts;
 pub(crate) mod trash;
 mod walk;
 

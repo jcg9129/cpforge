@@ -4,6 +4,7 @@ pub use order::order_wakeup;
 pub(crate) use order::role_closed;
 mod record;
 pub use record::*;
+pub mod playback;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod relay;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -18,6 +19,11 @@ use std::{path::PathBuf, time::Duration};
 pub enum SessionMode {
     Relay,
     Direct,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranscriptMode {
+    Session,
+    Playback,
 }
 /// Job-owned reservations follow the physical root through transferred cleanup.
 pub struct SessionResources {
@@ -612,8 +618,13 @@ mod unix {
         }
         let (mut transcript_writer, directions) = match transcript_files {
             Some(files) => {
-                let (writer, directions) =
-                    transcript::Writer::start(files, started, spec.idle, &spec.transcript_test);
+                let (writer, directions) = transcript::Writer::start(
+                    files,
+                    started,
+                    spec.idle,
+                    TranscriptMode::Session,
+                    &spec.transcript_test,
+                );
                 (Some(writer), directions)
             }
             None => (None, [None, None]),

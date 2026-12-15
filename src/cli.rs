@@ -144,6 +144,8 @@ pub enum Command {
     Test {
         #[command(flatten)]
         cache: CacheArgs,
+        #[command(flatten)]
+        playback: TestPlaybackArgs,
         /// Rerun eligible failed sessions with their recorded seeds.
         #[arg(long, value_parser = job_id)]
         rerun: Option<String>,
@@ -440,12 +442,18 @@ pub struct StressArgs {
     #[arg(long, conflicts_with = "replay_binaries")]
     pub profile: Option<String>,
     /// Validated as for `cpf test` (a configuration error, not a usage error).
-    #[arg(long, allow_hyphen_values = true, conflicts_with = "replay_binaries")]
+    #[arg(long, allow_hyphen_values = true)]
     pub deadline: Option<String>,
     #[arg(long, value_parser = failure_id, conflicts_with = "replay_binaries")]
     pub replay: Option<String>,
-    #[arg(long, value_parser = failure_id)]
-    pub replay_binaries: Option<String>,
+    #[arg(long, value_parser = failure_id, num_args = 0..=1)]
+    pub replay_binaries: Option<Option<String>>,
+    /// Play the saved candidate transcript against one diagnostic solution run.
+    #[arg(long, value_parser = failure_id, conflicts_with_all = ["replay", "seed", "iterations", "time", "keep_going", "shrink", "shrink_attempts", "shrink_time"])]
+    pub replay_transcript: Option<String>,
+    /// Feed recorded successful input prefixes without output-byte gates.
+    #[arg(long, requires = "replay_transcript")]
+    pub eager: bool,
     #[arg(long, value_parser = seed, conflicts_with_all = ["replay", "replay_binaries"])]
     pub seed: Option<u64>,
     #[arg(long, value_parser = iteration_budget, conflicts_with_all = ["replay", "replay_binaries"])]
@@ -464,6 +472,75 @@ pub struct StressArgs {
     pub machine: MachineArgs,
     #[command(subcommand)]
     pub command: Option<StressCommand>,
+}
+
+/// Validated command policy shared by the two transcript selectors.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranscriptPlayback {
+    pub selector: String,
+    pub preserved: bool,
+    pub eager: bool,
+}
+
+#[derive(Clone, Debug, Default, Args)]
+pub struct TestPlaybackArgs {
+    /// Play a retained failed session, selected by job/test or job/solution-run.
+    #[arg(long, value_parser = transcript_selector, conflicts_with_all = ["rerun", "cases"])]
+    pub replay_transcript: Option<String>,
+    /// Use the retained solution program with current run stages and limits.
+    #[arg(long, requires = "replay_transcript", conflicts_with = "profile")]
+    pub replay_binaries: bool,
+    /// Feed recorded successful input prefixes without output-byte gates.
+    #[arg(long, requires = "replay_transcript")]
+    pub eager: bool,
+}
+impl TestPlaybackArgs {
+    pub fn request(&self) -> Option<TranscriptPlayback> {
+        self.replay_transcript
+            .as_ref()
+            .map(|selector| TranscriptPlayback {
+                selector: selector.clone(),
+                preserved: self.replay_binaries,
+                eager: self.eager,
+            })
+    }
+}
+impl StressArgs {
+    /// The optional value preserves ordinary stress syntax. Its interpretation
+    /// depends on the transcript selector, independent of argument order.
+    pub fn validate_playback(&self) -> Result<(), clap::Error> {
+        let invalid = if self.replay_transcript.is_some() {
+            self.replay_binaries.as_ref().is_some_and(Option::is_some)
+        } else {
+            matches!(self.replay_binaries, Some(None))
+                || (self.replay_binaries.is_some() && self.deadline.is_some())
+        };
+        if invalid {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                "use valueless --replay-binaries with --replay-transcript; ordinary stress --replay-binaries requires a failure id and conflicts with --deadline",
+            ));
+        }
+        Ok(())
+    }
+    pub fn playback_request(&self) -> Option<TranscriptPlayback> {
+        self.replay_transcript
+            .as_ref()
+            .map(|selector| TranscriptPlayback {
+                selector: selector.clone(),
+                preserved: self.replay_binaries.is_some(),
+                eager: self.eager,
+            })
+    }
+}
+
+fn transcript_selector(value: &str) -> Result<String, String> {
+    let (job, suffix) = value
+        .split_once('/')
+        .ok_or_else(|| "expected <job>/<test-id> or <job>/<run-id>".to_owned())?;
+    job_id(job)?;
+    identifier(suffix)?;
+    Ok(value.to_owned())
 }
 #[derive(Debug, Subcommand)]
 pub enum StressCommand {
@@ -777,6 +854,142 @@ mod tests {
     #[test]
     fn clap_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    fn stress_args(args: &[&str]) -> Result<StressArgs, clap::Error> {
+        let cli = Cli::try_parse_from(args)?;
+        let Some(Command::Stress(args)) = cli.command else {
+            panic!("expected stress")
+        };
+        args.validate_playback()?;
+        Ok(args)
+    }
+
+    #[test]
+    fn transcript_modifiers_preserve_ordinary_stress_binary_selector_syntax() {
+        let failure = "f-0123456789abcdef0123456789abcdef-0-0";
+        let args = stress_args(&["cpf", "stress", "--replay-binaries", failure]).unwrap();
+        assert_eq!(args.replay_binaries, Some(Some(failure.into())));
+        assert!(args.playback_request().is_none());
+        for extra in [
+            &[
+                "--replay-transcript",
+                failure,
+                "--replay-binaries",
+                "--eager",
+            ][..],
+            &[
+                "--eager",
+                "--replay-binaries",
+                "--replay-transcript",
+                failure,
+            ][..],
+        ] {
+            let mut argv = vec!["cpf", "stress"];
+            argv.extend_from_slice(extra);
+            let args = stress_args(&argv).unwrap();
+            assert_eq!(args.replay_binaries, Some(None));
+            assert_eq!(
+                args.playback_request(),
+                Some(TranscriptPlayback {
+                    selector: failure.into(),
+                    preserved: true,
+                    eager: true,
+                })
+            );
+        }
+        assert!(
+            stress_args(&[
+                "cpf",
+                "stress",
+                "--replay-transcript",
+                failure,
+                "--replay-binaries",
+                "--deadline",
+                "2s"
+            ])
+            .is_ok()
+        );
+        for extra in [
+            &["--replay-binaries"][..],
+            &["--replay-binaries", failure, "--deadline", "2s"][..],
+            &["--replay-binaries", failure, "--replay-transcript", failure][..],
+            &["--replay-transcript", failure, "--replay-binaries", failure][..],
+            &[
+                "--replay-transcript",
+                failure,
+                "--replay-binaries",
+                "--profile",
+                "fast",
+            ][..],
+            &["--eager"][..],
+        ] {
+            let mut argv = vec!["cpf", "stress"];
+            argv.extend_from_slice(extra);
+            assert!(stress_args(&argv).is_err(), "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn transcript_playback_conflicts_with_search_rerun_cases_and_multiple_selectors() {
+        let failure = "f-0123456789abcdef0123456789abcdef-0-0";
+        for extra in [
+            &["--seed", "0"][..],
+            &["--iterations", "1"][..],
+            &["--time", "1s"][..],
+            &["--keep-going"][..],
+            &["--shrink"][..],
+            &["--shrink-attempts", "1"][..],
+            &["--shrink-time", "1s"][..],
+            &["--replay", failure][..],
+            &["--replay-transcript", failure][..],
+            &["ls"][..],
+        ] {
+            let mut argv = vec!["cpf", "stress", "--replay-transcript", failure];
+            argv.extend_from_slice(extra);
+            assert!(stress_args(&argv).is_err(), "{argv:?}");
+        }
+        let job = "00000000000000000-0000000000000000";
+        let selector = format!("{job}/a");
+        for extra in [
+            &["--rerun", job][..],
+            &["--case", "a"][..],
+            &["--replay-transcript", selector.as_str()][..],
+            &["--replay-binaries", "--profile", "fast"][..],
+        ] {
+            let mut argv = vec!["cpf", "test", "--replay-transcript", &selector];
+            argv.extend_from_slice(extra);
+            assert!(Cli::try_parse_from(&argv).is_err(), "{argv:?}");
+        }
+        for command in ["test", "stress"] {
+            assert!(Cli::try_parse_from(["cpf", command, "--eager"]).is_err());
+        }
+        assert!(Cli::try_parse_from(["cpf", "test", "--replay-binaries"]).is_err());
+        for suffix in ["a", "r00001"] {
+            let selector = format!("{job}/{suffix}");
+            let cli = Cli::try_parse_from([
+                "cpf",
+                "test",
+                "--replay-transcript",
+                &selector,
+                "--replay-binaries",
+                "--eager",
+                "--deadline",
+                "2s",
+            ])
+            .unwrap();
+            let Some(Command::Test { playback, .. }) = cli.command else {
+                panic!("expected test")
+            };
+            assert_eq!(
+                playback.request(),
+                Some(TranscriptPlayback {
+                    selector,
+                    preserved: true,
+                    eager: true,
+                })
+            );
+        }
     }
 
     #[test]

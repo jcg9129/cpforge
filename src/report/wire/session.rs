@@ -266,7 +266,7 @@ pub(super) fn fact(v: &c::Event) -> Result<Value> {
     bounded(&value, 512 + 256)?;
     Ok(value)
 }
-fn read_status(v: &Json) -> Result<p::Termination> {
+pub(crate) fn read_status(v: &Json) -> Result<p::Termination> {
     Ok(match string(member(v, "kind")?)? {
         "exited" => {
             let code = member(v, "code")?

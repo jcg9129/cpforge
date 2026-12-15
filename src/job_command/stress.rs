@@ -10,6 +10,7 @@ use std::time::Duration;
 mod binaries;
 
 pub(crate) struct StressSearch {
+    playback: Option<crate::cli::TranscriptPlayback>,
     seed: Cell<Option<u64>>,
     iterations: Option<u64>,
     time: Option<String>,
@@ -23,11 +24,12 @@ pub(crate) struct StressSearch {
 impl StressSearch {
     pub(crate) fn new(args: &crate::cli::StressArgs) -> Self {
         Self {
+            playback: args.playback_request(),
             replay: args
                 .replay
                 .clone()
                 .map(|id| (id, false))
-                .or_else(|| args.replay_binaries.clone().map(|id| (id, true))),
+                .or_else(|| args.replay_binaries.clone().flatten().map(|id| (id, true))),
             seed: Cell::new(args.seed),
             iterations: args.iterations,
             time: args.time.clone(),
@@ -40,6 +42,9 @@ impl StressSearch {
     }
 }
 impl JobCommand for StressSearch {
+    fn transcript_playback(&self) -> Option<&crate::cli::TranscriptPlayback> {
+        self.playback.as_ref()
+    }
     fn replay(&self) -> Option<(&str, bool)> {
         self.replay
             .as_ref()
@@ -49,7 +54,11 @@ impl JobCommand for StressSearch {
         JobKind::Stress
     }
     fn operation(&self) -> Operation {
-        Operation::Stress
+        if self.playback.is_some() {
+            Operation::Build
+        } else {
+            Operation::Stress
+        }
     }
     fn deadline_ms(&self) -> Result<Option<u64>, Error> {
         self.deadline

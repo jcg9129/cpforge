@@ -31,6 +31,7 @@ struct Final {
 }
 /// Only producers acquire this lock. The disk worker never acquires it.
 struct Sequencer {
+    mode: TranscriptMode,
     queue: Option<mpsc::SyncSender<Message>>,
     failure: Arc<OnceLock<Failure>>,
     stats: [TranscriptStatistics; 2],
@@ -155,7 +156,8 @@ impl Sequencer {
     }
     fn complete(&self) -> bool {
         self.closed.into_iter().all(|v| v)
-            && self.exited.into_iter().all(|v| v)
+            && self.exited[0]
+            && (self.mode == TranscriptMode::Playback || self.exited[1])
             && self
                 .stats
                 .iter()
@@ -193,6 +195,21 @@ pub(super) struct Direction {
     index: usize,
 }
 impl Direction {
+    pub fn observed(&self, bytes: &[u8]) {
+        let mut state = self.shared.lock().unwrap();
+        let offset = state.read[self.index];
+        if bytes.is_empty() {
+            state.event(Some(self.index), "eof", vec![("offset", u(offset))], &[]);
+        } else {
+            state.event(
+                Some(self.index),
+                "read",
+                vec![("offset", u(offset)), ("bytes", n(bytes.len() as u32))],
+                bytes,
+            );
+            state.read[self.index] += bytes.len() as u64;
+        }
+    }
     #[cfg(test)]
     pub fn read(&self, bytes: &[u8]) {
         let mut copy = bytes.to_vec();
@@ -342,6 +359,7 @@ impl Drop for Handle {
     }
 }
 struct Worker {
+    mode: TranscriptMode,
     #[cfg(all(
         feature = "storage-test-hooks",
         any(target_os = "linux", target_os = "macos")
@@ -404,7 +422,13 @@ impl Worker {
         let digest = |index: usize| s(format!("{:x}", self.hashes[index].clone().finalize()));
         let meta = encode(&obj([
             ("schema", n(2)),
-            ("mode", s("session")),
+            (
+                "mode",
+                s(match self.mode {
+                    TranscriptMode::Session => "session",
+                    TranscriptMode::Playback => "playback",
+                }),
+            ),
             (
                 "idle_us",
                 opt(self.idle, |d| u(d.as_micros().min(u64::MAX as u128) as u64)),
@@ -474,6 +498,7 @@ impl Writer {
         files: sys::TranscriptFiles,
         origin: Instant,
         idle: Option<Duration>,
+        mode: TranscriptMode,
         test: &TranscriptTestOptions,
     ) -> (Self, [Option<Direction>; 2]) {
         #[cfg(debug_assertions)]
@@ -483,6 +508,7 @@ impl Writer {
         let (queue, receiver) = mpsc::sync_channel(capacity);
         let failure = Arc::new(OnceLock::new());
         let shared = Arc::new(Mutex::new(Sequencer {
+            mode,
             queue: Some(queue),
             failure: failure.clone(),
             stats: std::array::from_fn(|_| TranscriptStatistics::default()),
@@ -507,6 +533,7 @@ impl Writer {
         if let Some(credit) = credit {
             let (done_send, done) = oneshot::channel();
             let worker = Worker {
+                mode,
                 #[cfg(all(
                     feature = "storage-test-hooks",
                     any(target_os = "linux", target_os = "macos")

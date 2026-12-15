@@ -42,6 +42,7 @@ pub struct EventSender {
     space: Arc<Semaphore>,
     accounting: Arc<Accounting>,
     forward: Option<ForwardOutput>,
+    observer: Option<ForwardOutput>,
 }
 
 type OutputCallback = dyn Fn(Stream, &[u8]) + Send + Sync;
@@ -71,6 +72,7 @@ impl EventSender {
                 space: Arc::new(Semaphore::new(bytes.min(Semaphore::MAX_PERMITS))),
                 accounting: Arc::default(),
                 forward: None,
+                observer: None,
             },
             EventReceiver(receiver),
         )
@@ -82,6 +84,23 @@ impl EventSender {
         let (mut sender, _) = Self::with_budget(0);
         sender.forward = Some(ForwardOutput(Arc::new(callback)));
         sender
+    }
+
+    /// Reliable capture observations, before retention clipping. Empty bytes
+    /// mean source EOF. This callback must remain bounded and nonblocking.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(in crate::supervisor) fn observing(
+        mut self,
+        callback: impl Fn(Stream, &[u8]) + Send + Sync + 'static,
+    ) -> Self {
+        self.observer = Some(ForwardOutput(Arc::new(callback)));
+        self
+    }
+
+    pub(in crate::supervisor) fn observed(&self, stream: Stream, bytes: &[u8]) {
+        if let Some(observer) = &self.observer {
+            (observer.0)(stream, bytes);
+        }
     }
 
     pub fn dropped(&self) -> u64 {

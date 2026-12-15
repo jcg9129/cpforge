@@ -63,3 +63,27 @@ fn invalid_color_is_a_usage_error() {
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("invalid value"));
 }
+
+#[test]
+fn playback_modifiers_and_catalog_conflicts_are_usage_errors_before_workspace_lookup() {
+    let selector = "00000000000000000-0000000000000000/a";
+    for args in [
+        &["test", "--eager"][..],
+        &["stress", "--eager"][..],
+        &["stress", "--replay-binaries"][..],
+        &["test", "--replay-transcript", selector, "ls"][..],
+        &["test", "--replay-transcript", selector, "--case", "a"][..],
+        &[
+            "test",
+            "--replay-transcript",
+            selector,
+            "--replay-binaries",
+            "--profile",
+            "fast",
+        ][..],
+    ] {
+        let output = cpf(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty());
+    }
+}

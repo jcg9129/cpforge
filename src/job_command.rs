@@ -72,6 +72,9 @@ pub trait JobCommand {
     fn replay(&self) -> Option<(&str, bool)> {
         None
     }
+    fn transcript_playback(&self) -> Option<&crate::cli::TranscriptPlayback> {
+        None
+    }
     fn stress_schedule(
         &self,
         _config: &LoadedConfig,
@@ -272,6 +275,7 @@ impl JobCommand for RunCommand {
 
 #[derive(Debug)]
 pub struct TestRunCommand {
+    playback: Option<crate::cli::TranscriptPlayback>,
     cases: Vec<String>,
     deadline: Option<String>,
     rerun: Option<String>,
@@ -305,19 +309,27 @@ impl TestRunCommand {
             }
         }
         Ok(Self {
+            playback: None,
             cases,
             deadline,
             rerun,
             seeded: Default::default(),
         })
     }
+    pub fn with_playback(mut self, playback: Option<crate::cli::TranscriptPlayback>) -> Self {
+        self.playback = playback;
+        self
+    }
 }
 impl JobCommand for TestRunCommand {
+    fn transcript_playback(&self) -> Option<&crate::cli::TranscriptPlayback> {
+        self.playback.as_ref()
+    }
     fn rerun_job(&self) -> Option<&str> {
         self.rerun.as_deref()
     }
     fn publishes_run_fact(&self) -> bool {
-        self.rerun.is_none()
+        self.rerun.is_none() && self.playback.is_none()
     }
     fn seeded_tests(&self) -> Vec<crate::jobs::engine::SeededTest> {
         self.seeded.borrow().clone()
@@ -336,7 +348,11 @@ impl JobCommand for TestRunCommand {
         JobKind::Test
     }
     fn operation(&self) -> Operation {
-        Operation::Test
+        if self.playback.is_some() {
+            Operation::Build
+        } else {
+            Operation::Test
+        }
     }
     fn deadline_ms(&self) -> Result<Option<u64>, Error> {
         self.deadline
@@ -1384,7 +1400,11 @@ fn plan_invocation(
     // precedence: Windows does not enter phase 3 or open test data.
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
         // Recorded-source and hash checks belong after the platform refusal.
-        if named.is_none() && command.kind() == JobKind::Test && command.rerun_job().is_none() {
+        if named.is_none()
+            && command.kind() == JobKind::Test
+            && command.rerun_job().is_none()
+            && command.transcript_playback().is_none()
+        {
             if let Err(Error::Config(message)) = command.select_tests(
                 selected.as_ref().expect("selection"),
                 &config,
@@ -1395,6 +1415,33 @@ fn plan_invocation(
         }
         return Err(Error::Infrastructure(
             "unsupported platform: build/test/run/cmd execution requires Linux or macOS".into(),
+        ));
+    }
+    if let Some(playback) = command.transcript_playback() {
+        if config
+            .problem_kind()
+            .map_err(|e| Error::Config(e.to_string()))?
+            != "interactive"
+        {
+            return Err(Error::Config(
+                "transcript playback requires an interactive problem".into(),
+            ));
+        }
+        let selected = selected.as_ref().expect("playback selection");
+        let identity = selected.identity.to_string();
+        let source = if command.kind() == JobKind::Stress {
+            crate::storage::transcripts::load_failure(&selected.dir, &identity, &playback.selector)
+        } else {
+            crate::storage::transcripts::load_test(root, &identity, &playback.selector)
+        };
+        let _source = source.map_err(|error| match error {
+            crate::storage::transcripts::Error::Ineligible(message) => Error::Config(message),
+            crate::storage::transcripts::Error::Workspace(message) => Error::Workspace(message),
+        })?;
+        // Keep the source-validation boundary closed until the diagnostic job
+        // planner/report path can carry it through build and execution.
+        return Err(Error::Config(
+            "transcript playback job integration is unavailable".into(),
         ));
     }
     let replay = command

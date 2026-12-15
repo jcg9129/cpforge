@@ -1595,3 +1595,6 @@ fn cancellation_in_a_later_solution_lists_the_rest_and_reraises_the_signal() {
 
 #[path = "cli_interactive/rerun.rs"]
 mod rerun;
+
+#[path = "cli_interactive/transcript_source.rs"]
+mod transcript_source;

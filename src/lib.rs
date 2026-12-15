@@ -180,6 +180,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             );
         }
         Some(Command::Stress(args)) => {
+            args.validate_playback()?;
             if let Some(cli::StressCommand::Ls { json }) = &args.command {
                 return stress_list::run(cli.problem.as_deref(), *json);
             }
@@ -210,6 +211,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
         Some(Command::Test {
             cache,
+            playback,
             command,
             rerun,
             cases,
@@ -218,17 +220,23 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             machine,
         }) => {
             if let Some(command) = command {
-                if rerun.is_some() || !cases.is_empty() || profile.is_some() || deadline.is_some() {
+                if rerun.is_some()
+                    || !cases.is_empty()
+                    || profile.is_some()
+                    || deadline.is_some()
+                    || playback.request().is_some()
+                {
                     return Err(clap::Error::raw(
                         ErrorKind::ArgumentConflict,
-                        "--rerun, --case, --profile and --deadline apply to test jobs, not catalog subcommands",
+                        "test job flags, including transcript playback, conflict with catalog subcommands",
                     )
                     .into());
                 }
                 return test_commands::run(cli.problem.as_deref(), command, machine, cli.config)
                     .map(|()| exit::ExitCode::Success);
             }
-            let command = job_command::TestRunCommand::with_rerun(cases, deadline, rerun)?;
+            let command = job_command::TestRunCommand::with_rerun(cases, deadline, rerun)?
+                .with_playback(playback.request());
             return job_command::run_with_cache_config(
                 &command,
                 cli.problem.as_deref(),

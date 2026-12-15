@@ -74,6 +74,63 @@ fn failure_id(report: &Value) -> &str {
 fn failure_dir(f: &Fixture, id: &str) -> PathBuf {
     f.path("problems/A/stress/failures").join(id)
 }
+
+#[test]
+fn saved_candidate_transcript_verifies_and_freezes_after_source_job_pruning() {
+    use cpforge::storage::{
+        WorkspaceLock, admission::register_job, prune::PrunePolicy, transcripts,
+    };
+    use cpforge::supervisor::session::playback::{Evidence, VerifiedTranscript};
+    use std::time::SystemTime;
+
+    let f = Fixture::new();
+    configure(&f, false, false);
+    f.program("main.py", "input()\ninput()\nprint(-1,flush=True)\n");
+    let Some(saved) = f.search(&["--seed", "0", "--iterations", "1"], 1) else {
+        return; // The ordinary platform gate refuses Windows before admission.
+    };
+    let id = failure_id(&saved);
+    let problem = f.path("problems/A");
+    let first = transcripts::load_failure(&problem, "local:A", id).unwrap();
+    assert_eq!(
+        first.origin,
+        transcripts::Origin::Failure {
+            failure: id.into(),
+            run: "0.candidate".into(),
+            seed: 0,
+        }
+    );
+    let job = saved["job"]["id"].as_str().unwrap();
+    fs::remove_dir_all(f.path(".cpforge/runs").join(job)).unwrap();
+    let source = transcripts::load_failure(&problem, "local:A", id).unwrap();
+    assert_eq!(source.transcript.digest(), first.transcript.digest());
+
+    let lock = WorkspaceLock::new(&f.0).unwrap();
+    let registered = register_job(
+        lock.acquire("freeze retained candidate transcript")
+            .unwrap(),
+        PrunePolicy::default(),
+        128 << 20,
+        SystemTime::now(),
+    )
+    .unwrap();
+    let directory = source.freeze(&registered).unwrap();
+    assert_eq!(directory, registered.dir.join("inputs").join("transcript"));
+    let frozen = VerifiedTranscript::open(&directory, &Evidence::default()).unwrap();
+    assert_eq!(frozen.digest(), source.transcript.digest());
+    assert_eq!(frozen.lengths(), source.transcript.lengths());
+    let budget = registered.budget.clone();
+    drop(registered);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while budget.usage().retained != 0 || budget.usage().reserved != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "frozen transcript lease did not release"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn wrong(f: &Fixture, name: &str) {
     let correct = SOLUTION.split_once("lo = 1\n").unwrap().1;
     use std::fmt::Write;
