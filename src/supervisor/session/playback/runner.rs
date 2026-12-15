@@ -377,7 +377,11 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
         && execution
             .stdout
             .as_ref()
-            .is_some_and(|capture| capture.eof && !capture.has_infrastructure_loss());
+            .is_some_and(|capture| capture.eof && !capture.has_infrastructure_loss())
+        && execution
+            .stderr
+            .as_ref()
+            .is_none_or(|capture| !capture.has_infrastructure_loss());
     let diagnostic = reliable.then(|| state.playback.finish(execution.status));
     let [s_bytes, i_bytes] = state.playback.counts();
     execution.transcript = Some(Box::new(transcript.clone()));
