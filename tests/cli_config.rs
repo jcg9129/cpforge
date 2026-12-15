@@ -375,7 +375,6 @@ fn doctor_is_informative_on_every_platform_and_reports_capture_plans() {
         } else {
             "sampled memory limit: unavailable"
         },
-        "build cache: unavailable feature",
         "capture check unchecked{shell_stage}",
         "informative only",
     ] {

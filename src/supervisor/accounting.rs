@@ -371,7 +371,7 @@ pub fn capabilities() -> Capabilities {
             compiled: linux,
             probe: if linux { Ok(()) } else { unsupported() },
         },
-        deferred: ["--jobs", "build cache"]
+        deferred: ["--jobs"]
             .into_iter()
             .map(|kind| Capability {
                 kind,
@@ -451,7 +451,7 @@ pub fn capabilities() -> Capabilities {
             compiled: true,
             probe: Ok(()),
         },
-        deferred: ["--jobs", "build cache"]
+        deferred: ["--jobs"]
             .into_iter()
             .map(|kind| Capability {
                 kind,
