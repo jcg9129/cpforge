@@ -482,7 +482,14 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
     let stress = member(v, "command")?.as_str() == Some("stress");
     if stress && !v["stress"].is_null() {
         let effective = &v["stress"]["effective_judge"];
-        let kind = v["target"]["check"]["kind"].as_str().unwrap_or("compare");
+        // Transcript playback resolves no judge, so its target has no check;
+        // the source session makes the problem's own kind interactive.
+        let fallback = if v["replay"].is_null() {
+            "compare"
+        } else {
+            "interactive"
+        };
+        let kind = v["target"]["check"]["kind"].as_str().unwrap_or(fallback);
         if effective["kind"] != kind
             || effective["overrides_ignored"] != true
             || effective["groups_applicable"] != false

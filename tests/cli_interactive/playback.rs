@@ -133,7 +133,9 @@ fn byte_outcomes_and_separate_termination_comparison_choose_exit_status() {
         "write:stdout:2:l",
         "write:stdout:1:o",
         "write-hex:stdout:1:0a",
-        "drain-stdin",
+        // Unlike drain-stdin, echo prints nothing once the recorded input is
+        // exhausted, so the replayed output can match the source exactly.
+        "echo",
     ];
     for (steps, outcome, offset, expected, actual, termination) in [
         (
