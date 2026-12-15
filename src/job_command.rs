@@ -1204,7 +1204,7 @@ fn run_job(
                 // No stderr worker exists yet; write directly, ignoring errors.
                 let mut stderr = io::stderr().lock();
                 for line in &lines {
-                    let _ = writeln!(stderr, "{line}");
+                    let _ = writeln!(stderr, "{}", crate::color::diagnostic(line));
                 }
             }
             Ok(signals.map_or(status, |signals| signals.finish(status)))
@@ -2335,7 +2335,7 @@ pub(crate) fn switch_hooks(selected: &Selected, config: LoadedConfig) -> ExitCod
                 }
             }
             for line in final_warnings(&report) {
-                let _ = writeln!(stderr, "{line}");
+                let _ = writeln!(stderr, "{}", crate::color::diagnostic(&line));
             }
             let _ = writeln!(
                 stderr,
