@@ -115,7 +115,7 @@ impl RunRelease {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         if let Some(ticket) = ticket {
-            let _ = ticket.outcome().await;
+            ticket.resources_released().await;
         }
     }
 }

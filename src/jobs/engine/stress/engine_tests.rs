@@ -1495,7 +1495,7 @@ fn st_l23_engine_saved_iterations_preserve_one_persistence_tail() {
         let req = request(&ready, 13, true);
         let directory = ready.dir.clone();
         let budget = ready.budget.clone();
-        let (mut persistence, mut writes) = JobPersistence::controlled_writer(&ready);
+        let (mut persistence, mut writes) = JobPersistence::controlled_writer(ready.owner.clone());
         let clock = persistence.clock.clone();
         let enqueued = Arc::new(tokio::sync::Notify::new());
         let signal = enqueued.clone();

@@ -303,19 +303,12 @@ impl JobPersistence {
 
     #[cfg(test)]
     pub(crate) fn controlled_writer(
-        ready: &super::ReadyJob<'_>,
+        owner: JobOwner,
     ) -> (
         Self,
         tokio::sync::mpsc::UnboundedReceiver<scripted::WriteReturn>,
     ) {
-        let service = Self::start_clock(
-            ready.owner.clone(),
-            DEADLINE,
-            None,
-            None,
-            Clock::controlled(),
-        )
-        .unwrap();
+        let service = Self::start_clock(owner, DEADLINE, None, None, Clock::controlled()).unwrap();
         let (writer, events) = scripted::ScriptedWriter::new(false);
         *service.script.lock().unwrap() = Some(writer);
         (service, events)

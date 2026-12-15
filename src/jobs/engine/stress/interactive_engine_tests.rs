@@ -247,55 +247,63 @@ async fn passing(iterations: u64) {
     let retired = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let observed_retired = retired.clone();
     let accounting = budget.clone();
+    let first_observer_failure = Arc::new(Mutex::new(None));
+    let observer_failure = first_observer_failure.clone();
     let engine = Engine::stress(ready, request)
         .unwrap()
         .observe(move |point| {
-            match point {
-                Point::StressIterationAdmit(k) => {
-                    assert_eq!(observed_retired.load(Ordering::Acquire), k);
-                    assert_eq!(supervisor::debug_counters().slots_in_use, 0);
+            let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                match point {
+                    Point::StressIterationAdmit(k) => {
+                        assert_eq!(observed_retired.load(Ordering::Acquire), k);
+                        assert_eq!(supervisor::debug_counters().slots_in_use, 0);
+                    }
+                    Point::StressRunAdmit(run) => {
+                        assert_eq!(observed_retired.load(Ordering::Acquire), run.iteration);
+                        assert!(
+                            !id(run.iteration + 1, BatchRole::Generator)
+                                .directory(&directory)
+                                .exists()
+                        );
+                        assert!(supervisor::debug_counters().slots_in_use <= 2);
+                    }
+                    _ => {}
                 }
-                Point::StressRunAdmit(run) => {
-                    assert_eq!(observed_retired.load(Ordering::Acquire), run.iteration);
-                    assert!(
-                        !id(run.iteration + 1, BatchRole::Generator)
-                            .directory(&directory)
-                            .exists()
+                if let Point::StressRetired { iteration, debug } = point {
+                    observed_retired.store(iteration + 1, Ordering::Release);
+                    assert_eq!(debug, RetirementDebug::default());
+                    let resources = supervisor::debug_counters();
+                    assert_eq!(resources.slots_in_use, 0);
+                    assert_eq!(resources.credits_in_use, 3); // job 2 + cleanup 1
+                    assert_eq!(resources.service_pending, 0);
+                    assert_eq!(resources.transferred_workers, 0);
+                    assert_eq!(
+                        fs::read_dir(directory.join("iterations")).unwrap().count(),
+                        0
                     );
-                    assert!(supervisor::debug_counters().slots_in_use <= 2);
-                }
-                _ => {}
-            }
-            if let Point::StressRetired { iteration, debug } = point {
-                observed_retired.store(iteration + 1, Ordering::Release);
-                assert_eq!(debug, RetirementDebug::default());
-                let resources = supervisor::debug_counters();
-                assert_eq!(resources.slots_in_use, 0);
-                assert_eq!(resources.credits_in_use, 3); // job 2 + cleanup 1
-                assert_eq!(resources.service_pending, 0);
-                assert_eq!(resources.transferred_workers, 0);
-                assert_eq!(
-                    fs::read_dir(directory.join("iterations")).unwrap().count(),
-                    0
-                );
-                if (iteration + 1) % (iterations / 10) == 0 {
-                    let measured = (
-                        tree_size(&directory),
-                        accounting.usage(),
-                        supervisor::process_sample(),
-                    );
-                    assert_eq!(measured.1.reserved, 2 * STRESS_REPORT_BOUND as u64);
-                    let mut samples = observed.lock().unwrap();
-                    if let Some((files, usage, process)) = samples.as_ref() {
-                        assert_eq!(measured.0, *files);
-                        assert_eq!(measured.1, *usage);
-                        assert_eq!(measured.2.threads, process.threads);
-                        assert_eq!(measured.2.descriptors, process.descriptors);
-                        assert!(measured.2.resident <= process.resident + (16 << 20));
-                    } else {
-                        *samples = Some(measured);
+                    if (iteration + 1) % (iterations / 10) == 0 {
+                        let measured = (
+                            tree_size(&directory),
+                            accounting.usage(),
+                            supervisor::process_sample(),
+                        );
+                        assert_eq!(measured.1.reserved, 2 * STRESS_REPORT_BOUND as u64);
+                        let mut samples = observed.lock().unwrap();
+                        if let Some((files, usage, process)) = samples.as_ref() {
+                            assert_eq!(measured.0, *files);
+                            assert_eq!(measured.1, *usage);
+                            assert_eq!(measured.2.threads, process.threads);
+                            assert_eq!(measured.2.descriptors, process.descriptors);
+                            assert!(measured.2.resident <= process.resident + (16 << 20));
+                        } else {
+                            *samples = Some(measured);
+                        }
                     }
                 }
+            }));
+            if let Err(panic) = checked {
+                observer_failure.lock().unwrap().get_or_insert(point);
+                std::panic::resume_unwind(panic);
             }
         });
     let mut executor = SupervisorExecutor::start().unwrap();
@@ -307,13 +315,21 @@ async fn passing(iterations: u64) {
     let report = engine
         .run_stress(&mut executor, &mut persistence, &mut retirement)
         .await;
+    assert_eq!(
+        report.data().result.verdict,
+        report::JobVerdict::Passed,
+        "internal={:?}, first failed observation={:?}, last retired iteration={:?}, stress={:#?}",
+        report.data().result.internal,
+        first_observer_failure.lock().unwrap(),
+        retired.load(Ordering::Acquire).checked_sub(1),
+        stress(&report),
+    );
     assert_eq!(stress(&report).counters.retired, iterations);
     assert_eq!(retired.load(Ordering::Acquire), iterations);
     assert_eq!(stress(&report).counters.runs_started, iterations * 8);
     #[cfg(target_os = "macos")]
     assert_eq!(retirement.checked, iterations * 8);
     assert_eq!(stress(&report).counters.classes[0], iterations);
-    assert_eq!(report.data().result.verdict, report::JobVerdict::Passed);
     assert!(
         report::wire::encode_report_data(report.data())
             .unwrap()

@@ -488,14 +488,38 @@ fn improving_attempt_cleanup_failure_preserves_original_and_completed_best() {
                 stall: Some(stalled),
                 ..Default::default()
             };
-            let mut persistence = JobPersistence::for_execution(&ready, None).unwrap();
-            let report = Engine::stress(ready, req)
-                .unwrap()
-                .run_stress(&mut fake, &mut persistence, &mut NoRetirementHooks)
-                .await;
+            // Persistence has its own five-second deadline. The deliberate R6
+            // stall must not consume it, nor may a slow write of attempt 4
+            // prevent admission of the intended stalled attempt 5.
+            let (mut persistence, mut writes) =
+                JobPersistence::controlled_writer(ready.owner.clone());
+            let clock = persistence.clock.clone();
+            let driver = async move {
+                while let Some(write) = writes.recv().await {
+                    clock.advance(Duration::from_millis(4));
+                    let report = write.path == Path::new("report.json");
+                    let _ = write.release.send(());
+                    if report {
+                        break;
+                    }
+                }
+            };
+            let engine = Engine::stress(ready, req).unwrap();
+            let mut hooks = NoRetirementHooks;
+            let execution = engine.run_stress(&mut fake, &mut persistence, &mut hooks);
+            let (report, ()) = tokio::join!(execution, driver);
             let summary = stress(&report);
             let shrink = summary.shrink.as_ref().unwrap();
-            assert_eq!(shrink.attempts, (attempt + 1) as u32);
+            assert_eq!(
+                shrink.attempts,
+                (attempt + 1) as u32,
+                "stall={stalled:?}, result={:?}, stress={summary:#?}, calls={}, held={}, persistence={:?}",
+                report.data().result,
+                fake.calls,
+                fake.held.len(),
+                persistence.stats(),
+            );
+            assert_eq!(fake.held.len(), 1, "stall was not reached: {shrink:?}");
             assert_eq!(shrink.stop, "cleanup_failed");
             assert_eq!(shrink.to.size, if attempt == 0 { 100 } else { 48 });
             assert_eq!(

@@ -124,7 +124,18 @@ impl Fixture {
         assert_eq!(fs::read(self.path(".cpforge/job-seq")).unwrap(), seq);
     }
     fn search(&self, args: &[&str], code: i32) -> Option<Value> {
-        let mut command = vec!["stress", "--json", "--time", "30s"];
+        self.search_with_time(args, code, "30s")
+    }
+    fn search_iterations(&self, args: &[&str], code: i32) -> Option<Value> {
+        // The CLI contract requires a finite wall budget. Put it beyond the
+        // unchanged 180 s process watchdog so only iterations can end this
+        // search successfully, regardless of runner speed.
+        let doc = self.search_with_time(args, code, "24h")?;
+        assert_eq!(doc["stress"]["stop"]["reason"], "iterations", "{doc}");
+        Some(doc)
+    }
+    fn search_with_time(&self, args: &[&str], code: i32, time: &str) -> Option<Value> {
+        let mut command = vec!["stress", "--json", "--time", time];
         command.extend_from_slice(args);
         let code = if cfg!(windows) { 10 } else { code };
         let seq = fs::read(self.path(".cpforge/job-seq")).unwrap();
@@ -148,14 +159,14 @@ impl Fixture {
         self.program("gen.py", &format!("import sys\nwith open({:?}, 'a') as f: f.write(' '.join(sys.argv[1:]) + '\\n')\nprint(sys.argv[-1])\n", self.path("trace").to_str().unwrap()));
     }
     fn class(doc: &Value, class: &str, reason: &str) {
-        assert_eq!(doc["result"]["primary_verdict"], class);
+        assert_eq!(doc["result"]["primary_verdict"], class, "{doc}");
         let row = doc["stress"]["classes"]
             .as_array()
             .unwrap()
             .iter()
             .find(|r| r["class"] == class)
             .unwrap();
-        assert_eq!(row["diagnostics"][0]["reason"], reason);
+        assert_eq!(row["diagnostics"][0]["reason"], reason, "{doc}");
     }
 }
 
@@ -621,7 +632,7 @@ fn st_r13_stop_on_failure_and_keep_going_exact_counts() {
 #[test]
 fn st_r14_two_hundred_passes_leave_no_iteration_entry() {
     let f = Fixture::new();
-    if let Some(doc) = f.search(&["--seed", "0", "--iterations", "200"], 0) {
+    if let Some(doc) = f.search_iterations(&["--seed", "0", "--iterations", "200"], 0) {
         assert_eq!(doc["result"]["primary_verdict"], "passed");
         assert_eq!(doc["stress"]["iterations"]["retired"], "200");
         assert_eq!(
@@ -1438,7 +1449,7 @@ fn st_f08_program_copies_obey_the_job_cap_in_save_order() {
     let f = Fixture::new();
     padded_candidate(&f, 60 << 20);
     let doc = f
-        .search(&["--seed", "0", "--iterations", "5", "--keep-going"], 1)
+        .search_iterations(&["--seed", "0", "--iterations", "5", "--keep-going"], 1)
         .unwrap();
     assert_eq!(doc["stress"]["iterations"]["promoted"], 5);
     for index in 0..5 {

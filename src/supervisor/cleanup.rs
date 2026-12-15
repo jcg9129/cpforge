@@ -98,6 +98,7 @@ struct Slot {
 struct RunCell {
     key: u64,
     result: OnceLock<Option<RootOutcome>>,
+    released: AtomicBool,
     ready: Notify,
     transfer: OnceLock<Mutex<Option<Transfer>>>,
     resources: Mutex<Option<Box<dyn Send>>>,
@@ -258,6 +259,7 @@ fn reserve(count: usize) -> Result<Vec<Admission>, NotStarted> {
         let cell = Arc::new(RunCell {
             key: bounds.next_key.fetch_add(1, Ordering::Relaxed),
             result: OnceLock::new(),
+            released: AtomicBool::new(false),
             ready: Notify::new(),
             transfer: OnceLock::new(),
             resources: Mutex::new(None),
@@ -405,6 +407,20 @@ pub struct TransferTicket {
 }
 
 impl TransferTicket {
+    /// Logical finalization can precede physical cleanup. Retirement must wait
+    /// for the resources, slot and credits even if `outcome` is already ready.
+    pub(crate) async fn resources_released(self) {
+        loop {
+            let ready = self.cell.ready.notified();
+            tokio::pin!(ready);
+            ready.as_mut().enable();
+            if self.cell.released.load(Ordering::Acquire) {
+                return;
+            }
+            ready.await;
+        }
+    }
+
     /// None means normal completion or an admission that never spawned.
     /// Cancelling this future or dropping every ticket does not cancel cleanup.
     pub async fn outcome(self) -> Option<RootOutcome> {
@@ -521,6 +537,7 @@ impl GlobalBounds {
         if cell.result.get().is_none() {
             cell.result.set(outcome).expect("one finalizer per run");
         }
+        cell.released.store(true, Ordering::Release);
         cell.ready.notify_waiters();
     }
 
@@ -626,5 +643,49 @@ impl GlobalBounds {
             let _ = self.wake.wait_timeout(lock, Duration::from_millis(delay));
             backoff = if pending { (backoff * 2).min(10) } else { 1 };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::Future;
+    use std::task::Poll;
+
+    #[tokio::test]
+    async fn logical_outcome_does_not_release_retirement_waiters() {
+        let cell = Arc::new(RunCell {
+            key: 0,
+            result: OnceLock::new(),
+            released: AtomicBool::new(false),
+            ready: Notify::new(),
+            transfer: OnceLock::new(),
+            resources: Mutex::new(None),
+            retained_bytes: OnceLock::new(),
+        });
+        let ticket = TransferTicket { cell: cell.clone() };
+        let release = ticket.clone().resources_released();
+        tokio::pin!(release);
+        // Register before logical publication, as a retiring session can do.
+        std::future::poll_fn(|cx| {
+            assert!(release.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        cell.result.set(None).unwrap();
+        cell.ready.notify_waiters();
+        assert!(ticket.outcome().await.is_none());
+        std::future::poll_fn(|cx| {
+            assert!(release.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        // Physical release must wake a waiter that already consumed the
+        // logical-outcome notification, including release before its next poll.
+        cell.released.store(true, Ordering::Release);
+        cell.ready.notify_waiters();
+        tokio::time::timeout(Duration::from_secs(5), release)
+            .await
+            .expect("physical release did not wake retirement");
     }
 }

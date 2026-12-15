@@ -470,6 +470,10 @@ fn st_i03_i04_reference_rejection_and_judge_failure_stop_candidate_admission() {
         let f = Fixture::new();
         configure(&f, false, false);
         if judge {
+            // The failing interactor sends no dialogue. input() would make S
+            // crash on EOF and race I's declared failure for the first decisive
+            // session fact (interactive_v7). Keep S successful in either order.
+            f.program("brute.py", "import sys\nsys.stdin.read()\n");
             f.program("int.py", "import pathlib,sys\npathlib.Path(sys.argv[2]).write_text('evidence')\npathlib.Path(sys.argv[4]).write_text(\"<result outcome='fail'/>\")\nsys.exit(3)\n");
         } else {
             wrong(&f, "brute.py");

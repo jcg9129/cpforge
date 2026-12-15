@@ -475,28 +475,66 @@ async fn si_2_24_every_redirect_and_retry_consumes_request_budget() {
     server.finish(200).await;
 }
 
-#[tokio::test]
-async fn si_2_23_blackholed_connects_obey_connect_timeout() {
-    let server = Server::start(vec![]).await;
-    let mut fixture = Fixture::new(server.address);
-    let transport = Transport::connection_failure(server.address, &timing(), true).unwrap();
-    let attempts = transport.connection_attempts();
-    fixture.dispatcher = fixture.dispatcher.with_test_transport(transport);
-    let start = Instant::now();
-    class(
-        &fixture.get().await,
-        ("network", "timeout"),
-        &fixture.dispatcher,
-        &server,
-    );
-    assert!(start.elapsed() >= Duration::from_millis(3600));
-    // The contract fixes the attempts and the timeout sum, not the slack;
-    // a loaded runner needs the same 400 ms on every platform.
-    assert!(start.elapsed() < Duration::from_millis(4000));
-    assert_eq!(attempts.load(Ordering::SeqCst), 3);
-    assert_eq!(fixture.dispatcher.wire_requests(), 0);
-    fixture.expiry(Some(("http.t_end", 800)));
-    server.finish(0).await;
+#[test]
+fn si_2_23_blackholed_connects_obey_connect_timeout() {
+    crate::jobs::engine::tests::run_test(move || async move {
+        // Measure just the connect future on a controlled clock. Dispatcher wall
+        // time also includes durable permit writes, lock acquisition and backoffs;
+        // none of those is bounded by the client's connect timeout.
+        let connect_timing = timing();
+        let probe =
+            Transport::connection_failure(refused_address(), &connect_timing, true).unwrap();
+        let request = probe
+            .client()
+            .get("https://cses.fi/task/1")
+            .unwrap()
+            .build()
+            .unwrap();
+        let mut connect_failed = false;
+        {
+            let connect = probe.execute(request, &mut connect_failed, &connect_timing);
+            tokio::pin!(connect);
+            tokio::time::pause();
+            let pending = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(std::future::Future::poll(connect.as_mut(), cx).is_pending())
+            })
+            .await;
+            assert!(pending, "blackholed connect completed before its timer");
+            let timeout = connect_timing.duration(10_000);
+            tokio::time::advance(timeout - Duration::from_millis(1)).await;
+            let pending = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(std::future::Future::poll(connect.as_mut(), cx).is_pending())
+            })
+            .await;
+            assert!(pending, "connect timeout fired before {timeout:?}");
+            // Let the timer driver deliver the deadline; advance() alone need not
+            // poll every timer before returning. This is virtual time, with one
+            // extra timer tick allowed, under run_test's real-time watchdog.
+            let completed = tokio::time::timeout(Duration::from_millis(2), connect).await;
+            tokio::time::resume();
+            assert!(
+                matches!(completed, Ok(Err(ref error)) if (error.class, error.reason) == ("network", "timeout")),
+                "connect did not time out at {timeout:?}: {completed:?}",
+            );
+        }
+        assert!(connect_failed);
+
+        let server = Server::start(vec![]).await;
+        let mut fixture = Fixture::new(server.address);
+        let transport = Transport::connection_failure(server.address, &timing(), true).unwrap();
+        let attempts = transport.connection_attempts();
+        fixture.dispatcher = fixture.dispatcher.with_test_transport(transport);
+        class(
+            &fixture.get().await,
+            ("network", "timeout"),
+            &fixture.dispatcher,
+            &server,
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(fixture.dispatcher.wire_requests(), 0);
+        fixture.expiry(Some(("http.t_end", 800)));
+        server.finish(0).await;
+    });
 }
 
 #[tokio::test]
