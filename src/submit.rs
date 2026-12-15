@@ -2,7 +2,7 @@
 pub(crate) mod clipboard;
 pub(crate) mod copy;
 pub(crate) mod inspect;
-mod records;
+pub(crate) mod records;
 pub(crate) mod stage;
 pub(crate) use records::valid_id;
 use std::path::{Path, PathBuf};
