@@ -743,7 +743,10 @@ fn transcript_playback_of_saved_candidate_survives_source_job_pruning() {
         assert!(report["replay"]["source"]["test"].is_null());
         assert_eq!(report["stress"]["mode"], "replay_transcript");
         assert_eq!(report["stress"]["stop"]["reason"], "replay_transcript");
-        assert_eq!(report["stress"]["seeds"]["start"], manifest["seed"]);
+        assert_eq!(
+            report["stress"]["seeds"]["start"].as_str(),
+            manifest["seeds"]["generator"].as_str()
+        );
         assert_eq!(report["stress"]["seeds"]["start"], "37");
         assert!(report["stress"]["seeds"]["last"].is_null());
         for field in ["budget", "replay", "shrink", "cleanup_failed"] {

@@ -65,6 +65,7 @@ pub struct VerifiedTranscript {
     pub(super) input: Box<[u8]>,
     pub(super) prefixes: Vec<Prefix>,
     pub(super) close_observed: u64,
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     pub(super) close_reason: &'static str,
     pub(super) termination: Termination,
     idle_us: Option<u64>,

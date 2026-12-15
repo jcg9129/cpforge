@@ -234,6 +234,7 @@ mod tests {
                     cancellation,
                     switch_hook: false,
                     score_full: false,
+                    diagnostic_matched: false,
                 }) as u8,
                 expected
             );
