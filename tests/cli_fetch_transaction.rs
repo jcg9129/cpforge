@@ -994,7 +994,7 @@ fn assert_followup(
     let mut expected_files = old_tests.clone();
     let mut occupied = old_tests;
     let mut chosen = Vec::new();
-    for pair in scenario.planned().chunks_exact(2) {
+    for pair in scenario.planned().as_chunks::<2>().0 {
         let ordinal = pair[0]
             .strip_prefix("sample-")
             .unwrap()

@@ -842,12 +842,12 @@ fn mixed_runs_leave_stable_fds_threads_slots_and_no_zombies() {
     run_test(async {
         async fn mixed(index: usize) {
             let root = spawn(
-                if index % 5 == 0 {
+                if index.is_multiple_of(5) {
                     &["exit:0"]
                 } else {
                     &["hold"]
                 },
-                index % 2 == 0,
+                index.is_multiple_of(2),
             );
             let pid = root.pid();
             let ticket = root.ticket();
@@ -859,7 +859,7 @@ fn mixed_runs_leave_stable_fds_threads_slots_and_no_zombies() {
                 1 => {
                     drop(root);
                     // Alternate retained and discarded outcomes.
-                    if index % 2 == 0 {
+                    if index.is_multiple_of(2) {
                         assert!(ticket.outcome().await.is_some());
                     } else {
                         drop(ticket);

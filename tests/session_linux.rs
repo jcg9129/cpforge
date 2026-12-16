@@ -919,7 +919,7 @@ fn fixture_18_fifty_warmup_then_five_hundred_sessions_release_all_resources() {
                 &[&format!("identity-file:{}", paths[0].display()), "exit:0"],
                 &[&format!("identity-file:{}", paths[1].display()), "exit:0"],
             );
-            session.mode = if index % 2 == 0 {
+            session.mode = if index.is_multiple_of(2) {
                 SessionMode::Relay
             } else {
                 SessionMode::Direct
