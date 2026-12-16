@@ -716,7 +716,13 @@ mod tests {
             assert!(bytes.starts_with(b"in flight\n"));
             assert_eq!(bytes.len(), expected_bytes + b"in flight\n".len());
             let tests = &bytes[b"in flight\n".len() + diagnostics * LINE_BYTES..];
-            for (n, line) in tests.chunks_exact(LINE_BYTES).take(MAX_TESTS).enumerate() {
+            for (n, line) in tests
+                .as_chunks::<LINE_BYTES>()
+                .0
+                .iter()
+                .take(MAX_TESTS)
+                .enumerate()
+            {
                 assert!(line.starts_with(format!("{n:05} ").as_bytes()));
                 assert_eq!(line.last(), Some(&b'\n'));
             }

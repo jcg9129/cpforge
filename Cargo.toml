@@ -75,10 +75,14 @@ unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
-all = "warn"
+all = { level = "warn", priority = -1 }
+# MSRV 1.88 turns on let-chain suggestions for code written for 1.85;
+# rewriting ~190 nested `if`s is style churn left to a dedicated change.
+collapsible_if = "allow"
 
 [lints]
 workspace = true
 
 [profile.release]
 panic = "unwind"
+

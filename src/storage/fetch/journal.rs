@@ -336,7 +336,7 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
     {
         return Err("incomplete planned pair or history mismatch".into());
     }
-    for pair in planned.chunks_exact(2) {
+    for pair in planned.as_chunks::<2>().0 {
         if pair[0].role != pair[1].role
             || pair[0].path.strip_suffix(".in").is_none()
             || pair[0].path.strip_suffix(".in") != pair[1].path.strip_suffix(".ans")

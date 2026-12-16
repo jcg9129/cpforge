@@ -130,12 +130,14 @@ fn raw_path(bytes: Vec<u8>) -> Result<PathBuf, String> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStringExt;
-        if bytes.len() % 2 != 0 {
+        if !bytes.len().is_multiple_of(2) {
             return Err("external base has incomplete WTF-16LE".into());
         }
         let units: Vec<_> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         Ok(std::ffi::OsString::from_wide(&units).into())
     }

@@ -40,7 +40,7 @@ impl Counters {
     pub fn snapshot(&self) -> super::DialogueSnapshot {
         loop {
             let version = self.version.load(Ordering::Acquire);
-            if version % 2 != 0 {
+            if !version.is_multiple_of(2) {
                 continue;
             }
             let snapshot = super::DialogueSnapshot {

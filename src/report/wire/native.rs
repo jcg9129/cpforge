@@ -65,11 +65,11 @@ pub fn decode_base64(value: &str) -> Result<Vec<u8>> {
             _ => return Err(Error("invalid base64")),
         })
     }
-    if value.len() % 4 != 0 {
+    if !value.len().is_multiple_of(4) {
         return Err(Error("invalid base64 padding"));
     }
     let mut out = Vec::new();
-    for chunk in value.as_bytes().chunks_exact(4) {
+    for chunk in value.as_bytes().as_chunks::<4>().0 {
         let a = digit(chunk[0])?;
         let b = digit(chunk[1])?;
         let c = if chunk[2] == b'=' {

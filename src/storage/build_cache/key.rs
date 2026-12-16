@@ -41,7 +41,7 @@ impl Frame {
         }
         // Validated lowercase hex64, encoded as the content digest's 32 bytes.
         let mut digest = [0; 32];
-        for (out, pair) in digest.iter_mut().zip(text.as_bytes().chunks_exact(2)) {
+        for (out, pair) in digest.iter_mut().zip(text.as_bytes().as_chunks::<2>().0) {
             let digit = |b: u8| if b <= b'9' { b - b'0' } else { b - b'a' + 10 };
             *out = digit(pair[0]) * 16 + digit(pair[1]);
         }

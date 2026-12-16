@@ -530,7 +530,7 @@ fn fat_cpus(bytes: &[u8]) -> Option<Vec<u32>> {
         return None;
     }
     let mut cpus = Vec::with_capacity(count);
-    for entry in bytes[8..8 + count * 20].chunks_exact(20) {
+    for entry in bytes[8..8 + count * 20].as_chunks::<20>().0 {
         let offset = u32::from_be_bytes(entry[8..12].try_into().ok()?) as u64;
         let size = u32::from_be_bytes(entry[12..16].try_into().ok()?) as u64;
         if size == 0

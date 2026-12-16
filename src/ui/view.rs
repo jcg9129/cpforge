@@ -337,7 +337,7 @@ fn problem(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             selected_row = items.len();
         }
         items.push(ListItem::new(Line::from(vec![
-            Span::styled(format!("{:<10} ", &t.display), theme.verdict(&t.verdict)),
+            Span::styled(format!("{:<10} ", t.display), theme.verdict(&t.verdict)),
             Span::raw(format!(
                 "{} {} {} {}",
                 doc::clean(&t.id),
@@ -362,7 +362,7 @@ fn problem(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let mut lines = vec![safe_line(&report.summary)];
     if let Some(t) = report.tests.get(state.test_selected) {
         lines.extend([
-            safe_line(format!("{}: {} · {}", t.id, &t.display, t.reason)),
+            safe_line(format!("{}: {} · {}", t.id, t.display, t.reason)),
             safe_line(format!("First difference: {}", t.diag)),
             safe_line(format!("Time: {}", time(&t.run))),
             safe_line(format!("Memory: {} · Exit: {}", t.run.memory, t.run.exit)),
