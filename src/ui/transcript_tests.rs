@@ -529,10 +529,12 @@ fn cut_stream_and_cancel_clear_playback_after_unsuccessful_job_reload() {
             start_stream(&mut state, Some("20260101000000001-0123456789abcdef"));
             select_other_problem(&mut state);
             if cancel {
-                assert!(matches!(
-                    press(&mut state, KeyCode::Char('x')).as_slice(),
-                    [Effect::Cancel]
-                ));
+                // Switching problems may also queue a detail load.
+                assert!(
+                    press(&mut state, KeyCode::Char('x'))
+                        .iter()
+                        .any(|e| matches!(e, Effect::Cancel))
+                );
             }
             state::update(
                 &mut state,
@@ -729,10 +731,12 @@ fn child_failure_cancellation_and_refusal_leave_inline_diagnostics() {
         press(&mut state, KeyCode::Char('P'));
         select_other_problem(&mut state);
         if cancel {
-            assert!(matches!(
-                press(&mut state, KeyCode::Char('x')).as_slice(),
-                [Effect::Cancel]
-            ));
+            // Switching problems may also queue a detail load.
+            assert!(
+                press(&mut state, KeyCode::Char('x'))
+                    .iter()
+                    .any(|e| matches!(e, Effect::Cancel))
+            );
         }
         state::update(
             &mut state,
