@@ -181,7 +181,7 @@ pub enum Command {
     },
     /// Compare current files with the last completed run (read-only).
     Status {
-        /// Problem or contest reference (defaults to the selected problem)
+        /// Problem or contest (default: the selected problem; with filters, all problems)
         #[arg(conflicts_with = "all", value_name = "REF")]
         reference: Option<String>,
         /// Every problem of the workspace.
