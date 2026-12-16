@@ -1,0 +1,1060 @@
+//! Clap-derived completion, literal argv parsing and explicit confirmation.
+use super::{
+    documents::{self as doc, Result},
+    runner::{Captured, Foreground, Request},
+    state::{Effect, Screen, State},
+    theme::Theme,
+};
+use clap::{Command, CommandFactory};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{
+    Frame,
+    layout::Rect,
+    text::{Line, Span},
+    widgets::{Block, Borders, Clear, Paragraph},
+};
+use std::{collections::VecDeque, ffi::OsString};
+
+#[derive(Clone, Debug)]
+pub struct Completion {
+    pub word: String,
+    pub help: String,
+}
+
+/// Quotes and backslashes only. Dollar signs, tilde and shell operators remain
+/// literal bytes. Empty quoted arguments are retained.
+pub fn split(input: &str) -> Result<Vec<String>> {
+    let mut args = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut escape = false;
+    let mut started = false;
+    for c in input.chars() {
+        if escape {
+            if quote == Some('"') && !matches!(c, '$' | '`' | '"' | '\\' | '\n') {
+                word.push('\\');
+            }
+            if c != '\n' {
+                word.push(c);
+            }
+            escape = false;
+            started = true;
+        } else if c == '\\' && quote != Some('\'') {
+            escape = true;
+            started = true;
+        } else if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else {
+                word.push(c);
+            }
+        } else if matches!(c, '\'' | '"') {
+            quote = Some(c);
+            started = true;
+        } else if c.is_whitespace() {
+            if started {
+                args.push(std::mem::take(&mut word));
+                started = false;
+            }
+        } else {
+            word.push(c);
+            started = true;
+        }
+    }
+    if escape {
+        return Err("Trailing backslash".into());
+    }
+    if quote.is_some() {
+        return Err("Unterminated quote".into());
+    }
+    if started {
+        args.push(word);
+    }
+    Ok(args)
+}
+
+fn tree() -> Command {
+    let mut command = crate::cli::Cli::command();
+    command.build();
+    command
+}
+fn option<'a>(command: &'a Command, token: &str) -> Option<&'a clap::Arg> {
+    command.get_arguments().find(|arg| {
+        arg.get_long()
+            .is_some_and(|long| token == format!("--{long}"))
+            || arg
+                .get_short()
+                .is_some_and(|short| token == format!("-{short}"))
+    })
+}
+fn subcommand<'a>(command: &'a Command, name: &str) -> Option<&'a Command> {
+    command
+        .get_subcommands()
+        .find(|sub| sub.get_name() == name || sub.get_all_aliases().any(|alias| alias == name))
+}
+/// Traverse completed tokens, skipping option values, so nested subcommands and
+/// aliases resolve to the very same clap node used by the CLI parser.
+pub fn complete(input: &str) -> Vec<Completion> {
+    let Ok(mut words) = split(input) else {
+        return Vec::new();
+    };
+    let prefix = if input.ends_with(char::is_whitespace) {
+        String::new()
+    } else {
+        words.pop().unwrap_or_default()
+    };
+    let tree = tree();
+    let mut command = &tree;
+    let mut skip = false;
+    for word in &words {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if word == "--" {
+            return Vec::new();
+        }
+        let flag = word.split('=').next().unwrap_or(word);
+        if let Some(arg) = option(command, flag) {
+            skip = !word.contains('=')
+                && !arg.is_require_equals_set()
+                && arg
+                    .get_num_args()
+                    .is_some_and(|range| range.min_values() > 0);
+        } else if let Some(sub) = subcommand(command, word) {
+            command = sub;
+        }
+    }
+    if skip {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+        let help = sub.get_about().map(ToString::to_string).unwrap_or_default();
+        for word in std::iter::once(sub.get_name()).chain(sub.get_all_aliases()) {
+            if word.starts_with(&prefix) {
+                out.push(Completion {
+                    word: word.into(),
+                    help: help.clone(),
+                });
+            }
+        }
+    }
+    for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
+        let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
+        if let Some(long) = arg.get_long() {
+            let word = format!("--{long}");
+            if word.starts_with(&prefix) {
+                out.push(Completion {
+                    word,
+                    help: help.clone(),
+                });
+            }
+        }
+        if let Some(short) = arg.get_short() {
+            let word = format!("-{short}");
+            if word.starts_with(&prefix) {
+                out.push(Completion { word, help });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.word.cmp(&b.word));
+    out.dedup_by(|a, b| a.word == b.word);
+    out
+}
+
+#[derive(Debug)]
+pub struct Prepared {
+    pub argv: Vec<String>,
+    pub job: bool,
+    pub console: bool,
+    pub destructive: bool,
+    pub plan: Option<Vec<String>>,
+}
+/// Validate with clap before classifying: a token used as an option value can
+/// never accidentally select a destructive command or bypass its confirmation.
+pub fn prepare(input: &str) -> Result<Prepared> {
+    let mut argv = split(input)?;
+    if argv.is_empty() {
+        return Err("Enter a cpf command".into());
+    }
+    let matches = tree()
+        .try_get_matches_from(std::iter::once("cpf").chain(argv.iter().map(String::as_str)))
+        .map_err(|e| e.to_string())?;
+    let (name, command) = matches.subcommand().ok_or("Enter a subcommand")?;
+    if name == "ui" {
+        return Err("The palette cannot start ui recursively".into());
+    }
+    let console = name == "run";
+    let job = matches!(name, "test" | "build" | "stress") && command.subcommand().is_none();
+    if job {
+        if argv.iter().any(|arg| {
+            arg == "--json" || arg.starts_with("--json=") || arg.starts_with("--events=")
+        }) {
+            return Err(
+                "Live jobs require plain --events; --json and output event modes are unavailable"
+                    .into(),
+            );
+        }
+        if !argv.iter().any(|arg| arg == "--events") {
+            let position = argv
+                .iter()
+                .position(|arg| arg == "--")
+                .unwrap_or(argv.len());
+            argv.insert(position, "--events".into());
+        }
+    }
+    let child = command.subcommand_name();
+    let applying = command
+        .try_get_one::<bool>("apply")
+        .ok()
+        .flatten()
+        .copied()
+        .unwrap_or(false);
+    let destructive = matches!(name, "prune")
+        || (name == "cache" && child == Some("clear"))
+        || (matches!(name, "archive" | "clean") && applying)
+        || (name == "quarantine"
+            && child == Some("purge")
+            && command
+                .subcommand()
+                .is_some_and(|(_, sub)| sub.get_flag("apply")));
+    let plan = if destructive && matches!(name, "archive" | "clean" | "quarantine") {
+        let mut plan = Vec::new();
+        let mut skip = false;
+        for arg in &argv {
+            if skip {
+                skip = false;
+                continue;
+            }
+            if arg == "--apply" {
+                continue;
+            }
+            if arg == "--plan" {
+                skip = true;
+                continue;
+            }
+            if arg.starts_with("--plan=") {
+                continue;
+            }
+            plan.push(arg.clone());
+        }
+        Some(plan)
+    } else {
+        None
+    };
+    Ok(Prepared {
+        argv,
+        job,
+        console,
+        destructive,
+        plan,
+    })
+}
+
+#[derive(Debug, Default)]
+pub struct Palette {
+    pub open: bool,
+    pub input: String,
+    pub choices: Vec<Completion>,
+    pub selected: usize,
+    pub history: VecDeque<String>,
+    pub history_index: Option<usize>,
+    pub draft: String,
+    pub pending: Option<Prepared>,
+    pub confirmation: String,
+    pub ready: bool,
+    pub result: Option<Box<Captured>>,
+    pub scroll: usize,
+    pub previous: Screen,
+    pub epoch: u64,
+    pub running: bool,
+    pub config: Option<std::path::PathBuf>,
+}
+#[derive(Debug)]
+pub struct Work {
+    pub epoch: u64,
+    pub argv: Vec<String>,
+    pub plan: bool,
+}
+#[derive(Debug)]
+pub struct Loaded {
+    pub epoch: u64,
+    pub plan: bool,
+    pub result: Result<Box<Captured>>,
+}
+fn request(argv: &[String]) -> Request {
+    Request {
+        problem: None,
+        args: argv.iter().map(OsString::from).collect(),
+    }
+}
+pub fn work(
+    runner: &super::runner::ProcessRunner,
+    work: Work,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Loaded {
+    Loaded {
+        epoch: work.epoch,
+        plan: work.plan,
+        result: super::runner::capture_until(runner, request(&work.argv), stop).map(Box::new),
+    }
+}
+pub fn open(state: &mut State) {
+    if state.palette.running {
+        state.note = "Palette command is still running".into();
+        return;
+    }
+    state.palette.open = true;
+    state.palette.input.clear();
+    state.palette.choices = complete("");
+    state.palette.selected = 0;
+    state.palette.history_index = None;
+    state.palette.pending = None;
+    state.palette.confirmation.clear();
+    state.dirty = true;
+}
+fn execute(state: &mut State, prepared: Prepared) -> Vec<Effect> {
+    state.palette.open = false;
+    state.palette.pending = None;
+    state.submission = None;
+    state.logs = false;
+    if prepared.job || prepared.console {
+        if state.active || state.busy {
+            state.note = "A job or operation is already running".into();
+            return Vec::new();
+        }
+        state.history.shown = None;
+        if prepared.console {
+            state.busy = true;
+            return vec![Effect::Suspend(Foreground::Console(request(
+                &prepared.argv,
+            )))];
+        }
+        return state.start_tests(request(&prepared.argv), &[]);
+    }
+    if state.screen != Screen::PaletteResult {
+        state.palette.previous = state.screen;
+    }
+    state.screen = Screen::PaletteResult;
+    state.palette.running = true;
+    state.palette.result = None;
+    state.palette.scroll = 0;
+    state.palette.epoch = state.palette.epoch.wrapping_add(1);
+    vec![Effect::Palette(Work {
+        epoch: state.palette.epoch,
+        argv: prepared.argv,
+        plan: false,
+    })]
+}
+pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
+    if state.palette.epoch != loaded.epoch {
+        return Vec::new();
+    }
+    state.palette.running = false;
+    state.dirty = true;
+    match loaded.result {
+        Ok(result) => {
+            state.palette.ready = result.code == Some(0) && result.error.is_none();
+            if loaded.plan && !state.palette.ready {
+                state.note = "Plan failed; destructive command will not run".into();
+            }
+            state.palette.result = Some(result);
+        }
+        Err(error) => {
+            state.palette.ready = false;
+            state.palette.result = Some(Box::new(Captured {
+                error: Some(error.clone()),
+                ..Captured::default()
+            }));
+            state.note = error;
+        }
+    }
+    Vec::new()
+}
+fn refresh(palette: &mut Palette) {
+    palette.choices = complete(&palette.input);
+    palette.selected = 0;
+    palette.history_index = None;
+}
+pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
+    if !state.palette.open {
+        if state.screen != Screen::PaletteResult || key.code == KeyCode::Char('L') {
+            return None;
+        }
+        match key.code {
+            KeyCode::Esc => state.screen = state.palette.previous,
+            KeyCode::Char('q') => state.quit = true,
+            KeyCode::Char('?') => state.help = true,
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::PageDown => {
+                state.palette.scroll = state
+                    .palette
+                    .scroll
+                    .saturating_add(if key.code == KeyCode::PageDown {
+                        usize::from(state.size.1.saturating_sub(5))
+                    } else {
+                        1
+                    })
+                    .min(result_len(&state.palette).saturating_sub(1))
+            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::PageUp => {
+                state.palette.scroll =
+                    state
+                        .palette
+                        .scroll
+                        .saturating_sub(if key.code == KeyCode::PageUp {
+                            usize::from(state.size.1.saturating_sub(5))
+                        } else {
+                            1
+                        })
+            }
+            _ => {}
+        }
+        state.dirty = true;
+        return Some(Vec::new());
+    }
+    state.dirty = true;
+    if state.palette.pending.is_some() {
+        match key.code {
+            KeyCode::Esc => {
+                state.palette.open = false;
+                state.palette.pending = None;
+            }
+            KeyCode::Char(c)
+                if state.palette.ready && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                state.palette.confirmation.push(c);
+            }
+            KeyCode::Backspace => {
+                state.palette.confirmation.pop();
+            }
+            KeyCode::Enter if state.palette.ready && state.palette.confirmation == "y" => {
+                let prepared = state.palette.pending.take().unwrap();
+                return Some(execute(state, prepared));
+            }
+            KeyCode::PageDown => {
+                state.palette.scroll = state
+                    .palette
+                    .scroll
+                    .saturating_add(10)
+                    .min(confirmation_len(&state.palette, state.size.0).saturating_sub(1))
+            }
+            KeyCode::PageUp => state.palette.scroll = state.palette.scroll.saturating_sub(10),
+            _ => {}
+        }
+        return Some(Vec::new());
+    }
+    match key.code {
+        KeyCode::Esc => state.palette.open = false,
+        KeyCode::Backspace => {
+            state.palette.input.pop();
+            refresh(&mut state.palette);
+        }
+        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            state.palette.input.push(c);
+            refresh(&mut state.palette);
+        }
+        KeyCode::Up | KeyCode::Down if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            let len = state.palette.history.len();
+            if len > 0 {
+                if state.palette.history_index.is_none() {
+                    state.palette.draft = state.palette.input.clone();
+                }
+                let index = state.palette.history_index.unwrap_or(len);
+                let index = if key.code == KeyCode::Up {
+                    index.saturating_sub(1)
+                } else {
+                    index.saturating_add(1).min(len)
+                };
+                state.palette.input = if index == len {
+                    state.palette.draft.clone()
+                } else {
+                    state.palette.history[index].clone()
+                };
+                state.palette.choices = complete(&state.palette.input);
+                state.palette.selected = 0;
+                state.palette.history_index = Some(index);
+            }
+        }
+        KeyCode::Up => state.palette.selected = state.palette.selected.saturating_sub(1),
+        KeyCode::Down => {
+            state.palette.selected = state
+                .palette
+                .selected
+                .saturating_add(1)
+                .min(state.palette.choices.len().saturating_sub(1))
+        }
+        KeyCode::Tab => {
+            if let Some(choice) = state.palette.choices.get(state.palette.selected) {
+                let prefix_start = state
+                    .palette
+                    .input
+                    .char_indices()
+                    .rev()
+                    .find(|(_, c)| c.is_whitespace())
+                    .map_or(0, |(i, c)| i + c.len_utf8());
+                let word = choice.word.clone();
+                state.palette.input.truncate(prefix_start);
+                state.palette.input.push_str(&word);
+                state.palette.input.push(' ');
+                refresh(&mut state.palette);
+            }
+        }
+        KeyCode::Enter => {
+            if !state.palette.input.trim().is_empty() {
+                state.palette.history.push_back(state.palette.input.clone());
+                if state.palette.history.len() > 50 {
+                    state.palette.history.pop_front();
+                }
+            }
+            match prepare(&state.palette.input) {
+                Err(error) => {
+                    state.note = error;
+                    state.palette.open = false;
+                }
+                Ok(prepared) => {
+                    if prepared.destructive {
+                        state.palette.ready = prepared.plan.is_none();
+                        state.palette.confirmation.clear();
+                        state.palette.scroll = 0;
+                        state.palette.result = None;
+                        state.palette.epoch = state.palette.epoch.wrapping_add(1);
+                        let effect = prepared.plan.as_ref().map(|argv| {
+                            Effect::Palette(Work {
+                                epoch: state.palette.epoch,
+                                argv: argv.clone(),
+                                plan: true,
+                            })
+                        });
+                        state.palette.running = effect.is_some();
+                        state.palette.pending = Some(prepared);
+                        return Some(effect.into_iter().collect());
+                    }
+                    return Some(execute(state, prepared));
+                }
+            }
+        }
+        _ => {}
+    }
+    Some(Vec::new())
+}
+
+fn result_len(palette: &Palette) -> usize {
+    palette.result.as_ref().map_or(1, |result| {
+        5 + result.stdout.iter().filter(|b| **b == b'\n').count()
+            + result.stderr.iter().filter(|b| **b == b'\n').count()
+    })
+}
+fn result_lines(palette: &Palette) -> Box<dyn Iterator<Item = Line<'static>> + '_> {
+    let Some(result) = &palette.result else {
+        return Box::new(std::iter::once(Line::from(if palette.running {
+            "Running…"
+        } else {
+            "No output"
+        })));
+    };
+    let header = Line::from(format!(
+        "Exit {:?}{}",
+        result.code,
+        result
+            .error
+            .as_ref()
+            .map(|s| format!(" · {}", doc::clean(s)))
+            .unwrap_or_default()
+    ));
+    let pipes = [
+        ("stdout", &result.stdout, result.stdout_truncated),
+        ("stderr", &result.stderr, result.stderr_truncated),
+    ];
+    Box::new(std::iter::once(header).chain(pipes.into_iter().flat_map(
+        |(label, bytes, truncated)| {
+            std::iter::once(Line::from(format!(
+                "{label}{}",
+                if truncated {
+                    " · truncated at 1 MiB"
+                } else {
+                    ""
+                }
+            )))
+            .chain(
+                bytes
+                    .split(|b| *b == b'\n')
+                    .map(|line| Line::from(super::details::escape(line, false))),
+            )
+        },
+    )))
+}
+fn exact_argv(palette: &Palette, prepared: &Prepared) -> String {
+    let mut argv = vec![
+        OsString::from("cpf"),
+        OsString::from("--color"),
+        OsString::from("never"),
+    ];
+    if let Some(config) = &palette.config {
+        argv.push("--config".into());
+        argv.push(config.as_os_str().to_owned());
+    }
+    argv.extend(prepared.argv.iter().map(OsString::from));
+    format!("argv: {argv:?}")
+}
+// Split the confirmation argv into display-width-bounded lines so every
+// argument remains reviewable through the same page controls as the plan.
+fn argv_lines(palette: &Palette, prepared: &Prepared, width: u16) -> Vec<Line<'static>> {
+    let argv = doc::clean(&exact_argv(palette, prepared));
+    let width = usize::from(width.saturating_sub(2)).max(1);
+    let mut lines = Vec::new();
+    let mut text = String::new();
+    let mut used = 0;
+    for c in argv.chars() {
+        let cells = Span::raw(c.to_string()).width();
+        if used + cells > width && !text.is_empty() {
+            lines.push(Line::from(std::mem::take(&mut text)));
+            used = 0;
+        }
+        text.push(c);
+        used += cells;
+    }
+    lines.push(Line::from(text));
+    lines
+}
+fn confirmation_len(palette: &Palette, width: u16) -> usize {
+    palette
+        .pending
+        .as_ref()
+        .map_or(0, |prepared| argv_lines(palette, prepared, width).len())
+        + result_len(palette)
+}
+pub fn result_view(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+    let lines = result_lines(palette)
+        .skip(palette.scroll)
+        .take(usize::from(area.height.saturating_sub(2)))
+        .collect::<Vec<_>>();
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(
+                Block::default()
+                    .title(" Command result · ↑/↓ PgUp/PgDn · Esc back ")
+                    .borders(Borders::ALL),
+            )
+            .style(theme.text()),
+        area,
+    );
+}
+pub fn overlay(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+    if !palette.open {
+        return;
+    }
+    let height = if palette.pending.is_some() {
+        area.height.saturating_sub(2)
+    } else {
+        area.height.min(9)
+    };
+    let popup = Rect::new(
+        area.x,
+        area.y + area.height.saturating_sub(height),
+        area.width,
+        height,
+    );
+    frame.render_widget(Clear, popup);
+    let mut lines = vec![Line::from(Span::styled(
+        format!(": {}", doc::clean(&palette.input)),
+        theme.accent(),
+    ))];
+    let title;
+    if let Some(prepared) = &palette.pending {
+        title = " Confirm · PgUp/PgDn plan · Esc cancel ";
+        lines.push(Line::from(Span::styled(
+            if palette.ready {
+                format!("Type y then Enter to execute: {}", palette.confirmation)
+            } else if palette.running {
+                "Reviewing plan…".into()
+            } else {
+                "Plan failed; Esc to cancel".into()
+            },
+            theme.warning(),
+        )));
+        lines.extend(
+            argv_lines(palette, prepared, area.width)
+                .into_iter()
+                .chain(result_lines(palette))
+                .skip(palette.scroll)
+                .take(usize::from(height.saturating_sub(4))),
+        );
+    } else {
+        title = " Command palette · Tab complete · ↑/↓ choose · Ctrl-↑/↓ history ";
+        let start = palette.selected.saturating_sub(2);
+        lines.extend(
+            palette
+                .choices
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(5)
+                .map(|(i, c)| {
+                    Line::from(vec![
+                        Span::styled(
+                            format!(
+                                "{} {}",
+                                if i == palette.selected { "›" } else { " " },
+                                c.word
+                            ),
+                            if i == palette.selected {
+                                theme.selection()
+                            } else {
+                                theme.accent()
+                            },
+                        ),
+                        Span::raw(format!("  {}", doc::clean(&c.help))),
+                    ])
+                }),
+        );
+    }
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(Block::default().title(title).borders(Borders::ALL))
+            .style(theme.text()),
+        popup,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn press(state: &mut State, code: KeyCode) -> Vec<Effect> {
+        key(state, KeyEvent::new(code, KeyModifiers::NONE)).unwrap()
+    }
+    #[test]
+    fn real_clap_completion_includes_help_nested_options_and_aliases() {
+        assert!(complete("tes").iter().any(|c| c.word == "test"));
+        assert!(
+            complete("test --ca")
+                .iter()
+                .any(|c| c.word == "--case" && !c.help.is_empty())
+        );
+        assert!(
+            complete("sub")
+                .iter()
+                .any(|c| c.word == "submit" && !c.help.is_empty())
+        );
+        assert!(
+            complete("submit --source")
+                .iter()
+                .any(|c| c.word == "--source-copy")
+        );
+        assert!(complete("quarantine p").iter().any(|c| c.word == "purge"));
+        assert!(
+            complete("--problem local:p test --ca")
+                .iter()
+                .any(|c| c.word == "--case")
+        );
+    }
+    #[test]
+    fn literal_splitting() {
+        assert_eq!(
+            split(r#"test --case 'a b' --profile "c d" a\ b '' "$HOME" \;"#).unwrap(),
+            [
+                "test",
+                "--case",
+                "a b",
+                "--profile",
+                "c d",
+                "a b",
+                "",
+                "$HOME",
+                ";"
+            ]
+        );
+        assert_eq!(split(r#"'a\b' "a\"b""#).unwrap(), [r"a\b", "a\"b"]);
+        assert!(split("test 'unfinished").unwrap_err().contains("quote"));
+        assert!(split(r"test \").is_err());
+        assert_eq!(split(r#""a\q""#).unwrap(), [r"a\q"]);
+    }
+    #[test]
+    fn jobs_modes_recursive_ui_and_destructive_plans() {
+        assert!(prepare("ui").is_err());
+        let console = prepare("run --color always").unwrap();
+        assert!(console.console && !console.job);
+        assert_eq!(console.argv, ["run", "--color", "always"]);
+        assert!(prepare("test --json").is_err());
+        assert!(prepare("test --events=output").is_err());
+        assert!(prepare("test").unwrap().argv.contains(&"--events".into()));
+        for input in [
+            "archive . --apply",
+            "clean --apply",
+            "quarantine purge --apply",
+        ] {
+            let prepared = prepare(input).unwrap();
+            assert!(prepared.destructive);
+            assert!(!prepared.plan.unwrap().iter().any(|s| s == "--apply"));
+        }
+        let prepared = prepare("test --").unwrap();
+        assert_eq!(prepared.argv, ["test", "--events", "--"]);
+        let prepared = prepare(&format!("archive . --apply --plan {}", "a".repeat(64))).unwrap();
+        assert_eq!(prepared.plan.unwrap(), ["archive", "."]);
+        assert!(!prepare("archive .").unwrap().destructive);
+        assert!(!prepare("clean").unwrap().destructive);
+        for input in ["prune", "cache clear"] {
+            let p = prepare(input).unwrap();
+            assert!(p.destructive && p.plan.is_none());
+        }
+    }
+    #[test]
+    fn console_runs_suspend_without_events_and_refuse_overlapping_jobs() {
+        for (active, busy) in [(false, false), (true, false), (false, true)] {
+            let mut state = State::new(true);
+            state.screen = Screen::Problem;
+            state.active = active;
+            state.busy = busy;
+            open(&mut state);
+            state.palette.input = "--problem local:p run --color always".into();
+            let effects = press(&mut state, KeyCode::Enter);
+            if active || busy {
+                assert!(effects.is_empty());
+                assert!(state.note.contains("already running"));
+            } else {
+                assert!(
+                    matches!(effects.as_slice(), [Effect::Suspend(Foreground::Console(request))]
+                    if request.args == ["--problem", "local:p", "run", "--color", "always"].map(OsString::from))
+                );
+                assert!(state.busy && !state.active && !state.palette.running);
+                assert_eq!(state.screen, Screen::Problem);
+                let effects = super::super::state::update(
+                    &mut state,
+                    super::super::state::Msg::Returned {
+                        result: Ok(()),
+                        note: "Console run returned; reloading status…",
+                    },
+                );
+                assert!(!state.busy && state.dirty);
+                assert!(
+                    effects
+                        .iter()
+                        .any(|effect| matches!(effect, Effect::LoadWorkspace))
+                );
+            }
+        }
+    }
+    #[test]
+    fn confirmation_waits_for_successful_plan_and_explicit_y() {
+        let mut state = State::new(true);
+        open(&mut state);
+        state.palette.input = "clean --apply".into();
+        let effects = press(&mut state, KeyCode::Enter);
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Palette(Work { plan: true, .. })]
+        ));
+        assert!(press(&mut state, KeyCode::Char('y')).is_empty());
+        assert!(press(&mut state, KeyCode::Enter).is_empty());
+        let epoch = state.palette.epoch;
+        loaded(
+            &mut state,
+            Loaded {
+                epoch,
+                plan: true,
+                result: Ok(Box::new(Captured {
+                    code: Some(0),
+                    ..Captured::default()
+                })),
+            },
+        );
+        assert!(press(&mut state, KeyCode::Enter).is_empty());
+        press(&mut state, KeyCode::Char('y'));
+        assert!(matches!(
+            press(&mut state, KeyCode::Enter).as_slice(),
+            [Effect::Palette(Work { plan: false, .. })]
+        ));
+        state.palette.running = false;
+        open(&mut state);
+        state.palette.input = "prune".into();
+        assert!(press(&mut state, KeyCode::Enter).is_empty());
+        assert!(state.palette.ready);
+        press(&mut state, KeyCode::Esc);
+        assert!(state.palette.pending.is_none());
+    }
+    #[test]
+    fn failed_plan_cannot_be_confirmed_and_confirmation_is_exact() {
+        let mut state = State::new(true);
+        open(&mut state);
+        state.palette.input = "archive . --apply".into();
+        press(&mut state, KeyCode::Enter);
+        let epoch = state.palette.epoch;
+        loaded(
+            &mut state,
+            Loaded {
+                epoch,
+                plan: true,
+                result: Ok(Box::new(Captured {
+                    code: Some(8),
+                    stderr: b"refused".to_vec(),
+                    ..Captured::default()
+                })),
+            },
+        );
+        press(&mut state, KeyCode::Char('y'));
+        assert!(press(&mut state, KeyCode::Enter).is_empty());
+        assert!(state.palette.pending.is_some());
+        press(&mut state, KeyCode::Esc);
+        open(&mut state);
+        state.palette.input = "cache clear".into();
+        press(&mut state, KeyCode::Enter);
+        press(&mut state, KeyCode::Char('y'));
+        press(&mut state, KeyCode::Char('n'));
+        assert!(press(&mut state, KeyCode::Enter).is_empty());
+        press(&mut state, KeyCode::Backspace);
+        assert!(matches!(
+            press(&mut state, KeyCode::Enter).as_slice(),
+            [Effect::Palette(Work { plan: false, .. })]
+        ));
+    }
+    #[test]
+    fn command_history_is_bounded_and_result_escape_returns_to_origin() {
+        let mut state = State::new(true);
+        state.screen = Screen::History;
+        for n in 0..55 {
+            open(&mut state);
+            state.palette.input = format!("unknown-{n}");
+            press(&mut state, KeyCode::Enter);
+        }
+        assert_eq!(state.palette.history.len(), 50);
+        assert_eq!(state.palette.history.front().unwrap(), "unknown-5");
+        open(&mut state);
+        key(
+            &mut state,
+            KeyEvent::new(KeyCode::Up, KeyModifiers::CONTROL),
+        );
+        assert_eq!(state.palette.input, "unknown-54");
+        press(&mut state, KeyCode::Esc);
+        for _ in 0..2 {
+            open(&mut state);
+            state.palette.input = "ls".into();
+            assert!(matches!(
+                press(&mut state, KeyCode::Enter).as_slice(),
+                [Effect::Palette(_)]
+            ));
+            state.palette.running = false;
+        }
+        press(&mut state, KeyCode::Esc);
+        assert_eq!(state.screen, Screen::History);
+    }
+    #[test]
+    fn global_dispatch_respects_text_focus_and_job_admission() {
+        use super::super::state::{self, Msg};
+        let mut state = State::new(true);
+        for screen in [
+            Screen::Workspace,
+            Screen::Problem,
+            Screen::Live,
+            Screen::History,
+            Screen::Comparison,
+            Screen::PaletteResult,
+        ] {
+            state.screen = screen;
+            state::update(
+                &mut state,
+                Msg::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)),
+            );
+            assert!(state.palette.open);
+            press(&mut state, KeyCode::Esc);
+        }
+        state.screen = Screen::Workspace;
+        state.filtering = true;
+        state::update(
+            &mut state,
+            Msg::Key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE)),
+        );
+        assert!(!state.palette.open);
+        assert_eq!(state.filter, ":");
+        state.filtering = false;
+        open(&mut state);
+        state.palette.input = "build".into();
+        state.active = true;
+        assert!(press(&mut state, KeyCode::Enter).is_empty());
+        assert!(state.note.contains("already running"));
+        state.active = false;
+        open(&mut state);
+        state.palette.input = "test\u{2003}--cas".into();
+        refresh(&mut state.palette);
+        press(&mut state, KeyCode::Tab);
+        assert!(state.palette.input.ends_with("--case "));
+    }
+    #[test]
+    fn captured_pipes_keep_independent_one_mib_prefixes() {
+        let mut result = Captured::default();
+        result.retain(true, b"first");
+        result.retain(false, b"error");
+        let excess = vec![b'x'; 1024 * 1024 + 7];
+        result.retain(true, &excess);
+        result.retain(false, &excess);
+        result.retain(true, b"discarded");
+        assert_eq!(result.stdout.len(), 1024 * 1024);
+        assert_eq!(result.stderr.len(), 1024 * 1024);
+        assert!(result.stdout_truncated && result.stderr_truncated);
+        assert!(result.stdout.starts_with(b"first") && result.stderr.starts_with(b"error"));
+    }
+    #[test]
+    fn exact_argv_and_output_can_be_reviewed_without_unbounded_line_allocation() {
+        let mut palette = Palette {
+            config: Some("settings file.toml".into()),
+            ..Palette::default()
+        };
+        let prepared = prepare("prune").unwrap();
+        let argv = exact_argv(&palette, &prepared);
+        assert!(
+            argv.contains("--color")
+                && argv.contains("never")
+                && argv.contains("settings file.toml")
+        );
+        assert!(
+            argv_lines(&palette, &prepared, 20)
+                .iter()
+                .all(|line| line.width() <= 18)
+        );
+        palette.result = Some(Box::new(Captured {
+            stdout: vec![b'\n'; 1024 * 1024],
+            ..Captured::default()
+        }));
+        assert_eq!(result_len(&palette), 1024 * 1024 + 5);
+        assert_eq!(result_lines(&palette).skip(1024 * 1024).take(3).count(), 3);
+    }
+    #[test]
+    fn renders_overlay_and_bounded_escaped_results_at_supported_sizes() {
+        for (w, h) in [(80, 24), (160, 48)] {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+            let mut state = State::new(true);
+            open(&mut state);
+            state.palette.result = Some(Box::new(Captured {
+                stdout: b"ok\x1b\xff".to_vec(),
+                stderr: b"failed".to_vec(),
+                code: Some(8),
+                ..Captured::default()
+            }));
+            terminal
+                .draw(|frame| {
+                    result_view(
+                        &state.palette,
+                        frame,
+                        frame.area(),
+                        Theme { no_color: true },
+                    );
+                    overlay(
+                        &state.palette,
+                        frame,
+                        frame.area(),
+                        Theme { no_color: true },
+                    );
+                })
+                .unwrap();
+            let text = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>();
+            assert!(text.contains("Command palette"));
+            assert!(text.contains(r"\x1B\xFF"));
+        }
+    }
+}

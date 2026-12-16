@@ -115,6 +115,7 @@ fn wide_panes(area: Rect) -> (Rect, Rect) {
 fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let problem = match state.screen {
         Screen::Workspace => None,
+        Screen::History | Screen::Comparison | Screen::PaletteResult => None,
         Screen::Problem => state
             .problems
             .iter()
@@ -138,7 +139,9 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     } else {
         problem.map(|p| p.site.as_str()).unwrap_or("")
     };
-    let (status, style) = if state.filtering || !state.filter.is_empty() {
+    let (status, style) = if state.screen == Screen::Problem && state.history.shown.is_some() {
+        ("historical job · read-only".into(), theme.warning())
+    } else if state.filtering || !state.filter.is_empty() {
         (format!("/ {}", doc::clean(&state.filter)), theme.accent())
     } else if state.active {
         ("running".into(), theme.running())
@@ -194,7 +197,29 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
 }
 fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
     match screen {
+        Screen::History => &[
+            ("c", "mark"),
+            ("C", "compare"),
+            ("Enter", "open"),
+            (":/^P", "palette"),
+            ("?", "keys"),
+            ("Esc", "back"),
+        ],
+        Screen::Comparison => &[
+            ("Enter", "Diff"),
+            (":/^P", "palette"),
+            ("?", "keys"),
+            ("Esc", "back"),
+        ],
+        Screen::PaletteResult => &[
+            ("↑/↓", "scroll"),
+            (":/^P", "palette"),
+            ("?", "keys"),
+            ("Esc", "back"),
+        ],
         Screen::Workspace => &[
+            ("H", "history"),
+            (":/^P", "palette"),
             ("↵", "open"),
             ("t", "test"),
             ("/", "filter"),
@@ -204,6 +229,8 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
         ],
         Screen::Problem => &[
+            ("H", "history"),
+            (":/^P", "palette"),
             ("t", "test"),
             ("T", "failed only"),
             ("e", "edit"),
@@ -214,6 +241,7 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
             ("esc", "back"),
         ],
         Screen::Live => &[
+            (":/^P", "palette"),
             ("^C", "cancel"),
             ("esc", "back"),
             ("j/k", "select run"),
@@ -241,6 +269,20 @@ fn footer(screen: Screen, width: u16, theme: Theme) -> Line<'static> {
 }
 fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let mut entries = match state.screen {
+        Screen::History => vec![
+            ("Enter", "Open historical job"),
+            ("c", "Mark / unmark job"),
+            ("C", "Compare marked / previous job"),
+            ("Esc", "Back to previous screen"),
+        ],
+        Screen::Comparison => vec![
+            ("Enter", "Open test Diff in historical job"),
+            ("Esc", "Back to History"),
+        ],
+        Screen::PaletteResult => vec![
+            ("PgUp / PgDn", "Scroll command output"),
+            ("Esc", "Back to previous screen"),
+        ],
         Screen::Workspace => vec![
             ("Enter / l", "Open problem / fold contest"),
             ("h / ← / Space", "Fold contest"),
@@ -260,13 +302,24 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ("0", "Reset horizontal scroll"),
             ("d / w", "Diff mode / show whitespace"),
             ("PgUp / PgDn", "Scroll detail by a page"),
-            ("Esc", "Back to workspace"),
+            (
+                "Esc",
+                if state.history.shown.is_some() {
+                    "Back to previous screen"
+                } else {
+                    "Back to workspace"
+                },
+            ),
         ],
         Screen::Live => vec![
             ("Ctrl-C / x", "Cancel; repeat to kill"),
             ("Esc", "Back to workspace"),
         ],
     };
+    if matches!(state.screen, Screen::Workspace | Screen::Problem) {
+        entries.push(("H", "Open job History"));
+    }
+    entries.push((": / Ctrl-P", "Open command palette"));
     entries.extend([
         ("j/k / ↑/↓", "Move selection / scroll detail"),
         ("L", "Show last job stderr"),
@@ -308,6 +361,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
 
 pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     let area = frame.area();
+    state.size = (area.width, area.height);
     if state.screen != Screen::Problem || area.width < 20 || area.height < 8 {
         state.record_detail_viewport(0, 0);
     }
@@ -335,6 +389,13 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         area.height.saturating_sub(3),
     );
     match state.screen {
+        Screen::History => super::history::view(&state.history, frame, body, theme),
+        Screen::Comparison => {
+            if let Some(pair) = &state.history.compared {
+                super::compare::view(&pair.comparison, frame, body, theme);
+            }
+        }
+        Screen::PaletteResult => super::palette::result_view(&state.palette, frame, body, theme),
         Screen::Workspace => workspace(state, frame, body, theme),
         Screen::Problem => problem(state, frame, body, theme),
         Screen::Live => live(state, frame, body, theme),
@@ -354,7 +415,12 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     } else {
         wide_panes(pane_area)
     };
-    join_panes(frame, left, right, theme);
+    if matches!(
+        state.screen,
+        Screen::Workspace | Screen::Problem | Screen::Live
+    ) {
+        join_panes(frame, left, right, theme);
+    }
     let mut note = if state.editor_pending {
         "opening editor…".into()
     } else {
@@ -424,6 +490,7 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     if state.help {
         help(state, frame, area, theme);
     }
+    super::palette::overlay(&state.palette, frame, area, theme);
 }
 fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let (left, right) = wide_panes(area);
@@ -1807,6 +1874,9 @@ mod tests {
             assert_eq!(text.matches(" Keys ").count(), 1);
             assert!(text.contains("Close help"));
             let labels = match screen {
+                Screen::History | Screen::Comparison | Screen::PaletteResult => {
+                    unreachable!("covered in the corresponding module")
+                }
                 Screen::Workspace => ["Open problem / fold contest", "Fold contest"],
                 Screen::Problem => ["Run all / failed tests", "Run selected test"],
                 Screen::Live => ["Cancel; repeat to kill", "Back to workspace"],
@@ -1838,6 +1908,9 @@ mod tests {
                         assert!(!text.lines().next().unwrap().contains("local:p"));
                     }
                     for expected in match screen {
+                        Screen::History | Screen::Comparison | Screen::PaletteResult => {
+                            unreachable!("covered in the corresponding module")
+                        }
                         Screen::Workspace => {
                             ["Problems", "Preview", "local:p", "Remember the invariant"]
                         }

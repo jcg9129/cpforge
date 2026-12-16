@@ -1,8 +1,11 @@
 //! Terminal application. The UI process never starts the job supervisor.
+mod compare;
 mod details;
 mod documents;
 mod events;
 mod format;
+mod history;
+mod palette;
 mod runner;
 mod state;
 mod theme;
@@ -227,6 +230,7 @@ fn app(
 ) -> io::Result<ExitCode> {
     let mut state =
         State::new(no_color || std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()));
+    state.palette.config.clone_from(&runner.config);
     let (messages, inbox) = mpsc::channel();
     let (job_events, job_inbox) = mpsc::channel();
     let mut workers = Workers::new();
@@ -268,26 +272,35 @@ fn app(
                         }
                     }
                 }
-                Effect::SuspendForEditor(path) => {
+                Effect::Suspend(foreground) => {
                     restore();
-                    let result = runner
-                        .edit(&path)
-                        .map_err(|e| e.to_string())
-                        .and_then(|status| {
-                            if status.success() {
-                                Ok(())
-                            } else {
-                                Err(format!("Editor exited {status}"))
-                            }
-                        });
-                    // Ctrl-C in the foreground editor also reaches the UI.
+                    let (result, note) = match foreground {
+                        runner::Foreground::Editor(path) => (
+                            runner
+                                .edit(&path)
+                                .map_err(|e| e.to_string())
+                                .and_then(|status| {
+                                    if status.success() {
+                                        Ok(())
+                                    } else {
+                                        Err(format!("Editor exited {status}"))
+                                    }
+                                }),
+                            "Editor returned; reloading status…",
+                        ),
+                        runner::Foreground::Console(request) => (
+                            runner.console(request).map_err(|e| e.to_string()),
+                            "Console run returned; reloading status…",
+                        ),
+                    };
+                    // Ctrl-C in the foreground child also reaches the UI.
                     #[cfg(unix)]
                     SIGNALS.interrupt.store(false, Ordering::Relaxed);
-                    // Restore the UI even when the editor failed to launch.
+                    // Restore the UI even when the child failed to launch.
                     enable_raw_mode()?;
                     crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide)?;
                     terminal.clear()?;
-                    let _ = messages.send(Msg::Edited(result));
+                    let _ = messages.send(Msg::Returned { result, note });
                 }
                 Effect::Cancel => {
                     if let Some(job) = &job {
@@ -299,6 +312,12 @@ fn app(
                     let messages = messages.clone();
                     workers.start(move |stop| {
                         let loaded = match effect {
+                            Effect::History(work) => {
+                                Loaded::History(Box::new(history::load(&runner, work, &stop)))
+                            }
+                            Effect::Palette(work) => {
+                                Loaded::Palette(Box::new(palette::work(&runner, work, &stop)))
+                            }
                             Effect::LoadEditorPath(problem) => {
                                 Loaded::EditorPath(editor_path(&runner, &problem, &stop))
                             }

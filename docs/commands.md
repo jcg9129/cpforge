@@ -418,6 +418,9 @@ line endings remain visible so a missing final newline can be distinguished.
 | `h`/`l`, Left/Right (detail focus) | Scroll horizontally; `0` resets to the left edge |
 | `d` / `w` (Problem) | Toggle unified / side-by-side diff and visible spaces |
 | `s` (Problem) | Prepare a source-copy submission and show its version, files and clipboard result |
+| `H` (Workspace/Problem) | Open retained-job History |
+| `c` / `C` (History) | Mark jobs / compare marked or previous jobs |
+| `:` / Ctrl-P | Open the command palette unless a text input is focused |
 | `L` | Toggle the last test job's stderr ring |
 | `x`, Ctrl-C (while running) | Request cancellation; a second request forces termination |
 | Esc | Return to Workspace; an active job continues |
@@ -435,6 +438,8 @@ Cancellation sends SIGINT on Unix, then SIGKILL; Windows terminates the child
 Live rows show run classes and measured time, with a checking state after a
 successful solution run. Verdicts come from the final report. The completed
 job returns to Problem and preserves the selected test by id if it still exists.
+If a historical report was opened while the job ran, it stays visible with its
+historical marker; the footer still announces the completed job.
 The footer shows the job id, verdict summary and elapsed time. Sequence gaps,
 drops and cut streams are marked; after a cut stream the UI tries the job's
 persisted `report.json`. Newer streams use only a schema-1 final report.
@@ -460,6 +465,63 @@ current limits, catalog test counts and report locations, so those preview
 values use the latest retained test report and are unavailable before the first
 completed run. Retained reports supply group/subtask assignments and effective
 run deadlines. The UI does not infer verdicts or read internal workspace records.
+
+
+## History, comparison and command palette
+
+`H` opens History from Workspace (all problems) or Problem (that problem).
+It considers the newest 500 retained job ids, newest first; reports load only
+as rows become visible, through workers. Missing reports are omitted and an
+unreadable report gets an error row. Reads are capped at 1 MiB. The columns show
+job id, local start time (time only at compact widths), command, problem,
+verdict chip, passed/total and elapsed time. Enter opens a retained report in
+Problem with a **historical job · read-only** header. Run keys still invoke the
+current sources. Esc returns to History and then to the screen that opened it.
+
+In History, `c` marks or unmarks a job (up to two). `C` compares the marked pair,
+or the selected job with its previous readable job of the same problem among
+the retained listing. Different problems are refused in the footer. The
+comparison groups tests as regressed, fixed, still failing, still passing,
+added, removed, changed test, changed limits/config, or not comparable.
+Changed frozen input/answer digests take precedence over code regressions.
+Effective target configuration, installed execution limits, role capture
+identities and the judge fingerprint supply comparison evidence; missing
+identity or undecided verdicts are explicitly not comparable. Execution spec
+identities must also match: differing specs cannot separate configuration from
+job-specific paths, and a cached build lacks its build spec in that report.
+Those cases are not comparable. No current files are read to fill gaps in a
+historical report. Enter opens the selected test's
+Diff in the newer job, or the older job for a removed test. Esc returns to
+comparison and then History.
+
+`:` or Ctrl-P opens the command palette from any screen when a text input is
+not focused. Type a command without the `cpf` prefix. Completion comes from
+this binary's clap tree, including subcommands, aliases and documented options.
+Up/Down choose a suggestion, Tab completes it, and Enter executes. Ctrl-Up/Down
+recall the last 50 commands, held only in memory. Quotes and backslash escapes
+split arguments; there is no expansion and no shell invocation. Esc closes
+the input. `ui` is refused.
+
+Compatible `test`, `build` and `stress` jobs use the live screen with plain
+`--events`. `--json` and output-event modes are refused there. `run` suspends
+the UI like the editor and runs in the foreground with inherited terminal I/O.
+It keeps the user's `--color` arguments. Ctrl-C reaches the foreground child;
+after it exits, `[exit N — press Enter to return]` waits for Enter before the
+UI re-enters and redraws. Other commands display a
+scrollable result pane with the exit code, stdout and stderr, each bounded at
+1 MiB; truncation is labelled and controls/non-UTF-8 bytes are escaped.
+Up/Down or PageUp/PageDown scroll, and Esc returns to the preceding screen.
+Non-zero exits and refusal envelopes remain visible inline, including the
+Windows job refusal (exit 10).
+
+Applying an archive, clean or quarantine purge first executes its read-only
+plan form. A failed plan prevents execution. After reviewing the plan, type
+exactly `y` and Enter to apply. `prune` and `cache clear` have no plan form;
+the palette shows their exact argv and requires the same confirmation.
+PageUp/PageDown scroll the argv and plan, and Esc cancels. Read-only archive,
+clean and quarantine plans can be run directly. Every invocation uses the
+runner, inherited working directory/environment, the UI configuration when
+supplied. Captured commands also use `--color never`.
 
 
 # Interactive tests

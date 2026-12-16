@@ -1,7 +1,7 @@
 //! Subprocess boundary: inherited environment, explicit argv, independent drains.
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -17,6 +17,12 @@ const LINE_CAP: usize = 136 * 1024 * 1024 + 28;
 pub struct Request {
     pub problem: Option<String>,
     pub args: Vec<OsString>,
+}
+
+#[derive(Debug)]
+pub enum Foreground {
+    Editor(PathBuf),
+    Console(Request),
 }
 impl Request {
     pub fn document(command: &str, problem: Option<String>) -> Self {
@@ -78,9 +84,12 @@ pub struct ProcessRunner {
     pub config: Option<PathBuf>,
 }
 impl ProcessRunner {
-    fn command(&self, request: Request) -> io::Result<Command> {
+    fn command(&self, request: Request, captured: bool) -> io::Result<Command> {
         let mut command = Command::new(std::env::current_exe()?);
-        command.current_dir(&self.cwd).args(["--color", "never"]);
+        command.current_dir(&self.cwd);
+        if captured {
+            command.args(["--color", "never"]);
+        }
         if let Some(problem) = request.problem {
             command.arg("--problem").arg(problem);
         }
@@ -93,7 +102,7 @@ impl ProcessRunner {
 }
 impl JobRunner for ProcessRunner {
     fn start(&self, request: Request, events: mpsc::Sender<RunnerEvent>) -> io::Result<RunningJob> {
-        spawn(self.command(request)?, events)
+        spawn(self.command(request, true)?, events)
     }
 }
 
@@ -447,6 +456,136 @@ pub fn document_until(
     }
 }
 
+/// Independently bounded raw output for palette commands, including non-zero
+/// exits and refusal documents. Both pipes are drained even after their cap.
+#[derive(Debug, Default)]
+pub struct Captured {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+    pub code: Option<i32>,
+    pub error: Option<String>,
+}
+impl Captured {
+    pub(super) fn retain(&mut self, stdout: bool, bytes: &[u8]) {
+        let (retained, truncated) = if stdout {
+            (&mut self.stdout, &mut self.stdout_truncated)
+        } else {
+            (&mut self.stderr, &mut self.stderr_truncated)
+        };
+        let count = bytes
+            .len()
+            .min((1024usize * 1024).saturating_sub(retained.len()));
+        retained.extend_from_slice(&bytes[..count]);
+        *truncated |= count < bytes.len();
+    }
+}
+#[derive(Debug)]
+enum CapturePipe {
+    Bytes(bool, Vec<u8>),
+    Error(String),
+    Closed,
+}
+fn capture_reader(
+    mut pipe: impl Read + Send + 'static,
+    stdout: bool,
+    sender: mpsc::SyncSender<CapturePipe>,
+) -> io::Result<JoinHandle<()>> {
+    thread::Builder::new()
+        .name("cpf-ui-capture".into())
+        .spawn(move || {
+            let mut buffer = [0; 8192];
+            loop {
+                match pipe.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if sender
+                            .send(CapturePipe::Bytes(stdout, buffer[..n].to_vec()))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => {
+                        let _ = sender.send(CapturePipe::Error(e.to_string()));
+                        break;
+                    }
+                }
+            }
+            let _ = sender.send(CapturePipe::Closed);
+        })
+}
+pub fn capture_until(
+    runner: &ProcessRunner,
+    request: Request,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<Captured, String> {
+    let mut command = runner.command(request, true).map_err(|e| e.to_string())?;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = ChildGuard::new(command.spawn().map_err(|e| e.to_string())?);
+    let stdout = child.child.stdout.take().expect("piped stdout");
+    let stderr = child.child.stderr.take().expect("piped stderr");
+    let (sender, incoming) = mpsc::sync_channel(128);
+    let output = capture_reader(stdout, true, sender.clone()).map_err(|e| e.to_string())?;
+    let errors = capture_reader(stderr, false, sender).map_err(|e| e.to_string())?;
+    let mut result = Captured::default();
+    let mut closed = 0;
+    let mut deadline = None;
+    loop {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("command cancelled".into());
+        }
+        match incoming.recv_timeout(Duration::from_millis(10)) {
+            Ok(CapturePipe::Bytes(stdout, bytes)) => {
+                result.retain(stdout, &bytes);
+            }
+            Ok(CapturePipe::Error(error)) => result.error = Some(error),
+            Ok(CapturePipe::Closed) => closed += 1,
+            Err(mpsc::RecvTimeoutError::Disconnected) => closed = 2,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if child.unreaped {
+            match child.poll() {
+                Ok(Some(status)) => {
+                    result.code = status.code();
+                    deadline = Some(Instant::now() + DRAIN_LIMIT);
+                }
+                Ok(None) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    result.error = Some(e.to_string());
+                    deadline = Some(Instant::now() + DRAIN_LIMIT);
+                }
+            }
+        }
+        if let Some(end) = deadline {
+            if closed == 2 {
+                break;
+            }
+            if Instant::now() >= end {
+                result.error = Some("Output pipes remained open after command exit".into());
+                break;
+            }
+        }
+    }
+    for handle in [output, errors] {
+        if handle.is_finished() && handle.join().is_err() {
+            result.error = Some("Output reader panicked".into());
+        }
+    }
+    Ok(result)
+}
+
 /// Resolve only the editor variables; whitespace splitting never invokes a shell.
 pub fn editor_argv(visual: Option<&str>, editor: Option<&str>, windows: bool) -> Vec<OsString> {
     visual
@@ -458,6 +597,28 @@ pub fn editor_argv(visual: Option<&str>, editor: Option<&str>, windows: bool) ->
         .collect()
 }
 impl ProcessRunner {
+    /// Keep the UI's foreground process group so terminal SIGINT reaches cpf.
+    /// Unlike captured jobs, console runs retain the user's color arguments.
+    pub fn console(&self, request: Request) -> io::Result<()> {
+        let status = self
+            .command(request, false)?
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()?;
+        let code = status.code();
+        #[cfg(unix)]
+        let code = {
+            use std::os::unix::process::ExitStatusExt;
+            code.or_else(|| status.signal().map(|signal| 128 + signal))
+        };
+        console_return(
+            code.unwrap_or(1),
+            &mut io::stdin().lock(),
+            &mut io::stderr(),
+        )
+    }
+
     /// Foreground terminal inheritance is deliberate: the UI has restored the
     /// terminal before entering this boundary and waits only for this child.
     pub fn edit(&self, path: &std::path::Path) -> io::Result<ExitStatus> {
@@ -475,9 +636,60 @@ impl ProcessRunner {
     }
 }
 
+fn console_return(code: i32, input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()> {
+    writeln!(output, "[exit {code} — press Enter to return]")?;
+    output.flush()?;
+    let mut line = String::new();
+    loop {
+        match input.read_line(&mut line) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => return result.map(|_| ()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod editor_tests {
     use super::*;
+    #[test]
+    fn console_arguments_keep_color_and_pause_after_nonzero_exit() {
+        let runner = ProcessRunner {
+            cwd: PathBuf::from("workspace"),
+            config: Some(PathBuf::from("settings.toml")),
+        };
+        let cases: [&[&str]; 2] = [&["run"], &["run", "--color", "always"]];
+        for args in cases {
+            let command = runner
+                .command(
+                    Request {
+                        problem: Some("local:p".into()),
+                        args: args.iter().copied().map(OsString::from).collect(),
+                    },
+                    false,
+                )
+                .unwrap();
+            let expected = ["--problem", "local:p", "--config", "settings.toml"]
+                .into_iter()
+                .chain(args.iter().copied())
+                .map(OsString::from)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                command.get_args().map(OsString::from).collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(command.get_current_dir(), Some(runner.cwd.as_path()));
+            assert_eq!(command.get_envs().count(), 0);
+        }
+        let mut input = io::Cursor::new(b"\nnext input\n");
+        let mut output = Vec::new();
+        console_return(10, &mut input, &mut output).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "[exit 10 — press Enter to return]\n"
+        );
+        assert_eq!(input.position(), 1);
+    }
+
     #[test]
     fn resolves_priority_fallback_arguments_and_literal_shell_characters() {
         for (visual, editor, windows, expected) in [
@@ -516,7 +728,10 @@ mod tests {
             config: Some(PathBuf::from("settings.toml")),
         };
         let command = runner
-            .command(Request::tests("local:p".into(), &["case;literal".into()]))
+            .command(
+                Request::tests("local:p".into(), &["case;literal".into()]),
+                true,
+            )
             .unwrap();
         let args: Vec<_> = command.get_args().map(OsString::from).collect();
         assert_eq!(
