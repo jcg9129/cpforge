@@ -700,8 +700,18 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         })
         .count();
     let title = format!(" Tests {} ", report.tests.len());
+    let unfinished = report
+        .tests
+        .iter()
+        .filter(|t| matches!(t.verdict.as_str(), "not_run" | "cancelled" | "skipped"))
+        .count();
+    // "all passed" only when every test ran and none failed.
     let summary = if failed > 0 {
         format!(" {failed} failed ")
+    } else if report.tests.is_empty() {
+        " no tests ".into()
+    } else if unfinished > 0 {
+        format!(" {unfinished} not run ")
     } else {
         " all passed ".into()
     };
