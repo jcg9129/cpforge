@@ -52,18 +52,20 @@ impl MachineMode {
     }
 }
 
-/// Reusable per-job-command clap arguments. Flatten into build/test/cmd only;
-/// raw run and metadata commands without a document must not flatten these.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub enum EventMode {
     Output,
 }
 
+// Reusable per-job-command clap arguments. Raw run and commands without a
+// machine document must not flatten these.
 #[derive(Clone, Debug, Default, clap::Args)]
 pub struct MachineArgs {
+    /// Write the finished job report to stdout as JSON
     #[arg(long, conflicts_with = "events")]
     pub json: bool,
-    #[arg(long, num_args = 0..=1, require_equals = true, value_enum, conflicts_with = "json")]
+    /// Stream job events; =output also includes program output
+    #[arg(long, num_args = 0..=1, require_equals = true, value_enum, conflicts_with = "json", value_name = "MODE")]
     pub events: Option<Option<EventMode>>,
 }
 impl MachineArgs {

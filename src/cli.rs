@@ -16,12 +16,12 @@ pub struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = Color::Auto)]
     pub color: Color,
 
-    /// Select a problem (<name>, local:<name>, site:native or <contest>/<label>).
-    #[arg(long, global = true)]
+    /// Select a problem by name, identity or <contest>/<label>
+    #[arg(long, global = true, value_name = "REF")]
     pub problem: Option<String>,
 
-    /// Replace the default user configuration for this invocation (disables hooks).
-    #[arg(long, global = true)]
+    /// Use this user configuration file and disable hooks
+    #[arg(long, global = true, value_name = "FILE")]
     pub config: Option<PathBuf>,
 
     #[command(subcommand)]
@@ -31,7 +31,7 @@ pub struct Cli {
 /// Workspace commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Download or refetch problems and sample tests, or inspect fetch history.
+    /// Fetch problems and sample tests, or inspect fetch history
     Fetch(FetchArgs),
     /// Add tags to a problem or contest.
     Tag(TagArgs),
@@ -39,15 +39,21 @@ pub enum Command {
     Untag(TagArgs),
     /// Set a problem's workflow status.
     Mark {
+        /// Problem reference, or . for the selected problem
         target: String,
+        /// Workflow status to set
         #[arg(value_parser = status_name)]
         status: String,
     },
     /// Locate or create a problem's notes.
     Notes {
+        /// Problem reference (defaults to the selected problem)
+        #[arg(value_name = "REF")]
         reference: Option<String>,
+        /// Print the notes path without creating a file
         #[arg(long)]
         path: bool,
+        /// Write the notes document to stdout
         #[arg(long)]
         json: bool,
     },
@@ -61,12 +67,15 @@ pub enum Command {
     InteractorTest {
         #[command(flatten)]
         cache: CacheArgs,
-        #[arg(long = "case")]
+        /// Run these registered test ids, including disabled tests
+        #[arg(long = "case", value_name = "ID")]
         cases: Vec<String>,
-        #[arg(long)]
+        /// Select a language profile
+        #[arg(long, value_name = "NAME")]
         profile: Option<String>,
-        /// Override only the solution run deadline, validated as for `cpf test`.
-        #[arg(long, allow_hyphen_values = true)]
+        // Validated as for `cpf test`.
+        /// Override the solution run deadline (e.g. 500ms, 2s, 1m)
+        #[arg(long, allow_hyphen_values = true, value_name = "DURATION")]
         deadline: Option<String>,
     },
     /// Prepare a submission version.
@@ -81,13 +90,18 @@ pub enum Command {
     },
     /// Restore a verified archive snapshot.
     Restore {
+        /// Snapshot id or path to a snapshot directory
         snapshot: String,
-        #[arg(long)]
+        /// Restore a problem copy with this local directory name
+        #[arg(long, value_name = "DIR")]
         into: Option<String>,
+        /// Allow incomplete contests or problems with contest membership
         #[arg(long)]
         partial: bool,
-        #[arg(long)]
+        /// Search only these archive roots for a snapshot id
+        #[arg(long, value_name = "DIR")]
         root: Vec<PathBuf>,
+        /// Write the restore document to stdout
         #[arg(long)]
         json: bool,
     },
@@ -110,8 +124,10 @@ pub enum Command {
     Cmd {
         #[command(flatten)]
         cache: CacheArgs,
+        /// Configured command to run
         name: String,
-        #[arg(long)]
+        /// Select a language profile
+        #[arg(long, value_name = "NAME")]
         profile: Option<String>,
         #[command(flatten)]
         machine: MachineArgs,
@@ -124,7 +140,7 @@ pub enum Command {
         #[command(flatten)]
         cache: CacheArgs,
         /// Select a language profile for this build.
-        #[arg(long)]
+        #[arg(long, value_name = "NAME")]
         profile: Option<String>,
         #[command(flatten)]
         machine: MachineArgs,
@@ -134,10 +150,10 @@ pub enum Command {
         #[command(flatten)]
         cache: CacheArgs,
         /// Select a language profile.
-        #[arg(long)]
+        #[arg(long, value_name = "NAME")]
         profile: Option<String>,
         /// Override only the run deadline (e.g. 500ms, 2s, 1m).
-        #[arg(long, allow_hyphen_values = true)]
+        #[arg(long, allow_hyphen_values = true, value_name = "DURATION")]
         deadline: Option<String>,
     },
     /// Run selected tests, or manage the problem's test catalog.
@@ -147,16 +163,16 @@ pub enum Command {
         #[command(flatten)]
         playback: TestPlaybackArgs,
         /// Rerun eligible failed sessions with their recorded seeds.
-        #[arg(long, value_parser = job_id)]
+        #[arg(long, value_parser = job_id, value_name = "JOB")]
         rerun: Option<String>,
         /// Run exactly these registered ids, including disabled tests, in order.
-        #[arg(long = "case", action = clap::ArgAction::Append)]
+        #[arg(long = "case", action = clap::ArgAction::Append, value_name = "ID")]
         cases: Vec<String>,
         /// Select a language profile.
-        #[arg(long)]
+        #[arg(long, value_name = "NAME")]
         profile: Option<String>,
         /// Override only the run deadline (e.g. 500ms, 2s, 1m).
-        #[arg(long, allow_hyphen_values = true)]
+        #[arg(long, allow_hyphen_values = true, value_name = "DURATION")]
         deadline: Option<String>,
         #[command(flatten)]
         machine: MachineArgs,
@@ -165,9 +181,8 @@ pub enum Command {
     },
     /// Compare current files with the last completed run (read-only).
     Status {
-        /// A problem (<name>, local:<name>, site:native or <contest>/<label>),
-        /// or a contest (contest:<name>, or a bare name naming no problem).
-        #[arg(conflicts_with = "all")]
+        /// Problem or contest reference (defaults to the selected problem)
+        #[arg(conflicts_with = "all", value_name = "REF")]
         reference: Option<String>,
         /// Every problem of the workspace.
         #[arg(long)]
@@ -179,10 +194,16 @@ pub enum Command {
         json: bool,
     },
     /// Adopt an existing file, relative to the selected problem directory.
-    Adopt { path: PathBuf },
-    /// Validate and print a workspace ignore setting (does not edit configuration).
-    Ignore { pattern: String },
-    /// Inspect workspace records and optionally repair supported inconsistencies.
+    Adopt {
+        /// Existing file path relative to the selected problem directory
+        path: PathBuf,
+    },
+    /// Validate and print a workspace ignore setting
+    Ignore {
+        /// Problem-relative ignore pattern to validate and print
+        pattern: String,
+    },
+    /// Inspect workspace records and optionally repair inconsistencies
     Fsck {
         /// Repair dangling membership, orphan facts and an unavailable sequence.
         #[arg(long)]
@@ -235,7 +256,7 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum CacheCommand {
-    /// Clear supported build entries, skipping busy keys and keeping newer entries.
+    /// Clear build-cache entries, skipping busy keys and newer entries
     Clear {
         /// Write the cache maintenance document to stdout.
         #[arg(long)]
@@ -255,7 +276,7 @@ pub enum TestCommand {
         )]
         input: Option<PathBuf>,
         /// Register the input and validated answer of a saved stress failure.
-        #[arg(long, value_parser = failure_id, conflicts_with = "answer")]
+        #[arg(long, value_parser = failure_id, conflicts_with = "answer", value_name = "ID")]
         from_stress: Option<String>,
         /// Assign this test to a declared scoring group.
         #[arg(long, value_parser = group_name)]
@@ -264,10 +285,11 @@ pub enum TestCommand {
         #[arg(long)]
         answer: Option<PathBuf>,
     },
-    /// List registered tests, candidates and strays (human-readable, unstable format).
+    /// List registered tests, candidates and strays
     Ls,
     /// Register existing files; paths are relative to the current directory.
     Register {
+        /// Existing input file path relative to the current directory
         input: PathBuf,
         /// Reference answer; otherwise use a sibling .ans if it exists.
         #[arg(long, conflicts_with = "no_answer")]
@@ -280,12 +302,18 @@ pub enum TestCommand {
         id: Option<String>,
     },
     /// Enable a registered test.
-    Enable { id: String },
+    Enable {
+        /// Registered test id to enable
+        id: String,
+    },
     /// Disable a registered test.
-    Disable { id: String },
+    Disable {
+        /// Registered test id to disable
+        id: String,
+    },
 }
 
-/// Invocation-only cache policy, applied to every managed build.
+// Invocation-only cache policy, applied to every managed build.
 #[derive(Clone, Copy, Debug, Default, Args)]
 pub struct CacheArgs {
     /// Enable best-effort deterministic build reuse.
@@ -315,11 +343,14 @@ pub enum Color {
 pub enum ConfigCommand {
     /// Show effective declarative values and job-time requirements.
     Show {
+        /// Include the configuration layer that supplied each value
         #[arg(long)]
         origin: bool,
+        /// Write the effective configuration document to stdout
         #[arg(long)]
         json: bool,
-        #[arg(long)]
+        /// Select a target profile
+        #[arg(long, value_name = "NAME")]
         profile: Option<String>,
     },
     /// Validate all layers, languages, profiles and commands.
@@ -337,11 +368,11 @@ pub struct FetchArgs {
     /// Site URL or existing problem / contest reference.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
-    /// Read all fetch records and the latest attempt without locking or networking.
+    /// Show fetch history without locking or networking
     #[arg(long, conflicts_with_all = ["only", "all_in_section", "disable_removed", "offline", "json"])]
     pub history: bool,
-    /// Select a contest label or CSES task number (repeatable; at most 50 members).
-    #[arg(long)]
+    /// Select a contest label or CSES task number (repeatable)
+    #[arg(long, value_name = "LABEL-OR-NUMBER")]
     pub only: Vec<String>,
     /// Fetch the section containing the supplied CSES task URL.
     #[arg(long)]
@@ -352,36 +383,46 @@ pub struct FetchArgs {
     /// Read cached pages only; send no requests.
     #[arg(long)]
     pub offline: bool,
-    /// Write one schema-1 document to stdout; outcomes and warnings stay on stderr.
+    /// Write the fetch document to stdout
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct TagArgs {
+    /// Problem reference, . for the selected problem, or contest:<name>
     pub target: String,
-    #[arg(required = true, num_args = 1.., value_parser = tag_name)]
+    /// Tags to add or remove
+    #[arg(required = true, num_args = 1.., value_parser = tag_name, value_name = "TAG")]
     pub tags: Vec<String>,
 }
 
-/// Shared problem filters. Empty filters preserve the existing status path.
+// Shared problem filters. Empty filters preserve the existing status path.
 #[derive(Clone, Debug, Default, Args)]
 pub struct Filters {
+    /// Keep any of these workflow statuses (repeatable)
     #[arg(long, value_parser = status_name)]
     pub status: Vec<String>,
+    /// Require every specified tag (repeatable)
     #[arg(long, value_parser = tag_name)]
     pub tag: Vec<String>,
+    /// Keep any of these sites, including local (repeatable)
     #[arg(long, value_parser = site_name)]
     pub site: Vec<String>,
+    /// Keep members of any of these contests (repeatable)
     #[arg(long, value_parser = identifier)]
     pub contest: Vec<String>,
-    #[arg(long, value_parser = date_range)]
+    /// Keep creation dates within this day or inclusive date range
+    #[arg(long, value_parser = date_range, value_name = "RANGE")]
     pub created: Option<String>,
-    #[arg(long, value_parser = date_range)]
+    /// Keep update dates within this day or inclusive date range
+    #[arg(long, value_parser = date_range, value_name = "RANGE")]
     pub updated: Option<String>,
-    #[arg(long, value_parser = date_range)]
+    /// Keep first-solved dates within this day or inclusive date range
+    #[arg(long, value_parser = date_range, value_name = "RANGE")]
     pub solved: Option<String>,
-    #[arg(long, value_parser = date_range)]
+    /// Keep archive dates within this day or inclusive date range
+    #[arg(long, value_parser = date_range, value_name = "RANGE")]
     pub archived_in: Option<String>,
 }
 impl Filters {
@@ -408,28 +449,37 @@ impl Filters {
 pub struct ListArgs {
     #[command(flatten)]
     pub filters: Filters,
+    /// List contests instead of problems
     #[arg(long, conflicts_with_all = ["status", "contest", "created", "updated", "solved", "archived_in"])]
     pub contests: bool,
+    /// List archive snapshots instead of active workspace entries
     #[arg(long)]
     pub archived: bool,
-    #[arg(long, requires = "archived")]
+    /// Append an archive root to list (requires --archived)
+    #[arg(long, requires = "archived", value_name = "DIR")]
     pub root: Vec<PathBuf>,
+    /// Write the listing document to stdout
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct SearchArgs {
-    #[arg(required = true, num_args = 1..=16, value_parser = nonempty_term)]
+    /// Terms that must all match metadata or notes (1 to 16)
+    #[arg(required = true, num_args = 1..=16, value_parser = nonempty_term, value_name = "TERM")]
     pub terms: Vec<String>,
     #[command(flatten)]
     pub filters: Filters,
+    /// Skip notes when searching
     #[arg(long)]
     pub no_notes: bool,
+    /// Search only the active workspace
     #[arg(long)]
     pub no_archives: bool,
-    #[arg(long)]
+    /// Append an archive root to search
+    #[arg(long, value_name = "DIR")]
     pub root: Vec<PathBuf>,
+    /// Write the search document to stdout
     #[arg(long)]
     pub json: bool,
 }
@@ -439,34 +489,45 @@ pub struct SearchArgs {
 pub struct StressArgs {
     #[command(flatten)]
     pub cache: CacheArgs,
-    #[arg(long, conflicts_with = "replay_binaries")]
+    /// Select a language profile
+    #[arg(long, conflicts_with = "replay_binaries", value_name = "NAME")]
     pub profile: Option<String>,
-    /// Validated as for `cpf test` (a configuration error, not a usage error).
-    #[arg(long, allow_hyphen_values = true)]
+    // Validated as for `cpf test` (a configuration error, not a usage error).
+    /// Override the solution run deadline (e.g. 500ms, 2s, 1m)
+    #[arg(long, allow_hyphen_values = true, value_name = "DURATION")]
     pub deadline: Option<String>,
-    #[arg(long, value_parser = failure_id, conflicts_with = "replay_binaries")]
+    /// Replay a saved failure using current sources
+    #[arg(long, value_parser = failure_id, conflicts_with = "replay_binaries", value_name = "ID")]
     pub replay: Option<String>,
-    #[arg(long, value_parser = failure_id, num_args = 0..=1)]
+    /// Use saved programs for a failure id or transcript playback
+    #[arg(long, value_parser = failure_id, num_args = 0..=1, value_name = "ID")]
     pub replay_binaries: Option<Option<String>>,
-    /// Play the saved candidate transcript against one diagnostic solution run.
-    #[arg(long, value_parser = failure_id, conflicts_with_all = ["replay", "seed", "iterations", "time", "keep_going", "shrink", "shrink_attempts", "shrink_time"])]
+    /// Play a saved candidate transcript against a diagnostic solution run
+    #[arg(long, value_parser = failure_id, conflicts_with_all = ["replay", "seed", "iterations", "time", "keep_going", "shrink", "shrink_attempts", "shrink_time"], value_name = "ID")]
     pub replay_transcript: Option<String>,
     /// Feed recorded successful input prefixes without output-byte gates.
     #[arg(long, requires = "replay_transcript")]
     pub eager: bool,
+    /// Starting generator seed (defaults to a random seed)
     #[arg(long, value_parser = seed, conflicts_with_all = ["replay", "replay_binaries"])]
     pub seed: Option<u64>,
-    #[arg(long, value_parser = iteration_budget, conflicts_with_all = ["replay", "replay_binaries"])]
+    /// Maximum number of search iterations
+    #[arg(long, value_parser = iteration_budget, conflicts_with_all = ["replay", "replay_binaries"], value_name = "COUNT")]
     pub iterations: Option<u64>,
-    #[arg(long, value_parser = duration, conflicts_with_all = ["replay", "replay_binaries"])]
+    /// Time budget for starting new search iterations
+    #[arg(long, value_parser = duration, conflicts_with_all = ["replay", "replay_binaries"], value_name = "DURATION")]
     pub time: Option<String>,
+    /// Continue searching after a failing iteration
     #[arg(long, conflicts_with_all = ["replay", "replay_binaries"])]
     pub keep_going: bool,
+    /// Try smaller declared input sizes after a candidate failure
     #[arg(long, conflicts_with_all = ["replay", "replay_binaries", "keep_going"])]
     pub shrink: bool,
-    #[arg(long, value_parser = shrink_attempt_budget, conflicts_with_all = ["replay", "replay_binaries", "keep_going"])]
+    /// Enable shrinking with this maximum attempt count
+    #[arg(long, value_parser = shrink_attempt_budget, conflicts_with_all = ["replay", "replay_binaries", "keep_going"], value_name = "COUNT")]
     pub shrink_attempts: Option<u32>,
-    #[arg(long, value_parser = duration, conflicts_with_all = ["replay", "replay_binaries", "keep_going"])]
+    /// Enable shrinking with this time budget
+    #[arg(long, value_parser = duration, conflicts_with_all = ["replay", "replay_binaries", "keep_going"], value_name = "DURATION")]
     pub shrink_time: Option<String>,
     #[command(flatten)]
     pub machine: MachineArgs,
@@ -484,8 +545,8 @@ pub struct TranscriptPlayback {
 
 #[derive(Clone, Debug, Default, Args)]
 pub struct TestPlaybackArgs {
-    /// Play a retained failed session, selected by job/test or job/solution-run.
-    #[arg(long, value_parser = transcript_selector, conflicts_with_all = ["rerun", "cases"])]
+    /// Play a retained failed session selected by job/test or job/run
+    #[arg(long, value_parser = transcript_selector, conflicts_with_all = ["rerun", "cases"], value_name = "JOB/TEST-OR-RUN")]
     pub replay_transcript: Option<String>,
     /// Use the retained solution program with current run stages and limits.
     #[arg(long, requires = "replay_transcript", conflicts_with = "profile")]
@@ -546,6 +607,7 @@ fn transcript_selector(value: &str) -> Result<String, String> {
 pub enum StressCommand {
     /// List saved stress failures without checking their hashes.
     Ls {
+        /// Write the saved stress failures document to stdout
         #[arg(long)]
         json: bool,
     },
@@ -555,44 +617,62 @@ pub enum StressCommand {
 pub struct SubmitArgs {
     #[command(flatten)]
     pub cache: CacheArgs,
+    /// Copy solution sources instead of running a submission stage
     #[arg(long, conflicts_with_all = ["profile", "judge", "events"])]
     pub source_copy: bool,
+    /// Skip artifact tests in stage mode
     #[arg(long)]
     pub no_test: bool,
-    #[arg(long)]
+    /// Select a language profile for stage mode
+    #[arg(long, value_name = "NAME")]
     pub profile: Option<String>,
-    #[arg(long)]
+    /// Override the submit stage's judge value
+    #[arg(long, value_name = "NAME")]
     pub judge: Option<String>,
+    /// Copy the prepared submission to the clipboard
     #[arg(long, conflicts_with = "no_copy")]
     pub copy: bool,
+    /// Disable copying the prepared submission to the clipboard
     #[arg(long)]
     pub no_copy: bool,
+    /// Write the submission document to stdout
     #[arg(long, conflicts_with = "events")]
     pub json: bool,
+    /// Stream job events in stage mode
     #[arg(long)]
     pub events: bool,
 }
 
 #[derive(Clone, Debug, Args)]
 pub struct ArchiveArgs {
+    /// Problem reference, . for the selected problem, or contest:<name>
     #[arg(required_unless_present_any = ["resume", "close"], conflicts_with_all = ["resume", "close"])]
     pub target: Option<String>,
-    #[arg(long, conflicts_with_all = ["resume", "close"])]
+    /// Override the destination archive root
+    #[arg(long, conflicts_with_all = ["resume", "close"], value_name = "DIR")]
     pub to: Option<PathBuf>,
-    #[arg(long, conflicts_with_all = ["resume", "close"])]
+    /// Select a configured keep profile
+    #[arg(long, conflicts_with_all = ["resume", "close"], value_name = "NAME")]
     pub keep_profile: Option<String>,
-    #[arg(long, value_parser = ["trash", "quarantine", "delete", "keep"], conflicts_with_all = ["resume", "close"])]
+    /// Select how to handle workspace files after archiving
+    #[arg(long, value_parser = ["trash", "quarantine", "delete", "keep"], conflicts_with_all = ["resume", "close"], value_name = "MODE")]
     pub cleanup: Option<String>,
-    #[arg(long, value_parser = ["error", "reuse-identical", "new"], conflicts_with_all = ["resume", "close"])]
+    /// Select how to handle an existing snapshot
+    #[arg(long, value_parser = ["error", "reuse-identical", "new"], conflicts_with_all = ["resume", "close"], value_name = "MODE")]
     pub on_existing: Option<String>,
+    /// Apply the archive, resume or close plan
     #[arg(long)]
     pub apply: bool,
-    #[arg(long, requires = "apply", conflicts_with_all = ["resume", "close"])]
+    /// Require this plan hash before applying (requires --apply)
+    #[arg(long, requires = "apply", conflicts_with_all = ["resume", "close"], value_name = "HASH")]
     pub plan: Option<String>,
-    #[arg(long, num_args = 0..=1, value_parser = archive_transaction, conflicts_with = "close")]
+    /// Inspect interrupted transactions, or continue with --apply
+    #[arg(long, num_args = 0..=1, value_parser = archive_transaction, conflicts_with = "close", value_name = "TXN")]
     pub resume: Option<Option<String>>,
-    #[arg(long, value_parser = archive_transaction, conflicts_with = "json")]
+    /// Plan preservation of remaining files, or close with --apply
+    #[arg(long, value_parser = archive_transaction, conflicts_with = "json", value_name = "TXN")]
     pub close: Option<String>,
+    /// Write the archive plan or result document to stdout
     #[arg(long)]
     pub json: bool,
 }
@@ -602,8 +682,10 @@ pub enum QuarantineCommand {
     Ls,
     /// Plan or apply removal of ready quarantine entries.
     Purge {
-        #[arg(value_parser = archive_transaction)]
+        /// Quarantine ids to purge (defaults to ready entries old enough)
+        #[arg(value_parser = archive_transaction, value_name = "ID")]
         ids: Vec<String>,
+        /// Remove the selected quarantine entries
         #[arg(long)]
         apply: bool,
     },
@@ -854,6 +936,39 @@ mod tests {
     #[test]
     fn clap_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn every_visible_command_and_argument_has_help() {
+        fn collect_missing_help(command: &clap::Command, path: &str, missing: &mut Vec<String>) {
+            if command.get_about().is_none() {
+                missing.push(format!("{path}: missing command about"));
+            }
+            for argument in command.get_arguments() {
+                if !argument.is_hide_set()
+                    && !matches!(argument.get_id().as_str(), "help" | "version")
+                    && argument.get_help().is_none()
+                {
+                    missing.push(format!(
+                        "{path}: argument {} missing help",
+                        argument.get_id()
+                    ));
+                }
+            }
+            for subcommand in command.get_subcommands() {
+                if !subcommand.is_hide_set() {
+                    let subcommand_path = format!("{path} {}", subcommand.get_name());
+                    collect_missing_help(subcommand, &subcommand_path, missing);
+                }
+            }
+        }
+
+        let mut command = Cli::command();
+        // Build the full tree so inherited globals and clap's help are covered.
+        command.build();
+        let mut missing = Vec::new();
+        collect_missing_help(&command, command.get_name(), &mut missing);
+        assert!(missing.is_empty(), "{}", missing.join("\n"));
     }
 
     fn stress_args(args: &[&str]) -> Result<StressArgs, clap::Error> {
