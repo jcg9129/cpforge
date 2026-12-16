@@ -437,6 +437,45 @@ completed run. Retained reports supply group/subtask assignments and effective
 run deadlines. The UI does not infer verdicts or read internal workspace records.
 
 
+## Interactive transcript timeline
+
+Interactive tests add a Transcript detail tab with session verdicts, exits,
+directional byte counts, duration and the first retained chunks. Press `I` on
+a test with a retained transcript to open its timeline. Non-interactive tests
+keep the ordinary detail tabs.
+
+The timeline places solution → interactor and interactor → solution in two
+columns, with relative timestamps, byte counts and escaped previews. Read chunks
+and successful partial forwards are distinct rows. Pauses longer than 100 ms,
+dropped-record gaps, EOF, destination closes and process exits have marker rows.
+The bottom pane shows the selected chunk; PageUp/PageDown scroll its bytes.
+Reads run in background effects, capped at 8 MiB total and 1 MiB for each raw
+direction. Truncation and corrupt/unknown records appear inline; parsing stops
+at the first invalid record. The session report's gapped/failed status remains
+visible even when metadata could not be finalized.
+
+| Key (timeline) | Action |
+|---|---|
+| `j`/`k`, Down/Up | Select the next/previous row |
+| `f` | Cycle all, solution → interactor, interactor → solution |
+| `g` / `G` | First / last visible event |
+| `n` / `N` | Next / previous gap or marker |
+| `P` | Run `test --replay-transcript JOB/TEST` |
+| `B` | The same playback with `--replay-binaries` |
+| `E` | The same playback with `--eager` |
+| `D` | Jump to the shown playback report's divergence byte offset |
+| Esc | Return to the source test |
+
+Playback uses the existing Live screen and child runner with `--events` and
+`--color never`. It is a diagnostic heuristic; the timeline shows the outcome
+and separate termination comparison. Matching prefix rows dim, and the chunk
+containing the first unequal or absent solution byte is highlighted. Extra
+output maps to the solution EOF marker. `D` clears the direction filter to reveal
+that row. Offsets outside the retained prefix are reported without guessing.
+Refusals (including Windows job refusal) and child failures appear inline.
+Esc from Live returns to the timeline while playback continues; after the
+report arrives, Esc from the timeline returns to the original test report.
+
 # Interactive tests
 
 `cpf test` runs each selected test of an interactive problem as one connected

@@ -200,6 +200,7 @@ impl Run {
 
 #[derive(Clone, Debug)]
 pub struct Test {
+    pub session: Option<Box<super::transcript::Session>>,
     pub id: String,
     pub group: String,
     pub verdict: String,
@@ -221,6 +222,7 @@ impl Test {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Report {
+    pub playback: Option<Box<super::transcript::Playback>>,
     pub problem: String,
     pub job: String,
     pub verdict: String,
@@ -245,6 +247,7 @@ impl Report {
         let size = serde_json::to_vec(v).map_err(|e| e.to_string())?.len();
         read::validate_job_source(v, size).map_err(|e| e.to_string())?;
         let mut result = Self {
+            playback: super::transcript::Playback::parse(v),
             problem: v["problem"]["identity"].as_str().unwrap_or("").into(),
             job: v["job"]["id"].as_str().unwrap_or("").into(),
             verdict: text(&v["result"]["verdict"])?.into(),
@@ -286,6 +289,7 @@ impl Report {
                 .collect::<Vec<_>>()
                 .join("; ");
             result.tests.push(Test {
+                session: super::transcript::Session::from_report(t, &run, v),
                 id: text(&t["id"])?.into(),
                 group: group.into(),
                 verdict: text(&t["verdict"]["kind"])?.into(),
