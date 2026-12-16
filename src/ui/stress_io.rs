@@ -332,7 +332,10 @@ fn shrink_input(
 
 pub fn execute(runner: &ProcessRunner, work: Work, stop: &AtomicBool) -> Loaded {
     match work {
-        Work::List { problem } => {
+        Work::List {
+            problem,
+            generation,
+        } => {
             let request = Request {
                 problem: Some(problem.clone()),
                 args: ["stress", "ls", "--json"]
@@ -345,7 +348,11 @@ pub fn execute(runner: &ProcessRunner, work: Work, stop: &AtomicBool) -> Loaded 
                     enrich(runner, &mut listing, stop);
                     listing
                 });
-            Loaded::List { problem, result }
+            Loaded::List {
+                problem,
+                generation,
+                result,
+            }
         }
         Work::Input { problem, id } => {
             let result = input(runner, &problem, &id);

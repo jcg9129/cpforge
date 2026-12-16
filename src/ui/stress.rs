@@ -340,6 +340,8 @@ pub struct Model {
     pub running: bool,
     pub loading: bool,
     pub list_again: bool,
+    // Superseded snapshots must not replace the list or finish its loading state.
+    pub list_generation: u64,
     pub detail: Option<(String, Box<Input>)>,
     pub detail_pending: Option<String>,
     pub detail_scroll: usize,
@@ -355,6 +357,7 @@ pub struct Input {
 pub enum Work {
     List {
         problem: String,
+        generation: u64,
     },
     Input {
         problem: String,
@@ -378,6 +381,7 @@ pub enum Work {
 pub enum Loaded {
     List {
         problem: String,
+        generation: u64,
         result: Result<Listing>,
     },
     Input {
@@ -407,8 +411,10 @@ fn effect(work: Work) -> Effect {
 }
 fn refresh(state: &mut State) -> Effect {
     state.stress.loading = true;
+    state.stress.list_generation += 1;
     effect(Work::List {
         problem: state.stress.problem.clone(),
+        generation: state.stress.list_generation,
     })
 }
 pub fn open(state: &mut State) -> Vec<Effect> {
@@ -422,6 +428,8 @@ pub fn open(state: &mut State) -> Vec<Effect> {
         }
         *state.stress = Model {
             problem,
+            // Keep generations unique when leaving and reopening a problem.
+            list_generation: state.stress.list_generation,
             ..Model::default()
         };
     }
@@ -689,7 +697,11 @@ pub fn runner(state: &mut State, event: RunnerEvent) -> Vec<Effect> {
 pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
     state.dirty = true;
     match loaded {
-        Loaded::List { problem, result } if problem == state.stress.problem => {
+        Loaded::List {
+            problem,
+            generation,
+            result,
+        } if problem == state.stress.problem && generation == state.stress.list_generation => {
             state.stress.loading = false;
             match result {
                 Ok(mut listing) => {

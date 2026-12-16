@@ -25,7 +25,7 @@ fn block(title: &str, theme: Theme) -> Block<'_> {
 }
 fn panes(area: Rect) -> (Rect, Rect) {
     if area.width >= 100 {
-        let left = area.width * 2 / 5;
+        let left = (u32::from(area.width) * 2 / 5) as u16;
         (
             Rect::new(area.x, area.y, left, area.height),
             Rect::new(
@@ -101,7 +101,7 @@ fn wide_panes(area: Rect) -> (Rect, Rect) {
     if area.width < 100 {
         return panes(area);
     }
-    let width = area.width * 3 / 5;
+    let width = (u32::from(area.width) * 3 / 5) as u16;
     (
         Rect::new(area.x, area.y, width, area.height),
         Rect::new(
@@ -1203,6 +1203,19 @@ mod tests {
     };
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    #[test]
+    fn pane_proportions_fit_the_widest_terminal() {
+        let area = Rect::new(0, 0, u16::MAX, 3);
+        let (left, right) = panes(area);
+        assert_eq!(left.width, 26_214);
+        assert_eq!(right.x, 26_213);
+        assert_eq!(right.right(), u16::MAX);
+        let (left, right) = wide_panes(area);
+        assert_eq!(left.width, 39_321);
+        assert_eq!(right.x, 39_320);
+        assert_eq!(right.right(), u16::MAX);
+    }
 
     fn press(state: &mut State, code: KeyCode) {
         update(state, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)));

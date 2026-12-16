@@ -74,7 +74,7 @@ pub fn render(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         return;
     }
     let (list_area, detail_area) = if area.width >= 100 {
-        let width = area.width * 2 / 5;
+        let width = (u32::from(area.width) * 2 / 5) as u16;
         (
             Rect::new(area.x, area.y, width, area.height),
             Rect::new(area.x + width, area.y, area.width - width, area.height),

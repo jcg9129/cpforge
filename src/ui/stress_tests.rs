@@ -22,6 +22,18 @@ fn listing() -> Listing {
 fn press(state: &mut State, code: KeyCode) -> Vec<Effect> {
     state::update(state, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
+fn list_generation(effects: &[Effect]) -> u64 {
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Stress(work) => match work.as_ref() {
+                Work::List { generation, .. } => Some(*generation),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap()
+}
 fn header(live: &mut Live) {
     live.line(br#"{"schema":1,"document":"event_stream","platform":"unix","command":"stress","cpf_version":"0.1.1","output":false}"#).unwrap();
 }
@@ -347,10 +359,12 @@ fn key_dispatch_confirmation_refresh_and_previous_screen() {
     assert!(effects.iter().any(
         |effect| matches!(effect, Effect::LoadReport { problem, .. } if problem == "local:p")
     ));
+    let generation = list_generation(&effects);
     loaded(
         &mut state,
         Loaded::List {
             problem: "local:p".into(),
+            generation,
             result: Ok(listing()),
         },
     );
@@ -411,7 +425,7 @@ fn minimized_input_tracks_selection_and_retained_unpublished_best() {
 fn saves_during_a_list_load_queue_a_fresh_snapshot() {
     let mut state = State::new(false);
     state.problem = Some("local:p".into());
-    open(&mut state);
+    let generation = list_generation(&open(&mut state));
     start(&mut state, replay("local:p".into(), ID.into(), false));
     header(&mut state.stress.live);
     let event = json!({"event":"iteration_finished", "seq":"0", "iteration":"0", "class":"candidate_failure", "role":"candidate", "reason":"wrong_answer", "saved":ID});
@@ -425,6 +439,7 @@ fn saves_during_a_list_load_queue_a_fresh_snapshot() {
         &mut state,
         Loaded::List {
             problem: "local:p".into(),
+            generation,
             result: Ok(listing()),
         },
     );
@@ -432,6 +447,89 @@ fn saves_during_a_list_load_queue_a_fresh_snapshot() {
     assert!(
         matches!(effects.as_slice(), [Effect::Stress(work)] if matches!(work.as_ref(), Work::List { .. }))
     );
+    assert!(list_generation(&effects) > generation);
+}
+#[test]
+fn exit_listing_responses_keep_the_newest_snapshot_in_either_order() {
+    for newest_first in [false, true] {
+        let mut state = State::new(false);
+        state.problem = Some("local:p".into());
+        let older = list_generation(&open(&mut state));
+        start(&mut state, replay("local:p".into(), ID.into(), false));
+        let effects = state::update(
+            &mut state,
+            Msg::Runner(RunnerEvent::Exited {
+                code: Some(0),
+                stderr: VecDeque::new(),
+            }),
+        );
+        let newer = list_generation(&effects);
+        assert!(newer > older);
+        let mut responses = [
+            (
+                older,
+                Ok(Listing {
+                    problem: "local:p".into(),
+                    ..Listing::default()
+                }),
+            ),
+            (newer, Ok(listing())),
+        ];
+        if newest_first {
+            responses.reverse();
+        }
+        let mut newest_received = false;
+        for (generation, result) in responses {
+            let effects = state::update(
+                &mut state,
+                Msg::DocumentLoaded(Box::new(state::Loaded::Stress(Box::new(Loaded::List {
+                    problem: "local:p".into(),
+                    generation,
+                    result,
+                })))),
+            );
+            assert!(effects.is_empty());
+            newest_received |= generation == newer;
+            assert_eq!(state.stress.loading, !newest_received);
+            assert_eq!(state.stress.listing.failures.is_empty(), !newest_received);
+        }
+        assert_eq!(state.stress.listing.failures[0].id.as_deref(), Some(ID));
+        state.note = "Current status".into();
+        let effects = state::update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(state::Loaded::Stress(Box::new(Loaded::List {
+                problem: "local:p".into(),
+                generation: older,
+                result: Err("stale error".into()),
+            })))),
+        );
+        assert!(effects.is_empty());
+        assert_eq!(state.note, "Current status");
+        assert_eq!(state.stress.listing.failures[0].id.as_deref(), Some(ID));
+    }
+}
+#[test]
+fn reopening_a_problem_does_not_reuse_listing_generations() {
+    let mut state = State::new(false);
+    state.problem = Some("local:p".into());
+    let older = list_generation(&open(&mut state));
+    state.problem = Some("local:other".into());
+    let other = list_generation(&open(&mut state));
+    state.problem = Some("local:p".into());
+    let newer = list_generation(&open(&mut state));
+    assert!(other > older);
+    assert!(newer > other);
+    let effects = state::update(
+        &mut state,
+        Msg::DocumentLoaded(Box::new(state::Loaded::Stress(Box::new(Loaded::List {
+            problem: "local:p".into(),
+            generation: older,
+            result: Ok(listing()),
+        })))),
+    );
+    assert!(effects.is_empty());
+    assert!(state.stress.loading);
+    assert!(state.stress.listing.failures.is_empty());
 }
 #[test]
 fn mismatched_drops_and_nonzero_empty_stream_stay_inline() {
@@ -539,4 +637,23 @@ fn stress_list_live_shrink_form_and_input_fit_both_sizes_and_no_color() {
             }
         }
     }
+}
+#[test]
+fn stress_panes_fit_the_widest_terminal() {
+    let model = Model::default();
+    let width = u16::MAX;
+    let mut terminal = Terminal::new(TestBackend::new(width, 3)).unwrap();
+    terminal
+        .draw(|frame| {
+            view::render(
+                &model,
+                frame,
+                ratatui::layout::Rect::new(0, 0, width, 3),
+                crate::ui::theme::Theme { no_color: false },
+            );
+        })
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer.content[26_214].symbol(), "┌");
+    assert_eq!(buffer.content[usize::from(width) - 1].symbol(), "┐");
 }
