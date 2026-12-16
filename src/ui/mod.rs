@@ -1,4 +1,5 @@
 //! Terminal application. The UI process never starts the job supervisor.
+mod details;
 mod documents;
 mod events;
 mod runner;
@@ -266,6 +267,37 @@ fn app(
                         }
                     }
                 }
+                Effect::Edit(problem) => {
+                    let stop = AtomicBool::new(false);
+                    let result = match editor_path(&runner, &problem, &stop) {
+                        Ok(path) => {
+                            restore();
+                            let result =
+                                runner
+                                    .edit(&path)
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|status| {
+                                        if status.success() {
+                                            Ok(())
+                                        } else {
+                                            Err(format!("Editor exited {status}"))
+                                        }
+                                    });
+                            // The editor shares the terminal's foreground process
+                            // group, so Ctrl-C typed in it also reaches the UI's
+                            // handler; that interrupt was meant for the editor.
+                            #[cfg(unix)]
+                            SIGNALS.interrupt.store(false, Ordering::Relaxed);
+                            // Restore the UI even when the editor failed to launch.
+                            enable_raw_mode()?;
+                            crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide)?;
+                            terminal.clear()?;
+                            result
+                        }
+                        Err(error) => Err(error),
+                    };
+                    let _ = messages.send(Msg::Edited(result));
+                }
                 Effect::Cancel => {
                     if let Some(job) = &job {
                         job.cancel();
@@ -276,6 +308,32 @@ fn app(
                     let messages = messages.clone();
                     workers.start(move |stop| {
                         let loaded = match effect {
+                            Effect::Submit(problem) => Loaded::Submission(
+                                document(&runner, Request::submit(problem), &stop)
+                                    .and_then(|bytes| documents::submission(&bytes)),
+                            ),
+                            Effect::LoadDetail {
+                                key,
+                                job,
+                                test,
+                                tab,
+                            } => {
+                                let detail = crate::workspace::find_root(&runner.cwd)
+                                    .ok()
+                                    .filter(|_| crate::storage::job::JobId::parse(&job).is_ok())
+                                    .map(|root| {
+                                        details::Detail::load(
+                                            &root.join(".cpforge").join("runs").join(job),
+                                            &test,
+                                            tab,
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                Loaded::Detail {
+                                    key,
+                                    detail: Box::new(detail),
+                                }
+                            }
                             Effect::LoadWorkspace => {
                                 Loaded::Workspace(load_workspace(&runner, &stop))
                             }
@@ -333,6 +391,24 @@ fn app(
     // Owned handles kill/reap children and stop metadata before leaving raw mode.
     drop(job);
     Ok(exit)
+}
+
+fn editor_path(
+    runner: &ProcessRunner,
+    problem: &str,
+    stop: &AtomicBool,
+) -> documents::Result<PathBuf> {
+    let mut request = Request::document("config", Some(problem.into()));
+    request.args.insert(1, "show".into());
+    let source = documents::solution_source(&document(runner, request, stop)?)?;
+    let root = crate::workspace::find_root(&runner.cwd).map_err(|e| e.to_string())?;
+    let selected =
+        crate::selection::resolve(&root, &runner.cwd, Some(problem)).map_err(|e| e.to_string())?;
+    let mut path = selected.dir;
+    for component in source.components() {
+        path.push(component);
+    }
+    Ok(path)
 }
 
 fn document(

@@ -1,6 +1,8 @@
 //! Pure Elm-style state transitions; all I/O is described by Effects.
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use super::details::Detail;
 
 use super::documents::{self as doc, Problem, Report, Run};
 use super::events::{Event, Reader};
@@ -56,6 +58,17 @@ pub struct State {
     pub note: String,
     pub size: (u16, u16),
     pub no_color: bool,
+    pub tab: usize,
+    pub unified: bool,
+    pub whitespace: bool,
+    pub detail_scroll: usize,
+    pub detail: Option<(String, Box<Detail>)>,
+    pub detail_pending: Option<String>,
+    pub keep_test: Option<String>,
+    pub stderr: VecDeque<String>,
+    pub logs: bool,
+    pub submission: Option<String>,
+    pub busy: bool,
 }
 impl State {
     pub fn new(no_color: bool) -> Self {
@@ -79,6 +92,17 @@ impl State {
             note: "Loading workspace…".into(),
             size: (80, 24),
             no_color,
+            tab: 0,
+            unified: false,
+            whitespace: false,
+            detail_scroll: 0,
+            detail: None,
+            detail_pending: None,
+            keep_test: None,
+            stderr: VecDeque::new(),
+            logs: false,
+            submission: None,
+            busy: false,
         }
     }
     pub fn rows(&self) -> Vec<WorkspaceRow> {
@@ -123,10 +147,85 @@ impl State {
             .map(Box::as_ref)
     }
     fn reload_report(&mut self, problem: String, job: Option<String>) -> Effect {
+        self.remember_test();
         self.reports.remove(&problem);
         self.notes.remove(&problem);
         self.pending.insert(problem.clone());
         Effect::LoadReport { problem, job }
+    }
+    fn remember_test(&mut self) {
+        if self.screen == Screen::Problem && self.report().is_some() {
+            self.keep_test = self
+                .report()
+                .and_then(|r| r.tests.get(self.test_selected))
+                .map(|t| t.id.clone());
+        }
+    }
+    fn select_report(&mut self, report: &Report) {
+        self.test_selected = self
+            .keep_test
+            .as_ref()
+            .and_then(|id| report.tests.iter().position(|t| &t.id == id))
+            .unwrap_or(0);
+    }
+    fn finish_note(&mut self, report: &Report) {
+        self.note = format!(
+            "{} · {:.3} ms",
+            report.summary,
+            report.elapsed_us as f64 / 1000.0
+        );
+    }
+    pub fn detail_key(&self) -> Option<String> {
+        let report = self.report()?;
+        let test = report.tests.get(self.test_selected)?;
+        Some(format!("{}:{}:{}", report.job, test.id, self.tab))
+    }
+    fn load_detail(&mut self) -> Option<Effect> {
+        if self.screen != Screen::Problem {
+            return None;
+        }
+        let key = self.detail_key()?;
+        if self
+            .detail
+            .as_ref()
+            .is_some_and(|(loaded, _)| loaded == &key)
+            || self.detail_pending.as_ref() == Some(&key)
+        {
+            return None;
+        }
+        let report = self.report()?;
+        let test = Box::new(report.tests.get(self.test_selected)?.clone());
+        let job = report.job.clone();
+        self.detail_pending = Some(key.clone());
+        Some(Effect::LoadDetail {
+            key,
+            job,
+            test,
+            tab: self.tab,
+        })
+    }
+    fn start_tests(&mut self, request: Request, cases: &[String]) -> Vec<Effect> {
+        self.remember_test();
+        self.problem.clone_from(&request.problem);
+        self.active = true;
+        self.screen = Screen::Live;
+        *self.live = Live::default();
+        self.live.problem = request.problem.clone().unwrap_or_default();
+        self.note.clear();
+        self.test_selected = 0;
+        self.detail = None;
+        self.detail_pending = None;
+        for case in cases {
+            self.live.rows.insert(
+                case.clone(),
+                LiveRow {
+                    phase: "queued".into(),
+                    ..LiveRow::default()
+                },
+            );
+        }
+        self.dirty = true;
+        vec![Effect::Start(request)]
     }
     fn preview(&mut self) -> Vec<Effect> {
         if let Some(id) = self.selected_problem().map(|p| p.id.clone())
@@ -144,6 +243,11 @@ impl State {
 
 #[derive(Debug)]
 pub enum Loaded {
+    Detail {
+        key: String,
+        detail: Box<Detail>,
+    },
+    Submission(doc::Result<String>),
     Workspace(doc::Result<Vec<Problem>>),
     Report {
         problem: String,
@@ -158,9 +262,18 @@ pub enum Msg {
     Tick,
     Runner(RunnerEvent),
     DocumentLoaded(Box<Loaded>),
+    Edited(doc::Result<()>),
 }
 #[derive(Debug)]
 pub enum Effect {
+    Edit(String),
+    Submit(String),
+    LoadDetail {
+        key: String,
+        job: String,
+        test: Box<doc::Test>,
+        tab: usize,
+    },
     LoadWorkspace,
     LoadReport {
         problem: String,
@@ -171,7 +284,26 @@ pub enum Effect {
 }
 
 pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
+    let mut effects = update_inner(state, msg);
+    if let Some(effect) = state.load_detail() {
+        effects.push(effect);
+    }
+    effects
+}
+fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
     match msg {
+        Msg::Edited(result) => {
+            state.busy = false;
+            state.dirty = true;
+            state.note = result
+                .err()
+                .unwrap_or_else(|| "Editor returned; reloading status…".into());
+            let mut effects = vec![Effect::LoadWorkspace];
+            if let Some(problem) = state.problem.clone() {
+                effects.push(state.reload_report(problem, None));
+            }
+            effects
+        }
         Msg::Tick => Vec::new(),
         Msg::Resize(w, h) => {
             state.dirty |= state.size != (w, h);
@@ -183,6 +315,25 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::DocumentLoaded(loaded) => {
             state.dirty = true;
             match *loaded {
+                Loaded::Detail { key, detail } => {
+                    if state.detail_key().as_ref() == Some(&key) {
+                        state.detail_scroll = if state.tab == 0 {
+                            detail.focus.saturating_sub(1)
+                        } else {
+                            0
+                        };
+                        state.detail = Some((key.clone(), detail));
+                    }
+                    if state.detail_pending.as_ref() == Some(&key) {
+                        state.detail_pending = None;
+                    }
+                    Vec::new()
+                }
+                Loaded::Submission(result) => {
+                    state.busy = false;
+                    state.submission = Some(result.unwrap_or_else(|e| format!("Refused: {e}")));
+                    Vec::new()
+                }
                 Loaded::Workspace(Ok(problems)) => {
                     let selected = state.selected_problem().map(|p| p.id.clone());
                     state.problems = problems;
@@ -201,7 +352,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
                                 .position(|r| matches!(r, WorkspaceRow::Problem(_)))
                                 .unwrap_or(0)
                         });
-                    if state.live.job.is_empty() {
+                    if state.note == "Loading workspace…" {
                         state.note.clear();
                     }
                     state.preview()
@@ -225,7 +376,12 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
                                 && state.problem.as_deref() == Some(problem.as_str())
                             {
                                 state.screen = Screen::Problem;
-                                state.test_selected = 0;
+                            }
+                            if state.problem.as_deref() == Some(problem.as_str()) {
+                                state.select_report(&report);
+                            }
+                            if report.job == state.live.job {
+                                state.finish_note(&report);
                             }
                             state.reports.insert(problem, report);
                         }
@@ -252,6 +408,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
         }
         Msg::Runner(RunnerEvent::Exited { code, stderr }) => {
             state.active = false;
+            state.stderr = stderr.clone();
             state.dirty = true;
             let mut effects = vec![Effect::LoadWorkspace];
             if state.live.reader.cut() {
@@ -322,6 +479,8 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
             if let Some(p) = state.problems.iter_mut().find(|p| p.id == id) {
                 p.verdict.clone_from(&report.verdict);
             }
+            state.select_report(&report);
+            state.finish_note(&report);
             state.reports.remove(&state.live.problem);
             state.notes.remove(&state.live.problem);
             state.notes.remove(&id);
@@ -329,7 +488,6 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
             state.reports.insert(id.clone(), report);
             state.problem = Some(id);
             state.screen = Screen::Problem;
-            state.test_selected = 0;
         }
         Event::NewerReport => state.note = "Newer report schema; cannot display its tests".into(),
         Event::Ignored => {}
@@ -350,6 +508,13 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         }
         .into();
         return vec![Effect::Cancel];
+    }
+    if state.submission.is_some() {
+        if matches!(code, KeyCode::Esc | KeyCode::Char('q' | 's')) {
+            state.submission = None;
+            state.dirty = true;
+        }
+        return Vec::new();
     }
     if state.help {
         if matches!(code, KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')) {
@@ -382,6 +547,71 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         return state.preview();
     }
     match code {
+        KeyCode::Char('L') => {
+            state.logs = !state.logs;
+        }
+        KeyCode::Tab | KeyCode::BackTab if state.screen == Screen::Problem => {
+            state.tab = (state.tab + if code == KeyCode::Tab { 1 } else { 3 }) % 4;
+            state.detail_scroll = 0;
+        }
+        KeyCode::PageDown | KeyCode::PageUp if state.screen == Screen::Problem => {
+            state.detail_scroll = if code == KeyCode::PageDown {
+                state.detail_scroll.saturating_add(8)
+            } else {
+                state.detail_scroll.saturating_sub(8)
+            };
+        }
+        KeyCode::Char('d') if state.screen == Screen::Problem => {
+            state.unified = !state.unified;
+        }
+        KeyCode::Char('w') if state.screen == Screen::Problem => {
+            state.whitespace = !state.whitespace;
+        }
+        KeyCode::Char('e') if !state.active && !state.busy && state.screen != Screen::Live => {
+            let problem = if state.screen == Screen::Workspace {
+                state.selected_problem().map(|p| p.id.clone())
+            } else {
+                state.problem.clone()
+            };
+            if let Some(problem) = problem {
+                state.problem = Some(problem.clone());
+                state.busy = true;
+                return vec![Effect::Edit(problem)];
+            }
+        }
+        KeyCode::Char('s') if state.screen == Screen::Problem && !state.active && !state.busy => {
+            if let Some(problem) = state.problem.clone() {
+                state.busy = true;
+                state.note = "Preparing source-copy submission…".into();
+                state.dirty = true;
+                return vec![Effect::Submit(problem)];
+            }
+        }
+        KeyCode::Enter if state.screen == Screen::Problem && !state.active && !state.busy => {
+            if let Some(report) = state.report()
+                && let Some(test) = report.tests.get(state.test_selected)
+            {
+                let cases = vec![test.id.clone()];
+                return state.start_tests(
+                    Request::tests(state.problem.clone().unwrap_or_default(), &cases),
+                    &cases,
+                );
+            }
+        }
+        KeyCode::Char('R') if state.screen == Screen::Problem && !state.active && !state.busy => {
+            if let Some(report) = state.report()
+                && report.tests.iter().any(|t| t.rerunnable)
+            {
+                return state.start_tests(
+                    Request::rerun(
+                        state.problem.clone().unwrap_or_default(),
+                        report.job.clone(),
+                    ),
+                    &[],
+                );
+            }
+            state.note = "No failed interactive sessions in the shown report".into();
+        }
         KeyCode::Char('?') => {
             state.help = true;
         }
@@ -415,6 +645,7 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             } else {
                 state.report().map_or(0, |r| r.tests.len())
             };
+            state.detail_scroll = 0;
             state.test_selected = if down {
                 state
                     .test_selected
@@ -440,12 +671,13 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                         state.problem = Some(state.problems[i].id.clone());
                         state.screen = Screen::Problem;
                         state.test_selected = 0;
+                        state.keep_test = None;
                     }
                     _ => {}
                 }
             }
         }
-        KeyCode::Char('t' | 'T') if !state.active => {
+        KeyCode::Char('t' | 'T') if !state.active && !state.busy => {
             let id = if state.screen == Screen::Workspace {
                 state.selected_problem().map(|p| p.id.clone())
             } else {
@@ -472,33 +704,19 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                     state.dirty = true;
                     return Vec::new();
                 }
-                state.problem = Some(id.clone());
-                state.active = true;
-                state.screen = Screen::Live;
-                *state.live = Live::default();
-                state.live.problem = id.clone();
-                state.note.clear();
-                state.test_selected = 0;
-                for case in &cases {
-                    state.live.rows.insert(
-                        case.clone(),
-                        LiveRow {
-                            phase: "queued".into(),
-                            ..LiveRow::default()
-                        },
-                    );
-                }
-                state.dirty = true;
-                return vec![Effect::Start(Request::tests(id, &cases))];
+                return state.start_tests(Request::tests(id, &cases), &cases);
             }
         }
-        KeyCode::Char('r') if !state.active => {
+        KeyCode::Char('r') if !state.active && !state.busy => {
+            state.remember_test();
             let problem = if state.screen == Screen::Workspace {
                 state.selected_problem().map(|p| p.id.clone())
             } else {
                 state.problem.clone()
             };
             state.reports.clear();
+            state.detail = None;
+            state.detail_pending = None;
             state.notes.clear();
             state.pending.clear();
             state.dirty = true;
@@ -540,6 +758,189 @@ mod tests {
         state.reports.insert(problem.clone(), report);
         state.notes.insert(problem.clone(), "old notes".into());
         problem
+    }
+
+    fn scored_problem() -> State {
+        let mut state = workspace();
+        let value = crate::report::wire::read::read_json(include_bytes!(
+            "../report/wire/fixtures/batch_scored_report.json"
+        ))
+        .unwrap();
+        let report = Box::new(Report::parse(&value).unwrap());
+        state.problem = Some(report.problem.clone());
+        state.reports.insert(report.problem.clone(), report);
+        state.screen = Screen::Problem;
+        state
+    }
+    fn assert_request(effects: &[Effect], expected: &[&str]) {
+        let request = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Start(request) => Some(request),
+                _ => None,
+            })
+            .expect("test request");
+        assert_eq!(
+            request.args,
+            expected
+                .iter()
+                .map(|arg| std::ffi::OsString::from(*arg))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(request.problem.as_deref(), Some("local:p"));
+    }
+
+    #[test]
+    fn all_one_and_interactive_rerun_argv_from_fixture_models() {
+        let mut state = scored_problem();
+        assert_request(&key(&mut state, KeyCode::Char('t')), &["test", "--events"]);
+        let mut state = scored_problem();
+        assert_request(
+            &key(&mut state, KeyCode::Enter),
+            &["test", "--events", "--case", "a"],
+        );
+        let mut state = scored_problem();
+        let effects = key(&mut state, KeyCode::Char('R'));
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Start(_))));
+        assert!(state.note.contains("No failed interactive sessions"));
+        let sessions = crate::report::wire::read::read_json(include_bytes!(
+            "../report/wire/fixtures/session_vectors.json"
+        ))
+        .unwrap();
+        let report = state.reports.get_mut("local:p").unwrap();
+        report.tests[0].rerunnable = doc::failed_session(&sessions[1]);
+        let job = report.job.clone();
+        assert_request(
+            &key(&mut state, KeyCode::Char('R')),
+            &["test", "--events", "--rerun", &job],
+        );
+    }
+
+    #[test]
+    fn final_report_and_persisted_reload_keep_test_by_id_after_reordering() {
+        let mut state = scored_problem();
+        let report = state.reports.get_mut("local:p").unwrap();
+        let mut second = report.tests[0].clone();
+        second.id = "second".into();
+        report.tests.push(second);
+        let mut replacement = report.clone();
+        replacement.tests.swap(0, 1);
+        state.test_selected = 1;
+        key(&mut state, KeyCode::Char('t'));
+        apply_event(&mut state, Event::Report(replacement.clone()));
+        assert_eq!(
+            state.report().unwrap().tests[state.test_selected].id,
+            "second"
+        );
+        state.live.job = replacement.job.clone();
+        state.live.reader.final_seen = true;
+        update(
+            &mut state,
+            Msg::Runner(RunnerEvent::Exited {
+                code: Some(0),
+                stderr: VecDeque::from(["last diagnostic".into()]),
+            }),
+        );
+        update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::Report {
+                problem: "local:p".into(),
+                report: Ok(Some(replacement)),
+                notes: "No notes".into(),
+            })),
+        );
+        assert_eq!(state.screen, Screen::Problem);
+        assert_eq!(
+            state.report().unwrap().tests[state.test_selected].id,
+            "second"
+        );
+        assert!(state.note.contains("SCORE"));
+        assert!(state.note.contains("0.010 ms"));
+        key(&mut state, KeyCode::Char('L'));
+        assert!(state.logs);
+        assert_eq!(state.stderr.back().unwrap(), "last diagnostic");
+    }
+
+    #[test]
+    fn details_load_lazily_ignore_stale_reads_and_focus_the_diagnostic() {
+        let mut state = scored_problem();
+        let effects = update(&mut state, Msg::Tick);
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::LoadDetail { tab: 0, .. }]
+        ));
+        assert!(update(&mut state, Msg::Tick).is_empty());
+        let old = state.detail_key().unwrap();
+        assert!(matches!(
+            key(&mut state, KeyCode::Tab).as_slice(),
+            [Effect::LoadDetail { tab: 1, .. }]
+        ));
+        update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::Detail {
+                key: old,
+                detail: Box::default(),
+            })),
+        );
+        assert!(state.detail.is_none());
+        let key = state.detail_key().unwrap();
+        update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::Detail {
+                key,
+                detail: Box::default(),
+            })),
+        );
+        assert!(state.detail.is_some());
+        key_update(
+            &mut state,
+            KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE),
+        );
+        let key = state.detail_key().unwrap();
+        update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::Detail {
+                key,
+                detail: Box::new(Detail {
+                    focus: 20,
+                    ..Detail::default()
+                }),
+            })),
+        );
+        assert_eq!(state.detail_scroll, 19);
+    }
+
+    #[test]
+    fn edit_submit_and_pane_controls_are_effects() {
+        let mut state = scored_problem();
+        assert!(
+            key(&mut state, KeyCode::Char('e'))
+                .iter()
+                .any(|e| matches!(e, Effect::Edit(id) if id == "local:p"))
+        );
+        let effects = update(&mut state, Msg::Edited(Ok(())));
+        assert!(effects.iter().any(|e| matches!(e, Effect::LoadWorkspace)));
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::LoadReport { .. }))
+        );
+        assert!(
+            key(&mut state, KeyCode::Char('s'))
+                .iter()
+                .any(|e| matches!(e, Effect::Submit(id) if id == "local:p"))
+        );
+        assert!(key(&mut state, KeyCode::Char('t')).is_empty());
+        update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::Submission(Ok("Version: v1".into())))),
+        );
+        assert_eq!(state.submission.as_deref(), Some("Version: v1"));
+        key(&mut state, KeyCode::Esc);
+        assert!(state.submission.is_none());
+        key(&mut state, KeyCode::Char('d'));
+        key(&mut state, KeyCode::Char('w'));
+        assert!(state.unified && state.whitespace);
     }
 
     #[test]
@@ -770,7 +1171,7 @@ mod tests {
         };
         assert_eq!(
             request.args,
-            ["test", "--events", "--case", "a"].map(std::ffi::OsString::from)
+            ["test", "--events", "--case", "a"].map(|arg| std::ffi::OsString::from(*arg))
         );
         assert_eq!(s.live.rows["a"].phase, "queued");
     }

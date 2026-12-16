@@ -365,8 +365,15 @@ workflow status and tags, and marks source/test changes since the last completed
 run with `*`. Its preview shows available limits, test count, the latest report
 and the first lines of notes. The Problem screen shows the latest completed test
 report, grouped score rows and selected-test execution/checker details. Narrow
-terminals stack the panes; the layout supports 80×24. Input, expected/received
-output and stderr panes are placeholders for a later slice.
+terminals stack the test list and detail panes; the layout supports 80×24.
+The detail tabs are Diff (expected answer and received stdout with line numbers),
+Input, Stderr (the solution capture), and Checker (judge messages and stderr
+from the report). The diagnostic's first difference is brought into view;
+changed tokens are highlighted on that line. Files load when a tab/test is
+selected, from frozen job inputs and the report's capture paths. Each file read
+is capped at 1 MiB, with `… N more bytes` for the rest. Missing or pruned files
+show `not retained`. Invalid UTF-8 and control bytes are escaped as `\xNN`;
+line endings remain visible so a missing final newline can be distinguished.
 
 | Key | Action |
 |---|---|
@@ -375,7 +382,15 @@ output and stderr panes are placeholders for a later slice.
 | `h`, Left, Space | Toggle a selected contest |
 | `/` | Incremental name/tag filter; Enter accepts, Esc clears |
 | `t` | Run all tests of the selected problem |
-| `T` (Problem) | Run failed tests from the latest report, using repeated `--case ID` |
+| `T` (Problem) | Run tests whose shown verdict is not `passed`, using repeated `--case ID`; refuse if none |
+| Enter (Problem) | Run the selected test with `--case ID` |
+| `R` (Problem) | Run `test --rerun JOB` for the shown job when it has eligible failed interactive sessions |
+| `e` (Workspace/Problem) | Open the selected problem's main solution file in the editor |
+| Tab / Shift-Tab (Problem) | Next / previous detail tab |
+| PageUp / PageDown (Problem) | Scroll the detail pane |
+| `d` / `w` (Problem) | Toggle unified / side-by-side diff and visible spaces |
+| `s` (Problem) | Prepare a source-copy submission and show its version, files and clipboard result |
+| `L` | Toggle the last test job's stderr ring |
 | `x`, Ctrl-C (while running) | Request cancellation; a second request forces termination |
 | Esc | Return to Workspace; an active job continues |
 | `r` (Workspace) | Refresh metadata |
@@ -390,11 +405,26 @@ Cancellation sends SIGINT on Unix, then SIGKILL; Windows terminates the child
 (job commands currently refuse on Windows before admission).
 
 Live rows show run classes and measured time, with a checking state after a
-successful solution run. Verdicts come from the final report. Sequence gaps,
+successful solution run. Verdicts come from the final report. The completed
+job returns to Problem and preserves the selected test by id if it still exists.
+The footer shows the job id, verdict summary and elapsed time. Sequence gaps,
 drops and cut streams are marked; after a cut stream the UI tries the job's
 persisted `report.json`. Newer streams use only a schema-1 final report.
 Schema-1 events do not carry a test plan: queued test ids are available for
-explicit failed-only selections; all-test jobs discover rows as runs start.
+explicit case selections; all-test jobs discover rows as runs start.
+
+`e` reads the configured solution files (falling back to the solution sources)
+from `config show --json`; it never infers a filename. The UI restores the
+terminal before starting `$VISUAL`, else `$EDITOR`, else `vi` on Unix or
+`notepad` on Windows. Editor strings such as `code -w` are split on whitespace,
+without a shell, and the file path is appended as one argument. The editor
+inherits the foreground terminal. On return the UI re-enters, redraws and
+reloads status, including the edited-since-run marker.
+
+`s` runs `submit-prep --source-copy --json`, without `--copy` or `--no-copy`,
+so configuration controls clipboard copying. The result screen displays the
+version id, files and clipboard outcome, or the refusal; Esc closes it.
+This action prepares source files as described under [Submission](#submission).
 
 Metadata comes from `ls --json` and `status --all --json`. Notes use the read-only
 `notes --path --json` document and a bounded file prefix. These documents omit

@@ -1,5 +1,6 @@
 //! Render-only views. At narrow widths the preview/detail pane stacks below.
 use super::{
+    details::{self, Capture, Detail},
     documents::{self as doc, Run},
     state::{Screen, State, WorkspaceRow},
     theme::Theme,
@@ -102,10 +103,22 @@ pub fn view(state: &State, frame: &mut Frame<'_>) {
             doc::clean(&state.filter),
             if state.filtering { "▏" } else { "" }
         ),
-        Screen::Problem => format!(
-            " cpf · Problem  {}",
-            doc::clean(state.problem.as_deref().unwrap_or(""))
-        ),
+        Screen::Problem => {
+            let identity = state
+                .report()
+                .map(|report| report.problem.as_str())
+                .or(state.problem.as_deref())
+                .unwrap_or("");
+            let edited = state
+                .problems
+                .iter()
+                .any(|problem| problem.id == identity && problem.edited());
+            format!(
+                " cpf · Problem  {}{}",
+                doc::clean(identity),
+                if edited { " * edited since run" } else { "" }
+            )
+        }
         Screen::Live => format!(" cpf · Live job  {}", doc::clean(&state.live.job)),
     };
     frame.render_widget(
@@ -144,9 +157,41 @@ pub fn view(state: &State, frame: &mut Frame<'_>) {
         Paragraph::new(hints(state.screen)).style(theme.faint().add_modifier(Modifier::UNDERLINED)),
         Rect::new(area.x, area.bottom() - 1, area.width, 1),
     );
+    if state.logs {
+        let height = body.height.min(12);
+        let logs = Rect::new(
+            body.x,
+            body.bottom().saturating_sub(height),
+            body.width,
+            height,
+        );
+        frame.render_widget(Clear, logs);
+        let lines = state
+            .stderr
+            .iter()
+            .skip(
+                state
+                    .stderr
+                    .len()
+                    .saturating_sub(usize::from(height.saturating_sub(2))),
+            )
+            .map(safe_line)
+            .collect();
+        paragraph(frame, logs, " Last job stderr · L close ", lines, theme);
+    }
+    if let Some(submission) = &state.submission {
+        frame.render_widget(Clear, body);
+        paragraph(
+            frame,
+            body,
+            " Source-copy submission · Esc close ",
+            submission.lines().map(safe_line).collect(),
+            theme,
+        );
+    }
     if state.help {
         let w = area.width.min(70).saturating_sub(4);
-        let h = area.height.min(18).saturating_sub(2);
+        let h = area.height.min(23).saturating_sub(2);
         let popup = Rect::new(
             area.x + (area.width - w) / 2,
             area.y + (area.height - h) / 2,
@@ -159,6 +204,7 @@ pub fn view(state: &State, frame: &mut Frame<'_>) {
             safe_line(""),
             safe_line("j/k or ↑/↓  Move selection"),
             safe_line("? / Esc     Close help"),
+            safe_line("L           Toggle last job stderr"),
             safe_line("q           Quit (children are killed and reaped)"),
         ];
         lines.extend(match state.screen {
@@ -167,12 +213,17 @@ pub fn view(state: &State, frame: &mut Frame<'_>) {
                 safe_line("h/←/Space   Toggle contest"),
                 safe_line("/           Filter name / tags; Enter accepts"),
                 safe_line("Esc         Clear filter"),
-                safe_line("t           Run all tests"),
+                safe_line("t / e       Run all tests / edit solution"),
                 safe_line("r           Refresh workspace"),
             ],
             Screen::Problem => vec![
                 safe_line("t           Run all tests"),
-                safe_line("T           Run failed tests with --case ID"),
+                safe_line("T / Enter   Run non-passed tests / selected test"),
+                safe_line("R           Rerun failed interactive sessions"),
+                safe_line("e / s       Edit solution / prepare source copy"),
+                safe_line("Tab         Diff / Input / Stderr / Checker"),
+                safe_line("d / w       Unified diff / visible whitespace"),
+                safe_line("PgUp/PgDn   Scroll detail; L toggles job stderr"),
                 safe_line("Esc         Back to workspace"),
             ],
             Screen::Live => vec![
@@ -187,9 +238,11 @@ pub fn view(state: &State, frame: &mut Frame<'_>) {
 fn hints(screen: Screen) -> &'static str {
     match screen {
         Screen::Workspace => {
-            " j/k ↑/↓ move · Enter open/fold · / filter · t test · r refresh · ? help · q quit"
+            " j/k ↑/↓ move · Enter open/fold · / filter · t test · e edit · r refresh · ? help · q quit"
         }
-        Screen::Problem => " j/k ↑/↓ tests · t all · T failed · Esc workspace · ? help · q quit",
+        Screen::Problem => {
+            " Enter test · t/T all/failed · R rerun · e edit · s submit · Tab panes · ? keys"
+        }
         Screen::Live => {
             " j/k ↑/↓ runs · x/Ctrl-C cancel (twice: kill) · Esc workspace · ? help · q quit"
         }
@@ -312,9 +365,7 @@ fn problem(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             frame,
             right,
             " Detail ",
-            vec![safe_line(
-                "Input / expected / received / stderr: coming later",
-            )],
+            vec![safe_line("e edit solution · s prepare source copy")],
             theme,
         );
         return;
@@ -359,22 +410,197 @@ fn problem(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         left,
         &mut selection,
     );
-    let mut lines = vec![safe_line(&report.summary)];
-    if let Some(t) = report.tests.get(state.test_selected) {
-        lines.extend([
-            safe_line(format!("{}: {} · {}", t.id, t.display, t.reason)),
-            safe_line(format!("First difference: {}", t.diag)),
-            safe_line(format!("Time: {}", time(&t.run))),
-            safe_line(format!("Memory: {} · Exit: {}", t.run.memory, t.run.exit)),
-            safe_line(format!("Checker: {}", t.message)),
-        ]);
+    let title = format!(" Selected test · [{}] · Tab ", details::TABS[state.tab]);
+    let Some(test) = report.tests.get(state.test_selected) else {
+        paragraph(
+            frame,
+            right,
+            &title,
+            vec![safe_line(&report.summary)],
+            theme,
+        );
+        return;
+    };
+    let header = vec![
+        safe_line(format!("{}: {} · {}", test.id, test.display, test.reason)),
+        safe_line(format!(
+            "Time: {} · Memory: {} · Exit: {}",
+            time(&test.run),
+            test.run.memory,
+            test.run.exit
+        )),
+        safe_line(format!("First difference: {}", test.diag)),
+    ];
+    frame.render_widget(block(&title, theme), right);
+    let inner = Rect::new(
+        right.x + 1,
+        right.y + 1,
+        right.width.saturating_sub(2),
+        right.height.saturating_sub(2),
+    );
+    let header_height = 3.min(inner.height);
+    frame.render_widget(
+        Paragraph::new(header).style(theme.text()),
+        Rect::new(inner.x, inner.y, inner.width, header_height),
+    );
+    let content = Rect::new(
+        inner.x,
+        inner.y + header_height,
+        inner.width,
+        inner.height.saturating_sub(header_height),
+    );
+    let Some((key, detail)) = &state.detail else {
+        frame.render_widget(Paragraph::new("Loading retained files…"), content);
+        return;
+    };
+    if state.detail_key().as_ref() != Some(key) {
+        frame.render_widget(Paragraph::new("Loading retained files…"), content);
+        return;
     }
-    lines.push(Line::from(Span::styled(
-        "Input / expected / received / stderr: coming later",
-        theme.faint(),
-    )));
-    paragraph(frame, right, " Selected test ", lines, theme);
+    if state.tab == 0 {
+        diff(state, detail, frame, content, theme);
+    } else {
+        capture(state, &detail.expected, frame, content, theme);
+    }
 }
+
+fn capture(state: &State, capture: &Capture, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+    let mut lines = vec![safe_line(capture.notice())];
+    lines.extend(
+        capture
+            .lines
+            .iter()
+            .enumerate()
+            .skip(
+                state
+                    .detail_scroll
+                    .min(capture.lines.len().saturating_sub(1)),
+            )
+            .take(usize::from(area.height.saturating_sub(1)))
+            .map(|(i, bytes)| {
+                Line::from(format!(
+                    "{:>4} {}",
+                    i + 1,
+                    details::escape(bytes, state.whitespace)
+                ))
+            }),
+    );
+    frame.render_widget(Paragraph::new(lines).style(theme.text()), area);
+}
+fn diff_line(
+    number: Option<usize>,
+    bytes: &[u8],
+    other: &[u8],
+    focused: bool,
+    state: &State,
+    theme: Theme,
+    prefix: &str,
+) -> Line<'static> {
+    let mut spans = vec![Span::styled(
+        format!(
+            "{prefix}{:>4} ",
+            number.map(|n| (n + 1).to_string()).unwrap_or_default()
+        ),
+        if focused { theme.accent() } else { theme.dim() },
+    )];
+    if focused {
+        spans.extend(
+            details::tokens(bytes, other, state.whitespace)
+                .into_iter()
+                .map(|(text, changed)| {
+                    Span::styled(
+                        text,
+                        if changed {
+                            theme.selection().add_modifier(Modifier::UNDERLINED)
+                        } else {
+                            theme.text()
+                        },
+                    )
+                }),
+        );
+    } else {
+        spans.push(Span::raw(details::escape(bytes, state.whitespace)));
+    }
+    Line::from(spans)
+}
+fn diff(state: &State, detail: &Detail, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+    if area.height == 0 {
+        return;
+    }
+    let notice = format!(
+        "Expected: {}  Received: {}",
+        detail.expected.notice(),
+        detail.received.notice()
+    );
+    frame.render_widget(
+        Paragraph::new(notice).style(theme.dim()),
+        Rect::new(area.x, area.y, area.width, 1),
+    );
+    let body = Rect::new(
+        area.x,
+        area.y + 1,
+        area.width,
+        area.height.saturating_sub(1),
+    );
+    let mut expected = vec![safe_line("Expected answer")];
+    let mut received = vec![safe_line("Received stdout")];
+    let mut unified = vec![safe_line("− expected / + received")];
+    let scroll = state.detail_scroll.min(detail.rows.len().saturating_sub(1));
+    for (i, row) in detail
+        .rows
+        .iter()
+        .enumerate()
+        .skip(scroll)
+        .take(usize::from(body.height))
+    {
+        let a = row
+            .expected
+            .and_then(|n| detail.expected.lines.get(n))
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let b = row
+            .received
+            .and_then(|n| detail.received.lines.get(n))
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let focused = i == detail.focus;
+        expected.push(diff_line(row.expected, a, b, focused, state, theme, ""));
+        received.push(diff_line(row.received, b, a, focused, state, theme, ""));
+        if row.expected.is_some() {
+            unified.push(diff_line(
+                row.expected,
+                a,
+                b,
+                focused,
+                state,
+                theme,
+                if a == b { " " } else { "−" },
+            ));
+        }
+        if a != b && row.received.is_some() {
+            unified.push(diff_line(row.received, b, a, focused, state, theme, "+"));
+        }
+    }
+    if state.unified {
+        frame.render_widget(Paragraph::new(unified).style(theme.text()), body);
+    } else {
+        let width = body.width / 2;
+        frame.render_widget(
+            Paragraph::new(expected).style(theme.text()),
+            Rect::new(body.x, body.y, width, body.height),
+        );
+        frame.render_widget(
+            Paragraph::new(received).style(theme.text()),
+            Rect::new(
+                body.x + width,
+                body.y,
+                body.width.saturating_sub(width),
+                body.height,
+            ),
+        );
+    }
+}
+
 fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let ratio = if state.live.total == 0 {
         0.0
@@ -436,7 +662,7 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         }
     }
     lines.push(safe_line(
-        "Input / expected / received / stderr: coming later",
+        "Retained file details become available with the final report.",
     ));
     paragraph(frame, right, " Live detail ", lines, theme);
 }
@@ -484,6 +710,115 @@ mod tests {
         }
         s
     }
+    #[test]
+    fn all_detail_panes_fit_both_sizes_and_render_escaped_content() {
+        for (width, height) in [(80, 24), (120, 40)] {
+            for tab in 0..4 {
+                for unified in [false, true] {
+                    let mut state = fixture(Screen::Problem, false);
+                    state.tab = tab;
+                    state.unified = unified;
+                    state.whitespace = true;
+                    let expected = Capture::bytes(b"equal\nanswer 123\x1b\xff\n", 19);
+                    let received = Capture::bytes(b"equal\nanswer 124\n", 0);
+                    let rows = details::align(&expected.lines, &received.lines);
+                    let mut detail = Detail {
+                        expected,
+                        received,
+                        rows,
+                        focus: 1,
+                    };
+                    if tab != 0 {
+                        detail.expected = Capture::bytes(
+                            match tab {
+                                1 => b"input\x00\xff",
+                                2 => b"stderr\x1b",
+                                _ => b"judge message\nstderr diagnostic",
+                            },
+                            0,
+                        );
+                    }
+                    state.detail = Some((state.detail_key().unwrap(), Box::new(detail)));
+                    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                    terminal.draw(|f| view(&state, f)).unwrap();
+                    let buffer = terminal.backend().buffer();
+                    assert_eq!(
+                        buffer.content.len(),
+                        usize::from(width) * usize::from(height)
+                    );
+                    let mut text = String::new();
+                    for row in buffer.content.chunks(usize::from(width)) {
+                        let line: String = row.iter().map(|c| c.symbol()).collect();
+                        assert!(line.chars().count() <= usize::from(width));
+                        assert!(!line.chars().any(char::is_control));
+                        text.push_str(&line);
+                        text.push('\n');
+                    }
+                    assert!(
+                        text.contains(&format!("[{}]", details::TABS[tab])),
+                        "{text}"
+                    );
+                    for expected in match tab {
+                        0 => vec!["Expected", "Received", "19 more bytes", "answer·123\\x1B"],
+                        1 => vec!["input\\x00\\xFF"],
+                        2 => vec!["stderr\\x1B"],
+                        _ => vec!["judge·message", "stderr·diagnostic"],
+                    } {
+                        assert!(text.contains(expected), "missing {expected}: {text}");
+                    }
+                    if tab == 0 {
+                        assert!(buffer.content.iter().any(|cell| {
+                            cell.style().add_modifier.contains(Modifier::REVERSED)
+                                && cell.style().add_modifier.contains(Modifier::UNDERLINED)
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn missing_files_and_last_stderr_and_submission_are_visible() {
+        for (width, height) in [(80, 24), (120, 40)] {
+            let mut state = fixture(Screen::Problem, true);
+            state.tab = 2;
+            state.detail = Some((state.detail_key().unwrap(), Box::default()));
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|f| view(&state, f)).unwrap();
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert!(text.contains("not retained"));
+            state.logs = true;
+            state.stderr.push_back("job stderr\x1b".into());
+            terminal.draw(|f| view(&state, f)).unwrap();
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert!(text.contains("Last job stderr"));
+            assert!(text.contains("job stderr\\u{1b}"));
+            state.submission = Some("Version: v1\nmain.cpp\nClipboard: copied".into());
+            terminal.draw(|f| view(&state, f)).unwrap();
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert!(text.contains("Version: v1"));
+            assert!(text.contains("Clipboard: copied"));
+        }
+    }
+
     #[test]
     fn fixture_screens_fit_small_and_large_terminals_and_monochrome_has_no_colors() {
         for (width, height) in [(80, 24), (120, 40)] {

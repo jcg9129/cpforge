@@ -25,6 +25,22 @@ impl Request {
             args: vec![command.into(), "--json".into()],
         }
     }
+    pub fn rerun(problem: String, job: String) -> Self {
+        Self {
+            problem: Some(problem),
+            args: vec![
+                "test".into(),
+                "--events".into(),
+                "--rerun".into(),
+                job.into(),
+            ],
+        }
+    }
+    pub fn submit(problem: String) -> Self {
+        let mut request = Self::document("submit-prep", Some(problem));
+        request.args.push("--source-copy".into());
+        request
+    }
     pub fn tests(problem: String, cases: &[String]) -> Self {
         let mut args = vec!["test".into(), "--events".into()];
         for case in cases {
@@ -428,6 +444,63 @@ pub fn document_until(
                 return Ok(bytes);
             }
         }
+    }
+}
+
+/// Resolve only the editor variables; whitespace splitting never invokes a shell.
+pub fn editor_argv(visual: Option<&str>, editor: Option<&str>, windows: bool) -> Vec<OsString> {
+    visual
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| editor.filter(|s| !s.trim().is_empty()))
+        .unwrap_or(if windows { "notepad" } else { "vi" })
+        .split_whitespace()
+        .map(OsString::from)
+        .collect()
+}
+impl ProcessRunner {
+    /// Foreground terminal inheritance is deliberate: the UI has restored the
+    /// terminal before entering this boundary and waits only for this child.
+    pub fn edit(&self, path: &std::path::Path) -> io::Result<ExitStatus> {
+        let visual = std::env::var("VISUAL").ok();
+        let editor = std::env::var("EDITOR").ok();
+        let argv = editor_argv(visual.as_deref(), editor.as_deref(), cfg!(windows));
+        Command::new(&argv[0])
+            .args(&argv[1..])
+            .arg(path)
+            .current_dir(&self.cwd)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+    }
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+    #[test]
+    fn resolves_priority_fallback_arguments_and_literal_shell_characters() {
+        for (visual, editor, windows, expected) in [
+            (Some("code -w"), Some("ignored"), false, vec!["code", "-w"]),
+            (Some("  "), Some("vim -f"), false, vec!["vim", "-f"]),
+            (None, None, false, vec!["vi"]),
+            (None, None, true, vec!["notepad"]),
+            (
+                Some("editor ; echo"),
+                None,
+                false,
+                vec!["editor", ";", "echo"],
+            ),
+        ] {
+            assert_eq!(
+                editor_argv(visual, editor, windows),
+                expected.into_iter().map(OsString::from).collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(
+            Request::submit("local:p".into()).args,
+            ["submit-prep", "--json", "--source-copy"].map(OsString::from)
+        );
     }
 }
 

@@ -1,5 +1,6 @@
 //! Small presentation models, read through the report's unique-member parser.
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde_json::Value;
 
@@ -206,17 +207,16 @@ pub struct Test {
     pub diag: String,
     pub message: String,
     pub score: String,
-    pub full_score: bool,
     pub display: String,
     pub run: Run,
+    pub stdout: Option<PathBuf>,
+    pub stderr: Option<PathBuf>,
+    pub first_difference: Value,
+    pub rerunnable: bool,
 }
 impl Test {
     pub fn failed(&self) -> bool {
-        match self.verdict.as_str() {
-            "passed" | "unchecked" | "cancelled" | "not_run" | "diagnostic" => false,
-            "scored" => !self.full_score,
-            _ => true,
-        }
+        self.verdict != "passed"
     }
 }
 #[derive(Clone, Debug, Default)]
@@ -227,6 +227,7 @@ pub struct Report {
     pub summary: String,
     pub tests: Vec<Test>,
     pub scores: Vec<String>,
+    pub elapsed_us: u64,
 }
 impl Report {
     pub fn parse(v: &Value) -> Result<Self> {
@@ -247,6 +248,7 @@ impl Report {
             problem: v["problem"]["identity"].as_str().unwrap_or("").into(),
             job: v["job"]["id"].as_str().unwrap_or("").into(),
             verdict: text(&v["result"]["verdict"])?.into(),
+            elapsed_us: read::read_u64(&v["timing"]["duration_us"]).unwrap_or(0),
             ..Self::default()
         };
         let groups = v["result"]["score"]["groups"].as_array();
@@ -261,11 +263,12 @@ impl Report {
                 })
                 .and_then(|g| g["name"].as_str())
                 .unwrap_or("Tests");
-            let run = t["solution"]
+            let execution = t["solution"]
                 .as_u64()
                 .or_else(|| t["passes"]["run2"].as_u64())
                 .or_else(|| t["passes"]["run1"].as_u64())
-                .and_then(|n| v["executions"].get(n as usize))
+                .and_then(|n| v["executions"].get(n as usize));
+            let run = execution
                 .map(|e| Run::from_summary(&e["summary"]))
                 .unwrap_or_default();
             let message = t["judges"]
@@ -274,9 +277,10 @@ impl Report {
                 .flatten()
                 .map(|j| {
                     format!(
-                        "{}: {}",
+                        "{}: {}\nstderr: {}",
                         j["role"].as_str().unwrap_or("judge"),
-                        summary_head(&j["message"])
+                        summary_head(&j["message"]),
+                        summary_head(&j["stderr"])
                     )
                 })
                 .collect::<Vec<_>>()
@@ -297,11 +301,6 @@ impl Report {
                 },
                 message,
                 score: t["score"].as_str().unwrap_or("").into(),
-                full_score: t["score"].as_str().is_some_and(|score| {
-                    t["check"]["scale"]
-                        .as_str()
-                        .is_some_and(|scale| decimal_equal(score, scale))
-                }),
                 display: if v["target"]["check"]["display"] == "judge_cf"
                     && t["verdict"]["kind"] == "presentation_error"
                 {
@@ -309,6 +308,14 @@ impl Report {
                 } else {
                     label(text(&t["verdict"]["kind"])?).into()
                 },
+                stdout: execution
+                    .and_then(|e| e["summary"]["stdout"]["file"].as_str())
+                    .map(PathBuf::from),
+                stderr: execution
+                    .and_then(|e| e["summary"]["stderr"]["file"].as_str())
+                    .map(PathBuf::from),
+                first_difference: t["check"]["diag"].clone(),
+                rerunnable: failed_session(&t["session"]),
                 run,
             });
         }
@@ -344,16 +351,97 @@ impl Report {
     }
 }
 
-fn summary_head(v: &Value) -> String {
-    let head = &v["head"];
-    if let Some(text) = head["utf8"].as_str() {
-        return text.into();
+pub(super) fn failed_session(session: &Value) -> bool {
+    match session["verdict"]["kind"].as_str() {
+        None | Some("passed" | "cancelled" | "infrastructure" | "internal_policy_error") => false,
+        Some("scored") => session["verdict"]["raw"]
+            .as_str()
+            .zip(session["verdict"]["scale"].as_str())
+            .is_some_and(|(raw, scale)| !decimal_equal(raw, scale)),
+        Some(_) => true,
     }
-    head["bytes_b64"]
-        .as_str()
-        .and_then(|s| crate::report::wire::decode_base64(s).ok())
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .unwrap_or_default()
+}
+
+pub fn summary_head(v: &Value) -> String {
+    let head = &v["head"];
+    let bytes = if let Some(text) = head["utf8"].as_str() {
+        text.as_bytes().to_vec()
+    } else {
+        head["bytes_b64"]
+            .as_str()
+            .and_then(|s| crate::report::wire::decode_base64(s).ok())
+            .unwrap_or_default()
+    };
+    let mut result = bytes
+        .split(|b| *b == b'\n')
+        .map(|line| super::details::escape(line, false))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let more = read::read_u64(&v["len"])
+        .unwrap_or(0)
+        .saturating_sub(bytes.len() as u64);
+    if more > 0 {
+        result.push_str(&format!("\n… {more} more bytes"));
+    }
+    result
+}
+
+/// Source-copy results and refusals use distinct schema-1 documents.
+pub fn submission(bytes: &[u8]) -> Result<String> {
+    let v = read::read_json(bytes).map_err(|e| e.to_string())?;
+    if v["document"] == "error" {
+        envelope(&v, "error")?;
+        return Ok(format!(
+            "Refused: {}",
+            text(member(member(&v, "error")?, "message")?)?
+        ));
+    }
+    if v["outcome"] == "refused" {
+        envelope(&v, "job_report")?;
+        return Ok(format!(
+            "Refused: {}",
+            text(&v["refusal"]["error"]["message"])?
+        ));
+    }
+    envelope(&v, "submit")?;
+    let s = member(&v, "submission")?;
+    if text(member(s, "mode")?)? != "source_copy" {
+        return Err("expected source-copy submission".into());
+    }
+    let mut lines = vec![format!("Version: {}", text(member(s, "id")?)?)];
+    for file in array(member(s, "files")?)? {
+        lines.push(format!(
+            "{} ({} bytes)",
+            summary_head(member(file, "path")?),
+            text(member(file, "bytes")?)?
+        ));
+    }
+    let clipboard = member(s, "clipboard")?;
+    lines.push(format!("Clipboard: {}", text(member(clipboard, "kind")?)?));
+    for key in ["reason", "message"] {
+        if let Some(value) = clipboard.get(key) {
+            lines.push(text(value)?.into());
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+pub fn solution_source(bytes: &[u8]) -> Result<PathBuf> {
+    let v = read::read_json(bytes).map_err(|e| e.to_string())?;
+    envelope(&v, "config_show")?;
+    let target = &v["config"]["target"];
+    let source = target["solution_files"]
+        .as_array()
+        .and_then(|files| files.first())
+        .or_else(|| target["sources"].as_array().and_then(|files| files.first()))
+        .ok_or("No configured solution source")?;
+    if let Some(path) = source.as_str() {
+        return Ok(PathBuf::from(path));
+    }
+    let bytes = serde_json::to_vec(source).map_err(|e| e.to_string())?;
+    crate::report::wire::decode_native(&bytes)
+        .map(PathBuf::from)
+        .map_err(|e| e.to_string())
 }
 
 fn decimal_equal(a: &str, b: &str) -> bool {
@@ -397,6 +485,96 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failed_selection_includes_every_nonpassed_verdict() {
+        let value =
+            read::read_json(include_bytes!("../report/wire/fixtures/passing.json")).unwrap();
+        let mut test = Report::parse(&value).unwrap().tests.remove(0);
+        assert!(!test.failed());
+        for verdict in [
+            "unchecked",
+            "not_run",
+            "cancelled",
+            "diagnostic",
+            "scored",
+            "wrong_answer",
+            "infrastructure",
+        ] {
+            test.verdict = verdict.into();
+            assert!(test.failed(), "{verdict}");
+        }
+    }
+
+    #[test]
+    fn source_copy_success_and_both_refusal_documents() {
+        let summary =
+            submission(include_bytes!("../../tests/fixtures/submit/submit.json")).unwrap();
+        assert!(summary.contains("v-20261124T153012345Z-1a2b3c4d"));
+        assert!(summary.contains("main.cpp (7 bytes)"));
+        assert!(summary.contains("Clipboard: not_requested"));
+        for bytes in [
+            include_bytes!("../report/wire/fixtures/error.json").as_slice(),
+            include_bytes!("../report/wire/fixtures/refusal.json").as_slice(),
+        ] {
+            assert!(submission(bytes).unwrap().starts_with("Refused: "));
+        }
+        let mut value =
+            read::read_json(include_bytes!("../../tests/fixtures/submit/submit.json")).unwrap();
+        value["submission"]["clipboard"] = serde_json::json!({"kind":"failed", "reason":"exit", "message":"clipboard unavailable"});
+        let summary = submission(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(summary.contains("Clipboard: failed\nexit\nclipboard unavailable"));
+        assert!(submission(b"{}").is_err());
+    }
+
+    #[test]
+    fn editor_source_uses_configured_solution_files_and_native_paths() {
+        let value = serde_json::json!({"schema":1,"document":"config_show","platform":"unix", "config":{"target":{"sources":[{"utf8":"grader.py"}],"solution_files":[{"utf8":"src/solve.py"}]}}});
+        assert_eq!(
+            solution_source(&serde_json::to_vec(&value).unwrap()).unwrap(),
+            PathBuf::from("src").join("solve.py")
+        );
+        let mut value = value;
+        value["config"]["target"]
+            .as_object_mut()
+            .unwrap()
+            .remove("solution_files");
+        assert_eq!(
+            solution_source(&serde_json::to_vec(&value).unwrap()).unwrap(),
+            PathBuf::from("grader.py")
+        );
+        value["config"]["target"]["sources"] = serde_json::json!([]);
+        assert!(solution_source(&serde_json::to_vec(&value).unwrap()).is_err());
+    }
+
+    #[test]
+    fn interactive_rerun_eligibility_uses_session_verdict_and_raw_score() {
+        let sessions = read::read_json(include_bytes!(
+            "../report/wire/fixtures/session_vectors.json"
+        ))
+        .unwrap();
+        let mut eligible = 0;
+        for session in sessions.as_array().unwrap() {
+            if failed_session(session) {
+                eligible += 1;
+            }
+            if matches!(
+                session["verdict"]["kind"].as_str(),
+                Some("passed" | "cancelled" | "infrastructure" | "internal_policy_error")
+            ) {
+                assert!(!failed_session(session));
+            }
+        }
+        assert!(eligible > 0);
+        assert!(!failed_session(&serde_json::Value::Null));
+        // These are presentation inputs to the predicate, not job records.
+        assert!(!failed_session(
+            &serde_json::json!({"verdict":{"kind":"scored", "raw":"100.0", "scale":"100", "role":"interactor"}})
+        ));
+        assert!(failed_session(
+            &serde_json::json!({"verdict":{"kind":"scored", "raw":"12.5", "scale":"100", "role":"interactor"}})
+        ));
+    }
+
+    #[test]
     fn fixture_metadata_and_report_models() {
         let problems = listing(include_bytes!("../report/wire/fixtures/ls.json")).unwrap();
         assert_eq!(problems[0].id, "local:p");
@@ -413,7 +591,10 @@ mod tests {
         .unwrap();
         let report = Report::parse(&value).unwrap();
         assert_eq!(report.tests[0].display, "SCORE");
-        assert_eq!(report.tests[0].message, "checker: message");
+        assert_eq!(
+            report.tests[0].message,
+            "checker: message\nstderr: diagnostic"
+        );
         assert!(report.tests[0].failed());
         assert_eq!(report.tests[0].run.wall_us, Some(2));
         assert!(report.scores[0].contains("12.5/100"));

@@ -12,7 +12,8 @@ Early development. The following commands are implemented:
 
 - Workspace and selection: `init`, `add`, `current`, `switch`.
 - Terminal interface: [`ui`](docs/commands.md#terminal-interface) for the workspace,
-  latest test reports and live test jobs (default `ui` feature).
+  test reports and diffs, live test jobs, editor and source-copy submission
+  (default `ui` feature).
 - Build and execution: `build`, `test`, `run`, `cmd`, with optional
   [build reuse, `cache clear` and `prune`](docs/commands.md#build-reuse-and-cache-maintenance).
 - [Resource limits](docs/judging.md#resource-limits): Linux cgroup v2 memory/pids
