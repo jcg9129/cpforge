@@ -231,11 +231,13 @@ fn scan_limit_and_changed_path_list_are_bounded() {
     let mut source = Fake::new();
     source.put("p", 1, 0);
     for index in 0..MAX_ENTRIES - 1 {
-        source.put(&format!("p/{index}"), 2, 1);
+        // A bare numeric name would include the excluded editor file "4913".
+        source.put(&format!("p/file-{index}"), 2, 1);
     }
     let mut w = watcher(source, &["p"], &[]);
+    assert_eq!(w.committed.len(), MAX_ENTRIES); // Root plus its children.
     for index in 0..MAX_ENTRIES - 1 {
-        w.source.put(&format!("p/{index}"), 2, 2);
+        w.source.put(&format!("p/file-{index}"), 2, 2);
     }
     let change = stable(&mut w);
     assert_eq!(change.total, MAX_ENTRIES - 1);

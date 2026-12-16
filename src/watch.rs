@@ -7,6 +7,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub const POLL_INTERVAL: Duration = Duration::from_millis(250);
 pub const DEBOUNCE: Duration = Duration::from_millis(200);
+/// Maximum distinct paths queued per scan, including roots and missing or
+/// excluded paths. Overlapping roots and shared descendants count only once.
 pub const MAX_ENTRIES: usize = 20_000;
 pub const MAX_CHANGED_PATHS: usize = 64;
 

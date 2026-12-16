@@ -25,10 +25,10 @@ impl Fixture {
         for path in [
             "solution/custom.py",
             "support/data",
-            "cases/input",
-            "cases/answer",
-            "cases/disabled.in",
-            "cases/disabled.ans",
+            "tests/input",
+            "tests/answer",
+            "tests/disabled.in",
+            "tests/disabled.ans",
             "judge/code.py",
             "judge/helper",
             "judge/asset",
@@ -37,7 +37,7 @@ impl Fixture {
         ] {
             fixture.write(&format!("problems/p/{path}"), "initial\n");
         }
-        fixture.write("problems/p/tests.toml", "schema = 1\n[[test]]\nid = 'a'\ninput = 'cases/input'\nanswer = 'cases/answer'\norigin = 'custom'\nenabled = true\n[[test]]\nid = 'disabled'\ninput = 'cases/disabled.in'\nanswer = 'cases/disabled.ans'\norigin = 'custom'\nenabled = false\n");
+        fixture.write("problems/p/tests.toml", "schema = 1\n[[test]]\nid = 'a'\ninput = 'tests/input'\nanswer = 'tests/answer'\norigin = 'custom'\nenabled = true\n[[test]]\nid = 'disabled'\ninput = 'tests/disabled.in'\nanswer = 'tests/disabled.ans'\norigin = 'custom'\nenabled = false\n");
         fixture
     }
     fn path(&self, path: &str) -> PathBuf {
@@ -100,8 +100,8 @@ fn watch_inputs_equal_status_fingerprint_inputs_for_custom_sources_tests_and_rol
         let content = [
             "solution/custom.py",
             "support/data",
-            "cases/input",
-            "cases/answer",
+            "tests/input",
+            "tests/answer",
             "judge/code.py",
             "judge/helper",
             "judge/asset",
@@ -138,7 +138,7 @@ fn watch_inputs_equal_status_fingerprint_inputs_for_custom_sources_tests_and_rol
             );
             fs::write(path, "initial\n").unwrap();
         }
-        for ignored in ["untracked", "cases/disabled.in", "cases/disabled.ans"] {
+        for ignored in ["untracked", "tests/disabled.in", "tests/disabled.ans"] {
             f.write(&format!("problems/p/{ignored}"), "ignored change\n");
             assert_eq!(fingerprints(), baseline);
         }
