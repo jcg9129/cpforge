@@ -2,6 +2,7 @@
 mod details;
 mod documents;
 mod events;
+mod format;
 mod runner;
 mod state;
 mod theme;

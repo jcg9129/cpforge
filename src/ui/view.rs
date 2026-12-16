@@ -1,7 +1,7 @@
 //! Render-only views. At narrow widths the preview/detail pane stacks below.
 use super::{
     details::{self, Capture, Detail},
-    documents::{self as doc, Run},
+    documents as doc, format as fmt,
     state::{Screen, State, WorkspaceRow},
     theme::Theme,
 };
@@ -23,11 +23,11 @@ fn block(title: &str, theme: Theme) -> Block<'_> {
         .border_type(BorderType::Rounded)
         .border_style(theme.border())
         .title_style(theme.accent())
-        .merge_borders(MergeStrategy::Exact)
+        .merge_borders(MergeStrategy::Fuzzy)
 }
 fn panes(area: Rect) -> (Rect, Rect) {
     if area.width >= 100 {
-        let left = area.width * 3 / 5;
+        let left = area.width * 2 / 5;
         (
             Rect::new(area.x, area.y, left, area.height),
             Rect::new(
@@ -52,6 +52,32 @@ fn panes(area: Rect) -> (Rect, Rect) {
         )
     }
 }
+// Repaint the shared edge in the focused pane's accent. Rounded corner
+// merges also need explicit junctions when the two panes share a row.
+fn join_panes(frame: &mut Frame<'_>, left: Rect, right: Rect, theme: Theme) {
+    if left.y == right.y && left.height >= 2 {
+        let mut lines = vec![Line::from("┬")];
+        lines.extend((0..left.height.saturating_sub(2)).map(|_| Line::from("│")));
+        lines.push(Line::from("┴"));
+        frame.render_widget(
+            Paragraph::new(lines).style(theme.accent()),
+            Rect::new(right.x, right.y, 1, left.height),
+        );
+    } else if right.width >= 2 {
+        frame.render_widget(
+            Block::default().style(theme.accent()),
+            Rect::new(right.x, right.y, right.width, 1),
+        );
+        frame.render_widget(
+            Paragraph::new("├").style(theme.accent()),
+            Rect::new(right.x, right.y, 1, 1),
+        );
+        frame.render_widget(
+            Paragraph::new("┤").style(theme.accent()),
+            Rect::new(right.right() - 1, right.y, 1, 1),
+        );
+    }
+}
 fn paragraph(frame: &mut Frame<'_>, area: Rect, title: &str, lines: Vec<Line<'_>>, theme: Theme) {
     frame.render_widget(
         Paragraph::new(lines)
@@ -64,24 +90,222 @@ fn paragraph(frame: &mut Frame<'_>, area: Rect, title: &str, lines: Vec<Line<'_>
 fn safe_line(s: impl AsRef<str>) -> Line<'static> {
     Line::from(doc::clean(s.as_ref()))
 }
-fn time(run: &Run) -> String {
-    match (run.wall_us, run.limit_us) {
-        (Some(wall), Some(limit)) => format!(
-            "{:.3}/{:.3} ms",
-            wall as f64 / 1000.0,
-            limit as f64 / 1000.0
+fn chip(verdict: &str, theme: Theme) -> Span<'static> {
+    Span::styled(fmt::chip(verdict), theme.verdict(verdict))
+}
+fn time_bar(wall: Option<u64>, limit: Option<u64>, theme: Theme) -> Span<'static> {
+    Span::styled(
+        fmt::bar(wall, limit, fmt::unicode()),
+        theme.bar(wall, limit),
+    )
+}
+fn wide_panes(area: Rect) -> (Rect, Rect) {
+    if area.width < 100 {
+        return panes(area);
+    }
+    let width = area.width * 3 / 5;
+    (
+        Rect::new(area.x, area.y, width, area.height),
+        Rect::new(
+            area.x + width - 1,
+            area.y,
+            area.width - width + 1,
+            area.height,
         ),
-        _ => "time unavailable".into(),
+    )
+}
+fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+    let problem = match state.screen {
+        Screen::Workspace => None,
+        Screen::Problem => state
+            .problems
+            .iter()
+            .find(|p| Some(&p.id) == state.problem.as_ref()),
+        Screen::Live => state.problems.iter().find(|p| p.id == state.live.problem),
+    };
+    let subject = if state.screen == Screen::Workspace {
+        std::env::current_dir()
+            .ok()
+            .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "workspace".into())
+    } else {
+        problem
+            .map(|p| fmt::name(&p.name))
+            .unwrap_or_else(|| fmt::name(state.problem.as_deref().unwrap_or(&state.live.problem)))
+    };
+    let context = if state.screen == Screen::Workspace {
+        "workspace"
+    } else if state.screen == Screen::Live {
+        "cpf test"
+    } else {
+        problem.map(|p| p.site.as_str()).unwrap_or("")
+    };
+    let (status, style) = if state.filtering || !state.filter.is_empty() {
+        (format!("/ {}", doc::clean(&state.filter)), theme.accent())
+    } else if state.active {
+        ("running".into(), theme.running())
+    } else if problem.is_some_and(|p| p.edited()) {
+        ("● edited since last run".into(), theme.warning())
+    } else if state.screen == Screen::Workspace {
+        (
+            format!(
+                "{} shown",
+                state
+                    .rows()
+                    .iter()
+                    .filter(|r| matches!(r, WorkspaceRow::Problem(_)))
+                    .count()
+            ),
+            theme.dim(),
+        )
+    } else {
+        (String::new(), theme.dim())
+    };
+    let job = if state.screen == Screen::Live {
+        state.live.job.as_str()
+    } else {
+        state.report().map(|r| r.job.as_str()).unwrap_or("")
+    };
+    let mut right = vec![Span::styled(status, style)];
+    if !job.is_empty() && area.width >= 100 {
+        right.push(Span::styled(
+            format!("  job {}", fmt::short_id(job)),
+            theme.dim(),
+        ));
+    }
+    let right = Line::from(right);
+    let right_width = (right.width() as u16).min(area.width / 2);
+    let left_width = area.width.saturating_sub(right_width + 1);
+    let left = Line::from(vec![
+        Span::styled(" cpf ", theme.brand()),
+        Span::raw(" "),
+        Span::styled(
+            doc::clean(&subject),
+            theme.text().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!("  {context}"), theme.dim()),
+    ]);
+    frame.render_widget(
+        Paragraph::new(clipped_line(left, 0, usize::from(left_width), theme)),
+        Rect::new(area.x, area.y, left_width, 1),
+    );
+    frame.render_widget(
+        Paragraph::new(right),
+        Rect::new(area.right() - right_width, area.y, right_width, 1),
+    );
+}
+fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
+    match screen {
+        Screen::Workspace => &[
+            ("↵", "open"),
+            ("t", "test"),
+            ("/", "filter"),
+            ("e", "edit"),
+            ("r", "refresh"),
+            ("?", "keys"),
+            ("q", "quit"),
+        ],
+        Screen::Problem => &[
+            ("t", "test"),
+            ("T", "failed only"),
+            ("e", "edit"),
+            ("Tab", "focus"),
+            ("]", "next tab"),
+            ("d", "diff mode"),
+            ("?", "keys"),
+            ("esc", "back"),
+        ],
+        Screen::Live => &[
+            ("^C", "cancel"),
+            ("esc", "back"),
+            ("j/k", "select run"),
+            ("?", "keys"),
+            ("q", "quit"),
+        ],
     }
 }
-fn bar(run: &Run) -> String {
-    let used = match (run.wall_us, run.limit_us) {
-        (Some(wall), Some(limit)) if limit > 0 => {
-            ((wall as u128 * 10 / limit as u128).min(10)) as usize
+fn footer(screen: Screen, width: u16, theme: Theme) -> Line<'static> {
+    let mut spans = vec![Span::raw(" ")];
+    let mut used = 1;
+    for (key, label) in keys(screen) {
+        let size = Span::raw(*key).width() + label.len() + 5;
+        if used + size > usize::from(width) {
+            break;
         }
-        _ => 0,
+        spans.push(Span::styled(
+            format!(" {key} "),
+            theme.text().add_modifier(Modifier::REVERSED),
+        ));
+        spans.push(Span::styled(format!(" {label}  "), theme.dim()));
+        used += size;
+    }
+    Line::from(spans)
+}
+fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+    let mut entries = match state.screen {
+        Screen::Workspace => vec![
+            ("Enter / l", "Open problem / fold contest"),
+            ("h / ← / Space", "Fold contest"),
+            ("/", "Filter names and tags"),
+            ("t", "Run tests"),
+            ("e", "Edit solution"),
+            ("r", "Refresh workspace"),
+        ],
+        Screen::Problem => vec![
+            ("t / T", "Run all / failed tests"),
+            ("Enter", "Run selected test"),
+            ("R", "Rerun failed sessions"),
+            ("e / s", "Edit / prepare source copy"),
+            ("Tab", "Switch pane focus"),
+            ("[ / ]", "Previous / next detail tab"),
+            ("h/l / ←/→", "Scroll detail horizontally"),
+            ("0", "Reset horizontal scroll"),
+            ("d / w", "Diff mode / show whitespace"),
+            ("PgUp / PgDn", "Scroll detail by a page"),
+            ("Esc", "Back to workspace"),
+        ],
+        Screen::Live => vec![
+            ("Ctrl-C / x", "Cancel; repeat to kill"),
+            ("Esc", "Back to workspace"),
+        ],
     };
-    format!("[{}{}]", "#".repeat(used), ".".repeat(10 - used))
+    entries.extend([
+        ("j/k / ↑/↓", "Move selection / scroll detail"),
+        ("L", "Show last job stderr"),
+        ("? / Esc", "Close help"),
+        ("q", "Quit"),
+    ]);
+    let key_width = entries
+        .iter()
+        .map(|(k, _)| Span::raw(*k).width())
+        .max()
+        .unwrap_or(0);
+    let content_width = entries.iter().map(|(_, v)| v.len()).max().unwrap_or(0) + key_width + 5;
+    let w = area.width.min(content_width as u16 + 2);
+    let h = area.height.min(entries.len() as u16 + 2);
+    let popup = Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - h) / 2,
+        w,
+        h,
+    );
+    frame.render_widget(Clear, popup);
+    let lines = entries
+        .into_iter()
+        .map(|(k, v)| {
+            Line::from(vec![
+                Span::styled(
+                    format!(
+                        " {k}{}  ",
+                        " ".repeat(key_width.saturating_sub(Span::raw(k).width()))
+                    ),
+                    theme.accent(),
+                ),
+                Span::styled(v, theme.dim()),
+            ])
+        })
+        .collect();
+    paragraph(frame, popup, " Keys ", lines, theme);
 }
 
 pub fn view(state: &mut State, frame: &mut Frame<'_>) {
@@ -100,33 +324,11 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         );
         return;
     }
-    let title = match state.screen {
-        Screen::Workspace => format!(
-            " cpf · Workspace  /{}{}",
-            doc::clean(&state.filter),
-            if state.filtering { "▏" } else { "" }
-        ),
-        Screen::Problem => {
-            let identity = state
-                .report()
-                .map(|report| report.problem.as_str())
-                .or(state.problem.as_deref())
-                .unwrap_or("");
-            let edited = state
-                .problems
-                .iter()
-                .any(|problem| problem.id == identity && problem.edited());
-            format!(
-                " cpf · Problem  {}{}",
-                doc::clean(identity),
-                if edited { " * edited since run" } else { "" }
-            )
-        }
-        Screen::Live => format!(" cpf · Live job  {}", doc::clean(&state.live.job)),
-    };
-    frame.render_widget(
-        Paragraph::new(title).style(theme.accent()),
+    header(
+        state,
+        frame,
         Rect::new(area.x, area.y, area.width, 1),
+        theme,
     );
     let body = Rect::new(
         area.x,
@@ -139,29 +341,54 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         Screen::Problem => problem(state, frame, body, theme),
         Screen::Live => live(state, frame, body, theme),
     }
+    let pane_area = if state.screen == Screen::Live {
+        Rect::new(
+            body.x,
+            body.y + 1,
+            body.width,
+            body.height.saturating_sub(1),
+        )
+    } else {
+        body
+    };
+    let (left, right) = if state.screen == Screen::Problem {
+        panes(pane_area)
+    } else {
+        wide_panes(pane_area)
+    };
+    join_panes(frame, left, right, theme);
     let mut note = if state.editor_pending {
         "opening editor…".into()
     } else {
-        doc::clean(&state.note)
+        let mut note = state.note.clone();
+        for report in state.reports.values() {
+            if !report.job.is_empty() {
+                note = note.replace(&report.job, &fmt::short_id(&report.job));
+            }
+        }
+        if !state.live.job.is_empty() {
+            note = note.replace(&state.live.job, &fmt::short_id(&state.live.job));
+        }
+        doc::clean(&note)
     };
-    if state.live.reader.newer && !note.contains("Newer") {
-        note.push_str(" · newer stream");
+    if state.live.reader.newer && !note.contains("Update cpf") {
+        note.push_str(" · update cpf to view this run");
     }
     if state.live.reader.gaps > 0 {
-        note.push_str(&format!(" · {} sequence gaps", state.live.reader.gaps));
+        note.push_str(&format!(" · {} updates missed", state.live.reader.gaps));
     }
     if state.live.reader.dropped > 0 {
-        note.push_str(&format!(" · {} dropped", state.live.reader.dropped));
+        note.push_str(&format!(" · {} updates dropped", state.live.reader.dropped));
     }
     if !state.active && !state.live.job.is_empty() && state.live.reader.cut() {
-        note.push_str(" · cut stream");
+        note.push_str(" · connection ended");
     }
     frame.render_widget(
         Paragraph::new(note).style(theme.dim()),
         Rect::new(area.x, area.bottom() - 2, area.width, 1),
     );
     frame.render_widget(
-        Paragraph::new(hints(state.screen)).style(theme.faint().add_modifier(Modifier::UNDERLINED)),
+        Paragraph::new(footer(state.screen, area.width, theme)),
         Rect::new(area.x, area.bottom() - 1, area.width, 1),
     );
     if state.logs {
@@ -197,166 +424,167 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         );
     }
     if state.help {
-        let w = area.width.min(70).saturating_sub(4);
-        let h = area.height.saturating_sub(2).min(25);
-        let popup = Rect::new(
-            area.x + (area.width - w) / 2,
-            area.y + (area.height - h) / 2,
-            w,
-            h,
-        );
-        frame.render_widget(Clear, popup);
-        let mut lines = vec![
-            safe_line(hints(state.screen)),
-            safe_line(""),
-            safe_line("j/k or ↑/↓  Move selection"),
-            safe_line("? / Esc     Close help"),
-            safe_line("L           Toggle last job stderr"),
-            safe_line("q           Quit (children are killed and reaped)"),
-        ];
-        lines.extend(match state.screen {
-            Screen::Workspace => vec![
-                safe_line("Enter/l     Open problem or toggle contest"),
-                safe_line("h/←/Space   Toggle contest"),
-                safe_line("/           Filter name / tags; Enter accepts"),
-                safe_line("Esc         Clear filter"),
-                safe_line("t / e       Run all tests / edit solution"),
-                safe_line("r           Refresh workspace"),
-            ],
-            Screen::Problem => vec![
-                safe_line("t           Run all tests"),
-                safe_line("T / Enter   Run non-passed tests / selected test"),
-                safe_line("R           Rerun failed interactive sessions"),
-                safe_line("e / s       Edit solution / prepare source copy"),
-                safe_line("Tab         Switch focus: test list / detail"),
-                safe_line("[ / ]       Diff / Input / Stderr / Checker"),
-                safe_line("j/k ↑/↓     Scroll one line in detail"),
-                safe_line("h/l ←/→, 0  Scroll horizontally / reset"),
-                safe_line("d / w       Unified diff / visible whitespace"),
-                safe_line("PgUp/PgDn   Scroll detail; L toggles job stderr"),
-                safe_line("Esc         Back to workspace"),
-            ],
-            Screen::Live => vec![
-                safe_line("x / Ctrl-C  SIGINT; second request kills"),
-                safe_line("Esc         Workspace (job continues)"),
-                safe_line("Decisions and verdicts arrive in the final report"),
-            ],
-        });
-        paragraph(frame, popup, " Keys ", lines, theme);
-    }
-}
-fn hints(screen: Screen) -> &'static str {
-    match screen {
-        Screen::Workspace => {
-            " j/k ↑/↓ move · Enter open/fold · / filter · t test · e edit · r refresh · ? help · q quit"
-        }
-        Screen::Problem => " Enter test · t/T all/failed · e edit · Tab focus · [/] tabs · ? keys",
-        Screen::Live => {
-            " j/k ↑/↓ runs · x/Ctrl-C cancel (twice: kill) · Esc workspace · ? help · q quit"
-        }
+        help(state, frame, area, theme);
     }
 }
 fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-    let (left, right) = panes(area);
+    let (left, right) = wide_panes(area);
     let rows = state.rows();
+    let name_width = usize::from(left.width.saturating_sub(39)).clamp(12, 28);
     let items = rows
         .iter()
         .map(|row| match row {
-            WorkspaceRow::Contest(name) => ListItem::new(Line::from(Span::styled(
-                format!(
-                    "{} {}",
-                    if state.collapsed.contains(name) {
-                        "▸"
-                    } else {
-                        "▾"
-                    },
-                    doc::clean(name)
-                ),
-                theme.accent(),
-            ))),
-            WorkspaceRow::Problem(i) => {
-                let p = &state.problems[*i];
-                let name = doc::clean(&p.name);
-                let name: String = name
-                    .chars()
-                    .take(if left.width >= 70 { 28 } else { 16 })
+            WorkspaceRow::Contest(name) => {
+                let members: Vec<_> = state
+                    .problems
+                    .iter()
+                    .filter(|p| {
+                        if name == "Local" {
+                            p.contests.is_empty()
+                        } else {
+                            p.contests.contains(name)
+                        }
+                    })
                     .collect();
+                let solved = members.iter().filter(|p| p.workflow == "solved").count();
                 ListItem::new(Line::from(vec![
                     Span::styled(
-                        format!("{:<10} ", doc::label(&p.verdict)),
-                        theme.verdict(&p.verdict),
+                        format!(
+                            "{} {}",
+                            if state.collapsed.contains(name) {
+                                "▸"
+                            } else {
+                                "▾"
+                            },
+                            doc::clean(name)
+                        ),
+                        theme.accent(),
                     ),
-                    Span::raw(format!("{name:<16} ")),
-                    Span::styled(format!("{} ", doc::clean(&p.site)), theme.dim()),
-                    Span::raw(format!("{} ", doc::clean(&p.workflow))),
-                    Span::styled(doc::clean(&p.tags.join(",")), theme.dim()),
-                    Span::styled(if p.edited() { " *" } else { "" }, theme.accent()),
+                    Span::styled(
+                        format!("  {} problems · {solved} solved", members.len()),
+                        theme.dim(),
+                    ),
                 ]))
+            }
+            WorkspaceRow::Problem(i) => {
+                let p = &state.problems[*i];
+                let name = clipped_line(Line::from(fmt::name(&p.name)), 0, name_width, theme);
+                let padding = name_width.saturating_sub(name.width());
+                let mut spans = vec![chip(&p.verdict, theme), Span::raw(" ")];
+                spans.extend(name.spans);
+                spans.extend([
+                    Span::raw(" ".repeat(padding + 1)),
+                    Span::styled(format!("{:<8} ", doc::clean(&p.site)), theme.dim()),
+                    Span::styled(
+                        format!("{:<7} ", fmt::human(&p.workflow)),
+                        theme.workflow(&p.workflow),
+                    ),
+                    Span::styled(doc::clean(&p.tags.join(" ")), theme.dim()),
+                    Span::styled(if p.edited() { "  ●" } else { "" }, theme.warning()),
+                ]);
+                ListItem::new(Line::from(spans))
+            }
+        })
+        .enumerate()
+        .map(|(i, item)| {
+            if i == state.selected {
+                item.style(theme.selection())
+            } else {
+                item
             }
         })
         .collect::<Vec<_>>();
     let mut selection = ListState::default().with_selected(Some(state.selected));
     frame.render_stateful_widget(
         List::new(items)
-            .block(block(
-                " Verdict · Name · Site · Status · Tags · * edited ",
-                theme,
-            ))
-            .highlight_style(theme.selection())
-            .highlight_symbol("› "),
+            .block(block(" Problems ", theme).border_style(theme.accent()))
+            .highlight_symbol(""),
         left,
         &mut selection,
     );
     let mut lines = Vec::new();
     if let Some(p) = state.selected_problem() {
-        lines.push(safe_line(&p.name));
-        lines.push(safe_line(format!("{} · {}", p.id, p.workflow)));
-        lines.push(safe_line(format!(
-            "Last: {} {}",
-            doc::label(&p.verdict),
-            p.finished
+        lines.push(Line::from(Span::styled(
+            fmt::name(&p.name),
+            theme.text().add_modifier(Modifier::BOLD),
         )));
-        lines.push(safe_line(format!(
-            "Comparison: {}{}",
-            p.comparison,
-            if p.edited() {
-                " * edited since run"
-            } else {
-                ""
-            }
-        )));
+        lines.push(Line::from(Span::styled(doc::clean(&p.id), theme.dim())));
         if let Some(report) = state.reports.get(&p.id) {
-            let limit = report
+            let limit = report.tests.iter().find_map(|t| t.run.limit_us);
+            let memory = report.tests.iter().find_map(|t| t.run.memory_limit);
+            lines.push(safe_line(format!(
+                "limits {} · {}",
+                fmt::time_limit(limit),
+                fmt::memory_limit(memory)
+            )));
+            let samples = report
                 .tests
                 .iter()
-                .find_map(|t| t.run.limit_us)
-                .map(|n| format!("{:.3} ms", n as f64 / 1000.0))
-                .unwrap_or_else(|| "unavailable".into());
+                .filter(|t| t.id.starts_with("sample"))
+                .count();
             lines.push(safe_line(format!(
-                "Tests: {} · effective time limit: {limit}",
+                "tests {} · {samples} samples",
                 report.tests.len()
             )));
-            if let Some(memory) = report.tests.iter().find_map(|t| t.run.memory_limit) {
-                lines.push(safe_line(format!("Effective memory limit: {memory} bytes")));
-            }
-            lines.push(safe_line(&report.summary));
         } else {
-            lines.push(safe_line("Limits / tests: no completed report"));
+            lines.push(Line::from(Span::styled("limits —", theme.dim())));
+            lines.push(Line::from(Span::styled("tests —", theme.dim())));
         }
-        lines.push(Line::from(Span::styled("Notes", theme.accent())));
-        for line in state
+        if !p.verdict.is_empty() {
+            lines.push(Line::from(vec![
+                Span::raw("last run "),
+                chip(&p.verdict, theme),
+                Span::styled(
+                    format!(
+                        " · {}",
+                        fmt::relative(&p.finished, jiff::Timestamp::now().as_second())
+                    ),
+                    theme.dim(),
+                ),
+            ]));
+            if let Some(report) = state.reports.get(&p.id) {
+                let mut counts = std::collections::BTreeMap::new();
+                for test in &report.tests {
+                    *counts
+                        .entry(fmt::chip(&test.verdict).trim().to_lowercase())
+                        .or_insert(0) += 1;
+                }
+                lines.push(Line::from(Span::styled(
+                    counts
+                        .into_iter()
+                        .map(|(v, n)| format!("{n} {v}"))
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                    theme.dim(),
+                )));
+            }
+        }
+        if p.edited() {
+            lines.push(Line::from(Span::styled(
+                "● edited since last run",
+                theme.warning(),
+            )));
+        }
+        if let Some(notes) = state
             .notes
             .get(&p.id)
-            .map(String::as_str)
-            .unwrap_or("Loading…")
-            .lines()
-            .take(3)
+            .filter(|s| !matches!(s.as_str(), "No notes" | ""))
         {
-            lines.push(safe_line(line));
+            lines.push(Line::default());
+            lines.extend(
+                notes
+                    .lines()
+                    .take(3)
+                    .map(|s| Line::from(Span::styled(doc::clean(s), theme.dim()))),
+            );
         }
-    } else {
-        lines.push(safe_line("Select a problem; Enter folds a contest"));
     }
+    // A compact preview keeps its first four lines in the same order.
+    let lines = lines
+        .into_iter()
+        .take(usize::from(right.height.saturating_sub(2)))
+        .map(|line| clipped_line(line, 0, usize::from(right.width.saturating_sub(2)), theme))
+        .collect();
     paragraph(frame, right, " Preview ", lines, theme);
 }
 fn detail_areas(right: Rect) -> (Rect, Rect) {
@@ -411,89 +639,175 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         return;
     };
     let mut items = Vec::new();
-    for score in &report.scores {
-        items.push(ListItem::new(safe_line(score)));
-    }
     let mut group = "";
     let mut selected_row = 0;
     for (i, t) in report.tests.iter().enumerate() {
         if group != t.group {
             group = &t.group;
+            let score = report
+                .scores
+                .iter()
+                .find(|s| s.starts_with(&format!("{group}:")));
+            let title = score.cloned().unwrap_or_else(|| doc::clean(group));
             items.push(ListItem::new(Line::from(Span::styled(
-                doc::clean(group),
-                theme.accent(),
+                title,
+                theme.dim().add_modifier(Modifier::BOLD),
             ))));
         }
         if i == state.test_selected {
             selected_row = items.len();
         }
-        items.push(ListItem::new(Line::from(vec![
-            Span::styled(format!("{:<10} ", t.display), theme.verdict(&t.verdict)),
-            Span::raw(format!(
-                "{} {} {} {}",
-                doc::clean(&t.id),
-                bar(&t.run),
-                time(&t.run),
-                doc::clean(&t.score)
-            )),
-        ])));
+        let name_width = usize::from(left.width.saturating_sub(26)).max(8);
+        let id = clipped_line(safe_line(&t.id), 0, name_width, theme);
+        let padding = name_width.saturating_sub(id.width());
+        let mut spans = vec![
+            chip(if t.display == "WA" { "WA" } else { &t.verdict }, theme),
+            Span::raw(" "),
+        ];
+        spans.extend(id.spans);
+        spans.push(Span::raw(format!(
+            "{}{:>7} ",
+            " ".repeat(padding + 1),
+            fmt::duration(t.run.wall_us)
+        )));
+        spans.push(time_bar(t.run.wall_us, t.run.limit_us, theme));
+        if !t.score.is_empty() {
+            spans.push(Span::styled(
+                format!(" {}", doc::clean(&t.score)),
+                theme.dim(),
+            ));
+        }
+        items.push(
+            ListItem::new(Line::from(spans)).style(if i == state.test_selected {
+                theme.selection()
+            } else {
+                ratatui::style::Style::default()
+            }),
+        );
     }
-    if report.tests.is_empty() {
-        items.push(ListItem::new(safe_line(&report.summary)));
+    for score in report.scores.iter().take(1) {
+        items.push(ListItem::new(Line::from(Span::styled(
+            doc::clean(score),
+            theme.dim(),
+        ))));
     }
+    let failed = report
+        .tests
+        .iter()
+        .filter(|t| {
+            t.failed() && !matches!(t.verdict.as_str(), "not_run" | "cancelled" | "skipped")
+        })
+        .count();
+    let title = format!(" Tests {} ", report.tests.len());
+    let summary = if failed > 0 {
+        format!(" {failed} failed ")
+    } else {
+        " all passed ".into()
+    };
+    let tests_block = block(&title, theme)
+        .border_style(if state.detail_focused {
+            theme.border()
+        } else {
+            theme.accent()
+        })
+        .title(
+            Line::from(Span::styled(
+                summary,
+                if failed > 0 {
+                    theme.warning()
+                } else {
+                    theme.dim()
+                },
+            ))
+            .right_aligned(),
+        );
     let mut selection = ListState::default().with_selected(Some(selected_row));
     frame.render_stateful_widget(
-        List::new(items)
-            .block(block(
-                if state.detail_focused {
-                    " Tests / subtasks "
-                } else {
-                    " Tests / subtasks · focus "
-                },
-                theme,
-            ))
-            .highlight_style(theme.selection())
-            .highlight_symbol("› "),
+        List::new(items).block(tests_block).highlight_symbol(""),
         left,
         &mut selection,
-    );
-    let title = format!(
-        " Selected test · [{}]{} ",
-        details::TABS[state.tab],
-        if state.detail_focused {
-            " · focus"
-        } else {
-            ""
-        }
     );
     let Some(test) = report.tests.get(state.test_selected) else {
         paragraph(
             frame,
             right,
-            &title,
-            vec![safe_line(&report.summary)],
+            " Detail ",
+            vec![safe_line(fmt::human(&report.verdict))],
             theme,
         );
         return;
     };
+    let title = format!(
+        " Detail · {} · [{}] ",
+        doc::clean(&test.id),
+        details::TABS[state.tab]
+    );
+    let reason = if test.reason.is_empty() {
+        fmt::human(&test.verdict)
+    } else {
+        fmt::human(&test.reason)
+    };
+    let mut timing = format!(
+        "time {} / {} · memory {}",
+        fmt::duration(test.run.wall_us),
+        fmt::time_limit(test.run.limit_us),
+        fmt::memory(&test.run.memory)
+    );
+    if test.run.memory_limit.is_some() {
+        timing.push_str(&format!(" / {}", fmt::memory_limit(test.run.memory_limit)));
+    }
+    timing.push_str(&format!(
+        " · {}",
+        fmt::exit(&test.run.class, &test.run.exit)
+    ));
+    let fallback = serde_json::from_str(&test.diag).unwrap_or_default();
+    let diag = if test.first_difference.is_null() {
+        &fallback
+    } else {
+        &test.first_difference
+    };
+    let diagnostic_input = state
+        .current_detail()
+        .filter(|_| state.tab == 0)
+        .and_then(|detail| {
+            let line = diag["a"]["line"]
+                .as_str()?
+                .parse::<usize>()
+                .ok()?
+                .checked_sub(1)?;
+            detail.expected.lines.get(line).map(Vec::as_slice)
+        });
+    let difference = fmt::diagnostic(diag, diagnostic_input);
     let header = vec![
-        safe_line(format!("{}: {} · {}", test.id, test.display, test.reason)),
-        safe_line(format!(
-            "Time: {} · Memory: {} · Exit: {}",
-            time(&test.run),
-            test.run.memory,
-            test.run.exit
-        )),
-        safe_line(format!("First difference: {}", test.diag)),
+        Line::from(vec![
+            chip(
+                if test.display == "WA" {
+                    "WA"
+                } else {
+                    &test.verdict
+                },
+                theme,
+            ),
+            Span::raw(format!(" {reason}")),
+        ]),
+        safe_line(timing),
+        diagnostic_line(&difference, theme),
     ];
-    frame.render_widget(block(&title, theme), right);
+    frame.render_widget(
+        block(&title, theme).border_style(if state.detail_focused {
+            theme.accent()
+        } else {
+            theme.border()
+        }),
+        right,
+    );
     frame.render_widget(Paragraph::new(header).style(theme.text()), header_area);
     let Some((key, detail)) = &state.detail else {
-        frame.render_widget(Paragraph::new("Loading retained files…"), content);
+        frame.render_widget(Paragraph::new("Loading…").style(theme.dim()), content);
         return;
     };
     if state.detail_key().as_ref() != Some(key) {
-        frame.render_widget(Paragraph::new("Loading retained files…"), content);
+        frame.render_widget(Paragraph::new("Loading…").style(theme.dim()), content);
         return;
     }
     if state.tab == 0 {
@@ -503,6 +817,26 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     }
 }
 
+fn diagnostic_line(text: &str, theme: Theme) -> Line<'static> {
+    if text.is_empty() {
+        return Line::default();
+    }
+    let mut spans = vec![Span::styled("▸ first difference: ", theme.dim())];
+    if let Some((position, values)) = text.split_once("expected ") {
+        spans.push(Span::raw(position.to_owned()));
+        spans.push(Span::styled("expected ", theme.dim()));
+        if let Some((expected, received)) = values.split_once(", got ") {
+            spans.push(Span::styled(expected.to_owned(), theme.difference(false)));
+            spans.push(Span::styled(", got ", theme.dim()));
+            spans.push(Span::styled(received.to_owned(), theme.difference(true)));
+        } else {
+            spans.push(Span::raw(values.to_owned()));
+        }
+    } else {
+        spans.push(Span::raw(text.to_owned()));
+    }
+    Line::from(spans)
+}
 fn capture(state: &State, capture: &Capture, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let mut lines = vec![safe_line(capture.notice())];
     lines.extend(
@@ -521,7 +855,7 @@ fn capture(state: &State, capture: &Capture, frame: &mut Frame<'_>, area: Rect, 
                     Line::from(format!(
                         "{:>4} {}",
                         i + 1,
-                        details::escape(bytes, state.whitespace)
+                        fmt::output_line(bytes, state.whitespace)
                     )),
                     state.detail_horizontal,
                     usize::from(area.width),
@@ -584,12 +918,16 @@ fn diff_line(
     theme: Theme,
     prefix: &str,
 ) -> Line<'static> {
+    let missing_newline = number.is_some() && !bytes.is_empty() && !bytes.ends_with(b"\n");
+    let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    let other = other.strip_suffix(b"\n").unwrap_or(other);
     let mut spans = vec![Span::styled(
         format!(
-            "{prefix}{:>4} ",
+            "{}{:>4} ",
+            if prefix == "received" { "" } else { prefix },
             number.map(|n| (n + 1).to_string()).unwrap_or_default()
         ),
-        if focused { theme.accent() } else { theme.dim() },
+        theme.dim(),
     )];
     if focused {
         spans.extend(
@@ -599,7 +937,7 @@ fn diff_line(
                     Span::styled(
                         text,
                         if changed {
-                            theme.selection().add_modifier(Modifier::UNDERLINED)
+                            theme.difference(prefix == "+" || prefix == "received")
                         } else {
                             theme.text()
                         },
@@ -609,29 +947,31 @@ fn diff_line(
     } else {
         spans.push(Span::raw(details::escape(bytes, state.whitespace)));
     }
+    if missing_newline {
+        spans.push(Span::styled(" ⏎ missing", theme.dim()));
+    }
     Line::from(spans)
 }
 fn diff(state: &State, detail: &Detail, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     if area.height == 0 {
         return;
     }
-    let notice = format!(
-        "Expected: {}  Received: {}",
-        detail.expected.notice(),
-        detail.received.notice()
-    );
+    let notices: Vec<_> = [
+        ("expected", detail.expected.notice()),
+        ("received", detail.received.notice()),
+    ]
+    .into_iter()
+    .filter(|(_, notice)| !notice.is_empty())
+    .map(|(side, notice)| format!("{side}: {notice}"))
+    .collect();
+    let notice = notices.join(" · ");
     frame.render_widget(
         Paragraph::new(notice).style(theme.dim()),
-        Rect::new(area.x, area.y, area.width, 1),
+        Rect::new(area.x, area.bottom() - 1, area.width, 1),
     );
-    let body = Rect::new(
-        area.x,
-        area.y + 1,
-        area.width,
-        area.height.saturating_sub(1),
-    );
-    let mut expected = vec![safe_line("Expected answer")];
-    let mut received = vec![safe_line("Received stdout")];
+    let body = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
+    let mut expected = vec![Line::from(Span::styled("expected", theme.dim()))];
+    let mut received = vec![Line::from(Span::styled("received", theme.dim()))];
     let mut unified = vec![safe_line("− expected / + received")];
     for (i, received_half) in detail
         .display_rows(state.unified)
@@ -678,7 +1018,7 @@ fn diff(state: &State, detail: &Detail, frame: &mut Frame<'_>, area: Rect, theme
                 theme,
             ));
             received.push(clipped_line(
-                diff_line(row.received, b, a, focused, state, theme, ""),
+                diff_line(row.received, b, a, focused, state, theme, "received"),
                 state.detail_horizontal,
                 usize::from(body.width - body.width / 2),
                 theme,
@@ -706,6 +1046,16 @@ fn diff(state: &State, detail: &Detail, frame: &mut Frame<'_>, area: Rect, theme
 }
 
 fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+    let elapsed = state.live.started.map(|start| start.elapsed());
+    let elapsed_us = elapsed.map(|elapsed| elapsed.as_micros().min(u128::from(u64::MAX)) as u64);
+    let label = format!(
+        " {} / {} tests · {}",
+        state.live.done,
+        state.live.total,
+        fmt::duration(elapsed_us)
+    );
+    let label_width = (label.len() as u16).min(area.width.saturating_sub(8));
+    let gauge_width = area.width.saturating_sub(label_width + 2);
     let ratio = if state.live.total == 0 {
         0.0
     } else {
@@ -713,62 +1063,97 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     };
     frame.render_widget(
         Gauge::default()
-            .block(block(" Progress ", theme))
             .gauge_style(theme.accent())
             .ratio(ratio.clamp(0.0, 1.0))
-            .label(format!("{} / {}", state.live.done, state.live.total)),
-        Rect::new(area.x, area.y, area.width, 3.min(area.height)),
+            .label(""),
+        Rect::new(area.x, area.y, gauge_width, 1),
+    );
+    frame.render_widget(
+        Paragraph::new(label).style(theme.dim()),
+        Rect::new(area.x + gauge_width + 1, area.y, label_width, 1),
     );
     let remaining = Rect::new(
         area.x,
-        area.y + 2,
+        area.y + 1,
         area.width,
-        area.height.saturating_sub(2),
+        area.height.saturating_sub(1),
     );
-    let (left, right) = panes(remaining);
+    let (left, right) = wide_panes(remaining);
+    let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    let tick = elapsed.map_or(0, |elapsed| (elapsed.as_millis() / 100 % 10) as usize);
     let items = state
         .live
         .rows
         .iter()
         .map(|(id, row)| {
-            let evidence = row
-                .summary
-                .as_ref()
-                .map(|r| format!(" · {} {} {}", r.class, bar(r), time(r)))
-                .unwrap_or_default();
-            ListItem::new(safe_line(format!("{id} · {} {evidence}", row.phase)))
+            let limit = state
+                .reports
+                .get(&state.live.problem)
+                .and_then(|r| r.tests.iter().find(|t| &t.id == id))
+                .and_then(|t| t.run.limit_us);
+            let role = if row.role.is_empty() || row.role == "test" {
+                String::new()
+            } else {
+                format!(" · {}", fmt::human(&row.role))
+            };
+            let mut spans = Vec::new();
+            if let Some(run) = &row.summary {
+                spans.push(Span::styled(" ✓   ", theme.accent()));
+                spans.push(Span::raw(format!(
+                    "{}  {}  {} · {}{role}",
+                    doc::clean(id),
+                    fmt::duration(run.wall_us),
+                    fmt::exit(&run.class, &run.exit),
+                    fmt::human(&row.phase)
+                )));
+            } else if row.phase == "running" || row.phase == "checking" {
+                let wall = row
+                    .started
+                    .map(|start| start.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
+                spans.push(Span::styled(
+                    format!("  {}  ", spinner[tick]),
+                    theme.verdict("running"),
+                ));
+                spans.push(Span::raw(format!(
+                    "{}  {}  ",
+                    doc::clean(id),
+                    fmt::duration(wall)
+                )));
+                spans.push(time_bar(wall, limit, theme));
+                spans.push(Span::styled(
+                    format!(" / {}", fmt::time_limit(limit)),
+                    theme.dim(),
+                ));
+            } else {
+                spans.push(Span::styled(
+                    format!("     {}  queued", doc::clean(id)),
+                    theme.dim(),
+                ));
+            }
+            ListItem::new(Line::from(spans))
+        })
+        .enumerate()
+        .map(|(i, item)| {
+            if i == state.test_selected {
+                item.style(theme.selection())
+            } else {
+                item
+            }
         })
         .collect::<Vec<_>>();
     let mut selection = ListState::default().with_selected(Some(state.test_selected));
     frame.render_stateful_widget(
-        List::new(items)
-            .block(block(" Runs · execution evidence ", theme))
-            .highlight_style(theme.selection()),
+        List::new(items).block(block(" Runs ", theme).border_style(theme.accent())),
         left,
         &mut selection,
     );
-    let mut lines = vec![
-        safe_line("Verdicts arrive in the final report."),
-        safe_line("A successful solution run is checking until a decision arrives."),
-        safe_line(
-            "The stream has no test-plan event; queued rows are known for explicit --case selections.",
-        ),
-    ];
-    if let Some((id, row)) = state.live.rows.iter().nth(state.test_selected) {
-        lines.push(safe_line(format!("Selected: {id} · {}", row.role)));
-        if let Some(run) = &row.summary {
-            lines.push(safe_line(format!(
-                "{} · {} · exit {}",
-                run.class,
-                time(run),
-                run.exit
-            )));
-        }
-    }
-    lines.push(safe_line(
-        "Retained file details become available with the final report.",
-    ));
-    paragraph(frame, right, " Live detail ", lines, theme);
+    paragraph(
+        frame,
+        right,
+        " Output ",
+        vec![Line::from(Span::styled("waiting for output", theme.dim()))],
+        theme,
+    );
 }
 
 #[cfg(test)]
@@ -809,6 +1194,7 @@ mod tests {
             documents::listing(include_bytes!("../report/wire/fixtures/ls.json")).unwrap();
         problems[0].verdict = "passed".into();
         problems[0].comparison = "source_changed".into();
+        problems[0].finished = "2026-12-16T12:00:00Z".into();
         update(
             &mut s,
             Msg::DocumentLoaded(Box::new(Loaded::Workspace(Ok(problems)))),
@@ -825,6 +1211,8 @@ mod tests {
         s.screen = screen;
         if screen == Screen::Live {
             s.active = true;
+            s.live.started = Some(std::time::Instant::now());
+            s.live.problem = "local:p".into();
             for b in [
                 include_bytes!("../report/wire/fixtures/header.json").as_slice(),
                 include_bytes!("../report/wire/fixtures/run_started.json").as_slice(),
@@ -874,7 +1262,7 @@ mod tests {
                         .buffer()
                         .content
                         .chunks(usize::from(width))
-                        .skip(usize::from(content.y + 2))
+                        .skip(usize::from(content.y + 1))
                         .take(visible)
                         .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
                         .collect();
@@ -968,7 +1356,7 @@ mod tests {
                 .buffer()
                 .content
                 .chunks(80)
-                .skip(usize::from(content.y + 2))
+                .skip(usize::from(content.y + 1))
                 .take(state.detail_height)
                 .flat_map(|row| row.iter().map(|cell| cell.symbol()))
                 .collect();
@@ -1044,7 +1432,7 @@ mod tests {
     }
     #[test]
     fn all_detail_panes_fit_both_sizes_and_render_escaped_content() {
-        for (width, height) in [(80, 24), (120, 40)] {
+        for (width, height) in [(80, 24), (120, 36)] {
             for tab in 0..4 {
                 for unified in [false, true] {
                     let mut state = fixture(Screen::Problem, false);
@@ -1091,7 +1479,7 @@ mod tests {
                         "{text}"
                     );
                     for expected in match tab {
-                        0 => vec!["Expected", "Received", "19 more bytes", "answer·123\\x1B"],
+                        0 => vec!["expected", "received", "19 more bytes", "answer·123\\x1B"],
                         1 => vec!["input\\x00\\xFF"],
                         2 => vec!["stderr\\x1B"],
                         _ => vec!["judge·message", "stderr·diagnostic"],
@@ -1100,8 +1488,8 @@ mod tests {
                     }
                     if tab == 0 {
                         assert!(buffer.content.iter().any(|cell| {
-                            cell.style().add_modifier.contains(Modifier::REVERSED)
-                                && cell.style().add_modifier.contains(Modifier::UNDERLINED)
+                            cell.style().add_modifier.contains(Modifier::UNDERLINED)
+                                && cell.bg != Color::Reset
                         }));
                     }
                 }
@@ -1111,7 +1499,7 @@ mod tests {
 
     #[test]
     fn missing_files_and_last_stderr_and_submission_are_visible() {
-        for (width, height) in [(80, 24), (120, 40)] {
+        for (width, height) in [(80, 24), (120, 36)] {
             let mut state = fixture(Screen::Problem, true);
             state.tab = 2;
             state.detail = Some((state.detail_key().unwrap(), Box::default()));
@@ -1151,9 +1539,275 @@ mod tests {
         }
     }
 
+    fn rendered_text(terminal: &Terminal<TestBackend>, width: u16) -> String {
+        let mut text = String::new();
+        for row in terminal
+            .backend()
+            .buffer()
+            .content
+            .chunks(usize::from(width))
+        {
+            let line: String = row.iter().map(|cell| cell.symbol()).collect();
+            assert!(
+                Line::from(line.as_str()).width() <= usize::from(width),
+                "overflow: {line}"
+            );
+            assert!(!line.chars().any(char::is_control));
+            text.push_str(&line);
+            text.push('\n');
+        }
+        text
+    }
+
+    fn assert_presentation(
+        terminal: &Terminal<TestBackend>,
+        width: u16,
+        height: u16,
+        screen: Screen,
+        no_color: bool,
+    ) -> String {
+        let text = rendered_text(terminal, width);
+        for denied in [
+            r"\x0A",
+            "{\"",
+            "exited_zero",
+            "token_mismatch",
+            "not_run",
+            "Verdicts arrive",
+            "test-plan",
+            "Expected:   Received:",
+            "─╭",
+            "╰╰",
+        ] {
+            assert!(!text.contains(denied), "unexpected {denied}: {text}");
+        }
+        let iso = regex::Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}").unwrap();
+        assert!(!iso.is_match(&text), "{text}");
+        let job = regex::Regex::new(r"\d{17}-[0-9a-f]{16}").unwrap();
+        assert!(!job.is_match(&text), "{text}");
+        let area = if screen == Screen::Live {
+            Rect::new(0, 2, width, height - 4)
+        } else {
+            Rect::new(0, 1, width, height - 3)
+        };
+        let (left, right) = if screen == Screen::Problem {
+            panes(area)
+        } else {
+            wide_panes(area)
+        };
+        let junctions = if width >= 100 {
+            [(right.x, right.y, "┬"), (right.x, right.bottom() - 1, "┴")]
+        } else {
+            [(left.x, right.y, "├"), (right.right() - 1, right.y, "┤")]
+        };
+        let buffer = terminal.backend().buffer();
+        for (x, y, glyph) in junctions {
+            assert_eq!(
+                buffer.content[usize::from(y) * usize::from(width) + usize::from(x)].symbol(),
+                glyph,
+                "{text}"
+            );
+        }
+        if no_color {
+            for cell in &buffer.content {
+                assert_eq!(cell.fg, Color::Reset);
+                assert_eq!(cell.bg, Color::Reset);
+                assert_eq!(cell.style().underline_color, Some(Color::Reset));
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn passed_and_wrong_answer_details_keep_chips_diff_context_and_selection() {
+        for (width, height) in [(80, 24), (120, 36)] {
+            for no_color in [false, true] {
+                for selected in [0, 1] {
+                    let mut s = fixture(Screen::Problem, no_color);
+                    let value = crate::report::wire::read::read_json(include_bytes!(
+                        "../report/wire/fixtures/passing.json"
+                    ))
+                    .unwrap();
+                    let mut report = documents::Report::parse(&value).unwrap();
+                    let mut passed = report.tests[0].clone();
+                    passed.id = "custom-1".into();
+                    passed.run.wall_us = Some(6_370);
+                    passed.run.limit_us = Some(10_000_000);
+                    let mut wrong = passed.clone();
+                    wrong.id = "custom-2".into();
+                    wrong.verdict = "wrong_answer".into();
+                    wrong.display = "WA".into();
+                    wrong.reason = "token_mismatch".into();
+                    wrong.first_difference = serde_json::json!({"kind":"token_mismatch","index":"6","a":{"offset":"16","line":"3","col":"1","excerpt":"12","truncated":false},"o":{"offset":"16","line":"3","col":"1","excerpt":"13","truncated":false}});
+                    let mut queued = passed.clone();
+                    queued.id = "custom-3".into();
+                    queued.verdict = "not_run".into();
+                    queued.run = doc::Run::default();
+                    report.tests = vec![passed, wrong, queued];
+                    s.reports.insert("local:p".into(), Box::new(report));
+                    s.test_selected = selected;
+                    install_detail(
+                        &mut s,
+                        b"first\n5 6 10 12\n12\n",
+                        if selected == 0 {
+                            b"first\n5 6 10 12\n12\n"
+                        } else {
+                            b"first\n5 6 10 12\n13"
+                        },
+                    );
+                    if selected == 1 {
+                        s.detail.as_mut().unwrap().1.focus = 2;
+                    }
+                    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                    terminal.draw(|f| view(&mut s, f)).unwrap();
+                    let text =
+                        assert_presentation(&terminal, width, height, Screen::Problem, no_color);
+                    for expected in [
+                        " OK  ",
+                        " WA  ",
+                        " ··  ",
+                        "6 ms",
+                        "10 s",
+                        "exit 0",
+                        "expected",
+                        "received",
+                        "first",
+                        "5 6 10 12",
+                    ] {
+                        assert!(text.contains(expected), "missing {expected}: {text}");
+                    }
+                    if selected == 1 {
+                        assert!(
+                            text.contains("line 3, token 1: expected 12, got 13"),
+                            "{text}"
+                        );
+                        assert!(text.contains("⏎ missing"), "{text}");
+                        let buffer = terminal.backend().buffer();
+                        for style in [
+                            Theme { no_color }.difference(false),
+                            Theme { no_color }.difference(true),
+                        ] {
+                            assert!(buffer.content.iter().any(|cell| {
+                                cell.style().add_modifier.contains(Modifier::UNDERLINED)
+                                    && (no_color || Some(cell.bg) == style.bg)
+                            }));
+                        }
+                    }
+                    let selected_row = 3 + selected;
+                    let buffer = terminal.backend().buffer();
+                    let row_start = selected_row * usize::from(width) + 1;
+                    let first = &buffer.content[row_start];
+                    let chip_style = Theme { no_color }.verdict(if selected == 0 {
+                        "passed"
+                    } else {
+                        "wrong_answer"
+                    });
+                    if no_color {
+                        assert!(
+                            first
+                                .style()
+                                .add_modifier
+                                .contains(Modifier::BOLD | Modifier::REVERSED)
+                        );
+                    } else {
+                        assert_eq!(Some(first.bg), chip_style.bg);
+                        let (left, _) = panes(Rect::new(0, 1, width, height - 3));
+                        let end = &buffer.content
+                            [selected_row * usize::from(width) + usize::from(left.width) - 2];
+                        assert_eq!(Some(end.bg), Theme { no_color }.selection().bg);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn live_rows_and_progress_keep_the_label_beside_the_gauge() {
+        for (width, height) in [(80, 24), (120, 36)] {
+            for no_color in [false, true] {
+                let mut s = fixture(Screen::Live, no_color);
+                s.live.total = 3;
+                s.live.done = 1;
+                s.live.rows.insert(
+                    "custom-2".into(),
+                    crate::ui::state::LiveRow {
+                        phase: "running".into(),
+                        started: Some(std::time::Instant::now()),
+                        ..Default::default()
+                    },
+                );
+                s.live.rows.insert(
+                    "custom-3".into(),
+                    crate::ui::state::LiveRow {
+                        phase: "queued".into(),
+                        ..Default::default()
+                    },
+                );
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal.draw(|f| view(&mut s, f)).unwrap();
+                let text = assert_presentation(&terminal, width, height, Screen::Live, no_color);
+                for expected in [
+                    "1 / 3 tests",
+                    "checking",
+                    "exit 0",
+                    "queued",
+                    "waiting for output",
+                ] {
+                    assert!(text.contains(expected), "{text}");
+                }
+                let progress = text.lines().nth(1).unwrap();
+                let label = progress.find("1 / 3 tests").unwrap();
+                assert!(!progress[label..].contains('█'), "{progress}");
+                assert!(terminal.backend().buffer().content.iter().any(|cell| {
+                    cell.style()
+                        .add_modifier
+                        .contains(Modifier::BOLD | Modifier::REVERSED)
+                        || (!no_color && cell.bg == Color::Blue)
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn footer_keeps_whole_key_labels_and_help_uses_aligned_columns() {
+        for screen in [Screen::Workspace, Screen::Problem, Screen::Live] {
+            for width in [20, 40, 80, 120] {
+                let line = footer(screen, width, Theme { no_color: true });
+                assert!(line.width() <= usize::from(width));
+                assert!(line.spans.len() % 2 == 1);
+                for pair in line.spans[1..].chunks(2) {
+                    assert!(pair[0].style.add_modifier.contains(Modifier::REVERSED));
+                    assert!(
+                        keys(screen)
+                            .iter()
+                            .any(|(_, label)| pair[1].content.trim() == *label)
+                    );
+                }
+            }
+            let mut state = fixture(screen, false);
+            state.help = true;
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|f| view(&mut state, f)).unwrap();
+            let text = rendered_text(&terminal, 80);
+            assert_eq!(text.matches(" Keys ").count(), 1);
+            assert!(text.contains("Close help"));
+            let labels = match screen {
+                Screen::Workspace => ["Open problem / fold contest", "Fold contest"],
+                Screen::Problem => ["Run all / failed tests", "Run selected test"],
+                Screen::Live => ["Cancel; repeat to kill", "Back to workspace"],
+            };
+            let columns = labels.map(|label| {
+                let line = text.lines().find(|line| line.contains(label)).unwrap();
+                Line::from(&line[..line.find(label).unwrap()]).width()
+            });
+            assert_eq!(columns[0], columns[1]);
+            assert!(!text.contains("children are killed"));
+        }
+    }
+
     #[test]
     fn fixture_screens_fit_small_and_large_terminals_and_monochrome_has_no_colors() {
-        for (width, height) in [(80, 24), (120, 40)] {
+        for (width, height) in [(80, 24), (120, 36)] {
             for screen in [Screen::Workspace, Screen::Problem, Screen::Live] {
                 for no_color in [false, true] {
                     let mut s = fixture(screen, no_color);
@@ -1164,31 +1818,25 @@ mod tests {
                         buffer.content.len(),
                         usize::from(width) * usize::from(height)
                     );
-                    let mut text = String::new();
-                    for row in buffer.content.chunks(usize::from(width)) {
-                        let line: String = row.iter().map(|c| c.symbol()).collect();
-                        assert!(
-                            line.chars().count() <= usize::from(width),
-                            "line overflow: {line}"
-                        );
-                        text.push_str(&line);
-                        text.push('\n');
+                    let text = assert_presentation(&terminal, width, height, screen, no_color);
+                    if screen != Screen::Workspace {
+                        assert!(!text.lines().next().unwrap().contains("local:p"));
                     }
                     for expected in match screen {
                         Screen::Workspace => {
-                            ["Workspace", "Preview", "local:p", "Remember the invariant"]
+                            ["Problems", "Preview", "local:p", "Remember the invariant"]
                         }
-                        Screen::Problem => ["Problem", "SCORE", "12.5/100", "Selected test"],
-                        Screen::Live => ["Live job", "Progress", "checking", "exited_zero"],
+                        Screen::Problem => ["Tests 1", " SC  ", "12.5/100", "Detail"],
+                        Screen::Live => ["running", "Runs", "checking", "exit 0"],
                     } {
                         assert!(text.contains(expected), "missing {expected}: {text}");
                     }
                     if no_color {
-                        for cell in &buffer.content {
-                            assert_eq!(cell.fg, Color::Reset);
-                            assert_eq!(cell.bg, Color::Reset);
-                            assert_eq!(cell.style().underline_color, Some(Color::Reset));
-                        }
+                        assert!(buffer.content.iter().any(|cell| {
+                            cell.style()
+                                .add_modifier
+                                .contains(Modifier::BOLD | Modifier::REVERSED)
+                        }));
                     }
                 }
             }

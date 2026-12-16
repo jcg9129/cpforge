@@ -2,6 +2,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
+use std::time::Instant;
 
 use super::details::Detail;
 
@@ -23,12 +24,14 @@ pub enum WorkspaceRow {
 }
 #[derive(Debug, Default)]
 pub struct LiveRow {
+    pub started: Option<Instant>,
     pub phase: String,
     pub role: String,
     pub summary: Option<Run>,
 }
 #[derive(Debug, Default)]
 pub struct Live {
+    pub started: Option<Instant>,
     pub reader: Reader,
     pub job: String,
     pub problem: String,
@@ -131,7 +134,7 @@ impl State {
                 continue;
             }
             let names = if p.contests.is_empty() {
-                vec!["Ungrouped".into()]
+                vec!["Local".into()]
             } else {
                 p.contests.clone()
             };
@@ -184,10 +187,15 @@ impl State {
             .unwrap_or(0);
     }
     fn finish_note(&mut self, report: &Report) {
+        if report.job.is_empty() {
+            self.note.clone_from(&report.summary);
+            return;
+        }
         self.note = format!(
-            "{} · {:.3} ms",
-            report.summary,
-            report.elapsed_us as f64 / 1000.0
+            "{} · {} tests · {}",
+            super::format::human(&report.verdict),
+            report.tests.len(),
+            super::format::duration(Some(report.elapsed_us))
         );
     }
     pub fn detail_key(&self) -> Option<String> {
@@ -267,6 +275,7 @@ impl State {
         self.active = true;
         self.screen = Screen::Live;
         *self.live = Live::default();
+        self.live.started = Some(Instant::now());
         self.live.problem = request.problem.clone().unwrap_or_default();
         self.note.clear();
         self.test_selected = 0;
@@ -363,7 +372,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
             }
             effects
         }
-        Msg::Tick => Vec::new(),
+        Msg::Tick => {
+            state.dirty |= state.active;
+            Vec::new()
+        }
         Msg::Resize(w, h) => {
             state.dirty |= state.size != (w, h);
             state.size = (w, h);
@@ -391,7 +403,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
                 Loaded::Detail { key, detail } => {
                     if state.detail_key().as_ref() == Some(&key) {
                         state.detail_scroll = if state.tab == 0 {
-                            detail.display_offset(detail.focus.saturating_sub(1), state.unified)
+                            detail.display_offset(detail.focus.saturating_sub(2), state.unified)
                         } else {
                             0
                         };
@@ -488,8 +500,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
             let mut effects = vec![Effect::LoadWorkspace];
             if state.live.reader.cut() {
                 state.note = format!(
-                    "Cut stream (exit {code:?}); looking for report.json{}",
-                    stderr.back().map(|s| format!(": {s}")).unwrap_or_default()
+                    "Run ended{}; loading final report…",
+                    code.map(|code| format!(" (exit {code})"))
+                        .unwrap_or_default()
                 );
             }
             if !state.live.problem.is_empty() {
@@ -505,7 +518,7 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
     state.dirty = true;
     match event {
         Event::Header { newer: true } => {
-            state.note = "Newer stream; waiting for a schema-1 final report".into()
+            state.note = "Update cpf to view this run; waiting for final report".into()
         }
         Event::Header { newer: false } => {}
         Event::JobStarted(job) => state.live.job = job,
@@ -519,6 +532,9 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
                 "running"
             }
             .into();
+            if role == "test" || row.started.is_none() {
+                row.started = Some(Instant::now());
+            }
             row.role = role;
         }
         Event::RunFinished { run, summary } => {
@@ -542,7 +558,7 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
         }
         Event::Finished { dropped } => {
             if dropped > 0 {
-                state.note = format!("{dropped} events dropped; final report is authoritative");
+                state.note = format!("{dropped} updates missed; waiting for final report");
             }
         }
         Event::Report(report) => {
@@ -564,7 +580,7 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
             state.problem = Some(id);
             state.screen = Screen::Problem;
         }
-        Event::NewerReport => state.note = "Newer report schema; cannot display its tests".into(),
+        Event::NewerReport => state.note = "Update cpf to view this report".into(),
         Event::Ignored => {}
     }
     Vec::new()
@@ -876,7 +892,9 @@ mod tests {
             "../report/wire/fixtures/batch_scored_report.json"
         ))
         .unwrap();
-        let report = Box::new(Report::parse(&value).unwrap());
+        let mut report = Box::new(Report::parse(&value).unwrap());
+        // The shared fixture belongs to `local:a`; these tests select `local:p`.
+        report.problem = "local:p".into();
         state.problem = Some(report.problem.clone());
         state.reports.insert(report.problem.clone(), report);
         state.screen = Screen::Problem;
@@ -965,8 +983,8 @@ mod tests {
             state.report().unwrap().tests[state.test_selected].id,
             "second"
         );
-        assert!(state.note.contains("SCORE"));
-        assert!(state.note.contains("0.010 ms"));
+        assert!(state.note.contains("scored"));
+        assert!(state.note.contains("0.01 ms"));
         key(&mut state, KeyCode::Char('L'));
         assert!(state.logs);
         assert_eq!(state.stderr.back().unwrap(), "last diagnostic");
@@ -1025,7 +1043,7 @@ mod tests {
                 }),
             })),
         );
-        assert_eq!(state.detail_scroll, 19);
+        assert_eq!(state.detail_scroll, 18);
     }
 
     #[test]
