@@ -84,8 +84,11 @@ fn bar(run: &Run) -> String {
     format!("[{}{}]", "#".repeat(used), ".".repeat(10 - used))
 }
 
-pub fn view(state: &State, frame: &mut Frame<'_>) {
+pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     let area = frame.area();
+    if state.screen != Screen::Problem || area.width < 20 || area.height < 8 {
+        state.record_detail_viewport(0, 0);
+    }
     let theme = Theme {
         no_color: state.no_color,
     };
@@ -136,7 +139,11 @@ pub fn view(state: &State, frame: &mut Frame<'_>) {
         Screen::Problem => problem(state, frame, body, theme),
         Screen::Live => live(state, frame, body, theme),
     }
-    let mut note = doc::clean(&state.note);
+    let mut note = if state.editor_pending {
+        "opening editor…".into()
+    } else {
+        doc::clean(&state.note)
+    };
     if state.live.reader.newer && !note.contains("Newer") {
         note.push_str(" · newer stream");
     }
@@ -191,7 +198,7 @@ pub fn view(state: &State, frame: &mut Frame<'_>) {
     }
     if state.help {
         let w = area.width.min(70).saturating_sub(4);
-        let h = area.height.min(23).saturating_sub(2);
+        let h = area.height.saturating_sub(2).min(25);
         let popup = Rect::new(
             area.x + (area.width - w) / 2,
             area.y + (area.height - h) / 2,
@@ -221,7 +228,10 @@ pub fn view(state: &State, frame: &mut Frame<'_>) {
                 safe_line("T / Enter   Run non-passed tests / selected test"),
                 safe_line("R           Rerun failed interactive sessions"),
                 safe_line("e / s       Edit solution / prepare source copy"),
-                safe_line("Tab         Diff / Input / Stderr / Checker"),
+                safe_line("Tab         Switch focus: test list / detail"),
+                safe_line("[ / ]       Diff / Input / Stderr / Checker"),
+                safe_line("j/k ↑/↓     Scroll one line in detail"),
+                safe_line("h/l ←/→, 0  Scroll horizontally / reset"),
                 safe_line("d / w       Unified diff / visible whitespace"),
                 safe_line("PgUp/PgDn   Scroll detail; L toggles job stderr"),
                 safe_line("Esc         Back to workspace"),
@@ -240,9 +250,7 @@ fn hints(screen: Screen) -> &'static str {
         Screen::Workspace => {
             " j/k ↑/↓ move · Enter open/fold · / filter · t test · e edit · r refresh · ? help · q quit"
         }
-        Screen::Problem => {
-            " Enter test · t/T all/failed · R rerun · e edit · s submit · Tab panes · ? keys"
-        }
+        Screen::Problem => " Enter test · t/T all/failed · e edit · Tab focus · [/] tabs · ? keys",
         Screen::Live => {
             " j/k ↑/↓ runs · x/Ctrl-C cancel (twice: kill) · Esc workspace · ? help · q quit"
         }
@@ -351,8 +359,40 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     }
     paragraph(frame, right, " Preview ", lines, theme);
 }
-fn problem(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+fn detail_areas(right: Rect) -> (Rect, Rect) {
+    let inner = Rect::new(
+        right.x + 1,
+        right.y + 1,
+        right.width.saturating_sub(2),
+        right.height.saturating_sub(2),
+    );
+    let height = 3.min(inner.height);
+    (
+        Rect::new(inner.x, inner.y, inner.width, height),
+        Rect::new(
+            inner.x,
+            inner.y + height,
+            inner.width,
+            inner.height.saturating_sub(height),
+        ),
+    )
+}
+fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let (left, right) = panes(area);
+    let (header_area, content) = detail_areas(right);
+    let width = if state.tab == 0 && !state.unified {
+        content.width / 2
+    } else {
+        content.width
+    };
+    state.record_detail_viewport(
+        usize::from(
+            content
+                .height
+                .saturating_sub(if state.tab == 0 { 2 } else { 1 }),
+        ),
+        usize::from(width),
+    );
     let Some(report) = state.report() else {
         paragraph(
             frame,
@@ -404,13 +444,28 @@ fn problem(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let mut selection = ListState::default().with_selected(Some(selected_row));
     frame.render_stateful_widget(
         List::new(items)
-            .block(block(" Tests / subtasks ", theme))
+            .block(block(
+                if state.detail_focused {
+                    " Tests / subtasks "
+                } else {
+                    " Tests / subtasks · focus "
+                },
+                theme,
+            ))
             .highlight_style(theme.selection())
             .highlight_symbol("› "),
         left,
         &mut selection,
     );
-    let title = format!(" Selected test · [{}] · Tab ", details::TABS[state.tab]);
+    let title = format!(
+        " Selected test · [{}]{} ",
+        details::TABS[state.tab],
+        if state.detail_focused {
+            " · focus"
+        } else {
+            ""
+        }
+    );
     let Some(test) = report.tests.get(state.test_selected) else {
         paragraph(
             frame,
@@ -432,23 +487,7 @@ fn problem(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         safe_line(format!("First difference: {}", test.diag)),
     ];
     frame.render_widget(block(&title, theme), right);
-    let inner = Rect::new(
-        right.x + 1,
-        right.y + 1,
-        right.width.saturating_sub(2),
-        right.height.saturating_sub(2),
-    );
-    let header_height = 3.min(inner.height);
-    frame.render_widget(
-        Paragraph::new(header).style(theme.text()),
-        Rect::new(inner.x, inner.y, inner.width, header_height),
-    );
-    let content = Rect::new(
-        inner.x,
-        inner.y + header_height,
-        inner.width,
-        inner.height.saturating_sub(header_height),
-    );
+    frame.render_widget(Paragraph::new(header).style(theme.text()), header_area);
     let Some((key, detail)) = &state.detail else {
         frame.render_widget(Paragraph::new("Loading retained files…"), content);
         return;
@@ -478,14 +517,63 @@ fn capture(state: &State, capture: &Capture, frame: &mut Frame<'_>, area: Rect, 
             )
             .take(usize::from(area.height.saturating_sub(1)))
             .map(|(i, bytes)| {
-                Line::from(format!(
-                    "{:>4} {}",
-                    i + 1,
-                    details::escape(bytes, state.whitespace)
-                ))
+                clipped_line(
+                    Line::from(format!(
+                        "{:>4} {}",
+                        i + 1,
+                        details::escape(bytes, state.whitespace)
+                    )),
+                    state.detail_horizontal,
+                    usize::from(area.width),
+                    theme,
+                )
             }),
     );
     frame.render_widget(Paragraph::new(lines).style(theme.text()), area);
+}
+/// Clip in terminal cells, preserving token styles and whole graphemes. Reserve
+/// a cell at each cut edge so neither truncation nor horizontal position is hidden.
+fn clipped_line(line: Line<'_>, offset: usize, width: usize, theme: Theme) -> Line<'static> {
+    if width == 0 {
+        return Line::default();
+    }
+    let left = usize::from(offset > 0);
+    let right = usize::from(line.width() > offset.saturating_add(width - left));
+    let capacity = width.saturating_sub(left + right);
+    let end = offset.saturating_add(capacity);
+    let mut spans = Vec::new();
+    if left > 0 {
+        spans.push(Span::styled("…", theme.dim()));
+    }
+    let mut column: usize = 0;
+    let mut used = 0;
+    'content: for span in &line.spans {
+        for grapheme in span.styled_graphemes(theme.text()) {
+            let size = Span::raw(grapheme.symbol).width();
+            let next = column.saturating_add(size);
+            if column >= end {
+                break 'content;
+            }
+            if next > offset {
+                if column < offset || next > end {
+                    let count = next.min(end) - column.max(offset);
+                    spans.push(Span::raw(" ".repeat(count)));
+                    used += count;
+                } else {
+                    spans.push(Span::styled(grapheme.symbol.to_owned(), grapheme.style));
+                    used += size;
+                }
+            }
+            column = next;
+        }
+    }
+    if right > 0 {
+        spans.push(Span::raw(" ".repeat(capacity.saturating_sub(used))));
+        if left < width {
+            spans.push(Span::styled("…", theme.dim()));
+        }
+    }
+    Line::from(spans)
 }
 fn diff_line(
     number: Option<usize>,
@@ -545,14 +633,12 @@ fn diff(state: &State, detail: &Detail, frame: &mut Frame<'_>, area: Rect, theme
     let mut expected = vec![safe_line("Expected answer")];
     let mut received = vec![safe_line("Received stdout")];
     let mut unified = vec![safe_line("− expected / + received")];
-    let scroll = state.detail_scroll.min(detail.rows.len().saturating_sub(1));
-    for (i, row) in detail
-        .rows
-        .iter()
-        .enumerate()
-        .skip(scroll)
-        .take(usize::from(body.height))
+    for (i, received_half) in detail
+        .display_rows(state.unified)
+        .skip(state.detail_scroll)
+        .take(usize::from(body.height.saturating_sub(1)))
     {
+        let row = &detail.rows[i];
         let a = row
             .expected
             .and_then(|n| detail.expected.lines.get(n))
@@ -564,21 +650,39 @@ fn diff(state: &State, detail: &Detail, frame: &mut Frame<'_>, area: Rect, theme
             .map(Vec::as_slice)
             .unwrap_or_default();
         let focused = i == detail.focus;
-        expected.push(diff_line(row.expected, a, b, focused, state, theme, ""));
-        received.push(diff_line(row.received, b, a, focused, state, theme, ""));
-        if row.expected.is_some() {
-            unified.push(diff_line(
-                row.expected,
-                a,
-                b,
-                focused,
-                state,
+        if state.unified {
+            let line = if received_half {
+                diff_line(row.received, b, a, focused, state, theme, "+")
+            } else {
+                diff_line(
+                    row.expected,
+                    a,
+                    b,
+                    focused,
+                    state,
+                    theme,
+                    if a == b { " " } else { "−" },
+                )
+            };
+            unified.push(clipped_line(
+                line,
+                state.detail_horizontal,
+                usize::from(body.width),
                 theme,
-                if a == b { " " } else { "−" },
             ));
-        }
-        if a != b && row.received.is_some() {
-            unified.push(diff_line(row.received, b, a, focused, state, theme, "+"));
+        } else {
+            expected.push(clipped_line(
+                diff_line(row.expected, a, b, focused, state, theme, ""),
+                state.detail_horizontal,
+                usize::from(body.width / 2),
+                theme,
+            ));
+            received.push(clipped_line(
+                diff_line(row.received, b, a, focused, state, theme, ""),
+                state.detail_horizontal,
+                usize::from(body.width - body.width / 2),
+                theme,
+            ));
         }
     }
     if state.unified {
@@ -674,7 +778,31 @@ mod tests {
         documents,
         state::{Loaded, Msg, update},
     };
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    fn press(state: &mut State, code: KeyCode) {
+        update(state, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    }
+
+    fn install_detail(state: &mut State, expected: &[u8], received: &[u8]) {
+        let expected = Capture::bytes(expected, 0);
+        let received = Capture::bytes(received, 0);
+        let rows = details::align(&expected.lines, &received.lines);
+        let key = state.detail_key().unwrap();
+        update(
+            state,
+            Msg::DocumentLoaded(Box::new(Loaded::Detail {
+                key,
+                detail: Box::new(Detail {
+                    expected,
+                    received,
+                    rows,
+                    focus: 0,
+                }),
+            })),
+        );
+    }
     fn fixture(screen: Screen, no_color: bool) -> State {
         let mut s = State::new(no_color);
         let mut problems =
@@ -710,6 +838,210 @@ mod tests {
         }
         s
     }
+
+    #[test]
+    fn pages_use_the_rendered_height_and_cover_every_display_line() {
+        for (width, height, visible) in [(80, 24, 5), (120, 40, 30), (80, 32, 9)] {
+            for unified in [false, true] {
+                let mut state = fixture(Screen::Problem, false);
+                state.unified = unified;
+                let mut expected = String::new();
+                let mut received = String::new();
+                let mut display = Vec::new();
+                for i in 0..45 {
+                    // Mix equal rows with substitutions; unified pages can end
+                    // between the expected and received halves of a row.
+                    expected.push_str(&format!("a{i:02}\n"));
+                    received.push_str(&format!("{}{i:02}\n", if i % 3 == 0 { 'a' } else { 'b' }));
+                    display.push((i, false));
+                    if unified && i % 3 != 0 {
+                        display.push((i, true));
+                    }
+                }
+                install_detail(&mut state, expected.as_bytes(), received.as_bytes());
+                assert_eq!(state.current_detail().unwrap().rows.len(), 45);
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                let (_, right) = panes(Rect::new(0, 1, width, height - 3));
+                let (_, content) = detail_areas(right);
+                let mut covered = 0;
+                loop {
+                    terminal.draw(|f| view(&mut state, f)).unwrap();
+                    assert_eq!(state.detail_height, visible);
+                    let start = state.detail_scroll;
+                    assert_eq!(start, covered);
+                    let shown: Vec<_> = terminal
+                        .backend()
+                        .buffer()
+                        .content
+                        .chunks(usize::from(width))
+                        .skip(usize::from(content.y + 2))
+                        .take(visible)
+                        .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+                        .collect();
+                    for ((i, received_half), text) in display.iter().skip(start).zip(&shown) {
+                        let a = format!("a{i:02}");
+                        let b = format!("{}{i:02}", if i % 3 == 0 { 'a' } else { 'b' });
+                        if unified {
+                            assert!(
+                                text.contains(if *received_half {
+                                    b.as_str()
+                                } else {
+                                    a.as_str()
+                                }),
+                                "{text}"
+                            );
+                        } else {
+                            assert!(text.contains(&a) && text.contains(&b), "{text}");
+                        }
+                    }
+                    covered += visible.min(display.len() - start);
+                    if covered == display.len() {
+                        break;
+                    }
+                    press(&mut state, KeyCode::PageDown);
+                    assert_eq!(state.detail_scroll - start, visible);
+                }
+                let last_start = state.detail_scroll;
+                press(&mut state, KeyCode::PageUp);
+                assert_eq!(state.detail_scroll, last_start.saturating_sub(visible));
+                state.detail_scroll = 0;
+                press(&mut state, KeyCode::PageUp);
+                assert_eq!(state.detail_scroll, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn focus_controls_line_scrolling_and_capture_pages_use_their_height() {
+        let mut state = fixture(Screen::Problem, false);
+        let report = state.reports.get_mut("local:p").unwrap();
+        let mut second = report.tests[0].clone();
+        second.id = "second".into();
+        report.tests.push(second);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        for tab in 0..4 {
+            state.tab = tab;
+            state.test_selected = 0;
+            install_detail(&mut state, &b"line\n".repeat(20), &b"line\n".repeat(20));
+            terminal.draw(|f| view(&mut state, f)).unwrap();
+            assert_eq!(state.detail_height, if tab == 0 { 5 } else { 6 });
+            assert!(!state.detail_focused);
+            press(&mut state, KeyCode::Tab);
+            assert!(state.detail_focused);
+            assert_eq!(state.tab, tab);
+            for key in [KeyCode::Char('j'), KeyCode::Down] {
+                press(&mut state, key);
+            }
+            assert_eq!(state.detail_scroll, 2);
+            assert_eq!(state.test_selected, 0);
+            for key in [KeyCode::Char('k'), KeyCode::Up] {
+                press(&mut state, key);
+            }
+            assert_eq!(state.detail_scroll, 0);
+            press(&mut state, KeyCode::PageDown);
+            assert_eq!(state.detail_scroll, state.detail_height);
+            press(&mut state, KeyCode::BackTab);
+            assert!(!state.detail_focused);
+            press(&mut state, KeyCode::Down);
+            assert_eq!(state.test_selected, 1);
+        }
+    }
+
+    #[test]
+    fn diagnostic_beyond_the_width_reveals_the_changed_token_at_eighty_columns() {
+        for unified in [false, true] {
+            let mut state = fixture(Screen::Problem, false);
+            state.unified = unified;
+            let test = &mut state.reports.get_mut("local:p").unwrap().tests[0];
+            test.first_difference = serde_json::json!({"kind":"token_mismatch", "index":"51", "a":{"line":"1", "offset":"100", "col":"101", "excerpt":"EXPECTED", "truncated":false}, "o":{"line":"1", "offset":"100", "col":"101", "excerpt":"RECEIVED", "truncated":false}});
+            let expected = format!("{}EXPECTED {}", "x ".repeat(50), "tail ".repeat(30));
+            let received = format!("{}RECEIVED {}", "x ".repeat(50), "tail ".repeat(30));
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|f| view(&mut state, f)).unwrap();
+            install_detail(&mut state, expected.as_bytes(), received.as_bytes());
+            terminal.draw(|f| view(&mut state, f)).unwrap();
+            assert!(state.detail_horizontal > state.detail_width);
+            let (_, right) = panes(Rect::new(0, 1, 80, 21));
+            let (_, content) = detail_areas(right);
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content
+                .chunks(80)
+                .skip(usize::from(content.y + 2))
+                .take(state.detail_height)
+                .flat_map(|row| row.iter().map(|cell| cell.symbol()))
+                .collect();
+            assert!(
+                text.contains("EXPECTED") && text.contains("RECEIVED"),
+                "{text}"
+            );
+            assert!(text.contains('…'));
+            assert!(terminal.backend().buffer().content.iter().any(|cell| {
+                cell.symbol() == "R" && cell.style().add_modifier.contains(Modifier::UNDERLINED)
+            }));
+            press(&mut state, KeyCode::Tab);
+            let offset = state.detail_horizontal;
+            for key in [KeyCode::Char('l'), KeyCode::Right] {
+                press(&mut state, key);
+            }
+            assert_eq!(state.detail_horizontal, offset + 2);
+            for key in [KeyCode::Char('h'), KeyCode::Left] {
+                press(&mut state, key);
+            }
+            assert_eq!(state.detail_horizontal, offset);
+            press(&mut state, KeyCode::Char('0'));
+            assert_eq!(state.detail_horizontal, 0);
+        }
+    }
+
+    #[test]
+    fn clipping_marks_both_edges_and_preserves_wide_and_combining_graphemes() {
+        let theme = Theme { no_color: false };
+        let text = |line: Line<'_>| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        };
+        assert_eq!(
+            text(clipped_line(Line::from("abcdefghijk"), 0, 7, theme)),
+            "abcdef…"
+        );
+        assert_eq!(
+            text(clipped_line(Line::from("abcdefghijk"), 2, 7, theme)),
+            "…cdefg…"
+        );
+        assert_eq!(
+            text(clipped_line(Line::from("abcdefghijk"), 8, 7, theme)),
+            "…ijk"
+        );
+        assert_eq!(
+            text(clipped_line(Line::from("a界e\u{301}z"), 2, 5, theme)),
+            "… e\u{301}z"
+        );
+        assert_eq!(clipped_line(Line::from("abc"), 1, 1, theme).width(), 1);
+        assert_eq!(clipped_line(Line::from("abc"), 0, 0, theme).width(), 0);
+    }
+
+    #[test]
+    fn editor_preparation_is_visible_in_the_footer() {
+        let mut state = fixture(Screen::Problem, false);
+        press(&mut state, KeyCode::Char('e'));
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| view(&mut state, f)).unwrap();
+        let footer: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .chunks(80)
+            .nth(22)
+            .unwrap()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(footer.contains("opening editor…"), "{footer}");
+    }
     #[test]
     fn all_detail_panes_fit_both_sizes_and_render_escaped_content() {
         for (width, height) in [(80, 24), (120, 40)] {
@@ -740,7 +1072,7 @@ mod tests {
                     }
                     state.detail = Some((state.detail_key().unwrap(), Box::new(detail)));
                     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-                    terminal.draw(|f| view(&state, f)).unwrap();
+                    terminal.draw(|f| view(&mut state, f)).unwrap();
                     let buffer = terminal.backend().buffer();
                     assert_eq!(
                         buffer.content.len(),
@@ -784,7 +1116,7 @@ mod tests {
             state.tab = 2;
             state.detail = Some((state.detail_key().unwrap(), Box::default()));
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-            terminal.draw(|f| view(&state, f)).unwrap();
+            terminal.draw(|f| view(&mut state, f)).unwrap();
             let text: String = terminal
                 .backend()
                 .buffer()
@@ -795,7 +1127,7 @@ mod tests {
             assert!(text.contains("not retained"));
             state.logs = true;
             state.stderr.push_back("job stderr\x1b".into());
-            terminal.draw(|f| view(&state, f)).unwrap();
+            terminal.draw(|f| view(&mut state, f)).unwrap();
             let text: String = terminal
                 .backend()
                 .buffer()
@@ -806,7 +1138,7 @@ mod tests {
             assert!(text.contains("Last job stderr"));
             assert!(text.contains("job stderr\\u{1b}"));
             state.submission = Some("Version: v1\nmain.cpp\nClipboard: copied".into());
-            terminal.draw(|f| view(&state, f)).unwrap();
+            terminal.draw(|f| view(&mut state, f)).unwrap();
             let text: String = terminal
                 .backend()
                 .buffer()
@@ -824,9 +1156,9 @@ mod tests {
         for (width, height) in [(80, 24), (120, 40)] {
             for screen in [Screen::Workspace, Screen::Problem, Screen::Live] {
                 for no_color in [false, true] {
-                    let s = fixture(screen, no_color);
+                    let mut s = fixture(screen, no_color);
                     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-                    terminal.draw(|f| view(&s, f)).unwrap();
+                    terminal.draw(|f| view(&mut s, f)).unwrap();
                     let buffer = terminal.backend().buffer();
                     assert_eq!(
                         buffer.content.len(),

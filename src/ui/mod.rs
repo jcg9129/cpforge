@@ -267,35 +267,25 @@ fn app(
                         }
                     }
                 }
-                Effect::Edit(problem) => {
-                    let stop = AtomicBool::new(false);
-                    let result = match editor_path(&runner, &problem, &stop) {
-                        Ok(path) => {
-                            restore();
-                            let result =
-                                runner
-                                    .edit(&path)
-                                    .map_err(|e| e.to_string())
-                                    .and_then(|status| {
-                                        if status.success() {
-                                            Ok(())
-                                        } else {
-                                            Err(format!("Editor exited {status}"))
-                                        }
-                                    });
-                            // The editor shares the terminal's foreground process
-                            // group, so Ctrl-C typed in it also reaches the UI's
-                            // handler; that interrupt was meant for the editor.
-                            #[cfg(unix)]
-                            SIGNALS.interrupt.store(false, Ordering::Relaxed);
-                            // Restore the UI even when the editor failed to launch.
-                            enable_raw_mode()?;
-                            crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide)?;
-                            terminal.clear()?;
-                            result
-                        }
-                        Err(error) => Err(error),
-                    };
+                Effect::SuspendForEditor(path) => {
+                    restore();
+                    let result = runner
+                        .edit(&path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|status| {
+                            if status.success() {
+                                Ok(())
+                            } else {
+                                Err(format!("Editor exited {status}"))
+                            }
+                        });
+                    // Ctrl-C in the foreground editor also reaches the UI.
+                    #[cfg(unix)]
+                    SIGNALS.interrupt.store(false, Ordering::Relaxed);
+                    // Restore the UI even when the editor failed to launch.
+                    enable_raw_mode()?;
+                    crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide)?;
+                    terminal.clear()?;
                     let _ = messages.send(Msg::Edited(result));
                 }
                 Effect::Cancel => {
@@ -308,6 +298,9 @@ fn app(
                     let messages = messages.clone();
                     workers.start(move |stop| {
                         let loaded = match effect {
+                            Effect::LoadEditorPath(problem) => {
+                                Loaded::EditorPath(editor_path(&runner, &problem, &stop))
+                            }
                             Effect::Submit(problem) => Loaded::Submission(
                                 document(&runner, Request::submit(problem), &stop)
                                     .and_then(|bytes| documents::submission(&bytes)),
@@ -372,7 +365,7 @@ fn app(
             effects.extend(state::update(&mut state, msg));
         }
         if state.dirty && last_draw.elapsed() >= Duration::from_millis(34) {
-            terminal.draw(|frame| view::view(&state, frame))?;
+            terminal.draw(|frame| view::view(&mut state, frame))?;
             state.dirty = false;
             last_draw = Instant::now();
         }
@@ -544,10 +537,29 @@ fn load_notes(
         .join("\n"))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn exiting_stops_and_joins_pending_document_workers() {
+        let (started, ready) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        let mut workers = Workers::new();
+        workers.start(move |stop| {
+            started.send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(1));
+            }
+            finished.send(stop.load(Ordering::Acquire)).unwrap();
+        });
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        drop(workers);
+        assert!(done.recv_timeout(Duration::from_secs(2)).unwrap());
+    }
+
+    #[cfg(unix)]
     #[test]
     fn signal_flags_request_the_normal_loop_exit_with_signal_status() {
         for (signal, expected) in [

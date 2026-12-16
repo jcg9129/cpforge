@@ -110,6 +110,56 @@ pub struct Detail {
     pub focus: usize,
 }
 impl Detail {
+    /// The second item identifies the received half of a unified substitution.
+    pub fn display_rows(&self, unified: bool) -> impl Iterator<Item = (usize, bool)> + '_ {
+        self.rows.iter().enumerate().flat_map(move |(i, row)| {
+            if !unified {
+                return [Some((i, false)), None].into_iter().flatten();
+            }
+            let a = row.expected.and_then(|n| self.expected.lines.get(n));
+            let b = row.received.and_then(|n| self.received.lines.get(n));
+            [
+                row.expected.map(|_| (i, false)),
+                (a != b && row.received.is_some()).then_some((i, true)),
+            ]
+            .into_iter()
+            .flatten()
+        })
+    }
+    pub fn display_offset(&self, row: usize, unified: bool) -> usize {
+        self.display_rows(unified)
+            .take_while(|(i, _)| *i < row)
+            .count()
+    }
+    pub fn difference_column(&self, diag: &Value, whitespace: bool) -> Option<usize> {
+        for (side, capture) in [("a", &self.expected), ("o", &self.received)] {
+            let Some(index) = location(diag, side, &capture.lines) else {
+                continue;
+            };
+            let Some(line) = capture.lines.get(index) else {
+                continue;
+            };
+            let Some(column) = number(&diag[side]["col"])
+                .or_else(|| number(&diag["first_extra"]["col"]))
+                .or_else(|| number(&diag["col"]))
+                .map(|column| column.saturating_sub(1))
+                .or_else(|| {
+                    // Byte-mismatch diagnostics carry an absolute offset only.
+                    let offset =
+                        number(&diag[side]["offset"]).or_else(|| number(&diag["offset"]))?;
+                    let start: usize = capture.lines[..index].iter().map(Vec::len).sum();
+                    Some(offset.saturating_sub(start))
+                })
+            else {
+                continue;
+            };
+            // Diagnostic columns count bytes from one. Escaping controls or
+            // displaying wide Unicode characters changes their screen position.
+            let prefix = &line[..column.min(line.len())];
+            return Some(ratatui::text::Span::raw(escape(prefix, whitespace)).width());
+        }
+        None
+    }
     pub fn load(job: &Path, test: &Test, tab: usize) -> Self {
         let mut detail = Self::default();
         match tab {
@@ -266,6 +316,26 @@ pub fn tokens(bytes: &[u8], other: &[u8], visible: bool) -> Vec<(String, bool)> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostic_columns_use_display_cells_and_byte_offsets_use_their_line() {
+        let mut detail = Detail {
+            expected: Capture::bytes("\t界 word".as_bytes(), 0),
+            received: Capture::bytes("\t界 ward".as_bytes(), 0),
+            ..Detail::default()
+        };
+        let diag = serde_json::json!({"kind":"token_mismatch", "index":"2", "a":{"line":"1", "offset":"5", "col":"6", "excerpt":"word", "truncated":false}, "o":{"line":"1", "offset":"5", "col":"6", "excerpt":"ward", "truncated":false}});
+        assert_eq!(detail.difference_column(&diag, false), Some(7));
+        assert_eq!(detail.difference_column(&diag, true), Some(7));
+        detail.expected = Capture::bytes(b"first\nxxxxxxxxE", 0);
+        detail.received = Capture::bytes(b"first\nxxxxxxxxR", 0);
+        let diag = serde_json::json!({"kind":"byte_mismatch", "offset":"14", "a":69, "o":82});
+        assert_eq!(detail.difference_column(&diag, false), Some(8));
+        detail.expected = Capture::bytes("\t界 word".as_bytes(), 0);
+        detail.received = Capture::bytes("\t界".as_bytes(), 0);
+        let diag = serde_json::json!({"kind":"count_mismatch", "unit":"tokens", "a":"2", "o":"1", "first_extra":{"line":"1", "offset":"5", "col":"6", "excerpt":"word", "truncated":false}});
+        assert_eq!(detail.difference_column(&diag, false), Some(7));
+    }
+
     #[test]
     fn frozen_files_report_capture_paths_and_diag_determine_the_detail() {
         let root = std::env::current_dir()

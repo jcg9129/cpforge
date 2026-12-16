@@ -368,8 +368,9 @@ report, grouped score rows and selected-test execution/checker details. Narrow
 terminals stack the test list and detail panes; the layout supports 80×24.
 The detail tabs are Diff (expected answer and received stdout with line numbers),
 Input, Stderr (the solution capture), and Checker (judge messages and stderr
-from the report). The diagnostic's first difference is brought into view;
-changed tokens are highlighted on that line. Files load when a tab/test is
+from the report). The diagnostic's first difference is brought into view,
+including its column on long lines; `…` marks horizontally cut edges.
+Changed tokens are highlighted on that line. Files load when a tab/test is
 selected, from frozen job inputs and the report's capture paths. Each file read
 is capped at 1 MiB, with `… N more bytes` for the rest. Missing or pruned files
 show `not retained`. Invalid UTF-8 and control bytes are escaped as `\xNN`;
@@ -377,7 +378,7 @@ line endings remain visible so a missing final newline can be distinguished.
 
 | Key | Action |
 |---|---|
-| `j`/`k`, Down/Up | Move selection |
+| `j`/`k`, Down/Up | Move selection; scroll one line when the detail pane has focus |
 | Enter, `l`, Right | Open a problem; toggle a selected contest |
 | `h`, Left, Space | Toggle a selected contest |
 | `/` | Incremental name/tag filter; Enter accepts, Esc clears |
@@ -386,8 +387,10 @@ line endings remain visible so a missing final newline can be distinguished.
 | Enter (Problem) | Run the selected test with `--case ID` |
 | `R` (Problem) | Run `test --rerun JOB` for the shown job when it has eligible failed interactive sessions |
 | `e` (Workspace/Problem) | Open the selected problem's main solution file in the editor |
-| Tab / Shift-Tab (Problem) | Next / previous detail tab |
-| PageUp / PageDown (Problem) | Scroll the detail pane |
+| Tab / Shift-Tab (Problem) | Switch focus between the test list and detail pane |
+| `[` / `]` (Problem) | Previous / next detail tab |
+| PageUp / PageDown (Problem) | Scroll by the detail pane's visible content height |
+| `h`/`l`, Left/Right (detail focus) | Scroll horizontally; `0` resets to the left edge |
 | `d` / `w` (Problem) | Toggle unified / side-by-side diff and visible spaces |
 | `s` (Problem) | Prepare a source-copy submission and show its version, files and clipboard result |
 | `L` | Toggle the last test job's stderr ring |

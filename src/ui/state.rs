@@ -1,6 +1,7 @@
 //! Pure Elm-style state transitions; all I/O is described by Effects.
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
 
 use super::details::Detail;
 
@@ -62,6 +63,13 @@ pub struct State {
     pub unified: bool,
     pub whitespace: bool,
     pub detail_scroll: usize,
+    // Vertical offsets count displayed lines, including both halves of a
+    // changed unified row. The view records the usable viewport each render.
+    pub detail_height: usize,
+    pub detail_width: usize,
+    pub detail_horizontal: usize,
+    pub detail_reveal: bool,
+    pub detail_focused: bool,
     pub detail: Option<(String, Box<Detail>)>,
     pub detail_pending: Option<String>,
     pub keep_test: Option<String>,
@@ -69,6 +77,7 @@ pub struct State {
     pub logs: bool,
     pub submission: Option<String>,
     pub busy: bool,
+    pub editor_pending: bool,
 }
 impl State {
     pub fn new(no_color: bool) -> Self {
@@ -96,6 +105,11 @@ impl State {
             unified: false,
             whitespace: false,
             detail_scroll: 0,
+            detail_height: 0,
+            detail_width: 0,
+            detail_horizontal: 0,
+            detail_reveal: false,
+            detail_focused: false,
             detail: None,
             detail_pending: None,
             keep_test: None,
@@ -103,6 +117,7 @@ impl State {
             logs: false,
             submission: None,
             busy: false,
+            editor_pending: false,
         }
     }
     pub fn rows(&self) -> Vec<WorkspaceRow> {
@@ -180,8 +195,50 @@ impl State {
         let test = report.tests.get(self.test_selected)?;
         Some(format!("{}:{}:{}", report.job, test.id, self.tab))
     }
+    pub fn current_detail(&self) -> Option<&Detail> {
+        let (key, detail) = self.detail.as_ref()?;
+        (self.detail_key().as_ref() == Some(key)).then_some(detail)
+    }
+    pub fn record_detail_viewport(&mut self, height: usize, width: usize) {
+        self.detail_height = height;
+        self.detail_width = width;
+        if self.detail_reveal && width > 0 && self.current_detail().is_some() {
+            let column = self
+                .report()
+                .and_then(|report| report.tests.get(self.test_selected))
+                .and_then(|test| {
+                    self.current_detail()?
+                        .difference_column(&test.first_difference, self.whitespace)
+                })
+                .unwrap_or(0)
+                .saturating_add(if self.unified { 6 } else { 5 });
+            self.detail_horizontal =
+                if self.tab == 0 && column >= self.detail_width.saturating_sub(1) {
+                    column.saturating_sub(4)
+                } else {
+                    0
+                };
+            self.detail_reveal = false;
+        }
+    }
+    fn scroll_detail(&mut self, down: bool, step: usize) {
+        let len = self.current_detail().map_or(0, |detail| {
+            if self.tab == 0 {
+                detail.display_rows(self.unified).count()
+            } else {
+                detail.expected.lines.len()
+            }
+        });
+        self.detail_scroll = if down {
+            self.detail_scroll
+                .saturating_add(step)
+                .min(len.saturating_sub(1))
+        } else {
+            self.detail_scroll.saturating_sub(step)
+        };
+    }
     fn load_detail(&mut self) -> Option<Effect> {
-        if self.screen != Screen::Problem {
+        if self.quit || self.screen != Screen::Problem {
             return None;
         }
         let key = self.detail_key()?;
@@ -243,6 +300,7 @@ impl State {
 
 #[derive(Debug)]
 pub enum Loaded {
+    EditorPath(doc::Result<PathBuf>),
     Detail {
         key: String,
         detail: Box<Detail>,
@@ -266,7 +324,8 @@ pub enum Msg {
 }
 #[derive(Debug)]
 pub enum Effect {
-    Edit(String),
+    LoadEditorPath(String),
+    SuspendForEditor(PathBuf),
     Submit(String),
     LoadDetail {
         key: String,
@@ -315,14 +374,30 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::DocumentLoaded(loaded) => {
             state.dirty = true;
             match *loaded {
+                Loaded::EditorPath(result) => {
+                    if !state.editor_pending || state.quit {
+                        return Vec::new();
+                    }
+                    state.editor_pending = false;
+                    match result {
+                        Ok(path) => vec![Effect::SuspendForEditor(path)],
+                        Err(error) => {
+                            state.busy = false;
+                            state.note = error;
+                            Vec::new()
+                        }
+                    }
+                }
                 Loaded::Detail { key, detail } => {
                     if state.detail_key().as_ref() == Some(&key) {
                         state.detail_scroll = if state.tab == 0 {
-                            detail.focus.saturating_sub(1)
+                            detail.display_offset(detail.focus.saturating_sub(1), state.unified)
                         } else {
                             0
                         };
                         state.detail = Some((key.clone(), detail));
+                        state.detail_horizontal = 0;
+                        state.detail_reveal = true;
                     }
                     if state.detail_pending.as_ref() == Some(&key) {
                         state.detail_pending = None;
@@ -551,18 +626,41 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             state.logs = !state.logs;
         }
         KeyCode::Tab | KeyCode::BackTab if state.screen == Screen::Problem => {
-            state.tab = (state.tab + if code == KeyCode::Tab { 1 } else { 3 }) % 4;
+            state.detail_focused = !state.detail_focused;
+        }
+        KeyCode::Char('[' | ']') if state.screen == Screen::Problem => {
+            state.tab = (state.tab + if code == KeyCode::Char(']') { 1 } else { 3 }) % 4;
             state.detail_scroll = 0;
+            state.detail_horizontal = 0;
         }
         KeyCode::PageDown | KeyCode::PageUp if state.screen == Screen::Problem => {
-            state.detail_scroll = if code == KeyCode::PageDown {
-                state.detail_scroll.saturating_add(8)
-            } else {
-                state.detail_scroll.saturating_sub(8)
+            state.scroll_detail(code == KeyCode::PageDown, state.detail_height);
+        }
+        KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l' | '0')
+            if state.screen == Screen::Problem && state.detail_focused =>
+        {
+            state.detail_horizontal = match code {
+                KeyCode::Left | KeyCode::Char('h') => state.detail_horizontal.saturating_sub(1),
+                KeyCode::Char('0') => 0,
+                _ => state.detail_horizontal.saturating_add(1),
             };
+            state.detail_reveal = false;
         }
         KeyCode::Char('d') if state.screen == Screen::Problem => {
+            let row = state.current_detail().and_then(|detail| {
+                detail
+                    .display_rows(state.unified)
+                    .nth(state.detail_scroll)
+                    .map(|(row, _)| row)
+            });
             state.unified = !state.unified;
+            state.detail_scroll = row
+                .and_then(|row| {
+                    state
+                        .current_detail()
+                        .map(|detail| detail.display_offset(row, state.unified))
+                })
+                .unwrap_or(0);
         }
         KeyCode::Char('w') if state.screen == Screen::Problem => {
             state.whitespace = !state.whitespace;
@@ -576,7 +674,9 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             if let Some(problem) = problem {
                 state.problem = Some(problem.clone());
                 state.busy = true;
-                return vec![Effect::Edit(problem)];
+                state.editor_pending = true;
+                state.dirty = true;
+                return vec![Effect::LoadEditorPath(problem)];
             }
         }
         KeyCode::Char('s') if state.screen == Screen::Problem && !state.active && !state.busy => {
@@ -630,6 +730,11 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         }
         KeyCode::Down | KeyCode::Char('j') | KeyCode::Up | KeyCode::Char('k') => {
             let down = matches!(code, KeyCode::Down | KeyCode::Char('j'));
+            if state.screen == Screen::Problem && state.detail_focused {
+                state.scroll_detail(down, 1);
+                state.dirty = true;
+                return Vec::new();
+            }
             if state.screen == Screen::Workspace {
                 let len = state.rows().len();
                 state.selected = if down {
@@ -645,8 +750,7 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             } else {
                 state.report().map_or(0, |r| r.tests.len())
             };
-            state.detail_scroll = 0;
-            state.test_selected = if down {
+            let selected = if down {
                 state
                     .test_selected
                     .saturating_add(1)
@@ -654,6 +758,12 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             } else {
                 state.test_selected.saturating_sub(1)
             };
+            if selected != state.test_selected {
+                state.detail_scroll = 0;
+                state.detail_horizontal = 0;
+                state.detail_reveal = true;
+                state.test_selected = selected;
+            }
         }
         KeyCode::Enter | KeyCode::Right | KeyCode::Left | KeyCode::Char('h' | 'l' | ' ')
             if state.screen == Screen::Workspace =>
@@ -784,7 +894,8 @@ mod tests {
             request.args,
             expected
                 .iter()
-                .map(|arg| std::ffi::OsString::from(*arg))
+                .copied()
+                .map(std::ffi::OsString::from)
                 .collect::<Vec<_>>()
         );
         assert_eq!(request.problem.as_deref(), Some("local:p"));
@@ -872,7 +983,7 @@ mod tests {
         assert!(update(&mut state, Msg::Tick).is_empty());
         let old = state.detail_key().unwrap();
         assert!(matches!(
-            key(&mut state, KeyCode::Tab).as_slice(),
+            key(&mut state, KeyCode::Char(']')).as_slice(),
             [Effect::LoadDetail { tab: 1, .. }]
         ));
         update(
@@ -894,7 +1005,7 @@ mod tests {
         assert!(state.detail.is_some());
         key_update(
             &mut state,
-            KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE),
         );
         let key = state.detail_key().unwrap();
         update(
@@ -903,7 +1014,14 @@ mod tests {
                 key,
                 detail: Box::new(Detail {
                     focus: 20,
-                    ..Detail::default()
+                    expected: super::super::details::Capture::bytes(&b"line\n".repeat(21), 0),
+                    received: super::super::details::Capture::bytes(&b"line\n".repeat(21), 0),
+                    rows: (0..21)
+                        .map(|i| super::super::details::Row {
+                            expected: Some(i),
+                            received: Some(i),
+                        })
+                        .collect(),
                 }),
             })),
         );
@@ -916,8 +1034,20 @@ mod tests {
         assert!(
             key(&mut state, KeyCode::Char('e'))
                 .iter()
-                .any(|e| matches!(e, Effect::Edit(id) if id == "local:p"))
+                .any(|e| matches!(e, Effect::LoadEditorPath(id) if id == "local:p"))
         );
+        assert!(state.busy && state.editor_pending);
+        assert!(key(&mut state, KeyCode::Char('e')).is_empty());
+        let path = PathBuf::from("src").join("solve.cpp");
+        let effects = update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::EditorPath(Ok(path.clone())))),
+        );
+        assert!(
+            matches!(effects.as_slice(), [Effect::SuspendForEditor(loaded)] if loaded == &path)
+        );
+        assert!(!state.editor_pending && state.busy);
+        assert!(key(&mut state, KeyCode::Char('e')).is_empty());
         let effects = update(&mut state, Msg::Edited(Ok(())));
         assert!(effects.iter().any(|e| matches!(e, Effect::LoadWorkspace)));
         assert!(
@@ -941,6 +1071,39 @@ mod tests {
         key(&mut state, KeyCode::Char('d'));
         key(&mut state, KeyCode::Char('w'));
         assert!(state.unified && state.whitespace);
+    }
+
+    #[test]
+    fn editor_path_failure_allows_retry_and_exit_ignores_delivery() {
+        let mut state = scored_problem();
+        key(&mut state, KeyCode::Char('e'));
+        let effects = update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::EditorPath(Err(
+                "configuration unavailable".into(),
+            )))),
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::SuspendForEditor(_)))
+        );
+        assert!(!state.busy && !state.editor_pending);
+        assert_eq!(state.note, "configuration unavailable");
+        assert!(
+            key(&mut state, KeyCode::Char('e'))
+                .iter()
+                .any(|effect| matches!(effect, Effect::LoadEditorPath(_)))
+        );
+        key(&mut state, KeyCode::Char('q'));
+        assert!(state.quit);
+        assert!(
+            update(
+                &mut state,
+                Msg::DocumentLoaded(Box::new(Loaded::EditorPath(Ok(PathBuf::from("solve.cpp")))))
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -1171,7 +1334,7 @@ mod tests {
         };
         assert_eq!(
             request.args,
-            ["test", "--events", "--case", "a"].map(|arg| std::ffi::OsString::from(*arg))
+            ["test", "--events", "--case", "a"].map(std::ffi::OsString::from)
         );
         assert_eq!(s.live.rows["a"].phase, "queued");
     }
