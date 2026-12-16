@@ -36,6 +36,8 @@ pub struct Live {
     pub reader: Reader,
     pub job: String,
     pub problem: String,
+    // Only this child's stream can associate a refusal with its request.
+    pub refusal_seen: bool,
     pub rows: BTreeMap<String, LiveRow>,
     pub runs: BTreeMap<String, (String, String)>,
     pub done: u32,
@@ -581,6 +583,7 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
             }
         }
         Event::Report(report) => {
+            state.live.refusal_seen = report.verdict == "refused";
             let id = if report.problem.is_empty() {
                 state.live.problem.clone()
             } else {

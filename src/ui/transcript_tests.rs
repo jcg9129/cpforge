@@ -375,31 +375,194 @@ fn playback_modes_use_live_screen_and_explicit_argv() {
     }
 }
 
-fn deliver(state: &mut State, report: &Value) {
-    let send = |state: &mut State, value: &Value| {
-        state::update(
-            state,
-            Msg::Runner(RunnerEvent::Line(serde_json::to_vec(value).unwrap())),
-        );
-    };
+fn send_event(state: &mut State, value: &Value) {
+    state::update(
+        state,
+        Msg::Runner(RunnerEvent::Line(serde_json::to_vec(value).unwrap())),
+    );
+}
+fn start_stream(state: &mut State, job: Option<&str>) {
     let header = read::read_json(include_bytes!("../report/wire/fixtures/header.json")).unwrap();
-    send(state, &header);
-    if report["outcome"] != "refused" {
+    send_event(state, &header);
+    if let Some(job) = job {
         let mut started =
             read::read_json(include_bytes!("../report/wire/fixtures/job_started.json")).unwrap();
-        started["job"] = report["job"]["id"].clone();
-        send(state, &started);
+        started["job"] = job.into();
+        send_event(state, &started);
+    }
+}
+fn deliver(state: &mut State, report: &Value) {
+    start_stream(state, report["job"]["id"].as_str());
+    if report["outcome"] != "refused" {
         let mut finished =
             read::read_json(include_bytes!("../report/wire/fixtures/job_finished.json")).unwrap();
         finished["job"] = report["job"]["id"].clone();
         finished["seq"] = "1".into();
         finished["verdict"] = report["result"]["verdict"].clone();
-        send(state, &finished);
+        send_event(state, &finished);
     }
-    send(
+    send_event(
         state,
         &serde_json::json!({"event":"report", "report":report}),
     );
+}
+
+fn select_other_problem(state: &mut State) {
+    // Presentation-only cache entry for a different selected problem.
+    let mut report = state.timeline.saved_report.as_ref().unwrap().clone();
+    report.problem = "local:other".into();
+    state.problem = Some(report.problem.clone());
+    state.reports.insert(report.problem.clone(), report);
+    state.screen = Screen::Problem;
+}
+
+#[test]
+fn switched_problem_recovers_playback_by_job_and_releases_source_reload() {
+    let mut state = timeline();
+    let source_job = state.timeline.source_job.clone();
+    press(&mut state, KeyCode::Char('P'));
+    let reports = read::read_json(include_bytes!(
+        "../report/wire/fixtures/playback_reports.json"
+    ))
+    .unwrap();
+    let mut report = Box::new(Report::parse(&reports[0]).unwrap());
+    report.job = "20260101000000001-0123456789abcdef".into();
+    report.playback = Some(playback("diverged"));
+    let playback = report.playback.as_mut().unwrap();
+    playback.source_job.clone_from(&source_job);
+    playback.source_test.clone_from(&state.timeline.source_test);
+    playback.offset = Some(3);
+    start_stream(&mut state, Some(&report.job));
+    select_other_problem(&mut state);
+    // An unrelated reload must not control completion or source restoration.
+    state.pending.insert("local:other".into());
+    let effects = state::update(
+        &mut state,
+        Msg::Runner(RunnerEvent::Exited {
+            code: Some(1),
+            stderr: Default::default(),
+        }),
+    );
+    assert!(effects.iter().any(|effect| matches!(
+        effect, Effect::LoadReport { problem, job: Some(job) }
+            if problem == "local:a" && job == &report.job
+    )));
+    assert!(state.timeline.awaiting_playback);
+    assert!(state.timeline.saved_report.is_some());
+    state::update(
+        &mut state,
+        Msg::DocumentLoaded(Box::new(Loaded::Report {
+            problem: "local:a".into(),
+            report: Ok(Some(report)),
+            notes: String::new(),
+        })),
+    );
+    assert!(!state.timeline.awaiting_playback);
+    assert!(state.timeline.saved_report.is_none());
+    assert_eq!(state.problem.as_deref(), Some("local:a"));
+    assert_eq!(state.report().unwrap().job, source_job);
+    assert_eq!(state.screen, Screen::Transcript);
+    state.timeline.selected = 12;
+    press(&mut state, KeyCode::Char('D'));
+    assert_eq!(state.timeline.selected, 0);
+    assert!(matches!(
+        press(&mut state, KeyCode::Char('P')).as_slice(),
+        [Effect::Start(_)]
+    ));
+}
+
+#[test]
+fn cached_refusals_are_ignored_until_the_current_child_refuses() {
+    let refusal = read::read_json(include_bytes!("../report/wire/fixtures/refusal.json")).unwrap();
+    for selected in ["local:a", "local:other"] {
+        let mut state = timeline();
+        press(&mut state, KeyCode::Char('B'));
+        select_other_problem(&mut state);
+        let mut cached = Box::new(Report::parse(&refusal).unwrap());
+        cached.summary = "Refused: previous child".into();
+        state.reports.insert(selected.into(), cached);
+        state.problem = Some(selected.into());
+        state::update(&mut state, Msg::Tick);
+        assert!(state.timeline.awaiting_playback);
+        assert!(state.timeline.message.is_empty());
+        deliver(&mut state, &refusal);
+        assert!(!state.timeline.awaiting_playback);
+        assert_eq!(state.timeline.message, "Refused: invalid configuration");
+        assert_eq!(state.problem.as_deref(), Some("local:a"));
+        assert_eq!(state.screen, Screen::Transcript);
+        state::update(
+            &mut state,
+            Msg::Runner(RunnerEvent::Exited {
+                code: Some(7),
+                stderr: Default::default(),
+            }),
+        );
+        state::update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::Report {
+                problem: "local:a".into(),
+                report: Ok(None),
+                notes: String::new(),
+            })),
+        );
+        assert!(matches!(
+            press(&mut state, KeyCode::Char('P')).as_slice(),
+            [Effect::Start(_)]
+        ));
+        assert!(!state.live.refusal_seen);
+    }
+}
+
+#[test]
+fn cut_stream_and_cancel_clear_playback_after_unsuccessful_job_reload() {
+    let refusal = read::read_json(include_bytes!("../report/wire/fixtures/refusal.json")).unwrap();
+    for cancel in [false, true] {
+        for recovered in [
+            Ok(None),
+            Err("report unavailable".into()),
+            Ok(Some(Box::new(Report::parse(&refusal).unwrap()))),
+            Ok(Some(source_state().reports["local:a"].clone())),
+        ] {
+            let mut state = timeline();
+            let source_job = state.timeline.source_job.clone();
+            press(&mut state, KeyCode::Char('P'));
+            start_stream(&mut state, Some("20260101000000001-0123456789abcdef"));
+            select_other_problem(&mut state);
+            if cancel {
+                assert!(matches!(
+                    press(&mut state, KeyCode::Char('x')).as_slice(),
+                    [Effect::Cancel]
+                ));
+            }
+            state::update(
+                &mut state,
+                Msg::Runner(RunnerEvent::Exited {
+                    code: None,
+                    stderr: Default::default(),
+                }),
+            );
+            assert!(state.timeline.awaiting_playback);
+            assert!(state.timeline.saved_report.is_some());
+            state::update(
+                &mut state,
+                Msg::DocumentLoaded(Box::new(Loaded::Report {
+                    problem: "local:a".into(),
+                    report: recovered,
+                    notes: String::new(),
+                })),
+            );
+            assert!(!state.timeline.awaiting_playback);
+            assert!(state.timeline.saved_report.is_none());
+            assert!(state.timeline.playback.is_none());
+            assert!(!state.timeline.message.starts_with("Refused:"));
+            assert_eq!(state.report().unwrap().job, source_job);
+            assert_eq!(state.screen, Screen::Transcript);
+            assert!(matches!(
+                press(&mut state, KeyCode::Char('P')).as_slice(),
+                [Effect::Start(_)]
+            ));
+        }
+    }
 }
 
 #[test]
@@ -429,7 +592,9 @@ fn playback_reports_preserve_source_through_final_and_persisted_reload() {
     wire["replay"]["actual_byte"] = 255.into();
     wire["result"]["pre_delivery_exit"]["code"] = 1.into();
     let report = Box::new(Report::parse(&wire).unwrap());
+    select_other_problem(&mut state);
     deliver(&mut state, &wire);
+    assert!(!state.timeline.awaiting_playback);
     assert_eq!(state.screen, Screen::Transcript);
     assert_eq!(state.report().unwrap().job, source_job);
     assert_eq!(state.report().unwrap().tests.len(), 2);
@@ -558,18 +723,28 @@ fn failed_writer_path_uses_the_recorded_interactor_execution() {
 }
 
 #[test]
-fn child_failure_and_refusal_leave_inline_diagnostics() {
-    let mut state = timeline();
-    press(&mut state, KeyCode::Char('P'));
-    state::update(
-        &mut state,
-        Msg::Runner(RunnerEvent::Exited {
-            code: Some(10),
-            stderr: Default::default(),
-        }),
-    );
-    assert_eq!(state.screen, Screen::Transcript);
-    assert!(state.timeline.message.contains("exit 10"));
+fn child_failure_cancellation_and_refusal_leave_inline_diagnostics() {
+    for cancel in [false, true] {
+        let mut state = timeline();
+        press(&mut state, KeyCode::Char('P'));
+        select_other_problem(&mut state);
+        if cancel {
+            assert!(matches!(
+                press(&mut state, KeyCode::Char('x')).as_slice(),
+                [Effect::Cancel]
+            ));
+        }
+        state::update(
+            &mut state,
+            Msg::Runner(RunnerEvent::Exited {
+                code: Some(10),
+                stderr: Default::default(),
+            }),
+        );
+        assert_eq!(state.screen, Screen::Transcript);
+        assert!(state.timeline.message.contains("exit 10"));
+        assert!(!state.timeline.awaiting_playback);
+    }
 
     let mut state = timeline();
     press(&mut state, KeyCode::Char('B'));
@@ -577,6 +752,7 @@ fn child_failure_and_refusal_leave_inline_diagnostics() {
     deliver(&mut state, &refusal);
     assert!(state.timeline.message.starts_with("Refused:"));
     assert_eq!(state.screen, Screen::Transcript);
+    assert!(!state.timeline.awaiting_playback);
 }
 
 #[test]

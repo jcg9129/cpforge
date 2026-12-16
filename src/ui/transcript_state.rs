@@ -96,14 +96,13 @@ pub fn after_update(state: &mut State) -> Option<Effect> {
     }
     // Playback reports deliberately have no tests. Restore the source report so
     // Esc still returns to the exact session that launched the diagnostic job.
-    let playback_ready = state.report().is_some_and(|report| {
-        report.problem == state.live.problem
-            && !state.live.job.is_empty()
+    let report = state.reports.get(&state.live.problem).filter(|report| {
+        !state.live.job.is_empty()
+            && report.problem == state.live.problem
             && report.job == state.live.job
-            || report.verdict == "refused"
+            || state.live.refusal_seen && report.verdict == "refused"
     });
-    if state.timeline.awaiting_playback && playback_ready {
-        let report = state.report();
+    if state.timeline.awaiting_playback && report.is_some() {
         let playback = report.and_then(|r| r.playback.clone());
         let verdict = report
             .map(|r| super::format::human(&r.verdict))
@@ -131,21 +130,13 @@ pub fn after_update(state: &mut State) -> Option<Effect> {
         restore_source(state);
     } else if state.timeline.awaiting_playback
         && !state.active
-        && (state.live.job.is_empty()
-            || state.report().is_none()
-                && state
-                    .problem
-                    .as_ref()
-                    .is_none_or(|p| !state.pending.contains(p)))
+        && (state.live.job.is_empty() || !state.pending.contains(&state.live.problem))
     {
         state.timeline.message = state.note.clone();
         restore_source(state);
     }
     if !state.active
-        && state
-            .problem
-            .as_ref()
-            .is_none_or(|p| !state.pending.contains(p))
+        && !state.pending.contains(&state.live.problem)
         && let Some(report) = state.timeline.saved_report.take()
     {
         if state.problem.as_deref() == Some(report.problem.as_str()) {
