@@ -11,9 +11,7 @@ use ratatui::{
     style::Modifier,
     symbols::merge::MergeStrategy,
     text::{Line, Span},
-    widgets::{
-        Block, BorderType, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap,
-    },
+    widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 
 fn block(title: &str, theme: Theme) -> Block<'_> {
@@ -641,8 +639,11 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let mut items = Vec::new();
     let mut group = "";
     let mut selected_row = 0;
+    // Ungrouped tests all carry the placeholder group "Tests", which the
+    // pane title already says; headings appear only for real groups.
+    let grouped = report.tests.iter().any(|t| t.group != "Tests");
     for (i, t) in report.tests.iter().enumerate() {
-        if group != t.group {
+        if grouped && group != t.group {
             group = &t.group;
             let score = report
                 .scores
@@ -1061,11 +1062,14 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     } else {
         f64::from(state.live.done) / f64::from(state.live.total)
     };
+    // A thin line gauge: filled cells in the accent colour, the rest dim.
+    let filled = (f64::from(gauge_width) * ratio.clamp(0.0, 1.0)).round() as usize;
+    let empty = usize::from(gauge_width).saturating_sub(filled);
     frame.render_widget(
-        Gauge::default()
-            .gauge_style(theme.accent())
-            .ratio(ratio.clamp(0.0, 1.0))
-            .label(""),
+        Paragraph::new(Line::from(vec![
+            Span::styled("━".repeat(filled), theme.accent()),
+            Span::styled("─".repeat(empty), theme.dim()),
+        ])),
         Rect::new(area.x, area.y, gauge_width, 1),
     );
     frame.render_widget(
