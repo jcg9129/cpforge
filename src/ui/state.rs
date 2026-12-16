@@ -122,6 +122,12 @@ impl State {
             .and_then(|p| self.reports.get(p))
             .map(Box::as_ref)
     }
+    fn reload_report(&mut self, problem: String, job: Option<String>) -> Effect {
+        self.reports.remove(&problem);
+        self.notes.remove(&problem);
+        self.pending.insert(problem.clone());
+        Effect::LoadReport { problem, job }
+    }
     fn preview(&mut self) -> Vec<Effect> {
         if let Some(id) = self.selected_problem().map(|p| p.id.clone())
             && !self.notes.contains_key(&id)
@@ -211,6 +217,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
                 } => {
                     state.pending.remove(&problem);
                     state.notes.insert(problem.clone(), notes);
+                    state.reports.remove(&problem);
                     match report {
                         Ok(Some(report)) => {
                             if !state.active
@@ -220,7 +227,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
                                 state.screen = Screen::Problem;
                                 state.test_selected = 0;
                             }
-                            state.reports.entry(problem).or_insert(report);
+                            state.reports.insert(problem, report);
                         }
                         Ok(None) => {}
                         Err(error) => state.note = error,
@@ -252,14 +259,10 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
                     "Cut stream (exit {code:?}); looking for report.json{}",
                     stderr.back().map(|s| format!(": {s}")).unwrap_or_default()
                 );
-                if !state.live.job.is_empty() {
-                    let problem = state.live.problem.clone();
-                    state.reports.remove(&problem);
-                    effects.push(Effect::LoadReport {
-                        problem,
-                        job: Some(state.live.job.clone()),
-                    });
-                }
+            }
+            if !state.live.problem.is_empty() {
+                let job = (!state.live.job.is_empty()).then(|| state.live.job.clone());
+                effects.push(state.reload_report(state.live.problem.clone(), job));
             }
             effects
         }
@@ -320,6 +323,9 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
                 p.verdict.clone_from(&report.verdict);
             }
             state.reports.remove(&state.live.problem);
+            state.notes.remove(&state.live.problem);
+            state.notes.remove(&id);
+            state.live.problem.clone_from(&id);
             state.reports.insert(id.clone(), report);
             state.problem = Some(id);
             state.screen = Screen::Problem;
@@ -486,7 +492,22 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
                 return vec![Effect::Start(Request::tests(id, &cases))];
             }
         }
-        KeyCode::Char('r') if !state.active => return vec![Effect::LoadWorkspace],
+        KeyCode::Char('r') if !state.active => {
+            let problem = if state.screen == Screen::Workspace {
+                state.selected_problem().map(|p| p.id.clone())
+            } else {
+                state.problem.clone()
+            };
+            state.reports.clear();
+            state.notes.clear();
+            state.pending.clear();
+            state.dirty = true;
+            let mut effects = vec![Effect::LoadWorkspace];
+            if let Some(problem) = problem {
+                effects.push(state.reload_report(problem, None));
+            }
+            return effects;
+        }
         _ => return Vec::new(),
     }
     state.dirty = true;
@@ -508,6 +529,78 @@ mod tests {
         );
         state
     }
+    fn cached_report(state: &mut State) -> String {
+        let problem = state.selected_problem().unwrap().id.clone();
+        let value = crate::report::wire::read::read_json(include_bytes!(
+            "../report/wire/fixtures/passing.json"
+        ))
+        .unwrap();
+        let mut report = Box::new(Report::parse(&value).unwrap());
+        report.summary = "old report".into();
+        state.reports.insert(problem.clone(), report);
+        state.notes.insert(problem.clone(), "old notes".into());
+        problem
+    }
+
+    #[test]
+    fn refresh_invalidates_and_replaces_cached_report_and_notes() {
+        let mut state = workspace();
+        let problem = cached_report(&mut state);
+        let mut replacement = state.reports[&problem].clone();
+        replacement.summary = "new report".into();
+        let effects = key(&mut state, KeyCode::Char('r'));
+        assert!(!state.reports.contains_key(&problem));
+        assert!(!state.notes.contains_key(&problem));
+        assert!(effects.iter().any(|effect| matches!(
+            effect, Effect::LoadReport { problem: id, job: None } if id == &problem
+        )));
+        // Even an existing entry must be replaced when the load completes.
+        cached_report(&mut state);
+        update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::Report {
+                problem: problem.clone(),
+                report: Ok(Some(replacement)),
+                notes: "new notes".into(),
+            })),
+        );
+        assert_eq!(state.reports[&problem].summary, "new report");
+        assert_eq!(state.notes[&problem], "new notes");
+        update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::Report {
+                problem: problem.clone(),
+                report: Ok(None),
+                notes: "No notes".into(),
+            })),
+        );
+        assert!(!state.reports.contains_key(&problem));
+        assert_eq!(state.notes[&problem], "No notes");
+    }
+
+    #[test]
+    fn completed_job_reloads_both_caches_even_with_a_final_report() {
+        let mut state = workspace();
+        let problem = cached_report(&mut state);
+        state.live.problem = problem.clone();
+        state.live.job = "20260101000000000-0123456789abcdef".into();
+        state.live.reader.final_seen = true;
+        state.active = true;
+        let effects = update(
+            &mut state,
+            Msg::Runner(RunnerEvent::Exited {
+                code: Some(0),
+                stderr: Default::default(),
+            }),
+        );
+        assert!(!state.active);
+        assert!(!state.reports.contains_key(&problem));
+        assert!(!state.notes.contains_key(&problem));
+        assert!(effects.iter().any(|effect| matches!(
+            effect, Effect::LoadReport { problem: id, job: Some(_) } if id == &problem
+        )));
+    }
+
     #[test]
     fn filter_open_back_collapse_and_help() {
         let mut s = workspace();

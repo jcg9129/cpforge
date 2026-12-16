@@ -48,6 +48,99 @@ impl Drop for Restore {
     }
 }
 
+#[cfg(unix)]
+#[derive(Default)]
+struct SignalFlags {
+    interrupt: AtomicBool,
+    terminate: AtomicBool,
+    hangup: AtomicBool,
+}
+#[cfg(unix)]
+static SIGNALS: SignalFlags = SignalFlags {
+    interrupt: AtomicBool::new(false),
+    terminate: AtomicBool::new(false),
+    hangup: AtomicBool::new(false),
+};
+#[cfg(unix)]
+extern "C" fn signal_handler(signal: libc::c_int) {
+    let flag = match signal {
+        libc::SIGINT => &SIGNALS.interrupt,
+        libc::SIGTERM => &SIGNALS.terminate,
+        libc::SIGHUP => &SIGNALS.hangup,
+        _ => return,
+    };
+    flag.store(true, Ordering::Relaxed);
+}
+
+#[cfg(unix)]
+struct SignalHandlers {
+    previous: Vec<(libc::c_int, libc::sigaction)>,
+}
+#[cfg(unix)]
+impl SignalHandlers {
+    fn install() -> io::Result<Self> {
+        SIGNALS.interrupt.store(false, Ordering::Relaxed);
+        SIGNALS.terminate.store(false, Ordering::Relaxed);
+        SIGNALS.hangup.store(false, Ordering::Relaxed);
+        let mut handlers = Self {
+            previous: Vec::with_capacity(4),
+        };
+        // SAFETY: zero is valid initial storage, and sigemptyset initializes
+        // the mask before sigaction reads it.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_flags = libc::SA_RESTART;
+        if unsafe { libc::sigemptyset(&mut action.sa_mask) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        for signal in [libc::SIGCHLD, libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            // UI children use Child waits and must retain normal zombie ownership.
+            action.sa_sigaction = if signal == libc::SIGCHLD {
+                libc::SIG_DFL
+            } else {
+                signal_handler as *const () as usize
+            };
+            // SAFETY: sigaction writes the prior disposition to valid storage.
+            let mut previous = unsafe { std::mem::zeroed() };
+            if unsafe { libc::sigaction(signal, &action, &mut previous) } == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            handlers.previous.push((signal, previous));
+        }
+        Ok(handlers)
+    }
+}
+#[cfg(unix)]
+impl Drop for SignalHandlers {
+    fn drop(&mut self) {
+        for (signal, previous) in self.previous.iter().rev() {
+            // SAFETY: these are the dispositions saved by successful installs.
+            unsafe { libc::sigaction(*signal, previous, std::ptr::null_mut()) };
+        }
+    }
+}
+
+#[cfg(unix)]
+impl SignalFlags {
+    fn exit_code(&self) -> Option<ExitCode> {
+        if self.interrupt.load(Ordering::Relaxed) {
+            Some(ExitCode::UiInterrupted)
+        } else if self.terminate.load(Ordering::Relaxed) {
+            Some(ExitCode::UiTerminated)
+        } else if self.hangup.load(Ordering::Relaxed) {
+            Some(ExitCode::UiHangup)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(unix)]
+fn check_shutdown(state: &mut State, flags: &SignalFlags) -> Option<ExitCode> {
+    let code = flags.exit_code()?;
+    state.quit = true;
+    Some(code)
+}
+
 pub fn run(
     problem: Option<String>,
     config: Option<PathBuf>,
@@ -66,18 +159,25 @@ pub fn run(
         restore();
         hook(info);
     }));
+    #[cfg(unix)]
+    let _signals = SignalHandlers::install().map_err(ui_error)?;
     let _restore = Restore;
     enable_raw_mode().map_err(ui_error)?;
     crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide).map_err(ui_error)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr())).map_err(ui_error)?;
-    app(
+    let result = app(
         &mut terminal,
         ProcessRunner { cwd, config },
         problem,
         no_color,
-    )
-    .map_err(ui_error)?;
-    Ok(ExitCode::Success)
+    );
+    // poll/read may return EINTR before the next loop check. Owned handles have
+    // already followed the same cleanup path when app returns an I/O error.
+    #[cfg(unix)]
+    if let Some(code) = SIGNALS.exit_code() {
+        return Ok(code);
+    }
+    result.map_err(ui_error)
 }
 fn ui_error(error: io::Error) -> Error {
     Error::Infrastructure(format!("terminal interface: {error}"))
@@ -95,7 +195,7 @@ impl Workers {
             handles: Vec::new(),
         }
     }
-    fn spawn(&mut self, work: impl FnOnce(Arc<AtomicBool>) + Send + 'static) {
+    fn start(&mut self, work: impl FnOnce(Arc<AtomicBool>) + Send + 'static) {
         let stop = Arc::clone(&self.stop);
         self.handles.push(thread::spawn(move || work(stop)));
         let mut i = 0;
@@ -122,7 +222,7 @@ fn app(
     runner: ProcessRunner,
     initial: Option<String>,
     no_color: bool,
-) -> io::Result<()> {
+) -> io::Result<ExitCode> {
     let mut state =
         State::new(no_color || std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()));
     let (messages, inbox) = mpsc::channel();
@@ -139,7 +239,16 @@ fn app(
             job: None,
         });
     }
+    #[cfg(unix)]
+    let mut exit = ExitCode::Success;
+    #[cfg(not(unix))]
+    let exit = ExitCode::Success;
     while !state.quit {
+        #[cfg(unix)]
+        if let Some(code) = check_shutdown(&mut state, &SIGNALS) {
+            exit = code;
+            break;
+        }
         for effect in effects.drain(..) {
             match effect {
                 Effect::Start(request) => {
@@ -165,7 +274,7 @@ fn app(
                 effect => {
                     let runner = runner.clone();
                     let messages = messages.clone();
-                    workers.spawn(move |stop| {
+                    workers.start(move |stop| {
                         let loaded = match effect {
                             Effect::LoadWorkspace => {
                                 Loaded::Workspace(load_workspace(&runner, &stop))
@@ -223,7 +332,7 @@ fn app(
     }
     // Owned handles kill/reap children and stop metadata before leaving raw mode.
     drop(job);
-    Ok(())
+    Ok(exit)
 }
 
 fn document(
@@ -294,9 +403,9 @@ fn load_report(
         }
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
-        if !name
+        if name
             .to_str()
-            .is_some_and(|name| crate::storage::job::JobId::parse(name).is_ok())
+            .is_none_or(|name| crate::storage::job::JobId::parse(name).is_err())
             || !entry.file_type().map_err(|e| e.to_string())?.is_dir()
         {
             continue;
@@ -357,4 +466,31 @@ fn load_notes(
         .take(3)
         .collect::<Vec<_>>()
         .join("\n"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_flags_request_the_normal_loop_exit_with_signal_status() {
+        for (signal, expected) in [
+            (libc::SIGINT, 130),
+            (libc::SIGTERM, 143),
+            (libc::SIGHUP, 129),
+        ] {
+            let flags = SignalFlags::default();
+            let mut state = State::new(false);
+            state.active = true;
+            assert_eq!(check_shutdown(&mut state, &flags), None);
+            let flag = match signal {
+                libc::SIGINT => &flags.interrupt,
+                libc::SIGTERM => &flags.terminate,
+                _ => &flags.hangup,
+            };
+            flag.store(true, Ordering::Relaxed);
+            assert_eq!(check_shutdown(&mut state, &flags).unwrap() as u8, expected);
+            assert!(state.quit); // loop exits through owned job/terminal cleanup
+        }
+    }
 }

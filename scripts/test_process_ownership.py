@@ -1,4 +1,4 @@
-"""Keep production child creation inside supervisor::sys (submit §14.7)."""
+"""Keep production child creation inside authorised boundaries (E §3.1)."""
 from pathlib import Path
 import re
 import unittest
@@ -250,12 +250,15 @@ class ProcessOwnership(unittest.TestCase):
             seen.add(path)
             source = path.read_text(encoding='utf-8')
             relative = path.relative_to(ROOT)
-            if relative.parts[:3] != ('src', 'supervisor', 'sys'):
+            # E §3.1 rule 7 grants only the UI runner its own cpf children.
+            if (relative.parts[:3] != ('src', 'supervisor', 'sys')
+                    and relative.as_posix() != 'src/ui/runner.rs'):
                 failures.extend(f'{relative.as_posix()}:{line}' for line in violations(source))
             module_dir = path.parent if path.name in ('lib.rs', 'main.rs', 'mod.rs') else path.with_suffix('')
             pending.extend(modules(source, module_dir, path.parent))
         self.assertGreater(len(seen), 100, 'module walk must not be vacuous')
         self.assertIn(ROOT / 'src' / 'http' / 'client.rs', seen)
+        self.assertIn(ROOT / 'src' / 'ui' / 'runner.rs', seen)
         self.assertIn(ROOT / 'src' / 'supervisor' / 'sys' / 'linux.rs', seen)
         self.assertIn(ROOT / 'src' / 'supervisor' / 'sys' / 'macos.rs', seen)
         self.assertIn(ROOT / 'src' / 'supervisor' / 'sys' / 'windows.rs', seen)

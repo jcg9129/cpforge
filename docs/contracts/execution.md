@@ -633,6 +633,15 @@ an answer in stress: brute pass 2 supplies it under stress §3.5.
    capabilities, never the state name; it does not wait for a recursive
    cgroup walk (as with other physical cleanup at force exit).
 
+7. `cpf ui` is a separate process mode. It never initialises the supervisor
+   and starts no target program. Its only children are `cpf` processes that
+   `src/ui/runner.rs` creates with `std::process::Command::spawn` in a new
+   process group; for those children alone it may use
+   `Child::{try_wait, wait, kill}`. It signals a child's process group only
+   while that child is known unreaped, never waits on `-1` or on a process
+   group, and keeps `SIGCHLD` at `SIG_DFL`. Rules 2–3 apply to every other
+   module and to every process that initialises the supervisor.
+
 ### 3.2 Supervisor states
 
 ```

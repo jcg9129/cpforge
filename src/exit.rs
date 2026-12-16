@@ -19,6 +19,12 @@ pub enum ExitCode {
     Delivery = 11,
     Site = 12,
     Internal = 70,
+    #[cfg(all(unix, feature = "ui"))]
+    UiHangup = 129,
+    #[cfg(all(unix, feature = "ui"))]
+    UiInterrupted = 130,
+    #[cfg(all(unix, feature = "ui"))]
+    UiTerminated = 143,
 }
 impl From<ExitCode> for std::process::ExitCode {
     fn from(code: ExitCode) -> Self {
