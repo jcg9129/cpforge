@@ -232,6 +232,10 @@ fn watch_jobs(
                     return Err(watch_error(error));
                 }
                 if let Some(change) = observed.pending.take() {
+                    // The rerun reads current inputs, including edits that
+                    // have not finished debouncing. Consume those edits under
+                    // the poller's lock so they cannot queue another rerun.
+                    observed.watcher.acknowledge().map_err(watch_error)?;
                     break change;
                 }
             }

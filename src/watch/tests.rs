@@ -97,6 +97,42 @@ fn debounce_resets_until_metadata_is_stable_and_reports_only_once() {
 }
 
 #[test]
+fn consuming_pending_rerun_acknowledges_debouncing_edits_but_preserves_later_edits() {
+    for unpolled_edit in [false, true] {
+        let mut source = Fake::new();
+        source.put("main", 2, 1);
+        let mut w = watcher(source, &["main"], &[]);
+        // The first job is still running when this edit queues a rerun.
+        w.source.put("main", 2, 2);
+        let pending = stable(&mut w);
+        assert_eq!(pending.paths, vec![PathBuf::from("main")]);
+
+        // Another edit is still debouncing when that job finishes.
+        w.source.put("main", 2, 3);
+        assert_eq!(w.poll().unwrap(), None);
+        w.source.advance(100);
+        assert!(w.candidate.is_some());
+        if unpolled_edit {
+            w.source.put("main", 2, 4);
+        }
+        // Consuming the pending rerun must baseline the current snapshot,
+        // including any edit newer than the debounce candidate.
+        w.acknowledge().unwrap();
+        assert!(w.candidate.is_none());
+        assert_eq!(w.committed, w.source.files);
+        w.source.advance(1000);
+        assert_eq!(w.poll().unwrap(), None);
+        w.source.advance(1000);
+        assert_eq!(w.poll().unwrap(), None);
+
+        // An edit after acknowledgement still queues the next rerun.
+        w.source.put("main", 2, 5);
+        assert_eq!(stable(&mut w).paths, vec![PathBuf::from("main")]);
+        assert_eq!(w.poll().unwrap(), None);
+    }
+}
+
+#[test]
 fn atomic_rename_and_delete_create_are_one_path_change() {
     for missing_first in [false, true] {
         let mut source = Fake::new();

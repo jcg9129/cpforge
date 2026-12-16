@@ -141,7 +141,8 @@ mod execution {
             self.jobs()
                 .into_iter()
                 .filter_map(|path| {
-                    cpforge::report::wire::read::read_job_report(&path.join("report.json")).ok()
+                    let bytes = fs::read(path.join("report.json")).ok()?;
+                    serde_json::from_slice(&bytes).ok()
                 })
                 .collect()
         }
@@ -431,8 +432,8 @@ mod execution {
             assert_interrupted(child.wait());
             let jobs = f.jobs();
             assert_eq!(jobs.len(), 1);
-            let report =
-                cpforge::report::wire::read::read_job_report(&jobs[0].join("report.json")).unwrap();
+            let report: serde_json::Value =
+                serde_json::from_slice(&fs::read(jobs[0].join("report.json")).unwrap()).unwrap();
             assert_eq!(report["result"]["verdict"], "cancelled");
             assert!(report["result"]["cancellation"].is_object());
         });

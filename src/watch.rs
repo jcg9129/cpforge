@@ -174,6 +174,10 @@ impl Watcher {
     pub fn poll(&mut self) -> io::Result<Option<Change>> {
         self.inner.poll()
     }
+    /// Acknowledge all current edits when consuming a pending rerun.
+    pub(crate) fn acknowledge(&mut self) -> io::Result<()> {
+        self.inner.acknowledge()
+    }
     /// Retain evidence for existing inputs while baselining newly declared ones.
     pub fn set_paths(
         &mut self,
@@ -289,6 +293,11 @@ impl<S: Source> Poller<S> {
         self.committed = snapshot;
         self.candidate = None;
         Ok(Some(change))
+    }
+    fn acknowledge(&mut self) -> io::Result<()> {
+        self.committed = self.scan()?;
+        self.candidate = None;
+        Ok(())
     }
     fn set_paths(&mut self, paths: BTreeSet<PathBuf>, exclude: Vec<PathBuf>) -> io::Result<()> {
         let old_paths = std::mem::replace(&mut self.paths, paths);
