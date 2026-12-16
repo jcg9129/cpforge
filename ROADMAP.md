@@ -65,6 +65,11 @@ Limits of this version:
   `stress ls`, saved-failure promotion and source-copy submission work.
 - Seeded reruns use `cpf test --rerun <job>`; stress failures replay with saved seeds.
 
+## In progress
+
+- Terminal UI: workspace, problem reports and live test jobs; editor integration,
+  detailed output panes and further job actions remain for later slices.
+
 ## Next
 
 - Windows process supervisor (job commands currently refuse).
@@ -77,7 +82,6 @@ No release date is set.
 
 ## After that
 
-- A terminal UI over the same job API.
 - More site adapters as parser fixtures allow: Timus, Szkopuł, UOJ, QOJ,
   DMOJ, Library Checker, Codeforces and Project Euler.
 

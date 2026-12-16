@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 mod job;
+#[cfg(feature = "ui")]
+pub(crate) use job::stream_event as validate_stream_event;
 mod spec;
 pub(crate) use spec::spec_digest;
 
@@ -660,7 +662,7 @@ pub(crate) fn read_job_report(
     Ok(value)
 }
 
-pub(super) fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result<()> {
+pub(crate) fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result<()> {
     job::validate(v)?;
     validate_file_io_members(v)?;
     super::judging::validate_members(v)?;

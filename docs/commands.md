@@ -352,6 +352,58 @@ answer comparison.
 
 Cancellation exits by the signal on Unix (status 6 otherwise).
 
+
+# Terminal interface
+
+`cpf ui` opens a full-screen interface on stderr. Stdin and stderr must both
+be terminals; otherwise it exits 2. Stdout is left available for redirection.
+The `ui` Cargo feature is enabled by default; `--no-default-features` removes
+the command. `NO_COLOR` uses labels, bold, reverse and underline without colors.
+
+The Workspace screen groups problems by contest, shows the last verdict,
+workflow status and tags, and marks source/test changes since the last completed
+run with `*`. Its preview shows available limits, test count, the latest report
+and the first lines of notes. The Problem screen shows the latest completed test
+report, grouped score rows and selected-test execution/checker details. Narrow
+terminals stack the panes; the layout supports 80×24. Input, expected/received
+output and stderr panes are placeholders for a later slice.
+
+| Key | Action |
+|---|---|
+| `j`/`k`, Down/Up | Move selection |
+| Enter, `l`, Right | Open a problem; toggle a selected contest |
+| `h`, Left, Space | Toggle a selected contest |
+| `/` | Incremental name/tag filter; Enter accepts, Esc clears |
+| `t` | Run all tests of the selected problem |
+| `T` (Problem) | Run failed tests from the latest report, using repeated `--case ID` |
+| `x`, Ctrl-C (while running) | Request cancellation; a second request forces termination |
+| Esc | Return to Workspace; an active job continues |
+| `r` (Workspace) | Refresh metadata |
+| `?` | Show the current screen's key map |
+| `q` | Quit, killing and reaping owned children |
+
+Tests run as a child of the current `cpf` executable with `test --events`,
+explicit `--problem`, the UI's `--config` when supplied, and `--color never`.
+The working directory and environment are inherited. The UI process itself does
+not initialize the job supervisor. Only one test job runs at a time.
+Cancellation sends SIGINT on Unix, then SIGKILL; Windows terminates the child
+(job commands currently refuse on Windows before admission).
+
+Live rows show run classes and measured time, with a checking state after a
+successful solution run. Verdicts come from the final report. Sequence gaps,
+drops and cut streams are marked; after a cut stream the UI tries the job's
+persisted `report.json`. Newer streams use only a schema-1 final report.
+Schema-1 events do not carry a test plan: queued test ids are available for
+explicit failed-only selections; all-test jobs discover rows as runs start.
+
+Metadata comes from `ls --json` and `status --all --json`. Notes use the read-only
+`notes --path --json` document and a bounded file prefix. These documents omit
+current limits, catalog test counts and report locations, so those preview
+values use the latest retained test report and are unavailable before the first
+completed run. Retained reports supply group/subtask assignments and effective
+run deadlines. The UI does not infer verdicts or read internal workspace records.
+
+
 # Interactive tests
 
 `cpf test` runs each selected test of an interactive problem as one connected

@@ -1603,5 +1603,140 @@ pub(in crate::report::wire) fn comparator(v: &serde_json::Value) -> Result<()> {
     COMPARATOR.validate(v)
 }
 
+// The UI consumes the same nested schemas as persisted reports. Keep this
+// validator here so additions to RunSummary cannot drift between readers.
+#[cfg(feature = "ui")]
+pub(crate) fn stream_event(v: &Json) -> Result<()> {
+    let seeds = Object(&[("interactor", Nullable(&U64)), ("solution", Nullable(&U64))]);
+    let budget = Object(&[("attempts", U32), ("time_us", U64), ("extra_seeds", U32)]);
+    let schema = match string(member(v, "event")?)? {
+        "job_started" => Object(&[
+            ("job", JOB_ID),
+            ("kind", Read(token::<r::JobKind>)),
+            (
+                "sequence",
+                Object(&[
+                    (
+                        "epoch",
+                        Read(|v| {
+                            crate::storage::job::Epoch::parse(string(v)?)
+                                .map(|_| ())
+                                .map_err(|_| Error("invalid job epoch"))
+                        }),
+                    ),
+                    ("n", U64),
+                ]),
+            ),
+        ]),
+        "run_started" => {
+            Object(&[
+                ("run", RUN_ID),
+                ("execution", U32),
+                ("stage", STAGE),
+                ("role", ROLE),
+                ("digest", HASH),
+            ])
+            .validate(v)?;
+            wire::run::stage_role(
+                super::read_stage(&v["stage"])?,
+                &super::read_execution_role(&v["role"])?,
+            )?;
+            EMPTY
+        }
+        "run_finished" => Object(&[("run", RUN_ID), ("summary", SUMMARY)]),
+        "progress" => Object(&[("done", U32), ("total", U32)]),
+        "job_finished" => Object(&[
+            ("job", JOB_ID),
+            ("verdict", Read(token::<r::JobVerdict>)),
+            (
+                "report",
+                Nullable(&Object(&[("path", Read(relative::<60>))])),
+            ),
+            ("dropped", U64),
+        ]),
+        "iteration_started" => {
+            seeds.validate(member(v, "seeds")?)?;
+            Object(&[("iteration", U64), ("seed", U64)])
+        }
+        "iteration_run_started" => Object(&[
+            ("run", Read(iteration_run_id)),
+            ("stage", STAGE),
+            ("role", STRESS_ROLE),
+            ("digest", HASH),
+        ]),
+        "iteration_run_finished" => {
+            Object(&[("run", Read(iteration_run_id)), ("summary", SUMMARY)])
+        }
+        "iteration_finished" => Object(&[
+            ("iteration", U64),
+            ("class", ITERATION_CLASS),
+            ("role", STRESS_ROLE),
+            ("reason", TOKEN),
+            ("saved", Nullable(&FAILURE_ID)),
+        ]),
+        "shrink_started" => {
+            budget.validate(member(v, "budget")?)?;
+            Object(&[("from", SHRINK_TUPLE)])
+        }
+        "shrink_attempt_started" => {
+            seeds.validate(member(v, "seeds")?)?;
+            Object(&[("attempt", U32), ("size", U64), ("seed", U64)])
+        }
+        "shrink_run_started" => Object(&[
+            ("phase", Enum(&["shrink"])),
+            ("attempt", U32),
+            ("run", Read(iteration_run_id)),
+            ("stage", STAGE),
+            ("role", STRESS_ROLE),
+            ("pass", Nullable(&U32)),
+            ("digest", HASH),
+        ]),
+        "shrink_run_finished" => Object(&[
+            ("phase", Enum(&["shrink"])),
+            ("attempt", U32),
+            ("run", Read(iteration_run_id)),
+            ("stage", STAGE),
+            ("role", STRESS_ROLE),
+            ("pass", Nullable(&U32)),
+            ("summary", SUMMARY),
+        ]),
+        "shrink_attempt_finished" => Object(&[
+            ("attempt", U32),
+            ("class", ITERATION_CLASS),
+            ("candidate_verdict", Nullable(&TOKEN)),
+            ("predicate", BOOL),
+        ]),
+        "shrink_finished" => Object(&[("shrink", SHRINK)]),
+        "output_chunk" => {
+            let bytes = member(v, "bytes")?;
+            if wire::decode_base64(string(member(bytes, "bytes_b64")?)?)?.len() > 4096 {
+                return Err(Error("output chunk exceeds bound"));
+            }
+            Object(&[
+                ("run", WARNING_RUN_ID),
+                ("phase", Nullable(&Enum(&["search", "shrink"]))),
+                ("attempt", Nullable(&U32)),
+                ("stream", STREAM),
+            ])
+        }
+        _ => return Err(Error("unknown schema-1 event")),
+    };
+    U64.validate(member(v, "seq")?)?;
+    schema.validate(v)
+}
+
+#[cfg(feature = "ui")]
+fn iteration_run_id(v: &Json) -> Result<()> {
+    let run = string(v)?;
+    let (iteration, role) = run
+        .split_once('.')
+        .ok_or(Error("invalid iteration run id"))?;
+    super::unsigned(iteration)?;
+    iteration
+        .parse::<u64>()
+        .map_err(|_| Error("iteration out of range"))?;
+    STRESS_ROLE.validate(&Json::from(role))
+}
+
 #[cfg(test)]
 mod tests;

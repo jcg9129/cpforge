@@ -55,11 +55,18 @@ fn command() -> ExitCode {
             unsafe { std::env::remove_var("TZ") };
         }
     }
+    #[cfg(feature = "ui")]
+    if matches!(&parsed, Ok(cli) if matches!(cli.command, Some(Command::Ui))) {
+        return report_result(parsed.and_then(cpforge::run));
+    }
     if let Err(error) = cpforge::supervisor::init_process() {
         cpforge::stderrln!("cpf: error: cannot initialize process supervisor: {error}");
         return ExitCode::Internal;
     }
-    let result = parsed.and_then(cpforge::run);
+    report_result(parsed.and_then(cpforge::run))
+}
+
+fn report_result(result: Result<ExitCode, Error>) -> ExitCode {
     match result {
         Ok(code) => code,
         Err(error) => {

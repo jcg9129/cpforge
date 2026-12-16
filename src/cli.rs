@@ -31,6 +31,9 @@ pub struct Cli {
 /// Workspace commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Open the full-screen terminal interface
+    #[cfg(feature = "ui")]
+    Ui,
     /// Fetch problems and sample tests, or inspect fetch history
     Fetch(FetchArgs),
     /// Add tags to a problem or contest.

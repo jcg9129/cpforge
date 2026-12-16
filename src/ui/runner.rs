@@ -1,0 +1,454 @@
+//! Subprocess boundary: inherited environment, explicit argv, independent drains.
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::io::{self, BufRead, BufReader, Read};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+const STDERR_LINES: usize = 500;
+const STDERR_BYTES: usize = 512;
+const LINE_CAP: usize = 136 * 1024 * 1024 + 28;
+
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub problem: Option<String>,
+    pub args: Vec<OsString>,
+}
+impl Request {
+    pub fn document(command: &str, problem: Option<String>) -> Self {
+        Self {
+            problem,
+            args: vec![command.into(), "--json".into()],
+        }
+    }
+    pub fn tests(problem: String, cases: &[String]) -> Self {
+        let mut args = vec!["test".into(), "--events".into()];
+        for case in cases {
+            args.extend(["--case".into(), case.into()]);
+        }
+        Self {
+            problem: Some(problem),
+            args,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum RunnerEvent {
+    Line(Vec<u8>),
+    Error(String),
+    Exited {
+        code: Option<i32>,
+        stderr: VecDeque<String>,
+    },
+}
+#[derive(Debug)]
+enum Control {
+    Cancel,
+    Kill,
+}
+
+pub trait JobRunner {
+    fn start(&self, request: Request, events: mpsc::Sender<RunnerEvent>) -> io::Result<RunningJob>;
+}
+
+#[derive(Clone, Debug)]
+pub struct ProcessRunner {
+    pub cwd: PathBuf,
+    pub config: Option<PathBuf>,
+}
+impl ProcessRunner {
+    fn command(&self, request: Request) -> io::Result<Command> {
+        let mut command = Command::new(std::env::current_exe()?);
+        command.current_dir(&self.cwd).args(["--color", "never"]);
+        if let Some(problem) = request.problem {
+            command.arg("--problem").arg(problem);
+        }
+        if let Some(config) = &self.config {
+            command.arg("--config").arg(config);
+        }
+        command.args(request.args);
+        Ok(command)
+    }
+}
+impl JobRunner for ProcessRunner {
+    fn start(&self, request: Request, events: mpsc::Sender<RunnerEvent>) -> io::Result<RunningJob> {
+        spawn(self.command(request)?, events)
+    }
+}
+
+#[derive(Debug)]
+pub struct RunningJob {
+    control: mpsc::Sender<Control>,
+    worker: Option<JoinHandle<()>>,
+}
+impl RunningJob {
+    pub fn cancel(&self) {
+        let _ = self.control.send(Control::Cancel);
+    }
+}
+impl Drop for RunningJob {
+    fn drop(&mut self) {
+        let _ = self.control.send(Control::Kill);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn send(events: &mpsc::Sender<RunnerEvent>, event: RunnerEvent) {
+    let _ = events.send(event);
+}
+
+#[derive(Debug)]
+enum PipeEvent {
+    Stdout(Vec<u8>),
+    Stderr(String),
+    Error(String),
+    Closed,
+}
+
+fn spawn(mut command: Command, events: mpsc::Sender<RunnerEvent>) -> io::Result<RunningJob> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let (control, controls) = mpsc::channel();
+    let worker = thread::Builder::new()
+        .name("cpf-ui-runner".into())
+        .spawn(move || {
+            let mut child = match command.spawn() {
+                Ok(child) => child,
+                Err(error) => {
+                    send(
+                        &events,
+                        RunnerEvent::Error(format!("cannot start cpf: {error}")),
+                    );
+                    send(
+                        &events,
+                        RunnerEvent::Exited {
+                            code: None,
+                            stderr: VecDeque::new(),
+                        },
+                    );
+                    return;
+                }
+            };
+            let stdout = child.stdout.take().expect("piped stdout");
+            let stderr = child.stderr.take().expect("piped stderr");
+            // Both drains feed a bounded channel. The manager keeps stderr bounded
+            // independently of UI speed and never waits for one pipe to finish first.
+            let (pipes, incoming) = mpsc::sync_channel(128);
+            let out = pipes.clone();
+            let output = thread::spawn(move || {
+                if let Err(error) = lines(stdout, LINE_CAP, |bytes, overflow, terminated| {
+                    let event = if overflow {
+                        PipeEvent::Error("stdout line exceeds report cap".into())
+                    } else if !terminated {
+                        PipeEvent::Error("cut stream: unterminated line".into())
+                    } else {
+                        PipeEvent::Stdout(bytes.to_vec())
+                    };
+                    let _ = out.send(event);
+                }) {
+                    let _ = out.send(PipeEvent::Error(format!("stdout: {error}")));
+                }
+                let _ = out.send(PipeEvent::Closed);
+            });
+            let error_output = thread::spawn(move || {
+                if let Err(error) = lines(stderr, STDERR_BYTES, |bytes, _, _| {
+                    let mut line = String::from_utf8_lossy(bytes).into_owned();
+                    let mut end = line.len().min(STDERR_BYTES);
+                    while !line.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    line.truncate(end);
+                    let _ = pipes.send(PipeEvent::Stderr(line));
+                }) {
+                    let _ = pipes.send(PipeEvent::Error(format!("stderr: {error}")));
+                }
+                let _ = pipes.send(PipeEvent::Closed);
+            });
+            let mut ring = VecDeque::new();
+            let mut cancelled = false;
+            let mut status = None;
+            let mut reaped = false;
+            let mut closed = 0;
+            while !reaped || closed < 2 {
+                while let Ok(control) = controls.try_recv() {
+                    if !reaped {
+                        match control {
+                            Control::Cancel if !cancelled => {
+                                cancelled = true;
+                                interrupt(&mut child);
+                            }
+                            _ => kill(&mut child),
+                        }
+                    }
+                }
+                match incoming.recv_timeout(Duration::from_millis(10)) {
+                    Ok(PipeEvent::Stdout(line)) => send(&events, RunnerEvent::Line(line)),
+                    Ok(PipeEvent::Stderr(line)) => {
+                        if ring.len() == STDERR_LINES {
+                            ring.pop_front();
+                        }
+                        ring.push_back(line);
+                    }
+                    Ok(PipeEvent::Error(error)) => send(&events, RunnerEvent::Error(error)),
+                    Ok(PipeEvent::Closed) => closed += 1,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => closed = 2,
+                }
+                if !reaped {
+                    match child.try_wait() {
+                        Ok(Some(exit)) => {
+                            status = Some(exit);
+                            reaped = true;
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            send(&events, RunnerEvent::Error(format!("wait: {error}")));
+                            kill(&mut child);
+                            status = child.wait().ok();
+                            reaped = true;
+                        }
+                    }
+                    if reaped {
+                        // Close pipe handles inherited by descendants of an exited root.
+                        #[cfg(unix)]
+                        kill_group(child.id());
+                    }
+                }
+            }
+            let output_panicked = output.join().is_err();
+            let error_panicked = error_output.join().is_err();
+            if output_panicked || error_panicked {
+                send(&events, RunnerEvent::Error("pipe reader panicked".into()));
+            }
+            send(
+                &events,
+                RunnerEvent::Exited {
+                    code: status.and_then(|s| s.code()),
+                    stderr: ring,
+                },
+            );
+        })?;
+    Ok(RunningJob {
+        control,
+        worker: Some(worker),
+    })
+}
+
+fn interrupt(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        // SAFETY: the owned child has not been reaped and its pid is positive.
+        unsafe {
+            libc::kill(child.id() as libc::pid_t, libc::SIGINT);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = child.kill();
+    }
+}
+fn kill(child: &mut Child) {
+    #[cfg(unix)]
+    kill_group(child.id());
+    let _ = child.kill();
+}
+#[cfg(unix)]
+fn kill_group(pid: u32) {
+    // SAFETY: spawn assigned this child's positive pid as its process group.
+    unsafe {
+        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+    }
+}
+
+/// Retain a bounded prefix while draining the entire line, including long lines
+/// with no newline. No read-to-end allocation on either pipe.
+fn lines(reader: impl Read, cap: usize, mut line: impl FnMut(&[u8], bool, bool)) -> io::Result<()> {
+    let mut reader = BufReader::new(reader);
+    let mut bytes = Vec::new();
+    let mut overflow = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            if !bytes.is_empty() || overflow {
+                line(&bytes, overflow, false);
+            }
+            return Ok(());
+        }
+        let end = available.iter().position(|b| *b == b'\n');
+        let count = end.unwrap_or(available.len());
+        let retain = count.min(cap.saturating_sub(bytes.len()));
+        bytes.extend_from_slice(&available[..retain]);
+        overflow |= retain < count;
+        reader.consume(count + usize::from(end.is_some()));
+        if end.is_some() {
+            line(&bytes, overflow, true);
+            bytes.clear();
+            overflow = false;
+        }
+    }
+}
+
+/// Run metadata through exactly the same subprocess and drain boundary.
+pub fn document_until(
+    runner: &impl JobRunner,
+    request: Request,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let (tx, rx) = mpsc::channel();
+    let _job = runner.start(request, tx).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    let mut error = None;
+    loop {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("loading cancelled".into());
+        }
+        let event = match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(event) => event,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("metadata worker disconnected".into());
+            }
+        };
+        match event {
+            RunnerEvent::Line(line) => {
+                if bytes.len().saturating_add(line.len()) > LINE_CAP {
+                    return Err("document exceeds cap".into());
+                }
+                bytes.extend(line);
+                bytes.push(b'\n');
+            }
+            RunnerEvent::Error(message) => error = Some(message),
+            RunnerEvent::Exited { code, stderr } => {
+                if let Some(error) = error {
+                    return Err(error);
+                }
+                if code != Some(0) && bytes.is_empty() {
+                    return Err(stderr
+                        .back()
+                        .cloned()
+                        .unwrap_or_else(|| format!("cpf exited {code:?}")));
+                }
+                return Ok(bytes);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn requests_keep_explicit_argv_cwd_and_inherited_environment() {
+        let cwd = std::env::current_dir().unwrap();
+        let runner = ProcessRunner {
+            cwd: cwd.clone(),
+            config: Some(PathBuf::from("settings.toml")),
+        };
+        let command = runner
+            .command(Request::tests("local:p".into(), &["case;literal".into()]))
+            .unwrap();
+        let args: Vec<_> = command.get_args().map(OsString::from).collect();
+        assert_eq!(
+            args,
+            [
+                "--color",
+                "never",
+                "--problem",
+                "local:p",
+                "--config",
+                "settings.toml",
+                "test",
+                "--events",
+                "--case",
+                "case;literal"
+            ]
+            .map(OsString::from)
+        );
+        assert_eq!(command.get_current_dir(), Some(cwd.as_path()));
+        assert_eq!(command.get_envs().count(), 0);
+    }
+
+    #[test]
+    fn concurrent_drains_bounded_stderr_and_interrupt_reaps() {
+        let (tx, rx) = mpsc::channel();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", concat!(
+            "trap 'exit 0' INT; ",
+            "printf '%s\\n' '{\"schema\":1,\"document\":\"event_stream\",\"platform\":\"unix\",\"command\":\"test\",\"cpf_version\":\"0.1.0\",\"output\":false}'; ",
+            "printf '{\"event\":\"job_started\",\"seq\":\"0\",\"job\":\"20260101000000000-0123456789abcdef\",\"kind\":\"test\",\"sequence\":{\"epoch\":\"0123456789abcdef0123456789abcdef\",\"n\":\"1\"},\"pid\":%s}\\n' \"$$\"; ",
+            "i=0; while [ $i -lt 2000 ]; do printf '%s %0600d\\n' $i $i >&2; i=$((i+1)); done; ",
+            "printf '%s\\n' '{\"event\":\"progress\",\"seq\":\"1\",\"done\":0,\"total\":1}'; ",
+            "while :; do :; done"
+        )]);
+        let job = spawn(command, tx).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut lines_seen = 0;
+        let mut pid = None;
+        loop {
+            let event = rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("real-time runner deadline");
+            match event {
+                RunnerEvent::Line(bytes) => {
+                    lines_seen += 1;
+                    if lines_seen == 2 {
+                        let value = crate::report::wire::read::read_json(&bytes).unwrap();
+                        pid = Some(libc::pid_t::try_from(value["pid"].as_i64().unwrap()).unwrap());
+                    }
+                    if lines_seen == 3 {
+                        job.cancel();
+                    }
+                }
+                RunnerEvent::Exited { code, stderr } => {
+                    assert_eq!(code, Some(0)); // shell trap proves SIGINT, rather than a kill
+                    assert_eq!(stderr.len(), STDERR_LINES);
+                    assert!(stderr.front().unwrap().starts_with("1500 "));
+                    assert!(stderr.back().unwrap().starts_with("1999 "));
+                    assert!(stderr.iter().all(|s| s.len() <= STDERR_BYTES));
+                    break;
+                }
+                RunnerEvent::Error(error) => panic!("{error}"),
+            }
+        }
+        drop(job); // manager has reaped and joined both drain threads
+        let mut status = 0;
+        // SAFETY: WNOHANG does not block; the owned process must already be reaped.
+        assert_eq!(
+            unsafe { libc::waitpid(pid.unwrap(), &mut status, libc::WNOHANG) },
+            -1
+        );
+        assert_eq!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+        assert!(Instant::now() < deadline);
+    }
+
+    #[test]
+    fn partial_and_huge_lines_keep_only_the_prefix() {
+        let mut seen = Vec::new();
+        lines(&b"abcdef\nx"[..], 3, |b, overflow, complete| {
+            seen.push((b.to_vec(), overflow, complete))
+        })
+        .unwrap();
+        assert_eq!(
+            seen,
+            [(b"abc".to_vec(), true, true), (b"x".to_vec(), false, false)]
+        );
+    }
+}

@@ -54,6 +54,8 @@ pub mod supervisor;
 mod test_commands;
 pub mod tests_store;
 pub mod transport;
+#[cfg(feature = "ui")]
+pub mod ui;
 mod workspace;
 mod workspace_commands;
 mod workspace_files;
@@ -83,6 +85,10 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }
     }
     match cli.command {
+        #[cfg(feature = "ui")]
+        Some(Command::Ui) => {
+            return ui::run(cli.problem, cli.config, cli.color == cli::Color::Never);
+        }
         Some(Command::Fetch(args)) => return fetch_command::run(args, cli.config),
         Some(Command::Archive(args)) => return archive::run(args, cli.config),
         Some(Command::Restore {
