@@ -16,6 +16,9 @@ pub enum Screen {
     Workspace,
     Problem,
     Live,
+    History,
+    Comparison,
+    PaletteResult,
 }
 #[derive(Clone, Debug)]
 pub enum WorkspaceRow {
@@ -81,6 +84,8 @@ pub struct State {
     pub submission: Option<String>,
     pub busy: bool,
     pub editor_pending: bool,
+    pub history: Box<super::history::History>,
+    pub palette: Box<super::palette::Palette>,
 }
 impl State {
     pub fn new(no_color: bool) -> Self {
@@ -121,6 +126,8 @@ impl State {
             submission: None,
             busy: false,
             editor_pending: false,
+            history: Box::default(),
+            palette: Box::default(),
         }
     }
     pub fn rows(&self) -> Vec<WorkspaceRow> {
@@ -159,6 +166,9 @@ impl State {
         }
     }
     pub fn report(&self) -> Option<&Report> {
+        if let Some(report) = &self.history.shown {
+            return Some(report);
+        }
         self.problem
             .as_ref()
             .and_then(|p| self.reports.get(p))
@@ -269,8 +279,9 @@ impl State {
             tab: self.tab,
         })
     }
-    fn start_tests(&mut self, request: Request, cases: &[String]) -> Vec<Effect> {
+    pub(super) fn start_tests(&mut self, request: Request, cases: &[String]) -> Vec<Effect> {
         self.remember_test();
+        self.history.shown = None;
         self.problem.clone_from(&request.problem);
         self.active = true;
         self.screen = Screen::Live;
@@ -309,6 +320,8 @@ impl State {
 
 #[derive(Debug)]
 pub enum Loaded {
+    History(Box<super::history::Loaded>),
+    Palette(Box<super::palette::Loaded>),
     EditorPath(doc::Result<PathBuf>),
     Detail {
         key: String,
@@ -333,6 +346,8 @@ pub enum Msg {
 }
 #[derive(Debug)]
 pub enum Effect {
+    History(super::history::Work),
+    Palette(super::palette::Work),
     LoadEditorPath(String),
     SuspendForEditor(PathBuf),
     Submit(String),
@@ -353,6 +368,7 @@ pub enum Effect {
 
 pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
     let mut effects = update_inner(state, msg);
+    effects.extend(super::history::effects(state));
     if let Some(effect) = state.load_detail() {
         effects.push(effect);
     }
@@ -386,6 +402,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::DocumentLoaded(loaded) => {
             state.dirty = true;
             match *loaded {
+                Loaded::History(loaded) => super::history::loaded(state, *loaded),
+                Loaded::Palette(loaded) => super::palette::loaded(state, *loaded),
                 Loaded::EditorPath(result) => {
                     if !state.editor_pending || state.quit {
                         return Vec::new();
@@ -464,7 +482,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
                             {
                                 state.screen = Screen::Problem;
                             }
-                            if state.problem.as_deref() == Some(problem.as_str()) {
+                            if state.history.shown.is_none()
+                                && state.problem.as_deref() == Some(problem.as_str())
+                            {
                                 state.select_report(&report);
                             }
                             if report.job == state.live.job {
@@ -570,6 +590,7 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
             if let Some(p) = state.problems.iter_mut().find(|p| p.id == id) {
                 p.verdict.clone_from(&report.verdict);
             }
+            state.history.shown = None;
             state.select_report(&report);
             state.finish_note(&report);
             state.reports.remove(&state.live.problem);
@@ -588,6 +609,17 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
 
 fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
     let code = key.code;
+    if state.palette.open {
+        return super::palette::key(state, key).unwrap_or_default();
+    }
+    if !state.filtering
+        && (code == KeyCode::Char(':')
+            || (code == KeyCode::Char('p') && key.modifiers.contains(KeyModifiers::CONTROL)))
+    {
+        state.help = false;
+        super::palette::open(state);
+        return Vec::new();
+    }
     let ctrl_c = code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
     if state.active && (ctrl_c || (code == KeyCode::Char('x') && !state.filtering)) {
         state.live.cancels += 1;
@@ -636,6 +668,17 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             .unwrap_or(0);
         state.dirty = true;
         return state.preview();
+    }
+    if code == KeyCode::Char('H') && matches!(state.screen, Screen::Workspace | Screen::Problem) {
+        return super::history::open(state);
+    }
+    if !ctrl_c {
+        if let Some(effects) = super::history::key(state, code) {
+            return effects;
+        }
+        if let Some(effects) = super::palette::key(state, key) {
+            return effects;
+        }
     }
     match code {
         KeyCode::Char('L') => {
@@ -812,8 +855,10 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             if let Some(id) = id {
                 let cases = if code == KeyCode::Char('T') {
                     state
-                        .reports
-                        .get(&id)
+                        .history
+                        .shown
+                        .as_deref()
+                        .or_else(|| state.reports.get(&id).map(Box::as_ref))
                         .map(|r| {
                             r.tests
                                 .iter()
@@ -835,6 +880,7 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         }
         KeyCode::Char('r') if !state.active && !state.busy => {
             state.remember_test();
+            state.history.shown = None;
             let problem = if state.screen == Screen::Workspace {
                 state.selected_problem().map(|p| p.id.clone())
             } else {

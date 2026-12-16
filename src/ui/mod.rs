@@ -1,8 +1,11 @@
 //! Terminal application. The UI process never starts the job supervisor.
+mod compare;
 mod details;
 mod documents;
 mod events;
 mod format;
+mod history;
+mod palette;
 mod runner;
 mod state;
 mod theme;
@@ -227,6 +230,7 @@ fn app(
 ) -> io::Result<ExitCode> {
     let mut state =
         State::new(no_color || std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()));
+    state.palette.config.clone_from(&runner.config);
     let (messages, inbox) = mpsc::channel();
     let (job_events, job_inbox) = mpsc::channel();
     let mut workers = Workers::new();
@@ -299,6 +303,12 @@ fn app(
                     let messages = messages.clone();
                     workers.start(move |stop| {
                         let loaded = match effect {
+                            Effect::History(work) => {
+                                Loaded::History(Box::new(history::load(&runner, work, &stop)))
+                            }
+                            Effect::Palette(work) => {
+                                Loaded::Palette(Box::new(palette::work(&runner, work, &stop)))
+                            }
                             Effect::LoadEditorPath(problem) => {
                                 Loaded::EditorPath(editor_path(&runner, &problem, &stop))
                             }
