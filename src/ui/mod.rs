@@ -8,6 +8,7 @@ mod history;
 mod palette;
 mod runner;
 mod state;
+mod stress;
 mod theme;
 mod view;
 
@@ -317,6 +318,9 @@ fn app(
                             }
                             Effect::Palette(work) => {
                                 Loaded::Palette(Box::new(palette::work(&runner, work, &stop)))
+                            }
+                            Effect::Stress(work) => {
+                                Loaded::Stress(Box::new(stress::execute(&runner, *work, &stop)))
                             }
                             Effect::LoadEditorPath(problem) => {
                                 Loaded::EditorPath(editor_path(&runner, &problem, &stop))

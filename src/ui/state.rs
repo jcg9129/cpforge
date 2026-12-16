@@ -19,6 +19,7 @@ pub enum Screen {
     History,
     Comparison,
     PaletteResult,
+    Stress,
 }
 #[derive(Clone, Debug)]
 pub enum WorkspaceRow {
@@ -59,6 +60,7 @@ pub struct State {
     pub filtering: bool,
     pub help: bool,
     pub live: Box<Live>,
+    pub stress: Box<super::stress::Model>,
     pub active: bool,
     pub quit: bool,
     pub dirty: bool,
@@ -103,6 +105,7 @@ impl State {
             filtering: false,
             help: false,
             live: Box::default(),
+            stress: Box::default(),
             active: false,
             quit: false,
             dirty: true,
@@ -322,6 +325,7 @@ impl State {
 pub enum Loaded {
     History(Box<super::history::Loaded>),
     Palette(Box<super::palette::Loaded>),
+    Stress(Box<super::stress::Loaded>),
     EditorPath(doc::Result<PathBuf>),
     Detail {
         key: String,
@@ -351,6 +355,7 @@ pub enum Msg {
 pub enum Effect {
     History(super::history::Work),
     Palette(super::palette::Work),
+    Stress(Box<super::stress::Work>),
     LoadEditorPath(String),
     Suspend(Foreground),
     Submit(String),
@@ -390,6 +395,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
             effects
         }
         Msg::Tick => {
+            super::stress::tick(state);
             state.dirty |= state.active;
             Vec::new()
         }
@@ -405,6 +411,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
             match *loaded {
                 Loaded::History(loaded) => super::history::loaded(state, *loaded),
                 Loaded::Palette(loaded) => super::palette::loaded(state, *loaded),
+                Loaded::Stress(loaded) => super::stress::loaded(state, *loaded),
                 Loaded::EditorPath(result) => {
                     if !state.editor_pending || state.quit {
                         return Vec::new();
@@ -500,6 +507,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
                 }
             }
         }
+        Msg::Runner(event) if state.stress.running => super::stress::runner(state, event),
         Msg::Runner(RunnerEvent::Line(bytes)) => match state.live.reader.line(&bytes) {
             Ok(Event::Ignored) => Vec::new(),
             Ok(event) => apply_event(state, event),
@@ -682,7 +690,13 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             return effects;
         }
     }
+    if state.screen == Screen::Stress
+        && let Some(effects) = super::stress::key(state, key)
+    {
+        return effects;
+    }
     match code {
+        KeyCode::Char('S') if state.screen == Screen::Problem => return super::stress::open(state),
         KeyCode::Char('L') => {
             state.logs = !state.logs;
         }

@@ -25,7 +25,7 @@ fn block(title: &str, theme: Theme) -> Block<'_> {
 }
 fn panes(area: Rect) -> (Rect, Rect) {
     if area.width >= 100 {
-        let left = area.width * 2 / 5;
+        let left = (u32::from(area.width) * 2 / 5) as u16;
         (
             Rect::new(area.x, area.y, left, area.height),
             Rect::new(
@@ -101,7 +101,7 @@ fn wide_panes(area: Rect) -> (Rect, Rect) {
     if area.width < 100 {
         return panes(area);
     }
-    let width = area.width * 3 / 5;
+    let width = (u32::from(area.width) * 3 / 5) as u16;
     (
         Rect::new(area.x, area.y, width, area.height),
         Rect::new(
@@ -116,7 +116,7 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let problem = match state.screen {
         Screen::Workspace => None,
         Screen::History | Screen::Comparison | Screen::PaletteResult => None,
-        Screen::Problem => state
+        Screen::Problem | Screen::Stress => state
             .problems
             .iter()
             .find(|p| Some(&p.id) == state.problem.as_ref()),
@@ -231,12 +231,22 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
         Screen::Problem => &[
             ("H", "history"),
             (":/^P", "palette"),
+            ("S", "stress"),
             ("t", "test"),
             ("T", "failed only"),
             ("e", "edit"),
             ("Tab", "focus"),
             ("]", "next tab"),
             ("d", "diff mode"),
+            ("?", "keys"),
+            ("esc", "back"),
+        ],
+        Screen::Stress => &[
+            ("n", "search"),
+            ("↵", "replay"),
+            ("b", "binaries"),
+            ("p", "promote"),
+            ("o", "input"),
             ("?", "keys"),
             ("esc", "back"),
         ],
@@ -292,6 +302,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ("r", "Refresh workspace"),
         ],
         Screen::Problem => vec![
+            ("S", "Open stress failures"),
             ("t / T", "Run all / failed tests"),
             ("Enter", "Run selected test"),
             ("R", "Rerun failed sessions"),
@@ -310,6 +321,16 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                     "Back to workspace"
                 },
             ),
+        ],
+        Screen::Stress => vec![
+            ("n", "New stress search"),
+            ("Enter / b", "Replay / use retained programs"),
+            ("p", "Confirm promotion to test"),
+            ("o", "Open saved / minimized input"),
+            ("Tab", "Switch input pane focus"),
+            ("PgUp / PgDn", "Scroll saved input"),
+            ("Ctrl-C / x", "Cancel; repeat to kill"),
+            ("Esc", "Close input / back to Problem"),
         ],
         Screen::Live => vec![
             ("Ctrl-C / x", "Cancel; repeat to kill"),
@@ -399,6 +420,7 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         Screen::Workspace => workspace(state, frame, body, theme),
         Screen::Problem => problem(state, frame, body, theme),
         Screen::Live => live(state, frame, body, theme),
+        Screen::Stress => super::stress::render(&state.stress, frame, body, theme),
     }
     let pane_area = if state.screen == Screen::Live {
         Rect::new(
@@ -1247,6 +1269,19 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend, style::Color};
 
+    #[test]
+    fn pane_proportions_fit_the_widest_terminal() {
+        let area = Rect::new(0, 0, u16::MAX, 3);
+        let (left, right) = panes(area);
+        assert_eq!(left.width, 26_214);
+        assert_eq!(right.x, 26_213);
+        assert_eq!(right.right(), u16::MAX);
+        let (left, right) = wide_panes(area);
+        assert_eq!(left.width, 39_321);
+        assert_eq!(right.x, 39_320);
+        assert_eq!(right.right(), u16::MAX);
+    }
+
     fn press(state: &mut State, code: KeyCode) {
         update(state, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)));
     }
@@ -1880,6 +1915,7 @@ mod tests {
                 Screen::Workspace => ["Open problem / fold contest", "Fold contest"],
                 Screen::Problem => ["Run all / failed tests", "Run selected test"],
                 Screen::Live => ["Cancel; repeat to kill", "Back to workspace"],
+                Screen::Stress => ["New stress search", "Confirm promotion to test"],
             };
             let columns = labels.map(|label| {
                 let line = text.lines().find(|line| line.contains(label)).unwrap();
@@ -1916,6 +1952,9 @@ mod tests {
                         }
                         Screen::Problem => ["Tests 1", " SC  ", "12.5/100", "Detail"],
                         Screen::Live => ["running", "Runs", "checking", "exit 0"],
+                        Screen::Stress => {
+                            ["Saved failures", "Failure details", "new search", "replay"]
+                        }
                     } {
                         assert!(text.contains(expected), "missing {expected}: {text}");
                     }
