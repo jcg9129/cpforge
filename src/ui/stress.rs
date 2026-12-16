@@ -477,7 +477,6 @@ pub fn promote(problem: String, id: String) -> Request {
             "add".into(),
             "--from-stress".into(),
             id.into(),
-            "--json".into(),
         ],
     }
 }

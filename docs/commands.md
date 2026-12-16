@@ -121,7 +121,8 @@ cpf test disable <id>
 `add` copies a custom input and optional answer; either may be `-` for
 stdin, but not both. Omitted answer means no reference answer. `--input`
 is required except with `--from-stress`, which conflicts with both input
-and answer and promotes saved failure evidence. `--group` assigns a declared
+and answer and promotes saved failure evidence. On success `add` prints the new
+test id on stdout. `--group` assigns a declared
 scoring group; it is available on `add`, including promotion, only.
 
 `register` records existing files without copying them. Paths are relative
@@ -558,11 +559,11 @@ failed. Reads use the contract's saved-failure layout, are capped
 at 1 MiB per file and escape controls and invalid UTF-8. Tab changes pane focus;
 PageUp/PageDown scroll. Esc closes the input, then returns to Problem.
 
-`p` confirms the failure id before requesting
-`test add --from-stress ID --json`. The current CLI refuses machine output for
-catalog mutations, so this refusal is shown inline; the UI does not substitute
-a different command or invent a successful JSON document. A reported successful
-promotion refreshes Problem and records its new test id in the session.
+`p` confirms the failure id, then runs `test add --from-stress ID` with its
+output captured (bounded, escaped). On exit 0 the single test id it prints is
+shown and recorded for the session, and Problem refreshes; any other exit shows
+the status and first stderr line inline. Schema 1 has no failure-to-test link,
+so promotion history from earlier sessions is shown as unknown.
 Windows job refusals (exit 10) are also shown inline. Cancellation, repeated
 cancellation, cut-stream report recovery, `L`, `?` and quitting use the same
 rules as test jobs. Esc leaves an active stress job running.

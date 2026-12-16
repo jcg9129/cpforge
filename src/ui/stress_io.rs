@@ -8,8 +8,33 @@ use toml_edit::DocumentMut;
 
 use super::{Failure, Final, Input, Listing, Loaded, Work, doc, number, small};
 use crate::ui::details::{CAP, Capture};
-use crate::ui::runner::{ProcessRunner, Request, document_until};
+use crate::ui::runner::{Captured, ProcessRunner, Request, capture_until, document_until};
 
+pub(super) fn promoted(captured: Captured) -> doc::Result<String> {
+    if let Some(error) = captured.error {
+        return Err(error);
+    }
+    let first = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(doc::clean)
+    };
+    if captured.code != Some(0) {
+        let reason = first(&captured.stderr).unwrap_or_else(|| "no message".into());
+        return Err(match captured.code {
+            Some(code) => format!("exit {code}: {reason}"),
+            None => format!("terminated: {reason}"),
+        });
+    }
+    let stdout = String::from_utf8_lossy(&captured.stdout);
+    let mut lines = stdout.lines().filter(|line| !line.trim().is_empty());
+    match (lines.next().map(str::trim), lines.next()) {
+        (Some(id), None) if crate::names::Identifier::new(id).is_ok() => Ok(id.to_owned()),
+        _ => Err("cpf test add did not print a single test id".into()),
+    }
+}
 fn refusal(v: &Value) -> doc::Result<()> {
     if v["document"] == "error" {
         doc::envelope(v, "error")?;
@@ -379,13 +404,10 @@ pub fn execute(runner: &ProcessRunner, work: Work, stop: &AtomicBool) -> Loaded 
             }
         }
         Work::Promote { problem, id } => {
-            let result = document_until(runner, super::promote(problem.clone(), id.clone()), stop).and_then(|bytes| {
-                let value = crate::report::wire::read::read_json(&bytes).map_err(|e| e.to_string())?;
-                refusal(&value)?;
-                // Schema 1 has no successful test-add document. The current CLI
-                // refuses --json; never parse human stdout or invent a document.
-                Err("cpf did not return a documented test-add result; refresh tests to inspect the catalog".into())
-            });
+            // `test add` has no machine document; on success it prints only the
+            // new test id on stdout. Validate it as an identifier, never guess.
+            let result = capture_until(runner, super::promote(problem.clone(), id.clone()), stop)
+                .and_then(promoted);
             Loaded::Promoted {
                 problem,
                 id,

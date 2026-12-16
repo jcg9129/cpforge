@@ -196,7 +196,7 @@ fn clap_defaults_argv_and_search_validation() {
     }
     assert_eq!(
         promote("local:p".into(), ID.into()).args,
-        ["test", "add", "--from-stress", ID, "--json"].map(OsString::from)
+        ["test", "add", "--from-stress", ID].map(OsString::from)
     );
 }
 #[test]
@@ -656,4 +656,26 @@ fn stress_panes_fit_the_widest_terminal() {
     let buffer = terminal.backend().buffer();
     assert_eq!(buffer.content[26_214].symbol(), "┌");
     assert_eq!(buffer.content[usize::from(width) - 1].symbol(), "┐");
+}
+
+#[test]
+fn promotion_reads_the_printed_test_id_and_reports_failures() {
+    use crate::ui::runner::Captured;
+    let captured = |code, stdout: &str, stderr: &str| Captured {
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+        code,
+        ..Captured::default()
+    };
+    assert_eq!(
+        super::io::promoted(captured(Some(0), "stress-1\n", "")).unwrap(),
+        "stress-1"
+    );
+    assert!(super::io::promoted(captured(Some(0), "", "")).is_err());
+    assert!(super::io::promoted(captured(Some(0), "a\nb\n", "")).is_err());
+    assert!(super::io::promoted(captured(Some(0), "not an id!\n", "")).is_err());
+    let refused =
+        super::io::promoted(captured(Some(8), "", "cpf: error: \x1b[31mbad\n")).unwrap_err();
+    assert!(refused.starts_with("exit 8: cpf: error:"));
+    assert!(!refused.contains('\x1b'));
 }
