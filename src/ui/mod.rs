@@ -272,26 +272,35 @@ fn app(
                         }
                     }
                 }
-                Effect::SuspendForEditor(path) => {
+                Effect::Suspend(foreground) => {
                     restore();
-                    let result = runner
-                        .edit(&path)
-                        .map_err(|e| e.to_string())
-                        .and_then(|status| {
-                            if status.success() {
-                                Ok(())
-                            } else {
-                                Err(format!("Editor exited {status}"))
-                            }
-                        });
-                    // Ctrl-C in the foreground editor also reaches the UI.
+                    let (result, note) = match foreground {
+                        runner::Foreground::Editor(path) => (
+                            runner
+                                .edit(&path)
+                                .map_err(|e| e.to_string())
+                                .and_then(|status| {
+                                    if status.success() {
+                                        Ok(())
+                                    } else {
+                                        Err(format!("Editor exited {status}"))
+                                    }
+                                }),
+                            "Editor returned; reloading status…",
+                        ),
+                        runner::Foreground::Console(request) => (
+                            runner.console(request).map_err(|e| e.to_string()),
+                            "Console run returned; reloading status…",
+                        ),
+                    };
+                    // Ctrl-C in the foreground child also reaches the UI.
                     #[cfg(unix)]
                     SIGNALS.interrupt.store(false, Ordering::Relaxed);
-                    // Restore the UI even when the editor failed to launch.
+                    // Restore the UI even when the child failed to launch.
                     enable_raw_mode()?;
                     crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide)?;
                     terminal.clear()?;
-                    let _ = messages.send(Msg::Edited(result));
+                    let _ = messages.send(Msg::Returned { result, note });
                 }
                 Effect::Cancel => {
                     if let Some(job) = &job {

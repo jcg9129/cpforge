@@ -1,7 +1,7 @@
 //! Subprocess boundary: inherited environment, explicit argv, independent drains.
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -17,6 +17,12 @@ const LINE_CAP: usize = 136 * 1024 * 1024 + 28;
 pub struct Request {
     pub problem: Option<String>,
     pub args: Vec<OsString>,
+}
+
+#[derive(Debug)]
+pub enum Foreground {
+    Editor(PathBuf),
+    Console(Request),
 }
 impl Request {
     pub fn document(command: &str, problem: Option<String>) -> Self {
@@ -78,9 +84,12 @@ pub struct ProcessRunner {
     pub config: Option<PathBuf>,
 }
 impl ProcessRunner {
-    fn command(&self, request: Request) -> io::Result<Command> {
+    fn command(&self, request: Request, captured: bool) -> io::Result<Command> {
         let mut command = Command::new(std::env::current_exe()?);
-        command.current_dir(&self.cwd).args(["--color", "never"]);
+        command.current_dir(&self.cwd);
+        if captured {
+            command.args(["--color", "never"]);
+        }
         if let Some(problem) = request.problem {
             command.arg("--problem").arg(problem);
         }
@@ -93,7 +102,7 @@ impl ProcessRunner {
 }
 impl JobRunner for ProcessRunner {
     fn start(&self, request: Request, events: mpsc::Sender<RunnerEvent>) -> io::Result<RunningJob> {
-        spawn(self.command(request)?, events)
+        spawn(self.command(request, true)?, events)
     }
 }
 
@@ -513,7 +522,7 @@ pub fn capture_until(
     request: Request,
     stop: &std::sync::atomic::AtomicBool,
 ) -> Result<Captured, String> {
-    let mut command = runner.command(request).map_err(|e| e.to_string())?;
+    let mut command = runner.command(request, true).map_err(|e| e.to_string())?;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -588,6 +597,28 @@ pub fn editor_argv(visual: Option<&str>, editor: Option<&str>, windows: bool) ->
         .collect()
 }
 impl ProcessRunner {
+    /// Keep the UI's foreground process group so terminal SIGINT reaches cpf.
+    /// Unlike captured jobs, console runs retain the user's color arguments.
+    pub fn console(&self, request: Request) -> io::Result<()> {
+        let status = self
+            .command(request, false)?
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()?;
+        let code = status.code();
+        #[cfg(unix)]
+        let code = {
+            use std::os::unix::process::ExitStatusExt;
+            code.or_else(|| status.signal().map(|signal| 128 + signal))
+        };
+        console_return(
+            code.unwrap_or(1),
+            &mut io::stdin().lock(),
+            &mut io::stderr(),
+        )
+    }
+
     /// Foreground terminal inheritance is deliberate: the UI has restored the
     /// terminal before entering this boundary and waits only for this child.
     pub fn edit(&self, path: &std::path::Path) -> io::Result<ExitStatus> {
@@ -605,9 +636,60 @@ impl ProcessRunner {
     }
 }
 
+fn console_return(code: i32, input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()> {
+    writeln!(output, "[exit {code} — press Enter to return]")?;
+    output.flush()?;
+    let mut line = String::new();
+    loop {
+        match input.read_line(&mut line) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => return result.map(|_| ()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod editor_tests {
     use super::*;
+    #[test]
+    fn console_arguments_keep_color_and_pause_after_nonzero_exit() {
+        let runner = ProcessRunner {
+            cwd: PathBuf::from("workspace"),
+            config: Some(PathBuf::from("settings.toml")),
+        };
+        let cases: [&[&str]; 2] = [&["run"], &["run", "--color", "always"]];
+        for args in cases {
+            let command = runner
+                .command(
+                    Request {
+                        problem: Some("local:p".into()),
+                        args: args.iter().copied().map(OsString::from).collect(),
+                    },
+                    false,
+                )
+                .unwrap();
+            let expected = ["--problem", "local:p", "--config", "settings.toml"]
+                .into_iter()
+                .chain(args.iter().copied())
+                .map(OsString::from)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                command.get_args().map(OsString::from).collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(command.get_current_dir(), Some(runner.cwd.as_path()));
+            assert_eq!(command.get_envs().count(), 0);
+        }
+        let mut input = io::Cursor::new(b"\nnext input\n");
+        let mut output = Vec::new();
+        console_return(10, &mut input, &mut output).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "[exit 10 — press Enter to return]\n"
+        );
+        assert_eq!(input.position(), 1);
+    }
+
     #[test]
     fn resolves_priority_fallback_arguments_and_literal_shell_characters() {
         for (visual, editor, windows, expected) in [
@@ -646,7 +728,10 @@ mod tests {
             config: Some(PathBuf::from("settings.toml")),
         };
         let command = runner
-            .command(Request::tests("local:p".into(), &["case;literal".into()]))
+            .command(
+                Request::tests("local:p".into(), &["case;literal".into()]),
+                true,
+            )
             .unwrap();
         let args: Vec<_> = command.get_args().map(OsString::from).collect();
         assert_eq!(

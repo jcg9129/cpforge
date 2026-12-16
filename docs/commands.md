@@ -413,6 +413,8 @@ Cancellation sends SIGINT on Unix, then SIGKILL; Windows terminates the child
 Live rows show run classes and measured time, with a checking state after a
 successful solution run. Verdicts come from the final report. The completed
 job returns to Problem and preserves the selected test by id if it still exists.
+If a historical report was opened while the job ran, it stays visible with its
+historical marker; the footer still announces the completed job.
 The footer shows the job id, verdict summary and elapsed time. Sequence gaps,
 drops and cut streams are marked; after a cut stream the UI tries the job's
 persisted `report.json`. Newer streams use only a schema-1 final report.
@@ -476,8 +478,11 @@ split arguments; there is no expansion and no shell invocation. Esc closes
 the input. `ui` is refused.
 
 Compatible `test`, `build` and `stress` jobs use the live screen with plain
-`--events`. `--json` and output-event modes are refused there. Raw `run` is
-refused because its public CLI has no event mode. Other commands display a
+`--events`. `--json` and output-event modes are refused there. `run` suspends
+the UI like the editor and runs in the foreground with inherited terminal I/O.
+It keeps the user's `--color` arguments. Ctrl-C reaches the foreground child;
+after it exits, `[exit N — press Enter to return]` waits for Enter before the
+UI re-enters and redraws. Other commands display a
 scrollable result pane with the exit code, stdout and stderr, each bounded at
 1 MiB; truncation is labelled and controls/non-UTF-8 bytes are escaped.
 Up/Down or PageUp/PageDown scroll, and Esc returns to the preceding screen.
@@ -491,7 +496,7 @@ the palette shows their exact argv and requires the same confirmation.
 PageUp/PageDown scroll the argv and plan, and Esc cancels. Read-only archive,
 clean and quarantine plans can be run directly. Every invocation uses the
 runner, inherited working directory/environment, the UI configuration when
-supplied, and `--color never`.
+supplied. Captured commands also use `--color never`.
 
 
 # Interactive tests

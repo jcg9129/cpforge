@@ -1,7 +1,7 @@
 //! Clap-derived completion, literal argv parsing and explicit confirmation.
 use super::{
     documents::{self as doc, Result},
-    runner::{Captured, Request},
+    runner::{Captured, Foreground, Request},
     state::{Effect, Screen, State},
     theme::Theme,
 };
@@ -167,6 +167,7 @@ pub fn complete(input: &str) -> Vec<Completion> {
 pub struct Prepared {
     pub argv: Vec<String>,
     pub job: bool,
+    pub console: bool,
     pub destructive: bool,
     pub plan: Option<Vec<String>>,
 }
@@ -184,9 +185,7 @@ pub fn prepare(input: &str) -> Result<Prepared> {
     if name == "ui" {
         return Err("The palette cannot start ui recursively".into());
     }
-    if name == "run" {
-        return Err("Raw run has no --events mode; the live screen cannot read it".into());
-    }
+    let console = name == "run";
     let job = matches!(name, "test" | "build" | "stress") && command.subcommand().is_none();
     if job {
         if argv.iter().any(|arg| {
@@ -247,6 +246,7 @@ pub fn prepare(input: &str) -> Result<Prepared> {
     Ok(Prepared {
         argv,
         job,
+        console,
         destructive,
         plan,
     })
@@ -319,12 +319,18 @@ fn execute(state: &mut State, prepared: Prepared) -> Vec<Effect> {
     state.palette.pending = None;
     state.submission = None;
     state.logs = false;
-    if prepared.job {
+    if prepared.job || prepared.console {
         if state.active || state.busy {
             state.note = "A job or operation is already running".into();
             return Vec::new();
         }
         state.history.shown = None;
+        if prepared.console {
+            state.busy = true;
+            return vec![Effect::Suspend(Foreground::Console(request(
+                &prepared.argv,
+            )))];
+        }
         return state.start_tests(request(&prepared.argv), &[]);
     }
     if state.screen != Screen::PaletteResult {
@@ -766,7 +772,9 @@ mod tests {
     #[test]
     fn jobs_modes_recursive_ui_and_destructive_plans() {
         assert!(prepare("ui").is_err());
-        assert!(prepare("run").is_err());
+        let console = prepare("run --color always").unwrap();
+        assert!(console.console && !console.job);
+        assert_eq!(console.argv, ["run", "--color", "always"]);
         assert!(prepare("test --json").is_err());
         assert!(prepare("test --events=output").is_err());
         assert!(prepare("test").unwrap().argv.contains(&"--events".into()));
@@ -788,6 +796,42 @@ mod tests {
         for input in ["prune", "cache clear"] {
             let p = prepare(input).unwrap();
             assert!(p.destructive && p.plan.is_none());
+        }
+    }
+    #[test]
+    fn console_runs_suspend_without_events_and_refuse_overlapping_jobs() {
+        for (active, busy) in [(false, false), (true, false), (false, true)] {
+            let mut state = State::new(true);
+            state.screen = Screen::Problem;
+            state.active = active;
+            state.busy = busy;
+            open(&mut state);
+            state.palette.input = "--problem local:p run --color always".into();
+            let effects = press(&mut state, KeyCode::Enter);
+            if active || busy {
+                assert!(effects.is_empty());
+                assert!(state.note.contains("already running"));
+            } else {
+                assert!(
+                    matches!(effects.as_slice(), [Effect::Suspend(Foreground::Console(request))]
+                    if request.args == ["--problem", "local:p", "run", "--color", "always"].map(OsString::from))
+                );
+                assert!(state.busy && !state.active && !state.palette.running);
+                assert_eq!(state.screen, Screen::Problem);
+                let effects = super::super::state::update(
+                    &mut state,
+                    super::super::state::Msg::Returned {
+                        result: Ok(()),
+                        note: "Console run returned; reloading status…",
+                    },
+                );
+                assert!(!state.busy && state.dirty);
+                assert!(
+                    effects
+                        .iter()
+                        .any(|effect| matches!(effect, Effect::LoadWorkspace))
+                );
+            }
         }
     }
     #[test]
