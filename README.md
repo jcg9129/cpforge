@@ -72,7 +72,7 @@ completed work, planned milestones and known caveats.
 
 ## Build and test
 
-Requires Rust 1.85 or later (edition 2024) and the platform's native linker.
+Requires Rust 1.88 or later (edition 2024) and the platform's native linker.
 From the repository root:
 
 ```sh

@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 name = "cpforge"
 version = "0.1.1"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 publish = false
 exclude = ["tests/fixtures/testlib/**"]
 description = "A command-line workspace for competitive programming"
@@ -37,6 +37,9 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "net", 
 # Keep normalization and case folding on the same Unicode data release.
 icu_normalizer = { version = "=2.0.0", default-features = false, features = ["compiled_data"] }
 icu_casemap = "=2.0.0"
+# Terminal interface (`cpf ui`); crossterm comes through `ratatui::crossterm`.
+# 0.30.2 declares MSRV 1.88.
+ratatui = { version = "=0.30.2", optional = true, default-features = false, features = ["crossterm", "layout-cache", "underline-color"] }
 
 [target.'cfg(not(windows))'.dependencies]
 trash = { version = "=5.2.9", features = ["coinit_apartmentthreaded", "chrono"] }
@@ -48,6 +51,9 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Console", "Win32_System_Time", "Win32_System_SystemInformation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
+default = ["ui"]
+# The full-screen terminal interface, `cpf ui`.
+ui = ["dep:ratatui"]
 # Deterministic failure injection for storage integration tests; never enabled by default.
 storage-test-hooks = []
 # Local TLS roots and address overrides for HTTP fixtures only.
