@@ -20,6 +20,7 @@ pub enum Screen {
     Comparison,
     PaletteResult,
     Stress,
+    Transcript,
 }
 #[derive(Clone, Debug)]
 pub enum WorkspaceRow {
@@ -39,6 +40,8 @@ pub struct Live {
     pub reader: Reader,
     pub job: String,
     pub problem: String,
+    // Only this child's stream can associate a refusal with its request.
+    pub refusal_seen: bool,
     pub rows: BTreeMap<String, LiveRow>,
     pub runs: BTreeMap<String, (String, String)>,
     pub done: u32,
@@ -47,6 +50,7 @@ pub struct Live {
 }
 #[derive(Debug)]
 pub struct State {
+    pub timeline: Box<super::transcript_state::Timeline>,
     pub screen: Screen,
     pub problems: Vec<Problem>,
     pub reports: BTreeMap<String, Box<Report>>,
@@ -92,6 +96,7 @@ pub struct State {
 impl State {
     pub fn new(no_color: bool) -> Self {
         Self {
+            timeline: Box::default(),
             screen: Screen::Workspace,
             problems: Vec::new(),
             reports: BTreeMap::new(),
@@ -259,7 +264,7 @@ impl State {
         };
     }
     fn load_detail(&mut self) -> Option<Effect> {
-        if self.quit || self.screen != Screen::Problem {
+        if self.quit || self.screen != Screen::Problem || self.tab == 4 {
             return None;
         }
         let key = self.detail_key()?;
@@ -326,6 +331,10 @@ pub enum Loaded {
     History(Box<super::history::Loaded>),
     Palette(Box<super::palette::Loaded>),
     Stress(Box<super::stress::Loaded>),
+    Transcript {
+        key: String,
+        data: Box<super::transcript::Data>,
+    },
     EditorPath(doc::Result<PathBuf>),
     Detail {
         key: String,
@@ -356,6 +365,11 @@ pub enum Effect {
     History(super::history::Work),
     Palette(super::palette::Work),
     Stress(Box<super::stress::Work>),
+    LoadTranscript {
+        key: String,
+        job: String,
+        session: Box<super::transcript::Session>,
+    },
     LoadEditorPath(String),
     Suspend(Foreground),
     Submit(String),
@@ -377,6 +391,9 @@ pub enum Effect {
 pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
     let mut effects = update_inner(state, msg);
     effects.extend(super::history::effects(state));
+    if let Some(effect) = super::transcript_state::after_update(state) {
+        effects.push(effect);
+    }
     if let Some(effect) = state.load_detail() {
         effects.push(effect);
     }
@@ -412,6 +429,10 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
                 Loaded::History(loaded) => super::history::loaded(state, *loaded),
                 Loaded::Palette(loaded) => super::palette::loaded(state, *loaded),
                 Loaded::Stress(loaded) => super::stress::loaded(state, *loaded),
+                Loaded::Transcript { key, data } => {
+                    state.timeline.accept(key, data);
+                    Vec::new()
+                }
                 Loaded::EditorPath(result) => {
                     if !state.editor_pending || state.quit {
                         return Vec::new();
@@ -591,6 +612,7 @@ fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
             }
         }
         Event::Report(report) => {
+            state.live.refusal_seen = report.verdict == "refused";
             let id = if report.problem.is_empty() {
                 state.live.problem.clone()
             } else {
@@ -695,8 +717,19 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
     {
         return effects;
     }
+    if state.screen == Screen::Transcript
+        && let Some(effects) = super::transcript_state::key(state, code)
+    {
+        return effects;
+    }
     match code {
         KeyCode::Char('S') if state.screen == Screen::Problem => return super::stress::open(state),
+        KeyCode::Char('I') if state.screen == Screen::Problem => {
+            return super::transcript_state::open(state);
+        }
+        KeyCode::Esc if state.screen == Screen::Live && state.timeline.awaiting_playback => {
+            state.screen = Screen::Transcript;
+        }
         KeyCode::Char('L') => {
             state.logs = !state.logs;
         }
@@ -704,7 +737,14 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
             state.detail_focused = !state.detail_focused;
         }
         KeyCode::Char('[' | ']') if state.screen == Screen::Problem => {
-            state.tab = (state.tab + if code == KeyCode::Char(']') { 1 } else { 3 }) % 4;
+            let count = super::transcript_state::tab_count(state);
+            state.tab = (state.tab
+                + if code == KeyCode::Char(']') {
+                    1
+                } else {
+                    count - 1
+                })
+                % count;
             state.detail_scroll = 0;
             state.detail_horizontal = 0;
         }

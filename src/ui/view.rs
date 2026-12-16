@@ -116,7 +116,7 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let problem = match state.screen {
         Screen::Workspace => None,
         Screen::History | Screen::Comparison | Screen::PaletteResult => None,
-        Screen::Problem | Screen::Stress => state
+        Screen::Problem | Screen::Stress | Screen::Transcript => state
             .problems
             .iter()
             .find(|p| Some(&p.id) == state.problem.as_ref()),
@@ -232,6 +232,7 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
             ("H", "history"),
             (":/^P", "palette"),
             ("S", "stress"),
+            ("I", "timeline"),
             ("t", "test"),
             ("T", "failed only"),
             ("e", "edit"),
@@ -258,6 +259,7 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
             ("?", "keys"),
             ("q", "quit"),
         ],
+        Screen::Transcript => super::transcript_view::KEYS,
     }
 }
 fn footer(screen: Screen, width: u16, theme: Theme) -> Line<'static> {
@@ -303,6 +305,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         ],
         Screen::Problem => vec![
             ("S", "Open stress failures"),
+            ("I", "Open retained transcript timeline"),
             ("t / T", "Run all / failed tests"),
             ("Enter", "Run selected test"),
             ("R", "Rerun failed sessions"),
@@ -336,6 +339,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ("Ctrl-C / x", "Cancel; repeat to kill"),
             ("Esc", "Back to workspace"),
         ],
+        Screen::Transcript => super::transcript_view::help(),
     };
     if matches!(state.screen, Screen::Workspace | Screen::Problem) {
         entries.push(("H", "Open job History"));
@@ -421,6 +425,7 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         Screen::Problem => problem(state, frame, body, theme),
         Screen::Live => live(state, frame, body, theme),
         Screen::Stress => super::stress::render(&state.stress, frame, body, theme),
+        Screen::Transcript => super::transcript_view::view(state, frame, body, theme),
     }
     let pane_area = if state.screen == Screen::Live {
         Rect::new(
@@ -837,10 +842,14 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         );
         return;
     };
+    if state.tab == 4 {
+        super::transcript_view::summary(state, frame, right, theme);
+        return;
+    }
     let title = format!(
         " Detail · {} · [{}] ",
         doc::clean(&test.id),
-        details::TABS[state.tab]
+        super::transcript_state::tab_name(state)
     );
     let reason = if test.reason.is_empty() {
         fmt::human(&test.verdict)
@@ -1916,6 +1925,7 @@ mod tests {
                 Screen::Problem => ["Run all / failed tests", "Run selected test"],
                 Screen::Live => ["Cancel; repeat to kill", "Back to workspace"],
                 Screen::Stress => ["New stress search", "Confirm promotion to test"],
+                Screen::Transcript => ["First / last event", "Next / previous gap or marker"],
             };
             let columns = labels.map(|label| {
                 let line = text.lines().find(|line| line.contains(label)).unwrap();
@@ -1955,6 +1965,7 @@ mod tests {
                         Screen::Stress => {
                             ["Saved failures", "Failure details", "new search", "replay"]
                         }
+                        Screen::Transcript => ["Transcript", "SOLUTION", "INTERACTOR", "Playback"],
                     } {
                         assert!(text.contains(expected), "missing {expected}: {text}");
                     }

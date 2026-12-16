@@ -10,6 +10,9 @@ mod runner;
 mod state;
 mod stress;
 mod theme;
+mod transcript;
+mod transcript_state;
+mod transcript_view;
 mod view;
 
 use std::io::{self, IsTerminal, Read};
@@ -322,6 +325,10 @@ fn app(
                             Effect::Stress(work) => {
                                 Loaded::Stress(Box::new(stress::execute(&runner, *work, &stop)))
                             }
+                            Effect::LoadTranscript { key, job, session } => Loaded::Transcript {
+                                key,
+                                data: Box::new(transcript::Data::load(&runner.cwd, &job, &session)),
+                            },
                             Effect::LoadEditorPath(problem) => {
                                 Loaded::EditorPath(editor_path(&runner, &problem, &stop))
                             }
