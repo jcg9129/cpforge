@@ -1707,7 +1707,8 @@ mod tests {
                             }));
                         }
                     }
-                    let selected_row = 3 + selected;
+                    // Header line and pane border; ungrouped tests have no heading row.
+                    let selected_row = 2 + selected;
                     let buffer = terminal.backend().buffer();
                     let row_start = selected_row * usize::from(width) + 1;
                     let first = &buffer.content[row_start];
