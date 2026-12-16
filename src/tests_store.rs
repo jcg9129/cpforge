@@ -618,7 +618,7 @@ impl TestStore {
         }
     }
 
-    fn catalog_path(&self) -> PathBuf {
+    pub(crate) fn catalog_path(&self) -> PathBuf {
         self.directory.join("tests.toml")
     }
 

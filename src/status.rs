@@ -454,51 +454,12 @@ fn problem_status(
         .and_then(|check| {
             let Some(check) = check else { return Ok(None) };
             let compare = &target.as_ref().ok_or("target unavailable")?.compare.value;
-            // Ordinary problems need no report: nonempty selections use the
-            // same roles, and the fact's tests hash identifies an empty one.
-            let selection_dependent = check.judge_selection_dependent();
-            let ids = if selection_dependent {
-                let fact = result.fact.as_ref().ok_or("no fact selection")?;
-                let report = crate::report::wire::read::read_job_report(
-                    &root
-                        .join(".cpforge")
-                        .join("runs")
-                        .join(fact.job.as_str())
-                        .join("report.json"),
-                )?;
-                if report["job"]["id"] != fact.job.as_str()
-                    || report["problem"]["identity"] != problem.identity.to_string()
-                    || !matches!(report["command"].as_str(), Some("test" | "submit_prep"))
-                {
-                    return Err("report does not identify the fact's test job".into());
-                }
-                report["tests"]
-                    .as_array()
-                    .ok_or("invalid report selection")?
-                    .iter()
-                    .map(|test| {
-                        let id = test["id"].as_str().ok_or("invalid report test id")?;
-                        if !check.catalog_order.iter().any(|current| current == id) {
-                            return Err("report test no longer in catalog");
-                        }
-                        crate::names::Identifier::new(id).map_err(|_| "invalid report test id")
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(str::to_owned)?
-            } else {
-                Vec::new()
-            };
-            let selected = if selection_dependent {
-                check.selected(&ids)
-            } else if let Some(fact) = &result.fact {
-                if fact.tests == tests_fingerprint(&[]).map_err(|e| e.to_string())? {
-                    check.selected(&[])
-                } else {
-                    check.clone()
-                }
-            } else {
-                check.clone()
-            };
+            let selected = fingerprint_check(
+                check,
+                result.fact.as_ref(),
+                root,
+                &problem.identity.to_string(),
+            )?;
             facts::fingerprint::current_judge_fingerprint(Some(&selected), &problem.dir, compare)
                 .map_err(|e| e.to_string())
         });
@@ -542,7 +503,7 @@ fn judge_comparison(
     }
 }
 
-fn relative(text: &str) -> Result<PathBuf, Error> {
+pub(crate) fn relative(text: &str) -> Result<PathBuf, Error> {
     if text.is_empty()
         || text.contains(['\\', '\0'])
         || text.split('/').any(|p| {
@@ -592,6 +553,66 @@ fn inventory(
     Ok(())
 }
 
+/// The last fact's selection determines which role bytes status fingerprints.
+pub(crate) fn fingerprint_check(
+    check: &crate::config::CheckConfig,
+    fact: Option<&facts::FactRecord>,
+    root: &Path,
+    identity: &str,
+) -> Result<crate::config::CheckConfig, String> {
+    let selection_dependent = check.judge_selection_dependent();
+    let ids = if selection_dependent {
+        let fact = fact.ok_or("no fact selection")?;
+        let report = crate::report::wire::read::read_job_report(
+            &root
+                .join(".cpforge")
+                .join("runs")
+                .join(fact.job.as_str())
+                .join("report.json"),
+        )?;
+        if report["job"]["id"] != fact.job.as_str()
+            || report["problem"]["identity"] != identity
+            || !matches!(report["command"].as_str(), Some("test" | "submit_prep"))
+        {
+            return Err("report does not identify the fact's test job".into());
+        }
+        report["tests"]
+            .as_array()
+            .ok_or("invalid report selection")?
+            .iter()
+            .map(|test| {
+                let id = test["id"].as_str().ok_or("invalid report test id")?;
+                if !check.catalog_order.iter().any(|current| current == id) {
+                    return Err("report test no longer in catalog");
+                }
+                crate::names::Identifier::new(id).map_err(|_| "invalid report test id")
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(str::to_owned)?
+    } else {
+        Vec::new()
+    };
+    let selected = if selection_dependent {
+        check.selected(&ids)
+    } else if let Some(fact) = fact {
+        if fact.tests == tests_fingerprint(&[]).map_err(|e| e.to_string())? {
+            check.selected(&[])
+        } else {
+            check.clone()
+        }
+    } else {
+        check.clone()
+    };
+    Ok(selected)
+}
+
+/// Shared enabled catalog selection for status fingerprints and watch inputs.
+pub(crate) fn fingerprint_tests(
+    catalog: &crate::tests_store::Catalog,
+) -> impl Iterator<Item = &crate::tests_store::TestEntry> {
+    catalog.entries.iter().filter(|entry| entry.enabled)
+}
+
 pub(crate) fn current_fingerprints(
     dir: &Path,
     target: &TargetPlan,
@@ -617,14 +638,15 @@ pub(crate) fn current_fingerprints(
         source_fingerprint(&files, target).map_err(|e| e.to_string())?
     };
     let mut tests = Vec::new();
-    for entry in store.catalog()?.entries.into_iter().filter(|e| e.enabled) {
+    let catalog = store.catalog()?;
+    for entry in fingerprint_tests(&catalog) {
         let input = dir.join(relative(&entry.input).map_err(|e| e.to_string())?);
         let open = |path: &Path| crate::tests_store::open_regular(path).map_err(|e| e.to_string());
         let len = open(&input)?.metadata().map_err(|e| e.to_string())?.len();
-        let answer = match entry.answer {
+        let answer = match &entry.answer {
             Answer::Absent => FrozenAnswer::Absent,
             Answer::Named(path) => {
-                let path = dir.join(relative(&path).map_err(|e| e.to_string())?);
+                let path = dir.join(relative(path).map_err(|e| e.to_string())?);
                 let len = open(&path)?.metadata().map_err(|e| e.to_string())?.len();
                 FrozenAnswer::Present {
                     path,
@@ -634,7 +656,7 @@ pub(crate) fn current_fingerprints(
             }
         };
         tests.push(FrozenTest {
-            id: entry.id,
+            id: entry.id.clone(),
             origin: entry.origin,
             input: FrozenFile {
                 path: input,

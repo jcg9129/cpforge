@@ -62,6 +62,7 @@ solution/interactor sessions and optional follow-up checkers. Relay sessions
 retain transcripts for failures; passing sessions remove them.
 `cpf interactor-test` checks declared good and bad solutions with the same
 judging and keeps a separate report for each solution.
+`cpf test --watch` reruns tests after input changes until Ctrl-C.
 `cpf test --rerun <job>` repeats failed sessions with their recorded seeds.
 Interactive stress runs the brute and candidate in separate sessions with the
 same input and seeds. Saved failures include transcripts and extracted `tout`;

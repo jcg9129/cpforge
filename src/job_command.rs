@@ -655,6 +655,27 @@ pub(crate) fn run_with_cache_config(
     run_job(command, problem, profile, machine, config_path, None, cache)
 }
 
+/// A watch iteration shares only the process cancellation listener; planning,
+/// admission, engine, report and persistence remain independent for every job.
+pub(crate) fn run_watch_iteration(
+    command: &TestRunCommand,
+    problem: Option<&str>,
+    profile: Option<String>,
+    config_path: Option<PathBuf>,
+    cache: crate::cli::CacheArgs,
+    cancel: CancelState,
+) -> Result<ExitCode, Error> {
+    run_job(
+        command,
+        problem,
+        profile,
+        MachineArgs::default(),
+        config_path,
+        Some(SharedInvocation { cancel, plan: None }),
+        cache,
+    )
+}
+
 struct SharedInvocation {
     cancel: CancelState,
     plan: Option<Box<InvocationPlan>>,

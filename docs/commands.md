@@ -55,7 +55,7 @@ selection hooks.
 ```text
 cpf build [--profile <name>] [--cache] [--no-cache] [--json | --events[=output]]
 cpf test [--case <id>]... [--profile <name>] [--deadline <duration>]
-         [--cache] [--no-cache] [--json | --events[=output]]
+         [--cache] [--no-cache] [--watch | --json | --events[=output]]
 cpf run [--profile <name>] [--deadline <duration>] [--cache] [--no-cache]
 ```
 
@@ -81,6 +81,31 @@ and requires `=`; `--events output` is not the value syntax. These modes
 conflict. They are supported by `build`, `test`, `cmd` and `stress`;
 `submit-prep` instead has a valueless `--events`. Cache flags and defaults
 are described under [build reuse](#build-reuse-and-cache-maintenance).
+
+`cpf test --watch` runs the selection once, then reruns after input changes
+until interrupted. It watches the same source/support files, enabled test
+inputs and answers, mapped submitted outputs, and selected judge-role files
+that `status` fingerprints, plus the discovered configuration files and test
+catalog. The watch set is recomputed after every job, so configuration can
+add inputs. Each iteration has its own job id, report and persisted result;
+its normal human output follows a rerun line:
+
+```text
+── change: problems/A/main.cpp (+0 more) ── 14:32:07
+```
+
+Polling uses metadata every 250 ms and waits for 200 ms of stability before
+reporting changes, including atomic saves and briefly missing files. Changes
+during a job leave it running and coalesce into at most one pending rerun.
+`.cpforge/`, managed build/cache output, the configured HTTP cache directory,
+and editor temporary files (`*~`, `.*.swp`, `.*.swx`, `4913`, `#*#`, `.#*`)
+are excluded. A scan exceeding 20 000 entries refuses with a watch-set-too-large
+diagnostic (8). Ctrl-C cancels an active job normally and exits the watch;
+while idle it exits immediately, with the ordinary interrupted-job status
+(Unix SIGINT, shell status 130; fallback 6). Individual test failures do not
+end the watch. `--watch` conflicts with `--json`, `--events`, `--rerun`,
+`--replay-transcript` and catalog subcommands (2). Windows uses the ordinary
+pre-admission execution refusal (10).
 
 ## Test catalog commands
 

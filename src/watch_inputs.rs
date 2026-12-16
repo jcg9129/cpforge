@@ -1,0 +1,112 @@
+//! Watch declarations from the same plans, catalog selection and role inputs
+//! that read-only status fingerprints. No untracked-file discovery.
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use crate::config::{self, DiscoveryOptions, TypedValue};
+use crate::error::Error;
+use crate::storage::{self, Record, facts};
+use crate::tests_store::{Answer, TestStore};
+
+#[derive(Debug)]
+pub(crate) struct WatchSet {
+    pub paths: BTreeSet<PathBuf>,
+    pub exclude: Vec<PathBuf>,
+    pub complete: bool,
+}
+
+pub(crate) fn load(
+    root: &Path,
+    cwd: &Path,
+    problem: &crate::selection::Problem,
+    profile: Option<String>,
+    config_path: Option<PathBuf>,
+) -> Result<WatchSet, Error> {
+    let mut request = crate::workspace_files::request(root, cwd, &problem.dir, config_path);
+    request.profile = profile;
+    let options = DiscoveryOptions {
+        config_override: request.config_path.clone(),
+        workspace_root: request.workspace_root.clone(),
+        problem_file: request.problem_file.clone(),
+        current_dir: Some(cwd.into()),
+    };
+    let sources = config::discover(&request.environment, request.platform, &options)
+        .map_err(|e| Error::Config(e.to_string()))?;
+    let mut paths: BTreeSet<_> = sources.into_iter().map(|source| source.file).collect();
+    let store = TestStore::new(problem.dir.clone());
+    paths.insert(store.catalog_path());
+    let loaded = config::load_config(&request);
+    let mut exclude = vec![root.join(".cpforge")];
+    if let Some(TypedValue::Path(path)) = loaded
+        .merged()
+        .at(&["http", "cache_dir"])
+        .and_then(|node| node.typed.as_ref())
+    {
+        exclude.push(path.clone());
+    }
+    let mut complete = true;
+    if let Ok(target) = loaded.target() {
+        // CapturedSource::from_target also drives current_source_files in status.
+        paths.extend(
+            storage::inputs::CapturedSource::from_target(&target)
+                .into_iter()
+                .map(|file| {
+                    file.problem_path
+                        .components()
+                        .iter()
+                        .fold(problem.dir.clone(), |path, component| path.join(component))
+                }),
+        );
+        if let Ok(catalog) = store.catalog() {
+            for entry in crate::status::fingerprint_tests(&catalog) {
+                paths.insert(problem.dir.join(crate::status::relative(&entry.input)?));
+                if let Answer::Named(path) = &entry.answer {
+                    paths.insert(problem.dir.join(crate::status::relative(path)?));
+                }
+            }
+            if target.output_only.is_some() {
+                paths.extend(
+                    storage::outputs::mapping(&target, &catalog)?
+                        .into_iter()
+                        .map(|(_, path)| storage::outputs::relative(&problem.dir, &path)),
+                );
+            }
+        } else {
+            complete = false;
+        }
+    } else {
+        complete = false;
+    }
+    if let Ok(Some(check)) = loaded.judging() {
+        let path = facts::fact_path(
+            problem.identity.name(),
+            &crate::names::Identifier::new(facts::SOLUTION_TARGET).expect("target id"),
+        );
+        let fact = match storage::checked_path(root, &path, false).map(facts::read_fact) {
+            Ok(Record::Valid(fact)) => Some(fact),
+            _ => None,
+        };
+        let check = crate::status::fingerprint_check(
+            check,
+            fact.as_ref(),
+            root,
+            &problem.identity.to_string(),
+        )
+        .unwrap_or_else(|_| check.clone());
+        // The current judge fingerprint uses precisely these declarations and
+        // RoleSpec::captured_paths, including support, assets and prebuilt roles.
+        for (_, spec) in storage::inputs::roles::declarations(&check) {
+            for path in spec.captured_paths() {
+                paths.insert(storage::outputs::relative(&problem.dir, &path.value));
+            }
+        }
+    }
+    Ok(WatchSet {
+        paths,
+        exclude,
+        complete,
+    })
+}
+
+#[cfg(test)]
+mod tests;

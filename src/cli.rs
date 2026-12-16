@@ -165,6 +165,9 @@ pub enum Command {
         cache: CacheArgs,
         #[command(flatten)]
         playback: TestPlaybackArgs,
+        /// Rerun tests after input changes until interrupted (human output only).
+        #[arg(long, conflicts_with_all = ["json", "events", "rerun", "replay_transcript"])]
+        watch: bool,
         /// Rerun eligible failed sessions with their recorded seeds.
         #[arg(long, value_parser = job_id, value_name = "JOB")]
         rerun: Option<String>,

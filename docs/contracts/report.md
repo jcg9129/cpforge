@@ -2472,6 +2472,20 @@ condition:
 
 ### 5.5 Per command
 
+`cpf test --watch` adds a human-only loop: run once, then poll the status
+fingerprint inputs and their configuration/catalog declarations (250 ms,
+200 ms stable debounce), recomputing the watch set after each independent
+job. Each job retains its own id, report, persistence and computed status;
+that status does not end the loop. Changes during a job never cancel it and
+coalesce into at most one pending rerun. Each rerun starts with
+`── change: <first path> (+N more) ── <local time>` and normal human job
+output. Ctrl-C cancels an active job normally, then exits; while idle it
+exits immediately. The watch returns the interrupted-job status of §5.3.
+`--watch` conflicts with `--json`, `--events`, `--rerun`,
+`--replay-transcript` and catalog subcommands (2); Windows retains the
+pre-admission refusal (10). Watch scan I/O errors or more than 20 000
+entries give 8. No schema-1 shape or event kind changes.
+
 | Command | Possible statuses (besides 2, row 2, 70) |
 |---|---|
 | `cpf build` | 0, 3, 7, 8, 10, 11, cancellation |

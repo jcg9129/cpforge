@@ -56,6 +56,9 @@ pub mod tests_store;
 pub mod transport;
 #[cfg(feature = "ui")]
 pub mod ui;
+pub mod watch;
+mod watch_command;
+mod watch_inputs;
 mod workspace;
 mod workspace_commands;
 mod workspace_files;
@@ -222,13 +225,15 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             playback,
             command,
             rerun,
+            watch,
             cases,
             profile,
             deadline,
             machine,
         }) => {
             if let Some(command) = command {
-                if rerun.is_some()
+                if watch
+                    || rerun.is_some()
                     || !cases.is_empty()
                     || profile.is_some()
                     || deadline.is_some()
@@ -245,6 +250,15 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             }
             let command = job_command::TestRunCommand::with_rerun(cases, deadline, rerun)?
                 .with_playback(playback.request());
+            if watch {
+                return watch_command::run(
+                    &command,
+                    cli.problem.as_deref(),
+                    profile,
+                    cli.config,
+                    cache,
+                );
+            }
             return job_command::run_with_cache_config(
                 &command,
                 cli.problem.as_deref(),
