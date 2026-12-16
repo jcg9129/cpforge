@@ -437,6 +437,51 @@ completed run. Retained reports supply group/subtask assignments and effective
 run deadlines. The UI does not infer verdicts or read internal workspace records.
 
 
+## Stress and shrinking
+
+Press `S` on Problem to open the saved failures from `stress ls --json`.
+The list shows failure ids, classes, sizes (when the saved manifest records
+one), seeds, creation times and retained-program availability. `test ?` means
+promotion history is unknown: schema 1 does not expose a failure-to-test link.
+Malformed and unreadable entries and command refusals appear inline.
+
+`n` opens a small search form. Tab or Up/Down selects a field, Backspace edits,
+Enter starts, and Esc closes the form. Iterations, time, seed, keep-going,
+shrinking and shrink budgets use the command's clap defaults; blank values
+remain unset and use configuration. Sizes come from `[stress.size]`; the
+command has no CLI size override. Searches run `stress --events` as jobs.
+The live display shows observed retired iterations, counts for each outcome
+class and a Sparkline of observed iterations per second over the last 60
+seconds. Effective iteration/time budgets are available in the final report,
+not in schema-1 events. Elapsed live time is measured by the UI. Gaps and drops
+mark incomplete live observations; final reports replace those counts.
+Saved failures refresh during saves and after each stress job.
+
+Enter replays the selected failure with current sources; `b` uses
+`--replay-binaries` when all programs were retained. The final report says
+whether the saved class reproduced. When a report contains shrinking, its
+view shows attempts, accepted improvements, final size and stop reason.
+Retained `shrink/<attempt>.json` summaries recover the accepted-step history;
+missing summaries are labelled. Wide panes use a step chart and narrow panes
+use bars. Shrinking is a bounded size-guided search, without a minimality claim.
+
+`o` opens the saved input and the expected/brute answer when its manifest
+records one. On the original failure of the shown shrink job it opens the
+best input, including retained staging or best-attempt files if publication
+failed. Reads use the contract's saved-failure layout, are capped
+at 1 MiB per file and escape controls and invalid UTF-8. Tab changes pane focus;
+PageUp/PageDown scroll. Esc closes the input, then returns to Problem.
+
+`p` confirms the failure id before requesting
+`test add --from-stress ID --json`. The current CLI refuses machine output for
+catalog mutations, so this refusal is shown inline; the UI does not substitute
+a different command or invent a successful JSON document. A reported successful
+promotion refreshes Problem and records its new test id in the session.
+Windows job refusals (exit 10) are also shown inline. Cancellation, repeated
+cancellation, cut-stream report recovery, `L`, `?` and quitting use the same
+rules as test jobs. Esc leaves an active stress job running.
+
+
 # Interactive tests
 
 `cpf test` runs each selected test of an interactive problem as one connected

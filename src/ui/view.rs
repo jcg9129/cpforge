@@ -115,7 +115,7 @@ fn wide_panes(area: Rect) -> (Rect, Rect) {
 fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let problem = match state.screen {
         Screen::Workspace => None,
-        Screen::Problem => state
+        Screen::Problem | Screen::Stress => state
             .problems
             .iter()
             .find(|p| Some(&p.id) == state.problem.as_ref()),
@@ -204,12 +204,22 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
         ],
         Screen::Problem => &[
+            ("S", "stress"),
             ("t", "test"),
             ("T", "failed only"),
             ("e", "edit"),
             ("Tab", "focus"),
             ("]", "next tab"),
             ("d", "diff mode"),
+            ("?", "keys"),
+            ("esc", "back"),
+        ],
+        Screen::Stress => &[
+            ("n", "search"),
+            ("↵", "replay"),
+            ("b", "binaries"),
+            ("p", "promote"),
+            ("o", "input"),
             ("?", "keys"),
             ("esc", "back"),
         ],
@@ -250,6 +260,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ("r", "Refresh workspace"),
         ],
         Screen::Problem => vec![
+            ("S", "Open stress failures"),
             ("t / T", "Run all / failed tests"),
             ("Enter", "Run selected test"),
             ("R", "Rerun failed sessions"),
@@ -261,6 +272,16 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ("d / w", "Diff mode / show whitespace"),
             ("PgUp / PgDn", "Scroll detail by a page"),
             ("Esc", "Back to workspace"),
+        ],
+        Screen::Stress => vec![
+            ("n", "New stress search"),
+            ("Enter / b", "Replay / use retained programs"),
+            ("p", "Confirm promotion to test"),
+            ("o", "Open saved / minimized input"),
+            ("Tab", "Switch input pane focus"),
+            ("PgUp / PgDn", "Scroll saved input"),
+            ("Ctrl-C / x", "Cancel; repeat to kill"),
+            ("Esc", "Close input / back to Problem"),
         ],
         Screen::Live => vec![
             ("Ctrl-C / x", "Cancel; repeat to kill"),
@@ -338,6 +359,7 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         Screen::Workspace => workspace(state, frame, body, theme),
         Screen::Problem => problem(state, frame, body, theme),
         Screen::Live => live(state, frame, body, theme),
+        Screen::Stress => super::stress::render(&state.stress, frame, body, theme),
     }
     let pane_area = if state.screen == Screen::Live {
         Rect::new(
@@ -354,7 +376,9 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     } else {
         wide_panes(pane_area)
     };
-    join_panes(frame, left, right, theme);
+    if state.screen != Screen::Stress {
+        join_panes(frame, left, right, theme);
+    }
     let mut note = if state.editor_pending {
         "opening editor…".into()
     } else {
@@ -1810,6 +1834,7 @@ mod tests {
                 Screen::Workspace => ["Open problem / fold contest", "Fold contest"],
                 Screen::Problem => ["Run all / failed tests", "Run selected test"],
                 Screen::Live => ["Cancel; repeat to kill", "Back to workspace"],
+                Screen::Stress => ["New stress search", "Confirm promotion to test"],
             };
             let columns = labels.map(|label| {
                 let line = text.lines().find(|line| line.contains(label)).unwrap();
@@ -1843,6 +1868,9 @@ mod tests {
                         }
                         Screen::Problem => ["Tests 1", " SC  ", "12.5/100", "Detail"],
                         Screen::Live => ["running", "Runs", "checking", "exit 0"],
+                        Screen::Stress => {
+                            ["Saved failures", "Failure details", "new search", "replay"]
+                        }
                     } {
                         assert!(text.contains(expected), "missing {expected}: {text}");
                     }

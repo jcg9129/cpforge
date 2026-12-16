@@ -5,6 +5,7 @@ mod events;
 mod format;
 mod runner;
 mod state;
+mod stress;
 mod theme;
 mod view;
 
@@ -299,6 +300,9 @@ fn app(
                     let messages = messages.clone();
                     workers.start(move |stop| {
                         let loaded = match effect {
+                            Effect::Stress(work) => {
+                                Loaded::Stress(Box::new(stress::execute(&runner, *work, &stop)))
+                            }
                             Effect::LoadEditorPath(problem) => {
                                 Loaded::EditorPath(editor_path(&runner, &problem, &stop))
                             }
