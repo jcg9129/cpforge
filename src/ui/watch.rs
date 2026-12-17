@@ -503,12 +503,10 @@ fn started(
             .filter(|pair| pair[0] == "--case")
             .map(|pair| pair[1].to_string_lossy().into_owned())
             .collect();
-        let selection = selection.unwrap_or_else(|| {
-            if cases.is_empty() {
-                Selection::All
-            } else {
-                Selection::Cases(cases)
-            }
+        let selection = selection.unwrap_or(if cases.is_empty() {
+            Selection::All
+        } else {
+            Selection::Cases(cases)
         });
         state.watch.selections.insert(problem.clone(), selection);
     }
@@ -605,10 +603,18 @@ pub(super) fn after_update(
     if observation.exited {
         if state.live.refusal_seen && state.live.job.is_empty() {
             if let Some(running) = state.watch.running.take() {
-                state
-                    .watch
-                    .unadmitted
-                    .insert(running.label.problem.clone(), running.label);
+                let mut label = running.label;
+                label.stale |= label.revision
+                    != state
+                        .watch
+                        .revisions
+                        .get(&label.problem)
+                        .copied()
+                        .unwrap_or(0);
+                if !label.stale {
+                    state.watch.stale.remove(&label.problem);
+                }
+                state.watch.unadmitted.insert(label.problem.clone(), label);
             }
         } else {
             state.watch.recovering = state.watch.running.take();
@@ -619,25 +625,20 @@ pub(super) fn after_update(
             }));
         }
     }
-    if let Some((problem, report_job)) = observation.recovered
+    if let Some((problem, Some(job))) = observation.recovered
         && state
             .watch
             .recovering
             .as_ref()
-            .is_some_and(|r| r.label.problem == problem)
+            .is_some_and(|r| r.label.problem == problem && !r.job.is_empty() && r.job == job)
     {
         let recovered = state.watch.recovering.take().expect("matching recovery");
-        if let Some(job) =
-            report_job.filter(|job| !recovered.job.is_empty() && job == &recovered.job)
-        {
-            let mut label = recovered.label;
-            label.stale |=
-                label.revision != state.watch.revisions.get(&problem).copied().unwrap_or(0);
-            if !label.stale {
-                state.watch.stale.remove(&problem);
-            }
-            state.watch.labels.insert(job, label);
+        let mut label = recovered.label;
+        label.stale |= label.revision != state.watch.revisions.get(&problem).copied().unwrap_or(0);
+        if !label.stale {
+            state.watch.stale.remove(&problem);
         }
+        state.watch.labels.insert(job, label);
     }
     if state.quit || state.active || state.busy || state.watch.recovering.is_some() {
         return extra;

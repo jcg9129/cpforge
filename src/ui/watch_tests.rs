@@ -384,6 +384,60 @@ fn late_report_delivery_cannot_replace_a_new_watch_result() {
 }
 
 #[test]
+fn old_preview_after_exit_keeps_failed_rerun_waiting_for_the_matching_final_report() {
+    for no_failures in [false, true] {
+        let mut state = fixture();
+        let generation = enable(&mut state);
+        press(&mut state, 'T');
+        change(&mut state, generation, "solution.py");
+        assert!(starts(&exited(&mut state, "20260101000000000-0000000000000002")).is_empty());
+
+        let effects = recovered(&mut state, "20260101000000000-0000000000000001");
+        assert!(starts(&effects).is_empty());
+        assert!(!state.active);
+        assert_eq!(
+            state.watch.recovering.as_ref().unwrap().job,
+            "20260101000000000-0000000000000002"
+        );
+        assert!(state.watch.pending.is_some());
+        assert!(starts(&update(&mut state, Msg::Tick)).is_empty());
+
+        let mut latest = report("20260101000000000-0000000000000002");
+        latest.tests[0].id = "new-case".into();
+        if no_failures {
+            latest.tests[0].verdict = "passed".into();
+        }
+        let effects = update(
+            &mut state,
+            Msg::DocumentLoaded(Box::new(Loaded::Report {
+                problem: "local:p".into(),
+                report: Ok(Some(latest)),
+                notes: String::new(),
+            })),
+        );
+        assert!(state.watch.recovering.is_none());
+        assert!(state.watch.pending.is_none());
+        assert_eq!(
+            state.reports["local:p"].job,
+            "20260101000000000-0000000000000002"
+        );
+        if no_failures {
+            assert!(starts(&effects).is_empty());
+            assert!(!state.active);
+            assert!(state.note.contains("no failed tests"));
+        } else {
+            let requests = starts(&effects);
+            assert_eq!(requests.len(), 1);
+            assert_eq!(
+                requests[0].args,
+                Request::tests("local:p".into(), &["new-case".into()]).args
+            );
+            assert!(state.active);
+        }
+    }
+}
+
+#[test]
 fn pre_admission_refusal_keeps_its_inline_result_and_change_label_after_exit() {
     let mut state = fixture();
     let generation = enable(&mut state);
@@ -432,6 +486,40 @@ fn pre_admission_refusal_keeps_its_inline_result_and_change_label_after_exit() {
         assert!(
             text.contains("refused") || text.contains("Refused"),
             "{text}"
+        );
+    }
+}
+
+#[test]
+fn pre_admission_refusal_clears_stale_only_when_inputs_did_not_change_during_the_run() {
+    for changed_during_run in [false, true] {
+        let mut state = fixture();
+        let generation = enable(&mut state);
+        change(&mut state, generation, "solution.py");
+        assert!(state.watch.stale.contains("local:p"));
+        for bytes in [
+            include_bytes!("../report/wire/fixtures/header.json").as_slice(),
+            include_bytes!("../report/wire/fixtures/final_refusal.json").as_slice(),
+        ] {
+            update(&mut state, Msg::Runner(RunnerEvent::Line(bytes.to_vec())));
+        }
+        if changed_during_run {
+            change(&mut state, generation, "second.py");
+        }
+        let effects = update(
+            &mut state,
+            Msg::Runner(RunnerEvent::Exited {
+                code: Some(10),
+                stderr: VecDeque::new(),
+            }),
+        );
+        assert!(state.watch.recovering.is_none());
+        assert_eq!(state.watch.unadmitted["local:p"].stale, changed_during_run);
+        assert_eq!(state.watch.stale.contains("local:p"), changed_during_run);
+        assert_eq!(starts(&effects).len(), usize::from(changed_during_run));
+        assert_eq!(
+            status(&state).unwrap().starts_with("stale"),
+            changed_during_run
         );
     }
 }
