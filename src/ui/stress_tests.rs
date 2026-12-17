@@ -611,7 +611,7 @@ fn stress_list_live_shrink_form_and_input_fit_both_sizes_and_no_color() {
                 let text = buffer
                     .content
                     .chunks(usize::from(width))
-                    .map(|row| crate::ui::test_support::row_text(row))
+                    .map(crate::ui::test_support::row_text)
                     .collect::<Vec<_>>()
                     .join("\n");
                 let expected = match mode {

@@ -1528,7 +1528,7 @@ mod tests {
                         .chunks(usize::from(width))
                         .skip(usize::from(content.y + 1))
                         .take(visible)
-                        .map(|row| crate::ui::test_support::row_text(row))
+                        .map(crate::ui::test_support::row_text)
                         .collect();
                     for ((i, received_half), text) in display.iter().skip(start).zip(&shown) {
                         let a = format!("a{i:02}");
