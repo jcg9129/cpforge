@@ -186,7 +186,9 @@ pub fn prepare(input: &str) -> Result<Prepared> {
         return Err("The palette cannot start ui recursively".into());
     }
     let console = name == "run";
-    let job = matches!(name, "test" | "build" | "stress") && command.subcommand().is_none();
+    let stage = name == "submit-prep" && !command.get_flag("source_copy");
+    let job =
+        (matches!(name, "test" | "build" | "stress") || stage) && command.subcommand().is_none();
     if job {
         if argv.iter().any(|arg| {
             arg == "--json" || arg.starts_with("--json=") || arg.starts_with("--events=")
@@ -314,7 +316,7 @@ pub fn open(state: &mut State) {
     state.palette.confirmation.clear();
     state.dirty = true;
 }
-fn execute(state: &mut State, prepared: Prepared) -> Vec<Effect> {
+pub(super) fn execute(state: &mut State, prepared: Prepared) -> Vec<Effect> {
     state.palette.open = false;
     state.palette.pending = None;
     state.submission = None;
@@ -323,6 +325,9 @@ fn execute(state: &mut State, prepared: Prepared) -> Vec<Effect> {
         if state.active || state.busy {
             state.note = "A job or operation is already running".into();
             return Vec::new();
+        }
+        if prepared.job && super::flows::is_stage(&prepared.argv) {
+            return super::flows::start_stage(state, prepared.argv);
         }
         state.history.shown = None;
         if prepared.console {
@@ -445,6 +450,9 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
         return Some(Vec::new());
     }
     match key.code {
+        KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            return Some(super::flows::from_palette(state));
+        }
         KeyCode::Esc => state.palette.open = false,
         KeyCode::Backspace => {
             state.palette.input.pop();
@@ -681,7 +689,7 @@ pub fn overlay(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: Them
                 .take(usize::from(height.saturating_sub(4))),
         );
     } else {
-        title = " Command palette · Tab complete · ↑/↓ choose · Ctrl-↑/↓ history ";
+        title = " Command palette · Tab complete · Ctrl-F form · Ctrl-↑/↓ history ";
         let start = palette.selected.saturating_sub(2);
         lines.extend(
             palette

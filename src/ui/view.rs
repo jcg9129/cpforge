@@ -116,6 +116,7 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let problem = match state.screen {
         Screen::Workspace => None,
         Screen::History | Screen::Comparison | Screen::PaletteResult => None,
+        Screen::Guided => None,
         Screen::Problem | Screen::Stress | Screen::Transcript => state
             .problems
             .iter()
@@ -197,6 +198,13 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
 }
 fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
     match screen {
+        Screen::Guided => &[
+            ("Tab", "field"),
+            ("Enter", "review/run"),
+            ("PgUp/Dn", "scroll"),
+            ("?", "keys"),
+            ("Esc", "back"),
+        ],
         Screen::History => &[
             ("c", "mark"),
             ("C", "compare"),
@@ -218,6 +226,9 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
             ("Esc", "back"),
         ],
         Screen::Workspace => &[
+            ("F", "fetch"),
+            ("a", "archive"),
+            ("D", "doctor"),
             ("H", "history"),
             (":/^P", "palette"),
             ("↵", "open"),
@@ -229,6 +240,7 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
         ],
         Screen::Problem => &[
+            ("u", "stage submit"),
             ("H", "history"),
             (":/^P", "palette"),
             ("S", "stress"),
@@ -281,6 +293,13 @@ fn footer(screen: Screen, width: u16, theme: Theme) -> Line<'static> {
 }
 fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let mut entries = match state.screen {
+        Screen::Guided => vec![
+            ("Tab / ↑ / ↓", "Choose form field"),
+            ("Space / ← / →", "Toggle flag / choose value"),
+            ("Enter", "Review argv / run / confirm yes"),
+            ("PgUp / PgDn", "Scroll argv, plan or result"),
+            ("Esc", "Back to previous screen"),
+        ],
         Screen::History => vec![
             ("Enter", "Open historical job"),
             ("c", "Mark / unmark job"),
@@ -296,6 +315,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ("Esc", "Back to previous screen"),
         ],
         Screen::Workspace => vec![
+            ("F / a / D", "Fetch / archive / doctor and config"),
             ("Enter / l", "Open problem / fold contest"),
             ("h / ← / Space", "Fold contest"),
             ("/", "Filter names and tags"),
@@ -304,6 +324,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ("r", "Refresh workspace"),
         ],
         Screen::Problem => vec![
+            ("u", "Prepare and test stage submission"),
             ("S", "Open stress failures"),
             ("I", "Open retained transcript timeline"),
             ("t / T", "Run all / failed tests"),
@@ -345,6 +366,7 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         entries.push(("H", "Open job History"));
     }
     entries.push((": / Ctrl-P", "Open command palette"));
+    entries.push(("Ctrl-F (palette)", "Open guided form for typed command"));
     entries.extend([
         ("j/k / ↑/↓", "Move selection / scroll detail"),
         ("L", "Show last job stderr"),
@@ -414,6 +436,7 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         area.height.saturating_sub(3),
     );
     match state.screen {
+        Screen::Guided => super::flows::view(state, frame, body, theme),
         Screen::History => super::history::view(&state.history, frame, body, theme),
         Screen::Comparison => {
             if let Some(pair) = &state.history.compared {
@@ -1921,6 +1944,7 @@ mod tests {
                 Screen::History | Screen::Comparison | Screen::PaletteResult => {
                     unreachable!("covered in the corresponding module")
                 }
+                Screen::Guided => ["Choose form field", "Back to previous screen"],
                 Screen::Workspace => ["Open problem / fold contest", "Fold contest"],
                 Screen::Problem => ["Run all / failed tests", "Run selected test"],
                 Screen::Live => ["Cancel; repeat to kill", "Back to workspace"],
@@ -1957,6 +1981,7 @@ mod tests {
                         Screen::History | Screen::Comparison | Screen::PaletteResult => {
                             unreachable!("covered in the corresponding module")
                         }
+                        Screen::Guided => ["Guided form", "Final argv", "--color never", "Enter"],
                         Screen::Workspace => {
                             ["Problems", "Preview", "local:p", "Remember the invariant"]
                         }

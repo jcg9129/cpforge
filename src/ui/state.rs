@@ -21,6 +21,7 @@ pub enum Screen {
     PaletteResult,
     Stress,
     Transcript,
+    Guided,
 }
 #[derive(Clone, Debug)]
 pub enum WorkspaceRow {
@@ -92,6 +93,7 @@ pub struct State {
     pub editor_pending: bool,
     pub history: Box<super::history::History>,
     pub palette: Box<super::palette::Palette>,
+    pub flows: Box<super::flows::Model>,
 }
 impl State {
     pub fn new(no_color: bool) -> Self {
@@ -136,6 +138,7 @@ impl State {
             editor_pending: false,
             history: Box::default(),
             palette: Box::default(),
+            flows: Box::default(),
         }
     }
     pub fn rows(&self) -> Vec<WorkspaceRow> {
@@ -330,6 +333,7 @@ impl State {
 pub enum Loaded {
     History(Box<super::history::Loaded>),
     Palette(Box<super::palette::Loaded>),
+    Flows(Box<super::flows::Loaded>),
     Stress(Box<super::stress::Loaded>),
     Transcript {
         key: String,
@@ -364,6 +368,7 @@ pub enum Msg {
 pub enum Effect {
     History(super::history::Work),
     Palette(super::palette::Work),
+    Flows(Box<super::flows::Work>),
     Stress(Box<super::stress::Work>),
     LoadTranscript {
         key: String,
@@ -428,6 +433,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
             match *loaded {
                 Loaded::History(loaded) => super::history::loaded(state, *loaded),
                 Loaded::Palette(loaded) => super::palette::loaded(state, *loaded),
+                Loaded::Flows(loaded) => super::flows::loaded(state, *loaded),
                 Loaded::Stress(loaded) => super::stress::loaded(state, *loaded),
                 Loaded::Transcript { key, data } => {
                     state.timeline.accept(key, data);
@@ -528,6 +534,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
                 }
             }
         }
+        Msg::Runner(event) if state.flows.stage => super::flows::runner(state, event),
         Msg::Runner(event) if state.stress.running => super::stress::runner(state, event),
         Msg::Runner(RunnerEvent::Line(bytes)) => match state.live.reader.line(&bytes) {
             Ok(Event::Ignored) => Vec::new(),
@@ -564,7 +571,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
     }
 }
 
-fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
+pub(super) fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
     state.dirty = true;
     match event {
         Event::Header { newer: true } => {
@@ -645,6 +652,7 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         return super::palette::key(state, key).unwrap_or_default();
     }
     if !state.filtering
+        && !super::flows::text_focused(state)
         && (code == KeyCode::Char(':')
             || (code == KeyCode::Char('p') && key.modifiers.contains(KeyModifiers::CONTROL)))
     {
@@ -701,6 +709,9 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         state.dirty = true;
         return state.preview();
     }
+    if let Some(effects) = super::flows::key(state, key) {
+        return effects;
+    }
     if code == KeyCode::Char('H') && matches!(state.screen, Screen::Workspace | Screen::Problem) {
         return super::history::open(state);
     }
@@ -723,6 +734,18 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         return effects;
     }
     match code {
+        KeyCode::Char('F') if state.screen == Screen::Workspace => {
+            return super::flows::open(state, "fetch");
+        }
+        KeyCode::Char('a') if state.screen == Screen::Workspace => {
+            return super::flows::open(state, "archive");
+        }
+        KeyCode::Char('D') if state.screen == Screen::Workspace => {
+            return super::flows::inspect(state);
+        }
+        KeyCode::Char('u') if state.screen == Screen::Problem => {
+            return super::flows::submit(state);
+        }
         KeyCode::Char('S') if state.screen == Screen::Problem => return super::stress::open(state),
         KeyCode::Char('I') if state.screen == Screen::Problem => {
             return super::transcript_state::open(state);

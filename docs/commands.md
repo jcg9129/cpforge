@@ -419,9 +419,13 @@ line endings remain visible so a missing final newline can be distinguished.
 | `h`/`l`, Left/Right (detail focus) | Scroll horizontally; `0` resets to the left edge |
 | `d` / `w` (Problem) | Toggle unified / side-by-side diff and visible spaces |
 | `s` (Problem) | Prepare a source-copy submission and show its version, files and clipboard result |
+| `u` (Problem) | Prepare a stage submission through the live job screen |
+| `F` / `a` (Workspace) | Open the fetch / archive guided flow |
+| `D` (Workspace) | Inspect doctor, effective configuration and configuration paths |
 | `H` (Workspace/Problem) | Open retained-job History |
 | `c` / `C` (History) | Mark jobs / compare marked or previous jobs |
 | `:` / Ctrl-P | Open the command palette unless a text input is focused |
+| Ctrl-F (palette) | Open a guided form for the typed command |
 | `L` | Toggle the last test job's stderr ring |
 | `x`, Ctrl-C (while running) | Request cancellation; a second request forces termination |
 | Esc | Return to Workspace; an active job continues |
@@ -523,6 +527,53 @@ PageUp/PageDown scroll the argv and plan, and Esc cancels. Read-only archive,
 clean and quarantine plans can be run directly. Every invocation uses the
 runner, inherited working directory/environment, the UI configuration when
 supplied. Captured commands also use `--color never`.
+
+## Guided forms, submission, fetch, archive and inspection
+
+In the palette, Ctrl-F opens a guided form for `test`, `stress`, `fetch`,
+`archive`, `submit-prep` (also `submit`), `add`, `tag` or `mark`. Existing
+arguments populate the fields. Unsupported options or nested commands remain
+in the palette with an explanation. Tab/Shift-Tab or Up/Down select a field;
+type text, use Space for flags, and Left/Right for choices. List fields use
+the palette's quoting rules. Space also toggles an optional valueless option.
+Each field displays clap's help and validation errors. Clap validates values,
+required arguments, groups and conflicts before execution. Enter reviews the
+final argv, including the UI configuration and `--color never`; a second Enter
+runs it. PageUp/PageDown scroll the argv. Esc leaves review, then returns to
+the preceding screen. Job forms use plain `--events` on the live screen;
+other commands have captured output.
+
+On Problem, `u` runs `submit-prep --events` for that problem. The live screen
+shows stage executions and supports the usual cancellation keys. The final
+result shows the published version (if any), artifact test result, publication
+and clipboard outcome. The UI also reads the retained job report after exit;
+missing reports and child refusals, including Windows exit 10, appear inline.
+Configuration must select stage mode; otherwise the child's refusal of
+`--events` is shown. `s` continues to request source copy explicitly.
+
+On Workspace, `F` opens the fetch form. Its reference accepts the command's
+site URL or existing problem/contest reference, with the documented selection
+options. Fetch uses `--json` and shows committed (created or updated), unchanged,
+conflicting and failed problems, then refreshes Workspace. Fetch history has
+captured text output because it has no machine document.
+
+`a` opens the archive plan form, initially selecting the highlighted problem.
+The plan shows each problem, destination, cleanup decision, file classes,
+counts, sizes, omissions and warnings. Review it and type exactly `yes`, then
+Enter to apply. Other words refuse execution. Apply includes `--plan HASH`
+from that successful plan, so a changed plan refuses instead of applying.
+The result lists snapshots and cleanup outcomes, and prints resume/close
+commands for transactions that need finishing. Esc cancels confirmation.
+An oversized, truncated or failed plan cannot enable apply. The palette's
+separate general command confirmation continues to use `y`.
+
+`D` opens a read-only panel with capabilities, toolchains, limits support,
+configuration files in effect and effective values. It invokes `doctor`,
+`config paths`, and `config show --json`; the first two have text output.
+PageUp/PageDown scroll results; Esc returns. Children and file reads use
+workers. Captured output and retained report reads are bounded at 1 MiB,
+and controls and non-UTF-8 bytes are escaped. All screens support monochrome
+display and 80×24 or 160×48 terminals.
 
 ## Stress and shrinking
 
