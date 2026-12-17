@@ -76,7 +76,12 @@ impl Contest {
 }
 
 fn entries(root: &Path, directory: &str) -> Result<Vec<OsString>, Error> {
-    let dir = storage::checked_path(root, Path::new(directory), false)?;
+    let dir = root.join(directory);
+    let active = crate::active_link::scan_path(root);
+    if active.as_ref() == Some(&dir) {
+        return Ok(Vec::new());
+    }
+    let dir = storage::checked_path(root, &dir, false)?;
     let listing = match fs::read_dir(&dir) {
         Ok(listing) => listing,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -86,6 +91,7 @@ fn entries(root: &Path, directory: &str) -> Result<Vec<OsString>, Error> {
         .map(|entry| entry.map(|entry| entry.file_name()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| Error::Workspace(format!("{}: {error}", dir.display())))?;
+    result.retain(|name| active.as_ref() != Some(&dir.join(name)));
     result.sort_by(|left, right| left.as_encoded_bytes().cmp(right.as_encoded_bytes()));
     Ok(result)
 }

@@ -629,6 +629,7 @@ pub(crate) fn switch(
             crate::stderrln!("cpf: warning: {warning}");
         }
     }
+    crate::active_link::switch(&guard, selected.identity.name().as_str());
     drop(guard);
     match canonical(&cwd) {
         Ok(physical_cwd) => {

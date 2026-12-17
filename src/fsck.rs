@@ -29,6 +29,9 @@ pub(crate) fn run(apply: bool, config_path: Option<PathBuf>) -> Result<ExitCode,
     };
     inspection.inspect(config_path)?;
     let result = if apply { inspection.apply() } else { Ok(()) };
+    inspection
+        .output
+        .push_str(&crate::active_link::fsck(&guard, apply && result.is_ok()));
     let mut output = std::mem::take(&mut inspection.output);
     drop(inspection);
     drop(guard);
@@ -716,6 +719,10 @@ impl Inspection<'_, '_> {
 }
 
 fn entries(guard: &WorkspaceGuard<'_>, dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    let active = crate::active_link::scan_path(guard.root());
+    if active.as_deref() == Some(dir) {
+        return Ok(Vec::new());
+    }
     guard.check_path(dir)?;
     let listing = match fs::read_dir(dir) {
         Ok(listing) => listing,
@@ -724,7 +731,10 @@ fn entries(guard: &WorkspaceGuard<'_>, dir: &Path) -> Result<Vec<PathBuf>, Error
     };
     let mut paths = Vec::new();
     for entry in listing {
-        paths.push(entry.map_err(|e| storage::StorageError::io(dir, e))?.path());
+        let path = entry.map_err(|e| storage::StorageError::io(dir, e))?.path();
+        if active.as_ref() != Some(&path) {
+            paths.push(path);
+        }
     }
     paths.sort();
     Ok(paths)

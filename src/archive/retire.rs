@@ -615,6 +615,7 @@ fn forward(
         }
     }
     if journal.kind == "problem" {
+        crate::active_link::remove_matching(guard, &journal.dir).map_err(Error::Workspace)?;
         let state = guard.check_path(guard.root().join(".cpforge").join("state.toml"))?;
         match selection::read_state(&state) {
             Record::Valid(value) => {

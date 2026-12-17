@@ -830,3 +830,61 @@ mod hooks {
         assert!(transactions(&f).is_empty());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn retirement_removes_only_a_matching_active_link_and_restore_does_not_recreate_it() {
+    use std::os::unix::fs::symlink;
+    for cleanup in ["delete", "quarantine", "keep"] {
+        for state in [
+            "matching",
+            "matching_alias",
+            "other",
+            "cycle",
+            "file",
+            "directory",
+        ] {
+            let f = Fixture::new();
+            f.write("cpforge.toml", "schema=1\n[workspace]\nactive='active'\n");
+            selected(&f);
+            match state {
+                "matching" => symlink(Path::new("problems").join("p"), f.path("active")).unwrap(),
+                "matching_alias" => {
+                    symlink(Path::new("problems").join("p"), f.path("alias")).unwrap();
+                    symlink("alias", f.path("active")).unwrap();
+                }
+                "other" => symlink("user.toml", f.path("active")).unwrap(),
+                "cycle" => symlink("active", f.path("active")).unwrap(),
+                "file" => f.write("active", "keep"),
+                "directory" => f.write("active/precious", "keep"),
+                _ => unreachable!(),
+            }
+            let before = snapshot(&f.workspace.0)
+                .remove(Path::new("active"))
+                .unwrap();
+            let out = command(&f, cleanup).output().unwrap();
+            assert_eq!(out.status.code(), Some(0), "{cleanup} {state}: {out:?}");
+            if state.starts_with("matching") && cleanup != "keep" {
+                assert!(fs::symlink_metadata(f.path("active")).is_err());
+                assert!(!f.path("problems/p").exists());
+                let snapshot = published(&f).pop().expect("published snapshot");
+                let restored = f.command(&["restore"]).arg(snapshot).output().unwrap();
+                assert_eq!(restored.status.code(), Some(0), "{restored:?}");
+                assert!(fs::symlink_metadata(f.path("active")).is_err());
+            } else {
+                assert_eq!(
+                    snapshot(&f.workspace.0)
+                        .remove(Path::new("active"))
+                        .unwrap(),
+                    before
+                );
+                if state == "directory" {
+                    assert_eq!(
+                        fs::read_to_string(f.path("active/precious")).unwrap(),
+                        "keep"
+                    );
+                }
+            }
+        }
+    }
+}

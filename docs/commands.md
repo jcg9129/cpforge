@@ -49,7 +49,27 @@ effective default when available; a source is created only with a template.
 otherwise no label is recorded. `current` prints the selected identity,
 or its absolute directory with `--path`. `switch` saves an existing
 problem reference (name, identity or contest/label) and runs configured
-selection hooks.
+selection hooks. With `[workspace] active` configured, it also creates or
+atomically re-points that relative editing link before hooks, including on a
+repeated switch. A file or real directory at that path is preserved with a
+warning; link failures leave the selection committed. Windows prints a note
+that active links are not supported yet. `current --path` still prints the real
+directory. Archive cleanup removes only a link matching the removed problem;
+restore leaves it absent. `fsck --apply` repairs it against the saved selection,
+and `doctor` shows its state. `gitignore` includes the configured link path.
+
+**Editing in one place.** Set `active` in the workspace's `cpforge.toml`:
+
+```toml
+[workspace]
+active = "active"
+```
+
+After `cpf switch sum`, edit `active/main.cpp`; after `cpf switch other`, that
+same path edits `problems/other/main.cpp`. Files stay in `problems/<name>/`.
+`cd active && cpf test` also selects that real problem; an already running watch
+keeps its original problem. Review or write the ignore entry with `cpf gitignore`
+or `cpf gitignore --write`.
 
 `edit` opens the solution files from anywhere in the workspace. Its optional
 operand accepts the same references as `switch`: name, `local:<name>`,

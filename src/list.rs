@@ -1,4 +1,4 @@
-//! Active organisation listings: no lock, recovery, configuration or process.
+//! Active organisation listings: no lock, recovery or process.
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};

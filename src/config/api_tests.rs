@@ -1168,10 +1168,10 @@ fn retention_defaults_overrides_and_validated_ignore_patterns() {
         );
     }
     assert!(loaded.workspace_ignore().unwrap().is_empty());
+    assert!(loaded.workspace_active().unwrap().is_none());
     assert_eq!(loaded.hook_settings(), &HookSettings::default());
     dir.user("[retention]\nkeep_jobs = 7\njob_bytes = '2GiB'\n");
-    let workspace =
-        "[retention]\njob_bytes = '3GiB'\n[workspace]\nignore = ['*.swp', 'scratch/**']\n";
+    let workspace = "[retention]\njob_bytes = '3GiB'\n[workspace]\nignore = ['*.swp', 'scratch/**']\nactive = 'editor/active'\n";
     dir.workspace(workspace);
     let loaded = load_config(&dir.request(false));
     clean(&loaded);
@@ -1193,6 +1193,15 @@ fn retention_defaults_overrides_and_validated_ignore_patterns() {
         "retention.job_bytes",
     );
     assert_eq!(retention.cwd_bytes.provenance, Provenance::BuiltIn);
+    let active = loaded.workspace_active().unwrap().unwrap();
+    assert_eq!(active.value, "editor/active");
+    file_value(
+        &active,
+        &dir.path("ws/cpforge.toml"),
+        workspace,
+        "'editor/active'",
+        "workspace.active",
+    );
     let ignore = loaded.workspace_ignore().unwrap();
     assert_eq!(
         ignore

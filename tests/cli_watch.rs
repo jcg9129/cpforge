@@ -319,6 +319,75 @@ mod execution {
 
     #[cfg(unix)]
     #[test]
+    fn test_from_active_cwd_captures_real_problem_and_switching_link_does_not_retarget_watch() {
+        run_test(move || async move {
+            use std::os::unix::fs::symlink;
+            let f = Fixture::new(false);
+            let mut config = fs::read_to_string(f.path("cpforge.toml")).unwrap();
+            config.push_str("[workspace]\nactive='active'\n");
+            f.write("cpforge.toml", &config);
+            f.write(
+                "problems/q/problem.toml",
+                "schema=1\n[problem]\nid='local:q'\n[config]\nlanguage='fixture'\n",
+            );
+            f.write("problems/q/main.sh", "other source\n");
+            f.write(
+                ".cpforge/state.toml",
+                "schema=1\ncurrent_problem='local:q'\n",
+            );
+            symlink(Path::new("problems").join("p"), f.path("active")).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_cpf"))
+                .current_dir(f.path("active"))
+                .arg("--config")
+                .arg(f.path("user.toml"))
+                .args(["test", "--json"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            let jobs = f.jobs();
+            assert_eq!(jobs.len(), 1);
+            assert_eq!(
+                fs::read(jobs[0].join("inputs").join("src").join("main.sh")).unwrap(),
+                b"first source\n"
+            );
+            let mut child = Running::start(&mut f.command(&["test", "--watch"]));
+            f.reports(&mut child, 2);
+            let switched = Command::new(env!("CARGO_BIN_EXE_cpf"))
+                .current_dir(&f.0)
+                .arg("--config")
+                .arg(f.path("user.toml"))
+                .args(["switch", "q"])
+                .output()
+                .unwrap();
+            assert_eq!(switched.status.code(), Some(0), "{switched:?}");
+            assert_eq!(
+                fs::read_link(f.path("active")).unwrap(),
+                Path::new("problems").join("q")
+            );
+            // An edit through the repointed link belongs to q, outside this watch set.
+            f.write("active/main.sh", "changed q source\n");
+            let until = Instant::now() + Duration::from_millis(750);
+            while Instant::now() < until {
+                assert!(child.poll().is_none());
+                assert_eq!(f.jobs().len(), 2);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            f.write("problems/p/main.sh", "changed real p source\n");
+            f.reports(&mut child, 3);
+            child.interrupt();
+            assert_interrupted(child.wait());
+            assert_eq!(f.jobs().len(), 3);
+            for job in f.jobs() {
+                let source = fs::read(job.join("inputs").join("src").join("main.sh")).unwrap();
+                assert!(source == b"first source\n" || source == b"changed real p source\n");
+                assert!(!job.join("inputs").join("src").join("active").exists());
+            }
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn source_edit_runs_a_second_independent_job_then_idle_sigint_exits() {
         run_test(move || async move {
             let f = Fixture::new(false);

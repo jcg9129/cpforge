@@ -2032,3 +2032,65 @@ fn cpu_and_pids_are_bounded_integers_on_every_overlay() {
         }
     }
 }
+
+#[test]
+fn active_workspace_path_is_phase_one_validated_and_workspace_only() {
+    for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        for path in [
+            "",
+            "/active",
+            "active/",
+            "a//b",
+            ".",
+            "..",
+            "a/./b",
+            "a/../b",
+            "a\0b",
+            ".cpforge",
+            ".cpforge/active",
+            "problems",
+            "problems/a",
+            "a\\b",
+            "C:/active",
+        ] {
+            let quoted = serde_json::to_string(path).unwrap();
+            let layer = raw(&format!("[workspace]\nactive = {quoted}\n"), platform);
+            assert_eq!(layer.diagnostics.len(), 1, "{path:?}: {layer:?}");
+            assert_eq!(layer.diagnostics[0].origin.key_path, "workspace.active");
+            assert!(layer.diagnostics[0].message.contains("workspace-relative"));
+        }
+        for path in [
+            "active",
+            "editor/active",
+            "work/one/place",
+            "active.cpp",
+            "é/solution",
+        ] {
+            valid(&raw(&format!("[workspace]\nactive = '{path}'\n"), platform));
+        }
+        for kind in [
+            LayerKind::DefaultUser,
+            LayerKind::OverrideUser,
+            LayerKind::Problem,
+        ] {
+            let text = if kind == LayerKind::Problem {
+                "[problem]\nid='local:p'\n[config.workspace]\nactive='active'\n"
+            } else {
+                "[workspace]\nactive='active'\n"
+            };
+            let layer = parse(text.as_bytes(), &source(kind, platform), &env(), platform);
+            assert!(!layer.diagnostics.is_empty(), "{kind:?}: {layer:?}");
+            assert!(
+                layer.diagnostics.iter().any(
+                    |d| d.message.contains("allowed only") || d.message.contains("not allowed")
+                ),
+                "{layer:?}"
+            );
+        }
+        let layer = raw("[workspace]\nactive = 12\n", platform);
+        assert_eq!(
+            errors(&layer),
+            vec![("workspace.active", Some(2), "expected a string")]
+        );
+    }
+}

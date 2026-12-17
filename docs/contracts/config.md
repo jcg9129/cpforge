@@ -75,6 +75,7 @@ and the problem record, not to configuration.
 | `compare` | comparator value | 1, 2 | compare spec §5.1; replace-as-unit |
 | `retention.{keep_jobs, job_bytes, workspace_bytes, cwd_bytes, build_bytes}` | §7.1 types | 1, 2 | §7.3 |
 | `workspace.ignore` | array of patterns | 1, 2 | §7.4 |
+| `workspace.active` | relative path string | 2 only | §7.4.1; absent by default |
 | `status.values` | array of status names | 1, 2 | §7.5; replace-as-unit |
 | `archive.roots` | array of root paths, ≤ 16 | 1, 2 | §7.6; replace-as-unit |
 | `archive.default_root` | root path | 1, 2 | §7.6 |
@@ -952,6 +953,22 @@ are matched against **problem-relative** paths with `/` separators:
 Ignore only changes visibility in `cpf status`; it never makes a file
 deletable (workspace design §2). `cpf ignore <pattern>` validates a pattern and prints
 the line to add; it never edits a configuration file.
+
+#### 7.4.1 Active problem editing link
+
+`[workspace] active = "active"` optionally names the workspace's editing link.
+It is allowed only in layer 2 (`<root>/cpforge.toml`); setting it in a user
+file (including `--config`) or problem configuration is a phase-1 error.
+Absent means off. `cpf config show` includes the configured value with the
+same origin/provenance rules as other workspace keys.
+
+The value is a non-empty relative path, resolved against the workspace root,
+with `/` separators on every platform. Leading/trailing `/`, empty, `.` or
+`..` components, NUL, backslashes and drive prefixes are refused in phase 1.
+It cannot name the root, `.cpforge` or anything below it, or `problems` or
+anything below it. Reserved roots are compared ASCII-case-insensitively to
+avoid filesystem aliases. The link lifecycle is storage contract §5.7.1;
+real files always remain in `problems/<name>/`.
 
 ### 7.5 Workflow status vocabulary
 

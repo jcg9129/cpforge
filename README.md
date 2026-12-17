@@ -173,6 +173,9 @@ cpf edit
 cpf config show
 ```
 
+Set `active = "active"` in the `[workspace]` table of `cpforge.toml` to edit `active/main.cpp` for the selected problem.
+`cpf switch` re-points the link; files stay in `problems/<name>/` (Unix; Windows support comes later).
+
 Supply the solution sources named by the effective configuration; `add`
 creates a source file only when a template is configured. Register an
 existing input and answer (paths are relative to the current directory),

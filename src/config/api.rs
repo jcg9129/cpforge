@@ -1242,6 +1242,12 @@ impl LoadedConfig {
         })
     }
 
+    /// Optional workspace-relative editing link (absent by default).
+    pub fn workspace_active(&self) -> Result<Option<Sourced<String>>, ConfigErrors> {
+        self.clean()?;
+        Ok(self.merged.at(&["workspace", "active"]).map(string))
+    }
+
     /// Validated, uncompiled patterns; matching and visibility belong to the consumer.
     pub fn workspace_ignore(&self) -> Result<Vec<Sourced<String>>, ConfigErrors> {
         self.clean()?;

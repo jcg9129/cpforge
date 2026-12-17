@@ -175,3 +175,50 @@ fn output_only_watches_mapped_outputs_and_configuration_cache_is_excluded() {
     assert!(inputs.exclude.contains(&f.path("cache")));
     assert!(inputs.exclude.contains(&f.path(".cpforge")));
 }
+
+#[cfg(unix)]
+#[test]
+fn active_link_never_enters_watch_inputs_or_problem_fingerprints() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new("");
+    f.write("cpforge.toml", "schema=1\n[workspace]\nactive='active'\n");
+    f.write(
+        "problems/q/problem.toml",
+        "schema=1\n[problem]\nid='local:q'\n",
+    );
+    f.write("problems/q/main.py", "other problem\n");
+    symlink(Path::new("problems").join("p"), f.path("active")).unwrap();
+    let target = f.config().target().unwrap();
+    let fingerprints = || {
+        crate::status::current_fingerprints(
+            &f.problem().dir,
+            &target,
+            &TestStore::new(f.problem().dir),
+        )
+        .unwrap()
+    };
+    let baseline = fingerprints();
+    let watched = f.inputs();
+    assert!(watched.complete);
+    assert!(
+        !watched
+            .paths
+            .iter()
+            .any(|p| p.starts_with(f.path("active")))
+    );
+    let captured = storage::inputs::CapturedSource::from_target(&target);
+    assert!(
+        captured
+            .iter()
+            .all(|file| !file.problem_path.components().iter().any(|c| c == "active"))
+    );
+    fs::remove_file(f.path("active")).unwrap();
+    symlink(Path::new("problems").join("q"), f.path("active")).unwrap();
+    f.write("active/main.py", "changed other problem\n");
+    assert_eq!(f.inputs().paths, watched.paths);
+    assert_eq!(fingerprints(), baseline);
+    assert_eq!(
+        storage::inputs::CapturedSource::from_target(&f.config().target().unwrap()),
+        captured
+    );
+}

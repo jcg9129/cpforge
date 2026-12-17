@@ -15,9 +15,13 @@ pub(crate) fn root() -> Result<PathBuf, Error> {
 }
 
 fn print(text: &str) -> Result<(), Error> {
+    print_bytes(text.as_bytes())
+}
+
+fn print_bytes(bytes: &[u8]) -> Result<(), Error> {
     let mut stdout = io::stdout().lock();
     stdout
-        .write_all(text.as_bytes())
+        .write_all(bytes)
         .and_then(|()| stdout.flush())
         .map_err(|e| Error::Workspace(format!("cannot write output: {e}")))
 }
@@ -36,25 +40,53 @@ pub(crate) fn gitignore(write: bool) -> Result<ExitCode, Error> {
             crate::stderrln!("cpf: warning: {warning}");
         }
     } else {
-        print(IGNORE_PATTERNS)?;
+        print_bytes(&ignore_patterns(&root))?;
     }
     Ok(ExitCode::Success)
 }
 
 pub(crate) fn write_gitignore(guard: &WorkspaceGuard<'_>) -> Result<storage::Published, Error> {
     let path = guard.check_path(".gitignore")?;
+    let patterns = ignore_patterns(guard.root());
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let block = ignore_block(&[]).expect("empty file has no markers");
+            let block = ignore_block(&[], &patterns).expect("empty file has no markers");
             storage::publish_file_noclobber(guard, path, &block).map_err(Error::from)
         }
         Err(error) => Err(Error::Workspace(error.to_string())),
-        Ok(_) => storage::edit_text(guard, path, ignore_block)
+        Ok(_) => storage::edit_text(guard, path, |bytes| ignore_block(bytes, &patterns))
             .map_err(|error| Error::Workspace(error.to_string())),
     }
 }
 
-fn ignore_block(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+fn ignore_patterns(root: &Path) -> Vec<u8> {
+    let mut patterns = IGNORE_PATTERNS.as_bytes().to_vec();
+    if let Some(active) = crate::active_link::configured(root) {
+        patterns.push(b'/');
+        let text = active
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        for byte in text.bytes() {
+            match byte {
+                // A negated byte range matches exactly LF/CR (NUL cannot occur
+                // in a filename). Literal line breaks would inject ignore rules.
+                b'\n' => patterns.extend_from_slice(b"[!\x01-\x09\x0b-\xff]"),
+                b'\r' => patterns.extend_from_slice(b"[!\x01-\x0c\x0e-\xff]"),
+                b'\\' | b'*' | b'?' | b'[' | b']' | b'!' | b'#' | b' ' => {
+                    patterns.push(b'\\');
+                    patterns.push(byte);
+                }
+                _ => patterns.push(byte),
+            }
+        }
+        patterns.push(b'\n');
+    }
+    patterns
+}
+
+fn ignore_block(bytes: &[u8], patterns: &[u8]) -> Result<Vec<u8>, &'static str> {
     let mut starts = Vec::new();
     let mut ends = Vec::new();
     let mut offset = 0;
@@ -77,12 +109,12 @@ fn ignore_block(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
                 result.push(b'\n');
             }
             result.extend_from_slice(b"# >>> cpforge\n");
-            result.extend_from_slice(IGNORE_PATTERNS.as_bytes());
+            result.extend_from_slice(patterns);
             result.extend_from_slice(b"# <<< cpforge\n");
         }
         ([(start, after_start)], [(end, _)]) if after_start <= end => {
             result.extend_from_slice(&bytes[..*after_start]);
-            result.extend_from_slice(IGNORE_PATTERNS.as_bytes());
+            result.extend_from_slice(patterns);
             result.extend_from_slice(&bytes[*end..]);
             debug_assert!(start < end);
         }
@@ -477,7 +509,7 @@ mod tests {
     #[test]
     fn block_replacement_preserves_arbitrary_outside_bytes() {
         let input = b"\xffuser\r\n# >>> cpforge\nold\n# <<< cpforge\n\xfe";
-        let output = ignore_block(input).unwrap();
+        let output = ignore_block(input, IGNORE_PATTERNS.as_bytes()).unwrap();
         assert!(output.starts_with(b"\xffuser\r\n# >>> cpforge\n"));
         assert!(output.ends_with(b"# <<< cpforge\n\xfe"));
     }

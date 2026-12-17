@@ -1382,3 +1382,6 @@ fn label_references_report_invalid_member_problems_and_preserve_the_workspace() 
         &["Atcoder-abc400_a", "DifferentSpelling"],
     );
 }
+
+#[path = "cli_selection/active.rs"]
+mod active;

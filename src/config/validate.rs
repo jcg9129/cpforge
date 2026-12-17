@@ -425,6 +425,15 @@ impl<'a> Validator<'a> {
                 _ => self.unknown(n),
             },
             Context::Workspace => match key {
+                "active" => {
+                    if self.kind != LayerKind::Workspace {
+                        self.reject(n, "workspace.active is allowed only in the workspace configuration file (layer 2)");
+                    } else if let Some(text) = self.string(n) {
+                        if !crate::active_link::valid(&text) {
+                            self.error(n, "expected a non-empty workspace-relative path with / components, without . or .., outside .cpforge/ and problems/");
+                        }
+                    }
+                }
                 "ignore" => self.strings(n, StringRule::Ignore, lexical, active),
                 _ => self.unknown(n),
             },

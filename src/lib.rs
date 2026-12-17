@@ -14,6 +14,7 @@ macro_rules! stderrln {
 #[cfg(test)]
 extern crate self as cpforge;
 
+mod active_link;
 mod add;
 pub mod archive;
 pub mod build;

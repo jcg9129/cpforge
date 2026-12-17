@@ -864,11 +864,13 @@ target. On failure stdout is empty, the diagnostic goes to stderr, and the
 command fails with failure class `workspace` (exit 8, `NoSelection`
 included; report contract §5.1). `current` is read-only: no lock, no recovery, no write, no hooks.
 
-**`cpf switch <ref>`** changes only the saved selection; it does not
+**`cpf switch <ref>`** changes the saved selection and the optional editing
+link (§5.7.1); it does not
 change what the current directory selects. Under the workspace lock, after
 leftover recovery (§4.5): resolve `<ref>` (above), classify `state.toml`;
 `missing` or `valid` → if `current_problem` already equals the identity,
-nothing is written (still a successful switch); otherwise atomically replace
+the state is not written (still a successful switch; the optional link is
+repaired under §5.7.1); otherwise atomically replace
 (§4.2) with `schema = 1`, `current_problem = "<identity>"`. A valid state
 naming a stale problem is replaced without resolving the old value.
 `unreadable`, `malformed` or `too_new` → refused, nothing written (the
@@ -897,10 +899,52 @@ link to a directory outside `problems/` gives no cwd problem; `current`
 running while `switch` replaces the state sees the old or the new
 identity; an unknown-kind problem selectable; stdout purity of `current`;
 `current` leaves the workspace byte-identical (no lock file created, no
-recovery); same-selection `switch` writes nothing; `switch` inside another
+recovery); same-selection `switch` writes no state; `switch` inside another
 problem prints the identity alone on stdout and the note on stderr; configuration loaded for `--problem` B while the
 current directory is in A uses B's `[config] language`; remote and
 `<contest>/<label>` references (§10 SG-36).
+
+#### 5.7.1 Optional active problem link
+
+When `[workspace] active` is configured (configuration contract §7.4.1),
+`cpf switch <ref>` updates that path after committing the saved selection,
+under the same workspace lock and before hooks. It creates missing parent
+directories without traversing links. The final path becomes a symbolic link
+to `problems/<name>` with a target relative to the link's parent, so moving
+the workspace preserves it. Publication creates a link with a unique temporary
+name in the same directory, then renames it over the old link atomically.
+A same-selection switch also repairs a missing or wrong link; the link update
+is its only write beyond ordinary lock recovery, with no state replacement.
+
+An existing symbolic link is replaceable regardless of its target. An existing
+regular file, real directory or other non-link is preserved: stderr warns,
+names the path and says it is not a link cpf manages. Failure to create or
+replace the link is also a stderr warning. Neither condition fails the switch
+or rolls back `state.toml`; hook/command exit behavior is unchanged. On Windows,
+no link is created and switch prints a one-line note that the active link is
+not supported on Windows yet. No junctions are created.
+
+Physical cwd resolution (§5.7) already makes `cd active && cpf test` select
+the real problem. `cpf current --path` continues to print the real directory;
+there is no `current --active`. Jobs (watch, test, build, stress and submit-prep)
+use the real directory; the link is never captured, fingerprinted or watched.
+Workspace scans and ignore handling never traverse or classify the configured
+link as a problem or stray entry. `cpf gitignore` includes the configured path
+in its suggestions and managed block. UI does not switch implicitly.
+
+Archive cleanup that retires/removes a problem (including quarantine cleanup)
+removes a symbolic link pointing at that problem in the same locked retirement
+transaction. A link to anything else, or a non-link, is preserved. Retirement
+recovery repeats this check; restore does not recreate the link. The user
+switches after restoring.
+
+`cpf fsck` reports a missing, dangling, outside-`problems/` or mismatched active
+link against the saved selection. With `--apply`, it re-points the link to a
+valid saved selection, or removes the link if no saved selection is valid.
+Non-links are preserved with a warning. `cpf doctor` prints one line with the
+configured path and state (`ok -> problems/<name>`, `missing`, `dangling`,
+`not a link`; an outside target is reported as `outside problems/`), or `off`
+when unconfigured. Inspection never changes the link.
 
 ### 5.8 `cpf fetch`: fetch transaction and test publication
 

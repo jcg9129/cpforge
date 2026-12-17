@@ -1344,6 +1344,11 @@ pub(crate) fn doctor(
     if !invalid {
         output.push_str(&tool_lines(&loaded, &request, selected.as_ref()));
     }
+    if let Some(root) = &request.workspace_root {
+        output.push_str(&crate::active_link::doctor(root));
+    } else {
+        output.push_str("active link: off\n");
+    }
     cache_doctor(&mut output, &loaded, &request, selected.is_some());
     let supported = cfg!(any(target_os = "linux", target_os = "macos"));
     let _ = writeln!(
