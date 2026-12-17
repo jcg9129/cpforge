@@ -439,6 +439,17 @@ fn target_clear(root: &Path, target: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+fn sync_parents(source: &Path, target: &Path) -> Result<(), Error> {
+    storage::sync_retirement(target.parent().expect("mapped parent"))
+        .map_err(|e| failure(target, e))?;
+    // A finished flat migration may already have removed an empty source group.
+    let parent = source.parent().expect("mapped parent");
+    match fs::symlink_metadata(parent) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        _ => storage::sync_retirement(parent).map_err(|e| failure(source, e)),
+    }
+}
+
 fn complete(guard: &WorkspaceGuard<'_>, journal: &Path, plan: &Plan) -> Result<(), Error> {
     let root = guard.root();
     for (index, entry) in plan.moves.iter().enumerate() {
@@ -450,6 +461,9 @@ fn complete(guard: &WorkspaceGuard<'_>, journal: &Path, plan: &Plan) -> Result<(
             if identity(root, &entry.tree, &target)? != entry.identity {
                 return Err(failure(&target, "moved identity changed"));
             }
+            // The rename may have died before its directory syncs; make it
+            // durable before recording progress or publishing the layout.
+            sync_parents(&source, &target)?;
         } else {
             if before.as_deref() != Some(entry.object.as_str()) {
                 return Err(failure(&source, "source changed or missing"));
@@ -468,6 +482,9 @@ fn complete(guard: &WorkspaceGuard<'_>, journal: &Path, plan: &Plan) -> Result<(
             storage::rename_noclobber(&source, &target).map_err(|e| failure(&target, e))?;
             #[cfg(not(unix))]
             fs::rename(&source, &target).map_err(|e| failure(&target, e))?;
+            if index == 0 {
+                storage::crash::point("layout.renamed");
+            }
             if object(root, &target)?.as_deref() != Some(entry.object.as_str())
                 || identity(root, &entry.tree, &target)? != entry.identity
             {
@@ -476,10 +493,7 @@ fn complete(guard: &WorkspaceGuard<'_>, journal: &Path, plan: &Plan) -> Result<(
                     "source changed during rename; journal kept",
                 ));
             }
-            storage::sync_retirement(target.parent().expect("mapped parent"))
-                .map_err(|e| failure(&target, e))?;
-            storage::sync_retirement(source.parent().expect("mapped parent"))
-                .map_err(|e| failure(&source, e))?;
+            sync_parents(&source, &target)?;
         }
         // Replace a monotonic count after each move; object identities close the
         // rename-to-progress crash gap. Recovery validates both locations.
@@ -555,11 +569,11 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::Recover
     for journal in journals {
         let result = (|| {
             guard.check_path(&journal)?;
-            if !journal
+            let named = journal
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|name| storage::job::JobId::parse(name).is_ok())
-            {
+                .is_some_and(|name| storage::job::JobId::parse(name).is_ok());
+            if !named {
                 return Err(failure(
                     &journal,
                     "unexpected layout transaction name; kept",

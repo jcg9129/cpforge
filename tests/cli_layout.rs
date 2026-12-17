@@ -469,21 +469,30 @@ fn unfinished_transactions_and_running_jobs_refuse_individually_and_together() {
 #[test]
 fn recovery_removes_incomplete_initialization_but_preserves_unknown_journal_contents() {
     const TXN: &str = "20261123101500123-0123456789abcdef";
-    for contents in [
-        None,
-        Some("[broken\n"),
-        Some("schema=1\nfrom='flat'\nto='wrong'\n"),
-    ] {
+    // Death before the atomic plan publication leaves no plan: removed.
+    {
         let f = Fixture::new("flat");
         f.problem("p", "local:p");
-        let parent = f.raw(&format!(".cpforge/layout/{TXN}"));
-        fs::create_dir_all(&parent).unwrap();
-        if let Some(contents) = contents {
-            fs::write(parent.join("plan.toml"), contents).unwrap();
-        }
+        fs::create_dir_all(f.raw(&format!(".cpforge/layout/{TXN}"))).unwrap();
         f.ok(&["init"]);
         f.no_journals();
         assert_eq!(f.ok(&["layout"]), "layout: flat\n");
+        assert!(f.raw("problems/p/problem.toml").is_file());
+    }
+    // A damaged plan may follow moves, so recovery keeps it and reports it.
+    for contents in ["[broken\n", "schema=1\nfrom='flat'\nto='wrong'\n"] {
+        let f = Fixture::new("flat");
+        f.problem("p", "local:p");
+        let plan = f.raw(&format!(".cpforge/layout/{TXN}/plan.toml"));
+        fs::create_dir_all(plan.parent().unwrap()).unwrap();
+        fs::write(&plan, contents).unwrap();
+        let out = f.run(&["init"]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("leftover recovery incomplete"),
+            "{out:?}"
+        );
+        assert_eq!(fs::read(&plan).unwrap(), contents.as_bytes());
         assert!(f.raw("problems/p/problem.toml").is_file());
     }
     let f = Fixture::new("flat");
@@ -601,6 +610,7 @@ mod crashes {
         for (from, to) in [("flat", "site"), ("site", "flat")] {
             for point in [
                 "layout.plan",
+                "layout.renamed",
                 "layout.first_move",
                 "layout.record",
                 "layout.before_remove",

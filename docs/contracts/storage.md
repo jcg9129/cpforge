@@ -2139,7 +2139,8 @@ snapshots and their `dir` keys, and `origin.dir` remain unchanged.
 completes remaining moves, writes the layout record, re-points the captured
 link, removes empty groups and removes the journal. A source that is gone
 and target whose native object identity matches the plan counts as moved;
-its metadata identity is checked too. A changed source (including a link),
+its metadata identity is checked too, and both parents are synced before
+progress or the layout record is written. A changed source (including a link),
 missing source and target, or occupied target with another object stops
 recovery. Keep the journal and report `RecoveryIncomplete` with the journal
 and offending path. `cpf fsck` lists remaining layout transactions; no repair
@@ -2156,6 +2157,7 @@ follow moves. No recursive journal deletion occurs.
 |---|---|---|
 | before atomic plan publication | no valid plan; no directory moved | remove initialization journal; keep old layout |
 | `layout.plan` | complete plan; no move yet | perform all moves, publish record/link, clean groups and journal |
+| `layout.renamed` | first rename done, parents not yet synced | recognize moved object, sync both parents, then continue |
 | `layout.first_move` | first rename synced; progress may lag | recognize moved object at target; finish remaining moves |
 | `layout.record` | all moves done; new layout record | finish active link, group cleanup and journal removal |
 | `layout.before_remove` | record/link/groups complete; journal retained | verify targets, repeat finalization, remove journal |

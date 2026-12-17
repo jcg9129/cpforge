@@ -19,7 +19,8 @@
 //! `init.locked` (after lock acquisition and recovery),
 //! `init.job_seq_published` (after publishing a new initial job-seq),
 //! `init.layout_published` (after publishing the initial site layout),
-//! `layout.plan`, `layout.first_move` (before its progress record),
+//! `layout.plan`, `layout.renamed` (first rename, before its directory
+//! syncs), `layout.first_move` (before its progress record),
 //! `layout.record`, `layout.before_remove` (roll-forward migration);
 //! `init.config_published` (after publishing cpforge.toml);
 //! `fact.before_replace`, `fact.after_replace` (fact commit boundaries);
