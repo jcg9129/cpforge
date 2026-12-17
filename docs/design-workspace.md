@@ -48,11 +48,18 @@ levels and report unknown groups and entries in the wrong layout. Group
 folders are real structural directories created under the lock. Reports
 carry the mapped `problem.dir` and unchanged `problem.name`.
 
-Existing workspaces stay flat until explicit migration. Initialization
-currently omits the layout record. The approved next step is a site default
-for new workspaces plus `cpf layout [site|flat] [--apply]`, with a locked
-same-filesystem rename journal for problems and contests (S §5.10).
-That command and cross-layout migration are not implemented yet.
+New workspaces default to site folders: when the workspace marker was absent
+under the lock, init publishes the site layout record no-clobber before the
+marker. Init on an existing workspace never changes its layout. Existing
+workspaces stay flat until explicit migration with `cpf layout site --apply`.
+`cpf layout [site|flat]` prints a dry-run plan and all refusals; `--apply`
+uses a locked same-filesystem rename journal for problems and contests
+(S §5.10). A valid plan always rolls forward during leftover recovery after
+archive rule R, even if the layout record is damaged. Native object identities
+close the rename/progress gap; obstructions retain the journal for inspection.
+The record is replaced before re-pointing a matching active link; empty group
+folders and the journal are removed last. Durable stores keep their keys, so
+archives restore into the destination workspace's current layout.
 
 ## 2. Ownership and file attributes (single-workspace features)
 
@@ -71,6 +78,7 @@ them belongs to cpf, whoever created it, and the documentation says so:
 | `<root>/.cpforge/job-seq` | no | admission sequence (§3.2) |
 | `<root>/.cpforge/downloads/` | only by its lease protocol (storage contract §5.8.3) | download areas of running fetches |
 | `<root>/.cpforge/fetch/` | no | fetch journals, history and status (storage contract §5.8.2); moved with its problem by archive retirement |
+| `<root>/.cpforge/layout/` | only by migration and roll-forward recovery | layout plans and progress under the lock (S §5.10) |
 | `<root>/.cpforge/archive/` | no: each transaction directory is removed by its own protocol | archive and restore transactions (archive contract §5.3, §7.3) |
 | `<root>/.cpforge/quarantine/` | no: only `cpf quarantine purge --apply` | files displaced by archive cleanup; user content in a tool tree (archive contract §6.6) |
 | `<root>/.cpforge/submit/` | only unreferenced versions, by `cpf clean` | submission versions and their `current` reference (submission contract §8) |
@@ -78,12 +86,13 @@ them belongs to cpf, whoever created it, and the documentation says so:
 There is **no** reserved or disposable path under `problems/` or
 `contests/`: builds and runs live in job directories (S §6.1). Every path
 outside the reserved trees is **protected**: no command deletes it
-automatically, whoever created it. The one approved
-transaction that relocates protected paths is `cpf archive --apply`
-(archive contract): after a committed snapshot it moves the problem
+automatically, whoever created it. `cpf layout --apply` and its recovery
+relocate whole problem/contest directories between mapped locations without
+changing their contents (S §5.10). `cpf archive --apply`
+(archive contract) also relocates protected paths: after a committed snapshot it moves the problem
 directory into `.cpforge/archive/<txn>/` and its cleanup sends files to the
 OS trash, the quarantine or, under `delete`, removes them. Saved stress
-failures under `problems/<p>/stress/failures/` are written by cpf but are
+failures under `<problem-dir>/stress/failures/` are written by cpf but are
 user content once published (stress contract §7), so they are protected
 like any other file there. File-based I/O runs only in the run's own
 `cwd/` inside its job directory (execution contract §5.6); a file-based I/O

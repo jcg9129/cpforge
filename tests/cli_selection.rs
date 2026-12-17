@@ -1,5 +1,7 @@
 //! Selection contract through the command binary and the shared resolver API.
 
+mod layout_support;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,6 +42,7 @@ impl Workspace {
         let output = workspace.command().arg("init").output().unwrap();
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
+        layout_support::flat(&workspace.0);
         workspace
     }
 

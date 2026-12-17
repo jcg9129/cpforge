@@ -44,6 +44,7 @@ impl Workspace {
         );
         fs::create_dir_all(workspace.path("user/cpforge")).unwrap();
         success(&workspace.command().arg("init").output().unwrap());
+        layout_support::flat(&workspace.0);
         workspace
     }
 

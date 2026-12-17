@@ -103,6 +103,7 @@ fn help_lists_all_commands_and_each_command_has_help() {
         "edit",
         "add",
         "init",
+        "layout",
     ] {
         assert!(
             help.lines()

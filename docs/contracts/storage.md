@@ -183,7 +183,7 @@ native error, never treated as success.
   Creators (including add and restore with `--into`/`--as`) limit local
   problem and contest names to **60 bytes in site layout**, **64 in flat**.
   This keeps report `problem.dir` within its frozen 75-byte schema-1 bound.
-  The later layout migration must refuse flat local names over 60 bytes.
+  Layout migration refuses flat local names over 60 bytes (§5.10).
 - **Workspace-wide key uniqueness**: within each of problems and contests,
   two different identities must never share a durable key. Before add,
   fetch or restore, inspect other candidate locations for that key, applying
@@ -285,7 +285,8 @@ native error, never treated as success.
 | Path | Owner | How the tool writes it |
 |---|---|---|
 | `cpforge.toml` | user | created once by `cpf init`; existing contents are never rewritten by cpf |
-| `.cpforge/layout.toml` | tool | schema 1, `layout = "flat" | "site"`; atomic replace under the workspace lock (§2.1, §5.10) |
+| `.cpforge/layout.toml` | tool | schema 1, `layout = "flat" | "site"`; new-workspace init publishes site no-clobber (§5.1); migration atomically replaces it under the workspace lock (§5.10) |
+| `.cpforge/layout/<txn>/` | tool | locked migration intent `plan.toml` and replaceable `done.toml` progress; leftover recovery rolls forward, then removes the journal last (§5.10) |
 | `problems/`, `contests/`, their site-layout group folders | structural, protected | created individually under the lock when first needed; must be real directories, never links |
 | `<problem-dir>/problem.toml`, `tests.toml`, `<contest-dir>/contest.toml` | shared | edit transaction (§4.4), only the command's fields |
 | `<problem-dir>/tests/*`, solution sources | user once created | created no-clobber; **never modified or deleted** |
@@ -323,7 +324,7 @@ outside every retention budget.
 
 **Reserved trees**: `.cpforge/runs/`, `.cpforge/cache/`,
 `.cpforge/staging/`, `.cpforge/facts/`, `.cpforge/downloads/`,
-`.cpforge/fetch/`, `.cpforge/archive/`,
+`.cpforge/fetch/`, `.cpforge/archive/`, `.cpforge/layout/`,
 `.cpforge/quarantine/`, `.cpforge/submit/` and the
 files `.cpforge/state.toml`, `.cpforge/layout.toml`,
 `lock`, `job-seq` belong to cpf in their entirety, whoever created an entry.
@@ -339,14 +340,18 @@ with one exception: leftover recovery (§4.5) removes regular files named
 exactly `.cpf-tmp-` + 32 lowercase hex digits in its metadata recovery
 locations (a reserved name, §2.1). Fetch never deletes or modifies a file
 under `<problem-dir>/tests/` (§5.8).
-**Archive exception.** "Never modified or deleted" and
-"never renamed" (sources, tests, `notes.md`, fetch history records) have
-one exception: `cpf archive --apply` renames a whole problem or contest
+**Directory relocation exceptions.** `cpf layout --apply` (§5.10) and its
+roll-forward recovery rename whole problem/contest directories between
+mapped locations; their contents, including notes and saved failures, are
+preserved byte-for-byte. The other exception to "never modified or deleted"
+and "never renamed" (sources, tests, `notes.md`, fetch history records) is
+`cpf archive --apply`: it renames a whole problem or contest
 directory, and the problem's `.cpforge/fetch/<p>/`, into
 `.cpforge/archive/<txn>/` after its snapshot is committed, and cleanup then
 moves each file to the OS trash or the quarantine, or deletes it, by the
 archive contract's revalidation rules (archive contract §5.3, §6). Neither
-`archive/` nor `quarantine/` is disposable.
+`archive/` nor `quarantine/` is disposable. Layout journals are removed only
+by their migration/recovery protocol (§5.10).
 Provenance and visibility of problem files are defined in workspace design §2.2.
 
 ## 4. Primitives
@@ -512,7 +517,7 @@ An editor saving an older buffer after the tool overwrites the tool's change.
   created outside cpf is removed (documented, §3). Temporary files inside a
   job directory (e.g. from publishing `job.toml`, §6.2) are not recovered
   here: they go with the job directory when it is pruned (§6.3).
-  Recovery scans both layouts and their real group folders, independently
+  Temporary recovery scans both layouts and their real group folders, independently
   of `.cpforge/layout.toml`; it never reads that record or fails because of
   its contents. Archive/restore recovery locates journaled source or published
   objects in either layout by object identity, also without reading the record.
@@ -533,6 +538,13 @@ An editor saving an older buffer after the tool overwrites the tool's change.
   renames only cpf's side trees, replaces `state.toml`, deletes facts or a
   dead restore's copies, and never moves a user file. Archive cleanup
   (trash, quarantine, delete) is never part of this recovery.
+  Finally, recovery visits `.cpforge/layout/<txn>/` in path order and rolls
+  valid migration plans forward (§5.10), independently of the layout record.
+  This follows temporary/staging cleanup, download reclamation and archive
+  rule R. Layout recovery may rename whole user problem/contest directories;
+  it never copies their contents or deletes user files. Missing or malformed
+  plans from unfinished initialization are removed; unreadable or too-new
+  plans, links and unexpected journal contents are kept and reported.
 
   Each `.cpforge/submit/<p>/` is a metadata recovery
   location too, and recovery deletes its `.reclaim-<vid>` entries (with the
@@ -562,9 +574,13 @@ An editor saving an older buffer after the tool overwrites the tool's change.
 Targets an existing directory (default: current directory); never creates the
 root. Creates missing `.cpforge/`, `.cpforge/runs/`, `.cpforge/staging/` and
 the lock file (refusing links) even when `cpforge.toml` exists; then creates
-`cpforge.toml` no-clobber if missing. An existing `cpforge.toml` is never changed. The current initializer writes
-no `.cpforge/layout.toml` record, so a new workspace is flat; the planned
-site default and migration command are deferred together (§5.10).
+`cpforge.toml` no-clobber if missing. An existing `cpforge.toml` is never changed.
+When that marker was absent under the lock, init also publishes
+`.cpforge/layout.toml` no-clobber with `schema = 1`, `layout = "site"`,
+after the job sequence and before the workspace marker. Output includes
+`layout: site` (or the retained layout if a record already existed after an
+interrupted initialization). Existing workspaces keep their layout: init
+never writes or repairs their layout record, including an absent flat record.
 
 If `cpforge.toml` was **absent when checked under the lock**, it creates
 `.cpforge/job-seq` (fresh random 128-bit epoch, `next = "0"`) no-clobber
@@ -2049,25 +2065,106 @@ changes them (user fields). `cpf clean` never touches `notes.md` or the
 fields. `cpf gitignore` lists nothing new: notes and tags are user content.
 The archive class `notes` (design §7a) is the archive contract's.
 
-### 5.10 Workspace layout command (planned)
+### 5.10 Workspace layout command
 
-`cpf layout`, `cpf layout site|flat` (dry run), and
-`cpf layout site|flat --apply` are reserved for the next implementation.
-They are not available yet. Existing workspaces remain flat until an
-explicit migration; setting the record selects a layout and never moves files.
-An empty workspace may opt in with `.cpforge/layout.toml` containing
-`schema = 1` and `layout = "site"`. The record is tool-owned (§3).
+```text
+cpf layout
+cpf layout site|flat
+cpf layout site|flat --apply
+```
 
-The migration will hold the workspace lock and journal under
-`.cpforge/layout/<txn>/`: preflight every problem and contest binding,
-refuse linked sources, occupied targets, unfinished fetch/archive/restore
-transactions or running job leases before any move, create real groups,
-rename on the same filesystem, then atomically replace `.cpforge/layout.toml`
-under the lock. It never rewrites `cpforge.toml`.
-Going back to flat removes only now-empty groups. It never copies or deletes
-user files. Its recovery direction and crash rows must be specified with
-that command before it ships. The initializer's site default ships with it;
-rerunning init on an existing workspace never changes its layout.
+Without a destination, print `layout: flat` or `layout: site`, lock-free.
+Read only `.cpforge/layout.toml`; unrelated user configuration errors do not
+block this command. A missing record means flat. An invalid, unreadable or
+too-new record refuses with workspace exit 8. `cpf doctor` also prints the
+layout (§2.1). No command changes `cpforge.toml` to select a layout.
+
+With a destination, default to a read-only dry run: print every planned
+move as `<from> -> <to>`, workspace-relative with `/` separators on every
+OS. Print problems first, then contests; each set is sorted by durable key.
+Print all refusals after the move list. Exit 0 if preflight succeeds, or
+workspace exit 8 for occupied targets (as add/restore), unfinished
+transactions (as archive), held/unprobeable leases (as archive), invalid
+entries or other workspace I/O failures. If already in the requested layout,
+print `layout: <x> (nothing to do)` and exit 0. An apply whose layout recovery
+is incomplete still refuses, even if its record already names that layout.
+`--apply` without a destination, or an unknown destination, is usage exit 2.
+
+Apply holds the workspace lock continuously:
+
+1. Run the usual leftover recovery (§4.5), then read the current layout.
+2. Preflight **all** entries before creating a journal or group, moving an
+   entry or replacing a record. Report every refusal found: unfinished
+   fetch journals/download areas, archive/restore or layout transactions;
+   running job leases (including failed probes); links, non-directories,
+   unbound identities or scan strays in either tree; linked/non-directory
+   groups; occupied targets, including ancestors that are not-yet-moved
+   entries; spelling collisions per parent (including planned targets and
+   groups); durable-key collisions; local problem or contest names over
+   60 bytes when moving to site. Existing empty target directories also
+   count as occupied. A plan exceeding the §9 record-size limit refuses.
+   A leftover-recovery failure prevents a new migration.
+3. Create `.cpforge/layout/<txn>/` (`<txn>` is a job-format random id) and
+   atomically publish `plan.toml` no-clobber before the first move. Schema 1
+   contains `from`, `to`, an optional `active` problem identity and ordered
+   `[[move]]` records with `tree` (`problems` or `contests`), `identity`,
+   workspace-relative `from` and `to`, and `object` (the source directory's
+   native object identity). Paths must equal the mapping for that identity
+   and those layouts; duplicates, unknown fields and unordered moves are
+   invalid. Empty plans omit `move`. Capture `active` only if the configured
+   link is live and targets a moved problem before any move.
+4. Create required real group folders individually (`create_dir` through
+   the guard), sync their parents, and rename each directory on the same
+   filesystem. Use no-clobber rename where supported (`rename_noclobber`
+   on Unix); never merge a directory or fall back to copying. Sync both
+   parents. After each move, atomically replace `done.toml` with schema 1
+   and the number `done` of moves completed. Directory object identities,
+   rather than that advisory count, close the rename/progress crash gap.
+5. Atomically replace `.cpforge/layout.toml` with the destination layout,
+   refreshing the command's layout snapshot for subsequent lookups.
+6. Re-point the captured active link through the existing install path
+   (§5.7), if it still targets that problem's old or new directory. Missing,
+   initially dangling or independently changed links stay as they are.
+7. Going to flat, remove now-empty known group folders with `remove_dir`
+   only. Never recursively delete a group or user file.
+8. Remove progress/temporary records, then the plan and journal directory
+   last. Print each move and `layout: <x>` on success.
+
+The migration changes only whole problem/contest locations, structural
+groups, the layout record and the matching active link. Problem metadata,
+contest membership, saved selection, facts, fetch/submit records, archive
+snapshots and their `dir` keys, and `origin.dir` remain unchanged.
+
+**Recovery is roll forward.** Once a valid plan exists, leftover recovery
+completes remaining moves, writes the layout record, re-points the captured
+link, removes empty groups and removes the journal. A source that is gone
+and target whose native object identity matches the plan counts as moved;
+its metadata identity is checked too. A changed source (including a link),
+missing source and target, or occupied target with another object stops
+recovery. Keep the journal and report `RecoveryIncomplete` with the journal
+and offending path. `cpf fsck` lists remaining layout transactions; no repair
+bypasses the obstruction. Recovery does not depend on the current layout
+record, which may still be old, already be new, or be damaged.
+
+A journal without a plan (death before the atomic plan publication) is
+removed, including only its recognized regular temporary/progress files.
+A malformed, unreadable or too-new plan, unexpected entries and linked paths
+are kept and reported: the plan is published atomically, so damage to it can
+follow moves. No recursive journal deletion occurs.
+
+| Crash boundary (`storage-test-hooks`) | State at death | Next locked command |
+|---|---|---|
+| before atomic plan publication | no valid plan; no directory moved | remove initialization journal; keep old layout |
+| `layout.plan` | complete plan; no move yet | perform all moves, publish record/link, clean groups and journal |
+| `layout.first_move` | first rename synced; progress may lag | recognize moved object at target; finish remaining moves |
+| `layout.record` | all moves done; new layout record | finish active link, group cleanup and journal removal |
+| `layout.before_remove` | record/link/groups complete; journal retained | verify targets, repeat finalization, remove journal |
+
+Tests cover both directions with local/remote problems and contests, exact
+portable dry-run output, no-op reruns, each refusal and several together,
+init's default and existing-flat reruns, active link targets, every crash
+row, obstructed recovery and fsck, archive/restore across migrations and
+restore `--as`/`--into` key semantics. No crash row copies or deletes user data.
 
 ## 6. Job directories, leases, pruning
 
@@ -3030,7 +3127,9 @@ rules in this document apply to those rows as well as the existing cases.
 | fact replace (§6.5) | previous fact | new fact, even if the lease was never released |
 | fact publication with another epoch or unavailable `job-seq` | previous fact, `NotPublished` reported | — (no commit) |
 | `init` `job-seq` (§5.1) | no `job-seq`, no `cpforge.toml`: rerun is initial | `job-seq` without `cpforge.toml`: rerun keeps it |
-| `init` `cpforge.toml` (§5.1) | valid `job-seq`, no `cpforge.toml`: rerun keeps the sequence and publishes config | complete workspace; rerun keeps both files |
+| `init` layout record (§5.1) | valid `job-seq`, no layout record or `cpforge.toml`: rerun publishes site layout | layout record without marker: rerun keeps it no-clobber, then publishes config |
+| `init` `cpforge.toml` (§5.1) | valid `job-seq` and layout record, no `cpforge.toml`: rerun keeps both and publishes config | complete workspace; rerun keeps all three files |
+| layout migration (§5.10) | before plan: no move, remove initialization journal | valid plan: roll forward remaining object-checked renames, record, link and empty-group cleanup; journal removed last |
 | `fsck` new epoch | `job-seq` missing or malformed, admission refused | new epoch; jobs of old epochs publish no fact |
 | `job-seq` `unreadable` (permission removed) | admission refused naming the error; a finishing job publishes `NotPublished{SequenceUnavailable}`; `fsck --apply` reports, does not repair | after access is restored: admission continues the same epoch |
 | fact classification | valid TOML with supported schema but no `n`, or `n = "01"`: `malformed`, replaced on publication; newer-schema fact lacking current fields: `too_new`, preserved by publication and by `fsck` for a deleted problem | — |
@@ -3946,5 +4045,7 @@ placement, archive round trips within each layout, bounded layout-record
 schema/type/value validation, active-link targets, gitignore depths, temporary
 recovery with absent/broken/oversized/too-new layout records and report paths
 for both layouts. Site fixtures write `.cpforge/layout.toml` explicitly.
-Migration dry-run/apply/refusal/crash rows, cross-layout migration and the
-new-workspace site default belong to §5.10's later implementation.
+Migration dry-run/apply/refusal/crash rows, cross-layout archive/restore and
+the new-workspace site default are covered by §5.10 tests. Unrelated tests
+that initialize a workspace and assume flat paths explicitly select flat
+through the shared fixture helper.

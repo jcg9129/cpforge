@@ -192,6 +192,38 @@ fn point(
     Err("active link is not supported on Windows yet".into())
 }
 
+/// Capture only a live link before migration; missing/dangling links stay so.
+pub(crate) fn targets(root: &Path, directory: &Path) -> bool {
+    configured(root)
+        .and_then(|relative| entry(root, &relative).ok())
+        .is_some_and(|path| {
+            fs::symlink_metadata(&path).is_ok_and(|m| storage::is_link(&m))
+                && resolved(&path).is_some_and(|target| target == directory)
+        })
+}
+
+pub(crate) fn migrate(
+    guard: &WorkspaceGuard<'_>,
+    identity: &crate::names::ProblemIdentity,
+    old_layout: crate::workspace::layout::Layout,
+) -> Result<(), String> {
+    let Some(relative) = configured(guard.root()) else {
+        return Ok(());
+    };
+    let path = entry(guard.root(), &relative)?;
+    let old = crate::workspace::layout::problem_dir(guard.root(), old_layout, identity);
+    let new =
+        crate::workspace::layout::problem(guard.root(), identity).map_err(|e| e.to_string())?;
+    // A recorded link may now dangle because its directory was moved. Its
+    // normalized target must still match the recorded old or new location.
+    if fs::symlink_metadata(&path).is_ok_and(|m| storage::is_link(&m))
+        && target(&path).is_ok_and(|target| target == old || target == new)
+    {
+        point(guard, &relative, identity)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn switch(guard: &WorkspaceGuard<'_>, identity: &crate::names::ProblemIdentity) {
     if let Some(relative) = configured(guard.root()) {
         if let Err(error) = point(guard, &relative, identity) {

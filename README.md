@@ -10,7 +10,7 @@ problems, and seeded stress testing.
 
 Early development. The following commands are implemented:
 
-- Workspace and selection: `init`, `add`, `current`, `switch`.
+- Workspace and selection: `init`, `layout`, `add`, `current`, `switch`.
 - Terminal interface: [`ui`](docs/commands.md#terminal-interface) for the workspace,
   test reports and diffs, live test jobs, editor and source-copy submission
   (default `ui` feature).
@@ -183,7 +183,7 @@ existing input and answer (paths are relative to the current directory),
 then run the tests:
 
 ```sh
-cpf test register problems/sum/tests/example.in --answer problems/sum/tests/example.ans
+cpf test register problems/local/sum/tests/example.in --answer problems/local/sum/tests/example.ans
 cpf test
 cpf test --case example
 cpf run
@@ -245,7 +245,7 @@ from the **current directory**, including when `--problem` selects a
 different problem; absolute paths are also accepted for the same lexical
 destination. There is no fallback to paths relative to that problem:
 from the workspace root, for example, use
-`cpf --problem A test register problems/A/tests/example.in`. Files can be
+`cpf --problem A test register problems/local/A/tests/example.in`. Files can be
 links to regular data; registration never copies or changes them.
 
 `cpf test add --input <file> [--answer <file>]` copies a new custom test and
@@ -279,18 +279,20 @@ already reserved by either catalog role and determine candidate ordering
 as diagnostics instead of offered for registration. These spelling choices
 make discovery deterministic even on filesystems that distinguish case.
 
-Workspace folders can follow a site layout: an empty workspace can opt in
-with `.cpforge/layout.toml` containing `schema = 1` and `layout = "site"`. Remote problems then live in
+New workspaces use per-site folders, recorded in tool-owned
+`.cpforge/layout.toml`. Remote problems live in
 `problems/atcoder/abc086_a` or `problems/cses/1068`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,
 archive/restore and readers follow the selected layout.
 
-An absent layout record means flat. `cpf init` currently leaves it absent and
-preserves existing configuration. `cpf doctor` prints the selected layout.
-Automatic migration and the future site default for new workspaces are
-planned; changing the record never moves files.
+Existing workspaces stay flat until migrated. Preview the moves with
+`cpf layout site`, then use `cpf layout site --apply` to migrate (or `flat`
+to move back). Migration uses same-filesystem renames and resumes after an
+interruption. `cpf layout` and `cpf doctor` print the selected layout.
+Rerunning `cpf init` preserves existing configuration and layout; an absent
+record means flat.
 
 ## License
 

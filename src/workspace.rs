@@ -1,6 +1,7 @@
 //! Initial workspace creation under one storage guard.
 
 pub(crate) mod layout;
+pub(crate) mod migration;
 
 use std::fmt::Write as _;
 use std::fs;
@@ -91,6 +92,19 @@ fn initialize_locked(guard: &WorkspaceGuard<'_>, report: &mut Report) -> Result<
     }
 
     ensure_initial_sequence(guard, report)?;
+    let layout_path = guard.check_path(Path::new(".cpforge").join("layout.toml"))?;
+    match publish_file_noclobber(guard, &layout_path, b"schema = 1\nlayout = \"site\"\n") {
+        Ok(published) => {
+            publication_warnings(report, &layout_path, &published);
+            crash::point("init.layout_published");
+        }
+        Err(error) if matches!(&error.kind, ErrorKind::Exists { .. }) => {
+            cleanup_warning(report, &error.cleanup);
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let layout = layout::Layout::read(guard.root())?;
+    report.lines.push(format!("layout: {}", layout.as_str()));
     match publish_file_noclobber(guard, &config, b"schema = 1\n") {
         Ok(published) => {
             publication_warnings(report, &config, &published);
@@ -397,7 +411,7 @@ mod tests {
                 .iter()
                 .filter(|warning| warning.contains("durability uncertain"))
                 .count(),
-            2
+            3
         );
         assert_eq!(
             fs::read(dir.0.join("cpforge.toml")).unwrap(),
@@ -440,7 +454,7 @@ mod tests {
                 .iter()
                 .filter(|warning| warning.contains("cleanup pending"))
                 .count(),
-            2
+            3
         );
         assert_eq!(
             fs::read(dir.0.join("cpforge.toml")).unwrap(),

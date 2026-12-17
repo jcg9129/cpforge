@@ -3,6 +3,7 @@ use cpforge::names::{Identifier, ProblemIdentity};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[allow(dead_code)] // Some suites only need the explicit flat-layout fixture.
 pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
     let site = fs::read_to_string(root.join(".cpforge").join("layout.toml"))
         .ok()
@@ -35,4 +36,14 @@ pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
         }
     }
     parts.fold(base, |path, part| path.join(part))
+}
+
+/// Keep layout-unrelated fixtures explicit when init defaults to site folders.
+#[allow(dead_code)] // Other suites use only the identity-to-location mapper.
+pub fn flat(root: &Path) {
+    fs::write(
+        root.join(".cpforge").join("layout.toml"),
+        "schema = 1\nlayout = \"flat\"\n",
+    )
+    .unwrap();
 }

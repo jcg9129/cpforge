@@ -338,6 +338,9 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         Some(Command::Switch { reference }) => {
             return selection::switch(&reference, cli.config);
         }
+        Some(Command::Layout { layout, apply }) => {
+            return workspace::migration::run(layout.as_deref(), apply);
+        }
         Some(Command::Init { path }) => {
             return workspace::init(&path).map(|()| exit::ExitCode::Success);
         }

@@ -101,6 +101,11 @@ fn fresh_init_and_default_path_are_idempotent() {
     let first = command(&dir.0).arg("init").output().unwrap();
     assert_success(&first);
     assert!(String::from_utf8_lossy(&first.stdout).contains("created cpforge.toml"));
+    assert!(String::from_utf8_lossy(&first.stdout).contains("layout: site"));
+    assert_eq!(
+        fs::read(dir.path(".cpforge/layout.toml")).unwrap(),
+        b"schema = 1\nlayout = \"site\"\n"
+    );
     let sequence = assert_complete(&dir.0);
     let config = fs::read(dir.path("cpforge.toml")).unwrap();
     let second = init(&dir.0);
@@ -127,7 +132,7 @@ fn fresh_init_and_default_path_are_idempotent() {
     entries.sort();
     assert_eq!(
         entries,
-        ["job-seq", "lock", "runs", "staging"].map(std::ffi::OsString::from)
+        ["job-seq", "layout.toml", "lock", "runs", "staging"].map(std::ffi::OsString::from)
     );
 }
 
@@ -148,6 +153,7 @@ fn existing_config_never_causes_sequence_creation_or_repair() {
         assert_eq!(fs::read(dir.path("cpforge.toml")).unwrap(), config);
         assert!(dir.path(".cpforge/runs").is_dir());
         assert!(dir.path(".cpforge/staging").is_dir());
+        assert!(!dir.path(".cpforge/layout.toml").exists());
         match sequence {
             Some(bytes) => assert_eq!(fs::read(dir.path(".cpforge/job-seq")).unwrap(), bytes),
             None => assert!(!dir.path(".cpforge/job-seq").exists()),
@@ -475,14 +481,19 @@ mod crash_tests {
             ("file_noclobber.directory_synced", true, false),
             ("init.job_seq_published", true, false),
             ("file_noclobber.before_publish#2", true, false),
-            ("file_noclobber.after_publish#2", true, true),
-            ("file_noclobber.directory_synced#2", true, true),
+            ("file_noclobber.after_publish#2", true, false),
+            ("file_noclobber.directory_synced#2", true, false),
+            ("init.layout_published", true, false),
+            ("file_noclobber.before_publish#3", true, false),
+            ("file_noclobber.after_publish#3", true, true),
+            ("file_noclobber.directory_synced#3", true, true),
             ("init.config_published", true, true),
         ];
         if cfg!(target_os = "linux") {
             points.extend([
                 ("file_noclobber.linked", true, false),
-                ("file_noclobber.linked#2", true, true),
+                ("file_noclobber.linked#2", true, false),
+                ("file_noclobber.linked#3", true, true),
             ]);
         }
         for (point, sequence_present, config_present) in points {
@@ -510,6 +521,27 @@ mod crash_tests {
                 "{point}"
             );
             assert_eq!(dir.path("cpforge.toml").exists(), config_present, "{point}");
+            let layout_present = config_present
+                || matches!(
+                    point,
+                    "file_noclobber.after_publish#2"
+                        | "file_noclobber.directory_synced#2"
+                        | "file_noclobber.linked#2"
+                        | "init.layout_published"
+                        | "file_noclobber.before_publish#3"
+                );
+            assert_eq!(
+                dir.path(".cpforge/layout.toml").exists(),
+                layout_present,
+                "{point}"
+            );
+            if layout_present {
+                assert_eq!(
+                    fs::read(dir.path(".cpforge/layout.toml")).unwrap(),
+                    b"schema = 1\nlayout = \"site\"\n",
+                    "{point}"
+                );
+            }
             if config_present {
                 assert_eq!(fs::read(dir.path("cpforge.toml")).unwrap(), b"schema = 1\n");
             }
@@ -524,7 +556,7 @@ mod crash_tests {
             if point.starts_with("file_noclobber.before_publish")
                 || point.starts_with("file_noclobber.linked")
             {
-                let parent = if point.ends_with("#2") {
+                let parent = if point.ends_with("#3") {
                     dir.0.clone()
                 } else {
                     dir.path(".cpforge")

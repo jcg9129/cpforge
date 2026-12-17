@@ -143,7 +143,7 @@ impl Inspection<'_, '_> {
             match name {
                 Some(
                     "runs" | "cache" | "staging" | "facts" | "submit" | "archive" | "quarantine"
-                    | "fetch" | "downloads",
+                    | "fetch" | "downloads" | "layout",
                 ) => {
                     self.directory(&path);
                 }
@@ -171,6 +171,13 @@ impl Inspection<'_, '_> {
         self.facts()?;
         self.runs();
         self.fetch_storage();
+        let layouts = root.join(".cpforge").join("layout");
+        for path in self.entries(&layouts) {
+            self.note(
+                &path,
+                "layout_incomplete: unfinished layout transaction; kept",
+            );
+        }
         self.output
             .push_str(&crate::archive::maintenance::inspect(root, config_path));
         self.output

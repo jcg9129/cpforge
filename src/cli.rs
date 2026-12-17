@@ -268,6 +268,15 @@ pub enum Command {
         #[arg(long)]
         language: Option<String>,
     },
+    /// Inspect or migrate the workspace directory layout.
+    Layout {
+        /// Destination layout (omit to print the current layout)
+        #[arg(value_parser = ["flat", "site"])]
+        layout: Option<String>,
+        /// Apply the planned moves under the workspace lock
+        #[arg(long, requires = "layout")]
+        apply: bool,
+    },
     /// Initialise an existing directory as a workspace.
     Init {
         /// Workspace directory (defaults to the current directory).

@@ -35,25 +35,32 @@ it only without their own operands. It selects a problem, never a contest.
 
 ```text
 cpf init [<path>]
+cpf layout [site|flat] [--apply]
 cpf add <name> [--contest <name>] [--label <label>] [--language <language>]
 cpf current [--path]
 cpf switch <reference>
 cpf edit [<problem>] [--path]
 ```
 
-`init` initialises an existing directory (default `.`), currently without
-a layout record (flat). Existing configuration is preserved. An empty
-workspace may opt into real site folders with `.cpforge/layout.toml`:
+`init` initialises an existing directory (default `.`). New workspaces use
+real per-site folders, recorded in tool-owned `.cpforge/layout.toml` as
+`schema = 1`, `layout = "site"`. Rerunning init preserves existing
+configuration and layout, including older workspaces whose absent record
+means flat.
 
-```toml
-schema = 1
-layout = "site"
-```
-
-The record is tool-owned; absent or `layout = "flat"` keeps the flat
-layout. Changing it never moves files, and entries in the other layout are
-findings. `cpf doctor` prints `layout: flat` or `layout: site`. `cpf layout`
-and a new-workspace site default are planned together.
+`cpf layout` prints `layout: flat` or `layout: site`; `cpf doctor` also prints
+it. `cpf layout site` or `cpf layout flat` prints a dry-run move list, problems
+first then contests, sorted by key, followed by every refusal. Add `--apply`
+to migrate under the workspace lock. Migration uses same-filesystem renames
+and a roll-forward journal; the next locked command completes an interrupted
+migration. It refuses occupied targets, invalid/unbound entries or groups,
+unfinished transactions and running jobs before moving anything. Site local
+names must fit 60 bytes. Existing configuration, durable keys and archive
+snapshots stay unchanged. Empty groups are removed when returning to flat;
+user files are never copied or deleted. Already in that layout prints
+`layout: <x> (nothing to do)`. See [storage §5.10](contracts/storage.md#510-workspace-layout-command)
+for refusal and crash rules. Changing the record by hand never moves files;
+entries in the other layout remain findings.
 
 `add` creates `problems/<name>` (flat) or `problems/local/<name>` (site)
 with identity `local:<name>`. Local problem and contest names allow at most
@@ -169,7 +176,7 @@ add inputs. Each iteration has its own job id, report and persisted result;
 its normal human output follows a rerun line:
 
 ```text
-── change: problems/A/main.cpp (+0 more) ── 14:32:07
+── change: problems/local/A/main.cpp (+0 more) ── 14:32:07
 ```
 
 Polling uses metadata every 250 ms and waits for 200 ms of stability before
@@ -1567,7 +1574,7 @@ original input through the complete two-pass pipeline.
 Judge failures and reference failures
 are reported separately from candidate failures.
 
-A failing iteration is saved under `problems/<p>/stress/failures/<id>/`
+A failing iteration is saved under `<problem-dir>/stress/failures/<id>/`
 with its input, outputs, seeds and, when available, the brute answer
 (stress contract §7; at most 20 per job). Its id is
 `f-<epoch>-<job>-<iteration>` (§7.1). `cpf stress --replay <id>`
@@ -1997,7 +2004,7 @@ unreadable workspace or no readable transaction on failure returns 8.
 
 Other locked commands finish interrupted retirement and transaction teardown;
 they do not run cleanup. Recovery never touches a file recreated at the old
-`problems/<p>/` path. `cpf fsck` reports open transactions.
+mapped problem directory. `cpf fsck` reports open transactions.
 
 `cpf archive --close <txn>` prints the remaining subtrees without moving them.
 With `--apply`, it records closing intent, moves each remaining subtree to

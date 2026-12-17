@@ -86,6 +86,15 @@ impl Layout {
         }
     }
 
+    fn remember(self, root: &Path) {
+        SNAPSHOT.with(|state| {
+            let mut state = state.borrow_mut();
+            if state.0 != 0 {
+                state.1.insert(root.to_path_buf(), self);
+            }
+        });
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Flat => "flat",
@@ -93,16 +102,15 @@ impl Layout {
         }
     }
 
-    // The migration command will use the same guarded publication as callers
-    // preparing a workspace today; it must never rewrite user configuration.
-    #[allow(dead_code)]
     pub(crate) fn write(
         self,
         guard: &storage::WorkspaceGuard<'_>,
     ) -> Result<storage::Published, StorageError> {
         let path = guard.check_path(Path::new(".cpforge").join("layout.toml"))?;
         let bytes = format!("schema = 1\nlayout = \"{}\"\n", self.as_str());
-        storage::atomic_replace(guard, path, bytes.as_bytes(), || Ok(()))
+        let published = storage::atomic_replace(guard, path, bytes.as_bytes(), || Ok(()))?;
+        self.remember(guard.root());
+        Ok(published)
     }
 }
 

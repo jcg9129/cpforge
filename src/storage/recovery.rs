@@ -93,6 +93,7 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
     clear_staging(guard, &staging, &mut warning);
     super::fetch::download::recover(guard, &mut warning);
     crate::archive::retire::recover(guard, &mut warning);
+    crate::workspace::migration::recover(guard, &mut warning);
     if warning.paths.is_empty() {
         None
     } else {

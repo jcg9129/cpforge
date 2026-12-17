@@ -44,10 +44,10 @@ Also implemented:
   filters, `cpf ls --archived`, and `cpf search` across a workspace and
   archive roots, including `--root`.
 - Real per-site workspace folders alongside the compatible flat layout:
-  `.cpforge/layout.toml` with `schema = 1`, `layout = "site"` in an empty
-  workspace opts in. Selection,
-  cwd discovery, scans, add/fetch/restore, archives, reports and active links
-  use the mapping; durable keys and references stay unchanged.
+  new workspaces default to site folders; `cpf layout [site|flat] [--apply]`
+  previews or applies a journaled migration with roll-forward recovery.
+  Selection, cwd discovery, scans, add/fetch/restore, archives, reports and
+  active links use the mapping; durable keys and references stay unchanged.
 - Fetching from AtCoder (problems and contests) and the CSES problemset
   (tasks and sections), with offline HTTP caching, JSON output, history and
   status. Per-host request spacing and cooldowns are shared across `cpf`
@@ -133,7 +133,6 @@ No release date is set.
 Evidence for the supervisor on each platform is in the
 [runtime decision record](docs/decisions/runtime.md).
 
-Planned workspace layout follow-up: default new workspaces to site folders
-and add `cpf layout [site|flat] [--apply]` for dry-run plans and journaled
-same-filesystem problem/contest renames. Existing workspaces stay flat until
-explicitly migrated; cross-layout recovery ships with that command.
+Workspace layout migration is complete: existing workspaces remain flat until
+explicitly migrated; init reruns preserve their layout. Cross-layout
+archive/restore and interrupted-migration recovery keep durable key semantics.

@@ -1,4 +1,6 @@
 //! Workspace inspection and housekeeping through the portable CLI.
+mod layout_support;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,6 +28,7 @@ impl Workspace {
         let workspace = Self(root);
         fs::create_dir_all(workspace.path(&["user"])).unwrap();
         workspace.ok(&["init"]);
+        layout_support::flat(&workspace.0);
         workspace.write(
             &["cpforge.toml"],
             "schema = 1\ndefault_language = 'python'\n",

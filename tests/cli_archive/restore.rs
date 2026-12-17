@@ -116,6 +116,46 @@ fn ordinary_restore_is_byte_identical_and_rerun_is_read_only() {
 }
 
 #[test]
+fn archive_restore_across_migrated_layouts_keeps_snapshot_and_copy_keys() {
+    for (from, to) in [("flat", "site"), ("site", "flat")] {
+        for (key, identity) in [("p", "local:p"), ("atcoder-abc400_a", "atcoder:abc400_a")] {
+            let f = Fixture::with_layout(key, identity, from);
+            f.catalog(&[("a", "sample", Some((b"input", b"answer")))]);
+            history(&f);
+            let path = export(&f);
+            let payload = snapshot(&path.join("problem"));
+            let archive = snapshot(&f.archive.0);
+            assert_eq!(read_manifest(&path)["dir"], key);
+            remove_active(&f);
+            let out = f.command(&["layout", to, "--apply"]).output().unwrap();
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            assert!(out.stderr.is_empty(), "{out:?}");
+            let (_, restored) = output(command(&f, &path), 0);
+            assert_eq!(restored["restored"][0]["dir"], key);
+            assert_eq!(restored["restored"][0]["problem"], identity);
+            assert_eq!(snapshot(&f.path("problems/p")), payload);
+            for (option, name) in [("--into", "copy"), ("--as", "another")] {
+                let mut c = command(&f, &path);
+                c.args([option, name]);
+                let (_, restored) = output(c, 0);
+                assert_eq!(restored["restored"][0]["dir"], name);
+                assert_eq!(restored["restored"][0]["problem"], format!("local:{name}"));
+                let text =
+                    fs::read_to_string(f.path(&format!("problems/{name}/problem.toml"))).unwrap();
+                let doc: toml_edit::DocumentMut = text.parse().unwrap();
+                assert_eq!(
+                    doc["problem"]["id"].as_str(),
+                    Some(format!("local:{name}").as_str())
+                );
+                assert_eq!(doc["problem"]["origin"].as_str(), Some(identity));
+            }
+            assert_eq!(snapshot(&f.archive.0), archive);
+            empty_transactions(&f);
+        }
+    }
+}
+
+#[test]
 fn into_preserves_catalog_stress_and_first_origin() {
     let f = Fixture::with_identity("atcoder-abc400_a", "atcoder:abc400_a");
     let base = "schema = 1\r\n# leading\r\n[problem]\r\nid = 'atcoder:abc400_a' # identity\r\ntitle = 'A'\r\n[config]\r\nlanguage='cpp'\r\n";
@@ -473,6 +513,36 @@ mod hooks {
     use super::super::cleanup::at_command;
     use super::super::recovery::{abort, execute, rule_r};
     use super::*;
+
+    #[test]
+    fn layout_refuses_a_live_unfinished_restore_journal() {
+        for (from, to) in [("flat", "site"), ("site", "flat")] {
+            let f = Fixture::with_layout("p", "local:p", from);
+            let path = export(&f);
+            remove_active(&f);
+            abort(command(&f, &path), "restore.journal");
+            let transactions = super::super::retirement::transactions(&f);
+            assert_eq!(transactions.len(), 1);
+            let cpforge::storage::job::ProbeOutcome::Acquired(lease) =
+                cpforge::storage::job::probe(&transactions[0])
+            else {
+                panic!("free restore lease");
+            };
+            for args in [vec!["layout", to], vec!["layout", to, "--apply"]] {
+                let out = execute(f.command(&args));
+                assert_eq!(out.status.code(), Some(8), "{out:?}");
+                assert!(
+                    String::from_utf8_lossy(&out.stderr).contains("archive_incomplete"),
+                    "{out:?}"
+                );
+            }
+            assert!(!f.path("problems/p").exists());
+            assert!(transactions[0].join("journal.toml").is_file());
+            drop(lease);
+            rule_r(&f);
+            empty_transactions(&f);
+        }
+    }
 
     #[test]
     fn every_restore_kill_point_recovers_through_an_unrelated_locked_command() {
