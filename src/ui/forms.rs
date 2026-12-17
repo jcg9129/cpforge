@@ -1,5 +1,5 @@
 //! Guided command models. Clap owns value grammars and cross-field constraints.
-use clap::{Arg, ArgAction, Command, CommandFactory, Parser};
+use clap::{Arg, ArgAction, Command as ClapCommand, CommandFactory, Parser};
 use ratatui::{
     Frame,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
@@ -49,7 +49,7 @@ pub struct Form {
     pub error: String,
 }
 
-fn definition(name: &str) -> doc::Result<Command> {
+fn definition(name: &str) -> doc::Result<ClapCommand> {
     let mut root = crate::cli::Cli::command();
     root.build();
     root.get_subcommands()
@@ -460,7 +460,7 @@ impl Field {
             // Reuse the exact parser attached to the clap definition, including
             // custom duration/tag/status/id parsers, without cloning constraints
             // whose references belong to the full command's argument graph.
-            Command::new("value")
+            ClapCommand::new("value")
                 .disable_help_flag(true)
                 .arg(
                     Arg::new("value")
