@@ -11,7 +11,9 @@ pub(crate) fn valid(text: &str) -> bool {
         && !(text.as_bytes().get(1) == Some(&b':') && text.as_bytes()[0].is_ascii_alphabetic())
         && !text.split('/').any(|part| matches!(part, "" | "." | ".."))
         && !text.split('/').next().is_some_and(|part| {
-            part.eq_ignore_ascii_case(".cpforge") || part.eq_ignore_ascii_case("problems")
+            part.eq_ignore_ascii_case(".cpforge")
+                || part.eq_ignore_ascii_case("problems")
+                || part.eq_ignore_ascii_case("contests")
         })
 }
 

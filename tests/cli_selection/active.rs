@@ -304,8 +304,9 @@ fn doctor_and_gitignore_show_configuration_without_writing_a_link() {
 
 #[cfg(unix)]
 #[test]
-fn workspace_scans_ignore_the_active_link_even_in_contests() {
-    for active in ["active", "contests", "contests/active"] {
+fn workspace_scans_ignore_the_active_link() {
+    // contests/ and problems/ are refused by configuration validation.
+    for active in ["active", "editor/active"] {
         let w = Workspace::new();
         w.problem("A");
         fs::write(w.path("problems/A/main.py"), "print('ok')\n").unwrap();

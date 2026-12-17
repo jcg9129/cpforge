@@ -2050,6 +2050,8 @@ fn active_workspace_path_is_phase_one_validated_and_workspace_only() {
             ".cpforge/active",
             "problems",
             "problems/a",
+            "contests",
+            "contests/active",
             "a\\b",
             "C:/active",
         ] {

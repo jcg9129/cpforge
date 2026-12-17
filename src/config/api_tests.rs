@@ -1199,7 +1199,7 @@ fn retention_defaults_overrides_and_validated_ignore_patterns() {
         &active,
         &dir.path("ws/cpforge.toml"),
         workspace,
-        "'editor/active'",
+        "active",
         "workspace.active",
     );
     let ignore = loaded.workspace_ignore().unwrap();
