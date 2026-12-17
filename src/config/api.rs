@@ -1242,12 +1242,6 @@ impl LoadedConfig {
         })
     }
 
-    /// Workspace layout; an absent value means flat.
-    pub fn workspace_layout(&self) -> Result<Option<Sourced<String>>, ConfigErrors> {
-        self.clean()?;
-        Ok(self.merged.at(&["workspace", "layout"]).map(string))
-    }
-
     /// Optional workspace-relative editing link (absent by default).
     pub fn workspace_active(&self) -> Result<Option<Sourced<String>>, ConfigErrors> {
         self.clean()?;

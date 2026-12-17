@@ -714,22 +714,26 @@ fn build_cache_policy_is_inspectable_and_check_never_creates_a_cache() {
 }
 
 #[test]
-fn workspace_layout_show_reports_default_and_workspace_origin() {
+fn doctor_reports_tool_owned_layout_without_a_configuration_key() {
     let f = Fixture::new(true);
     let value = json(&f.run(&["config", "show", "--json"], 0));
-    assert_eq!(value["config"]["workspace"]["layout"], "flat");
+    assert!(value["config"]["workspace"].get("layout").is_none());
+    assert!(String::from_utf8_lossy(&f.run(&["doctor"], 0).stdout).contains("layout: flat"));
     for layout in ["site", "flat"] {
         f.write(
-            "cpforge.toml",
-            &format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            ".cpforge/layout.toml",
+            &format!("schema=1\nlayout='{layout}'\n"),
         );
         let value = json(&f.run(&["config", "show", "--json", "--origin"], 0));
-        assert_eq!(value["config"]["workspace"]["layout"], layout);
+        assert!(value["config"]["workspace"].get("layout").is_none());
         assert!(
-            String::from_utf8_lossy(&f.run(&["config", "show", "--origin"], 0).stdout)
-                .contains("workspace.layout")
+            String::from_utf8_lossy(&f.run(&["doctor"], 0).stdout)
+                .contains(&format!("layout: {layout}"))
         );
     }
-    f.write("cpforge.toml", "[workspace]\nlayout='other'\n");
+    f.write(".cpforge/layout.toml", "schema=2\n");
+    f.run(&["doctor"], 8);
+    fs::remove_file(f.0.join(".cpforge").join("layout.toml")).unwrap();
+    f.write("cpforge.toml", "[workspace]\nlayout='site'\n");
     f.run(&["config", "check"], 7);
 }

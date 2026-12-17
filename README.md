@@ -279,17 +279,18 @@ already reserved by either catalog role and determine candidate ordering
 as diagnostics instead of offered for registration. These spelling choices
 make discovery deterministic even on filesystems that distinguish case.
 
-Workspace folders can follow a site layout: set `[workspace] layout = "site"`
-in an empty workspace's `cpforge.toml`. Remote problems then live in
+Workspace folders can follow a site layout: an empty workspace can opt in
+with `.cpforge/layout.toml` containing `schema = 1` and `layout = "site"`. Remote problems then live in
 `problems/atcoder/abc086_a` or `problems/cses/1068`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,
 archive/restore and readers follow the selected layout.
 
-An absent key means flat. `cpf init` currently leaves that key absent and
-preserves existing configuration. Automatic migration and the future site
-default for new workspaces are planned; changing the key never moves files.
+An absent layout record means flat. `cpf init` currently leaves it absent and
+preserves existing configuration. `cpf doctor` prints the selected layout.
+Automatic migration and the future site default for new workspaces are
+planned; changing the record never moves files.
 
 ## License
 

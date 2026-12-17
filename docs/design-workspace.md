@@ -32,8 +32,10 @@ which ships with fetch and is normative through §2.2. The corresponding contrac
 
 ### 1.1 Per-site workspace folders
 
-A workspace has one real directory layout, selected only by layer 2's
-`[workspace] layout = "flat" | "site"` (absent = flat). Identities and their
+A workspace has one real directory layout, selected by the tool-owned
+`.cpforge/layout.toml` (`schema = 1`, `layout = "flat" | "site"`; absent = flat).
+It is read with the bounded tool-record reader and atomically replaced under
+the lock. User-owned `cpforge.toml` is never rewritten. Identities and their
 durable keys are unchanged. Flat directories remain `problems/<key>` and
 `contests/<key>`; site directories are `problems/<site>/<native>` and
 `contests/<site>/<native>`, with `local/<name>` for local entries. Storage
@@ -47,7 +49,7 @@ folders are real structural directories created under the lock. Reports
 carry the mapped `problem.dir` and unchanged `problem.name`.
 
 Existing workspaces stay flat until explicit migration. Initialization
-currently omits the layout key. The approved next step is a site default
+currently omits the layout record. The approved next step is a site default
 for new workspaces plus `cpf layout [site|flat] [--apply]`, with a locked
 same-filesystem rename journal for problems and contests (S §5.10).
 That command and cross-layout migration are not implemented yet.

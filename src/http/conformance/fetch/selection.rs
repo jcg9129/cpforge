@@ -121,8 +121,8 @@ fn replay_contest_and_section_fetch_members_in_enumeration_order() {
                 let root = Directory::new();
                 write(
                     &root,
-                    "cpforge.toml",
-                    format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+                    ".cpforge/layout.toml",
+                    format!("schema=1\nlayout='{layout}'\n"),
                 );
                 let (reference, enumeration, members) = enumeration(site, 4);
                 let mut exchanges = vec![enumeration];

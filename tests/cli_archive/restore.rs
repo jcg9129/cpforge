@@ -505,6 +505,29 @@ mod hooks {
     }
 
     #[test]
+    fn published_restore_recovery_ignores_a_broken_layout_record() {
+        for layout in ["flat", "site"] {
+            let f = Fixture::with_layout("p", "local:p", layout);
+            history(&f);
+            let path = export(&f);
+            remove_active(&f);
+            let fetch = snapshot(&path.join("fetch"));
+            let target = f.path("problems/p");
+            abort(command(&f, &path), "restore.published");
+            f.write(".cpforge/layout.toml", "[broken\n");
+            let out = execute(f.command(&["init"]));
+            assert!(out.status.success(), "{out:?}");
+            assert!(
+                !String::from_utf8_lossy(&out.stderr).contains("recovery incomplete"),
+                "{out:?}"
+            );
+            assert!(target.join("problem.toml").exists());
+            assert_eq!(snapshot(&f.path(".cpforge/fetch/p")), fetch);
+            empty_transactions(&f);
+        }
+    }
+
+    #[test]
     fn history_failure_reruns_without_rewriting_the_problem_and_conflict_recovery_keeps_user_bytes()
     {
         let f = Fixture::new();
@@ -848,8 +871,8 @@ fn restore_refuses_shared_problem_keys_in_both_directions_and_layouts() {
             let archived = export(&f);
             remove_active(&f);
             f.write(
-                "cpforge.toml",
-                format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+                ".cpforge/layout.toml",
+                format!("schema=1\nlayout='{layout}'\n"),
             );
             let directory = if layout == "flat" {
                 f.workspace.0.join("problems").join(key)
@@ -885,8 +908,8 @@ fn restore_local_name_limits_apply_to_into_as_and_original_names() {
             let f = Fixture::new();
             let archived = export(&f);
             f.write(
-                "cpforge.toml",
-                format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+                ".cpforge/layout.toml",
+                format!("schema=1\nlayout='{layout}'\n"),
             );
             let accepted = "x".repeat(limit);
             let mut c = command(&f, &archived);
@@ -916,7 +939,7 @@ fn restore_local_name_limits_apply_to_into_as_and_original_names() {
     );
     let archived = export(&f);
     remove_active(&f);
-    f.write("cpforge.toml", "schema=1\n[workspace]\nlayout='site'\n");
+    f.write(".cpforge/layout.toml", "schema=1\nlayout='site'\n");
     let out = f.unchanged(command(&f, &archived), 8);
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("60 bytes"),

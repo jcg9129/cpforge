@@ -285,8 +285,8 @@ fn replay_first_fetch_and_offline_refetch() {
                 let root = Directory::new();
                 write(
                     &root,
-                    "cpforge.toml",
-                    format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+                    ".cpforge/layout.toml",
+                    format!("schema=1\nlayout='{layout}'\n"),
                 );
                 let (doc, exchange) = fixture(site, name);
                 let body_hash = format!("{:x}", Sha256::digest(&exchange.body));

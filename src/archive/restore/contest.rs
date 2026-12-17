@@ -220,7 +220,7 @@ fn already_contest(guard: &WorkspaceGuard<'_>, source: &Source) -> Result<bool, 
     let identity = ProblemIdentity::parse(source.manifest["identity"].as_str().expect("identity"))
         .map_err(|e| Error::Workspace(e.to_string()))?;
     crate::workspace::layout::validate_local(guard.root(), &identity).map_err(Error::Workspace)?;
-    crate::workspace::layout::check_key(guard.root(), "contests", &identity)?;
+    crate::workspace::layout::check_creation_key(guard.root(), "contests", &identity)?;
     let target = guard.check_path(crate::workspace::layout::contest(guard.root(), &identity)?)?;
     let component = target
         .file_name()

@@ -972,10 +972,8 @@ fn clean_retries_failed_version_deletion() {
 #[test]
 fn site_layout_submission_and_status_keep_the_remote_key() {
     let f = Fixture(Directory::new());
-    f.write(
-        "cpforge.toml",
-        "schema=1\ndefault_language='cpp'\n[workspace]\nlayout='site'\n",
-    );
+    f.write("cpforge.toml", "schema=1\ndefault_language='cpp'\n");
+    f.write(".cpforge/layout.toml", "schema=1\nlayout='site'\n");
     f.write("user.toml", "schema=1\n");
     f.write(
         "problems/atcoder/abc086_a/problem.toml",

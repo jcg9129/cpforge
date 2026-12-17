@@ -42,8 +42,8 @@ pub(crate) enum Layout {
 }
 
 impl Layout {
-    /// Inspect only the workspace key; unrelated configuration errors do not
-    /// affect selection. An absent marker is useful during initialization.
+    /// Read the tool-owned layout independently of user configuration.
+    /// Workspaces without the record retain their flat locations.
     pub(crate) fn read(root: &Path) -> Result<Self, StorageError> {
         if let Some(layout) = SNAPSHOT.with(|state| state.borrow().1.get(root).copied()) {
             return Ok(layout);
@@ -59,38 +59,59 @@ impl Layout {
     }
 
     fn read_uncached(root: &Path) -> Result<Self, StorageError> {
-        // Workspace markers may be links to regular user configuration files.
-        let path = storage::checked_path(root, Path::new("cpforge.toml"), true)?;
+        let path = storage::checked_path(root, &Path::new(".cpforge").join("layout.toml"), false)?;
         let invalid = |reason: String| {
             StorageError::io(&path, io::Error::new(io::ErrorKind::InvalidData, reason))
         };
-        let bytes = match storage::read_record_bytes(&path) {
-            storage::RecordBytes::Missing => return Ok(Self::Flat),
-            storage::RecordBytes::Unreadable(error) => return Err(StorageError::io(&path, error)),
-            storage::RecordBytes::TooLarge => {
-                return Err(invalid(
-                    "workspace configuration exceeds record limit".into(),
-                ));
+        match storage::read_tool_record(&path, 1, |document| {
+            if document
+                .iter()
+                .any(|(key, _)| !matches!(key, "schema" | "layout"))
+            {
+                return Err("unknown layout record key");
             }
-            storage::RecordBytes::Present(bytes) => bytes,
-        };
-        // Schema and all other configuration fields belong to the full config
-        // loader. Selection needs only this workspace-local key.
-        let text = std::str::from_utf8(&bytes).map_err(|e| invalid(e.to_string()))?;
-        let document = text
-            .parse::<toml_edit::DocumentMut>()
-            .map_err(|e| invalid(e.to_string()))?;
-        match document.get("workspace").and_then(|w| w.get("layout")) {
-            None => Ok(Self::Flat),
-            Some(item) => match item.as_str() {
+            match document.get("layout").and_then(toml_edit::Item::as_str) {
                 Some("flat") => Ok(Self::Flat),
                 Some("site") => Ok(Self::Site),
-                _ => Err(invalid(
-                    r#"workspace.layout must be "flat" or "site""#.into(),
-                )),
-            },
+                _ => Err(r#"layout must be "flat" or "site""#),
+            }
+        }) {
+            storage::Record::Missing => Ok(Self::Flat),
+            storage::Record::Valid(layout) => Ok(layout),
+            storage::Record::Unreadable(error) => Err(StorageError::io(&path, error)),
+            storage::Record::Malformed(error) => Err(invalid(error.to_string())),
+            storage::Record::TooNew { schema, supported } => Err(invalid(format!(
+                "too_new: schema {schema}, supported {supported}"
+            ))),
         }
     }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Flat => "flat",
+            Self::Site => "site",
+        }
+    }
+
+    // The migration command will use the same guarded publication as callers
+    // preparing a workspace today; it must never rewrite user configuration.
+    #[allow(dead_code)]
+    pub(crate) fn write(
+        self,
+        guard: &storage::WorkspaceGuard<'_>,
+    ) -> Result<storage::Published, StorageError> {
+        let path = guard.check_path(Path::new(".cpforge").join("layout.toml"))?;
+        let bytes = format!("schema = 1\nlayout = \"{}\"\n", self.as_str());
+        storage::atomic_replace(guard, path, bytes.as_bytes(), || Ok(()))
+    }
+}
+
+/// Human workspace-relative paths use portable separators on every platform.
+pub(crate) fn display_relative(path: &Path) -> String {
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 pub(crate) fn group(name: &str) -> bool {
@@ -255,17 +276,24 @@ pub(crate) fn check_key(
     identity: &ProblemIdentity,
 ) -> Result<(), StorageError> {
     let layout = Layout::read(root)?;
+    if layout == Layout::Flat {
+        return Ok(());
+    }
     let local = ProblemIdentity::local(identity.name().clone());
     let mut candidates = vec![local];
-    if layout == Layout::Site
-        && let Ok(remote @ ProblemIdentity::Remote(_)) =
-            key_identity(&crate::names::collision_key(identity.name().as_str()))
+    if let Ok(remote @ ProblemIdentity::Remote(_)) =
+        key_identity(&crate::names::collision_key(identity.name().as_str()))
     {
         candidates.push(remote);
     }
     let target = location(root, tree, layout, identity);
     for candidate in candidates {
         let path = location(root, tree, layout, &candidate);
+        // Ordinary target validation owns its classification, including a
+        // target that appeared while fetch was downloading or staging.
+        if path == target {
+            continue;
+        }
         check_group(root, &path)?;
         let parent = path.parent().expect("mapped parent");
         storage::checked_path(root, parent, false)?;
@@ -283,52 +311,7 @@ pub(crate) fn check_key(
             if !crate::names::collides_with_native(component, &entry.file_name()) {
                 continue;
             }
-            // At the requested location normal lookup owns spelling/type and
-            // malformed metadata errors. A valid different identity must name
-            // both parties even in flat layout, where they share a location.
-            let other = if path == target {
-                if entry.file_name() != std::ffi::OsStr::new(component) {
-                    continue;
-                }
-                let metadata = fs::symlink_metadata(entry.path())
-                    .map_err(|e| StorageError::io(entry.path(), e))?;
-                if storage::is_link(&metadata) || !metadata.is_dir() {
-                    continue;
-                }
-                let record = storage::read_user_record(
-                    entry.path().join(if tree == "problems" {
-                        "problem.toml"
-                    } else {
-                        "contest.toml"
-                    }),
-                    1,
-                    |doc| {
-                        if tree == "problems" {
-                            crate::selection::problem_identity(doc).and_then(|id| {
-                                ProblemIdentity::parse(&id).map_err(|e| e.to_string())
-                            })
-                        } else if let Some(id) = doc
-                            .get("contest")
-                            .and_then(|c| c.get("id"))
-                            .and_then(toml_edit::Item::as_str)
-                        {
-                            ProblemIdentity::parse(id).map_err(|e| e.to_string())
-                        } else {
-                            Identifier::from_os_str(&entry.file_name())
-                                .map(ProblemIdentity::local)
-                                .map_err(|e| e.to_string())
-                        }
-                    },
-                );
-                match record {
-                    storage::Record::Valid(other)
-                        if other != *identity && other.name() == identity.name() =>
-                    {
-                        other
-                    }
-                    _ => continue,
-                }
-            } else if matches!(candidate, ProblemIdentity::Local(_)) {
+            let other = if matches!(candidate, ProblemIdentity::Local(_)) {
                 Identifier::from_os_str(&entry.file_name())
                     .map(ProblemIdentity::local)
                     .unwrap_or_else(|_| candidate.clone())
@@ -346,6 +329,64 @@ pub(crate) fn check_key(
                 ),
             ));
         }
+    }
+    Ok(())
+}
+
+/// Add and restore preflight also refuse a valid, different owner at the
+/// target. Fetch retains its ordinary target validation and conflict paths.
+pub(crate) fn check_creation_key(
+    root: &Path,
+    tree: &str,
+    identity: &ProblemIdentity,
+) -> Result<(), StorageError> {
+    check_key(root, tree, identity)?;
+    let path = location(root, tree, Layout::read(root)?, identity);
+    // Ordinary lookup owns link/type and invalid-record diagnostics. In
+    // particular, add may commit its problem before refusing a linked contest.
+    if storage::checked_path(root, &path, false).is_err()
+        || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !storage::is_link(&m))
+    {
+        return Ok(());
+    }
+    let record = storage::read_user_record(
+        path.join(if tree == "problems" {
+            "problem.toml"
+        } else {
+            "contest.toml"
+        }),
+        1,
+        |doc| {
+            if tree == "problems" {
+                crate::selection::problem_identity(doc)
+                    .and_then(|id| ProblemIdentity::parse(&id).map_err(|e| e.to_string()))
+            } else if let Some(id) = doc
+                .get("contest")
+                .and_then(|c| c.get("id"))
+                .and_then(toml_edit::Item::as_str)
+            {
+                ProblemIdentity::parse(id).map_err(|e| e.to_string())
+            } else {
+                Identifier::from_os_str(path.file_name().expect("mapped name"))
+                    .map(ProblemIdentity::local)
+                    .map_err(|e| e.to_string())
+            }
+        },
+    );
+    if let storage::Record::Valid(other) = record
+        && other != *identity
+        && other.name() == identity.name()
+    {
+        return Err(StorageError::io(
+            &path,
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "workspace key collision (IdentityMismatch): {identity} and {other} share key {}",
+                    identity.name()
+                ),
+            ),
+        ));
     }
     Ok(())
 }

@@ -9,47 +9,29 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
     scan_temps(guard, guard.root(), &mut warning);
     scan_temps(guard, &guard.root().join(".cpforge"), &mut warning);
     let mut locations = Vec::new();
-    match crate::workspace::layout::Layout::read(guard.root()) {
-        Ok(layout) => {
-            for (tree, tests) in [("problems", true), ("contests", false)] {
-                // Group folders are structural directories with their own edit
-                // temporaries; linked and stray groups are never recovery trees.
-                if layout == crate::workspace::layout::Layout::Site {
-                    for group in entries(guard, &guard.root().join(tree), &mut warning) {
-                        if group
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(crate::workspace::layout::group)
-                            && fs::symlink_metadata(&group)
-                                .is_ok_and(|m| m.is_dir() && !sys::is_link(&m))
-                            && crate::workspace::layout::check_group(
-                                guard.root(),
-                                &group.join("candidate"),
-                            )
-                            .is_ok()
-                        {
-                            scan_temps(guard, &group, &mut warning);
-                        }
-                    }
+    // Recovery visits both layouts without reading the layout record. A
+    // damaged record or interrupted migration must not hide owned temporaries.
+    for (tree, tests) in [("problems", true), ("contests", false)] {
+        for child in entries(guard, &guard.root().join(tree), &mut warning) {
+            if child
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(crate::workspace::layout::group)
+            {
+                if let Err(error) = guard.check_path(&child) {
+                    warning.push(child, io::Error::other(error));
+                    continue;
                 }
-                let inventory = crate::workspace::layout::entries(guard.root(), tree, layout);
-                for (path, error) in inventory.findings {
-                    warning.push(path, io::Error::other(error));
+                if fs::symlink_metadata(&child).is_ok_and(|m| m.is_dir() && !sys::is_link(&m)) {
+                    locations.extend(
+                        entries(guard, &child, &mut warning)
+                            .into_iter()
+                            .map(|p| (p, tests)),
+                    );
                 }
-                locations.extend(
-                    inventory
-                        .paths
-                        .into_iter()
-                        .filter(|p| {
-                            layout == crate::workspace::layout::Layout::Flat
-                                || p.strip_prefix(guard.root().join(tree))
-                                    .is_ok_and(|p| p.components().count() == 2)
-                        })
-                        .map(|p| (p, tests)),
-                );
             }
+            locations.push((child, tests));
         }
-        Err(error) => warning.push(guard.root().join("cpforge.toml"), io::Error::other(error)),
     }
     for tree in ["facts", "fetch"] {
         locations.extend(

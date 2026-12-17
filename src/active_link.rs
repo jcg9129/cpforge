@@ -250,6 +250,8 @@ fn unresolved_target(path: &Path, links: &mut usize) -> Result<PathBuf, String> 
     Ok(result)
 }
 
+/// Retirement recovery identifies its source by object identity in either
+/// layout; link cleanup must likewise work without the layout record.
 pub(crate) fn remove_matching(
     guard: &WorkspaceGuard<'_>,
     identity: &crate::names::ProblemIdentity,
@@ -258,10 +260,17 @@ pub(crate) fn remove_matching(
         return Ok(());
     };
     let path = entry(guard.root(), &relative)?;
-    let directory =
-        crate::workspace::layout::problem(guard.root(), identity).map_err(|e| e.to_string())?;
     if fs::symlink_metadata(&path).is_ok_and(|m| storage::is_link(&m))
-        && target(&path).is_ok_and(|target| target == directory)
+        && target(&path).is_ok_and(|target| {
+            [
+                crate::workspace::layout::Layout::Flat,
+                crate::workspace::layout::Layout::Site,
+            ]
+            .into_iter()
+            .any(|layout| {
+                crate::workspace::layout::problem_dir(guard.root(), layout, identity) == target
+            })
+        })
     {
         unlink(&path)?;
     }

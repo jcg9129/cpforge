@@ -42,18 +42,18 @@ cpf edit [<problem>] [--path]
 ```
 
 `init` initialises an existing directory (default `.`), currently without
-a layout key (flat). Existing configuration is preserved. A workspace may
-opt into real site folders in its `cpforge.toml`:
+a layout record (flat). Existing configuration is preserved. An empty
+workspace may opt into real site folders with `.cpforge/layout.toml`:
 
 ```toml
-[workspace]
+schema = 1
 layout = "site"
 ```
 
-Only the workspace file may set `layout`; absent or `"flat"` keeps the flat
-layout. Set it in an empty workspace: changing it never moves files, and
-entries in the other layout are findings. `cpf config show` displays the
-value. `cpf layout` and a new-workspace site default are planned together.
+The record is tool-owned; absent or `layout = "flat"` keeps the flat
+layout. Changing it never moves files, and entries in the other layout are
+findings. `cpf doctor` prints `layout: flat` or `layout: site`. `cpf layout`
+and a new-workspace site default are planned together.
 
 `add` creates `problems/<name>` (flat) or `problems/local/<name>` (site)
 with identity `local:<name>`. Local problem and contest names allow at most

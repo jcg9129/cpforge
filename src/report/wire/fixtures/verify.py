@@ -125,7 +125,7 @@ def header(binary=False):
     value = json.loads((ROOT / "passing.json").read_bytes())
     value["persistence"] = dict(report=dict(kind="failed", error=persist()), durability=None)
     value["workspace"] = native(1024, binary)
-    value["problem"] = dict(identity="local:" + "x" * 64, name="x" * 64, kind=TEXT, dir="x" * 79)
+    value["problem"] = dict(identity="local:" + "x" * 64, name="x" * 64, kind=TEXT, dir="x" * 75)
     compare = dict(kind="float")
     for key in ["abs", "rel", "rel_base", "combine", "ulps", "int_exact", "reserved_a", "reserved_b"]:
         compare[key] = dict(text="x" * 32, bits="f" * 16)
@@ -620,7 +620,7 @@ def verify_stress():
         head["roles"] = [dict(role, role=name) for name in ["checker", "validator", "interactor", "generator", "brute"]]
         head["command"] = "stress"
         stress_header = len(encode(head)) + 24 * (756 - 741)
-        assert stress_header <= 163522 <= 167936, stress_header
+        assert stress_header <= 163518 <= 167936, stress_header
         head["executions"] = [entry(binary)] * 6
         head["stress"] = member
         report = len(encode(head)) + 24 * (756 - 741)
@@ -935,7 +935,7 @@ def verify():
         for key in ["job", "workspace", "problem", "result", "warnings", "warnings_dropped", "events", "timing", "persistence"]:
             refusal[key] = head[key]
         refusal["refusal"] = dict([("class", TOKEN), ("error", dict(kind=TOKEN, message=TEXT, path=native(256, binary))), ("diagnostics", [diagnostic(binary)] * 64), ("diagnostics_dropped", U32)])
-        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 482, 482), ("RunSummary", summary(), 8749, 9216), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 10826, 11264), ("tests entry with diagnostic", test(signal(), check()), 3037, 3584), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3037, 3584), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 7176, 7176), ("report header", head, 120958, 163840), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104022, 110592), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 8848, 9216), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
+        rows = [("Cause", cause(), 129, 129), ("class", cls(), 1122, 1122), ("non-infrastructure class", signal(), 169, 169), ("execution summary", execution(), 804, 804), ("stream", stream(), 608, 608), ("Sampling", sampling(), 115, 115), ("Measurement", dict(measurement(), sampling=sampling()), 475, 475), ("Measurement null sampling", measurement(), 364, 364), ("OomKillObserved", oom_note(), 103, 103), ("InstalledLimit", limit(), 482, 482), ("RunSummary", summary(), 8749, 9216), ("Ref", reference(), 451, 451), ("executions entry", entry(binary), 10826, 11264), ("tests entry with diagnostic", test(signal(), check()), 3037, 3584), ("tests entry infrastructure", test(cls(), dict(kind="passed")), 3037, 3584), ("aggregate", aggregate(), 224, 256), ("warning", warning(binary), 741, 768), ("hook", hook(), 244, 244), ("capture", capture(binary), 13311, 13311), ("build", build(binary), 7176, 7176), ("report header", head, 120954, 163840), ("Diagnostic", diagnostic(binary), 1237, 1237), ("refusal", refusal, 104018, 110592), ("run_finished event", dict(event="run_finished", seq=U64, run="r99999", summary=summary()), 8848, 9216), ("output_chunk event", dict(event="output_chunk", seq=U64, run="r99999", stream=TOKEN, bytes=dict(bytes_b64=base64.b64encode(b"\xff" * 4096).decode())), 5621, 8192)]
         # Every shape uses the same header allowance.
         assert len(encode(head)) <= 163840
         for name, value, total, bound in rows:
@@ -953,7 +953,7 @@ def verify():
                value["cwd_overflow_bytes"] is None for value in cwd)
     # Exact length of a complete serialization, counting all list commas.
     actual = len(encode(header())) + 10_000 * sum(len(encode(v)) for v in [entry(), test(signal(), check()), aggregate()]) + 3 * 9999
-    table = 120958 + 14344 * 10_000
+    table = 120954 + 14344 * 10_000
     bound = shaped_bound(10_000, 10_000, 10_000)
     assert actual <= table <= bound
     assert 2 * bound == 302_407_680 > 272 * 1024**2

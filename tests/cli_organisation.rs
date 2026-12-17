@@ -27,9 +27,10 @@ impl Workspace {
     }
     fn with_layout(layout: &str) -> Self {
         let workspace = Self(Directory::new());
+        workspace.write("cpforge.toml", "schema=1\n");
         workspace.write(
-            "cpforge.toml",
-            format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            ".cpforge/layout.toml",
+            format!("schema=1\nlayout='{layout}'\n"),
         );
         workspace.write("user.toml", "schema = 1\n");
         workspace.write("problems/p/problem.toml", BASE);

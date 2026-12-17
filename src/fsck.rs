@@ -148,7 +148,7 @@ impl Inspection<'_, '_> {
                     self.directory(&path);
                 }
                 Some("lock") => {} // Never open, read, replace or remove the lock file.
-                Some("state.toml" | "job-seq") => {}
+                Some("state.toml" | "layout.toml" | "job-seq") => {}
                 _ => self.note(&path, "unexpected entry in reserved tree; kept"),
             }
         }

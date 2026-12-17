@@ -777,8 +777,22 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::Recover
                 if retired.as_deref() == Some(journal.source.as_str()) {
                     forward(guard, &path, journal, &mut false)?;
                 } else if retired.is_none()
-                    && identity_at(guard, &journal_source(guard, &journal)?)
-                        .is_ok_and(|object| object.as_deref() == Some(journal.source.as_str()))
+                    && [
+                        crate::workspace::layout::Layout::Flat,
+                        crate::workspace::layout::Layout::Site,
+                    ]
+                    .into_iter()
+                    .any(|layout| {
+                        let identity = crate::names::ProblemIdentity::parse(&journal.identity)
+                            .expect("validated journal identity");
+                        let source = if journal.source_tree() == "contests" {
+                            crate::workspace::layout::contest_dir(guard.root(), layout, &identity)
+                        } else {
+                            crate::workspace::layout::problem_dir(guard.root(), layout, &identity)
+                        };
+                        identity_at(guard, &source)
+                            .is_ok_and(|object| object.as_deref() == Some(journal.source.as_str()))
+                    })
                 {
                     cleanup::close::versions(&path)?;
                     remove(guard, &path)?;

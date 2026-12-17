@@ -178,9 +178,10 @@ impl Fixture {
             problem,
             identity,
         };
+        f.write("cpforge.toml", "schema=1\n");
         f.write(
-            "cpforge.toml",
-            format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            ".cpforge/layout.toml",
+            format!("schema=1\nlayout='{layout}'\n"),
         );
         f.write("user.toml", "schema=1\n");
         f.write("problems/p/problem.toml", BASE.replace("local:p", identity));

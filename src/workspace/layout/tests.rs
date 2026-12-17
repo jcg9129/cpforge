@@ -14,12 +14,10 @@ impl Directory {
         ));
         fs::create_dir(&path).unwrap();
         let directory = Self(storage::paths::plain(&fs::canonicalize(path).unwrap()));
+        directory.write(Path::new("cpforge.toml"), "schema = 1\n");
         directory.write(
-            Path::new("cpforge.toml"),
-            match layout {
-                Layout::Flat => "schema = 1\n",
-                Layout::Site => "schema = 1\n[workspace]\nlayout = 'site'\n",
-            },
+            &Path::new(".cpforge").join("layout.toml"),
+            &format!("schema = 1\nlayout = '{}'\n", layout.as_str()),
         );
         directory
     }
@@ -214,28 +212,101 @@ fn inventories_scope_collisions_to_each_parent_and_keep_strays() {
 fn layout_reader_ignores_unrelated_configuration_and_snapshots_once() {
     let directory = Directory::new(Layout::Site);
     directory.problem(Layout::Site, "local:p");
-    directory.write(
-        Path::new("cpforge.toml"),
-        "schema=99\nunknown=true\n[workspace]\nlayout='site'\n",
-    );
+    directory.write(Path::new("cpforge.toml"), "[broken\n");
     assert!(selection::lookup(&directory.0, "local:p").is_ok());
+    let record = Path::new(".cpforge").join("layout.toml");
     {
         let _scope = Scope::enter();
         assert_eq!(Layout::read(&directory.0).unwrap(), Layout::Site);
-        directory.write(
-            Path::new("cpforge.toml"),
-            "schema=1\n[workspace]\nlayout='flat'\n",
-        );
+        directory.write(&record, "schema=1\nlayout='flat'\n");
         assert_eq!(Layout::read(&directory.0).unwrap(), Layout::Site);
     }
     assert_eq!(Layout::read(&directory.0).unwrap(), Layout::Flat);
-    for value in ["'other'", "1", "true", "[]"] {
-        directory.write(
-            Path::new("cpforge.toml"),
-            &format!("[workspace]\nlayout={value}\n"),
-        );
-        assert!(Layout::read(&directory.0).is_err());
+    for text in [
+        "schema=1\nlayout='other'\n",
+        "schema=1\nlayout=1\n",
+        "schema=1\nlayout=true\n",
+        "schema=1\nlayout=[]\n",
+        "schema=1\nlayout='site'\nunknown=true\n",
+        "schema=1\n",
+        "layout='site'\n",
+        "schema=2\n",
+        "[broken\n",
+    ] {
+        directory.write(&record, text);
+        assert!(Layout::read(&directory.0).is_err(), "{text}");
         assert!(selection::resolve(&directory.0, &directory.0, None).is_err());
+    }
+    directory.write(&record, &"x".repeat(storage::RECORD_SIZE_LIMIT + 1));
+    assert!(
+        Layout::read(&directory.0)
+            .unwrap_err()
+            .to_string()
+            .contains("size limit")
+    );
+    fs::remove_file(directory.0.join(&record)).unwrap();
+    assert_eq!(Layout::read(&directory.0).unwrap(), Layout::Flat);
+    fs::create_dir(directory.0.join(&record)).unwrap();
+    assert!(Layout::read(&directory.0).is_err());
+}
+
+#[test]
+fn layout_publication_preserves_user_configuration() {
+    let directory = Directory::new(Layout::Flat);
+    directory.write(Path::new("cpforge.toml"), "# user-owned\n[broken\n");
+    let lock = WorkspaceLock::new(&directory.0).unwrap();
+    let guard = lock.acquire("set layout").unwrap();
+    Layout::Site.write(&guard).unwrap();
+    assert_eq!(Layout::read(&directory.0).unwrap(), Layout::Site);
+    assert_eq!(
+        fs::read_to_string(directory.0.join("cpforge.toml")).unwrap(),
+        "# user-owned\n[broken\n"
+    );
+}
+
+#[test]
+fn recovery_scans_both_layouts_without_reading_the_layout_record() {
+    let oversized = "x".repeat(storage::RECORD_SIZE_LIMIT + 1);
+    for contents in [
+        None,
+        Some("[broken\n"),
+        Some("schema=2\n"),
+        Some("schema=1\nlayout='other'\n"),
+        Some(oversized.as_str()),
+    ] {
+        let directory = Directory::new(Layout::Flat);
+        directory.write(Path::new("cpforge.toml"), "[broken\n");
+        let record = directory.0.join(".cpforge").join("layout.toml");
+        if let Some(contents) = contents {
+            fs::write(&record, contents).unwrap();
+        } else {
+            fs::remove_file(&record).unwrap();
+        }
+        let temporary = format!(".cpf-tmp-{}", "a".repeat(32));
+        let identity = ProblemIdentity::parse("local:p").unwrap();
+        let mut locations = Vec::new();
+        for layout in [Layout::Flat, Layout::Site] {
+            let problem = problem_dir(&directory.0, layout, &identity);
+            locations.push(problem.join("tests"));
+            locations.push(problem);
+            locations.push(contest_dir(&directory.0, layout, &identity));
+        }
+        for location in &locations {
+            fs::create_dir_all(location).unwrap();
+            fs::write(location.join(&temporary), b"leftover").unwrap();
+            fs::write(location.join("keep"), b"user bytes").unwrap();
+        }
+        let lock = WorkspaceLock::new(&directory.0).unwrap();
+        let guard = lock.acquire("recover both layouts").unwrap();
+        assert!(
+            guard.recovery_warning().is_none(),
+            "{:?}",
+            guard.recovery_warning()
+        );
+        for location in &locations {
+            assert!(!location.join(&temporary).exists());
+            assert_eq!(fs::read(location.join("keep")).unwrap(), b"user bytes");
+        }
     }
 }
 
@@ -302,15 +373,10 @@ fn active_link_and_linked_group_use_mapped_paths() {
     for layout in [Layout::Flat, Layout::Site] {
         let directory = Directory::new(layout);
         let target = directory.problem(layout, "atcoder:abc086_a");
-        let text = format!(
-            "[workspace]\nlayout='{}'\nactive='editor/active'\n",
-            if layout == Layout::Flat {
-                "flat"
-            } else {
-                "site"
-            }
+        directory.write(
+            Path::new("cpforge.toml"),
+            "[workspace]\nactive='editor/active'\n",
         );
-        directory.write(Path::new("cpforge.toml"), &text);
         let lock = WorkspaceLock::new(&directory.0).unwrap();
         let guard = lock.acquire("point active link").unwrap();
         let identity = ProblemIdentity::parse("atcoder:abc086_a").unwrap();
@@ -461,7 +527,7 @@ fn durable_keys_are_reserved_in_both_directions_for_both_trees_and_layouts() {
                     )
                 };
                 directory.write(&path.join(file), &record);
-                let error = check_key(&directory.0, tree, requested)
+                let error = check_creation_key(&directory.0, tree, requested)
                     .unwrap_err()
                     .to_string();
                 assert!(error.contains(&existing.to_string()), "{error}");
@@ -505,8 +571,12 @@ fn fetch_refuses_local_key_before_writing_shared_history() {
             "2026-11-23T10:15:00Z",
         )
         .unwrap_err();
-        assert!(error.contains("local:atcoder-abc086_a"), "{error}");
-        assert!(error.contains("atcoder:abc086_a"), "{error}");
+        if layout == Layout::Site {
+            assert!(error.contains("local:atcoder-abc086_a"), "{error}");
+            assert!(error.contains("atcoder:abc086_a"), "{error}");
+        } else {
+            assert!(error.contains("problem name collision"), "{error}");
+        }
         assert!(
             !directory
                 .0
@@ -519,34 +589,30 @@ fn fetch_refuses_local_key_before_writing_shared_history() {
 }
 
 #[test]
-fn fetch_rechecks_key_after_network_before_status_or_commit() {
-    for layout in [Layout::Flat, Layout::Site] {
-        let directory = Directory::new(layout);
-        let lock = WorkspaceLock::new(&directory.0).unwrap();
-        let attempt = storage::fetch::engine::Attempt::prepare(
-            &lock,
-            "atcoder:abc086_a",
-            "2026-11-23T10:15:00Z",
-        )
-        .unwrap();
-        directory.problem(layout, "local:atcoder-abc086_a");
-        let out = attempt.finish(&lock, Err("adapter failed".into()), "2026-11-23T10:15:00Z");
-        assert_eq!(out.outcome, "refused", "{out:?}");
-        assert!(
-            out.findings
-                .iter()
-                .any(|f| f.contains("local:atcoder-abc086_a") && f.contains("atcoder:abc086_a")),
-            "{out:?}"
-        );
-        assert!(
-            !directory
-                .0
-                .join(".cpforge")
-                .join("fetch")
-                .join("atcoder-abc086_a")
-                .exists()
-        );
-    }
+fn fetch_rechecks_other_locations_after_network_before_status_or_commit() {
+    let layout = Layout::Site;
+    let directory = Directory::new(layout);
+    let lock = WorkspaceLock::new(&directory.0).unwrap();
+    let attempt =
+        storage::fetch::engine::Attempt::prepare(&lock, "atcoder:abc086_a", "2026-11-23T10:15:00Z")
+            .unwrap();
+    directory.problem(layout, "local:atcoder-abc086_a");
+    let out = attempt.finish(&lock, Err("adapter failed".into()), "2026-11-23T10:15:00Z");
+    assert_eq!(out.outcome, "refused", "{out:?}");
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.contains("local:atcoder-abc086_a") && f.contains("atcoder:abc086_a")),
+        "{out:?}"
+    );
+    assert!(
+        !directory
+            .0
+            .join(".cpforge")
+            .join("fetch")
+            .join("atcoder-abc086_a")
+            .exists()
+    );
 }
 
 #[cfg(unix)]

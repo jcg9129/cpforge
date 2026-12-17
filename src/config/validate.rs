@@ -425,13 +425,6 @@ impl<'a> Validator<'a> {
                 _ => self.unknown(n),
             },
             Context::Workspace => match key {
-                "layout" => {
-                    if self.kind != LayerKind::Workspace || overlaid {
-                        self.reject(n, "workspace.layout is allowed only in the workspace configuration file (layer 2), outside overlays");
-                    } else {
-                        self.choice(n, &["flat", "site"]);
-                    }
-                }
                 "active" => {
                     if self.kind != LayerKind::Workspace {
                         self.reject(n, "workspace.active is allowed only in the workspace configuration file (layer 2)");

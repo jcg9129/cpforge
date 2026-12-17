@@ -157,12 +157,16 @@ native error, never treated as success.
   remote. A remote key must remain an Identifier. Facts, fetch history,
   submission versions, report `problem.name`, archive journal/manifest
   `dir`, restore `--as` and `origin.dir` always use this key.
-- **Workspace layout**: only the workspace file (configuration layer 2)
-  may set `[workspace] layout = "flat" | "site"`, outside overlays.
-  Absent means `flat`. Selection reads only this key once per command, following a workspace
-  marker link to its regular configuration file when needed; unrelated
-  configuration fields and schema errors do not prevent selection. One mapping
-  supplies all problem and contest paths:
+- **Workspace layout**: the tool-owned `.cpforge/layout.toml` record has
+  `schema = 1` and `layout = "flat" | "site"`. An absent record means `flat`.
+  It is atomically replaced under the workspace lock, never stored in or
+  written through the user-owned `cpforge.toml`. Location resolution reads
+  it once per command with the bounded tool-record reader (§9): unreadable,
+  malformed (including oversized records or unknown keys), or too-new records
+  are workspace errors (class 8). Commands that do not resolve problem or contest locations do
+  not read it. Unrelated user configuration errors cannot block location
+  resolution. `cpf doctor` prints `layout: flat` or `layout: site`.
+  One mapping supplies all problem and contest paths:
 
   | Layout | Local problem / contest | Remote problem / contest |
   |---|---|---|
@@ -182,11 +186,17 @@ native error, never treated as success.
   The later layout migration must refuse flat local names over 60 bytes.
 - **Workspace-wide key uniqueness**: within each of problems and contests,
   two different identities must never share a durable key. Before add,
-  fetch or restore, inspect every candidate location for that key, applying
-  the spelling-collision rules in each parent: in site layout both
-  `local/<key>` and every valid `<site>/<native>` expansion of the key;
-  in flat layout the shared `<key>` directory and its metadata identity.
-  Refusals name both identities. `fsck` reports existing shared-key pairs.
+  fetch or restore, inspect other candidate locations for that key, applying
+  the spelling-collision rules in each parent: in site layout
+  `local/<key>` and every valid `<site>/<native>` expansion of the key,
+  excluding the target itself. In flat layout there are no other locations.
+  These refusals name both identities. Add and restore preflight also check a
+  valid different identity at the target. Fetch keeps its ordinary target
+  validation; later fetch target collisions retain the
+  ordinary revalidation/publication `conflict` outcome. A flat contest fetch
+  validates its target at membership step 8 (§5.8.13), after member downloads;
+  site contest cross-location collisions are refused before the network.
+  `fsck` reports existing shared-key pairs.
 - **Binding**: a valid identity must map to the directory containing its
   metadata under the selected layout, with exact spelling. Otherwise it is
   `IdentityMismatch`, a finding and unavailable to lookup. Remote contests
@@ -274,7 +284,8 @@ native error, never treated as success.
 
 | Path | Owner | How the tool writes it |
 |---|---|---|
-| `cpforge.toml` | user | created once by `cpf init`; existing contents preserved (future layout migration: §5.10) |
+| `cpforge.toml` | user | created once by `cpf init`; existing contents are never rewritten by cpf |
+| `.cpforge/layout.toml` | tool | schema 1, `layout = "flat" | "site"`; atomic replace under the workspace lock (§2.1, §5.10) |
 | `problems/`, `contests/`, their site-layout group folders | structural, protected | created individually under the lock when first needed; must be real directories, never links |
 | `<problem-dir>/problem.toml`, `tests.toml`, `<contest-dir>/contest.toml` | shared | edit transaction (§4.4), only the command's fields |
 | `<problem-dir>/tests/*`, solution sources | user once created | created no-clobber; **never modified or deleted** |
@@ -314,7 +325,7 @@ outside every retention budget.
 `.cpforge/staging/`, `.cpforge/facts/`, `.cpforge/downloads/`,
 `.cpforge/fetch/`, `.cpforge/archive/`,
 `.cpforge/quarantine/`, `.cpforge/submit/` and the
-files `.cpforge/state.toml`,
+files `.cpforge/state.toml`, `.cpforge/layout.toml`,
 `lock`, `job-seq` belong to cpf in their entirety, whoever created an entry.
 `.cpforge/cache/http/` is the disposable HTTP cache of the sites contract
 §6, within `cache/`.
@@ -492,13 +503,19 @@ An editor saving an older buffer after the tool overwrites the tool's change.
   The scan is exact, not a glob: every entry of `.cpforge/staging/`
   (removed with the no-follow walker, §2, whatever its type), and in the
   **metadata recovery locations** (the workspace root, `.cpforge/`, each
-  `<problem-dir>/` and `<problem-dir>/tests/`, each `<contest-dir>/`, and
-  each `.cpforge/facts/<p>/`), non-recursively, only regular files
+  `problems/*/` and `problems/*/tests/`, each `contests/*/`, and,
+  when present, the known group folders' `problems/<group>/*/` and their
+  `tests/`, and `contests/<group>/*/`, plus each `.cpforge/facts/<p>/`),
+  non-recursively, only regular files
   named exactly `.cpf-tmp-` + 32 lowercase hex digits. The `.cpf-` prefix is
   reserved (§2.1), so no name cpf validates can match; a matching file
   created outside cpf is removed (documented, §3). Temporary files inside a
   job directory (e.g. from publishing `job.toml`, §6.2) are not recovered
   here: they go with the job directory when it is pruned (§6.3).
+  Recovery scans both layouts and their real group folders, independently
+  of `.cpforge/layout.toml`; it never reads that record or fails because of
+  its contents. Archive/restore recovery locates journaled source or published
+  objects in either layout by object identity, also without reading the record.
   Each `.cpforge/fetch/<p>/` is a metadata recovery
   location too. Recovery also reclaims download areas whose lease is free
   and `.reclaim-<txn>` leftovers in `.cpforge/downloads/` (§5.8.3); a held
@@ -546,8 +563,8 @@ Targets an existing directory (default: current directory); never creates the
 root. Creates missing `.cpforge/`, `.cpforge/runs/`, `.cpforge/staging/` and
 the lock file (refusing links) even when `cpforge.toml` exists; then creates
 `cpforge.toml` no-clobber if missing. An existing `cpforge.toml` is never changed. The current initializer writes
-no `layout` key, so a new workspace is flat; the planned site default and
-migration command are deferred together (§5.10).
+no `.cpforge/layout.toml` record, so a new workspace is flat; the planned
+site default and migration command are deferred together (§5.10).
 
 If `cpforge.toml` was **absent when checked under the lock**, it creates
 `.cpforge/job-seq` (fresh random 128-bit epoch, `next = "0"`) no-clobber
@@ -1513,7 +1530,10 @@ catalog; nothing they select depends on a journal.
 
 - A `Contest` selection (§5.8.1) resolves the parsed contest first, applies
   the bulk bound, then runs one transaction per selected member, then one
-  membership edit under the lock.
+  membership edit under the lock. Only collisions at other site-layout
+  locations are refused before the network (§2.1). In flat layout, existing
+  contest metadata is checked at step 8: a local or mismatched contest can
+  refuse membership after members have committed, producing a partial outcome.
 - The mapped `<contest-dir>/contest.toml` carries `[contest] id =
   "<site>:<native>"` (bound to the directory like a problem, §2.1),
   `url`, `title` (tool fields). Absent → created no-clobber with `schema =
@@ -2034,14 +2054,16 @@ The archive class `notes` (design §7a) is the archive contract's.
 `cpf layout`, `cpf layout site|flat` (dry run), and
 `cpf layout site|flat --apply` are reserved for the next implementation.
 They are not available yet. Existing workspaces remain flat until an
-explicit migration; setting the key selects a layout and never moves files.
-Use `layout = "site"` in an empty workspace to opt in today.
+explicit migration; setting the record selects a layout and never moves files.
+An empty workspace may opt in with `.cpforge/layout.toml` containing
+`schema = 1` and `layout = "site"`. The record is tool-owned (§3).
 
 The migration will hold the workspace lock and journal under
 `.cpforge/layout/<txn>/`: preflight every problem and contest binding,
 refuse linked sources, occupied targets, unfinished fetch/archive/restore
 transactions or running job leases before any move, create real groups,
-rename on the same filesystem, then edit the layout key transactionally.
+rename on the same filesystem, then atomically replace `.cpforge/layout.toml`
+under the lock. It never rewrites `cpforge.toml`.
 Going back to flat removes only now-empty groups. It never copies or deletes
 user files. Its recovery direction and crash rows must be specified with
 that command before it ships. The initializer's site default ships with it;
@@ -2902,7 +2924,7 @@ finalizes them (execution contract §6.2).
   2 codec (E §9b), not the generic TOML record cap.
 - Governed formats: `cpforge.toml`, `problem.toml`, `tests.toml`,
   `contest.toml` (user-editable, ordered `[[problem]]` membership, §5.2);
-  `state.toml`, `spec.json`, `record.json`, `report.json`, `job-seq`, `job.toml`, `facts/*.toml` (tool-only).
+  `state.toml`, `layout.toml`, `spec.json`, `record.json`, `report.json`, `job-seq`, `job.toml`, `facts/*.toml` (tool-only).
   Also `.cpforge/fetch/<p>/journal.toml`, `status.toml`
   and `txn-<txn>.toml` (tool-only, schema 1, unknown keys `malformed`, each
   field set of §5.8 owned by its writer). The `tests.toml` download fields
@@ -2969,8 +2991,8 @@ finalizes them (execution contract §6.2).
   absent `schema` means 1. Steps in order: read bytes; parse TOML; read
   `schema` alone; decode and validate fields. Directory binding of a valid
   identity (§2.1) is checked after classification and is not part of it.
-- **Record classification** of the tool-only records `state.toml` (§5.7)
-  and `job-seq`, `facts/*.toml` and the fetch records, one enum used everywhere: `missing` (no file);
+- **Record classification** of the tool-only records `state.toml` (§5.7),
+  `layout.toml` (§2.1) and `job-seq`, `facts/*.toml` and the fetch records, one enum used everywhere: `missing` (no file);
   `unreadable` (the bytes cannot be read: I/O error, permission, not a
   regular file); `malformed` (not TOML; `schema` absent or not an integer;
   `SchemaTooOld`, none exists yet; or a supported schema with a missing or
@@ -3920,8 +3942,9 @@ contest fetch completes its membership.
 
 Layout fixture requirements: run mapping/inverse, binding, selection at every
 cwd depth, group/stray scans, per-parent collisions, add/fetch/restore
-placement, archive round trips within each layout, config layer/type/value
-validation, active-link targets, gitignore depths, temporary recovery and
-report paths for both layouts. Site fixtures set the workspace key explicitly.
+placement, archive round trips within each layout, bounded layout-record
+schema/type/value validation, active-link targets, gitignore depths, temporary
+recovery with absent/broken/oversized/too-new layout records and report paths
+for both layouts. Site fixtures write `.cpforge/layout.toml` explicitly.
 Migration dry-run/apply/refusal/crash rows, cross-layout migration and the
 new-workspace site default belong to §5.10's later implementation.

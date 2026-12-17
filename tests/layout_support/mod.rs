@@ -4,15 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
-    let site = fs::read_to_string(root.join("cpforge.toml"))
+    let site = fs::read_to_string(root.join(".cpforge").join("layout.toml"))
         .ok()
         .and_then(|s| s.parse::<toml_edit::DocumentMut>().ok())
-        .is_some_and(|d| {
-            d.get("workspace")
-                .and_then(|w| w.get("layout"))
-                .and_then(toml_edit::Item::as_str)
-                == Some("site")
-        });
+        .is_some_and(|d| d.get("layout").and_then(toml_edit::Item::as_str) == Some("site"));
     let mut parts = relative.as_ref().components();
     let Some(tree) = parts.next() else {
         return root.to_path_buf();

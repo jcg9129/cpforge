@@ -2000,7 +2000,7 @@ fn fetch_never_runs_enabled_trusted_hooks() {
 }
 
 #[test]
-fn local_keys_refuse_problem_and_contest_fetch_before_network_in_both_layouts() {
+fn local_keys_refuse_problem_fetch_and_site_contest_fetch_before_network() {
     for layout in ["flat", "site"] {
         for (tree_name, native, url) in [
             ("problems", "abc400_a", URL),
@@ -2010,10 +2010,15 @@ fn local_keys_refuse_problem_and_contest_fetch_before_network_in_both_layouts() 
                 "https://atcoder.jp/contests/abc400/tasks",
             ),
         ] {
+            // Flat contest targets are validated at membership step 8, after
+            // member downloads; the HTTP conformance suite covers that flow.
+            if tree_name == "contests" && layout == "flat" {
+                continue;
+            }
             let f = Fixture::new();
             f.write(
-                "cpforge.toml",
-                format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+                ".cpforge/layout.toml",
+                format!("schema=1\nlayout='{layout}'\n"),
             );
             let key = format!("atcoder-{native}");
             let relative = if layout == "flat" {
@@ -2038,9 +2043,18 @@ fn local_keys_refuse_problem_and_contest_fetch_before_network_in_both_layouts() 
             // An empty replay refuses any accidental network request.
             let out = f.run(&["fetch", url, "--json"], 8);
             let value: Value = serde_json::from_slice(&out.stdout).unwrap();
-            let text = String::from_utf8_lossy(&out.stdout);
-            assert!(text.contains(&format!("local:{key}")), "{text}");
-            assert!(text.contains(&format!("atcoder:{native}")), "{text}");
+            let text = if tree_name == "contests" {
+                String::from_utf8_lossy(&out.stderr)
+            } else {
+                String::from_utf8_lossy(&out.stdout)
+            };
+            if layout == "site" {
+                assert!(text.contains(&format!("local:{key}")), "{text}");
+                assert!(text.contains(&format!("atcoder:{native}")), "{text}");
+            } else {
+                assert_eq!(value["problems"][0]["outcome"], "refused");
+                assert!(text.contains("problem name collision"), "{text}");
+            }
             assert_eq!(value["network"]["wire_requests"], 0);
             assert_eq!(fs::read_to_string(f.path(&metadata)).unwrap(), record);
             assert!(!f.path(&format!(".cpforge/fetch/{key}")).exists());

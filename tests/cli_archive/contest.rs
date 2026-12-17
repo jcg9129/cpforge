@@ -726,8 +726,8 @@ fn contest_restore_refuses_shared_keys_in_both_directions_and_layouts() {
             fs::remove_dir_all(f.path("problems")).unwrap();
             fs::remove_dir_all(f.path("contests")).unwrap();
             f.write(
-                "cpforge.toml",
-                format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+                ".cpforge/layout.toml",
+                format!("schema=1\nlayout='{layout}'\n"),
             );
             let directory = if layout == "flat" {
                 f.workspace.0.join("contests").join(key)
@@ -779,8 +779,8 @@ fn contest_restore_applies_destination_local_name_limit_before_members() {
         fs::remove_dir_all(f.path("problems")).unwrap();
         fs::remove_dir_all(f.path("contests")).unwrap();
         f.write(
-            "cpforge.toml",
-            format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            ".cpforge/layout.toml",
+            format!("schema=1\nlayout='{layout}'\n"),
         );
         if code == 0 {
             output(restore_command(&f, &archived), 0);

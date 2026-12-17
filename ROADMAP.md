@@ -44,7 +44,8 @@ Also implemented:
   filters, `cpf ls --archived`, and `cpf search` across a workspace and
   archive roots, including `--root`.
 - Real per-site workspace folders alongside the compatible flat layout:
-  `[workspace] layout = "site"` in an empty workspace opts in. Selection,
+  `.cpforge/layout.toml` with `schema = 1`, `layout = "site"` in an empty
+  workspace opts in. Selection,
   cwd discovery, scans, add/fetch/restore, archives, reports and active links
   use the mapping; durable keys and references stay unchanged.
 - Fetching from AtCoder (problems and contests) and the CSES problemset

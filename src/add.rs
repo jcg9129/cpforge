@@ -79,9 +79,14 @@ fn add_locked(
         let identity = ProblemIdentity::local(contest.clone());
         crate::workspace::layout::validate_local(guard.root(), &identity)
             .map_err(Error::Workspace)?;
-        crate::workspace::layout::check_key(guard.root(), "contests", &identity)?;
+        crate::workspace::layout::check_creation_key(guard.root(), "contests", &identity)?;
     }
     crash::point("add.locked");
+    crate::workspace::layout::check_creation_key(
+        guard.root(),
+        "problems",
+        &ProblemIdentity::local(name.clone()),
+    )?;
     let created = if problem_exists(guard, name)? {
         false
     } else {
@@ -91,8 +96,8 @@ fn add_locked(
         crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
     let relative = directory
         .strip_prefix(guard.root())
-        .expect("problem under root")
-        .display();
+        .expect("problem under root");
+    let relative = crate::workspace::layout::display_relative(relative);
     if created {
         report.lines.push(format!("created {relative}/"));
     } else {
@@ -316,9 +321,9 @@ fn materialize_problem(
             crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
         report.lines.push(format!(
             "created {}/{destination}",
-            dir.strip_prefix(guard.root())
-                .expect("mapped problem")
-                .display()
+            crate::workspace::layout::display_relative(
+                dir.strip_prefix(guard.root()).expect("mapped problem")
+            )
         ));
     }
     if created && template.is_none() {
@@ -397,7 +402,7 @@ fn publish_problem(
 ) -> Result<bool, Error> {
     let identity = ProblemIdentity::local(name.clone());
     crate::workspace::layout::validate_local(guard.root(), &identity).map_err(Error::Workspace)?;
-    crate::workspace::layout::check_key(guard.root(), "problems", &identity)?;
+    crate::workspace::layout::check_creation_key(guard.root(), "problems", &identity)?;
     guard.create_dir_all(".cpforge/staging")?;
     let stage = loop {
         let mut bits = [0_u8; 16];
@@ -420,7 +425,7 @@ fn publish_problem(
             write_staged(guard, &stage.join(destination), bytes)?;
         }
         crash::point("add.staged");
-        crate::workspace::layout::check_key(guard.root(), "problems", &identity)?;
+        crate::workspace::layout::check_creation_key(guard.root(), "problems", &identity)?;
         let target =
             crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
         guard.create_dir_all(target.parent().expect("problem parent"))?;
@@ -640,7 +645,7 @@ fn add_membership(
     label: Option<&str>,
     report: &mut Report,
 ) -> Result<(), Error> {
-    crate::workspace::layout::check_key(
+    crate::workspace::layout::check_creation_key(
         guard.root(),
         "contests",
         &ProblemIdentity::local(contest.clone()),
@@ -668,10 +673,11 @@ fn add_membership(
                 publication_warnings(report, &path, &published);
                 report.lines.push(format!(
                     "created {}/contest.toml",
-                    directory
-                        .strip_prefix(guard.root())
-                        .expect("mapped contest")
-                        .display()
+                    crate::workspace::layout::display_relative(
+                        directory
+                            .strip_prefix(guard.root())
+                            .expect("mapped contest")
+                    )
                 ));
                 crash::point("add.contest_created");
             }

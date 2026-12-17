@@ -527,6 +527,49 @@ mod hooks {
     }
 
     #[test]
+    fn retirement_recovery_ignores_a_broken_layout_record() {
+        for layout in ["flat", "site"] {
+            for point in ["archive.journal_published", "archive.retired"] {
+                let f = Fixture::with_layout("p", "local:p", layout);
+                sides(&f);
+                selected(&f);
+                #[cfg(unix)]
+                {
+                    f.write(
+                        "cpforge.toml",
+                        "schema=1\n[workspace]\nactive='editor/active'\n",
+                    );
+                    let out = f.command(&["switch", "p"]).output().unwrap();
+                    assert!(out.status.success(), "{out:?}");
+                }
+                let target = f.path("problems/p");
+                crash(&f, point);
+                f.write(".cpforge/layout.toml", "schema=2\n");
+                let out = f.command(&["init"]).output().unwrap();
+                assert!(out.status.success(), "{out:?}");
+                assert!(
+                    !String::from_utf8_lossy(&out.stderr).contains("recovery incomplete"),
+                    "{out:?}"
+                );
+                if point == "archive.retired" {
+                    #[cfg(unix)]
+                    assert!(fs::symlink_metadata(f.path("editor/active")).is_err());
+                    let transaction = &transactions(&f)[0];
+                    assert!(!target.exists());
+                    assert_eq!(journal(transaction)["phase"].as_str(), Some("retired"));
+                    assert_eq!(
+                        fs::read(transaction.join("retired").join("main.cpp")).unwrap(),
+                        b"int main() {}\n"
+                    );
+                } else {
+                    assert!(target.join("problem.toml").exists());
+                    assert!(transactions(&f).is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_retirement_crash_boundary_recovers_on_tag() {
         for (point, committed) in [
             ("archive.txn_created", false),

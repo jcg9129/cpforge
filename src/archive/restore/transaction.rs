@@ -44,7 +44,7 @@ pub(super) fn publish(
         "problems"
     };
     crate::workspace::layout::validate_local(guard.root(), &parsed).map_err(Error::Workspace)?;
-    crate::workspace::layout::check_key(guard.root(), tree, &parsed)?;
+    crate::workspace::layout::check_creation_key(guard.root(), tree, &parsed)?;
     let layout = crate::workspace::layout::Layout::read(guard.root())?;
     let target = if source.tree() == "contest" {
         crate::workspace::layout::contest_dir(guard.root(), layout, &parsed)
@@ -154,7 +154,7 @@ pub(super) fn publish(
         if !problem_done {
             guard.create_dir_all(target.parent().expect("problem parent"))?;
             storage::crash::barrier("restore.before_publish");
-            crate::workspace::layout::check_key(guard.root(), tree, &parsed)?;
+            crate::workspace::layout::check_creation_key(guard.root(), tree, &parsed)?;
             containment(guard, &target)?;
             let published = storage::publish_dir_noclobber(guard, &stage, &target)?;
             committed = true;
@@ -339,15 +339,33 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<bool, E
     if text(&doc, "phase")? == "staged" {
         let parsed = ProblemIdentity::parse(text(&doc, "identity")?)
             .map_err(|e| Error::Workspace(e.to_string()))?;
-        let layout = crate::workspace::layout::Layout::read(guard.root())?;
-        let target = if doc.get("tree").and_then(Item::as_str) == Some("contest") {
-            crate::workspace::layout::contest_dir(guard.root(), layout, &parsed)
-        } else {
-            crate::workspace::layout::problem_dir(guard.root(), layout, &parsed)
-        };
-        let published = fs::symlink_metadata(&target)
-            .is_ok_and(|m| m.is_dir() && !storage::is_link(&m))
-            && object(guard, &target)?.as_deref() == Some(text(&doc, "problem_object")?);
+        let mut published = false;
+        let mut inspection_error = None;
+        let mut occupied = None;
+        for layout in [
+            crate::workspace::layout::Layout::Flat,
+            crate::workspace::layout::Layout::Site,
+        ] {
+            let target = if doc.get("tree").and_then(Item::as_str) == Some("contest") {
+                crate::workspace::layout::contest_dir(guard.root(), layout, &parsed)
+            } else {
+                crate::workspace::layout::problem_dir(guard.root(), layout, &parsed)
+            };
+            if let Ok(metadata) = fs::symlink_metadata(&target) {
+                if metadata.is_dir() && !storage::is_link(&metadata) {
+                    match object(guard, &target) {
+                        Ok(object) => {
+                            published |= object.as_deref() == Some(text(&doc, "problem_object")?)
+                        }
+                        Err(error) => inspection_error = Some(error),
+                    }
+                }
+                occupied = Some(target);
+            }
+        }
+        if !published && let Some(error) = inspection_error {
+            return Err(error);
+        }
         if published && doc["history"].as_bool() == Some(true) {
             let fetch = guard
                 .root()
@@ -373,7 +391,7 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<bool, E
                 Ok(_) => eprintln!("cpf: history_conflict: {}", fetch.display()),
                 Err(e) => return Err(io(&fetch, e)),
             }
-        } else if !published && fs::symlink_metadata(&target).is_ok() {
+        } else if !published && let Some(target) = occupied {
             eprintln!("cpf: restore problem replaced: {}", target.display());
         }
     }

@@ -965,12 +965,30 @@ fn maximum_size_contest_can_be_kept_without_rendering_or_rewriting_it() {
 }
 
 #[test]
+fn bad_layout_records_refuse_locations_but_do_not_block_initialization() {
+    let workspace = Workspace::new();
+    let marker = fs::read(workspace.path("cpforge.toml")).unwrap();
+    for contents in ["[broken\n", "schema=2\n", "schema=1\nlayout='other'\n"] {
+        fs::write(workspace.path(".cpforge/layout.toml"), contents).unwrap();
+        failure(&workspace.add(&["uncreated"]), 8, "layout.toml");
+        assert!(!workspace.path("problems/uncreated").exists());
+        let out = workspace.command().arg("init").output().unwrap();
+        success(&out);
+        assert!(
+            !String::from_utf8_lossy(&out.stderr).contains("recovery incomplete"),
+            "{out:?}"
+        );
+        assert_eq!(fs::read(workspace.path("cpforge.toml")).unwrap(), marker);
+    }
+}
+
+#[test]
 fn both_layouts_publish_problems_and_contests_and_keep_identity_keys() {
     for layout in ["flat", "site"] {
         let workspace = Workspace::new();
         fs::write(
-            workspace.path("cpforge.toml"),
-            format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            workspace.path(".cpforge/layout.toml"),
+            format!("schema=1\nlayout='{layout}'\n"),
         )
         .unwrap();
         success(&workspace.add(&["p", "--contest", "round", "--label", "A"]));
@@ -1004,11 +1022,16 @@ fn both_layouts_publish_problems_and_contests_and_keep_identity_keys() {
         );
         let init = workspace.command().arg("init").output().unwrap();
         success(&init);
-        let doc: toml_edit::DocumentMut = fs::read_to_string(workspace.path("cpforge.toml"))
-            .unwrap()
-            .parse()
-            .unwrap();
-        assert_eq!(doc["workspace"]["layout"].as_str(), Some(layout));
+        let doc: toml_edit::DocumentMut =
+            fs::read_to_string(workspace.path(".cpforge/layout.toml"))
+                .unwrap()
+                .parse()
+                .unwrap();
+        assert_eq!(doc["layout"].as_str(), Some(layout));
+        assert_eq!(
+            fs::read_to_string(workspace.path("cpforge.toml")).unwrap(),
+            "schema = 1\n"
+        );
     }
 }
 
@@ -1017,8 +1040,8 @@ fn local_name_limits_follow_layout_for_problems_and_contests() {
     for (layout, accepted, refused) in [("site", 60, 61), ("flat", 64, 65)] {
         let workspace = Workspace::new();
         fs::write(
-            workspace.path("cpforge.toml"),
-            format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            workspace.path(".cpforge/layout.toml"),
+            format!("schema=1\nlayout='{layout}'\n"),
         )
         .unwrap();
         let name = "x".repeat(accepted);
@@ -1064,8 +1087,8 @@ fn add_refuses_remote_keys_for_local_problems_and_contests_in_both_layouts() {
         for tree in ["problems", "contests"] {
             let workspace = Workspace::new();
             fs::write(
-                workspace.path("cpforge.toml"),
-                format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+                workspace.path(".cpforge/layout.toml"),
+                format!("schema=1\nlayout='{layout}'\n"),
             )
             .unwrap();
             let key = if tree == "problems" {
@@ -1115,8 +1138,8 @@ fn add_refuses_remote_keys_for_local_problems_and_contests_in_both_layouts() {
 fn fsck_reports_existing_problem_and_contest_key_pairs() {
     let workspace = Workspace::new();
     fs::write(
-        workspace.path("cpforge.toml"),
-        "schema=1\n[workspace]\nlayout='site'\n",
+        workspace.path(".cpforge/layout.toml"),
+        "schema=1\nlayout='site'\n",
     )
     .unwrap();
     for (tree, native, record) in [
@@ -1165,8 +1188,8 @@ fn fsck_reports_existing_problem_and_contest_key_pairs() {
 fn flat_fsck_reports_linked_problems_and_keeps_inspecting() {
     let workspace = Workspace::new();
     fs::write(
-        workspace.path("cpforge.toml"),
-        "schema=1\n[workspace]\nlayout='flat'\n",
+        workspace.path(".cpforge/layout.toml"),
+        "schema=1\nlayout='flat'\n",
     )
     .unwrap();
     let target = workspace.0.join("linked-problems");
@@ -1205,8 +1228,8 @@ fn unreadable_site_group_is_a_finding_and_other_groups_are_scanned() {
     }
     let workspace = Workspace::new();
     fs::write(
-        workspace.path("cpforge.toml"),
-        "schema=1\n[workspace]\nlayout='site'\n",
+        workspace.path(".cpforge/layout.toml"),
+        "schema=1\nlayout='site'\n",
     )
     .unwrap();
     success(&workspace.add(&["p", "--contest", "round"]));
@@ -1284,8 +1307,8 @@ fn unreadable_site_group_is_a_finding_and_other_groups_are_scanned() {
 fn linked_site_group_is_a_finding_for_every_scan() {
     let workspace = Workspace::new();
     fs::write(
-        workspace.path("cpforge.toml"),
-        "schema=1\n[workspace]\nlayout='site'\n",
+        workspace.path(".cpforge/layout.toml"),
+        "schema=1\nlayout='site'\n",
     )
     .unwrap();
     success(&workspace.add(&["p"]));
