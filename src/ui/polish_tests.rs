@@ -235,11 +235,7 @@ fn every_screen_and_overlay_fits_all_sizes_and_ascii_preserves_user_text() {
                         );
                         let text = buffer_text(buffer);
                         if ascii {
-                            assert!(
-                                text.chars()
-                                    .all(|c| c.is_ascii() || matches!(c, '界' | '\u{301}')),
-                                "{screen:?}: {text}"
-                            );
+                            assert!(ascii_except_user_data(&text), "{screen:?}: {text}");
                         }
                         if no_color {
                             assert!(
@@ -259,6 +255,11 @@ fn every_screen_and_overlay_fits_all_sizes_and_ascii_preserves_user_text() {
     }
 }
 
+/// The fixture's problem name and notes are user data, which ASCII mode keeps.
+fn ascii_except_user_data(text: &str) -> bool {
+    text.chars()
+        .all(|c| c.is_ascii() || matches!(c, '界' | '\u{301}'))
+}
 #[test]
 fn ascii_forms_results_and_stress_charts_use_the_same_glyph_table() {
     for (width, height) in SIZES {
@@ -267,7 +268,9 @@ fn ascii_forms_results_and_stress_charts_use_the_same_glyph_table() {
             state.ascii = true;
             state.flows.form = Some(Box::new(forms::Form::new(name).unwrap()));
             let terminal = draw(&mut state, width, height);
-            assert!(buffer_text(terminal.backend().buffer()).is_ascii());
+            assert!(ascii_except_user_data(&buffer_text(
+                terminal.backend().buffer()
+            )));
         }
         for mode in 0..4 {
             let mut state = fixture(Screen::Stress);
@@ -288,14 +291,18 @@ fn ascii_forms_results_and_stress_charts_use_the_same_glyph_table() {
                 }
             }
             let terminal = draw(&mut state, width, height);
-            assert!(buffer_text(terminal.backend().buffer()).is_ascii());
+            assert!(ascii_except_user_data(&buffer_text(
+                terminal.backend().buffer()
+            )));
         }
         let mut state = fixture(Screen::Guided);
         state.ascii = true;
         state.flows.form = None;
         state.flows.title = "Doctor / configuration".into();
         state.flows.lines = vec!["Capabilities".into(), "Limits support".into()];
-        assert!(buffer_text(draw(&mut state, width, height).backend().buffer()).is_ascii());
+        assert!(ascii_except_user_data(&buffer_text(
+            draw(&mut state, width, height).backend().buffer()
+        )));
     }
 }
 
