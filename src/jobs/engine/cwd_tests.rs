@@ -344,7 +344,7 @@ fn credit_refusal_is_io_and_releases_the_walker_flag() {
             let f = Fixture::new();
             let engine = engine(&f, 1, 4);
             let tree = tree(&engine);
-            let walking = Arc::new(AtomicBool::new(false));
+            let walking = Arc::new(super::super::cwd::Walker::default());
             let bounds = supervisor::global_bounds().unwrap();
             let mut held = Vec::new();
             while let Some(credit) = bounds.thread_credits.try_reserve(1) {
@@ -402,7 +402,7 @@ fn cancellation_before_the_step_skips_it_and_keeps_the_tree() {
                 let f = Fixture::new();
                 let engine = engine(&f, 1, 4);
                 let tree = tree(&engine);
-                let walking = Arc::new(AtomicBool::new(false));
+                let walking = Arc::new(super::super::cwd::Walker::default());
                 let cancel = CancelToken::new();
                 cancel.cancel();
                 let credits = supervisor::debug_counters().credits_in_use;
@@ -464,7 +464,7 @@ fn dropped_wait_transfers_a_clearing_walker_that_finishes_its_clear() {
                             .expect("cwd pause was not released");
                     }
                 }));
-                let walking = Arc::new(AtomicBool::new(false));
+                let walking = Arc::new(super::super::cwd::Walker::default());
                 let cancel = CancelToken::new();
                 let worker_release = super::super::stress::RunRelease::default();
                 let mut future = Box::pin(super::super::cwd::finish(
@@ -661,7 +661,7 @@ fn judge_evidence_and_removal_do_not_need_a_post_run_credit() {
                 while let Some(credit) = bounds.thread_credits.try_reserve(1) {
                     held.push(credit);
                 }
-                let walking = Arc::new(AtomicBool::new(false));
+                let walking = Arc::new(super::super::cwd::Walker::default());
                 let finished = super::super::judge_files::finish(
                     engine.ready.owner.clone(),
                     Some(Arc::new(ExecutionRecord::Started(Box::new(root)))),
@@ -751,7 +751,7 @@ fn stalled_judge_scratch_is_bounded_with_and_without_a_post_run_credit() {
                             held.push(credit);
                         }
                     }
-                    let walking = Arc::new(AtomicBool::new(false));
+                    let walking = Arc::new(super::super::cwd::Walker::default());
                     let start = tokio::time::Instant::now();
                     let finished = tokio::time::timeout(
                         Duration::from_secs(5) + allowance(),
@@ -1616,4 +1616,89 @@ fn failed_judge_scratch_removal_keeps_exact_bytes_charged() {
             });
         },
     );
+}
+
+#[test]
+fn parallel_cwd_and_judge_walkers_wait_for_each_other() {
+    isolated("parallel_cwd_and_judge_walkers_wait_for_each_other", || {
+        run_test(move || async move {
+            let f = Fixture::new();
+            let engine = engine(&f, 1, 4);
+            let first = tree(&engine);
+            let second = engine.ready.dir.join("r00001").join("cwd");
+            fs::create_dir_all(&second).unwrap();
+            let source = engine.ready.dir.join("asset");
+            fs::write(&source, b"asset").unwrap();
+            let staged = second.join("input");
+            let mut scratch = super::super::judge_files::Scratch::new(engine.ready.owner.clone());
+            scratch
+                .stage(
+                    &[crate::jobs::roles::StagedFile {
+                        source: Some(source),
+                        destination: staged.clone(),
+                        bytes: None,
+                    }],
+                    &engine.ready.budget,
+                    None,
+                )
+                .unwrap();
+            let walking = Arc::new(super::super::cwd::Walker::parallel());
+            let entered = CancelToken::new();
+            let worker_entered = entered.clone();
+            let (release, receive) = mpsc::channel();
+            let release = Release(release);
+            let receive = Mutex::new(receive);
+            let observation = Observation(Arc::new(move |point| {
+                if point == Point::BeforeCwdMeasure(0) {
+                    worker_entered.cancel();
+                    receive
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(20))
+                        .unwrap();
+                }
+            }));
+            let cancel = CancelToken::new();
+            let mut executor = SupervisorExecutor::start().unwrap();
+            let mut first = Box::pin(super::super::cwd::finish(
+                engine.ready.owner.clone(),
+                first,
+                4,
+                0,
+                cancel,
+                &walking,
+                None,
+                None,
+                Some(observation),
+                0,
+            ));
+            let mut second = Box::pin(super::super::judge_files::finish(
+                engine.ready.owner.clone(),
+                None,
+                Some(scratch),
+                &walking,
+                &mut executor,
+                None,
+                None,
+            ));
+            tokio::select! {
+                _ = entered.cancelled() => {},
+                _ = first.as_mut() => panic!("first walk did not pause"),
+            }
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), second.as_mut())
+                    .await
+                    .is_err(),
+                "judge scratch must wait for the physical cwd walker"
+            );
+            assert!(staged.exists());
+            drop(release);
+            let (measured, judge) = tokio::join!(first, second);
+            assert_eq!(measured, Ok(Some(9)));
+            assert_eq!(judge.cwd, Ok(()));
+            assert!(!judge.kept);
+            assert!(!staged.exists());
+            assert!(!walking.load(Ordering::Acquire));
+        });
+    });
 }

@@ -5,23 +5,71 @@ use crate::storage::job::JobOwner;
 use crate::supervisor::CancelToken;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+
+/// Sequential jobs preserve the existing stalled-walker refusal. Throughput
+/// jobs queue behind the physical worker, even when its waiter timed out.
+#[derive(Debug, Default)]
+pub(super) struct Walker {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    busy: std::sync::atomic::AtomicBool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    queue: Option<Arc<tokio::sync::Mutex<()>>>,
+}
+impl Walker {
+    pub(super) fn parallel() -> Self {
+        Self {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            queue: Some(Arc::default()),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            busy: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+    #[cfg(all(
+        test,
+        feature = "storage-test-hooks",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    pub(super) fn load(&self, ordering: std::sync::atomic::Ordering) -> bool {
+        self.busy.load(ordering)
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) async fn extraction(self: &Arc<Self>) -> Option<Walking> {
+        self.queue.as_ref()?;
+        Some(self.enter().await.expect("queued walker is exclusive"))
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) async fn enter(self: &Arc<Self>) -> Result<Walking, RunNote> {
+        use std::sync::atomic::Ordering;
+        let guard = match &self.queue {
+            Some(queue) => Some(queue.clone().lock_owned().await),
+            None => None,
+        };
+        self.busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| RunNote::CwdUnmeasuredTimeout)?;
+        Ok(Walking {
+            walker: self.clone(),
+            _guard: guard,
+        })
+    }
+}
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) struct Walking {
+    walker: Arc<Walker>,
+    _guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Drop for Walking {
+    fn drop(&mut self) {
+        self.walker
+            .busy
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+}
 
 /// Policy deadline for the whole step, from its start (never scaled).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Marks the job's single outstanding walker; cleared when the walker's work
-/// (or the refused attempt) is dropped, on whichever thread that happens.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) struct Walking(pub(super) Arc<AtomicBool>);
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-impl Drop for Walking {
-    fn drop(&mut self) {
-        self.0.store(false, std::sync::atomic::Ordering::Release);
-    }
-}
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn absent(error: &crate::storage::StorageError) -> bool {
@@ -38,7 +86,7 @@ pub(super) async fn finish(
     limit: u64,
     excluded: u64,
     cancel: CancelToken,
-    walking: &Arc<AtomicBool>,
+    walking: &Arc<Walker>,
     release: Option<super::stress::RunRelease>,
     #[cfg(any(target_os = "linux", target_os = "macos"))] io: Option<
         crate::supervisor::file_io::FileIoState,
@@ -49,19 +97,9 @@ pub(super) async fn finish(
     let release = release.map(super::executor::PreparationRelease);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        use std::sync::atomic::Ordering;
-
-        // One policy deadline includes worker admission, measurement and clear.
+        let walking = walking.enter().await?;
+        // Queueing behind another walk does not consume this step's deadline.
         let deadline = tokio::time::Instant::now() + DEADLINE;
-        // An earlier walker of this job is still blocked past its own deadline:
-        // do not stack another credited thread on the same stalled filesystem.
-        if walking
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return Err(RunNote::CwdUnmeasuredTimeout);
-        }
-        let walking = Walking(walking.clone());
         let worker_cancel = cancel.clone();
         let worker_deadline = deadline.into_std();
         let work = move || {

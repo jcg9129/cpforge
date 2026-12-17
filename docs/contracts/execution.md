@@ -693,8 +693,7 @@ diagnose an absent `record.json`.
   and `cpf-stderr` (at most one each) are outside the credits: the process-wide
   maximum is 32 credited threads plus these three. Every
   admitted run holds a slot from admission to resources released, so at most
-  **4 runs are admitted concurrently** (the CLI foundation runs tests sequentially; an
-  interactive pair needs 2).
+  **4 runs are admitted concurrently** (an interactive pair needs 2).
 - **Workers** (except the post-run cwd worker below, all created before
   any child exists): per job, one
   creation thread and one persistence thread, created at job start after
@@ -750,6 +749,25 @@ diagnose an absent `record.json`.
   iteration run's metadata reservation (§5.4) is owned by the live
   iteration until retirement hands it to persistence or releases it unused
   (stress contract §6.2).
+
+#### Opt-in concurrent tests
+
+`cpf test --jobs N` accepts decimal integers 1–4, default 1, for this invocation
+only. Builds finish before test groups start. A group contains every plan item
+of one test, including validator, passes, bridge, interactor and checker.
+Groups start in plan order, with at most N in flight. In addition, a FIFO
+weighted gate has capacity 4: batch, judged and two-pass groups take 1;
+interactive groups take 3 for the pair and optional checker. Acquire the whole
+weight before starting; a heavy head waits without allowing later groups to
+pass it. Return the weight only after every run's physical resource-release
+observation confirms that its admission slot is free. Supervisor admission
+continues to refuse immediately when capacity is unavailable.
+
+In concurrent mode, `cwd::finish` and judge-scratch extraction/removal share
+one async mutex per job. A second caller waits for the physical walker,
+including one whose waiter timed out, before starting its own deadline.
+Sequential mode retains its existing stalled-walker refusal behaviour.
+
 
 ### 3.4 Creation
 
@@ -2249,7 +2267,7 @@ pub struct CpuLimitEvidence { pub signal: i32, pub cpu_us: u64 }
   produces `memory_limit` / `MLE` or `cpu_time_limit` / `TLE`; other
   failures keep ordinary outcomes.
 - `doctor` distinguishes compiled support, runtime probes and deferred
-  features (`--jobs`: *unavailable feature*). Build-cache diagnostics are
+  features. `cpf test --jobs` is available. Build-cache diagnostics are
   storage §6.6; cache is opt-in, not an unavailable feature. Probe the same
   interfaces without moving cpf, enabling controllers or creating a run.
   Print fixed lines `cgroup memory accounting: available` or

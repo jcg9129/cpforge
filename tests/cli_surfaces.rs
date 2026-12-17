@@ -202,7 +202,6 @@ fn unsupported_job_flags_are_usage_errors_and_create_nothing() {
     for (args, flag) in [
         (vec!["interactor-test", "--json"], "--json"),
         (vec!["interactor-test", "--events"], "--events"),
-        (vec!["test", "--jobs", "2"], "--jobs"),
         (vec!["stress", "--jobs", "2"], "--jobs"),
         (vec!["build", "--jobs", "2"], "--jobs"),
     ] {

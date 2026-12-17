@@ -1192,3 +1192,207 @@ fn cache_hits_among_solution_named_checker_and_bridge_misses_keep_references_con
         }
     }
 }
+
+#[test]
+fn jobs_usage_errors_precede_every_admission_gate() {
+    for value in ["0", "5", "-1", "+2", "1.5", "two", "0x2", "256", ""] {
+        let f = Fixture::new("", SOLUTION);
+        let output = f.run(&["test", "--jobs", value], 2);
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--jobs"));
+        f.no_job();
+    }
+    let f = Fixture::new("", SOLUTION);
+    f.run(&["test", "--jobs"], 2);
+    f.no_job();
+    for jobs_first in [false, true] {
+        let f = Fixture::new("", SOLUTION);
+        let selector = "20260101000000000-0123456789abcdef/a";
+        let args = if jobs_first {
+            vec!["test", "--jobs", "2", "--replay-transcript", selector]
+        } else {
+            vec!["test", "--replay-transcript", selector, "--jobs", "2"]
+        };
+        let output = f.run(&args, 2);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("--jobs") && stderr.contains("--replay-transcript"),
+            "{stderr}"
+        );
+        f.no_job();
+    }
+    for command in ["stress", "build", "run", "submit", "submit-prep", "doctor"] {
+        let f = Fixture::new("", SOLUTION);
+        let output = f.run(&[command, "--jobs", "2"], 2);
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--jobs"));
+        f.no_job();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_jobs_values_parse_then_use_the_execution_refusal() {
+    for value in ["1", "2", "4"] {
+        let f = Fixture::new("", SOLUTION);
+        f.run(&["test", "--jobs", value], 10);
+        f.no_job();
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn concurrent_two_pass_groups_keep_report_ranges_and_stderr_order() {
+    let f = Fixture::new(
+        "[config.run]\nstdout_cap=4096\nstderr_cap=4096\n[check.run_twice]\nbridge={sources=['bridge.sh'],language='script',profile='testlib',stdout_cap=4096,stderr_cap=4096}\n",
+        "set -eu\nif [ \"$CPF_RUN\" = 1 ]; then n=$(cat); if [ \"$n\" = slow ]; then sleep 1; fi; printf '%s' \"$n\"; else cat >/dev/null; printf 'ok\\n'; fi\n",
+    );
+    f.write(
+        "problems/p/bridge.sh",
+        "set -eu\ncat \"$2\"\nprintf \"<result outcome='accepted'/>\" > \"$4\"\n",
+    );
+    let mut catalog = String::from("schema=1\n");
+    for (index, id) in ["a", "b", "c", "d"].into_iter().enumerate() {
+        catalog.push_str(&format!("[[test]]\nid='{id}'\ninput='tests/{id}.in'\nanswer='tests/{id}.ans'\norigin='custom'\nenabled=true\n"));
+        f.write(
+            &format!("problems/p/tests/{id}.in"),
+            if index == 0 { "slow" } else { "fast" },
+        );
+        f.write(&format!("problems/p/tests/{id}.ans"), "ok\n");
+    }
+    f.write("problems/p/tests.toml", catalog);
+    let output = f.run(&["test", "--jobs", "4", "--json"], 0);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema"], 1);
+    assert!(report.get("jobs").is_none());
+    assert_eq!(report["executions"].as_array().unwrap().len(), 12);
+    let mut rids = std::collections::BTreeSet::new();
+    for (index, execution) in report["executions"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(execution["index"], index);
+        assert_eq!(execution["coverage"]["kind"], "started");
+        assert!(rids.insert(execution["run"].as_str().unwrap()));
+    }
+    for (index, test) in report["tests"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(test["executions"]["first"], index * 3);
+        assert_eq!(test["executions"]["count"], 3);
+        assert_eq!(test["verdict"]["kind"], "passed");
+    }
+    assert_ne!(report["executions"][1]["run"], "r00001");
+    let machine_stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(machine_stderr.contains("ran up to 4 tests at a time; wall times may be inflated"));
+    let human = f.run(&["test", "--jobs", "4"], 0);
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    let caveat = "ran up to 4 tests at a time; wall times may be inflated";
+    let lines: Vec<_> = stderr.lines().collect();
+    assert_eq!(lines[lines.len() - 2], caveat);
+    let mut cursor = 0;
+    for id in ["a", "b", "c", "d"] {
+        let next = stderr[cursor..].find(&format!("{id}  ")).unwrap();
+        cursor += next + 3;
+    }
+    for args in [vec!["test"], vec!["test", "--jobs", "1"]] {
+        let human = f.run(&args, 0);
+        assert!(!String::from_utf8_lossy(&human.stderr).contains("ran up to"));
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn concurrent_batch_and_judged_groups_keep_catalog_order() {
+    for checked in [false, true] {
+        let f = Fixture::new(
+            "",
+            "set -eu\nn=$(cat); if [ \"$n\" = slow ]; then sleep 1; fi\nprintf 'ok\\n'\n",
+        );
+        let check = if checked {
+            "[check]\nkind='checker'\nvalidator={sources=['validator.sh'],language='script',profile='simple',stdout_cap=4096,stderr_cap=4096}\nchecker={sources=['checker.sh'],language='script',profile='simple',stdout_cap=4096,stderr_cap=4096}\n"
+        } else {
+            ""
+        };
+        f.write("problems/p/problem.toml", format!("schema=1\n[problem]\nid='local:p'\n[config]\nlanguage='script'\n[config.run]\nstdout_cap=4096\nstderr_cap=4096\n{check}"));
+        f.write("problems/p/validator.sh", "exit 0\n");
+        f.write("problems/p/checker.sh", "cmp \"$2\" \"$3\"\n");
+        let mut catalog = String::from("schema=1\n");
+        for (index, id) in ["a", "b", "c", "d"].into_iter().enumerate() {
+            catalog.push_str(&format!("[[test]]\nid='{id}'\ninput='tests/{id}.in'\nanswer='tests/{id}.ans'\norigin='custom'\nenabled=true\n"));
+            f.write(
+                &format!("problems/p/tests/{id}.in"),
+                if index == 0 { "slow" } else { "fast" },
+            );
+            f.write(&format!("problems/p/tests/{id}.ans"), "ok\n");
+        }
+        f.write("problems/p/tests.toml", catalog);
+        let output = f.run(&["test", "--jobs", "4", "--events"], 0);
+        let mut sequence = 0;
+        let mut progress = 0;
+        let mut finished = Vec::new();
+        let mut solutions = std::collections::BTreeMap::new();
+        for line in output
+            .stdout
+            .split(|b| *b == b'\n')
+            .filter(|b| !b.is_empty())
+        {
+            let event: Value = serde_json::from_slice(line).unwrap();
+            if event.get("seq").is_none() {
+                continue;
+            }
+            if event["event"] == "run_started" && event["role"]["kind"] == "test" {
+                solutions.insert(
+                    event["run"].as_str().unwrap().to_owned(),
+                    event["role"]["test"].as_str().unwrap().to_owned(),
+                );
+            }
+            if event["event"] == "job_finished" {
+                assert_eq!(
+                    event["seq"].as_str().unwrap().parse::<u64>().unwrap(),
+                    sequence + event["dropped"].as_str().unwrap().parse::<u64>().unwrap()
+                );
+            } else {
+                sequence = event["seq"].as_str().unwrap().parse::<u64>().unwrap() + 1;
+            }
+            if event["event"] == "progress" {
+                let done = event["done"].as_u64().unwrap();
+                assert!(done > progress);
+                progress = done;
+            }
+            if event["event"] == "run_finished" {
+                if let Some(test) = solutions.get(event["run"].as_str().unwrap()) {
+                    finished.push(test.clone());
+                }
+            }
+        }
+        assert!(progress >= 4);
+        assert_ne!(finished[0], "a", "later tests must finish first");
+        let output = f.run(&["test", "--jobs", "4", "--json"], 0);
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let count = if checked { 3 } else { 1 };
+        for (index, test) in report["tests"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(test["id"], ["a", "b", "c", "d"][index]);
+            assert_eq!(test["executions"]["first"], index * count);
+            assert_eq!(test["executions"]["count"], count);
+            assert_eq!(test["verdict"]["kind"], "passed");
+        }
+    }
+}
+
+#[test]
+fn jobs_parser_accepts_only_test_and_defaults_to_one() {
+    use clap::Parser;
+    use cpforge::cli::{Cli, Command};
+    let cli = Cli::try_parse_from(["cpf", "test"]).unwrap();
+    let Some(Command::Test { jobs, .. }) = cli.command else {
+        panic!("test command");
+    };
+    assert_eq!(jobs.unwrap_or(1), 1);
+    for jobs in ["1", "2", "3", "4"] {
+        Cli::try_parse_from(["cpf", "test", "--jobs", jobs]).unwrap();
+        Cli::try_parse_from(["cpf", "test", "--watch", "--jobs", jobs]).unwrap();
+    }
+    Cli::try_parse_from([
+        "cpf",
+        "test",
+        "--jobs",
+        "1",
+        "--replay-transcript",
+        "20260101000000000-0123456789abcdef/a",
+    ])
+    .unwrap();
+}

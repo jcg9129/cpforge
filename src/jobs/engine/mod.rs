@@ -50,6 +50,7 @@ mod executor;
 mod interactive_job;
 mod judge_files;
 mod judging;
+mod parallel;
 mod persistence;
 mod playback;
 mod report_value;
@@ -189,6 +190,7 @@ type Observer = dyn Fn(Point) + Send + Sync;
 
 #[derive(Debug)]
 pub struct Engine<'probe> {
+    test_jobs: u8,
     playback: Option<Box<playback::Request>>,
     submission: Option<Box<crate::submit::stage::State>>,
     ready: ReadyExecutionJob<'probe>,
@@ -394,6 +396,7 @@ impl<'probe> Engine<'probe> {
             cancel,
             events: Events::new(),
             progress: None,
+            test_jobs: 1,
             #[cfg(any(test, feature = "storage-test-hooks"))]
             observer: None,
         };
@@ -592,6 +595,14 @@ impl<'probe> Engine<'probe> {
         self
     }
 
+    /// Invocation-only throughput policy; other job kinds remain sequential.
+    pub fn test_jobs(mut self, jobs: u8) -> Self {
+        assert!((1..=4).contains(&jobs));
+        assert!(jobs == 1 || self.kind == JobKind::Test);
+        self.test_jobs = jobs;
+        self
+    }
+
     /// Attach the invocation's stderr queue before running. It is closed at E.
     pub fn progress(mut self, progress: crate::progress::ProgressQueue) -> Self {
         progress.planned_tests(self.ready.manifest.entries().len());
@@ -645,6 +656,7 @@ impl<'probe> Engine<'probe> {
         retirement: &mut dyn stress::RetirementHooks,
     ) -> Arc<FinalizedReport> {
         let Self {
+            test_jobs,
             playback,
             mut submission,
             mut ready,
@@ -856,7 +868,12 @@ impl<'probe> Engine<'probe> {
             output_events,
             progress: progress.clone(),
             cwd_bytes: ready.cwd_bytes,
-            cwd_walker: Arc::default(),
+            cwd_walker: Arc::new(if test_jobs > 1 {
+                cwd::Walker::parallel()
+            } else {
+                cwd::Walker::default()
+            }),
+            parallel: (test_jobs > 1).then(parallel::State::default),
             #[cfg(any(test, feature = "storage-test-hooks"))]
             observer: observer.as_ref(),
         };
@@ -952,11 +969,47 @@ impl<'probe> Engine<'probe> {
         if let Some(request) = &stress {
             generated.extend(request.generated());
         }
+        if test_jobs > 1 {
+            let mut indices = std::collections::BTreeMap::new();
+            for item in &plan {
+                if let Some(test) = &item.test {
+                    indices.entry(test.id.to_string()).or_insert(item.index);
+                }
+            }
+            cancel.lock().internal_plan = Some(indices);
+        }
         let mut artifact_runs = 0_u32;
         let mut plan = plan.into_iter().peekable();
         let mut retry_planned = None;
         let mut identity_retries = 0_u8;
         while let Some(planned) = retry_planned.take().or_else(|| plan.next()) {
+            if test_jobs > 1 && planned.test.is_some() {
+                let remaining = std::iter::once(planned).chain(plan.by_ref()).collect();
+                Box::pin(parallel::run(
+                    &context,
+                    remaining,
+                    test_jobs,
+                    &target,
+                    executor,
+                    persistence,
+                    &ready,
+                    &mut details,
+                    &mut executions,
+                    &mut tests,
+                    comparator.as_ref().expect("test comparator"),
+                    judged,
+                    builds_succeeded,
+                    report_refused,
+                    &mut admission_closed,
+                    &mut admission_closed_from_test,
+                    &_seeded_tests,
+                    planned_count,
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    interactive_config.as_deref(),
+                ))
+                .await;
+                break;
+            }
             if kind == JobKind::Cmd && executions.len() == 1 {
                 crate::storage::crash::barrier("command.between_iterations");
             }
@@ -2360,7 +2413,7 @@ impl<'probe> Engine<'probe> {
                 } else {
                     Box::pin(context.execute(
                         planned,
-                        &mut target,
+                        &target,
                         executor,
                         persistence,
                         report_refused,
@@ -2766,7 +2819,8 @@ struct Context<'a> {
     frozen_outputs: std::cell::RefCell<std::collections::BTreeMap<u32, u64>>,
     external_setup_failed: std::cell::Cell<Option<i32>>,
     /// Set while this job's post-run cwd walker runs (at most one).
-    cwd_walker: Arc<std::sync::atomic::AtomicBool>,
+    cwd_walker: Arc<cwd::Walker>,
+    parallel: Option<parallel::State>,
     #[cfg(any(test, feature = "storage-test-hooks"))]
     observer: Option<&'a Observation>,
     cache_hits: std::cell::Cell<u32>,
@@ -2793,12 +2847,32 @@ impl Context<'_> {
     #[cfg(any(test, feature = "storage-test-hooks"))]
     fn phase_point(&self, point: Point) {
         if catch_unwind(AssertUnwindSafe(|| self.point(point))).is_err() {
-            record_internal(
+            let index = match point {
+                Point::BeforeAdmission(index)
+                | Point::AfterAdmission(index)
+                | Point::BeforeCheck(index)
+                | Point::AfterCheckAdmission(index)
+                | Point::BeforeClass(index)
+                | Point::BeforeSummary(index)
+                | Point::BeforeTestVerdict(index)
+                | Point::BeforeHookStart(index) => Some(index),
+                #[cfg(feature = "storage-test-hooks")]
+                Point::BeforeRunMkdir(index)
+                | Point::BeforeRecipeCompletion(index)
+                | Point::BeforeCwdMeasure(index)
+                | Point::BeforeCwdClear(index)
+                | Point::BeforeRecordEnqueue(index) => Some(index),
+                #[cfg(feature = "storage-test-hooks")]
+                Point::FileIo { execution, .. } => Some(execution),
+                _ => None,
+            };
+            record_internal_at(
                 self.cancel,
                 Invariant::JobEvidence,
                 InternalLocus::Phase {
                     phase: "finalization",
                 },
+                index,
             );
         }
     }
@@ -2806,7 +2880,7 @@ impl Context<'_> {
     async fn execute(
         &self,
         plan: PlannedExecution,
-        target: &mut TargetState<'_>,
+        target: &TargetState<'_>,
         executor: &mut dyn Executor,
         persistence: &mut dyn Persistence,
         report_refused: bool,
@@ -2830,7 +2904,7 @@ impl Context<'_> {
     async fn execute_inner(
         &self,
         plan: PlannedExecution,
-        target: &mut TargetState<'_>,
+        target: &TargetState<'_>,
         executor: &mut dyn Executor,
         persistence: &mut dyn Persistence,
         report_refused: bool,
@@ -3198,6 +3272,9 @@ impl Context<'_> {
                 });
             } else {
                 *admission_closed = true;
+                if let Some(parallel) = &self.parallel {
+                    parallel.closed.set(true);
+                }
                 failure = Some(StartFailure {
                     reason: NotStartedReason::RetentionBudget,
                     api: None,
@@ -3246,17 +3323,28 @@ impl Context<'_> {
             || Arc::new(std::sync::atomic::AtomicU64::new(0)),
             RunResources::retained_counter,
         );
-        let release = if iteration.is_some() {
+        let release = if iteration.is_some() || self.parallel.is_some() {
             resources
                 .as_mut()
                 .map_or_else(stress::RunRelease::not_held, RunResources::track_release)
         } else {
             stress::RunRelease::not_held()
         };
+        if let Some(parallel) = &self.parallel {
+            parallel
+                .releases
+                .borrow_mut()
+                .entry(plan.index)
+                .or_default()
+                .push(release.clone());
+        }
         if iteration.is_some() && metadata.is_none() && !*admission_closed {
             metadata = self.budget.reserve(METADATA).ok();
             if metadata.is_none() {
                 *admission_closed = true;
+                if let Some(parallel) = &self.parallel {
+                    parallel.closed.set(true);
+                }
                 failure = Some(StartFailure {
                     reason: NotStartedReason::RetentionBudget,
                     api: None,
@@ -3785,9 +3873,29 @@ fn eligible(verdict: JobVerdict) -> bool {
     )
 }
 fn record_internal(cancel: &CancelState, invariant: Invariant, locus: InternalLocus) {
+    record_internal_at(cancel, invariant, locus, None);
+}
+fn record_internal_at(
+    cancel: &CancelState,
+    invariant: Invariant,
+    locus: InternalLocus,
+    plan_index: Option<u32>,
+) {
     let mut state = cancel.lock();
-    if state.internal.is_none() {
+    let index = state.internal_plan.as_ref().map(|indices| {
+        plan_index.unwrap_or_else(|| match &locus {
+            InternalLocus::Execution { index } => *index,
+            InternalLocus::Test { test } => indices.get(test).copied().unwrap_or(u32::MAX),
+            InternalLocus::Build => 0,
+            _ => u32::MAX,
+        })
+    });
+    let earlier = index
+        .zip(state.internal_index)
+        .is_some_and(|(new, old)| new < old);
+    if state.internal.is_none() || earlier {
         state.internal = Some(InternalFailure { invariant, locus });
+        state.internal_index = index;
     }
 }
 pub(super) fn exceed(policy: CapPolicy) -> crate::supervisor::Exceed {

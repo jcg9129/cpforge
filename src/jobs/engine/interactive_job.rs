@@ -36,6 +36,7 @@ struct Publication<'a, 'ctx> {
     checker_directory_prepared: Arc<std::sync::atomic::AtomicBool>,
     records: [Option<Arc<ExecutionRecord>>; 3],
     admitted: [bool; 3],
+    checker_numbered: bool,
     transcript: Option<Reservation>,
     transcript_directory: std::path::PathBuf,
     transcript_bytes: Option<u64>,
@@ -45,13 +46,46 @@ struct Publication<'a, 'ctx> {
 }
 
 impl Publication<'_, '_> {
+    fn number_checker(&mut self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        if self.checker_numbered || self.members[2].iteration.is_some() {
+            return None;
+        }
+        self.checker_numbered = true;
+        let member = &mut self.members[2];
+        let run = {
+            let mut state = self.context.cancel.lock();
+            let run = RunId(format!("r{:05}", state.next_run));
+            state.next_run += 1;
+            run
+        };
+        let old = run_directory(self.context.dir, &member.run);
+        let new = run_directory(self.context.dir, &run);
+        member.run = run.clone();
+        let Some(spec) = member.spec.as_mut() else {
+            return Some((old, new));
+        };
+        let spec = Arc::make_mut(spec);
+        spec.run = RunIdentity::Report(run);
+        spec.directory = new.clone();
+        spec.resolved.cwd = new.join("cwd");
+        for arg in &mut spec.command.args {
+            rebase_argument(arg, &old, &new);
+        }
+        let (crate::exec::ResolvedCommand::Argv { args, .. }
+        | crate::exec::ResolvedCommand::Shell { args, .. }) = &mut spec.resolved.command;
+        for arg in args {
+            rebase_argument(arg, &old, &new);
+        }
+        spec.digest = Some(spec.spec_digest());
+        Some((old, new))
+    }
     async fn admit(&mut self, index: usize) {
         if self.admitted[index] {
             return;
         }
         self.admitted[index] = true;
-        if index == 2 && self.members[index].iteration.is_none() {
-            self.context.cancel.lock().next_run += 1;
+        if index == 2 {
+            let _ = self.number_checker();
         }
         let member = &mut self.members[index];
         if let Some(run) = member.iteration {
@@ -86,6 +120,33 @@ impl Publication<'_, '_> {
 }
 
 impl connected::SessionObserver for Publication<'_, '_> {
+    fn admission_closed(&mut self) {
+        if let Some(parallel) = &self.context.parallel {
+            parallel.closed.set(true);
+        }
+    }
+    fn checker_start(
+        &mut self,
+        checker: &mut SessionChecker,
+        assets: &mut [Vec<crate::jobs::roles::StagedFile>; 2],
+    ) {
+        if let Some((old, new)) = self.number_checker() {
+            checker.program.cwd = new.join("cwd");
+            for arg in &mut checker.program.args {
+                rebase_argument(arg, &old, &new);
+            }
+            for output in [&mut checker.program.stdout, &mut checker.program.stderr] {
+                if let s::OutputSpec::Capture(policy) = output {
+                    if let s::Sink::File(path) = &mut policy.sink {
+                        rebase_path(path, &old, &new);
+                    }
+                }
+            }
+            for asset in &mut assets[1] {
+                rebase_path(&mut asset.destination, &old, &new);
+            }
+        }
+    }
     fn pair_finalized(&mut self) -> JobFuture<'_, ()> {
         Box::pin(async move {
             if let Some(reservation) = self.transcript.take() {
@@ -171,8 +232,8 @@ impl connected::SessionObserver for Publication<'_, '_> {
 }
 
 impl Context<'_> {
-    // The pair's identities are allocated under one verdict lock. The checker
-    // keeps a prospective identity until the coordinator takes its decision.
+    // Allocate the pair under one verdict lock. The checker's temporary paths
+    // are rebased at its admission, before any directory or scratch is created.
     #[allow(clippy::too_many_arguments)] // All inputs are existing job capabilities.
     pub(super) async fn connected_test(
         &self,
@@ -231,9 +292,8 @@ impl Context<'_> {
             solution: solution_seed.unwrap_or(r::SessionSeed::None),
             interactor: interactor_seed.unwrap_or(r::SessionSeed::None),
         };
-        let tracking = stress
-            .as_ref()
-            .map(|_| Arc::new(std::sync::Mutex::new(connected::SessionTracking::default())));
+        let tracking = (stress.is_some() || self.parallel.is_some())
+            .then(|| Arc::new(std::sync::Mutex::new(connected::SessionTracking::default())));
         let iteration_id = |index: usize| {
             stress.as_ref().map(|s| super::stress::IterationRunId {
                 shrink: s.shrink,
@@ -293,6 +353,11 @@ impl Context<'_> {
             || (settings.mode.value == r::InteractiveMode::Relay
                 && transcript_reservation.is_none());
         *admission_closed |= retention_refused;
+        if retention_refused {
+            if let Some(parallel) = &self.parallel {
+                parallel.closed.set(true);
+            }
+        }
         let wall = members[0].spec.as_ref().map_or(Duration::ZERO, |s| {
             Duration::from_millis(s.resolved.deadline.milliseconds.value)
         });
@@ -473,6 +538,11 @@ impl Context<'_> {
             })
         };
         let judging = Box::new(SessionJudging {
+            walker: if self.parallel.is_some() {
+                self.cwd_walker.clone()
+            } else {
+                Arc::default()
+            },
             tracking: tracking.clone(),
             checking: settings.checking.value,
             scoring: config.report_config().scoring,
@@ -509,6 +579,7 @@ impl Context<'_> {
             checker_directory_prepared,
             records: std::array::from_fn(|_| None),
             admitted: [false; 3],
+            checker_numbered: false,
             transcript_release: (stress.is_some() && transcript_reservation.is_some())
                 .then(super::stress::RunRelease::default),
             transcript_worker_release: (stress.is_some() && transcript_reservation.is_some())
@@ -587,6 +658,11 @@ impl Context<'_> {
             self.cancel.request_cancel(CancelSource::Api);
         }
         *admission_closed |= checker_refused.load(std::sync::atomic::Ordering::Acquire);
+        if *admission_closed {
+            if let Some(parallel) = &self.parallel {
+                parallel.closed.set(true);
+            }
+        }
         use connected::SessionObserver;
         publication
             .finalized(c::Role::S, &judged.execution.solution)
@@ -1125,6 +1201,15 @@ impl Context<'_> {
             notes: run_notes,
             cwd_overflow_bytes: input.cwd_overflow_bytes,
         });
+        if let (Some(parallel), Some(tracking)) = (&self.parallel, tracking) {
+            let tracking = tracking.lock().unwrap_or_else(|e| e.into_inner());
+            parallel
+                .releases
+                .borrow_mut()
+                .entry(member.plan.index)
+                .or_default()
+                .push(tracking.streams[role as usize].0.clone());
+        }
         if let Some(id) = member.iteration {
             self.events
                 .offer(EventPayload::stress_run_finished(id, summary.clone()));
@@ -1180,6 +1265,17 @@ impl Context<'_> {
             io_warnings: Vec::new(),
         }
     }
+}
+
+fn rebase_path(path: &mut std::path::PathBuf, old: &Path, new: &Path) {
+    if let Ok(relative) = path.strip_prefix(old) {
+        *path = relative.components().fold(new.to_owned(), |p, c| p.join(c));
+    }
+}
+fn rebase_argument(arg: &mut std::ffi::OsString, old: &Path, new: &Path) {
+    let mut path = std::path::PathBuf::from(&*arg);
+    rebase_path(&mut path, old, new);
+    *arg = path.into_os_string();
 }
 
 fn micros(duration: Duration) -> u64 {

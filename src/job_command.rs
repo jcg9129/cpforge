@@ -55,6 +55,9 @@ pub(crate) use stress::StressSearch;
 /// Command-specific policy, evaluated before job registration. Test selection
 /// must return stable catalog ids; the shared pipeline freezes that exact list.
 pub trait JobCommand {
+    fn jobs(&self) -> u8 {
+        1
+    }
     fn kind(&self) -> JobKind;
     fn operation(&self) -> Operation;
     /// Declared solutions have their own target binding and no user hooks.
@@ -276,6 +279,7 @@ impl JobCommand for RunCommand {
 
 #[derive(Debug)]
 pub struct TestRunCommand {
+    jobs: u8,
     playback: Option<crate::cli::TranscriptPlayback>,
     cases: Vec<String>,
     deadline: Option<String>,
@@ -283,6 +287,10 @@ pub struct TestRunCommand {
     seeded: std::cell::RefCell<Vec<crate::jobs::engine::SeededTest>>,
 }
 impl TestRunCommand {
+    pub fn with_jobs(mut self, jobs: u8) -> Self {
+        self.jobs = jobs;
+        self
+    }
     pub fn new(cases: Vec<String>, deadline: Option<String>) -> Result<Self, Error> {
         Self::with_rerun(cases, deadline, None)
     }
@@ -310,6 +318,7 @@ impl TestRunCommand {
             }
         }
         Ok(Self {
+            jobs: 1,
             playback: None,
             cases,
             deadline,
@@ -323,6 +332,9 @@ impl TestRunCommand {
     }
 }
 impl JobCommand for TestRunCommand {
+    fn jobs(&self) -> u8 {
+        self.jobs
+    }
     fn transcript_playback(&self) -> Option<&crate::cli::TranscriptPlayback> {
         self.playback.as_ref()
     }
@@ -601,6 +613,12 @@ impl JobCommand for TestRunCommand {
             == Some(crate::report::GroupSelection::Partial)
         {
             rendered.push_str(" (partial selection)");
+        }
+        if self.jobs > 1 {
+            lines.push(format!(
+                "ran up to {} tests at a time; wall times may be inflated",
+                self.jobs
+            ));
         }
         lines.push(rendered);
         lines
@@ -1078,7 +1096,8 @@ fn run_job(
         .map_err(|e| Error::Config(e.to_string()))?
         .file_io(file_io)
         .map_err(|e| Error::Config(e.to_string()))?
-        .output_events(mode.output_chunks());
+        .output_events(mode.output_chunks())
+        .test_jobs(command.jobs());
         if let Some(playback) = playback {
             engine = engine.transcript_playback(playback.source, playback.eager, kind);
         }

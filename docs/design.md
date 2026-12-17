@@ -62,8 +62,8 @@ sandbox), redistributing statements, judge-equivalent timing.
    release, including opt-in build cache, output-only file sets, bounded
    size-guided stress shrinking, diagnostic solution-side transcript playback
    and two-pass run-twice. Their combined schema-1 contracts are configuration
-   §§9.3–9.7 and report §4.16. Persistent multi-case sessions remain refused. `--jobs N`
-   remains outside this milestone and is refused explicitly.
+   §§9.3–9.7 and report §4.16. Persistent multi-case sessions remain refused. `cpf test --jobs N`
+   opts into up to four concurrent test groups without changing schema 1.
 3. **TUI** over the same job API: problem navigation, tests, bounded logs,
    diff, cancellation, stress status.
 4. **Incremental adapters**, each when its access and parser coverage are
@@ -304,9 +304,9 @@ judge limits and local enforcement limits are separate fields.
   errors, subject to first committed stops. An uncommitted wall trigger or
   later wall reconciliation cannot replace a qualifying natural CPU exit
   (execution contract §§6–7).
-- Tests run sequentially (timing-sensitive). A later `--jobs N` would be an
-  explicit throughput mode; until then it is refused. Sanitizer profiles
-  are diagnostic.
+- Tests run sequentially by default (timing-sensitive). `cpf test --jobs N`
+  is an invocation-only throughput mode (1–4); wall times may be inflated.
+  Reports and result lines remain in plan order. Sanitizer profiles are diagnostic.
 
 ### 6.3 Comparators
 

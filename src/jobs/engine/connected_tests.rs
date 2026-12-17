@@ -219,6 +219,7 @@ async fn run(f: &Fixture, mode: Checking, interactor: &str, case: Case) -> Box<J
         })
     });
     let judging = Box::new(SessionJudging {
+        walker: Arc::default(),
         tracking: None,
         checking: mode,
         scoring: if case.points {

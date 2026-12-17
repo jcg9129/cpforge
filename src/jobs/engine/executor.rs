@@ -326,6 +326,12 @@ fn complete_build(
 /// resources to cleanup before returning when physical work remains. Futures
 /// need not be Send: a ready job's planning probe is thread-bound.
 pub trait Executor {
+    /// A group-local handle to the same execution service. Stateful adapters
+    /// can keep the default and are shared through an async mutex instead.
+    fn group_handle(&self) -> Option<Box<dyn Executor>> {
+        None
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn session_creator(&self) -> Option<Arc<crate::supervisor::Creator>> {
         None
@@ -433,7 +439,7 @@ pub trait Executor {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SupervisorExecutor {
     creator: Arc<crate::supervisor::Creator>,
     pub options: crate::supervisor::SpawnOptions,
@@ -471,6 +477,10 @@ impl SupervisorExecutor {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Executor for SupervisorExecutor {
+    fn group_handle(&self) -> Option<Box<dyn Executor>> {
+        Some(Box::new(self.clone()))
+    }
+
     fn session_creator(&self) -> Option<Arc<crate::supervisor::Creator>> {
         Some(self.creator())
     }

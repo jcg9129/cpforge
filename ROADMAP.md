@@ -75,11 +75,12 @@ Limits of this version:
 - `cpf test --watch` and watch mode in `cpf ui` rerun tests when their inputs
   change.
 
+- `cpf test --jobs N` opts into concurrent test groups (1–4) with plan-order
+  reports and resource-aware admission.
+
 ## Next
 
 - Windows process supervisor (job commands currently refuse).
-- Parallel test execution (`--jobs` is the only feature in `doctor`'s
-  deferred list; the CLI does not accept it).
 - Persistent multi-case sessions and interactor-side transcript playback.
 - Retained download originals and CSES contests.
 

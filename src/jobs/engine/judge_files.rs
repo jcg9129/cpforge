@@ -4,7 +4,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use super::ExecutionRecord;
 use crate::jobs::roles::StagedFile;
@@ -544,7 +543,7 @@ pub(super) async fn finish(
     owner: JobOwner,
     record: Option<Arc<ExecutionRecord>>,
     scratch: Option<Scratch>,
-    walking: &Arc<AtomicBool>,
+    walking: &Arc<super::cwd::Walker>,
     executor: &mut dyn super::Executor,
     request: Option<Box<ReportRequest>>,
     release: Option<super::stress::RunRelease>,
@@ -589,17 +588,10 @@ pub(super) async fn finish(
     };
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        use std::sync::atomic::Ordering;
-        // An earlier post-run worker of this job is blocked past its deadline:
-        // never stack another thread on the same stalled filesystem. The
-        // scratch is then dropped here without I/O and stays accounted.
-        if walking
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return unfinished(RunNote::CwdUnmeasuredTimeout);
-        }
-        let walking = super::cwd::Walking(walking.clone());
+        let walking = match walking.enter().await {
+            Ok(walking) => walking,
+            Err(note) => return unfinished(note),
+        };
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         let (send, receive) = std::sync::mpsc::channel();
         // The work owns the walker mark, the lease and the reservations, so a

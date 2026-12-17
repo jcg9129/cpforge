@@ -1816,6 +1816,14 @@ entry (`program`, `spec`), named by `build.execution`.
 
 ### 4.6 Tests
 
+Executions and test entries follow plan order (the frozen manifest's selected
+order), regardless of `--jobs`. Each test retains a contiguous plan-index
+range; completed concurrent groups are committed only after earlier groups.
+Per-test human result lines are a prefix in that same order. Concurrent run
+ids still identify admission order and may interleave between groups.
+`--jobs` adds no report, fact, event or other document members; schema 1 is
+unchanged.
+
 `tests[]` entry (test jobs and `cmd` with `for_each_test`):
 
 | Member | Type | Content |
@@ -1930,6 +1938,11 @@ undecodable); `null` when not read.
 is the compare spec §6 wire object (≤ 2 KiB there).
 
 ### 4.7 `cmd` aggregates
+
+Execution ranges and aggregate entries follow plan order regardless of
+`--jobs`; only `cpf test` accepts that option. Hooks see the committed report
+in plan order. `progress.done` counts finished executions monotonically,
+including when concurrent tests finish out of order.
 
 Per test (one entry with `test: null` without `for_each_test`), C §8.2:
 `{test: ident?, iterations: u32, succeeded: u32, wall_us: {min: dur,
@@ -3814,7 +3827,14 @@ no request is sent.
 | R-U01 | `cpf --help`; `cpf <command> --help` for every command of §5.5 | the first lists every command of §5.5; each exits 0 |
 | R-U02 | each command of §5.5 in a build where its implementation has not landed | stderr names the command and says it is not available yet, exit 2, nothing created; in a release build no command does so |
 | R-U03 | usage errors of §5.1 code 2: `--problem` with `fetch`, `archive`, `restore` and `quarantine`; `fetch --history --json`; `fetch --only A` and `--all-in-section` with a selection they do not apply to; `archive --plan <hash>` without `--apply`; `archive --resume` with a target; `archive --close <txn>` with `--keep-profile`; `restore --into x` with a contest snapshot; `interactor-test --json` and `--events` | each exit 2, nothing created; on Windows the job commands among them also exit 2 (usage before the platform refusal) |
-| R-U05 | `--jobs 2` with `cpf test`, `cpf stress` and `cpf build` | exit 2 (unknown argument naming `--jobs`), nothing created |
+| R-U05 | `--jobs 2` with `cpf stress` and `cpf build` | exit 2 (unknown argument naming `--jobs`), nothing created |
+| R-J01 | `cpf test` and `cpf test --jobs 1` on the same selection | identical plan, report modulo ids/times, execution order, test ranges, verdicts, events and human result lines |
+| R-J02 | `cpf test --jobs 4` with later groups finishing first, covering batch, judged and two-pass plans | executions, tests, contiguous ranges, hook input and per-test stderr remain in plan order; unique admission-order run ids; monotonic progress and the existing event gap equation |
+| R-J03 | four interactive tests at `--jobs 4`, including checker; interactive and light group gate contention | FIFO whole-weight gate (3 interactive, 1 light), no self-contention `cleanup_capacity`, no checker rid collision; weight returned only after physical release |
+| R-J04 | `--jobs` values 0, 5, negative, fractional, nondecimal or missing; `--jobs 2` with `--replay-transcript` in either argument order | exit 2 before admission, nothing created; combination refusal names both options; `--jobs 1` playback remains sequential |
+| R-J05 | human `cpf test --jobs 2`; default and `--jobs 1`; JSON/events and persisted schema-1 documents | only N > 1 human stderr gains `ran up to N tests at a time; wall times may be inflated` immediately before the final verdict line; no document additions |
+| R-J06 | concurrent cancellation, retention refusal while earlier groups are in flight, cwd/scratch contention and out-of-order internal failures | no new run starts after cancellation; in-flight groups finish normally after refusal, later groups use sequential closed-admission rules; plan-order report; no contention-induced `cwd_unmeasured_timeout`; internal locus has lowest failing plan index |
+| R-J07 | `cpf test --watch --jobs 2` with an input edit | every rerun keeps the invocation's concurrency and human timing caveat |
 | R-U07 | `cpf doctor` with Linux delegation, without it, missing interfaces, and on macOS | exit 0; fixed capability lines and reasons of E §7.2; delegated cgroup accounting/limit available only when probed; macOS live footprint/sampled limit probed; no migration or controller mutation |
 | R-U08 | legacy unrecognised spelling `[check] subtasks = []` (supported subtasks use `groups`) | `cpf config check` and `cpf test` exit 7, phase-1 unknown key naming `check.subtasks`, no job directory |
 | R-U10 | multi-case kind: `[problem] kind = "multi-case"` | `cpf build`, `cpf test` and `cpf run` exit 7 "unsupported in this version", no job directory; `cpf config show` exits 0 |

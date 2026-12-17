@@ -106,7 +106,7 @@ the editor program.
 ```text
 cpf build [--profile <name>] [--cache] [--no-cache] [--json | --events[=output]]
 cpf test [--case <id>]... [--profile <name>] [--deadline <duration>]
-         [--cache] [--no-cache] [--watch | --json | --events[=output]]
+         [--jobs <N>] [--cache] [--no-cache] [--watch | --json | --events[=output]]
 cpf run [--profile <name>] [--deadline <duration>] [--cache] [--no-cache]
 ```
 
@@ -117,6 +117,17 @@ Repeated ids are allowed for ordinary tests. Grouped/output-only problems
 refuse disabled selections. `run` builds then runs once with console I/O;
 it accepts neither `--json` nor `--events`. `--profile` selects a configured
 language profile; omitting it uses the target's default settings.
+
+`cpf test --jobs N` runs up to N tests at a time, with N a decimal integer
+from 1 to 4 (default 1). It applies only to this invocation; there is no
+configuration key. Builds run first, test groups start in plan order, and
+reports and per-test result lines retain that order. Interactive groups share
+a weighted capacity gate, so fewer than N groups may run together. Parallel
+runs may inflate wall times; human stderr says
+`ran up to N tests at a time; wall times may be inflated` before the final
+verdict. JSON, events and saved reports have no additional fields.
+`--jobs` greater than 1 conflicts with `--replay-transcript` (exit 2).
+`--watch` preserves the value for every rerun. Other commands reject `--jobs`.
 
 `--deadline` is a positive duration such as `500ms`, `2s`, `1m`, from 1 ms
 to 24 h after rounding. It overrides only solution execution, separately

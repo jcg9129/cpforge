@@ -3771,3 +3771,6 @@ mod stress_engine;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "connected_tests.rs"]
 mod connected_tests;
+
+#[path = "parallel_tests.rs"]
+mod parallel_tests;

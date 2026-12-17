@@ -391,7 +391,7 @@ mod execution {
     fn source_edit_runs_a_second_independent_job_then_idle_sigint_exits() {
         run_test(move || async move {
             let f = Fixture::new(false);
-            let mut child = Running::start(&mut f.command(&["test", "--watch"]));
+            let mut child = Running::start(&mut f.command(&["test", "--watch", "--jobs", "2"]));
             let first = f.reports(&mut child, 1);
             assert_eq!(first[0]["result"]["verdict"], "passed");
             f.write(
@@ -414,6 +414,12 @@ mod execution {
             assert_interrupted(child.wait());
             assert_eq!(f.jobs().len(), 2);
             let stderr = fs::read_to_string(f.path("stderr")).unwrap();
+            assert_eq!(
+                stderr
+                    .matches("ran up to 2 tests at a time; wall times may be inflated")
+                    .count(),
+                2
+            );
             assert_eq!(stderr.matches("── change:").count(), 1);
             assert!(stderr.contains("problems/p/main.sh (+0 more) ── "));
         });

@@ -374,7 +374,7 @@ impl e::Context<'_> {
             let mut diagnostics = Vec::with_capacity(5);
             let mut outputs: [Option<(PathBuf, u64)>; ROLE_SLOTS] = Default::default();
             outputs[BatchRole::Generator.index()] = input.clone();
-            let mut target = e::TargetState {
+            let target = e::TargetState {
                 pending: None,
                 free: None,
                 validated: None,
@@ -627,7 +627,7 @@ impl e::Context<'_> {
                 let mut refused = false;
                 let execution = Box::pin(self.execute_inner(
                     plan,
-                    &mut target,
+                    &target,
                     executor,
                     persistence,
                     report_refused,

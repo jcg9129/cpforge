@@ -371,14 +371,7 @@ pub fn capabilities() -> Capabilities {
             compiled: linux,
             probe: if linux { Ok(()) } else { unsupported() },
         },
-        deferred: ["--jobs"]
-            .into_iter()
-            .map(|kind| Capability {
-                kind,
-                compiled: false,
-                probe: Err("unavailable feature".into()),
-            })
-            .collect(),
+        deferred: Vec::new(),
     }
 }
 
@@ -451,14 +444,7 @@ pub fn capabilities() -> Capabilities {
             compiled: true,
             probe: Ok(()),
         },
-        deferred: ["--jobs"]
-            .into_iter()
-            .map(|kind| Capability {
-                kind,
-                compiled: false,
-                probe: Err("unavailable feature".into()),
-            })
-            .collect(),
+        deferred: Vec::new(),
     }
 }
 

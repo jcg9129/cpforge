@@ -165,6 +165,9 @@ pub enum Command {
     },
     /// Run selected tests, or manage the problem's test catalog.
     Test {
+        /// Run up to N tests at a time (default 1; wall times may be inflated).
+        #[arg(long, value_parser = test_jobs, value_name = "N")]
+        jobs: Option<u8>,
         #[command(flatten)]
         cache: CacheArgs,
         #[command(flatten)]
@@ -612,6 +615,17 @@ impl StressArgs {
                 eager: self.eager,
             })
     }
+}
+
+fn test_jobs(value: &str) -> Result<u8, String> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("--jobs requires a decimal integer in 1..=4".into());
+    }
+    value
+        .parse::<u8>()
+        .ok()
+        .filter(|n| (1..=4).contains(n))
+        .ok_or_else(|| "--jobs requires a decimal integer in 1..=4".into())
 }
 
 fn transcript_selector(value: &str) -> Result<String, String> {

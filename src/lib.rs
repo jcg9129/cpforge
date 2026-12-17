@@ -236,6 +236,7 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             );
         }
         Some(Command::Test {
+            jobs,
             cache,
             playback,
             command,
@@ -246,8 +247,16 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             deadline,
             machine,
         }) => {
+            if jobs.unwrap_or(1) > 1 && playback.replay_transcript.is_some() {
+                return Err(clap::Error::raw(
+                    ErrorKind::ArgumentConflict,
+                    "--jobs greater than 1 conflicts with --replay-transcript",
+                )
+                .into());
+            }
             if let Some(command) = command {
-                if watch
+                if jobs.is_some()
+                    || watch
                     || rerun.is_some()
                     || !cases.is_empty()
                     || profile.is_some()
@@ -264,7 +273,8 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
                     .map(|()| exit::ExitCode::Success);
             }
             let command = job_command::TestRunCommand::with_rerun(cases, deadline, rerun)?
-                .with_playback(playback.request());
+                .with_playback(playback.request())
+                .with_jobs(jobs.unwrap_or(1));
             if watch {
                 return watch_command::run(
                     &command,

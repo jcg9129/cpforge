@@ -58,6 +58,7 @@ pub struct CheckerRetention {
 #[derive(Debug)]
 pub struct SessionJudging {
     pub(super) tracking: Option<Arc<std::sync::Mutex<SessionTracking>>>,
+    pub(super) walker: Arc<cwd::Walker>,
     pub checking: Checking,
     pub scoring: r::Scoring,
     /// Frozen input and answer. None means an intentionally empty answer.
@@ -96,6 +97,9 @@ pub struct JudgedSession {
 /// Job publication at the supervisor's finalization and checker admission
 /// boundaries. Engine-only; the standalone session API needs no persistence.
 pub(super) trait SessionObserver {
+    fn admission_closed(&mut self) {}
+    fn checker_start(&mut self, _checker: &mut SessionChecker, _assets: &mut [Vec<StagedFile>; 2]) {
+    }
     fn checker_admitted(&mut self) -> super::JobFuture<'_, ()>;
     fn pair_finalized(&mut self) -> super::JobFuture<'_, ()>;
     fn finalized(&mut self, role: Role, record: &RunRecord) -> super::JobFuture<'_, ()>;
@@ -174,7 +178,7 @@ pub(super) async fn run_observed_session(
         scratch_kept: Vec::new(),
     });
     publish_pair(&mut observer, &result.execution).await;
-    let walking = Arc::new(AtomicBool::new(false));
+    let walking = judging_spec.walker.clone();
     if let RunRecord::Started(root) = &result.execution.interactor {
         let initial = before_read(
             &result.execution.record,
@@ -253,7 +257,7 @@ pub(super) async fn run_observed_session(
     run_checker(
         &mut result,
         checker,
-        &judging_spec,
+        &mut judging_spec,
         &creator,
         &cancel,
         &walking,
@@ -278,18 +282,24 @@ async fn publish_pair(observer: &mut Option<&mut dyn SessionObserver>, execution
 async fn run_checker(
     result: &mut JudgedSession,
     mut checker: Box<SessionChecker>,
-    judging_spec: &SessionJudging,
+    judging_spec: &mut SessionJudging,
     creator: &s::Creator,
     cancel: &s::CancelToken,
-    walking: &Arc<AtomicBool>,
+    walking: &Arc<cwd::Walker>,
     observer: &mut Option<&mut dyn SessionObserver>,
 ) {
+    if let Some(observer) = observer {
+        observer.checker_start(&mut checker, &mut judging_spec.assets);
+    }
     if let Some(retention) = checker.retention.take() {
         let Some((reservation, metadata)) = super::reserve(&retention.budget, retention.streams)
         else {
             retention
                 .refused
                 .store(true, std::sync::atomic::Ordering::Release);
+            if let Some(observer) = observer {
+                observer.admission_closed();
+            }
             checker_failure(
                 result,
                 StartFailure {
@@ -680,8 +690,10 @@ async fn read_judge(
             .as_ref()
             .map(judge_files::Scratch::extracted_counter),
     };
+    let walking = config.walker.extraction().await;
     let finish_cancel = s::CancelToken::new();
     let work = creator.prepare(&finish_cancel, move || {
+        let _walking = walking;
         let _owner = owner;
         let mut result = ReadJudge {
             directory,
@@ -929,7 +941,7 @@ fn checker_eligible(record: &SessionRecord, early_reader_close: bool) -> bool {
 }
 async fn finish_cwd(
     config: &SessionJudging,
-    walking: &Arc<AtomicBool>,
+    walking: &Arc<cwd::Walker>,
     role: Role,
     read: ReadJudge,
     notes: &mut Vec<(Role, r::RunNote)>,
