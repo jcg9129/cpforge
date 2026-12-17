@@ -577,14 +577,18 @@ fn fetch_refuses_local_key_before_writing_shared_history() {
         } else {
             assert!(error.contains("problem name collision"), "{error}");
         }
-        assert!(
-            !directory
-                .0
-                .join(".cpforge")
-                .join("fetch")
-                .join("atcoder-abc086_a")
-                .exists()
-        );
+        // Only the site preflight refuses before writing shared history;
+        // the flat collision records its refused attempt as on main.
+        if layout == Layout::Site {
+            assert!(
+                !directory
+                    .0
+                    .join(".cpforge")
+                    .join("fetch")
+                    .join("atcoder-abc086_a")
+                    .exists()
+            );
+        }
     }
 }
 

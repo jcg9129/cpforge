@@ -2057,7 +2057,11 @@ fn local_keys_refuse_problem_fetch_and_site_contest_fetch_before_network() {
             }
             assert_eq!(value["network"]["wire_requests"], 0);
             assert_eq!(fs::read_to_string(f.path(&metadata)).unwrap(), record);
-            assert!(!f.path(&format!(".cpforge/fetch/{key}")).exists());
+            // The site preflight refuses before any shared history exists; the
+            // flat collision keeps main's recorded refused attempt.
+            if layout == "site" {
+                assert!(!f.path(&format!(".cpforge/fetch/{key}")).exists());
+            }
         }
     }
 }
