@@ -579,9 +579,11 @@ Changed frozen input/answer digests take precedence over code regressions.
 Effective target configuration, installed execution limits, role capture
 identities and the judge fingerprint supply comparison evidence; missing
 identity or undecided verdicts are explicitly not comparable. Execution spec
-identities must also match: differing specs cannot separate configuration from
-job-specific paths, and a cached build lacks its build spec in that report.
-Those cases are not comparable. No current files are read to fill gaps in a
+digests are not part of that evidence, because every spec includes its own
+job's paths; when they differ (or a cached build has no build spec in the
+report) a verdict change is still shown, with the note "run argv/env may
+differ", since expanded argv and environment are only covered by those
+digests. No current files are read to fill gaps in a
 historical report. Enter opens the selected test's
 Diff in the newer job, or the older job for a removed test. Esc returns to
 comparison and then History.

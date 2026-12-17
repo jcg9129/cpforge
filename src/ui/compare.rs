@@ -148,10 +148,9 @@ fn config_identity(report: &Value, test: &Value) -> Option<Value> {
     ]))
 }
 // The report does not expose expanded argv/environment separately from the
-// complete execution spec digest. Equal digests establish that evidence;
-// different digests may include job-specific paths, so they cannot establish a
-// code regression when the otherwise observable configuration is unchanged.
-fn execution_identity(report: &Value, test: &Value) -> Option<Value> {
+// complete execution spec digests, and those digests also cover job-specific
+// paths. Different digests therefore only annotate a verdict change.
+fn spec_digests(report: &Value, test: &Value) -> Option<Value> {
     let executions = report.get("executions")?.as_array()?;
     let first = test.get("executions")?.get("first")?.as_u64()? as usize;
     let count = test.get("executions")?.get("count")?.as_u64()? as usize;
@@ -209,6 +208,7 @@ pub fn compare(older: &Value, newer: &Value) -> Result<Comparison> {
     let ids: BTreeSet<_> = a.keys().chain(b.keys()).cloned().collect();
     let mut rows = Vec::new();
     for id in ids {
+        let mut specs_differ = false;
         let (class, reason) = match (a.get(&id), b.get(&id)) {
             (None, Some(_)) => (Class::Added, "Only in newer job"),
             (Some(_), None) => (Class::Removed, "Only in older job"),
@@ -226,18 +226,14 @@ pub fn compare(older: &Value, newer: &Value) -> Result<Comparison> {
                             Class::ChangedConfig,
                             "Effective limits, checker or configuration differs",
                         ),
+                        // Equal test and configuration identity make the
+                        // verdicts comparable; spec digests embed each job's
+                        // own paths, so a difference only adds a note.
                         (Some(_), Some(_)) => {
-                            match (execution_identity(older, a), execution_identity(newer, b)) {
-                                (Some(ai), Some(bi)) if ai == bi => verdict_change(a, b),
-                                (Some(_), Some(_)) => (
-                                    Class::NotComparable,
-                                    "Execution specs differ; configuration cannot be separated from job-specific paths",
-                                ),
-                                _ => (
-                                    Class::NotComparable,
-                                    "Report lacks execution/build configuration identity",
-                                ),
-                            }
+                            let older_specs = spec_digests(older, a);
+                            specs_differ =
+                                older_specs.is_none() || older_specs != spec_digests(newer, b);
+                            verdict_change(a, b)
                         }
                         _ => (
                             Class::NotComparable,
@@ -252,11 +248,12 @@ pub fn compare(older: &Value, newer: &Value) -> Result<Comparison> {
             },
             (None, None) => continue,
         };
-        rows.push(Row {
-            id,
-            class,
-            reason: reason.into(),
-        });
+        let reason = if specs_differ && class != Class::NotComparable {
+            format!("{reason} (run argv/env may differ)")
+        } else {
+            reason.into()
+        };
+        rows.push(Row { id, class, reason });
     }
     rows.sort_by(|a, b| (a.class, &a.id).cmp(&(b.class, &b.id)));
     Ok(Comparison {
@@ -382,12 +379,21 @@ mod tests {
         let mut b = a.clone();
         b["executions"][0]["summary"]["limits"][0]["installed"] = json!("3");
         assert_eq!(compare(&a, &b).unwrap().rows[0].class, Class::ChangedConfig);
-        b = a.clone();
-        b["executions"][0]["spec"]["digest"] = Value::Null;
-        assert_eq!(compare(&a, &b).unwrap().rows[0].class, Class::NotComparable);
+        // Spec digests embed job-specific paths and never decide comparability.
         b = a.clone();
         b["executions"][0]["spec"]["digest"] = json!("different effective spec");
-        assert_eq!(compare(&a, &b).unwrap().rows[0].class, Class::NotComparable);
+        let row = &compare(&a, &b).unwrap().rows[0];
+        assert_eq!(row.class, Class::StillPassing);
+        assert!(
+            row.reason.ends_with("(run argv/env may differ)"),
+            "{}",
+            row.reason
+        );
+        assert!(
+            !compare(&a, &a).unwrap().rows[0]
+                .reason
+                .contains("may differ")
+        );
         b = a.clone();
         b["fingerprints"]["judge"] = json!("changed");
         assert_eq!(compare(&a, &b).unwrap().rows[0].class, Class::ChangedConfig);
