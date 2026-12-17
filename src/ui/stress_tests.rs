@@ -655,7 +655,8 @@ fn stress_panes_fit_the_widest_terminal() {
         })
         .unwrap();
     let buffer = terminal.backend().buffer();
-    assert_eq!(buffer.content[26_213].symbol(), "┌");
+    // The right pane starts on the left pane's edge; the borders merge.
+    assert_eq!(buffer.content[26_213].symbol(), "┬");
     assert_eq!(buffer.content[usize::from(width) - 1].symbol(), "┐");
 }
 
