@@ -3,7 +3,6 @@ use ratatui::{
     Terminal,
     backend::TestBackend,
     crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
-    layout::Rect,
     style::{Color, Modifier},
     widgets::Paragraph,
 };

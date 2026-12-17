@@ -723,7 +723,7 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             .saturating_sub(usize::from(right.height.saturating_sub(2))),
     );
     // Keep the preview bounded to its last rendered viewport.
-    let lines = lines
+    let lines: Vec<Line> = lines
         .into_iter()
         .skip(start)
         .take(usize::from(right.height.saturating_sub(2)))
