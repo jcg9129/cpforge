@@ -965,8 +965,8 @@ same origin/provenance rules as other workspace keys.
 The value is a non-empty relative path, resolved against the workspace root,
 with `/` separators on every platform. Leading/trailing `/`, empty, `.` or
 `..` components, NUL, backslashes and drive prefixes are refused in phase 1.
-It cannot name the root, `.cpforge` or anything below it, or `problems` or
-anything below it. Reserved roots are compared ASCII-case-insensitively to
+It cannot name the root, or `.cpforge`, `problems` or `contests` or anything
+below them (cpf walks those trees and refuses links in them). Reserved roots are compared ASCII-case-insensitively to
 avoid filesystem aliases. The link lifecycle is storage contract §5.7.1;
 real files always remain in `problems/<name>/`.
 
