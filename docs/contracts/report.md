@@ -2498,7 +2498,12 @@ job. Each job retains its own id, report, persistence and computed status;
 that status does not end the loop. Changes during a job never cancel it and
 coalesce into at most one pending rerun. Each rerun starts with
 `── change: <first path> (+N more) ── <local time>` and normal human job
-output. Ctrl-C cancels an active job normally, then exits; while idle it
+output. After each run, including one that ends in an error, entering the
+wait prints one stderr line:
+`── watching <N> files for <key> | Ctrl-C to stop ──`, where `<N>` is the
+current watch set size and `<key>` is the durable problem key. Both watch
+lines use `--` instead of `──` when the console locale is not UTF-8.
+Ctrl-C cancels an active job normally, then exits; while idle it
 exits immediately. The watch returns the interrupted-job status of §5.3.
 `--watch` conflicts with `--json`, `--events`, `--rerun`,
 `--replay-transcript` and catalog subcommands (2); Windows retains the

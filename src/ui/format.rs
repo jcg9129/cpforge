@@ -1,6 +1,31 @@
 //! Human-facing formatting shared by all terminal screens.
 use serde_json::Value;
 
+/// A cleaned durable key and optional listing title, clipped by terminal cells.
+pub fn problem_label(
+    identity: &str,
+    problems: &[super::documents::Problem],
+    width: usize,
+    theme: super::theme::Theme,
+) -> ratatui::text::Line<'static> {
+    let key = identity
+        .parse::<crate::names::ProblemIdentity>()
+        .map(|id| id.name().to_string())
+        .unwrap_or_else(|_| identity.into());
+    let key = super::documents::clean(&key);
+    let title = problems
+        .iter()
+        .find(|p| p.id == identity)
+        .and_then(|p| p.title.as_deref())
+        .map(super::documents::clean);
+    let label = if let Some(title) = title {
+        format!("{key} {} {title}", theme.glyphs().title_separator)
+    } else {
+        key
+    };
+    super::view::clipped_line(ratatui::text::Line::from(label), 0, width, theme)
+}
+
 pub fn duration(us: Option<u64>) -> String {
     let Some(us) = us else { return "-".into() };
     if us < 1_000 {

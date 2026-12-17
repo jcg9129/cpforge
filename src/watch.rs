@@ -174,7 +174,6 @@ impl Watcher {
         })
     }
     /// Currently observed non-directory inputs (recursive roots are expanded).
-    #[cfg(feature = "ui")]
     pub(crate) fn file_count(&self) -> usize {
         self.inner
             .committed

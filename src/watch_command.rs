@@ -96,6 +96,22 @@ fn display_path(path: &std::path::Path) -> String {
     }
 }
 
+fn watch_marker() -> &'static str {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|value| !value.is_empty());
+    marker_for_locale(locale.as_deref().and_then(std::ffi::OsStr::to_str))
+}
+
+fn marker_for_locale(locale: Option<&str>) -> &'static str {
+    if locale.is_some_and(|s| s.to_ascii_lowercase().replace('-', "").contains("utf8")) {
+        "──"
+    } else {
+        "--"
+    }
+}
+
 pub(crate) fn run(
     command: &TestRunCommand,
     problem: Option<&str>,
@@ -180,6 +196,7 @@ fn watch_jobs(
         Watcher::new(inputs.paths.iter().cloned(), inputs.exclude.clone()).map_err(watch_error)?,
     )
     .map_err(watch_error)?;
+    let marker = watch_marker();
     loop {
         if cancel.cancellation().is_some() {
             return Ok(ExitCode::Cancelled);
@@ -222,6 +239,16 @@ fn watch_jobs(
             &mut inputs,
             crate::watch_inputs::load(&root, &cwd, &selected, profile.clone(), config_path.clone()),
         )?;
+        let files = polling
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .watcher
+            .file_count();
+        crate::stderrln!(
+            "{marker} watching {files} files for {} | Ctrl-C to stop {marker}",
+            selected.identity.name()
+        );
         let change = loop {
             if cancel.cancellation().is_some() {
                 return Ok(ExitCode::Cancelled);
@@ -250,9 +277,22 @@ fn watch_jobs(
         let zone = jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC);
         let local = zone.to_datetime(jiff::Timestamp::now());
         crate::stderrln!(
-            "── change: {path} (+{} more) ── {}",
+            "{marker} change: {path} (+{} more) {marker} {}",
             change.total.saturating_sub(1),
             local.time()
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn watch_markers_follow_console_locale() {
+        for locale in [Some("en_US.UTF-8"), Some("C.utf8")] {
+            assert_eq!(super::marker_for_locale(locale), "──");
+        }
+        for locale in [None, Some("C"), Some("en_US.ISO-8859-1")] {
+            assert_eq!(super::marker_for_locale(locale), "--");
+        }
     }
 }

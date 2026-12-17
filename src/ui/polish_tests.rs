@@ -14,7 +14,7 @@ use super::{
     runner::Captured,
     state::{self, Msg, Screen, State},
     stress,
-    test_support::buffer_text,
+    test_support::{buffer_text, row_text},
     theme::{Glyphs, Theme},
     transcript, view,
 };
@@ -90,6 +90,7 @@ fn fixture(screen: Screen) -> State {
         })
         .collect();
     let comparison = compare::Comparison {
+        problem: snapshot.report.problem.clone(),
         older: snapshot.report.job.clone(),
         newer: snapshot.report.job.clone(),
         rows: (0..40)
@@ -716,4 +717,112 @@ fn log_and_submission_overlays_scroll_without_changing_underlying_rows() {
     );
     assert_eq!(state.mouse.submission_scroll, 1);
     assert_eq!(state.test_selected, 0);
+}
+
+#[test]
+fn history_and_comparison_headers_clean_and_clip_problem_titles() {
+    for width in [80, 100] {
+        for ascii in [false, true] {
+            for screen in [Screen::History, Screen::Comparison] {
+                for title in [
+                    None,
+                    Some("Title\n\x1b".to_owned()),
+                    Some("Long title ".repeat(20)),
+                    Some("界".repeat(100)),
+                ] {
+                    let problems = [documents::Problem {
+                        id: "local:p".into(),
+                        name: title.clone().unwrap_or_else(|| "local:p".into()),
+                        title: title.clone(),
+                        ..Default::default()
+                    }];
+                    let history = history::History {
+                        filter: Some("local:p".into()),
+                        ..Default::default()
+                    };
+                    let comparison = compare::Comparison {
+                        problem: "local:p".into(),
+                        older: "20260101000000000-0000000000abcdef".into(),
+                        newer: "20260101000000000-0000000000fedcba".into(),
+                        rows: vec![compare::Row {
+                            id: "a".into(),
+                            class: compare::Class::Regressed,
+                            reason: "Passed -> failed".into(),
+                        }],
+                        ..Default::default()
+                    };
+                    let mut theme = Theme::new(true);
+                    theme.ascii = ascii;
+                    let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+                    terminal
+                        .draw(|frame| {
+                            let hits = Default::default();
+                            if screen == Screen::History {
+                                history::view(
+                                    &history,
+                                    &problems,
+                                    frame,
+                                    frame.area(),
+                                    theme,
+                                    &hits,
+                                );
+                            } else {
+                                compare::view(
+                                    &comparison,
+                                    &problems,
+                                    frame,
+                                    frame.area(),
+                                    theme,
+                                    &hits,
+                                );
+                            }
+                        })
+                        .unwrap();
+                    let header =
+                        row_text(&terminal.backend().buffer().content[..usize::from(width)]);
+                    assert!(!header.contains(['\n', '\x1b']), "{header}");
+                    assert!(!header.contains("local:p"), "{header}");
+                    if screen == Screen::History {
+                        assert!(header.contains("History | p"), "{header}");
+                        assert!(header.contains(" | newest 500 jobs "), "{header}");
+                    } else {
+                        assert!(header.contains("Comparison | p"), "{header}");
+                        assert!(
+                            header.contains(" | abcdef -> fedcba | 1 regressed "),
+                            "{header}"
+                        );
+                    }
+                    if let Some(title) = title {
+                        assert!(
+                            header.contains(if ascii { "p - " } else { "p — " }),
+                            "{header}"
+                        );
+                        if title.starts_with("Title") {
+                            assert!(header.contains("Title\\n\\u{1b}"), "{header}");
+                        } else {
+                            assert!(header.contains(theme.glyphs().ellipsis), "{header}");
+                        }
+                        if title.starts_with('界') {
+                            let reserved = if screen == Screen::History {
+                                " History | ".len() + " | newest 500 jobs ".len()
+                            } else {
+                                " Comparison | ".len() + " | abcdef -> fedcba | 1 regressed ".len()
+                            };
+                            let capacity = usize::from(width) - 2 - reserved;
+                            assert_eq!(
+                                header.matches('界').count(),
+                                (capacity - 5) / 2,
+                                "{header}"
+                            );
+                        }
+                    } else {
+                        assert!(
+                            !header.contains(if ascii { "p - " } else { "p — " }),
+                            "{header}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

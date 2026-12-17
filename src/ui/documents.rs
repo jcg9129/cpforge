@@ -53,6 +53,7 @@ pub fn clean(s: &str) -> String {
 pub struct Problem {
     pub id: String,
     pub name: String,
+    pub title: Option<String>,
     pub site: String,
     pub contests: Vec<String>,
     pub tags: Vec<String>,
@@ -80,9 +81,8 @@ pub fn listing(bytes: &[u8]) -> Result<Vec<Problem>> {
         .iter()
         .map(|p| {
             let id = text(member(p, "problem")?)?.to_owned();
-            let name = nullable_text(member(p, "title")?)?
-                .unwrap_or(&id)
-                .to_owned();
+            let title = nullable_text(member(p, "title")?)?.map(str::to_owned);
+            let name = title.as_deref().unwrap_or(&id).to_owned();
             let strings = |key| -> Result<Vec<String>> {
                 array(member(p, key)?)?
                     .iter()
@@ -93,6 +93,7 @@ pub fn listing(bytes: &[u8]) -> Result<Vec<Problem>> {
                 site: id.split(':').next().unwrap_or("local").to_owned(),
                 id,
                 name,
+                title,
                 contests: strings("contests")?,
                 tags: strings("tags")?,
                 workflow: nullable_text(member(p, "effective_status")?)?
@@ -582,6 +583,12 @@ mod tests {
     fn fixture_metadata_and_report_models() {
         let problems = listing(include_bytes!("../report/wire/fixtures/ls.json")).unwrap();
         assert_eq!(problems[0].id, "local:p");
+        assert!(problems[0].title.is_none());
+        let mut titled =
+            read::read_json(include_bytes!("../report/wire/fixtures/ls.json")).unwrap();
+        titled["problems"][0]["title"] = serde_json::json!("local:p");
+        let titled = listing(&serde_json::to_vec(&titled).unwrap()).unwrap();
+        assert_eq!(titled[0].title.as_deref(), Some("local:p"));
         assert_eq!(problems[0].contests, ["c"]);
         let statuses = status(include_bytes!("../report/wire/fixtures/status.json")).unwrap();
         assert_eq!(statuses["local:B"].verdict, "passed");

@@ -228,7 +228,7 @@ pub fn work(runs: &Path, work: Work, stop: &AtomicBool) -> Loaded {
                 } else {
                     (other, selected)
                 };
-                let comparison = compare::compare(&a.raw, &b.raw)?;
+                let comparison = compare::compare(runs, &a.raw, &b.raw)?;
                 Ok(Box::new(Compared { comparison, a, b }))
             })();
             Loaded::Comparison { epoch, result }
@@ -498,6 +498,7 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
 
 pub fn view(
     history: &History,
+    problems: &[doc::Problem],
     frame: &mut Frame<'_>,
     area: Rect,
     theme: Theme,
@@ -586,12 +587,27 @@ pub fn view(
             Constraint::Length(10),
         ]
     };
-    let title = format!(
-        " History | {} | newest {} jobs{} ",
-        doc::clean(history.filter.as_deref().unwrap_or("all problems")),
+    let prefix = " History | ";
+    let suffix = format!(
+        " | newest {} jobs{} ",
         LIMIT,
         if history.loading { " | loading" } else { "" }
     );
+    let filter = history.filter.as_deref().map_or_else(
+        || Line::from("all problems"),
+        |identity| {
+            super::format::problem_label(
+                identity,
+                problems,
+                usize::from(area.width.saturating_sub(2))
+                    .saturating_sub(prefix.len() + suffix.len()),
+                theme,
+            )
+        },
+    );
+    let mut title = Line::from(prefix);
+    title.spans.extend(filter.spans);
+    title.spans.push(Span::raw(suffix));
     let mut selection =
         TableState::default().with_selected(Some(history.selected.saturating_sub(start)));
     frame.render_stateful_widget(
@@ -866,6 +882,7 @@ mod tests {
                 .draw(|frame| {
                     view(
                         &history,
+                        &[],
                         frame,
                         frame.area(),
                         Theme::new(true),

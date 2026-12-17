@@ -348,12 +348,24 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     let body = super::watch::view(state, frame, body, theme);
     match state.screen {
         Screen::Guided => super::flows::view(state, frame, body, theme),
-        Screen::History => {
-            super::history::view(&state.history, frame, body, theme, &state.mouse.hits)
-        }
+        Screen::History => super::history::view(
+            &state.history,
+            &state.problems,
+            frame,
+            body,
+            theme,
+            &state.mouse.hits,
+        ),
         Screen::Comparison => {
             if let Some(pair) = &state.history.compared {
-                super::compare::view(&pair.comparison, frame, body, theme, &state.mouse.hits);
+                super::compare::view(
+                    &pair.comparison,
+                    &state.problems,
+                    frame,
+                    body,
+                    theme,
+                    &state.mouse.hits,
+                );
             }
         }
         Screen::PaletteResult => {
@@ -1087,7 +1099,12 @@ fn capture(state: &State, capture: &Capture, frame: &mut Frame<'_>, area: Rect, 
 }
 /// Clip in terminal cells, preserving token styles and whole graphemes. Reserve
 /// a cell at each cut edge so neither truncation nor horizontal position is hidden.
-fn clipped_line(line: Line<'_>, offset: usize, width: usize, theme: Theme) -> Line<'static> {
+pub(super) fn clipped_line(
+    line: Line<'_>,
+    offset: usize,
+    width: usize,
+    theme: Theme,
+) -> Line<'static> {
     if width == 0 {
         return Line::default();
     }

@@ -1,5 +1,9 @@
-//! Report-only comparison. No current workspace files participate in identities.
+//! Historical comparison. No current workspace files participate in identities.
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+#[path = "compare_specs.rs"]
+mod specs;
 
 use ratatui::{
     Frame,
@@ -46,6 +50,7 @@ pub struct Row {
 }
 #[derive(Debug, Default)]
 pub struct Comparison {
+    pub problem: String,
     pub older: String,
     pub newer: String,
     pub rows: Vec<Row>,
@@ -147,35 +152,6 @@ fn config_identity(report: &Value, test: &Value) -> Option<Value> {
         limits
     ]))
 }
-// The report does not expose expanded argv/environment separately from the
-// complete execution spec digests, and those digests also cover job-specific
-// paths. Different digests therefore only annotate a verdict change.
-fn spec_digests(report: &Value, test: &Value) -> Option<Value> {
-    let executions = report.get("executions")?.as_array()?;
-    let first = test.get("executions")?.get("first")?.as_u64()? as usize;
-    let count = test.get("executions")?.get("count")?.as_u64()? as usize;
-    if count == 0 && report["target"]["kind"] != "files" {
-        return None;
-    }
-    let mut specs = Vec::new();
-    for execution in executions.get(first..first.checked_add(count)?)? {
-        specs.push(execution.get("spec")?.get("digest")?.as_str()?);
-    }
-    let build = report.get("build")?;
-    if !build.is_null() {
-        // A cached build has no execution spec in this report. Its cache key
-        // also includes source bytes and cannot stand in for config identity.
-        let index = build.get("execution")?.as_u64()? as usize;
-        specs.push(
-            executions
-                .get(index)?
-                .get("spec")?
-                .get("digest")?
-                .as_str()?,
-        );
-    }
-    Some(serde_json::json!(specs))
-}
 fn passed(test: &Value) -> Option<bool> {
     match test["verdict"]["kind"].as_str()? {
         "passed" => Some(true),
@@ -196,7 +172,7 @@ fn verdict_change(a: &Value, b: &Value) -> (Class, &'static str) {
     }
 }
 
-pub fn compare(older: &Value, newer: &Value) -> Result<Comparison> {
+pub fn compare(runs: &Path, older: &Value, newer: &Value) -> Result<Comparison> {
     let problem = older["problem"]["identity"]
         .as_str()
         .ok_or("missing problem identity")?;
@@ -227,12 +203,12 @@ pub fn compare(older: &Value, newer: &Value) -> Result<Comparison> {
                             "Effective limits, checker or configuration differs",
                         ),
                         // Equal test and configuration identity make the
-                        // verdicts comparable; spec digests embed each job's
-                        // own paths, so a difference only adds a note.
+                        // verdicts comparable; retained invocation differences
+                        // only add a note.
                         (Some(_), Some(_)) => {
-                            let older_specs = spec_digests(older, a);
-                            specs_differ =
-                                older_specs.is_none() || older_specs != spec_digests(newer, b);
+                            let older_specs = specs::invocations(runs, older, a);
+                            specs_differ = older_specs.is_none()
+                                || older_specs != specs::invocations(runs, newer, b);
                             verdict_change(a, b)
                         }
                         _ => (
@@ -257,6 +233,7 @@ pub fn compare(older: &Value, newer: &Value) -> Result<Comparison> {
     }
     rows.sort_by(|a, b| (a.class, &a.id).cmp(&(b.class, &b.id)));
     Ok(Comparison {
+        problem: problem.into(),
         older: older["job"]["id"].as_str().unwrap_or("").into(),
         newer: newer["job"]["id"].as_str().unwrap_or("").into(),
         rows,
@@ -266,18 +243,37 @@ pub fn compare(older: &Value, newer: &Value) -> Result<Comparison> {
 
 pub fn view(
     comparison: &Comparison,
+    problems: &[super::documents::Problem],
     frame: &mut Frame<'_>,
     area: Rect,
     theme: Theme,
     hits: &crate::ui::mouse::Hits,
 ) {
     hits.add(area, super::mouse::Target::Comparison, None);
-    let title = format!(
-        " Comparison | {} | {} -> {} ",
-        comparison.summary(),
+    let prefix = " Comparison | ";
+    let jobs = format!(
+        " | {} -> {} | ",
         super::format::short_id(&comparison.older),
-        super::format::short_id(&comparison.newer)
+        super::format::short_id(&comparison.newer),
     );
+    let summary = super::view::clipped_line(
+        Line::from(comparison.summary()),
+        0,
+        usize::from(area.width / 3),
+        theme,
+    );
+    let problem = super::format::problem_label(
+        &comparison.problem,
+        problems,
+        usize::from(area.width.saturating_sub(2))
+            .saturating_sub(prefix.len() + jobs.len() + summary.width() + 1),
+        theme,
+    );
+    let mut title = Line::from(prefix);
+    title.spans.extend(problem.spans);
+    title.spans.push(Span::raw(jobs));
+    title.spans.extend(summary.spans);
+    title.spans.push(Span::raw(" "));
     let items: Vec<_> = comparison
         .rows
         .iter()
@@ -323,6 +319,9 @@ pub fn view(
 mod tests {
     use super::*;
     use serde_json::json;
+    fn compare(older: &Value, newer: &Value) -> Result<Comparison> {
+        super::compare(Path::new("missing-retained-specs"), older, newer)
+    }
     // These are comparison projections, not schema-1 wire fixtures.
     fn projection(verdict: &str) -> Value {
         json!({"platform":"unix", "problem":{"identity":"local:p"}, "job":{"id":"a"},
@@ -390,7 +389,7 @@ mod tests {
             row.reason
         );
         assert!(
-            !compare(&a, &a).unwrap().rows[0]
+            compare(&a, &a).unwrap().rows[0]
                 .reason
                 .contains("may differ")
         );
@@ -406,6 +405,105 @@ mod tests {
         assert_eq!(compare(&a, &b).unwrap().rows[0].class, Class::NotComparable);
         assert!(compare(&a, &b).unwrap().rows[0].reason.contains("Repeated"));
     }
+    #[test]
+    fn retained_invocations_ignore_job_paths_but_detect_changes_and_pruning() {
+        use crate::report::wire;
+        use crate::supervisor as p;
+        let root = std::env::current_dir().unwrap().join(format!(
+            ".ui-compare-specs-{}",
+            crate::build::BuildId::generate().unwrap()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        struct Remove(std::path::PathBuf);
+        impl Drop for Remove {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _remove = Remove(root.clone());
+        let make = |job: &str, run: &str| {
+            let job_dir = root.join(job);
+            let run_dir = job_dir.join(run);
+            std::fs::create_dir_all(run_dir.join("cwd")).unwrap();
+            let policy = p::StreamPolicy {
+                sink: p::Sink::Discard,
+                budget: 1024,
+                on_exceed: p::Exceed::Kill,
+                events: false,
+            };
+            let spec = wire::Spec {
+                stage_input: None,
+                output_file: None,
+                platform: if cfg!(windows) { "windows" } else { "unix" },
+                stage: crate::jobs::engine::Stage::Run,
+                program: job_dir.join("inputs").join("src").join("main.py"),
+                args: vec![
+                    job_dir.join("inputs").join("a.in").into_os_string(),
+                    run.into(),
+                ],
+                cwd: run_dir.join("cwd"),
+                env: vec![
+                    ("JOB".into(), job.into()),
+                    ("RUN_DIR".into(), run_dir.clone().into_os_string()),
+                ],
+                stdin: wire::SpecStdin::Null,
+                stdout: policy.clone(),
+                stderr: policy,
+                wall_deadline: std::time::Duration::from_secs(1),
+                deadline_group: None,
+                limits: vec![],
+                measure: vec![],
+            };
+            std::fs::write(run_dir.join("spec.json"), wire::encode_spec(&spec).unwrap()).unwrap();
+            let mut report = projection("passed");
+            report["job"]["id"] = json!(job);
+            report["executions"] = json!([{
+                "run":run, "stage":"run", "role":{"kind":"test"},
+                "spec":{"path":format!("{run}/spec.json"), "digest":job},
+                "summary":{"deadline_us":"10", "limits":[]}
+            }]);
+            report["tests"][0]["executions"]["count"] = json!(1);
+            (report, spec, run_dir.join("spec.json"))
+        };
+        let (a, _, _) = make("20260101000000000-0000000000000001", "r00000");
+        let (b, spec, path) = make("20260101000000000-0000000000000002", "r00003");
+        let check = |note| {
+            let comparison = super::compare(&root, &a, &b).unwrap();
+            assert_eq!(comparison.rows[0].class, Class::StillPassing);
+            assert_eq!(comparison.rows[0].reason.contains("may differ"), note);
+        };
+        check(false);
+        let mut reordered = spec.clone();
+        reordered.env.reverse();
+        std::fs::write(&path, wire::encode_spec(&reordered).unwrap()).unwrap();
+        check(false);
+        for field in ["argv", "env", "program", "cwd"] {
+            let mut changed = spec.clone();
+            match field {
+                "argv" => changed.args.push("--different".into()),
+                "env" => changed.env.push(("EXTRA".into(), "value".into())),
+                "program" => changed.program = "different-program".into(),
+                "cwd" => changed.cwd = changed.cwd.join("different"),
+                _ => unreachable!(),
+            }
+            std::fs::write(&path, wire::encode_spec(&changed).unwrap()).unwrap();
+            check(true);
+        }
+        std::fs::write(&path, b"unreadable spec contents").unwrap();
+        check(true);
+        std::fs::remove_file(&path).unwrap();
+        check(true);
+        assert!(
+            super::compare(&root, &b, &a).unwrap().rows[0]
+                .reason
+                .contains("may differ")
+        );
+        std::fs::create_dir(&path).unwrap();
+        check(true);
+        std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
+        check(true);
+    }
+
     #[test]
     fn compiled_checker_identity_changes_are_separate() {
         let mut a = projection("passed");
@@ -447,6 +545,7 @@ mod tests {
                 .draw(|frame| {
                     view(
                         &c,
+                        &[],
                         frame,
                         frame.area(),
                         Theme::new(true),

@@ -179,6 +179,15 @@ its normal human output follows a rerun line:
 ── change: problems/local/A/main.cpp (+0 more) ── 14:32:07
 ```
 
+After each run, including a run that ends in an error, stderr prints one waiting
+line with the current watch set size and problem key:
+
+```text
+── watching 8 files for A | Ctrl-C to stop ──
+```
+
+Both lines use `--` in place of `──` when the console locale is not UTF-8.
+
 Polling uses metadata every 250 ms and waits for 200 ms of stability before
 reporting changes, including atomic saves and briefly missing files. Changes
 during a job leave it running and coalesce into at most one pending rerun.
@@ -644,6 +653,9 @@ poller as well as cleaning up the owned child.
 ## History, comparison and command palette
 
 `H` opens History from Workspace (all problems) or Problem (that problem).
+The filter header shows the problem key and its title when present
+(`<key> — <title>`, with `-` in ASCII mode), or `all problems`. Titles are
+cleaned for display and clipped to the available terminal width.
 It considers the newest 500 retained job ids, newest first; reports load only
 as rows become visible, through workers. Missing reports are omitted and an
 unreadable report gets an error row. Reads are capped at 1 MiB. The columns show
@@ -660,13 +672,18 @@ added, removed, changed test, changed limits/config, or not comparable.
 Changed frozen input/answer digests take precedence over code regressions.
 Effective target configuration, installed execution limits, role capture
 identities and the judge fingerprint supply comparison evidence; missing
-identity or undecided verdicts are explicitly not comparable. Execution spec
-digests are not part of that evidence, because every spec includes its own
-job's paths; when they differ (or a cached build has no build spec in the
-report) a verdict change is still shown, with the note "run argv/env may
-differ", since expanded argv and environment are only covered by those
-digests. No current files are read to fill gaps in a
-historical report. Enter opens the selected test's
+identity or undecided verdicts are explicitly not comparable. The comparison
+header shows the problem key and title (when present) before the job short ids,
+with the same title cleaning, clipping and ASCII separator as History.
+Execution spec digests are not part of comparability evidence, because every
+spec includes its own job's paths. The UI reads retained per-run `spec.json`
+files and compares program, argv, environment and cwd relative to the run
+directory after replacing job directory prefixes and job/run ids with fixed
+placeholders. Equal invocations show no note; differences or unavailable
+specs (including pruned or unreadable files and cached builds without a spec)
+add "run argv/env may differ" to comparable verdict rows. Missing specs never
+fail a comparison. Current source and test files are never read to fill gaps
+in a historical report. Enter opens the selected test's
 Diff in the newer job, or the older job for a removed test. Esc returns to
 comparison and then History.
 

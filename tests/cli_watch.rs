@@ -112,6 +112,7 @@ mod execution {
                 .arg(self.path("user.toml"))
                 .args(["--color", "never", "--problem", "p"])
                 .args(args)
+                .env("LC_ALL", "C.UTF-8")
                 .env_remove("CPF_STORAGE_CRASH_AT")
                 .env_remove("CPF_STORAGE_PANIC_AT")
                 .env_remove("CPF_STORAGE_PAUSE_AT")
@@ -145,6 +146,19 @@ mod execution {
                     serde_json::from_slice(&bytes).ok()
                 })
                 .collect()
+        }
+        #[cfg(unix)]
+        fn waiting(&self, child: &mut Running, count: usize, marker: &str) -> String {
+            let until = Instant::now() + BOUND;
+            loop {
+                let stderr = fs::read_to_string(self.path("stderr")).unwrap();
+                if stderr.matches(&format!("{marker} watching ")).count() >= count {
+                    return stderr;
+                }
+                assert!(child.poll().is_none(), "watch exited early: {stderr}");
+                assert!(Instant::now() < until, "watch never waited: {stderr}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         #[cfg(unix)]
         fn reports(&self, child: &mut Running, count: usize) -> Vec<serde_json::Value> {
@@ -393,6 +407,19 @@ mod execution {
             let f = Fixture::new(false);
             let mut child = Running::start(&mut f.command(&["test", "--watch", "--jobs", "2"]));
             let first = f.reports(&mut child, 1);
+            let waiting = f.waiting(&mut child, 1, "──");
+            let line = waiting
+                .lines()
+                .find(|line| line.starts_with("── watching "))
+                .unwrap();
+            assert!(line.ends_with(" files for p | Ctrl-C to stop ──"), "{line}");
+            let count = line
+                .split_whitespace()
+                .nth(2)
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            assert!(count >= 6, "{line}");
             assert_eq!(first[0]["result"]["verdict"], "passed");
             f.write(
                 "problems/p/main.sh",
@@ -410,6 +437,7 @@ mod execution {
                     .iter()
                     .all(|report| report["result"]["verdict"] == "passed")
             );
+            f.waiting(&mut child, 2, "──");
             child.interrupt();
             assert_interrupted(child.wait());
             assert_eq!(f.jobs().len(), 2);
@@ -420,6 +448,7 @@ mod execution {
                     .count(),
                 2
             );
+            assert_eq!(stderr.matches("── watching ").count(), 2);
             assert_eq!(stderr.matches("── change:").count(), 1);
             assert!(stderr.contains("problems/p/main.sh (+0 more) ── "));
         });
@@ -454,6 +483,33 @@ mod execution {
             child.interrupt();
             assert_interrupted(child.wait());
             assert_eq!(f.jobs().len(), 3);
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn error_iterations_wait_once_with_ascii_status_and_can_be_repaired() {
+        run_test(move || async move {
+            let f = Fixture::new(false);
+            fs::remove_file(f.path("problems/p/tests/a.in")).unwrap();
+            let mut command = f.command(&["test", "--watch"]);
+            command.env("LC_ALL", "C");
+            let mut child = Running::start(&mut command);
+            let stderr = f.waiting(&mut child, 1, "--");
+            assert!(stderr.contains("cpf: error:"), "{stderr}");
+            assert!(
+                stderr.contains(" files for p | Ctrl-C to stop --"),
+                "{stderr}"
+            );
+            std::thread::sleep(Duration::from_millis(750));
+            let stderr = fs::read_to_string(f.path("stderr")).unwrap();
+            assert_eq!(stderr.matches("-- watching ").count(), 1, "{stderr}");
+            f.write("problems/p/tests/a.in", "");
+            let stderr = f.waiting(&mut child, 2, "--");
+            assert_eq!(stderr.matches("-- change:").count(), 1, "{stderr}");
+            assert!(!stderr.contains("──"), "{stderr}");
+            child.interrupt();
+            assert_interrupted(child.wait());
         });
     }
 
