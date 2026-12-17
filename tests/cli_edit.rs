@@ -41,6 +41,14 @@ impl Fixture {
         self.0.path(relative)
     }
 
+    /// Join `/`-separated literals component by component, as `cpf edit` does,
+    /// so expected paths use the platform separator.
+    fn joined(&self, relative: &str) -> PathBuf {
+        relative
+            .split('/')
+            .fold(self.0.0.clone(), |path, component| path.join(component))
+    }
+
     fn write(&self, relative: &str, bytes: impl AsRef<[u8]>) {
         let path = self.path(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -113,7 +121,7 @@ impl Fixture {
         );
         let mut expected: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
         expected.extend(files.iter().map(|file| {
-            let path = self.path(file);
+            let path = self.joined(file);
             assert!(path.is_absolute());
             path.to_str().unwrap().to_owned()
         }));
@@ -124,7 +132,7 @@ impl Fixture {
         assert!(output.stderr.is_empty(), "{output:?}");
         let mut expected = String::new();
         for file in files {
-            expected.push_str(self.path(file).to_str().unwrap());
+            expected.push_str(self.joined(file).to_str().unwrap());
             expected.push('\n');
         }
         assert_eq!(output.stdout, expected.as_bytes());
