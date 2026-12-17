@@ -198,88 +198,85 @@ pub(super) async fn run(
     let mut commit = 0;
     let mut used = 0;
     let mut ordinal = tests.len();
-    loop {
-        let Some((index, group)) = poll_fn(|cx| {
-            // Poll an admitted head once before considering the next head.
-            // A heavy head cannot be bypassed by a later light group.
-            loop {
-                let mut finished = None;
-                for (&index, flight) in &mut flights {
-                    if let Poll::Ready(group) = flight.future.as_mut().poll(cx) {
-                        finished = Some((index, group));
-                        break;
-                    }
+    while let Some((index, group)) = poll_fn(|cx| {
+        // Poll an admitted head once before considering the next head.
+        // A heavy head cannot be bypassed by a later light group.
+        loop {
+            let mut finished = None;
+            for (&index, flight) in &mut flights {
+                if let Poll::Ready(group) = flight.future.as_mut().poll(cx) {
+                    finished = Some((index, group));
+                    break;
                 }
-                if let Some((index, group)) = finished {
-                    let flight = flights.remove(&index).expect("finished group");
-                    used -= flight.weight;
-                    return Poll::Ready(Some((index, group)));
-                }
-                let Some(head) = groups.front() else {
-                    return if flights.is_empty() {
-                        Poll::Ready(None)
-                    } else {
-                        Poll::Pending
-                    };
-                };
-                let weight = if head
-                    .iter()
-                    .any(|p| matches!(p.role, Role::Interactor { .. }))
-                {
-                    3
-                } else {
-                    1
-                };
-                if flights.len() >= usize::from(jobs) || used + weight > 4 {
-                    return Poll::Pending;
-                }
-                let group = groups.pop_front().expect("head group");
-                let group_ordinal = ordinal;
-                ordinal += 1;
-                let executor = GroupExecutor {
-                    shared: &shared_executor,
-                    handle: handles.next().expect("group handle"),
-                    #[cfg(any(target_os = "linux", target_os = "macos"))]
-                    creator: creator.clone(),
-                    #[cfg(any(target_os = "linux", target_os = "macos"))]
-                    options: options.clone(),
-                    #[cfg(test)]
-                    inline,
-                };
-                let closed = state.closed.get();
-                flights.insert(
-                    next,
-                    Flight {
-                        weight,
-                        future: Box::pin(run_group(
-                            context,
-                            group,
-                            target,
-                            executor,
-                            GroupPersistence(&shared_persistence),
-                            ready,
-                            comparator,
-                            config.as_ref(),
-                            roles,
-                            judged,
-                            builds_succeeded,
-                            report_refused,
-                            closed,
-                            seeded.get(group_ordinal),
-                            total,
-                            #[cfg(any(target_os = "linux", target_os = "macos"))]
-                            interactive_config,
-                        )),
-                    },
-                );
-                next += 1;
-                used += weight;
             }
-        })
-        .await
-        else {
-            break;
-        };
+            if let Some((index, group)) = finished {
+                let flight = flights.remove(&index).expect("finished group");
+                used -= flight.weight;
+                return Poll::Ready(Some((index, group)));
+            }
+            let Some(head) = groups.front() else {
+                return if flights.is_empty() {
+                    Poll::Ready(None)
+                } else {
+                    Poll::Pending
+                };
+            };
+            let weight = if head
+                .iter()
+                .any(|p| matches!(p.role, Role::Interactor { .. }))
+            {
+                3
+            } else {
+                1
+            };
+            if flights.len() >= usize::from(jobs) || used + weight > 4 {
+                return Poll::Pending;
+            }
+            let group = groups.pop_front().expect("head group");
+            let group_ordinal = ordinal;
+            ordinal += 1;
+            let executor = GroupExecutor {
+                shared: &shared_executor,
+                handle: handles.next().expect("group handle"),
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                creator: creator.clone(),
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                options: options.clone(),
+                #[cfg(test)]
+                inline,
+            };
+            let closed = state.closed.get();
+            flights.insert(
+                next,
+                Flight {
+                    weight,
+                    future: Box::pin(run_group(
+                        context,
+                        group,
+                        target,
+                        executor,
+                        GroupPersistence(&shared_persistence),
+                        ready,
+                        comparator,
+                        config.as_ref(),
+                        roles,
+                        judged,
+                        builds_succeeded,
+                        report_refused,
+                        closed,
+                        seeded.get(group_ordinal),
+                        total,
+                        #[cfg(any(target_os = "linux", target_os = "macos"))]
+                        interactive_config,
+                    )),
+                },
+            );
+            next += 1;
+            used += weight;
+        }
+    })
+    .await
+    {
         completed.insert(index, group);
         while let Some(group) = completed.remove(&commit) {
             let group = *group;
@@ -308,11 +305,15 @@ pub(super) async fn run(
                             context.file_io,
                         )
                     };
+                    // Seeded reruns exist only where sessions run.
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
                     let suffix = seeded
                         .get(tests.len())
                         .map_or_else(String::new, |original| {
                             rerun_suffix(&test, &original.verdict)
                         });
+                    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                    let suffix = String::new();
                     progress.result(&format!(
                         "{}  {}{}",
                         test.frozen.id,
