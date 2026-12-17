@@ -37,6 +37,8 @@ pub struct Model {
 }
 #[derive(Debug)]
 pub struct Confirmation {
+    // Bind approval to this guided screen, even if stale state is retained.
+    pub epoch: u64,
     pub argv: Vec<String>,
     pub hash: String,
     pub typed: String,
@@ -162,6 +164,7 @@ pub fn inspect(state: &mut State) -> Vec<Effect> {
     }))]
 }
 fn capture(state: &mut State, argv: Vec<String>, plan: bool) -> Vec<Effect> {
+    state.flows.archive = None;
     if plan {
         state.flows.title = "Archive plan".into();
     } else if argv.first().is_some_and(|command| command == "fetch") {
@@ -199,6 +202,7 @@ pub fn start_stage(state: &mut State, argv: Vec<String>) -> Vec<Effect> {
     state.flows.lines.clear();
     state.flows.terminal.clear();
     state.flows.form = None;
+    state.flows.archive = None;
     // Keep the request's global problem selector in argv. JobStarted and the
     // final report supply the admitted identity; do not infer another target.
     let problem = crate::cli::Cli::try_parse_from(
@@ -233,6 +237,16 @@ pub fn submit(state: &mut State) -> Vec<Effect> {
     )
 }
 
+fn confirmation_shown(state: &State) -> bool {
+    state.screen == Screen::Guided
+        && state.flows.form.is_none()
+        && !state.flows.stage
+        && state
+            .flows
+            .archive
+            .as_ref()
+            .is_some_and(|confirm| confirm.epoch == state.flows.epoch)
+}
 pub fn text_focused(state: &State) -> bool {
     state.screen == Screen::Guided
         && (state
@@ -240,7 +254,7 @@ pub fn text_focused(state: &State) -> bool {
             .form
             .as_ref()
             .is_some_and(|form| !form.reviewing)
-            || state.flows.archive.is_some())
+            || confirmation_shown(state))
 }
 pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
     if state.flows.stage && state.screen == Screen::Live && key.code == KeyCode::Esc {
@@ -260,6 +274,7 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
             form.reviewing = false;
             form.scroll = 0;
         } else {
+            state.flows.archive = None;
             state.screen = state.flows.previous;
         }
         return Some(Vec::new());
@@ -312,7 +327,8 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
         return Some(Vec::new());
     }
     let running = state.flows.running;
-    if let Some(confirm) = &mut state.flows.archive {
+    let confirming = confirmation_shown(state);
+    if let Some(confirm) = state.flows.archive.as_mut().filter(|_| confirming) {
         match key.code {
             KeyCode::Char(c)
                 if !key.modifiers.contains(KeyModifiers::CONTROL) && confirm.typed.len() < 64 =>
@@ -599,6 +615,36 @@ pub fn captured_lines(output: &Captured) -> Vec<String> {
     );
     lines
 }
+fn capture_output(output: &Captured, argv: &[String], is_plan: bool) -> Output {
+    let parsed = if output.stdout_truncated {
+        Err("Document truncated at 1 MiB".into())
+    } else if is_plan {
+        plan(&output.stdout)
+    } else if argv.first().is_some_and(|s| s == "archive") {
+        archive(&output.stdout)
+    } else if argv.first().is_some_and(|s| s == "fetch") && argv.iter().any(|s| s == "--json") {
+        fetch(&output.stdout)
+    } else {
+        return Output {
+            lines: captured_lines(output),
+            hash: None,
+        };
+    };
+    match parsed {
+        Ok(mut parsed) => {
+            if output.code != Some(0) || output.error.is_some() {
+                parsed.hash = None;
+            }
+            parsed.lines.extend(diagnostics(output));
+            parsed
+        }
+        Err(error) => {
+            let mut lines = vec![doc::clean(&error)];
+            lines.extend(captured_lines(output));
+            Output { lines, hash: None }
+        }
+    }
+}
 fn retained_stage(runner: &ProcessRunner, job: &str) -> doc::Result<Output> {
     crate::storage::job::JobId::parse(job).map_err(|e| e.to_string())?;
     let root = crate::workspace::find_root(&runner.cwd).map_err(|e| e.to_string())?;
@@ -647,38 +693,8 @@ pub fn work(runner: &ProcessRunner, work: Work, stop: &AtomicBool) -> Loaded {
             argv,
             plan: is_plan,
         } => {
-            let result = runner::capture_until(runner, request(&argv), stop).map(|output| {
-                let parsed = if output.stdout_truncated {
-                    Err("Document truncated at 1 MiB".into())
-                } else if is_plan {
-                    plan(&output.stdout)
-                } else if argv.first().is_some_and(|s| s == "archive") {
-                    archive(&output.stdout)
-                } else if argv.first().is_some_and(|s| s == "fetch")
-                    && argv.iter().any(|s| s == "--json")
-                {
-                    fetch(&output.stdout)
-                } else {
-                    Ok(Output {
-                        lines: captured_lines(&output),
-                        hash: None,
-                    })
-                };
-                match parsed {
-                    Ok(mut parsed) => {
-                        if output.code != Some(0) || output.error.is_some() {
-                            parsed.hash = None;
-                        }
-                        parsed.lines.extend(diagnostics(&output));
-                        parsed
-                    }
-                    Err(error) => {
-                        let mut lines = vec![doc::clean(&error)];
-                        lines.extend(captured_lines(&output));
-                        Output { lines, hash: None }
-                    }
-                }
-            });
+            let result = runner::capture_until(runner, request(&argv), stop)
+                .map(|output| capture_output(&output, &argv, is_plan));
             Loaded {
                 epoch,
                 stage: false,
@@ -707,6 +723,7 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
                     )];
                     state.flows.lines.extend(output.lines);
                     state.flows.archive = Some(Confirmation {
+                        epoch: loaded.epoch,
                         argv,
                         hash,
                         typed: String::new(),
@@ -805,7 +822,12 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     if state.flows.running {
         text.push("Running…".into());
     }
-    if let Some(confirm) = &state.flows.archive {
+    if let Some(confirm) = state
+        .flows
+        .archive
+        .as_ref()
+        .filter(|_| confirmation_shown(state))
+    {
         text.push(format!(
             "Type exactly yes then Enter to apply: {}",
             doc::clean(&confirm.typed)
@@ -953,6 +975,99 @@ mod tests {
         );
     }
     #[test]
+    fn starting_other_flows_clears_archive_confirmation() {
+        for next in ["stage", "fetch", "form", "palette", "doctor", "capture"] {
+            let mut state = State::new(true);
+            planned(&mut state);
+            assert!(state.flows.archive.is_some());
+            match next {
+                "stage" => {
+                    start_stage(&mut state, vec!["submit-prep".into(), "--events".into()]);
+                }
+                "fetch" => {
+                    open(&mut state, "fetch");
+                }
+                "form" => {
+                    open(&mut state, "test");
+                }
+                "palette" => {
+                    state.palette.input = "fetch https://cses.fi/problemset/task/1".into();
+                    from_palette(&mut state);
+                }
+                "doctor" => {
+                    inspect(&mut state);
+                }
+                _ => {
+                    capture(&mut state, vec!["fetch".into()], false);
+                }
+            }
+            assert!(state.flows.archive.is_none(), "{next}");
+        }
+    }
+    #[test]
+    fn archive_apply_requires_the_current_confirmation_screen() {
+        for other in ["hidden", "stale", "stage"] {
+            let mut state = State::new(true);
+            planned(&mut state);
+            for c in "yes".chars() {
+                press(&mut state, KeyCode::Char(c));
+            }
+            match other {
+                "hidden" => state.screen = Screen::Problem,
+                "stale" => state.flows.epoch = state.flows.epoch.wrapping_add(1),
+                _ => state.flows.stage = true,
+            }
+            assert!(!text_focused(&state), "{other}");
+            assert!(press(&mut state, KeyCode::Enter).is_empty(), "{other}");
+            assert!(!state.busy && !state.flows.running, "{other}");
+        }
+    }
+    #[test]
+    fn fetch_capture_diagnostics_appear_once_for_plain_and_structured_output() {
+        for (json, stdout, truncated) in [
+            (false, b"fetched problems\n".to_vec(), false),
+            (
+                true,
+                include_bytes!("../report/wire/fixtures/fetch.json").to_vec(),
+                false,
+            ),
+            (true, b"invalid document".to_vec(), false),
+            (true, b"partial document".to_vec(), true),
+        ] {
+            let mut argv = vec!["fetch".into()];
+            if json {
+                argv.push("--json".into());
+            }
+            let output = Captured {
+                stdout,
+                stderr: b"fetch diagnostic\n".to_vec(),
+                code: Some(8),
+                error: Some("capture error".into()),
+                stdout_truncated: truncated,
+                stderr_truncated: true,
+            };
+            let result = capture_output(&output, &argv, false);
+            for diagnostic in diagnostics(&output) {
+                assert_eq!(
+                    result
+                        .lines
+                        .iter()
+                        .filter(|line| **line == diagnostic)
+                        .count(),
+                    1,
+                    "{diagnostic}: {:?}",
+                    result.lines
+                );
+            }
+            if !json {
+                assert_eq!(result.lines, captured_lines(&output));
+            } else if !truncated && output.stdout.starts_with(b"{") {
+                assert!(result.lines.iter().any(|line| line == "cses:1: committed"));
+            }
+            assert!(result.hash.is_none());
+        }
+    }
+    #[test]
     fn archive_and_fetch_fixture_documents_explain_results_and_recovery() {
         let fixtures = crate::report::wire::read::read_json(include_bytes!(
             "../report/wire/fixtures/archive_documents.json"
@@ -999,10 +1114,18 @@ mod tests {
         ));
     }
     #[test]
-    fn stage_submit_uses_live_events_then_recovers_the_same_job_report() {
+    fn cancelled_archive_cannot_apply_after_stage_submit_recovers_the_job_report() {
         let mut state = State::new(true);
         state.screen = Screen::Problem;
         state.problem = Some("local:a".into());
+        planned(&mut state);
+        for c in "yes".chars() {
+            press(&mut state, KeyCode::Char(c));
+        }
+        assert_eq!(state.flows.archive.as_ref().unwrap().typed, "yes");
+        press(&mut state, KeyCode::Esc);
+        assert_eq!(state.screen, Screen::Problem);
+        assert!(state.flows.archive.is_none());
         let effects = press(&mut state, KeyCode::Char('u'));
         let [Effect::Start(request)] = effects.as_slice() else {
             panic!("expected stage job")
@@ -1012,12 +1135,8 @@ mod tests {
             ["--problem", "local:a", "submit-prep", "--events"].map(std::ffi::OsString::from)
         );
         assert!(state.active && state.flows.stage);
+        assert!(state.flows.archive.is_none());
         assert_eq!(state.screen, Screen::Live);
-        assert!(press(&mut state, KeyCode::Char('u')).is_empty());
-        press(&mut state, KeyCode::Esc);
-        assert_eq!(state.screen, Screen::Problem);
-        assert!(state.active);
-        state.screen = Screen::Live;
         let header = crate::report::wire::encode_event_header(
             "unix",
             crate::report::JobKind::Submit,
@@ -1074,8 +1193,24 @@ mod tests {
         );
         assert!(state.flows.lines.iter().any(|line| line == "Exit Some(0)"));
         assert!(state.flows.lines.iter().any(|line| line == "diagnostic"));
+        assert_eq!(state.screen, Screen::Guided);
+        assert!(state.flows.archive.is_none());
+        assert!(press(&mut state, KeyCode::Enter).is_empty());
+        assert!(!state.busy && !state.flows.running);
         press(&mut state, KeyCode::Esc);
         assert_eq!(state.screen, Screen::Problem);
+    }
+    #[test]
+    fn stage_escape_returns_to_previous_screen_without_stopping_the_job() {
+        let mut state = State::new(true);
+        state.screen = Screen::Problem;
+        state.problem = Some("local:a".into());
+        press(&mut state, KeyCode::Char('u'));
+        assert_eq!(state.screen, Screen::Live);
+        assert!(press(&mut state, KeyCode::Char('u')).is_empty());
+        press(&mut state, KeyCode::Esc);
+        assert_eq!(state.screen, Screen::Problem);
+        assert!(state.active);
     }
     #[test]
     fn windows_stage_refusal_and_nonzero_child_diagnostics_remain_inline() {
