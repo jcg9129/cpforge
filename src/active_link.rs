@@ -323,6 +323,6 @@ pub(crate) fn scan_path(root: &Path) -> Option<PathBuf> {
     let path = entry(root, &relative).ok()?;
     fs::symlink_metadata(&path)
         .ok()
-        .filter(|m| storage::is_link(m))
+        .filter(storage::is_link)
         .map(|_| path)
 }
