@@ -1197,8 +1197,11 @@ fn cache_hits_among_solution_named_checker_and_bridge_misses_keep_references_con
 fn jobs_usage_errors_precede_every_admission_gate() {
     for value in ["0", "5", "-1", "+2", "1.5", "two", "0x2", "256", ""] {
         let f = Fixture::new("", SOLUTION);
-        let output = f.run(&["test", "--jobs", value], 2);
-        assert!(String::from_utf8_lossy(&output.stderr).contains("--jobs"));
+        // `--jobs=<value>` reaches the value parser even for `-1`, which
+        // clap would otherwise read as an unknown short option.
+        let output = f.run(&["test", &format!("--jobs={value}")], 2);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("--jobs"), "{value:?}: {stderr}");
         f.no_job();
     }
     let f = Fixture::new("", SOLUTION);
