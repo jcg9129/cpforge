@@ -65,10 +65,15 @@ Limits of this version:
   `stress ls`, saved-failure promotion and source-copy submission work.
 - Seeded reruns use `cpf test --rerun <job>`; stress failures replay with saved seeds.
 
-## In progress
+## Implemented: terminal interface (0.2)
 
-- Terminal UI: workspace, problem reports and live test jobs; editor integration,
-  detailed output panes and further job actions remain for later slices.
+- `cpf ui`: workspace, problem and live test screens; history and job
+  comparison; a command palette with guided forms; stress failures, searches
+  and promotion; interactive transcript timelines; fetch, archive, doctor and
+  stage-submission flows; mouse input, ASCII mode and colour fallbacks. Every
+  action runs `cpf` as a child process.
+- `cpf test --watch` and watch mode in `cpf ui` rerun tests when their inputs
+  change.
 
 ## Next
 
