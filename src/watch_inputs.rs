@@ -57,7 +57,8 @@ pub(crate) fn load_ui(
             }
         };
         let value = crate::report::wire::read::read_json(&bytes).map_err(|e| e.to_string())?;
-        crate::report::wire::read::validate_job_source(&value, bytes.len())?;
+        crate::report::wire::read::validate_job_source(&value, bytes.len())
+            .map_err(|e| e.0.to_owned())?;
         Ok(value)
     });
     if let Some(error) = read_error {
