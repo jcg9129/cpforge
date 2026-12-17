@@ -13,12 +13,17 @@ use super::{CLASSES, FIELDS, Model, Shrink, doc};
 use crate::ui::{format as fmt, theme::Theme};
 
 fn block(title: impl Into<Line<'static>>, theme: Theme) -> Block<'static> {
+    // Pad titles and merge shared pane edges like the other screens.
+    let mut title = title.into();
+    title.spans.insert(0, " ".into());
+    title.spans.push(" ".into());
     Block::default()
         .title(title)
         .borders(Borders::ALL)
         .border_set(theme.borders())
         .border_style(theme.border())
         .title_style(theme.accent())
+        .merge_borders(ratatui::symbols::merge::MergeStrategy::Fuzzy)
 }
 fn safe(text: impl AsRef<str>) -> Line<'static> {
     Line::from(doc::clean(text.as_ref()))
