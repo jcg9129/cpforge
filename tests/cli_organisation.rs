@@ -3192,6 +3192,13 @@ fn both_layouts_scan_tag_search_and_report_actual_finding_paths() {
             }
         );
         let fsck = w.run(&["fsck"], 0);
-        assert!(String::from_utf8_lossy(&fsck.stdout).contains(path));
+        // fsck prints native paths, as on main.
+        let native = if cfg!(windows) {
+            path.replace('/', "\\")
+        } else {
+            path.to_owned()
+        };
+        let stdout = String::from_utf8_lossy(&fsck.stdout);
+        assert!(stdout.contains(&native), "{stdout}");
     }
 }
