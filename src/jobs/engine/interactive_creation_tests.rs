@@ -223,7 +223,7 @@ fn four_interactive_groups_share_the_gate_and_keep_unique_checker_paths() {
                     }
                 });
                 let mut executor = SupervisorExecutor::start().unwrap();
-                let mut persistence = JobPersistence::new(&engine.ready).unwrap();
+                let mut persistence = JobPersistence::for_execution(&engine.ready, None).unwrap();
                 let report = engine
                     .run(&mut executor, &mut persistence, &mut NoHooks)
                     .await;

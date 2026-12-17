@@ -340,6 +340,10 @@ fn ordinal_for(ready: &ReadyExecutionJob<'_>, executions: &[ExecutionReport]) ->
 }
 
 #[allow(clippy::too_many_arguments)] // One test's immutable inputs and local service handles.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos")),
+    allow(clippy::while_let_on_iterator)
+)]
 async fn run_group(
     context: &Context<'_>,
     plan: Vec<PlannedExecution>,
@@ -393,6 +397,8 @@ async fn run_group(
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let mut session = None;
     let mut plan = plan.into_iter();
+    // Interactive sessions pull their interactor and checker from `plan`
+    // inside the loop; that branch exists only on session platforms.
     while let Some(planned) = plan.next() {
         #[cfg(any(test, feature = "storage-test-hooks"))]
         context.phase_point(Point::BeforeAdmission(planned.index));
