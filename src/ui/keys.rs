@@ -15,7 +15,7 @@ const COMMON: &[Entry] = &[
     ("q", "quit", "Quit"),
     ("Tab (palette)", "complete", "Complete selected command"),
     ("Up/Down (palette)", "select", "Choose completion"),
-    ("Ctrl-Up/Down", "recall", "Recall command history"),
+    ("Ctrl-Up/Down (palette)", "recall", "Recall command history"),
     (
         "Enter (palette)",
         "run",

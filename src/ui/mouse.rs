@@ -156,6 +156,12 @@ pub fn update(state: &mut State, event: MouseEvent) -> Vec<Effect> {
     if state.help || state.palette.open || state.submission.is_some() || state.logs {
         state.mouse.dragging = None;
     }
+    // A pending yes/no confirmation applies to the selection it was asked
+    // about; pointer input must not move that selection underneath it.
+    if state.stress.confirm.is_some() || state.flows.archive.is_some() {
+        state.mouse.dragging = None;
+        return Vec::new();
+    }
     if matches!(event.kind, MouseEventKind::Drag(MouseButton::Left)) {
         if let Some(split) = state.mouse.dragging {
             let width = split.area.width.max(1);

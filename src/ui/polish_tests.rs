@@ -339,6 +339,25 @@ fn clicks_select_visible_rows_and_focus_every_list_or_table() {
 }
 
 #[test]
+fn pending_stress_promotion_confirmation_ignores_clicks() {
+    let mut state = fixture(Screen::Stress);
+    draw(&mut state, 160, 48);
+    let rows: Vec<_> = state
+        .mouse
+        .hits
+        .snapshot()
+        .into_iter()
+        .filter(|hit| hit.target == Target::Stress && hit.index.is_some())
+        .collect();
+    assert!(rows.len() >= 2);
+    click(&mut state, rows[0]);
+    state.stress.confirm = Some("pending".into());
+    click(&mut state, rows[1]);
+    assert_eq!(Some(state.stress.selected), rows[0].index);
+    assert_eq!(state.stress.confirm.as_deref(), Some("pending"));
+}
+
+#[test]
 fn scrolled_grouped_and_filtered_lists_keep_exact_row_indices() {
     for screen in [
         Screen::Workspace,
