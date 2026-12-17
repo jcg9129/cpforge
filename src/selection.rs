@@ -15,6 +15,7 @@ use crate::names::{
     Resolution,
 };
 use crate::storage::{self, Record, StorageError, WorkspaceGuard, WorkspaceLock};
+use crate::workspace::layout::{self, Layout};
 use crate::workspace::{Report, find_root, publication_warnings};
 
 pub(crate) fn problem_identity(document: &DocumentMut) -> Result<String, String> {
@@ -53,7 +54,36 @@ pub(crate) fn inspect_problem_for(
     name: &Identifier,
     expected: Option<&ProblemIdentity>,
 ) -> Result<(Resolution, String, Option<ProblemIdentity>), StorageError> {
-    let directory = storage::checked_path(root, Path::new("problems"), false)?;
+    let _layout = layout::Scope::enter();
+    let result = inspect_problem_at(root, name, expected)?;
+    if expected.is_none()
+        && matches!(&result.0, Resolution::Create)
+        && Layout::read(root)? == Layout::Site
+        && matches!(
+            layout::key_identity(name.as_str()),
+            Ok(ProblemIdentity::Remote(_))
+        )
+    {
+        return inspect_problem_at(root, name, Some(&ProblemIdentity::local(name.clone())));
+    }
+    Ok(result)
+}
+
+fn inspect_problem_at(
+    root: &Path,
+    name: &Identifier,
+    expected: Option<&ProblemIdentity>,
+) -> Result<(Resolution, String, Option<ProblemIdentity>), StorageError> {
+    let layout = Layout::read(root)?;
+    let requested = expected
+        .cloned()
+        .unwrap_or_else(|| layout::key_identity(name.as_str()).expect("validated key"));
+    let target = layout::problem_dir(root, layout, &requested);
+    layout::check_group(root, &target)?;
+    let directory = storage::checked_path(root, target.parent().expect("problem parent"), false)?;
+    let component = Identifier::from_os_str(target.file_name().expect("problem name"))
+        .map_err(|e| StorageError::new(storage::ErrorKind::InvalidName(e)))?;
+    let name = &component;
     let listing = match fs::read_dir(&directory) {
         Ok(listing) => listing,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -116,7 +146,9 @@ pub(crate) fn inspect_problem_for(
         _ => None,
     });
     Ok((
-        names::resolve_problem(name, expected, &entries),
+        names::resolve_problem_bound(name, expected, &entries, |identity| {
+            layout::bound(root, layout, &target, identity)
+        }),
         detail,
         identity,
     ))
@@ -269,6 +301,7 @@ fn reference_identity(reference: &str) -> Result<ProblemIdentity, SelectionError
 /// Look up a reference without taking a lock. `root` is the canonical workspace
 /// root. Mutating callers use this same lookup while holding their guard.
 pub fn lookup(root: &Path, name: &str) -> Result<Problem, SelectionError> {
+    let _layout = layout::Scope::enter();
     if let Some((contest, label)) = name.split_once('/') {
         return lookup_label(root, contest, label).map_err(|reason| {
             SelectionError::InvalidReference {
@@ -289,20 +322,43 @@ pub fn lookup(root: &Path, name: &str) -> Result<Problem, SelectionError> {
             identity: requested,
         }),
         Resolution::Exists => Ok(Problem {
-            dir: canonical(&root.join("problems").join(requested.name().as_str())).map_err(
-                |error| SelectionError::InvalidReference {
-                    reference: name.into(),
-                    reason: error.to_string(),
-                },
-            )?,
+            dir: canonical(&layout::problem(
+                root,
+                identity.as_ref().expect("valid bound problem"),
+            )?)
+            .map_err(|error| SelectionError::InvalidReference {
+                reference: name.into(),
+                reason: error.to_string(),
+            })?,
             identity: identity.expect("valid bound problem"),
         }),
         Resolution::NameCollision { reason, entries } => Err(SelectionError::Collision {
             reason,
             entries: entries
                 .into_iter()
-                .map(|entry| root.join("problems").join(entry))
-                .collect(),
+                .map(|entry| {
+                    let target_identity = if expected.is_some() {
+                        requested.clone()
+                    } else {
+                        layout::key_identity(requested.name().as_str()).expect("validated key")
+                    };
+                    let mut target = layout::problem(root, &target_identity)?;
+                    if expected.is_none()
+                        && Layout::read(root)? == Layout::Site
+                        && !names::collides_with_native(
+                            target
+                                .file_name()
+                                .expect("mapped leaf")
+                                .to_str()
+                                .expect("mapped name"),
+                            &entry,
+                        )
+                    {
+                        target = layout::problem(root, &requested)?;
+                    }
+                    Ok(target.parent().expect("problem parent").join(entry))
+                })
+                .collect::<Result<Vec<_>, StorageError>>()?,
             detail: format!("reference {name:?}{detail}"),
         }),
     }
@@ -321,41 +377,91 @@ fn lookup_label(root: &Path, contest: &str, label: &str) -> Result<Problem, Stri
         .flatten()
         .find(|record| record.get("label").and_then(Item::as_str) == Some(label))
         .and_then(|record| record.get("id").and_then(Item::as_str))
-        .ok_or_else(|| {
-            let path = root.join("contests").join(contest).join("contest.toml");
-            format!("{} has no record with label {label:?}", path.display())
-        })?;
+        .ok_or_else(|| format!("contest {contest:?} has no record with label {label:?}"))?;
     lookup(root, id).map_err(|error| error.to_string())
 }
 
-/// Validate remote contest binding after schema and field classification.
-/// Local contests have no `[contest]` table, regardless of their directory name.
-pub(crate) fn contest_binding(document: &DocumentMut, name: &Identifier) -> Result<(), String> {
-    if let Some(contest) = document.get("contest") {
-        let id = contest
-            .get("id")
-            .and_then(Item::as_str)
-            .expect("validated contest identity");
-        let identity = names::ContestIdentity::parse(id).expect("validated contest identity");
-        identity
-            .check_binding(name)
-            .map_err(|reason| format!("{reason:?}: {id} does not match directory {name}"))?;
+/// Bind a contest's metadata to its complete workspace location.
+pub(crate) fn contest_binding_at(
+    root: &Path,
+    dir: &Path,
+    document: &DocumentMut,
+) -> Result<(), String> {
+    let layout = Layout::read(root).map_err(|e| e.to_string())?;
+    let identity = if let Some(id) = document
+        .get("contest")
+        .and_then(|c| c.get("id"))
+        .and_then(Item::as_str)
+    {
+        names::ContestIdentity::parse(id).map_err(|e| e.to_string())?;
+        ProblemIdentity::parse(id).map_err(|e| e.to_string())?
+    } else {
+        ProblemIdentity::local(
+            Identifier::from_os_str(dir.file_name().ok_or("missing contest name")?)
+                .map_err(|e| e.to_string())?,
+        )
+    };
+    if layout::contest_dir(root, layout, &identity) != dir {
+        return Err(format!(
+            "IdentityMismatch: {identity} does not map to {}",
+            dir.display()
+        ));
     }
     Ok(())
 }
 
 /// Shared lock-free, exact-spelling contest lookup for labels and bulk readers.
 pub(crate) fn read_contest(root: &Path, reference: &str) -> Result<DocumentMut, SelectionError> {
+    lookup_contest(root, reference).map(|(_, document)| document)
+}
+
+pub(crate) fn lookup_contest(
+    root: &Path,
+    reference: &str,
+) -> Result<(PathBuf, DocumentMut), SelectionError> {
+    let _layout = layout::Scope::enter();
+    let name = Identifier::new(reference).map_err(|e| SelectionError::InvalidReference {
+        reference: reference.into(),
+        reason: e.to_string(),
+    })?;
+    let target = layout::by_key(root, "contests", reference)?;
+    if let Some(document) = read_contest_at(root, reference, &target)? {
+        return Ok((target, document));
+    }
+    if Layout::read(root)? == Layout::Site
+        && matches!(
+            layout::key_identity(reference),
+            Ok(ProblemIdentity::Remote(_))
+        )
+    {
+        let target = layout::contest(root, &ProblemIdentity::local(name))?;
+        if let Some(document) = read_contest_at(root, reference, &target)? {
+            return Ok((target, document));
+        }
+    }
+    Err(SelectionError::InvalidReference {
+        reference: reference.into(),
+        reason: "unknown contest".into(),
+    })
+}
+
+fn read_contest_at(
+    root: &Path,
+    reference: &str,
+    target: &Path,
+) -> Result<Option<DocumentMut>, SelectionError> {
     let invalid = |reason: String| SelectionError::InvalidReference {
         reference: reference.into(),
         reason,
     };
-    let name = Identifier::new(reference).map_err(|error| invalid(error.to_string()))?;
-    let directory = storage::checked_path(root, Path::new("contests"), false)?;
+    let directory = storage::checked_path(root, target.parent().expect("contest parent"), false)?;
+    let component = Identifier::from_os_str(target.file_name().expect("contest name"))
+        .map_err(|e| invalid(e.to_string()))?;
+    let name = component;
     let listing = match fs::read_dir(&directory) {
         Ok(listing) => listing,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Err(invalid("unknown contest".into()));
+            return Ok(None);
         }
         Err(error) => return Err(StorageError::io(&directory, error).into()),
     };
@@ -367,7 +473,7 @@ pub(crate) fn read_contest(root: &Path, reference: &str) -> Result<DocumentMut, 
         }
     }
     match matches.as_slice() {
-        [] => return Err(invalid("unknown contest".into())),
+        [] => return Ok(None),
         [entry] if entry == OsStr::new(name.as_str()) => {}
         [_] => return Err(invalid(format!("DifferentSpelling: {matches:?}"))),
         _ => return Err(invalid(format!("SeveralEntries: {matches:?}"))),
@@ -389,8 +495,9 @@ pub(crate) fn read_contest(root: &Path, reference: &str) -> Result<DocumentMut, 
         path: path.clone(),
         reason,
     })?;
-    contest_binding(&document, &name).map_err(|reason| SelectionError::State { path, reason })?;
-    Ok(document)
+    contest_binding_at(root, &dir, &document)
+        .map_err(|reason| SelectionError::State { path, reason })?;
+    Ok(Some(document))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -463,7 +570,7 @@ fn path_component_eq(left: &OsStr, right: &OsStr) -> bool {
     }
 }
 
-fn cwd_name(root: &Path, physical_cwd: &Path) -> Option<OsString> {
+fn cwd_name(root: &Path, physical_cwd: &Path, layout: Layout) -> Option<OsString> {
     // A name Win32 would reinterpret keeps one side verbatim; compare both
     // without the drive or UNC verbatim prefix.
     let (root, physical_cwd) = (
@@ -480,19 +587,22 @@ fn cwd_name(root: &Path, physical_cwd: &Path) -> Option<OsString> {
     if !path_component_eq(components.next()?.as_os_str(), OsStr::new("problems")) {
         return None;
     }
-    components
-        .next()
-        .map(|component| component.as_os_str().to_owned())
+    let first = components.next()?.as_os_str().to_owned();
+    match layout {
+        Layout::Flat => Some(first),
+        Layout::Site => {
+            let native = components.next()?.as_os_str();
+            let mut reference = first;
+            reference.push(":");
+            reference.push(native);
+            Some(reference)
+        }
+    }
 }
 
 fn lookup_cwd(root: &Path, name: &OsStr) -> Result<Problem, SelectionError> {
     let result = match name.to_str() {
-        Some(name) => Identifier::new(name)
-            .map_err(|error| SelectionError::InvalidReference {
-                reference: name.into(),
-                reason: error.to_string(),
-            })
-            .and_then(|name| lookup(root, name.as_str())),
+        Some(name) => lookup(root, name),
         None => Err(SelectionError::InvalidReference {
             reference: name.to_owned(),
             reason: "name is not valid Unicode".into(),
@@ -513,8 +623,10 @@ pub fn resolve(
     cwd: &Path,
     problem_flag: Option<&str>,
 ) -> Result<Selected, SelectionError> {
+    let _layout = layout::Scope::enter();
     crate::storage::crash::barrier("selection.resolve");
     let root = canonical(root)?;
+    Layout::read(&root)?;
     let (problem, source) = if let Some(reference) = problem_flag {
         (
             lookup(&root, reference).map_err(|error| {
@@ -525,7 +637,7 @@ pub fn resolve(
     } else {
         let physical_cwd =
             canonical(cwd).map_err(|error| error.context(Source::Cwd, "this directory".into()))?;
-        if let Some(name) = cwd_name(&root, &physical_cwd) {
+        if let Some(name) = cwd_name(&root, &physical_cwd, Layout::read(&root)?) {
             (lookup_cwd(&root, &name)?, Source::Cwd)
         } else {
             let state = saved_state(&root)?;
@@ -629,11 +741,13 @@ pub(crate) fn switch(
             crate::stderrln!("cpf: warning: {warning}");
         }
     }
-    crate::active_link::switch(&guard, selected.identity.name().as_str());
+    crate::active_link::switch(&guard, &selected.identity);
     drop(guard);
     match canonical(&cwd) {
         Ok(physical_cwd) => {
-            if let Some(name) = cwd_name(&selected.root, &physical_cwd) {
+            if let Some(name) =
+                cwd_name(&selected.root, &physical_cwd, Layout::read(&selected.root)?)
+            {
                 match lookup_cwd(&selected.root, &name) {
                     Ok(cwd_problem) if cwd_problem.identity != selected.identity => {
                         crate::stderrln!(
@@ -668,6 +782,17 @@ pub(crate) fn select_many(
     all: bool,
     problem_flag: Option<&str>,
 ) -> Result<Vec<Problem>, Error> {
+    if all && Layout::read(root)? == Layout::Site {
+        let (valid, invalid) = crate::organisation_read::problems(root)?;
+        if let Some(source) = invalid.first() {
+            return Err(Error::Workspace(format!(
+                "{}: {}",
+                source.path.display(),
+                source.message
+            )));
+        }
+        return Ok(valid.into_iter().map(|p| p.selected).collect());
+    }
     if all {
         let directory = storage::checked_path(root, Path::new("problems"), false)?;
         let entries = match fs::read_dir(&directory) {
@@ -824,17 +949,24 @@ mod tests {
     fn windows_canonical_ancestry_compares_components_with_ascii_case_folding() {
         let root = Path::new(r"C:\Work\ws");
         let cwd = Path::new(r"c:\work\WS\PROBLEMS\A\nested");
-        assert_eq!(cwd_name(root, cwd), Some(OsString::from("A")));
+        assert_eq!(cwd_name(root, cwd, Layout::Flat), Some(OsString::from("A")));
         assert_eq!(
-            cwd_name(root, Path::new(r"C:\Work\ws-extra\problems\A")),
+            cwd_name(
+                root,
+                Path::new(r"C:\Work\ws-extra\problems\A"),
+                Layout::Flat
+            ),
             None
         );
         let root = Path::new(r"\\server\share\Work\ws");
         let cwd = Path::new(r"\\SERVER\SHARE\work\WS\PROBLEMS\A\nested");
-        assert_eq!(cwd_name(root, cwd), Some(OsString::from("A")));
+        assert_eq!(cwd_name(root, cwd, Layout::Flat), Some(OsString::from("A")));
         // A nested name Win32 would reinterpret keeps the cwd verbatim.
         let cwd = storage::paths::plain(Path::new(r"\\?\UNC\server\share\Work\ws\problems\A\x."));
-        assert_eq!(cwd_name(root, &cwd), Some(OsString::from("A")));
+        assert_eq!(
+            cwd_name(root, &cwd, Layout::Flat),
+            Some(OsString::from("A"))
+        );
     }
 
     #[cfg(windows)]

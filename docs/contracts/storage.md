@@ -19,7 +19,7 @@ allowed states (§10); it replaces generation-based publication: tests are
 published through the catalog commit of §5.8. *Organisation*: tags,
 workflow status, dates and notes, `cpf ls` and `cpf search` (§5.9), their
 ownership rows (§3), field rules (§9) and allowed states and tests (§10).
-*Stress*: saved failures under `problems/<p>/stress/failures/` (§3
+*Stress*: saved failures under `<problem-dir>/stress/failures/` (§3
 ownership, §9 `failure.toml`), `cpf test add --from-stress` (§5.3), the
 gitignore comment (§5.5), `fsck` recognition (§5.6), the stress job layout
 (§6.1), byte release after confirmed removal and at promotion (§6.4),
@@ -44,7 +44,7 @@ Related: design §4, `execution.md` and `report.md` (report contract).
   (editors, compilers, the user's own programs); no adversary racing `cpf`.
 - **Stable structural ancestors**: while an operation runs, the
   directories it walks through (workspace root, `.cpforge/`, `problems/`,
-  `problems/<p>/`, `runs/`, a job directory) are not renamed, replaced or
+  `<problem-dir>/`, `runs/`, a job directory) are not renamed, replaced or
   turned into links by anyone else. Ordinary edits and replacement of user
   *files* are expected and handled.
 - **Supported filesystems**: ext4, xfs, btrfs, tmpfs (Linux), APFS
@@ -107,8 +107,8 @@ native error, never treated as success.
 - **Identifier**: problem names, contest ids, solution-target names, custom
   command names; scoring-group and named-checker names. 1–64 ASCII characters from `[A-Za-z0-9._-]`; first a
   letter or digit; last not `.`; no `..` substring; not a reserved device
-  name (below). Used verbatim as a path component (`problems/<name>`); there
-  is no sanitising step, an invalid name is an error naming the rule.
+  name (below). Used verbatim as a key or path component; there is no
+  sanitising step, an invalid name is an error naming the rule.
 - **Portable component**: any other single component cpf creates or
   validates from user input (file-I/O names, source and test path
   components, `adopt` paths). Valid Unicode (`String`); 1–255 bytes in
@@ -150,32 +150,50 @@ native error, never treated as success.
   on Windows); an OS refusal for length maps to `PathTooLong{path}`.
   Compilers and solutions started by cpf have their own limits; their
   failures are reported as their errors.
-- **Problem identity** (`problem.toml` `[problem] id`): a string
-  `<site>:<native>`, split at the first `:`. In the CLI foundation `site`
-  must be exactly `local` and `<native>` must be an Identifier (so `local:`,
-  `local:a:b`, `Local:a`, `:a` are invalid identities); the general site
-  grammar (1–32 characters from `[a-z0-9-]`, starting with a letter) and
-  remote native syntax arrive with fetch. The identity is **bound to the
-  directory**: `problems/<name>/problem.toml` must have `id =
-  "local:<name>"` with the same spelling; any other value is
-  `IdentityMismatch`, reported by `fsck` and `status`, and such a directory
-  is not a problem for lookup. Remote sites arrive with fetch.
-- **Remote identity**: `<site>:<native>` with `site` from
-  the general grammar and not `local`, and `<native>` from that site's
-  native-id grammar (sites contract). The directory is `<site>-<native>`,
-  which must be an Identifier; an identity whose directory name is not one
-  is refused by its adapter. `problems/<site>-<native>/problem.toml` must
-  hold exactly that identity (same spelling); anything else is
-  `IdentityMismatch`. The derivation need not be injective: a directory
-  holds one identity, and a second identity deriving the same name (a
-  local `atcoder-abc400_a`, or another site) is refused, never mapped to
-  it. Settled: `cpf add` does not reserve remote directory forms; the later
-  fetch refuses (§5.8.4 step 0). The resolution rules for `cpf add` apply to fetch creation with the
-  derived name, rule 6 comparing with the remote identity. Contest
-  directories are `contests/<site>-<native>/`, bound by `[contest] id`
-  (§5.8.13); a local contest directory has no `[contest]` table.
+- **Identity, key and location** are distinct. `[problem] id` is
+  `local:<name>` or `<site>:<native>`. Local names are Identifiers; remote
+  sites and native ids follow the sites contract. `ProblemIdentity::name()`
+  supplies the durable **key**: `<name>` for local, `<site>-<native>` for
+  remote. A remote key must remain an Identifier. Facts, fetch history,
+  submission versions, report `problem.name`, archive journal/manifest
+  `dir`, restore `--as` and `origin.dir` always use this key.
+- **Workspace layout**: only the workspace file (configuration layer 2)
+  may set `[workspace] layout = "flat" | "site"`, outside overlays.
+  Absent means `flat`. Selection reads only this key once per command, following a workspace
+  marker link to its regular configuration file when needed; unrelated
+  configuration fields and schema errors do not prevent selection. One mapping
+  supplies all problem and contest paths:
+
+  | Layout | Local problem / contest | Remote problem / contest |
+  |---|---|---|
+  | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
+  | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
+
+  `<site>` is the exact known site token (`atcoder`, `cses`, …); `local`
+  is reserved as a group folder name. The inverse mapping validates the
+  site's native grammar. A flat filename alone cannot distinguish a local
+  name resembling a remote key; the metadata identity decides binding.
+  Throughout this contract `<problem-dir>` and `<contest-dir>` denote
+  these mapped paths relative to the workspace. `<p>` inside `.cpforge/`
+  denotes the durable key, never the group/native location.
+- **Binding**: a valid identity must map to the directory containing its
+  metadata under the selected layout, with exact spelling. Otherwise it is
+  `IdentityMismatch`, a finding and unavailable to lookup. Remote contests
+  carry `[contest] id`; local contests have no `[contest]` table and map
+  under `local/` in site layout. Entries in the other layout's positions
+  are findings, never alternative locations.
+- **Traversal and creation**: site scans descend exactly two levels.
+  Depth-1 entries must be `local` or a known site token; other entries are
+  strays. Only real group directories are descended into; links and other
+  types are findings. Depth-2 entries are candidate problems/contests.
+  Spelling-collision keys apply separately in every parent directory,
+  including the parent of the group folders. A colliding group is not
+  resolved. Missing group folders are created with `create_dir` under the
+  lock, with the same link checks and ancestor durability as `problems/`.
+  These rules cover add, fetch, restore, status, organisation readers,
+  search, fsck and recovery's temporary scan (including each `tests/`).
 - **Resolution for `cpf add <name>`** (§5.2 step 1), over the entries of
-  `problems/` read under the lock. The first matching rule decides:
+  the mapped problem's parent read under the lock. The first matching rule decides:
   1. No entry with the key of `<name>` → create.
   2. More than one such entry → `NameCollision{reason: SeveralEntries,
      entries}` listing all of them.
@@ -235,10 +253,11 @@ native error, never treated as success.
 
 | Path | Owner | How the tool writes it |
 |---|---|---|
-| `cpforge.toml` | user | created once by `cpf init`; never rewritten |
-| `problems/<p>/problem.toml`, `tests.toml`, `contests/<c>/contest.toml` | shared | edit transaction (§4.4), only the command's fields |
-| `problems/<p>/tests/*`, solution sources | user once created | created no-clobber; **never modified or deleted** |
-| `problems/<p>/notes.md` | user | created empty, no-clobber, under the lock, only by `cpf notes` (§5.9.5); never modified, truncated, renamed or deleted |
+| `cpforge.toml` | user | created once by `cpf init`; existing contents preserved (future layout migration: §5.10) |
+| `problems/`, `contests/`, their site-layout group folders | structural, protected | created individually under the lock when first needed; must be real directories, never links |
+| `<problem-dir>/problem.toml`, `tests.toml`, `<contest-dir>/contest.toml` | shared | edit transaction (§4.4), only the command's fields |
+| `<problem-dir>/tests/*`, solution sources | user once created | created no-clobber; **never modified or deleted** |
+| `<problem-dir>/notes.md` | user | created empty, no-clobber, under the lock, only by `cpf notes` (§5.9.5); never modified, truncated, renamed or deleted |
 | `problem.toml` `[problem]` `tags`, `status`, `created_at`, `updated_at`, `solved_at`; `contest.toml` top-level `tags` | user fields | edit transaction by `cpf tag`/`untag` (`tags`, `updated_at`), `cpf mark` (`status`, `updated_at`, `solved_at`); `created_at` only in the staged record of a creating command (§5.2, §5.8.4); never another command (§5.9.1) |
 | `problem.toml` `[problem]` `archived_at` | user field | the archive contract only; read by §5.9 readers. Set only in a snapshot's staged copy (archive contract §5.2); an active problem carries it after a restore |
 | `problem.toml` `[problem]` `origin` | tool field | written only by `cpf restore --into` (archive contract §7.4) |
@@ -250,16 +269,16 @@ native error, never treated as success.
 | `.cpforge/lock` | tool | lock only; never unlinked or replaced |
 | `.cpforge/job-seq` | tool | atomic replace under the workspace lock (§6.2) |
 | `.cpforge/facts/<problem>/<target>.toml` | tool | atomic replace under the workspace lock (§6.5) |
-| `problems/<p>/problem.toml` `[files] user` | user field | edit transaction by `cpf adopt` (§5.4) |
-| `problems/<p>/problem.toml` `[files] created` | tool field | edit transaction by the creating command |
+| `<problem-dir>/problem.toml` `[files] user` | user field | edit transaction by `cpf adopt` (§5.4) |
+| `<problem-dir>/problem.toml` `[files] created` | tool field | edit transaction by the creating command |
 | `<root>/.gitignore` cpf block | tool block in a user file | only on `cpf gitignore --write` (§5.5) |
 | `.cpforge/downloads/<txn>/` | tool, leased | created with its lease under the lock, written lock-free only by the lease owner; removed by the owner or by recovery when the lease is free (§5.8.3) |
 | `.cpforge/fetch/<p>/journal.toml` | tool | no-clobber under the lock, atomic replace at its metadata phase; removed when its transaction finishes or is reconciled (§5.8.7) |
 | `.cpforge/fetch/<p>/txn-<txn>.toml` | tool, durable | no-clobber under the lock; never rewritten or removed by cpf (§5.8.10) |
 | `.cpforge/fetch/<p>/status.toml` | tool | atomic replace under the lock (§5.8.9) |
-| `problems/<p>/tests.toml` `[fetch]`, entry `download`; `problem.toml` `[problem]` `url`, `title`, `kind`, `limits`; `contest.toml` `[contest]` | tool fields | edit transaction by `cpf fetch` (§5.8), never another command |
-| `problems/<p>/stress/`, `problems/<p>/stress/failures/` | user once created | created with `create_dir` under the lock by saved-failure promotion when absent (stress contract §7.5); never removed or renamed; other entries of `stress/` are user files cpf ignores |
-| `problems/<p>/stress/failures/<id>/` | user once published | published complete by `publish_dir_noclobber` under the lock (stress contract §7.5); **never modified, renamed or deleted** by cpf; read only as untrusted input (stress contract §7.6) |
+| `<problem-dir>/tests.toml` `[fetch]`, entry `download`; `problem.toml` `[problem]` `url`, `title`, `kind`, `limits`; `contest.toml` `[contest]` | tool fields | edit transaction by `cpf fetch` (§5.8), never another command |
+| `<problem-dir>/stress/`, `<problem-dir>/stress/failures/` | user once created | created with `create_dir` under the lock by saved-failure promotion when absent (stress contract §7.5); never removed or renamed; other entries of `stress/` are user files cpf ignores |
+| `<problem-dir>/stress/failures/<id>/` | user once published | published complete by `publish_dir_noclobber` under the lock (stress contract §7.5); **never modified, renamed or deleted** by cpf; read only as untrusted input (stress contract §7.6) |
 | `.cpforge/submit/<p>/<vid>/` | tool, immutable | published by a no-clobber directory rename under the lock (submission contract §5.3, §6.7); never modified; removed only by `cpf clean` when unreferenced (submission contract §11.1) or moved by archive retirement |
 | `.cpforge/submit/<p>/current` | tool | atomic replace under the lock, right after the version it names was published by the same operation; never removed by cpf |
 | `.cpforge/runs/<job>/submit/` | tool, disposable with its job | written by its `submit` job under its lease (`out/`, `version/`, `external.toml`); the external test directory it records is removed by the job or by pruning (§6.3) |
@@ -287,7 +306,7 @@ never pruned and outside every retention budget); outside the reserved trees not
 with one exception: leftover recovery (§4.5) removes regular files named
 exactly `.cpf-tmp-` + 32 lowercase hex digits in its metadata recovery
 locations (a reserved name, §2.1). Fetch never deletes or modifies a file
-under `problems/<p>/tests/` (§5.8).
+under `<problem-dir>/tests/` (§5.8).
 **Archive exception.** "Never modified or deleted" and
 "never renamed" (sources, tests, `notes.md`, fetch history records) have
 one exception: `cpf archive --apply` renames a whole problem or contest
@@ -452,7 +471,7 @@ An editor saving an older buffer after the tool overwrites the tool's change.
   The scan is exact, not a glob: every entry of `.cpforge/staging/`
   (removed with the no-follow walker, §2, whatever its type), and in the
   **metadata recovery locations** (the workspace root, `.cpforge/`, each
-  `problems/<p>/` and `problems/<p>/tests/`, each `contests/<c>/`, and
+  `<problem-dir>/` and `<problem-dir>/tests/`, each `<contest-dir>/`, and
   each `.cpforge/facts/<p>/`), non-recursively, only regular files
   named exactly `.cpf-tmp-` + 32 lowercase hex digits. The `.cpf-` prefix is
   reserved (§2.1), so no name cpf validates can match; a matching file
@@ -505,7 +524,9 @@ An editor saving an older buffer after the tool overwrites the tool's change.
 Targets an existing directory (default: current directory); never creates the
 root. Creates missing `.cpforge/`, `.cpforge/runs/`, `.cpforge/staging/` and
 the lock file (refusing links) even when `cpforge.toml` exists; then creates
-`cpforge.toml` no-clobber if missing. An existing `cpforge.toml` is never changed.
+`cpforge.toml` no-clobber if missing. An existing `cpforge.toml` is never changed. The current initializer writes
+no `layout` key, so a new workspace is flat; the planned site default and
+migration command are deferred together (§5.10).
 
 If `cpforge.toml` was **absent when checked under the lock**, it creates
 `.cpforge/job-seq` (fresh random 128-bit epoch, `next = "0"`) no-clobber
@@ -529,7 +550,8 @@ gitignore` and writes nothing else.
    The staged `problem.toml` carries `[problem]
    created_at` (§5.9.2 timestamp, the time of this step); it is published
    with the directory, so no state has a problem without it.
-3. `publish_dir_noclobber` to `problems/<name>`; not committed → staging
+3. Create the mapped parent if needed; `publish_dir_noclobber` to the
+   mapped local problem directory; not committed → staging
    removed, error.
 4. Contest membership: edit transaction on `contest.toml` (created no-clobber
    when new), entry added only if absent.
@@ -702,6 +724,7 @@ files, and ignoring it makes them user content in another checkout, which is
 safe), and the comment `# optional: problems/*/stress/failures/`
 (never an active line: saved failures are user work that a user may want
 to commit, but they can be large and hold platform-specific programs).
+Site layout additionally prints `# optional: problems/*/*/stress/failures/`.
 `--write` is a **text edit transaction**, §4.4 with these differences:
 lock; read `<root>/.gitignore` (absent → publish no-clobber a file holding
 only the block, §4.3); refuse a link, a non-regular file or more than one
@@ -756,7 +779,7 @@ or status record, never a test file.
 reason), and a `stress` or `stress/failures` path that is not a directory
 or is a link. It verifies no file hash (that is done at use) and
 `--apply` never repairs, renames or removes anything under
-`problems/<p>/stress/`: saved failures are user work. An id whose epoch
+`<problem-dir>/stress/`: saved failures are user work. An id whose epoch
 is not the current `job-seq` epoch is valid (ids stay distinct across
 sequence repair, stress contract §7.1) and not reported.
 
@@ -784,13 +807,15 @@ source that is present; precedence picks a source, it never searches for a
 candidate that happens to be valid:
 
 1. `--problem <ref>` (global flag).
-2. The **cwd problem**: the current directory is `<root>/problems/<x>` or
-   below it. Ancestry is **physical**: the current directory as the
-   operating system reports it, canonicalised once, compared component-wise
-   with the canonical root (§2). A link is never part of that path, so
-   entering `problems/a` through a link to `problems/b` selects `b`, and a
-   link that leads outside `problems/` gives no cwd problem. `<x>` is then
-   validated like a reference (below), collision check included.
+2. The **cwd problem**: in flat layout the cwd is
+   `<root>/problems/<x>` or below. In site layout it is
+   `<root>/problems/<group>/<x>` or below: `local/<x>` supplies
+   `local:<x>`, `<site>/<x>` supplies `<site>:<x>` with that site's native
+   validation. A cwd directly in `problems/` or a group folder supplies no
+   cwd problem. Lookup uses the identity, never a bare-name path. Ancestry
+   remains **physical**: canonicalise cwd once, compare components with the
+   canonical root (§2). Entering through a link selects the actual problem;
+   a link leading outside `problems/` supplies no cwd problem.
 3. The **saved selection** in `.cpforge/state.toml`.
 
 Only the winning source is read: a valid `--problem` or cwd problem succeeds
@@ -811,7 +836,7 @@ the next one:
 **References** (`--problem`, `cpf switch`): `<name>` or `local:<name>`, where
 `<name>` is an Identifier (§2.1). A reference, the cwd problem's `<x>` and a
 saved identity all resolve through the same lookup, the rules of §2.1 for an
-existing entry of `problems/`: exactly one entry with the key,
+existing entry of the mapped parent: exactly one entry with the key,
 spelled exactly as given, a directory and not a link, `problem.toml`
 `valid`, identity bound to the directory. A different spelling, several
 entries, a link or a mismatched identity is an error, never corrected or
@@ -820,11 +845,11 @@ is selectable by any source. Two further forms resolve to that same
 lookup:
 
 - a **remote identity** `<site>:<native>` (§2.1) names the directory
-  `<site>-<native>`, which must hold exactly that identity; a reference
+  given by the workspace mapping, which must hold exactly that identity; a reference
   whose site or native part is outside its grammar is an invalid
   reference;
 - **`<contest>/<label>`**: `<contest>` is an Identifier naming an entry of
-  `contests/`, found by the same rules as an entry of `problems/` (exactly
+  the mapped contest parent, found by the same rules as a problem (exactly
   one entry with the key, spelled exactly as given, a directory and not a
   link); its `contest.toml` must classify `valid`; exactly one
   `[[problem]]` record must carry `<label>` (exact spelling, §5.2), and
@@ -836,9 +861,11 @@ lookup:
 Every failure (an unknown contest, a contest entry or `contest.toml` that
 is not valid, no record with the label, the named problem missing or
 invalid) is an error naming the reference and the cause (failure class
-`workspace`, exit 8). Path references are later designs. **Readers** (`current`, and every command that only resolves
+`workspace`, exit 8). A bare remote key such as `atcoder-abc086_a` keeps resolving as before.
+There is no `<site>/<native>` reference form: slash remains contest/label.
+Path references are later designs. **Readers** (`current`, and every command that only resolves
 its problem) perform this lookup **without** the workspace lock, listing
-`problems/` and classifying `problem.toml` directly; the §2.1 collision check
+the mapped parent and classifying `problem.toml` directly; the §2.1 collision check
 under the lock is required only where a name is created. A concurrent
 change can make a reader's answer stale, never a mixture of two states of
 one file. `switch` performs the same lookup under the lock.
@@ -910,7 +937,8 @@ When `[workspace] active` is configured (configuration contract §7.4.1),
 `cpf switch <ref>` updates that path after committing the saved selection,
 under the same workspace lock and before hooks. It creates missing parent
 directories without traversing links. The final path becomes a symbolic link
-to `problems/<name>` with a target relative to the link's parent, so moving
+to the mapped problem directory with a target relative to the link's parent
+(using one `..` for each link-parent component), so moving
 the workspace preserves it. Publication creates a link with a unique temporary
 name in the same directory, then renames it over the old link atomically.
 A same-selection switch also repairs a missing or wrong link; the link update
@@ -942,7 +970,7 @@ switches after restoring.
 link against the saved selection. With `--apply`, it re-points the link to a
 valid saved selection, or removes the link if no saved selection is valid.
 Non-links are preserved with a warning. `cpf doctor` prints one line with the
-configured path and state (`ok -> problems/<name>`, `missing`, `dangling`,
+configured path and state (`ok -> <problem-dir>`, `missing`, `dangling`,
 `not a link`; an outside target is reported as `outside problems/`), or `off`
 when unconfigured. Inspection never changes the link.
 
@@ -994,13 +1022,13 @@ There are no generation directories.
 
 #### 5.8.2 Records
 
-`<p>` is the problem directory name (`<site>-<native>`, §2.1).
+`<p>` is the durable problem key (`<site>-<native>`, §2.1).
 
 | Record | Class | Written | Meaning |
 |---|---|---|---|
-| `problems/<p>/tests.toml`: entries with `download`, table `[fetch]` | shared; tool fields (§8.1) | step 5 (creation: step 4) | **commit record**: test membership; `[fetch] txn` names the last committed fetch |
-| `problems/<p>/problem.toml` `[problem]` `url`, `title`, `kind`, `limits` (`id` fixed at creation) | shared; tool fields | step 6 (creation: step 4) | last successful metadata |
-| `contests/<c>/contest.toml` | shared | step 8 | contest membership |
+| `<problem-dir>/tests.toml`: entries with `download`, table `[fetch]` | shared; tool fields (§8.1) | step 5 (creation: step 4) | **commit record**: test membership; `[fetch] txn` names the last committed fetch |
+| `<problem-dir>/problem.toml` `[problem]` `url`, `title`, `kind`, `limits` (`id` fixed at creation) | shared; tool fields | step 6 (creation: step 4) | last successful metadata |
+| `<contest-dir>/contest.toml` | shared | step 8 | contest membership |
 | `.cpforge/fetch/<p>/journal.toml` | tool-only; no-clobber at step 3, atomic replace at step 6, removed at step 7 | steps 3, 6 | intent of the open transaction, complete for recovery |
 | `.cpforge/fetch/<p>/txn-<txn>.toml` | tool-only, no-clobber, **never rewritten** | step 7, or an abort (§5.8.8) | durable history of one transaction |
 | `.cpforge/fetch/<p>/status.toml` | tool-only, atomic replace | end of each attempt | latest attempt, kept apart from the metadata |
@@ -1087,7 +1115,7 @@ There are no generation directories.
 
 #### 5.8.4 Order of one problem transaction
 
-**Bases** are recorded at step 0: whether `problems/<p>` exists; the SHA-256
+**Bases** are recorded at step 0: whether `<problem-dir>` exists; the SHA-256
 of the bytes of `problem.toml` and of `tests.toml` (or `absent`); for every
 **download entry** (an entry with a `download` table, §8.1), the state of its
 `input` and `answer` file: SHA-256 of a regular file (links followed, §8.1
@@ -1097,8 +1125,8 @@ health), or `missing` (absent, not a regular file, or unreadable).
    (§5.8.7). Then refuse, with nothing created, when: the problem exists and
    `problem.toml` is not `valid` or its identity is not the requested one;
    it does not exist and the §2.1 resolution of `<p>` is not "create" (a
-   local problem whose directory name has the remote form is refused here;
-   `cpf add` does not reserve remote forms: settled); the catalog is not
+   flat-layout local problem occupying the remote key is refused here;
+   site-layout collision checks apply within the mapped parent); the catalog is not
    `missing` or `valid` (§8.1); a journal of `<p>` remains (classification
    other than `valid`, or reconciliation left it). Otherwise create the
    download area, record the bases, release the lock.
@@ -1184,12 +1212,12 @@ health), or `missing` (absent, not a regular file, or unreadable).
    sync `.cpforge/fetch/<p>/`); release the area (§5.8.3). Failures:
    §5.8.8.
 
-**Creation** (no `problems/<p>` at steps 0 and 2): step 3 writes the journal
+**Creation** (no `<problem-dir>` at steps 0 and 2): step 3 writes the journal
 with `create = true`; step 4 stages `.cpforge/staging/<txn>/` with the same
 problem files as §5.2 step 2 (identity, template solution under the same
 rules, `[files] created`, `created_at`), the tool fields of `problem.toml`, `tests.toml`
 (`schema = 1`, `[fetch]`, one entry per pair) and the sample files under
-the base names, then `publish_dir_noclobber` to `problems/<p>`. That
+the base names, then `publish_dir_noclobber` to `<problem-dir>`. That
 publication commits steps 4–6 at once; a non-committed publication is
 reclassified by §2.1 and aborts with nothing published. Step 7 follows.
 Zero samples give an empty catalog (`upstream_samples = 0`, `max_ordinal =
@@ -1288,7 +1316,7 @@ workspace only.
 - **Commit marker.** Refetch: `tests.toml` `valid` and `[fetch] txn` = the
   journal's txn → *committed*; `tests.toml` `missing`, or `valid` with
   another or no `[fetch] txn` → *not committed*; `unreadable`, `malformed`
-  or `too_new` → *undeterminable*. Creation: `problems/<p>` absent, not a
+  or `too_new` → *undeterminable*. Creation: `<problem-dir>` absent, not a
   directory, or a directory whose valid `problem.toml` is bound to another
   identity → *not committed*; a directory bound to the journal's identity →
   the refetch rule on its `tests.toml`; a directory whose `problem.toml` is
@@ -1465,13 +1493,13 @@ catalog; nothing they select depends on a journal.
 - A `Contest` selection (§5.8.1) resolves the parsed contest first, applies
   the bulk bound, then runs one transaction per selected member, then one
   membership edit under the lock.
-- `contests/<site>-<native>/contest.toml` carries `[contest] id =
+- The mapped `<contest-dir>/contest.toml` carries `[contest] id =
   "<site>:<native>"` (bound to the directory like a problem, §2.1),
   `url`, `title` (tool fields). Absent → created no-clobber with `schema =
   1` and `[contest]` before the edit (as §5.2); present with another or no
   `[contest] id` → refused (`IdentityMismatch`).
 - The edit adds a record for each member that is **committed now**:
-  `problems/<dir>` is a directory bound to that identity with a `valid`
+  its mapped problem directory is bound to that identity with a `valid`
   `problem.toml`. A member whose transaction failed but which is committed
   from an earlier fetch is included; an uncommitted member never is.
 - Order: a new record is inserted before the first existing record whose
@@ -1512,7 +1540,7 @@ stays `user_status` (report §6.1). Contests have no stored workflow status;
 | `solved_at` | `problem.toml` `[problem]` | timestamp | `cpf mark <t> solved` when the stored status is not `solved` and `solved_at` is absent | everything else; no command changes or removes it |
 | `archived_at` | `problem.toml` `[problem]` | timestamp | the archive (archive contract) | every §5.9 command (read only) |
 | `tags` | `contest.toml`, top level | array of tags | `cpf tag`, `cpf untag` on a contest | any other command |
-| — | `problems/<p>/notes.md` | free text | created empty, once, by `cpf notes` (§5.9.5) | everything: never modified, truncated or deleted |
+| — | `<problem-dir>/notes.md` | free text | created empty, once, by `cpf notes` (§5.9.5) | everything: never modified, truncated or deleted |
 
 - **In the records, not a sidecar.** The fields are user fields of
   `problem.toml` and `contest.toml` (§3), written only through the §4.4 edit
@@ -1632,8 +1660,8 @@ block marking. A status not in the vocabulary → 7, naming the vocabulary.
    `contest.toml` present). Record the **expected binding**: for a problem
    its identity (bound to the directory, §2.1); for a contest the presence
    and value of `[contest] id`.
-2. One §4.4 edit transaction on `problems/<p>/problem.toml` or
-   `contests/<c>/contest.toml`, with the replay wrapper (at most two
+2. One §4.4 edit transaction on `<problem-dir>/problem.toml` or
+   `<contest-dir>/contest.toml`, with the replay wrapper (at most two
    attempts, each from a fresh read). The schema check is the record's
    classification (§9; for a contest the §5.2 membership rules too):
    anything but `valid` → refused (8), nothing written. The check then
@@ -1686,7 +1714,7 @@ cpf notes [<ref>] [--path] [--json]
 ```
 
 - **Mutating form** (default). Resolve the problem (§5.9.3), then lock
-  (leftover recovery first) and inspect `problems/<p>/notes.md` without
+  (leftover recovery first) and inspect `<problem-dir>/notes.md` without
   following links:
   - absent → `publish_file_noclobber` (§4.3) of an **empty** file; state
     `created`;
@@ -1720,7 +1748,7 @@ One grammar, parsed by one function, shared by `cpf ls`, `cpf status` and
 | `--status <s>` (repeatable) | status name | its effective status equals one of the values (OR) |
 | `--tag <t>` (repeatable) | tag | its valid `tags` contains every value by key (AND); contest tags never count |
 | `--site <s>` (repeatable) | `local` or the site grammar (§2.1) | its identity's site equals one of the values (OR) |
-| `--contest <c>` (repeatable) | Identifier | a `[[problem]]` record of `contests/<c>/contest.toml` has its identity (OR over values) |
+| `--contest <c>` (repeatable) | Identifier | a `[[problem]]` record of `<contest-dir>/contest.toml` has its identity (OR over values) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | range | that field is `valid` and its **local date** (an instant converted as below; a date value as written) lies in the range |
 | `--archived-in <range>` | range | as the date filters above, for `archived_at` (active problems and, with `--archived` or in `search`, snapshots) |
 
@@ -1799,7 +1827,7 @@ One grammar, parsed by one function, shared by `cpf ls`, `cpf status` and
   `--all`**. Filters then keep the matching candidates, in candidate order.
   `cpf status` without a filter behaves exactly as before this amendment.
 - **Same answer.** On one workspace, `cpf ls F` and `cpf status --all F`
-  name the same problems in the same order (directory name, byte order) for
+  name the same problems in the same order (mapped relative directory, byte order) for
   every filter set F, when every entry of `problems/` is a valid problem.
   With an invalid entry, `ls` lists it under `invalid` and exits 0, while
   `status --all` keeps its existing behaviour (8, naming the entry; report
@@ -1815,7 +1843,7 @@ cpf ls --archived --contests [--root <dir>]... [--json]
 ```
 
 Lock-free and read-only (§5.9.9). Default form: one entry per valid problem
-that passes the filters, by directory name in byte order, with identity,
+that passes the filters, by mapped relative directory in byte order, with identity,
 effective status, tags, title (when the fetch field is present), the four
 dates and the contests it belongs to; then every entry of `problems/` that
 is not a valid problem (§2.1 lookup rules: link, not a directory, record
@@ -1873,7 +1901,7 @@ cpf search <term>... [filters] [--no-notes] [--no-archives] [--root <dir>]... [-
   contract §8):
   - *entries* E ≤ 100 000: each directory entry returned by the
     enumeration of `problems/` and each file open attempted (`problem.toml`,
-    `notes.md`, and `contests/<c>/contest.toml` for each `--contest`, read
+    `notes.md`, and `<contest-dir>/contest.toml` for each `--contest`, read
     once before the candidates) counts one, hits or not;
   - *bytes* B ≤ 64 MiB (67 108 864): every byte read from those files.
   **One inventory.** `problems/` is enumerated once per invocation, and
@@ -1885,11 +1913,11 @@ cpf search <term>... [filters] [--no-notes] [--no-archives] [--root <dir>]... [-
   enumeration, which includes the entry's type query (the type the
   enumeration reports, or one no-follow `symlink_metadata` of that entry
   when the platform reports none); (b) each file open attempt
-  (`problem.toml`, `notes.md`, `contests/<c>/contest.toml`), which includes
+  (`problem.toml`, `notes.md`, `<contest-dir>/contest.toml`), which includes
   every query on the opened handle (type, length, identity) and the
   no-follow check of the final component. Each charged operation counts one
   in E; reads count only in B. The search performs no filesystem operation
-  outside this set: the directories `problems/<p>/` are known from the
+  outside this set: the directories `<problem-dir>/` are known from the
   inventory and never queried again.
   `problems/` is enumerated completely first (counting entries), then the
   candidates are examined in directory-name byte order. Before reading a
@@ -1965,6 +1993,13 @@ organisation field (field name and reason), an unreadable `contest.toml`,
 a non-regular or unreadable `notes.md` (search). A reader never stops at
 the first such source (`cpf status` excepted, unchanged, §5.9.6).
 
+Site layout scans use §2.1's two-level inventory. Group folders themselves
+are structural; unknown groups, links, spelling collisions and entries in
+the wrong layout are findings. Search charges group entries and child
+entries against the same filesystem-action budget, and never follows a
+group link. `problem.name` remains the key; `problem.dir` is the actual
+workspace-relative path in reports.
+
 #### 5.9.10 Maintenance
 
 No tree is created. `cpf fsck` additionally reports invalid organisation
@@ -1972,6 +2007,24 @@ fields (problem and contest) and a non-regular `notes.md`; `--apply` never
 changes them (user fields). `cpf clean` never touches `notes.md` or the
 fields. `cpf gitignore` lists nothing new: notes and tags are user content.
 The archive class `notes` (design §7a) is the archive contract's.
+
+### 5.10 Workspace layout command (planned)
+
+`cpf layout`, `cpf layout site|flat` (dry run), and
+`cpf layout site|flat --apply` are reserved for the next implementation.
+They are not available yet. Existing workspaces remain flat until an
+explicit migration; setting the key selects a layout and never moves files.
+Use `layout = "site"` in an empty workspace to opt in today.
+
+The migration will hold the workspace lock and journal under
+`.cpforge/layout/<txn>/`: preflight every problem and contest binding,
+refuse linked sources, occupied targets, unfinished fetch/archive/restore
+transactions or running job leases before any move, create real groups,
+rename on the same filesystem, then edit the layout key transactionally.
+Going back to flat removes only now-empty groups. It never copies or deletes
+user files. Its recovery direction and crash rows must be specified with
+that command before it ships. The initializer's site default ships with it;
+rerunning init on an existing workspace never changes its layout.
 
 ## 6. Job directories, leases, pruning
 
@@ -2536,7 +2589,7 @@ A stress job freezes no tests (its frozen manifest is
 empty) and captures the solution target and every used role as below and in
 C §9.1.3. Its iteration inputs are generated during the job (the
 generator's stdout capture, stress contract §3.3) and are tool-created
-run files, not frozen copies; nothing in `problems/<p>/tests/` is read. A
+run files, not frozen copies; nothing in `<problem-dir>/tests/` is read. A
 replay freezes the saved input (verified against the manifest) as
 `inputs/replay/input` and, for `--replay-binaries`, the preserved
 programs as `inputs/bin/<role>/` by the same copy rules (regular files
@@ -2817,7 +2870,7 @@ finalizes them (execution contract §6.2).
 
 ## 9. Schema versions
 
-- `problems/<p>/stress/failures/<id>/failure.toml`
+- `<problem-dir>/stress/failures/<id>/failure.toml`
   (stress contract §7.3): schema 1, tool-written once and then user-owned;
   read with the tool-only record classification below (unknown keys
   `malformed`, absent `schema` `malformed`), never mutated by cpf in any
@@ -2925,7 +2978,7 @@ rules in this document apply to those rows as well as the existing cases.
 | atomic replace | old content; temp may remain (recovered §4.5 in metadata recovery locations; inside a job directory, pruned with it) | new content complete |
 | shared-record edit (§4.4) | old content; temp may remain | new content complete |
 | file no-clobber publish | target absent; temp may remain | target complete (link fallback: temp may remain) |
-| dir publish (`add`) | no `problems/<name>`; staging may remain | complete problem; membership may be missing (§5.2 step 5) |
+| dir publish (`add`) | no mapped local problem directory; staging may remain | complete problem; membership may be missing (§5.2 step 5) |
 | `test add` | files absent, or published but unregistered (`ls` shows them as candidates) | entry registered |
 | job admission (lease locked) | no dir; dir without lease; or dir with a lease file not yet locked (both interrupted, inactive, reclaimable) | job dir with lease: inactive orphan once `cpf` is dead, reclaimable |
 | prune rename | job dir intact | `.reclaim-*`, deleted by a later prune |
@@ -2942,7 +2995,7 @@ rules in this document apply to those rows as well as the existing cases.
 | `tag`, `untag`, `mark` edit (§5.9.4) | record byte-identical to before; temp may remain (recovered by the next locked operation) | record with exactly the new organisation values and every other byte unchanged |
 | `notes` publish (§5.9.5) | no `notes.md`; temp may remain (recovered) | empty regular `notes.md` |
 | every fetch boundary | see the fetch crash matrix below | |
-| saved-failure staging (`stress.failure_staged`) | nothing under `problems/<p>/stress/failures/`; the staged directory in the inactive job directory, pruned with it | — |
+| saved-failure staging (`stress.failure_staged`) | nothing under `<problem-dir>/stress/failures/`; the staged directory in the inactive job directory, pruned with it | — |
 | parents created (`stress.failure_parents`) | empty `stress/failures/` (user tree, kept) | — |
 | saved-failure publish (`dir_noclobber.renamed`, `stress.failure_published`) | no `<id>/` under `failures/` | `<id>/` complete: `failure.toml` valid and every listed file matching its hash; nothing of it left in the job directory |
 | iteration scratch removal | the iteration's directories partly present in the inactive job directory, pruned with it | — |
@@ -3843,3 +3896,11 @@ contest fetch completes its membership.
 - `SG-78` Real runs on Linux, macOS and Windows on the supported filesystems;
   power-loss behaviour is not tested. Platform floor and toolchain as in
   [README](../../README.md) (platform floor).
+
+Layout fixture requirements: run mapping/inverse, binding, selection at every
+cwd depth, group/stray scans, per-parent collisions, add/fetch/restore
+placement, archive round trips within each layout, config layer/type/value
+validation, active-link targets, gitignore depths, temporary recovery and
+report paths for both layouts. Site fixtures set the workspace key explicitly.
+Migration dry-run/apply/refusal/crash rows, cross-layout migration and the
+new-workspace site default belong to §5.10's later implementation.

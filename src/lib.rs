@@ -75,6 +75,7 @@ use crate::{
 
 /// Run the parsed CLI.
 pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
+    let _layout = workspace::layout::Scope::enter();
     cli.validate_surfaces()?;
     if cli.problem.is_some() && matches!(&cli.command, Some(Command::Switch { .. })) {
         return Err(clap::Error::raw(

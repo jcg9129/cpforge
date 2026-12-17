@@ -82,7 +82,11 @@ fn replaceable(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn point(guard: &WorkspaceGuard<'_>, relative: &Path, name: &str) -> Result<(), String> {
+fn point(
+    guard: &WorkspaceGuard<'_>,
+    relative: &Path,
+    identity: &crate::names::ProblemIdentity,
+) -> Result<(), String> {
     let path = entry(guard.root(), relative)?;
     replaceable(&path)?;
     let parent = path.parent().expect("active parent");
@@ -109,8 +113,13 @@ fn point(guard: &WorkspaceGuard<'_>, relative: &Path, name: &str) -> Result<(), 
     for _ in relative.parent().expect("active parent").components() {
         target.push("..");
     }
-    target.push("problems");
-    target.push(name);
+    let directory =
+        crate::workspace::layout::problem(guard.root(), identity).map_err(|e| e.to_string())?;
+    target.push(
+        directory
+            .strip_prefix(guard.root())
+            .expect("mapped problem"),
+    );
     let temporary = loop {
         let id = storage::job::JobId::generate(std::time::SystemTime::now())
             .map_err(|e| e.to_string())?;
@@ -175,13 +184,17 @@ fn install(temporary: &Path, path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn point(_guard: &WorkspaceGuard<'_>, _relative: &Path, _name: &str) -> Result<(), String> {
+fn point(
+    _guard: &WorkspaceGuard<'_>,
+    _relative: &Path,
+    _identity: &crate::names::ProblemIdentity,
+) -> Result<(), String> {
     Err("active link is not supported on Windows yet".into())
 }
 
-pub(crate) fn switch(guard: &WorkspaceGuard<'_>, name: &str) {
+pub(crate) fn switch(guard: &WorkspaceGuard<'_>, identity: &crate::names::ProblemIdentity) {
     if let Some(relative) = configured(guard.root()) {
-        if let Err(error) = point(guard, &relative, name) {
+        if let Err(error) = point(guard, &relative, identity) {
             let level = if cfg!(windows) { "note" } else { "warning" };
             crate::stderrln!("cpf: {level}: active link {}: {error}", label(&relative));
         }
@@ -237,13 +250,18 @@ fn unresolved_target(path: &Path, links: &mut usize) -> Result<PathBuf, String> 
     Ok(result)
 }
 
-pub(crate) fn remove_matching(guard: &WorkspaceGuard<'_>, name: &str) -> Result<(), String> {
+pub(crate) fn remove_matching(
+    guard: &WorkspaceGuard<'_>,
+    identity: &crate::names::ProblemIdentity,
+) -> Result<(), String> {
     let Some(relative) = configured(guard.root()) else {
         return Ok(());
     };
     let path = entry(guard.root(), &relative)?;
+    let directory =
+        crate::workspace::layout::problem(guard.root(), identity).map_err(|e| e.to_string())?;
     if fs::symlink_metadata(&path).is_ok_and(|m| storage::is_link(&m))
-        && target(&path).is_ok_and(|target| target == guard.root().join("problems").join(name))
+        && target(&path).is_ok_and(|target| target == directory)
     {
         unlink(&path)?;
     }
@@ -264,7 +282,13 @@ fn state(root: &Path, relative: &Path) -> String {
         Ok(_) => match resolved(&path) {
             None => "dangling".into(),
             Some(target) => match target.strip_prefix(root.join("problems")) {
-                Ok(name) if name.components().count() == 1 => {
+                Ok(name)
+                    if crate::workspace::layout::Layout::read(root)
+                        .ok()
+                        .is_some_and(|layout| {
+                            crate::workspace::layout::problem_at(layout, name).is_some()
+                        }) =>
+                {
                     format!("ok -> problems/{}", name.display())
                 }
                 _ => "outside problems/".into(),
@@ -314,7 +338,7 @@ pub(crate) fn fsck(guard: &WorkspaceGuard<'_>, apply: bool) -> String {
     );
     if apply {
         let result = replaceable(&path).and_then(|()| match saved {
-            Some(problem) => point(guard, &relative, problem.identity.name().as_str()),
+            Some(problem) => point(guard, &relative, &problem.identity),
             None => unlink(&path),
         });
         match result {

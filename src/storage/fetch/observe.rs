@@ -104,7 +104,13 @@ pub(crate) fn downloads(
         _ => 1,
     };
     let mut selected = BTreeMap::<String, (u8, String, String)>::new();
-    let problem_dir = root.join("problems").join(problem.name().as_str());
+    let problem_dir = match crate::workspace::layout::problem(root, problem) {
+        Ok(dir) => dir,
+        Err(e) => {
+            diagnostics.push(e.to_string());
+            return owned;
+        }
+    };
     let mut hashes = BTreeMap::new();
     let mut paths: BTreeSet<_> = files.iter().map(|(_, file)| file.path.clone()).collect();
     if let Some(catalog) = catalog {

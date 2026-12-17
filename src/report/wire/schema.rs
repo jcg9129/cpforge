@@ -46,14 +46,14 @@ pub(super) fn job(v: &e::JobIdentity, workspace: Option<&Path>) -> Result<Value>
     ]))
 }
 pub(super) fn problem(v: &Problem, workspace: Option<&Path>) -> Result<Value> {
-    // A local or remote identity (S §2.1); its directory name is an Identifier.
+    // A local or remote identity (S §2.1); its durable key is an Identifier.
     crate::names::ProblemIdentity::parse(&v.identity)
         .map_err(|_| Error("invalid problem identity"))?;
     Ok(obj([
         ("identity", s(&v.identity)),
         ("name", ident(&v.name)?),
         ("kind", text(&v.kind)),
-        ("dir", relative(&v.dir, workspace, 75)?),
+        ("dir", relative(&v.dir, workspace, 79)?),
     ]))
 }
 pub(super) fn float(v: f64) -> Value {

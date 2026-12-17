@@ -76,22 +76,21 @@ impl Contest {
 }
 
 fn entries(root: &Path, directory: &str) -> Result<Vec<OsString>, Error> {
-    let dir = root.join(directory);
     let active = crate::active_link::scan_path(root);
-    if active.as_ref() == Some(&dir) {
+    if active.as_ref() == Some(&root.join(directory)) {
         return Ok(Vec::new());
     }
-    let dir = storage::checked_path(root, &dir, false)?;
-    let listing = match fs::read_dir(&dir) {
-        Ok(listing) => listing,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(Error::Workspace(format!("{}: {error}", dir.display()))),
-    };
-    let mut result = listing
-        .map(|entry| entry.map(|entry| entry.file_name()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| Error::Workspace(format!("{}: {error}", dir.display())))?;
-    result.retain(|name| active.as_ref() != Some(&dir.join(name)));
+    let layout = crate::workspace::layout::Layout::read(root)?;
+    let mut result = crate::workspace::layout::entries(root, directory, layout)?
+        .into_iter()
+        .filter(|path| active.as_ref() != Some(path))
+        .map(|path| {
+            path.strip_prefix(root.join(directory))
+                .expect("entry under tree")
+                .as_os_str()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
     result.sort_by(|left, right| left.as_encoded_bytes().cmp(right.as_encoded_bytes()));
     Ok(result)
 }
@@ -109,11 +108,28 @@ fn entry_name(
         field: None,
         message,
     };
-    let id = Identifier::from_os_str(name)
+    let relative = Path::new(name);
+    let layout = crate::workspace::layout::Layout::read(root)
+        .map_err(|e| invalid("metadata_unreadable", e.to_string()))?;
+    if layout == crate::workspace::layout::Layout::Site
+        && crate::workspace::layout::problem_at(layout, relative).is_none()
+    {
+        return Err(invalid(
+            "invalid_name",
+            "invalid group or native name for site layout".into(),
+        ));
+    }
+    let id = Identifier::from_os_str(relative.file_name().unwrap_or(name))
         .map_err(|error| invalid("invalid_name", error.to_string()))?;
     if names
         .iter()
-        .filter(|other| names::collides_with_native(id.as_str(), other))
+        .filter(|other| {
+            Path::new(other).parent() == relative.parent()
+                && names::collides_with_native(
+                    id.as_str(),
+                    Path::new(other).file_name().unwrap_or(other),
+                )
+        })
         .count()
         != 1
     {
@@ -178,7 +194,7 @@ pub(crate) fn record<T>(
 }
 
 fn problem_entry(root: &Path, name: &OsStr, names: &[OsString]) -> Result<Problem, Source> {
-    let id = entry_name(root, "problems", name, names)?;
+    entry_name(root, "problems", name, names)?;
     let path = Path::new("problems").join(name).join("problem.toml");
     let (identity, document) = record(
         path.clone(),
@@ -191,12 +207,21 @@ fn problem_entry(root: &Path, name: &OsStr, names: &[OsString]) -> Result<Proble
         }),
         false,
     )?;
-    identity.check_binding(&id).map_err(|reason| Source {
-        path,
-        kind: "identity_mismatch",
+    let layout = crate::workspace::layout::Layout::read(root).map_err(|e| Source {
+        path: path.clone(),
+        kind: "metadata_unreadable",
         field: None,
-        message: format!("{reason:?}: {identity}"),
+        message: e.to_string(),
     })?;
+    if !crate::workspace::layout::bound(root, layout, &root.join("problems").join(name), &identity)
+    {
+        return Err(Source {
+            path,
+            kind: "identity_mismatch",
+            field: None,
+            message: format!("IdentityMismatch: {identity}"),
+        });
+    }
     Ok(Problem {
         selected: crate::selection::Problem {
             dir: root.join("problems").join(name),
@@ -209,6 +234,7 @@ fn problem_entry(root: &Path, name: &OsStr, names: &[OsString]) -> Result<Proble
 /// Every entry of `problems/`, valid problems and the reasons for the others,
 /// both in directory-name byte order.
 pub(crate) fn problems(root: &Path) -> Result<(Vec<Problem>, Vec<Source>), Error> {
+    let _layout = crate::workspace::layout::Scope::enter();
     let names = entries(root, "problems")?;
     let mut valid = Vec::new();
     let mut invalid = Vec::new();
@@ -222,7 +248,7 @@ pub(crate) fn problems(root: &Path) -> Result<(Vec<Problem>, Vec<Source>), Error
 }
 
 fn contest_entry(root: &Path, name: &OsStr, names: &[OsString]) -> Result<Contest, Source> {
-    let id = entry_name(root, "contests", name, names)?;
+    entry_name(root, "contests", name, names)?;
     let path = Path::new("contests").join(name).join("contest.toml");
     let document = record(
         path.clone(),
@@ -232,20 +258,36 @@ fn contest_entry(root: &Path, name: &OsStr, names: &[OsString]) -> Result<Contes
         }),
         true,
     )?;
-    crate::selection::contest_binding(&document, &id).map_err(|message| Source {
-        path,
-        kind: "identity_mismatch",
-        field: None,
-        message,
-    })?;
+    crate::selection::contest_binding_at(root, &root.join("contests").join(name), &document)
+        .map_err(|message| Source {
+            path,
+            kind: "identity_mismatch",
+            field: None,
+            message,
+        })?;
     Ok(Contest {
-        name: id.to_string(),
+        name: document
+            .get("contest")
+            .and_then(|c| c.get("id"))
+            .and_then(Item::as_str)
+            .and_then(|id| crate::names::ContestIdentity::parse(id).ok())
+            .map_or_else(
+                || {
+                    Path::new(name)
+                        .file_name()
+                        .expect("validated name")
+                        .to_string_lossy()
+                        .into_owned()
+                },
+                |id| id.directory().to_string(),
+            ),
         document,
     })
 }
 
 /// Every entry of `contests/`, as `problems` does for `problems/`.
 pub(crate) fn contests(root: &Path) -> Result<(Vec<Contest>, Vec<Source>), Error> {
+    let _layout = crate::workspace::layout::Scope::enter();
     let names = entries(root, "contests")?;
     let mut valid = Vec::new();
     let mut invalid = Vec::new();

@@ -968,3 +968,46 @@ fn clean_retries_failed_version_deletion() {
         current
     );
 }
+
+#[test]
+fn site_layout_submission_and_status_keep_the_remote_key() {
+    let f = Fixture(Directory::new());
+    f.write(
+        "cpforge.toml",
+        "schema=1\ndefault_language='cpp'\n[workspace]\nlayout='site'\n",
+    );
+    f.write("user.toml", "schema=1\n");
+    f.write(
+        "problems/atcoder/abc086_a/problem.toml",
+        "schema=1\n[problem]\nid='atcoder:abc086_a'\nkind='batch'\n",
+    );
+    f.write("problems/atcoder/abc086_a/main.cpp", "int main() {}\n");
+    let command = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cpf"));
+        command
+            .current_dir(&f.0.0)
+            .arg("--config")
+            .arg(f.path("user.toml"))
+            .args(["--problem", "atcoder:abc086_a"])
+            .args(args)
+            .env_remove("CPF_STORAGE_CRASH_AT")
+            .env_remove("CPF_STORAGE_SUBMIT_FAULT");
+        command
+    };
+    let out = command(&["submit-prep", "--source-copy", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        f.path(".cpforge/submit/atcoder-abc086_a")
+            .join(id(&value))
+            .join("manifest.toml")
+            .is_file()
+    );
+    assert!(!f.path(".cpforge/submit/abc086_a").exists());
+    let out = command(&["status", "--json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["problems"][0]["submit"]["state"], "current");
+}

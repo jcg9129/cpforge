@@ -30,6 +30,28 @@ which ships with fetch and is normative through §2.2. The corresponding contrac
 | `.gitignore` for tool-owned content | cpf offers it, never writes it unasked |
 | Default path of the main workspace (§6.1) | none: the user defines it at least once |
 
+### 1.1 Per-site workspace folders
+
+A workspace has one real directory layout, selected only by layer 2's
+`[workspace] layout = "flat" | "site"` (absent = flat). Identities and their
+durable keys are unchanged. Flat directories remain `problems/<key>` and
+`contests/<key>`; site directories are `problems/<site>/<native>` and
+`contests/<site>/<native>`, with `local/<name>` for local entries. Storage
+§2.1 supplies the single mapping and binding rule. Metadata and state keep
+identity references; facts, fetch/submit stores and archive `dir` keep keys.
+
+Both layouts are supported by selection, cwd discovery, add/fetch/restore,
+readers, maintenance and the optional active link. Site scans descend two
+levels and report unknown groups and entries in the wrong layout. Group
+folders are real structural directories created under the lock. Reports
+carry the mapped `problem.dir` and unchanged `problem.name`.
+
+Existing workspaces stay flat until explicit migration. Initialization
+currently omits the layout key. The approved next step is a site default
+for new workspaces plus `cpf layout [site|flat] [--apply]`, with a locked
+same-filesystem rename journal for problems and contests (S §5.10).
+That command and cross-layout migration are not implemented yet.
+
 ## 2. Ownership and file attributes (single-workspace features)
 
 ### 2.1 Reserved trees

@@ -169,7 +169,7 @@ fn already_problem(
     rewritten: &[u8],
 ) -> Result<bool, Error> {
     guard
-        .check_path(guard.root().join("problems").join(dir).join("problem.toml"))
+        .check_path(crate::workspace::layout::problem(guard.root(), identity)?.join("problem.toml"))
         .map_err(|e| Error::Workspace(format!("identity_conflict: {dir}: {e}")))?;
     let (resolution, detail, _) =
         selection::inspect_problem_for(guard.root(), identity.name(), Some(identity))?;
@@ -181,7 +181,7 @@ fn already_problem(
             "identity_conflict: {dir}: {resolution:?}{detail}"
         )));
     }
-    let target = guard.root().join("problems").join(dir);
+    let target = crate::workspace::layout::problem(guard.root(), identity)?;
     for entry in source.entries("problem") {
         let relative = entry["path"].as_str().expect("path");
         let path = child(&target, relative);

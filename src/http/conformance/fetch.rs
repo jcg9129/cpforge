@@ -47,7 +47,15 @@ fn run_test<F: Future<Output = ()>>(future: impl FnOnce() -> F + Send) {
 }
 
 fn path(root: &Directory, relative: &str) -> PathBuf {
-    relative.split('/').fold(root.0.clone(), |p, c| p.join(c))
+    let mut components = relative.split('/');
+    let first = components.next().unwrap_or_default();
+    let mut base = root.0.join(first);
+    if matches!(first, "problems" | "contests") {
+        if let Some(key) = components.next() {
+            base = crate::workspace::layout::by_key(&root.0, first, key).unwrap();
+        }
+    }
+    components.fold(base, |p, c| p.join(c))
 }
 fn write(root: &Directory, relative: &str, bytes: impl AsRef<[u8]>) {
     let path = path(root, relative);
@@ -100,7 +108,9 @@ fn reference(doc: &DocumentMut) -> ProblemRef {
     reference
 }
 fn client(root: &Directory, transport: Transport) -> CachedDispatcher {
-    write(root, "cpforge.toml", b"schema = 1\n");
+    if !root.0.join("cpforge.toml").exists() {
+        write(root, "cpforge.toml", b"schema = 1\n");
+    }
     CachedDispatcher::new(
         root.0.clone(),
         Dispatcher::new(PermitStore::new(root.0.clone(), timing())).with_test_transport(transport),
@@ -260,54 +270,61 @@ fn committed(
 #[test]
 fn replay_first_fetch_and_offline_refetch() {
     run_test(move || async move {
-        for (site, name) in [
-            ("atcoder", "modern-english"),
-            ("atcoder", "old-japanese"),
-            ("atcoder", "canonical-publication"),
-            ("atcoder", "zero-samples"),
-            ("atcoder", "unparsed-limits"),
-            ("atcoder", "title-1025"),
-            ("cses", "ordinary"),
-            ("cses", "several-examples"),
-            ("cses", "zero-samples"),
-        ] {
-            let root = Directory::new();
-            let (doc, exchange) = fixture(site, name);
-            let body_hash = format!("{:x}", Sha256::digest(&exchange.body));
-            let reference = reference(&doc);
-            let replay = Replay::new(vec![exchange]);
-            let mut http = client(&root, Transport::replay(replay.clone()).unwrap());
-            let lock = WorkspaceLock::new(&root.0).unwrap();
-            let cancel = CancelToken::new();
-            let out = fetch::problem(
-                &lock,
-                &mut http,
-                &reference,
-                Language::English,
-                TIME,
-                &cancel,
-            )
-            .await;
-            committed(&root, &reference, &doc["expect"], &out);
-            let provenance = out.provenance.as_ref().unwrap();
-            assert!(!provenance.from_cache);
-            assert_eq!(provenance.body_sha256, body_hash);
-            http.offline = true;
-            let cached = fetch::problem(
-                &lock,
-                &mut http,
-                &reference,
-                Language::English,
-                TIME,
-                &cancel,
-            )
-            .await;
-            assert_eq!(cached.storage.outcome, "unchanged", "{cached:?}");
-            assert!(cached.storage.txn.is_none());
-            assert!(cached.provenance.as_ref().unwrap().from_cache);
-            assert_eq!(cached.availability, out.availability);
-            replay.assert_finished(http.dispatcher.wire_requests());
-            clean(&root);
+        for layout in ["flat", "site"] {
+            for (site, name) in [
+                ("atcoder", "modern-english"),
+                ("atcoder", "old-japanese"),
+                ("atcoder", "canonical-publication"),
+                ("atcoder", "zero-samples"),
+                ("atcoder", "unparsed-limits"),
+                ("atcoder", "title-1025"),
+                ("cses", "ordinary"),
+                ("cses", "several-examples"),
+                ("cses", "zero-samples"),
+            ] {
+                let root = Directory::new();
+                write(
+                    &root,
+                    "cpforge.toml",
+                    format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+                );
+                let (doc, exchange) = fixture(site, name);
+                let body_hash = format!("{:x}", Sha256::digest(&exchange.body));
+                let reference = reference(&doc);
+                let replay = Replay::new(vec![exchange]);
+                let mut http = client(&root, Transport::replay(replay.clone()).unwrap());
+                let lock = WorkspaceLock::new(&root.0).unwrap();
+                let cancel = CancelToken::new();
+                let out = fetch::problem(
+                    &lock,
+                    &mut http,
+                    &reference,
+                    Language::English,
+                    TIME,
+                    &cancel,
+                )
+                .await;
+                committed(&root, &reference, &doc["expect"], &out);
+                let provenance = out.provenance.as_ref().unwrap();
+                assert!(!provenance.from_cache);
+                assert_eq!(provenance.body_sha256, body_hash);
+                http.offline = true;
+                let cached = fetch::problem(
+                    &lock,
+                    &mut http,
+                    &reference,
+                    Language::English,
+                    TIME,
+                    &cancel,
+                )
+                .await;
+                assert_eq!(cached.storage.outcome, "unchanged", "{cached:?}");
+                assert!(cached.storage.txn.is_none());
+                assert!(cached.provenance.as_ref().unwrap().from_cache);
+                assert_eq!(cached.availability, out.availability);
+                replay.assert_finished(http.dispatcher.wire_requests());
+                clean(&root);
+            }
         }
     });
 }

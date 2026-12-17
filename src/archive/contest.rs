@@ -154,7 +154,12 @@ fn plan_contest(args: &crate::cli::ArchiveArgs, config: Option<PathBuf>) -> Resu
         return Err(Error::Config("layout_value_missing: problem_id".into()));
     }
     settings.values.push(("contest_id", native.clone()));
-    let source = guard.check_path(workspace.join("contests").join(name))?;
+    let source_identity = crate::names::ProblemIdentity::parse(&identity)
+        .map_err(|e| Error::Workspace(e.to_string()))?;
+    let source = guard.check_path(crate::workspace::layout::contest(
+        &workspace,
+        &source_identity,
+    )?)?;
     let expected = storage::source_object(&workspace, &source).map_err(|e| io(&source, e))?;
     drop(guard);
     // No root is acquired or written until all member and contest plans succeed.

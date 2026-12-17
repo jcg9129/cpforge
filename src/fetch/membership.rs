@@ -37,8 +37,14 @@ pub(super) fn edit(
     out
 }
 
-fn check(doc: &DocumentMut, identity: &ContestIdentity) -> Result<(), String> {
-    crate::add::check_contest(doc, identity.directory())?;
+fn check(
+    doc: &DocumentMut,
+    identity: &ContestIdentity,
+    root: &std::path::Path,
+) -> Result<(), String> {
+    let dir = crate::workspace::layout::by_key(root, "contests", identity.directory().as_str())
+        .map_err(|e| e.to_string())?;
+    crate::add::check_contest(doc, root, &dir)?;
     if doc
         .get("contest")
         .and_then(|t| t.get("id"))
@@ -59,10 +65,8 @@ fn committed(guard: &WorkspaceGuard<'_>, member: &Member) -> Result<bool, String
     if resolution != Resolution::Exists {
         return Ok(false);
     }
-    let path = guard
-        .root()
-        .join("problems")
-        .join(remote.directory().as_str())
+    let path = crate::workspace::layout::problem(guard.root(), &identity)
+        .map_err(|e| e.to_string())?
         .join("problem.toml");
     Ok(matches!(storage::read_user_record(&path, 1, |doc| {
         crate::workspace_files::check_problem(doc)?;
@@ -86,10 +90,16 @@ fn apply(
             admitted.push(*member);
         }
     }
+    let target =
+        crate::workspace::layout::by_key(guard.root(), "contests", identity.directory().as_str())
+            .map_err(|e| e.to_string())?;
     let contests = guard
-        .create_dir_all("contests")
+        .create_dir_all(target.parent().expect("contest parent"))
         .map_err(|e| e.to_string())?;
-    let name = identity.directory();
+    let component =
+        crate::names::Identifier::from_os_str(target.file_name().expect("contest name"))
+            .map_err(|e| e.to_string())?;
+    let name = &component;
     for entry in fs::read_dir(&contests).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         if names::collides_with_native(name.as_str(), &entry.file_name())
@@ -104,7 +114,7 @@ fn apply(
     let path = guard
         .check_path(directory.join("contest.toml"))
         .map_err(|e| e.to_string())?;
-    let record = storage::read_user_record(&path, 1, |doc| check(doc, &identity));
+    let record = storage::read_user_record(&path, 1, |doc| check(doc, &identity, guard.root()));
     if matches!(record, Record::Missing) {
         let mut doc = DocumentMut::new();
         doc["schema"] = value(1);
@@ -134,13 +144,13 @@ fn apply(
     let published = storage::edit_toml_replay(
         &guard,
         &path,
-        |doc| check(doc, &identity),
+        |doc| check(doc, &identity, guard.root()),
         |doc| {
             // Replay replaces findings from the earlier baseline.
             let mut notes = findings.borrow_mut();
             notes.clear();
             insert(doc, contest, &admitted, &mut notes)?;
-            check(doc, &identity)
+            check(doc, &identity, guard.root())
         },
     )
     .map_err(|e| e.to_string())?;

@@ -527,6 +527,12 @@ after attempts 1 and 2, and the persisted expiry term after attempt 3.
 - The cache holds page bodies locally only (design §7). Durable test bytes
   never depend on it (storage §5.8).
 
+Identity → key → location: adapters validate identities and preserve their
+keys independently of storage layout. Fetch uses the workspace mapping for
+publication, refetch and contest membership; `.cpforge/fetch/<key>/` and
+all recorded identity references remain unchanged. A site/native slash path
+is never a CLI problem reference (storage §5.7).
+
 ## 7. Canonical sample bytes
 
 The bytes the adapter hands to storage §5.8.1 for each sample input and
@@ -656,8 +662,10 @@ answer, published unchanged by fetch and read unchanged by comparators
   and fragment dropped; lowercase only):
   `/contests/<c>/tasks/<t>` → task; `/contests/<c>` and
   `/contests/<c>/tasks` → contest. Anything else → `unsupported`.
-- **Identity** `atcoder:<t>`, directory `atcoder-<t>`; contest
-  `atcoder:<c>`, directory `contests/atcoder-<c>`. Native grammar for `<t>`
+- **Identity** `atcoder:<t>`, key `atcoder-<t>`; contest
+  `atcoder:<c>`, key `atcoder-<c>`. Storage §2.1 maps identities to
+  workspace locations: flat `problems/atcoder-<t>` / `contests/atcoder-<c>`,
+  site `problems/atcoder/<t>` / `contests/atcoder/<c>`. Native grammar for `<t>`
   and `<c>`: `[a-z0-9][a-z0-9_-]{0,55}`.
 - **Canonical URL** of a task: `https://atcoder.jp/contests/<c>/tasks/<t>`
   with the contest of the request. A task fetched through another contest
@@ -708,7 +716,8 @@ answer, published unchanged by fetch and read unchanged by comparators
   `/problemset/view/<n>` → task; `/problemset` and `/problemset/list` →
   the problem list. Any other path, including every contest path, →
   `unsupported` (gate 2 supports the problemset only).
-- **Identity** `cses:<n>`, directory `cses-<n>`; native grammar
+- **Identity** `cses:<n>`, key `cses-<n>`; location
+  `problems/cses-<n>` (flat) or `problems/cses/<n>` (site); native grammar
   `[1-9][0-9]{0,6}`. Canonical URL `https://cses.fi/problemset/task/<n>`.
 - **Samples**: each example block (one or several numbered examples) is a
   sequence of labelled elements: an input label whose **next element

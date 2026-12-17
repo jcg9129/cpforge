@@ -166,7 +166,7 @@ impl Inspection<'_, '_> {
             }
             Err(error) => self.note(&sequence, format!("unreadable: {error}")),
         }
-        self.problems(config_path.clone());
+        self.problems(config_path.clone())?;
         self.contests()?;
         self.facts()?;
         self.runs();
@@ -238,16 +238,33 @@ impl Inspection<'_, '_> {
         }
     }
 
-    fn problems(&mut self, config_path: Option<PathBuf>) {
+    fn problems(&mut self, config_path: Option<PathBuf>) -> Result<(), Error> {
         let root = self.guard.root();
-        let parent = root.join("problems");
+        let layout = crate::workspace::layout::Layout::read(root)?;
         let mut spellings = BTreeMap::new();
-        for dir in self.entries(&parent) {
+        for dir in crate::workspace::layout::entries(root, "problems", layout)? {
+            if layout == crate::workspace::layout::Layout::Site
+                && crate::workspace::layout::problem_at(
+                    layout,
+                    dir.strip_prefix(root.join("problems"))
+                        .expect("entry under tree"),
+                )
+                .is_none()
+            {
+                self.note(&dir, "invalid group or native name for site layout; kept");
+                continue;
+            }
             if !self.directory(&dir) {
                 continue;
             }
             if let Some(name) = dir.file_name().and_then(|n| n.to_str()) {
-                if let Some(previous) = spellings.insert(names::collision_key(name), dir.clone()) {
+                if let Some(previous) = spellings.insert(
+                    (
+                        dir.parent().map(Path::to_path_buf),
+                        names::collision_key(name),
+                    ),
+                    dir.clone(),
+                ) {
                     self.note(
                         &dir,
                         format!("spelling collision with {}", previous.display()),
@@ -282,7 +299,7 @@ impl Inspection<'_, '_> {
             if let Some(id) = document["problem"]["id"].as_str() {
                 self.stress_failures(&dir, id);
                 let identity = ProblemIdentity::parse(id).expect("validated identity");
-                if dir.file_name() != Some(std::ffi::OsStr::new(identity.name().as_str())) {
+                if !crate::workspace::layout::bound(root, layout, &dir, &identity) {
                     self.note(
                         &path,
                         "IdentityMismatch: problem identity does not match directory; kept",
@@ -316,6 +333,7 @@ impl Inspection<'_, '_> {
                 self.note(&path, diagnostic);
             }
         }
+        Ok(())
     }
 
     fn stress_failures(&mut self, dir: &Path, identity: &str) {
@@ -340,14 +358,32 @@ impl Inspection<'_, '_> {
     }
 
     fn contests(&mut self) -> Result<(), Error> {
-        let parent = self.guard.root().join("contests");
+        let root = self.guard.root();
+        let layout = crate::workspace::layout::Layout::read(root)?;
         let mut spellings = BTreeMap::new();
-        for dir in self.entries(&parent) {
+        for dir in crate::workspace::layout::entries(root, "contests", layout)? {
+            if layout == crate::workspace::layout::Layout::Site
+                && crate::workspace::layout::problem_at(
+                    layout,
+                    dir.strip_prefix(root.join("contests"))
+                        .expect("entry under tree"),
+                )
+                .is_none()
+            {
+                self.note(&dir, "invalid group or native name for site layout; kept");
+                continue;
+            }
             if !self.directory(&dir) {
                 continue;
             }
             if let Some(name) = dir.file_name().and_then(|name| name.to_str()) {
-                if let Some(previous) = spellings.insert(names::collision_key(name), dir.clone()) {
+                if let Some(previous) = spellings.insert(
+                    (
+                        dir.parent().map(Path::to_path_buf),
+                        names::collision_key(name),
+                    ),
+                    dir.clone(),
+                ) {
                     self.note(
                         &dir,
                         format!("spelling collision with {}", previous.display()),
@@ -365,11 +401,11 @@ impl Inspection<'_, '_> {
             if let Err(reason) = crate::organisation::tags(document.get("tags")) {
                 self.note(&path, format!("invalid tags: {reason}; kept"));
             }
-            if let Some(name) = dir
+            if dir
                 .file_name()
-                .and_then(|name| Identifier::from_os_str(name).ok())
+                .is_some_and(|name| Identifier::from_os_str(name).is_ok())
             {
-                if let Err(error) = crate::selection::contest_binding(&document, &name) {
+                if let Err(error) = crate::selection::contest_binding_at(root, &dir, &document) {
                     self.note(&path, format!("{error}; kept"));
                     continue;
                 }
@@ -637,12 +673,8 @@ impl Inspection<'_, '_> {
             let check = |document: &DocumentMut| {
                 files::check_schema(document)?;
                 crate::add::contest_members(document)?;
-                let name = path
-                    .parent()
-                    .and_then(Path::file_name)
-                    .and_then(|name| Identifier::from_os_str(name).ok())
-                    .ok_or("invalid contest directory name")?;
-                crate::selection::contest_binding(document, &name)
+                let directory = path.parent().ok_or("invalid contest directory name")?;
+                crate::selection::contest_binding_at(self.guard.root(), directory, document)
             };
             let result = storage::edit_toml(self.guard, &path, check, |document| {
                 if let Some(members) = document
@@ -743,7 +775,7 @@ fn entries(guard: &WorkspaceGuard<'_>, dir: &Path) -> Result<Vec<PathBuf>, Error
 /// Only absence establishes deletion. Broken metadata, links, spelling
 /// collisions and newer schemas cannot authorize deleting references or facts.
 fn deleted(guard: &WorkspaceGuard<'_>, name: &Identifier) -> Result<bool, Error> {
-    let (resolution, _) = crate::selection::inspect_problem(guard.root(), name)?;
+    let (resolution, _, _) = crate::selection::inspect_problem_for(guard.root(), name, None)?;
     Ok(matches!(resolution, names::Resolution::Create))
 }
 

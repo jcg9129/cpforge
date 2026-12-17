@@ -2,6 +2,7 @@
 #![cfg(feature = "storage-test-hooks")]
 #[path = "support/isolated.rs"]
 mod isolated;
+mod layout_support;
 #[path = "support/local_days.rs"]
 mod local_days;
 mod storage_support;
@@ -22,8 +23,14 @@ const BASE: &str = "schema = 1\n[problem]\nid = 'local:p'\n";
 struct Workspace(Directory);
 impl Workspace {
     fn new() -> Self {
+        Self::with_layout("flat")
+    }
+    fn with_layout(layout: &str) -> Self {
         let workspace = Self(Directory::new());
-        workspace.write("cpforge.toml", "schema = 1\n");
+        workspace.write(
+            "cpforge.toml",
+            format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+        );
         workspace.write("user.toml", "schema = 1\n");
         workspace.write("problems/p/problem.toml", BASE);
         // Bootstrap before taking byte-for-byte workspace snapshots.
@@ -31,7 +38,7 @@ impl Workspace {
         workspace
     }
     fn path(&self, path: &str) -> PathBuf {
-        self.0.path(path)
+        layout_support::path(&self.0.0, path)
     }
     fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
         let path = self.path(path);
@@ -3143,5 +3150,47 @@ fn isolated_notes_json_broken_stdout() {
             assert!(!w.path("problems/p/notes.md").exists());
             assert_eq!(snapshot(&w.0.0), before);
         }
+    }
+}
+
+#[test]
+fn both_layouts_scan_tag_search_and_report_actual_finding_paths() {
+    for layout in ["flat", "site"] {
+        let w = Workspace::with_layout(layout);
+        w.write(
+            "problems/atcoder-abc086_a/problem.toml",
+            "schema=1\n[problem]\nid='atcoder:abc086_a'\n",
+        );
+        w.write("problems/p/notes.md", "needle in local notes\n");
+        w.write("contests/c/contest.toml", "schema=1\n[[problem]]\nid='local:p'\nlabel='A'\n[[problem]]\nid='atcoder:abc086_a'\nlabel='B'\n");
+        w.run(&["tag", "contest:c", "practice"], 0);
+        w.run(&["tag", "c/A", "practice"], 0);
+        let listing = w.unchanged(&["ls", "--contest", "c", "--json"], 0);
+        assert_eq!(problem_ids(&listing, true), ["atcoder:abc086_a", "local:p"]);
+        let hits = search_doc(&w, &["needle", "--no-archives", "--contest", "c"]);
+        assert_eq!(hit_ids(&hits), ["local:p"]);
+        w.write(
+            "problems/p/problem.toml",
+            "schema=1\n[problem]\nid='local:p'\nstatus=3\n",
+        );
+        let value = document(&w.unchanged(&["ls", "--json"], 0));
+        let path = value["invalid"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["field"] == "status")
+            .unwrap()["path"]["utf8"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            path,
+            if layout == "site" {
+                "problems/local/p/problem.toml"
+            } else {
+                "problems/p/problem.toml"
+            }
+        );
+        let fsck = w.run(&["fsck"], 0);
+        assert!(String::from_utf8_lossy(&fsck.stdout).contains(path));
     }
 }

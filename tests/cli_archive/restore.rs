@@ -79,34 +79,40 @@ fn history(f: &Fixture) {
 
 #[test]
 fn ordinary_restore_is_byte_identical_and_rerun_is_read_only() {
-    let f = Fixture::new();
-    f.write("problems/p/empty/.keep", b"");
-    let path = export(&f);
-    let payload = snapshot(&path.join("problem"));
-    let archive = snapshot(&f.archive.0);
-    remove_active(&f);
-    let (_, value) = output(command(&f, &path), 0);
-    assert_eq!(value["document"], "restore");
-    assert_eq!(value["restored"][0]["problem"], "local:p");
-    assert!(
-        !value["findings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v == "submit_not_restored")
-    );
-    assert_eq!(snapshot(&f.path("problems/p")), payload);
-    assert_eq!(snapshot(&f.archive.0), archive);
-    empty_transactions(&f);
-    let out = f.unchanged(command(&f, &path), 0);
-    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(
-        value["findings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v == "already_restored")
-    );
+    for layout in ["flat", "site"] {
+        for (key, identity) in [("p", "local:p"), ("atcoder-abc400_a", "atcoder:abc400_a")] {
+            let f = Fixture::with_layout(key, identity, layout);
+            f.write("problems/p/empty/.keep", b"");
+            let path = export(&f);
+            let payload = snapshot(&path.join("problem"));
+            let archive = snapshot(&f.archive.0);
+            remove_active(&f);
+            let (_, value) = output(command(&f, &path), 0);
+            assert_eq!(value["document"], "restore");
+            assert_eq!(value["restored"][0]["problem"], identity);
+            assert_eq!(value["restored"][0]["dir"], key);
+            assert_eq!(read_manifest(&path)["dir"], key);
+            assert!(
+                !value["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == "submit_not_restored")
+            );
+            assert_eq!(snapshot(&f.path("problems/p")), payload);
+            assert_eq!(snapshot(&f.archive.0), archive);
+            empty_transactions(&f);
+            let out = f.unchanged(command(&f, &path), 0);
+            let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert!(
+                value["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == "already_restored")
+            );
+        }
+    }
 }
 
 #[test]
@@ -470,29 +476,31 @@ mod hooks {
 
     #[test]
     fn every_restore_kill_point_recovers_through_an_unrelated_locked_command() {
-        for point in [
-            "restore.journal",
-            "restore.staged",
-            "restore.published",
-            "restore.fetch_published",
-            "restore.finished",
-        ] {
-            let f = Fixture::new();
-            history(&f);
-            let path = export(&f);
-            remove_active(&f);
-            let payload = snapshot(&path.join("problem"));
-            let fetch = snapshot(&path.join("fetch"));
-            abort(command(&f, &path), point);
-            rule_r(&f);
-            let published = !["restore.journal", "restore.staged"].contains(&point);
-            assert_eq!(f.path("problems/p").exists(), published);
-            if published {
-                assert_eq!(snapshot(&f.path("problems/p")), payload);
-                assert_eq!(snapshot(&f.path(".cpforge/fetch/p")), fetch);
+        for layout in ["flat", "site"] {
+            for point in [
+                "restore.journal",
+                "restore.staged",
+                "restore.published",
+                "restore.fetch_published",
+                "restore.finished",
+            ] {
+                let f = Fixture::with_layout("p", "local:p", layout);
+                history(&f);
+                let path = export(&f);
+                remove_active(&f);
+                let payload = snapshot(&path.join("problem"));
+                let fetch = snapshot(&path.join("fetch"));
+                abort(command(&f, &path), point);
+                rule_r(&f);
+                let published = !["restore.journal", "restore.staged"].contains(&point);
+                assert_eq!(f.path("problems/p").exists(), published);
+                if published {
+                    assert_eq!(snapshot(&f.path("problems/p")), payload);
+                    assert_eq!(snapshot(&f.path(".cpforge/fetch/p")), fetch);
+                }
+                empty_transactions(&f);
+                output(command(&f, &path), 0);
             }
-            empty_transactions(&f);
-            output(command(&f, &path), 0);
         }
     }
 

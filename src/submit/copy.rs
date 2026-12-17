@@ -43,7 +43,7 @@ impl Outcome {
 pub(crate) fn run(selected: &Selected, target: &TargetPlan) -> Result<Outcome, Error> {
     let lock = WorkspaceLock::new(&selected.root)?;
     let guard = lock.acquire("submit-prep")?;
-    let name = selected.dir.file_name().expect("selected problem name");
+    let name = selected.identity.name().as_str();
     let parent = guard.check_path(Path::new(".cpforge").join("submit").join(name))?;
     let current = parent.join("current");
     guard.check_path(&current)?;

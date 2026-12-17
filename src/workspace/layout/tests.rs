@@ -1,0 +1,429 @@
+use super::*;
+use crate::selection::{self, SelectionError, Source};
+use crate::storage::{WorkspaceLock, fetch::engine::ParsedProblem};
+
+#[derive(Debug)]
+struct Directory(PathBuf);
+impl Directory {
+    fn new(layout: Layout) -> Self {
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "cpforge-layout-{:032x}",
+            u128::from_le_bytes(random)
+        ));
+        fs::create_dir(&path).unwrap();
+        let directory = Self(storage::paths::plain(&fs::canonicalize(path).unwrap()));
+        directory.write(
+            Path::new("cpforge.toml"),
+            match layout {
+                Layout::Flat => "schema = 1\n",
+                Layout::Site => "schema = 1\n[workspace]\nlayout = 'site'\n",
+            },
+        );
+        directory
+    }
+    fn write(&self, relative: &Path, text: &str) {
+        let path = self.0.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    fn problem(&self, layout: Layout, id: &str) -> PathBuf {
+        let identity = ProblemIdentity::parse(id).unwrap();
+        let path = problem_dir(&self.0, layout, &identity);
+        self.write(
+            &path.join("problem.toml"),
+            &format!("schema=1\n[problem]\nid='{id}'\n"),
+        );
+        fs::create_dir(path.join("nested")).unwrap();
+        path
+    }
+}
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn mapping_and_inverse_preserve_keys() {
+    for (text, flat, site) in [
+        ("local:two-sum", "two-sum", ["local", "two-sum"]),
+        (
+            "local:atcoder-abc086_a",
+            "atcoder-abc086_a",
+            ["local", "atcoder-abc086_a"],
+        ),
+        (
+            "atcoder:abc086_a",
+            "atcoder-abc086_a",
+            ["atcoder", "abc086_a"],
+        ),
+        ("cses:1068", "cses-1068", ["cses", "1068"]),
+    ] {
+        let identity = ProblemIdentity::parse(text).unwrap();
+        assert_eq!(identity.name().as_str(), flat);
+        for layout in [Layout::Flat, Layout::Site] {
+            let relative = if layout == Layout::Flat {
+                PathBuf::from(flat)
+            } else {
+                site.iter().collect()
+            };
+            assert_eq!(
+                problem_dir(Path::new("root"), layout, &identity),
+                Path::new("root").join("problems").join(&relative)
+            );
+            assert_eq!(
+                contest_dir(Path::new("root"), layout, &identity),
+                Path::new("root").join("contests").join(&relative)
+            );
+            if layout == Layout::Site {
+                assert_eq!(problem_at(layout, &relative), Some(identity.clone()));
+            } else {
+                assert_eq!(
+                    problem_at(layout, &relative).unwrap().name(),
+                    identity.name()
+                );
+            }
+        }
+    }
+    for parts in [
+        &[][..],
+        &["local"][..],
+        &["other", "p"][..],
+        &["atcoder", "ABC086_A"][..],
+        &["cses", "01"][..],
+        &["local", "p", "nested"][..],
+        &["..", "p"][..],
+    ] {
+        let path = parts.iter().collect::<PathBuf>();
+        assert!(problem_at(Layout::Site, &path).is_none(), "{path:?}");
+    }
+}
+
+#[test]
+fn binding_and_cwd_use_the_whole_location() {
+    for layout in [Layout::Flat, Layout::Site] {
+        let directory = Directory::new(layout);
+        let root = &directory.0;
+        let saved = directory.problem(layout, "local:saved");
+        directory.write(
+            &Path::new(".cpforge").join("state.toml"),
+            "schema=1\ncurrent_problem='local:saved'\n",
+        );
+        for id in ["local:p", "atcoder:abc086_a", "cses:1068"] {
+            let path = directory.problem(layout, id);
+            for cwd in [&path, &path.join("nested")] {
+                let selected = selection::resolve(root, cwd, None).unwrap();
+                assert_eq!(selected.identity.to_string(), id);
+                assert_eq!(selected.dir, path);
+                assert_eq!(selected.source, Source::Cwd);
+            }
+            let selected = selection::resolve(root, path.parent().unwrap(), None).unwrap();
+            assert_eq!(selected.dir, saved);
+            assert_eq!(selected.source, Source::Saved);
+            let key = ProblemIdentity::parse(id).unwrap().name().to_string();
+            assert_eq!(selection::lookup(root, &key).unwrap().dir, path);
+            fs::write(path.join("problem.toml"), "[problem]\nid='local:wrong'\n").unwrap();
+            assert!(matches!(
+                selection::lookup(root, id),
+                Err(SelectionError::Collision {
+                    reason: crate::names::CollisionReason::IdentityMismatch,
+                    ..
+                })
+            ));
+        }
+        for cwd in [root.clone(), root.join("problems")] {
+            assert_eq!(
+                selection::resolve(root, &cwd, None).unwrap().source,
+                Source::Saved
+            );
+        }
+    }
+}
+
+#[test]
+fn a_group_alone_never_selects_a_problem_and_other_layouts_do_not_resolve() {
+    let directory = Directory::new(Layout::Site);
+    let root = &directory.0;
+    fs::create_dir_all(root.join("problems").join("local")).unwrap();
+    assert!(matches!(
+        selection::resolve(root, &root.join("problems").join("local"), None),
+        Err(SelectionError::NoSelection)
+    ));
+    let flat = directory.problem(Layout::Flat, "local:p");
+    assert!(matches!(
+        selection::lookup(root, "p"),
+        Err(SelectionError::NotFound { .. })
+    ));
+    let (valid, findings) = crate::organisation_read::problems(root).unwrap();
+    assert!(valid.is_empty());
+    assert!(
+        findings
+            .iter()
+            .any(|s| s.path == flat.strip_prefix(root).unwrap())
+    );
+    let directory = Directory::new(Layout::Flat);
+    directory.problem(Layout::Site, "local:p");
+    assert!(matches!(
+        selection::lookup(&directory.0, "p"),
+        Err(SelectionError::NotFound { .. })
+    ));
+    assert!(
+        crate::organisation_read::problems(&directory.0)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+}
+
+#[test]
+fn inventories_scope_collisions_to_each_parent_and_keep_strays() {
+    let directory = Directory::new(Layout::Site);
+    directory.problem(Layout::Site, "local:abc086_a");
+    directory.problem(Layout::Site, "atcoder:abc086_a");
+    directory.problem(Layout::Site, "local:Case");
+    directory.write(
+        &Path::new("problems").join("stray").join("keep"),
+        "user file",
+    );
+    let (valid, findings) = crate::organisation_read::problems(&directory.0).unwrap();
+    assert_eq!(valid.len(), 3);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].path.ends_with("stray"));
+    assert!(selection::lookup(&directory.0, "local:abc086_a").is_ok());
+    assert!(selection::lookup(&directory.0, "atcoder:abc086_a").is_ok());
+    assert!(matches!(
+        selection::lookup(&directory.0, "local:case"),
+        Err(SelectionError::Collision {
+            reason: crate::names::CollisionReason::DifferentSpelling,
+            ..
+        })
+    ));
+    let directory = Directory::new(Layout::Site);
+    fs::create_dir_all(directory.0.join("problems").join("LOCAL")).unwrap();
+    assert!(
+        selection::lookup(&directory.0, "local:p")
+            .unwrap_err()
+            .to_string()
+            .contains("group spelling collision")
+    );
+}
+
+#[test]
+fn layout_reader_ignores_unrelated_configuration_and_snapshots_once() {
+    let directory = Directory::new(Layout::Site);
+    directory.problem(Layout::Site, "local:p");
+    directory.write(
+        Path::new("cpforge.toml"),
+        "schema=99\nunknown=true\n[workspace]\nlayout='site'\n",
+    );
+    assert!(selection::lookup(&directory.0, "local:p").is_ok());
+    {
+        let _scope = Scope::enter();
+        assert_eq!(Layout::read(&directory.0).unwrap(), Layout::Site);
+        directory.write(
+            Path::new("cpforge.toml"),
+            "schema=1\n[workspace]\nlayout='flat'\n",
+        );
+        assert_eq!(Layout::read(&directory.0).unwrap(), Layout::Site);
+    }
+    assert_eq!(Layout::read(&directory.0).unwrap(), Layout::Flat);
+    for value in ["'other'", "1", "true", "[]"] {
+        directory.write(
+            Path::new("cpforge.toml"),
+            &format!("[workspace]\nlayout={value}\n"),
+        );
+        assert!(Layout::read(&directory.0).is_err());
+        assert!(selection::resolve(&directory.0, &directory.0, None).is_err());
+    }
+}
+
+#[test]
+fn fetch_creation_refetch_and_temp_recovery_follow_layout() {
+    for layout in [Layout::Flat, Layout::Site] {
+        let directory = Directory::new(layout);
+        let lock = WorkspaceLock::new(&directory.0).unwrap();
+        let identity = ProblemIdentity::parse("cses:1068").unwrap();
+        let target = problem_dir(&directory.0, layout, &identity);
+        for _ in 0..2 {
+            let attempt = storage::fetch::engine::Attempt::prepare(
+                &lock,
+                "cses:1068",
+                "2026-11-23T10:15:00Z",
+            )
+            .unwrap();
+            let out = attempt.finish(
+                &lock,
+                Ok(Box::new(ParsedProblem {
+                    identity: "cses:1068".into(),
+                    url: "https://cses.fi/problemset/task/1068/".into(),
+                    title: Some("Weird Algorithm".into()),
+                    kind: Some("batch".into()),
+                    time_ms: Some(1000),
+                    memory_bytes: Some(512 << 20),
+                    samples: vec![[b"3\n".to_vec(), b"3 10 5 16 8 4 2 1\n".to_vec()]],
+                    fetched_at: "2026-11-23T10:15:00Z".into(),
+                })),
+                "2026-11-23T10:15:00Z",
+            );
+            assert!(
+                matches!(out.outcome.as_str(), "committed" | "unchanged"),
+                "{out:?}"
+            );
+            assert!(target.join("problem.toml").is_file());
+            assert!(target.join("tests").join("sample-1.ans").is_file());
+            assert!(
+                directory
+                    .0
+                    .join(".cpforge")
+                    .join("fetch")
+                    .join("cses-1068")
+                    .is_dir()
+            );
+        }
+        let temporary = format!(".cpf-tmp-{}", "a".repeat(32));
+        fs::write(target.join(&temporary), b"leftover").unwrap();
+        fs::write(target.join("tests").join(&temporary), b"leftover").unwrap();
+        let guard = lock.acquire("recover layout temporaries").unwrap();
+        assert!(
+            guard.recovery_warning().is_none(),
+            "{:?}",
+            guard.recovery_warning()
+        );
+        assert!(!target.join(&temporary).exists());
+        assert!(!target.join("tests").join(&temporary).exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn active_link_and_linked_group_use_mapped_paths() {
+    for layout in [Layout::Flat, Layout::Site] {
+        let directory = Directory::new(layout);
+        let target = directory.problem(layout, "atcoder:abc086_a");
+        let text = format!(
+            "[workspace]\nlayout='{}'\nactive='editor/active'\n",
+            if layout == Layout::Flat {
+                "flat"
+            } else {
+                "site"
+            }
+        );
+        directory.write(Path::new("cpforge.toml"), &text);
+        let lock = WorkspaceLock::new(&directory.0).unwrap();
+        let guard = lock.acquire("point active link").unwrap();
+        let identity = ProblemIdentity::parse("atcoder:abc086_a").unwrap();
+        crate::active_link::switch(&guard, &identity);
+        let link = directory.0.join("editor").join("active");
+        let expected = Path::new("..").join(target.strip_prefix(&directory.0).unwrap());
+        assert_eq!(fs::read_link(&link).unwrap(), expected);
+        crate::active_link::remove_matching(&guard, &identity).unwrap();
+        assert!(!link.exists());
+    }
+    let directory = Directory::new(Layout::Site);
+    fs::create_dir(directory.0.join("problems")).unwrap();
+    std::os::unix::fs::symlink("..", directory.0.join("problems").join("local")).unwrap();
+    assert!(selection::lookup(&directory.0, "local:p").is_err());
+    let (valid, findings) = crate::organisation_read::problems(&directory.0).unwrap();
+    assert!(valid.is_empty());
+    assert_eq!(findings.len(), 1);
+}
+
+#[test]
+fn contest_binding_uses_layout_and_local_remote_shaped_keys_stay_local() {
+    for layout in [Layout::Flat, Layout::Site] {
+        let directory = Directory::new(layout);
+        let problem = directory.problem(layout, "local:p");
+        for id in ["local:round", "atcoder:abc086"] {
+            let identity = ProblemIdentity::parse(id).unwrap();
+            let target = contest_dir(&directory.0, layout, &identity);
+            let header = match &identity {
+                ProblemIdentity::Local(_) => String::new(),
+                ProblemIdentity::Remote(_) => format!("[contest]\nid='{id}'\n"),
+            };
+            directory.write(
+                &target.join("contest.toml"),
+                &format!("schema=1\n{header}[[problem]]\nid='local:p'\nlabel='A'\n"),
+            );
+            assert_eq!(
+                selection::lookup(&directory.0, &format!("{}/A", identity.name()))
+                    .unwrap()
+                    .dir,
+                problem
+            );
+            let other = if layout == Layout::Flat {
+                Layout::Site
+            } else {
+                Layout::Flat
+            };
+            assert!(
+                selection::contest_binding_at(
+                    &directory.0,
+                    &contest_dir(&directory.0, other, &identity),
+                    &selection::read_contest(&directory.0, identity.name().as_str()).unwrap()
+                )
+                .is_err()
+            );
+        }
+    }
+    let directory = Directory::new(Layout::Site);
+    let identity = ProblemIdentity::parse("local:atcoder-abc086").unwrap();
+    let target = contest_dir(&directory.0, Layout::Site, &identity);
+    directory.write(&target.join("contest.toml"), "schema=1\n");
+    assert_eq!(
+        selection::lookup_contest(&directory.0, "atcoder-abc086")
+            .unwrap()
+            .0,
+        target
+    );
+    let target = directory.problem(Layout::Site, "local:atcoder-abc086_a");
+    assert_eq!(
+        selection::lookup(&directory.0, "atcoder-abc086_a")
+            .unwrap()
+            .dir,
+        target
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn invalid_native_cwd_name_does_not_fall_back_to_saved_selection() {
+    use std::os::unix::ffi::OsStringExt;
+    let directory = Directory::new(Layout::Site);
+    directory.problem(Layout::Site, "local:saved");
+    directory.write(
+        &Path::new(".cpforge").join("state.toml"),
+        "schema=1\ncurrent_problem='local:saved'\n",
+    );
+    let cwd = directory
+        .0
+        .join("problems")
+        .join("local")
+        .join(std::ffi::OsString::from_vec(vec![b'p', 0xff]));
+    fs::create_dir(&cwd).unwrap();
+    assert!(matches!(
+        selection::resolve(&directory.0, &cwd, None),
+        Err(SelectionError::Context {
+            source: Source::Cwd,
+            ..
+        })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_workspace_marker_still_selects_the_layout() {
+    let directory = Directory::new(Layout::Site);
+    let target = directory.problem(Layout::Site, "local:p");
+    fs::rename(
+        directory.0.join("cpforge.toml"),
+        directory.0.join("workspace-config.toml"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("workspace-config.toml", directory.0.join("cpforge.toml")).unwrap();
+    assert_eq!(
+        selection::lookup(&directory.0, "local:p").unwrap().dir,
+        target
+    );
+}

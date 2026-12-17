@@ -41,8 +41,22 @@ cpf switch <reference>
 cpf edit [<problem>] [--path]
 ```
 
-`init` initialises an existing directory (default `.`). `add` creates
-`problems/<name>` with identity `local:<name>`; `--language` records the
+`init` initialises an existing directory (default `.`), currently without
+a layout key (flat). Existing configuration is preserved. A workspace may
+opt into real site folders in its `cpforge.toml`:
+
+```toml
+[workspace]
+layout = "site"
+```
+
+Only the workspace file may set `layout`; absent or `"flat"` keeps the flat
+layout. Set it in an empty workspace: changing it never moves files, and
+entries in the other layout are findings. `cpf config show` displays the
+value. `cpf layout` and a new-workspace site default are planned together.
+
+`add` creates `problems/<name>` (flat) or `problems/local/<name>` (site)
+with identity `local:<name>`; `--language` records the
 language and selects its configured template. Omitted language uses the
 effective default when available; a source is created only with a template.
 `--contest` also registers contest membership; `--label` requires it and
@@ -66,7 +80,8 @@ active = "active"
 ```
 
 After `cpf switch sum`, edit `active/main.cpp`; after `cpf switch other`, that
-same path edits `problems/other/main.cpp`. Files stay in `problems/<name>/`.
+same path edits the mapped `other` problem. Files stay in their real
+problem directory; the link's relative target follows the workspace layout.
 `cd active && cpf test` also selects that real problem; an already running watch
 keeps its original problem. Review or write the ignore entry with `cpf gitignore`
 or `cpf gitignore --write`.
@@ -440,7 +455,6 @@ answer comparison.
 
 Cancellation exits by the signal on Unix (status 6 otherwise).
 
-
 # Terminal interface
 
 `cpf ui` opens a full-screen interface on stderr. Stdin and stderr must both
@@ -588,7 +602,6 @@ values use the latest retained test report and are unavailable before the first
 completed run. Retained reports supply group/subtask assignments and effective
 run deadlines. The UI does not infer verdicts or read internal workspace records.
 
-
 ## Watching tests
 
 `W` in Workspace or Problem toggles watching for the selected problem. `W` on
@@ -619,7 +632,6 @@ started mark its result `stale`; it remains marked until a rerun completes.
 Labels stay with retained results for the current UI session. Scan-size and
 I/O errors stop watching and appear in the footer. Quit stops and joins the
 poller as well as cleaning up the owned child.
-
 
 ## History, comparison and command palette
 
@@ -966,10 +978,12 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 - an AtCoder task URL (`https://atcoder.jp/contests/<c>/tasks/<t>`) or a
   CSES task URL (`https://cses.fi/problemset/task/<n>`): that problem,
   stored as `problems/atcoder-<t>` (`atcoder:<t>`) or `problems/cses-<n>`
+  in flat layout, `problems/atcoder/<t>` or `problems/cses/<n>` in site layout
   (`cses:<n>`);
 - an AtCoder contest URL (`/contests/<c>` or `/contests/<c>/tasks`): every
   task of the contest, then the contest record
-  `contests/atcoder-<c>/contest.toml`, which lists the members that are
+  `contests/atcoder-<c>/contest.toml` (flat) or
+  `contests/atcoder/<c>/contest.toml` (site), which lists the members that are
   committed (storage contract §5.8.13);
 - a CSES task URL with `--all-in-section`: every task of its problemset
   section, without a contest record.
@@ -1150,7 +1164,10 @@ Without an argument the problem is selected as for every other command
 (`--problem`, the current directory, then `cpf switch`). A name selects that
 problem; if no problem has that name, the contest of that name, whose members
 are shown in `contest.toml` order. `contest:<name>` always means the contest.
-`--all` shows every problem in `problems/`, by name.
+`--all` shows every problem in the selected layout, by name. Site scans
+visit group/native directories; a cwd directly in a group selects nothing.
+Local and remote identities, bare keys and contest/label references retain
+their syntax; `<site>/<native>` is not a problem reference.
 
 Filters (see "Filters" below) keep only the matching problems of that
 selection; filters without a selection mean `--all`. Without filters the
@@ -2034,7 +2051,8 @@ opened component by component.
 Restore validates the manifest before writing, then verifies each copied file's
 type, size and SHA-256 using no-follow opens. It reports links, special files
 and extra entries without reading them. Staged `problem.toml` and `tests.toml`
-are validated before publication. The problem is published as `problems/<dir>`
+are validated before publication. The problem is published at the location mapped from its restored identity
+under the destination workspace layout; `<dir>` remains a key
 and fetch history under `.cpforge/fetch/<dir>`, without overwriting an existing
 destination. Restore needs no `--apply`, runs no hooks, leaves selection alone
 and keeps the snapshot. `--json` writes one `restore` document; refusals write
@@ -2176,6 +2194,8 @@ cpf gitignore [--write]
 # optional: .cpforge/fetch/
 # optional: problems/*/stress/failures/
 ```
+
+Site layout additionally suggests `# optional: problems/*/*/stress/failures/`.
 
 Run facts are optional: commit them to share "last completed run" results.
 Fetch records are optional too: they record which test files were

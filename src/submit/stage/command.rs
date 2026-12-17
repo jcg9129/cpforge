@@ -169,12 +169,7 @@ pub(crate) fn run(
         None
     };
     let presentation = ReportPresentation {
-        problem_name: selected
-            .dir
-            .file_name()
-            .expect("problem")
-            .to_string_lossy()
-            .into_owned(),
+        problem_name: selected.identity.name().to_string(),
         problem_kind: loaded
             .problem_kind()
             .map_err(super::super::config_error)?
@@ -215,12 +210,7 @@ pub(crate) fn run(
             Some((
                 problem,
                 ReportPresentation {
-                    problem_name: selected
-                        .dir
-                        .file_name()
-                        .expect("problem")
-                        .to_string_lossy()
-                        .into_owned(),
+                    problem_name: selected.identity.name().to_string(),
                     problem_kind: loaded
                         .problem_kind()
                         .map_err(super::super::config_error)?
@@ -422,7 +412,7 @@ pub(crate) fn run(
             .root
             .join(".cpforge")
             .join("submit")
-            .join(selected.dir.file_name().expect("problem")),
+            .join(selected.identity.name().as_str()),
         requested,
         probe_succeeded: submit.version.is_none(),
         infrastructure: false,

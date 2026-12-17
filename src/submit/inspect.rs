@@ -38,10 +38,12 @@ pub(crate) fn status(
         ..Status::default()
     };
     let check = || -> Result<Option<super::records::Stored>, String> {
-        let parent = root
-            .join(".cpforge")
-            .join("submit")
-            .join(problem.file_name().expect("problem name"));
+        let parent = root.join(".cpforge").join("submit").join(
+            crate::names::ProblemIdentity::parse(identity)
+                .map_err(|e| e.to_string())?
+                .name()
+                .as_str(),
+        );
         let path = storage::checked_path(root, &parent.join("current"), false)
             .map_err(|e| e.to_string())?;
         let id = match read_current(&path) {
@@ -204,15 +206,12 @@ pub(crate) fn inspect(
             note(&mut output, &parent, "unexpected entry; kept");
             continue;
         }
-        let problem = guard
-            .root()
-            .join("problems")
-            .join(parent.file_name().expect("submission parent"));
-        let identity = crate::selection::record_result(storage::read_user_record(
-            problem.join("problem.toml"),
-            1,
-            crate::selection::problem_identity,
-        ));
+        let key = parent
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let identity =
+            crate::selection::lookup(guard.root(), key).map(|problem| problem.identity.to_string());
         if clean.is_none() && identity.is_err() {
             note(&mut output, &parent, "orphan submission tree");
         }

@@ -35,7 +35,8 @@ pub(super) fn build(
     hashes: &[[String; 2]],
     out: &mut Outcome,
 ) -> Result<Option<Plan>> {
-    let directory = guard.root().join("problems").join(attempt.name.as_str());
+    let directory =
+        crate::workspace::layout::by_key(guard.root(), "problems", attempt.name.as_str())?;
     let path = directory.join("tests.toml");
     let bytes = record_bytes(&path)?;
     require_base(bytes.as_deref(), &attempt.bases.catalog)?;

@@ -43,6 +43,10 @@ Also implemented:
 - Remote problem identities, tags, workflow status, notes, `cpf ls` with
   filters, `cpf ls --archived`, and `cpf search` across a workspace and
   archive roots, including `--root`.
+- Real per-site workspace folders alongside the compatible flat layout:
+  `[workspace] layout = "site"` in an empty workspace opts in. Selection,
+  cwd discovery, scans, add/fetch/restore, archives, reports and active links
+  use the mapping; durable keys and references stay unchanged.
 - Fetching from AtCoder (problems and contests) and the CSES problemset
   (tasks and sections), with offline HTTP caching, JSON output, history and
   status. Per-host request spacing and cooldowns are shared across `cpf`
@@ -127,3 +131,8 @@ No release date is set.
 
 Evidence for the supervisor on each platform is in the
 [runtime decision record](docs/decisions/runtime.md).
+
+Planned workspace layout follow-up: default new workspaces to site folders
+and add `cpf layout [site|flat] [--apply]` for dry-run plans and journaled
+same-filesystem problem/contest renames. Existing workspaces stay flat until
+explicitly migrated; cross-layout recovery ships with that command.

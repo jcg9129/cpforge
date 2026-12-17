@@ -2096,3 +2096,36 @@ fn active_workspace_path_is_phase_one_validated_and_workspace_only() {
         );
     }
 }
+
+#[test]
+fn workspace_layout_is_validated_only_in_layer_two() {
+    for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        for layout in ["flat", "site"] {
+            valid(&raw(&format!("[workspace]\nlayout='{layout}'\n"), platform));
+        }
+        for value in ["'other'", "'SITE'", "1", "true", "[]", "{}"] {
+            let layer = raw(&format!("[workspace]\nlayout={value}\n"), platform);
+            assert!(!layer.diagnostics.is_empty(), "{value}: {layer:?}");
+            assert_eq!(layer.diagnostics[0].origin.key_path, "workspace.layout");
+        }
+        for kind in [
+            LayerKind::DefaultUser,
+            LayerKind::OverrideUser,
+            LayerKind::Problem,
+        ] {
+            let text = if kind == LayerKind::Problem {
+                "[problem]\nid='local:p'\n[config.workspace]\nlayout='site'\n"
+            } else {
+                "[workspace]\nlayout='site'\n"
+            };
+            let layer = parse(text.as_bytes(), &source(kind, platform), &env(), platform);
+            assert!(!layer.diagnostics.is_empty(), "{kind:?}: {layer:?}");
+        }
+        for text in [
+            "[workspace.linux]\nlayout='site'\n",
+            "[languages.cpp.workspace]\nlayout='site'\n",
+        ] {
+            assert!(!raw(text, platform).diagnostics.is_empty());
+        }
+    }
+}

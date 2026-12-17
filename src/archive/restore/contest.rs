@@ -124,7 +124,17 @@ pub(super) fn validate_metadata(source: &Source, bytes: &[u8]) -> Result<(), Err
     .map_err(|e| invalid(e.to_string()))?;
     let dir = source.manifest["dir"].as_str().expect("dir");
     let name = Identifier::new(dir).map_err(|e| invalid(e.to_string()))?;
-    selection::contest_binding(&doc, &name).map_err(invalid)?;
+    if let Some(id) = doc
+        .get("contest")
+        .and_then(|c| c.get("id"))
+        .and_then(Item::as_str)
+    {
+        let identity =
+            crate::names::ContestIdentity::parse(id).map_err(|e| invalid(e.to_string()))?;
+        if identity.directory() != &name {
+            return Err(invalid("IdentityMismatch: contest key".into()));
+        }
+    }
     if doc
         .get("contest")
         .is_some_and(|c| c.get("id").and_then(Item::as_str) != source.manifest["identity"].as_str())
@@ -207,14 +217,19 @@ fn verify_payload(source: &Source) -> Result<(), Error> {
 }
 
 fn already_contest(guard: &WorkspaceGuard<'_>, source: &Source) -> Result<bool, Error> {
-    let dir = source.manifest["dir"].as_str().expect("dir");
-    let target = guard.check_path(guard.root().join("contests").join(dir))?;
+    let identity = ProblemIdentity::parse(source.manifest["identity"].as_str().expect("identity"))
+        .map_err(|e| Error::Workspace(e.to_string()))?;
+    let target = guard.check_path(crate::workspace::layout::contest(guard.root(), &identity)?)?;
+    let component = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("mapped contest name");
     let parent = target.parent().expect("contest parent");
     let mut exists = false;
     for path in list(parent)? {
         let name = path.file_name().expect("entry name");
-        if crate::names::collides_with_native(dir, name) {
-            if name != std::ffi::OsStr::new(dir) {
+        if crate::names::collides_with_native(component, name) {
+            if name != std::ffi::OsStr::new(component) {
                 return Err(Error::Workspace(format!(
                     "identity_conflict: {}",
                     path.display()

@@ -1411,3 +1411,34 @@ fn shrink_report_and_events_have_bounded_separate_identities() {
         include_bytes!("fixtures/shrink_events.json")
     );
 }
+
+#[test]
+fn problem_location_changes_without_changing_the_key_or_report_shape() {
+    for (identity, name, dir) in [
+        (
+            "atcoder:abc400_a".to_owned(),
+            "atcoder-abc400_a".to_owned(),
+            "problems/atcoder/abc400_a".to_owned(),
+        ),
+        (
+            format!("local:{}", "x".repeat(64)),
+            "x".repeat(64),
+            format!("problems/local/{}", "x".repeat(64)),
+        ),
+    ] {
+        let mut report = passing();
+        let problem = report.details.problem.as_mut().unwrap();
+        problem.identity = identity.clone();
+        problem.name = name.clone();
+        problem.dir = dir.split('/').collect();
+        report.problem = Some(crate::exec::ProblemBinding {
+            dir: dir.split('/').collect(),
+            id: identity.clone(),
+        });
+        let bytes = encode_report_data(&report).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["problem"]["identity"], identity);
+        assert_eq!(value["problem"]["name"], name);
+        assert_eq!(value["problem"]["dir"], dir);
+    }
+}

@@ -64,7 +64,11 @@ pub(crate) fn reconcile(guard: &WorkspaceGuard<'_>, name: &Identifier) -> Result
     }
     let committed =
         marker.ok_or_else(|| Failure::from("fetch_incomplete:undetermined".to_owned()))?;
-    let present = journal.present(&guard.root().join("problems").join(name.as_str()));
+    let present = journal.present(&crate::workspace::layout::by_key(
+        guard.root(),
+        "problems",
+        name.as_str(),
+    )?);
     let mut out = Outcome::new("committed");
     let committed = committed
         || (!journal.create

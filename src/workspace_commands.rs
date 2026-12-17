@@ -40,14 +40,14 @@ pub(crate) fn gitignore(write: bool) -> Result<ExitCode, Error> {
             crate::stderrln!("cpf: warning: {warning}");
         }
     } else {
-        print_bytes(&ignore_patterns(&root))?;
+        print_bytes(&ignore_patterns(&root)?)?;
     }
     Ok(ExitCode::Success)
 }
 
 pub(crate) fn write_gitignore(guard: &WorkspaceGuard<'_>) -> Result<storage::Published, Error> {
     let path = guard.check_path(".gitignore")?;
-    let patterns = ignore_patterns(guard.root());
+    let patterns = ignore_patterns(guard.root())?;
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let block = ignore_block(&[], &patterns).expect("empty file has no markers");
@@ -59,8 +59,11 @@ pub(crate) fn write_gitignore(guard: &WorkspaceGuard<'_>) -> Result<storage::Pub
     }
 }
 
-fn ignore_patterns(root: &Path) -> Vec<u8> {
+fn ignore_patterns(root: &Path) -> Result<Vec<u8>, Error> {
     let mut patterns = IGNORE_PATTERNS.as_bytes().to_vec();
+    if crate::workspace::layout::Layout::read(root)? == crate::workspace::layout::Layout::Site {
+        patterns.extend_from_slice(b"# optional: problems/*/*/stress/failures/\n");
+    }
     if let Some(active) = crate::active_link::configured(root) {
         patterns.push(b'/');
         let text = active
@@ -83,7 +86,7 @@ fn ignore_patterns(root: &Path) -> Vec<u8> {
         }
         patterns.push(b'\n');
     }
-    patterns
+    Ok(patterns)
 }
 
 fn ignore_block(bytes: &[u8], patterns: &[u8]) -> Result<Vec<u8>, &'static str> {

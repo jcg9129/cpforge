@@ -8,7 +8,6 @@ use toml_edit::{Array, DocumentMut, Item, TableLike, Value, value};
 
 use crate::config::{ConfigRequest, Environment, Severity, load_config};
 use crate::error::Error;
-use crate::names::Identifier;
 use crate::selection;
 use crate::storage::{self, EditError, WorkspaceLock, crash};
 use crate::workspace::find_root;
@@ -438,13 +437,9 @@ pub(crate) fn run(
     recovery_warnings(&guard);
     let contest = target.strip_prefix("contest:");
     let (path, expected) = if let Some(name) = contest {
-        let document = selection::read_contest(guard.root(), name)?;
+        let (directory, document) = selection::lookup_contest(guard.root(), name)?;
         (
-            guard
-                .root()
-                .join("contests")
-                .join(name)
-                .join("contest.toml"),
+            directory.join("contest.toml"),
             document
                 .get("contest")
                 .and_then(|table| table.get("id"))
@@ -464,7 +459,9 @@ pub(crate) fn run(
             if matches!(error, selection::SelectionError::NotFound { .. })
                 && !target.contains([':', '/'])
             {
-                let note = if guard.root().join("contests").join(target).is_dir() {
+                let note = if crate::workspace::layout::by_key(guard.root(), "contests", target)
+                    .is_ok_and(|p| p.is_dir())
+                {
                     "; a contest of that name exists; use contest:<name>"
                 } else {
                     ""
@@ -505,10 +502,11 @@ pub(crate) fn run(
             if actual != expected {
                 return Err("IdentityMismatch: target binding changed".into());
             }
-            if let Some(name) = contest {
-                selection::contest_binding(
+            if contest.is_some() {
+                selection::contest_binding_at(
+                    guard.root(),
+                    path.parent().expect("contest directory"),
                     document,
-                    &Identifier::new(name).map_err(|e| e.to_string())?,
                 )?;
             }
             Ok(())

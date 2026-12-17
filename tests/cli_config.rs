@@ -712,3 +712,24 @@ fn build_cache_policy_is_inspectable_and_check_never_creates_a_cache() {
     f.run(&["config", "check"], 7);
     assert!(!f.0.join(".cpforge").join("cache").exists());
 }
+
+#[test]
+fn workspace_layout_show_reports_default_and_workspace_origin() {
+    let f = Fixture::new(true);
+    let value = json(&f.run(&["config", "show", "--json"], 0));
+    assert_eq!(value["config"]["workspace"]["layout"], "flat");
+    for layout in ["site", "flat"] {
+        f.write(
+            "cpforge.toml",
+            &format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+        );
+        let value = json(&f.run(&["config", "show", "--json", "--origin"], 0));
+        assert_eq!(value["config"]["workspace"]["layout"], layout);
+        assert!(
+            String::from_utf8_lossy(&f.run(&["config", "show", "--origin"], 0).stdout)
+                .contains("workspace.layout")
+        );
+    }
+    f.write("cpforge.toml", "[workspace]\nlayout='other'\n");
+    f.run(&["config", "check"], 7);
+}

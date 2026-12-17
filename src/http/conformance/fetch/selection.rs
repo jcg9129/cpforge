@@ -116,59 +116,66 @@ fn assert_members_committed(root: &Directory, contest: &str) {
 #[test]
 fn replay_contest_and_section_fetch_members_in_enumeration_order() {
     run_test(move || async move {
-        for site in ["atcoder", "cses"] {
-            let root = Directory::new();
-            let (reference, enumeration, members) = enumeration(site, 4);
-            let mut exchanges = vec![enumeration];
-            exchanges.extend(members.iter().map(|(_, url)| member(url, 200)));
-            let out = fetch(&root, &reference, exchanges, &[]).await.unwrap();
-            assert_eq!(out.exit_code(), 0, "{out:?}");
-            assert_eq!(out.members, 4);
-            assert_eq!(out.problems.len(), 4);
-            let expected: Vec<_> = members
-                .iter()
-                .map(|(_, url)| {
-                    let Resolved::Problem(p) = sites::resolve(url).unwrap() else {
-                        unreachable!()
-                    };
-                    p.identity.to_string()
-                })
-                .collect();
-            assert_eq!(
-                out.problems
-                    .iter()
-                    .map(|p| p.identity.clone())
-                    .collect::<Vec<_>>(),
-                expected
-            );
-            assert!(
-                out.problems
-                    .iter()
-                    .all(|p| p.storage.outcome == "committed")
-            );
-            if site == "atcoder" {
-                assert_eq!(ids(&root, CONTEST), expected);
-                assert_members_committed(&root, CONTEST);
-                let doc = document(&root, CONTEST);
-                assert_eq!(doc["contest"]["id"].as_str(), Some("atcoder:abc400"));
-                assert_eq!(doc["contest"]["title"].as_str(), Some("Synthetic Contest"));
-            } else {
-                assert_eq!(out.kind, "problem_set");
-                assert_eq!(out.section.as_deref(), Some("Synthetic Section"));
-                assert!(out.identity.is_none());
-                assert!(!path(&root, "contests").exists());
-            }
-            for p in &out.problems {
-                let remote = crate::names::RemoteIdentity::parse(&p.identity).unwrap();
-                let base = format!("problems/{}", remote.directory());
-                assert_eq!(
-                    fs::read(path(&root, &format!("{base}/tests/sample-1.in"))).unwrap(),
-                    b"1 2\n"
+        for layout in ["flat", "site"] {
+            for site in ["atcoder", "cses"] {
+                let root = Directory::new();
+                write(
+                    &root,
+                    "cpforge.toml",
+                    format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
                 );
+                let (reference, enumeration, members) = enumeration(site, 4);
+                let mut exchanges = vec![enumeration];
+                exchanges.extend(members.iter().map(|(_, url)| member(url, 200)));
+                let out = fetch(&root, &reference, exchanges, &[]).await.unwrap();
+                assert_eq!(out.exit_code(), 0, "{out:?}");
+                assert_eq!(out.members, 4);
+                assert_eq!(out.problems.len(), 4);
+                let expected: Vec<_> = members
+                    .iter()
+                    .map(|(_, url)| {
+                        let Resolved::Problem(p) = sites::resolve(url).unwrap() else {
+                            unreachable!()
+                        };
+                        p.identity.to_string()
+                    })
+                    .collect();
                 assert_eq!(
-                    fs::read(path(&root, &format!("{base}/tests/sample-1.ans"))).unwrap(),
-                    b"3\n"
+                    out.problems
+                        .iter()
+                        .map(|p| p.identity.clone())
+                        .collect::<Vec<_>>(),
+                    expected
                 );
+                assert!(
+                    out.problems
+                        .iter()
+                        .all(|p| p.storage.outcome == "committed")
+                );
+                if site == "atcoder" {
+                    assert_eq!(ids(&root, CONTEST), expected);
+                    assert_members_committed(&root, CONTEST);
+                    let doc = document(&root, CONTEST);
+                    assert_eq!(doc["contest"]["id"].as_str(), Some("atcoder:abc400"));
+                    assert_eq!(doc["contest"]["title"].as_str(), Some("Synthetic Contest"));
+                } else {
+                    assert_eq!(out.kind, "problem_set");
+                    assert_eq!(out.section.as_deref(), Some("Synthetic Section"));
+                    assert!(out.identity.is_none());
+                    assert!(!path(&root, "contests").exists());
+                }
+                for p in &out.problems {
+                    let remote = crate::names::RemoteIdentity::parse(&p.identity).unwrap();
+                    let base = format!("problems/{}", remote.directory());
+                    assert_eq!(
+                        fs::read(path(&root, &format!("{base}/tests/sample-1.in"))).unwrap(),
+                        b"1 2\n"
+                    );
+                    assert_eq!(
+                        fs::read(path(&root, &format!("{base}/tests/sample-1.ans"))).unwrap(),
+                        b"3\n"
+                    );
+                }
             }
         }
     });

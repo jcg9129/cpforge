@@ -15,6 +15,16 @@ point to `storage.md`, `config.md`, `report.md` and
 MUST / MUST NOT / never are requirements. Numbers are *fixed* (not
 configurable) unless this contract names a configuration key.
 
+**Workspace keys and locations.** Storage §2.1 determines each problem and
+contest's directory. `<problem-dir>` and `<contest-dir>` below mean those
+mapped locations. Snapshot/journal/summary `dir` is always the durable key
+(local name or `<site>-<native>`), never a path; `origin.dir`, `--into` and
+`--as` retain key semantics. Snapshots do not encode a workspace layout.
+Restore computes the destination from the restored identity and the
+destination workspace's layout; fetch, submit and facts stores keep their
+key paths. Archive/restore work within either layout; workspace migration
+and its cross-layout recovery are deferred to storage §5.10.
+
 ## 1. Scope and guarantees
 
 - **Commands.** `cpf archive <target>` (plan by default, `--apply` to act),
@@ -78,7 +88,7 @@ configurable) unless this contract names a configuration key.
   `<txn>/fetch/`, `<txn>/submit/`, `<txn>/facts/` (§5.3).
 - **Object identity**: Unix device + inode, Windows volume serial + file
   index, read through a no-follow handle (as S §4.4 step 1), always paired
-  with the problem identity (or contest directory name) it was recorded
+  with the problem identity (or contest key) it was recorded
   for. Recovery acts on a path only when the object there has the recorded
   identity.
 - **Quarantine entry**: `.cpforge/quarantine/<txn>/` (§6.6).
@@ -124,12 +134,12 @@ retention_days = 30
 
 ### 3.2 Sources and walk
 
-The inventory of a problem `problems/<p>/` covers three trees, each walked
+The inventory of a problem `<problem-dir>/` covers three trees, each walked
 lock-free with the S §2 no-follow walker:
 
 | Tree | Path | Notes |
 |---|---|---|
-| `problem` | `problems/<p>/` | the whole directory |
+| `problem` | `<problem-dir>/` | the whole directory |
 | `fetch` | `.cpforge/fetch/<p>/` | history and status records (S §5.8.10); absent for local problems |
 | `submit` | `.cpforge/submit/<p>/` | submission versions (submission contract) when present |
 
@@ -137,7 +147,7 @@ Facts (`.cpforge/facts/<p>/`) and job directories are not inventoried: facts
 are removed at retirement (§5.3), job directories are left to pruning
 (S §6.3), and download areas (`.cpforge/downloads/`, keyed by fetch
 transaction, not by problem) are never touched: a fetch in its network
-phase finds the problem gone at its revalidation (S §5.8.4 step 2). A contest's inventory is `contests/<c>/` alone (tree `contest`).
+phase finds the problem gone at its revalidation (S §5.8.4 step 2). A contest's inventory is `<contest-dir>/` alone (tree `contest`).
 
 Entry rules, checked during the walk; any violation refuses the plan
 (exit 8) with every offending path listed, before anything is written:
@@ -237,7 +247,7 @@ above C (internal error, 70, impossible given the field limits of §4.4).
 - **Values**: `{site}` is the identity's site (`local` or the site
   grammar, S §2.1); `{problem_id}` the native part of the identity (for a
   local problem its name); `{contest_id}` the contest's native id (a local
-  contest: its directory name) and `{label}` the member's label, both only
+  contest: its key) and `{label}` the member's label, both only
   while archiving that contest (§5.6); `{contest_date_year}` a contest's
   start year, which no current adapter records. A value that is unavailable
   is an error (`layout_value_missing{placeholder}`, exit 7), never an empty
@@ -279,7 +289,7 @@ nothing written, exit 8 unless stated:
 The same step records the **references**: whether the saved selection names
 the problem; every contest directory whose `contest.toml` lists the
 identity (an unreadable, malformed or too-new `contest.toml` counts as
-listing it); the object identity of `problems/<p>/` and of each side tree;
+listing it); the object identity of `<problem-dir>/` and of each side tree;
 the fetch records present (names and hashes).
 
 **Lock-free**: the walk and hashing (§3.2), classes, keep and discard,
@@ -410,13 +420,13 @@ dedicated module.
 | `created_at` | `time` | start of the snapshot; equals the staged `archived_at` |
 | `cpf_version` | `ver` | |
 | `identity` | string | problem identity (S §2.1; ≤ 256 bytes, longer → the plan refuses `identity_too_long`) |
-| `dir` | `ident` | `problems/<dir>` it came from |
+| `dir` | `ident` | durable problem key; location is computed by storage §2.1 |
 | `layout` | `{template: string, values: [{name: token, value: string}; ≤5], path: string}` | the frozen expansion; `path` is root-relative with `/` |
 | `plan` | `hex64` | plan hash (§3.7) |
 | `profile` | `ident?` | |
 | `cleanup` | token | the mode the archive was applied with |
 | `contests` | `[{dir: ident, identity: string?, label: string?}; 64]` + `contests_dropped` | contests listing the problem at archive time, in directory order; `identity` ≤ 256 bytes (else `null`), `label` by the S §5.2 grammar (≤ 16) |
-| `source_object` | string | object identity of `problems/<p>/` (`unix:<dev>:<ino>` or `windows:<serial>:<index>`) |
+| `source_object` | string | object identity of `<problem-dir>/` (`unix:<dev>:<ino>` or `windows:<serial>:<index>`) |
 | `entries` | `[Entry; ≤10000]` | in tree order (`problem`, `fetch`, `submit`), each tree in path byte order, a directory before its contents |
 | `omissions` | `[{what: token, count: u32, bytes: u64}; ≤16]` | discarded classes, `submit` when omitted, `facts`, `runs`, `config_too_large` |
 | `externals` | `[External; ≤256]` + `externals_dropped` | §4.3 |
@@ -531,11 +541,11 @@ workspace lock (with leftover recovery) held from step 1 to step 7:
 
 | Step | Action | Crash point after it |
 |---|---|---|
-| 1 | Recheck: no job lease held or unprobeable; no fetch journal of `<p>`; `problems/<p>/` has the planned object identity and identity; no contest other than the one being archived lists it now. A failed recheck → no retirement, outcome `snapshot_only{reason}` (exit 9) | — |
+| 1 | Recheck: no job lease held or unprobeable; no fetch journal of `<p>`; `<problem-dir>/` has the planned object identity and identity; no contest other than the one being archived lists it now. A failed recheck → no retirement, outcome `snapshot_only{reason}` (exit 9) | — |
 | 2a | Create `.cpforge/archive/<txn>/`, create and lock its `lease` (`create_new`, S §6.2 primitive, as a download area, S §5.8.3) | `archive.txn_created` |
 | 2b | Publish `plan.json` no-clobber, synced (the plan's inventory: every entry's tree, path, kind, size, SHA-256, executable bit, object identity, class and decision; `archive_plan_inventory`, the §4.4 codec rules, at most 20 000 entries of at most 1 600 bytes, bound 1 MiB + 20 000 × 1 600) | `archive.plan_published` |
 | 2c | Publish `journal.toml` no-clobber, synced, with `phase = "retiring"` | `archive.journal_published` |
-| 3 | Rename `problems/<p>` → `.cpforge/archive/<txn>/retired` (same filesystem; Windows retries a sharing violation with the S §4.2 step 3 backoff); verify the object identity of `retired`; Unix: sync `problems/` and `<txn>/`. **Commit point B** | `archive.retired` |
+| 3 | Rename `<problem-dir>` → `.cpforge/archive/<txn>/retired` (same filesystem; Windows retries a sharing violation with the S §4.2 step 3 backoff); verify the object identity of `retired`; Unix: sync the mapped source parent and `<txn>/`. **Commit point B** | `archive.retired` |
 | 4 | For each present side tree in the order `fetch`, `submit`, `facts`: rename `.cpforge/<tree>/<p>` → `<txn>/<tree>` and verify its identity | `archive.side_retired#k` |
 | 5 | If `state.toml` is `valid` and `current_problem` is the identity: atomic replace with `schema = 1` only (S §5.7); reported `selection_cleared`. A `state.toml` that is not `valid` is left alone and reported `selection_unknown` | `archive.selection_cleared` |
 | 6 | Delete `<txn>/facts` with the no-follow walker (facts are derived records, S §6.5; a failure is retried by cleanup) | `archive.facts_removed` |
@@ -558,14 +568,14 @@ workspace lock (with leftover recovery) held from step 1 to step 7:
   the next locked operation rolls it forward (§6.7 rule R). The command
   reports `retirement_incomplete` (exit 9).
 - Contest directories (§5.6) use the same steps with `kind = "contest"`,
-  the tree `contests/<c>`, no side trees and no selection.
+  the tree `<contest-dir>`, no side trees and no selection.
 - Nothing edits any `contest.toml`: membership changes only through a
   contest archive, which retires the whole contest directory.
 
 | Killed after | State | Recovery (next locked operation, §6.7) |
 |---|---|---|
 | step 2a or 2b | transaction directory without `journal.toml` | **initialization leftover**: the directory is removed with the no-follow walker (no user file can be in it: the problem moves only at step 3, after the journal exists) |
-| step 2c, before step 3 | journal `retiring`, problem in place | **roll back**: `problems/<p>` has the recorded object identity and `retired` is absent → journal and transaction directory removed; outcome left: snapshot only |
+| step 2c, before step 3 | journal `retiring`, problem in place | **roll back**: `<problem-dir>` has the recorded object identity and `retired` is absent → journal and transaction directory removed; outcome left: snapshot only |
 | step 3 | problem in `<txn>/retired`, side trees in place, selection unchanged | **roll forward**: steps 4–7 |
 | each rename of step 4 | some side trees moved | roll forward the rest: a source path with the recorded identity is moved; an absent source with the target present is done; a source holding another object is left alone (reported) |
 | step 5 or 6 | selection cleared, facts present or deleted | roll forward |
@@ -666,11 +676,11 @@ contest is open, below).
 `cpf archive --resume --apply` resume an open contest run of that contest
 (a `contest_run` journal naming it) instead of planning anew, without
 applying `on_existing` again and without requiring the members to resolve.
-Per member, by identity: `problems/<dir>` holds the recorded `object` →
+Per member, by identity: its mapped problem directory holds the recorded `object` →
 retired now by §5.3 against the recorded snapshot (cleanup revalidates
-against it); `problems/<dir>` absent → already retired (its own transaction,
+against it); the mapped directory absent → already retired (its own transaction,
 if still open, is handled by §6.7) or removed by hand: nothing to do,
-reported `member_absent`; `problems/<dir>` holds another object → left
+reported `member_absent`; the mapped directory holds another object → left
 alone, reported `member_replaced`, and the contest directory is kept. The
 contest directory is retired only if it still holds its recorded object.
 Each resumed step is idempotent, so a kill at any of the crash points
@@ -720,8 +730,8 @@ Checked under the root lock at §5.2 step 2:
 ### 6.1 Principles
 
 Cleanup works only inside `.cpforge/archive/<txn>/`; it never looks at
-`problems/<p>` again. A path there that an editor creates after retirement
-(an editor saving to the old path recreates `problems/<p>/` without
+`<problem-dir>` again. A path there that an editor creates after retirement
+(an editor saving to the old path recreates `<problem-dir>/` without
 `problem.toml`) is reported by `cpf status` and `cpf fsck` and never
 removed. Cleanup runs under the transaction's lease, without the workspace
 lock, except for its last step.
@@ -1077,7 +1087,7 @@ in id order:
 For `retiring`: It renames only cpf's side trees, replaces `state.toml`
 and deletes facts; it never moves a user file (the problem directory either
 was moved by the live owner, commit point B, or the transaction is rolled
-back). If `retired` is absent and `problems/<p>` is absent or holds another
+back). If `retired` is absent and `<problem-dir>` is absent or holds another
 object, nothing is touched and the transaction is reported
 `incomplete{source_missing}` (only `--close` ends it). A `restore`
 transaction is decided by §7.3's table under the same rule.
@@ -1127,7 +1137,7 @@ a killed process (level 2). For power loss (level 3) cpf syncs, on Linux
 and macOS (macOS also `F_FULLFSYNC`, best effort): each snapshot file
 before publication, the staged directories bottom-up, the published
 snapshot's parent and new layout directories (S §4.3); the journal before
-commit point B, and `problems/` and `<txn>/` after it; `cleanup.json`
+commit point B, and the mapped source parent and `<txn>/` after it; `cleanup.json`
 before the first move; the directories touched by moves before the sweep;
 the quarantine record before the journal is removed. Windows flushes each
 written file before its rename and flushes no directory. Retirement never
@@ -1159,7 +1169,7 @@ The reader of §4.4 plus these checks, each an error naming the entry
 (`manifest_invalid{reason}`, 8), before anything is written:
 
 - `schema` supported, `document` and `kind` as expected; `snapshot` equals
-  the directory name; `identity` valid (S §2.1) and `dir` the directory its
+  the directory name; `identity` valid (S §2.1) and `dir` the key its
   identity derives (local: the name; remote: `<site>-<native>`);
 - every path relative, `/`-separated, without empty, `.` or `..`
   components; every component a portable component, valid UTF-8; absolute,
@@ -1184,17 +1194,17 @@ read; they are reported.
 | Step | Action | Crash point after it |
 |---|---|---|
 | 1 | Resolve and validate (§7.1, §7.2), lock-free | — |
-| 2 | Workspace lock (with recovery, held to step 7). Destination `problems/<d>` with `d` = `--into` or the manifest's `dir`. Both predicates below are evaluated first. The problem: the S §2.1 resolution must be "create", or `problems/<d>` already restored, else `identity_conflict{entry}` (8). The history (only when it is restored, i.e. without `--into`): `.cpforge/fetch/<d>/` absent → to be restored; history already restored → nothing to do; anything else → `fetch_records_present` (8). No open transaction names `d`. Both already restored → `already_restored`, exit 0, nothing written | — |
+| 2 | Workspace lock (with recovery, held to step 7). Destination is mapped from the restored identity using the workspace layout; `d` is the key (`--into` or the manifest's `dir`). Both predicates below are evaluated first. The problem: the S §2.1 resolution must be "create", or `<destination-problem-dir>` already restored, else `identity_conflict{entry}` (8). The history (only when it is restored, i.e. without `--into`): `.cpforge/fetch/<d>/` absent → to be restored; history already restored → nothing to do; anything else → `fetch_records_present` (8). No open transaction names `d`. Both already restored → `already_restored`, exit 0, nothing written | — |
 | 3 | Create `.cpforge/archive/<txn>/` and publish `journal.toml` (`kind = "restore"`, `phase = "staging"`, `dir`, snapshot id and path, manifest hash, `history` = whether history is restored) | `restore.journal` |
-| 4 | Unless already restored: stage `.cpforge/staging/<txn>/` from `problem/`: directories, then files copied and hashed (a mismatch → abort `snapshot_corrupt{path}`), executable bit applied on Unix (`0o777 & !umask`, else `0o666 & !umask`); the `--into` rewrite (§7.4) on the staged `problem.toml`; then **payload metadata validation** (below). When history is restored, copy `fetch/` into `<txn>/fetch/` the same way. Sync everything staged; replace the journal with `phase = "staged"`, the staged problem directory's object identity `problem_object` (or that of the already restored `problems/<d>`), and the history copy's object identity `history_object` | `restore.staged` |
-| 5 | Unless already restored: containment (§7.5) immediately before publication, then `publish_dir_noclobber` of `staging/<txn>` to `problems/<d>`. **Commit point** | `restore.published` |
+| 4 | Unless already restored: stage `.cpforge/staging/<txn>/` from `problem/`: directories, then files copied and hashed (a mismatch → abort `snapshot_corrupt{path}`), executable bit applied on Unix (`0o777 & !umask`, else `0o666 & !umask`); the `--into` rewrite (§7.4) on the staged `problem.toml`; then **payload metadata validation** (below). When history is restored, copy `fetch/` into `<txn>/fetch/` the same way. Sync everything staged; replace the journal with `phase = "staged"`, the staged problem directory's object identity `problem_object` (or that of the already restored `<destination-problem-dir>`), and the history copy's object identity `history_object` | `restore.staged` |
+| 5 | Unless already restored: containment (§7.5) immediately before publication, then `publish_dir_noclobber` of `staging/<txn>` to `<destination-problem-dir>`. **Commit point** | `restore.published` |
 | 6 | If history is restored: containment of `.cpforge/fetch/`, then `publish_dir_noclobber` of `<txn>/fetch` to `.cpforge/fetch/<d>` | `restore.fetch_published` |
 | 7 | Remove the journal, then the transaction directory | `restore.finished` |
 
 - **Payload metadata validation** (before publication): the staged
   `problem.toml` must classify `valid` (S §9) with a supported schema and
   its `[problem] id` must equal the manifest's `identity` (before an
-  `--into` rewrite) and, after any rewrite, be bound to `problems/<d>`
+  `--into` rewrite) and, after any rewrite, be bound to `<destination-problem-dir>`
   (S §2.1); the staged `tests.toml` must be absent or `valid`; any failure
   aborts (`payload_invalid{record, reason}`, 8), nothing published. For a
   contest tree: `contest.toml` `valid`, its `[contest] id` (if present)
@@ -1212,7 +1222,7 @@ read; they are reported.
   every fetch attempt, S §5.8.9, so its snapshot copy is not compared). A
   `journal.toml`, a snapshot history record with other bytes or missing, a
   later record of another identity, or any other entry is a conflict.
-- **Already restored**: `problems/<d>` is a directory bound to the target
+- **Already restored**: `<destination-problem-dir>` is a directory bound to the target
   identity whose files include every payload file of the snapshot's
   `problem/` tree with its hash (`source_sha256` excepted: `problem.toml`
   must equal the snapshot's payload bytes, or, under `--into`, the
@@ -1233,15 +1243,16 @@ read; they are reported.
 | Killed after | State | Recovery (rule R, §6.7) |
 |---|---|---|
 | step 3 | journal `staging`; staging may exist | staging removed by S §4.5 recovery first; then the transaction directory is removed (roll back) |
-| step 4 | journal `staged`, staging complete | not published (`problems/<d>` does not hold `problem_object`): roll back as above |
-| step 5 | problem published, history copy in `<txn>/fetch` | `problems/<d>` holds `problem_object` → continue: if `.cpforge/fetch/<d>` is absent and `<txn>/fetch` holds `history_object`, step 6; if `.cpforge/fetch/<d>` holds another object, the copy is removed (its bytes are in the snapshot) and `history_conflict` reported; then step 7. `problems/<d>` holding another object → the transaction directory is removed, nothing else touched, reported |
+| step 4 | journal `staged`, staging complete | not published (`<destination-problem-dir>` does not hold `problem_object`): roll back as above |
+| step 5 | problem published, history copy in `<txn>/fetch` | `<destination-problem-dir>` holds `problem_object` → continue: if `.cpforge/fetch/<d>` is absent and `<txn>/fetch` holds `history_object`, step 6; if `.cpforge/fetch/<d>` holds another object, the copy is removed (its bytes are in the snapshot) and `history_conflict` reported; then step 7. `<destination-problem-dir>` holding another object → the transaction directory is removed, nothing else touched, reported |
 | step 6 | both published | `.cpforge/fetch/<d>` holds `history_object` → step 7 |
 | step 7, journal removed | transaction directory without journal | initialization leftover: removed (rule R) |
 
 ### 7.4 `--into <dir>`
 
 `<dir>` is an Identifier (S §2.1); the problem is restored as
-`problems/<dir>` with identity `local:<dir>`. The staged `problem.toml` is
+the mapped location for identity `local:<dir>` (`problems/<dir>` in flat,
+`problems/local/<dir>` in site layout). The staged `problem.toml` is
 edited with the S §4.4 operation semantics: `[problem] id =
 "local:<dir>"`; `[problem] origin` = the existing `origin` when present,
 otherwise the snapshot's identity (a tool field, written only by restore);
@@ -1279,12 +1290,12 @@ publication with the OS error; staging is removed.
 - Each member snapshot is found at the path its marker or the manifest
   records, in the contest snapshot's root; its manifest hash must match.
 - Preflight, before any publication: every member destination and
-  `contests/<c>/` must resolve to "create", or be already restored (§7.3;
+  `<contest-dir>/` must resolve to "create", or be already restored (§7.3;
   a rerun after a crash skips such members, completing their history if
   needed). Any other state refuses the whole restore, listing every
   conflict.
 - Each member is its own §7.3 transaction; then the contest directory is
-  staged from `contest/` and published no-clobber as `contests/<c>`
+  staged from `contest/` and published no-clobber as `<contest-dir>`
   (a transaction with `kind = "restore"` and tree `contest`).
 
 ## 8. Listing and search across roots
@@ -1347,7 +1358,7 @@ reader rules (lock-free, no root lock, nothing written).
 - **`cpf fsck`** reports: open transactions (kind, phase, lease state,
   `incomplete` items, a non-`valid` journal), quarantine entries by state,
   `.purge-*` leftovers, unexpected entries in `archive/` and `quarantine/`,
-  `problems/<p>/` directories without `problem.toml` (already reported),
+  `<problem-dir>/` directories without `problem.toml` (already reported),
   and `[problem] origin` values that are not identities. `--apply` performs
   rule R (as every locked operation does) and nothing else for these trees:
   it never moves, trashes or deletes a retired or quarantined file.
@@ -1552,9 +1563,9 @@ pre-archive file's bytes are found in at least one of them.
   `snapshot_only{member_of_active_contest}`, exit 9, the contest file and
   problem unchanged; a contest file that is `malformed` counts as listing.
 - `AR-4.06` **Replacement after a crash**: kill at `archive.retired`, then create a
-  new `problems/<p>` (by `cpf add` after recovery has run, and by hand
+  new `<problem-dir>` (by `cpf add` after recovery has run, and by hand
   before it) → recovery never touches the new directory; kill at
-  `archive.journal_published`, then replace `problems/<p>` by hand with
+  `archive.journal_published`, then replace `<problem-dir>` by hand with
   another directory → recovery leaves it, reports `source_missing`.
 - `AR-4.07` **Windows busy directory**: a process whose current directory is inside
   the problem → `snapshot_only{retire_failed}`, problem unchanged.
@@ -1749,7 +1760,7 @@ pre-archive file's bytes are found in at least one of them.
   directories unchanged, no `.cpforge/fetch/b/`, finding
   `fetch_history_not_restored`; restoring that problem's own snapshot
   `--into c` keeps the first `origin`.
-- `AR-8.04` **Conflicts**: an existing `problems/<d>` (same identity, other
+- `AR-8.04` **Conflicts**: an existing `<destination-problem-dir>` (same identity, other
   identity, other spelling on Linux, a file) → refused with the entry;
   existing fetch records → refused; nothing written.
 - `AR-8.05` **Containment**: `problems/` replaced by a link to another directory

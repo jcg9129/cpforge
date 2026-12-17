@@ -37,9 +37,17 @@ pub(super) fn publish(
     problem_done: bool,
     history: bool,
 ) -> Result<ExitCode, Error> {
+    let parsed = ProblemIdentity::parse(identity).map_err(|e| Error::Workspace(e.to_string()))?;
+    let layout = crate::workspace::layout::Layout::read(guard.root())?;
+    let target = if source.tree() == "contest" {
+        crate::workspace::layout::contest_dir(guard.root(), layout, &parsed)
+    } else {
+        crate::workspace::layout::problem_dir(guard.root(), layout, &parsed)
+    };
+    crate::workspace::layout::check_group(guard.root(), &target)?;
     // Publication retires synced ancestors from the guard's tracking list, so
     // remember absent structural parents independently for pre-commit rollback.
-    let missing_parents: Vec<_> = [
+    let mut structural_parents = vec![
         guard.root().join(".cpforge").join("archive"),
         guard.root().join(".cpforge").join("staging"),
         guard.root().join(if source.tree() == "contest" {
@@ -47,10 +55,17 @@ pub(super) fn publish(
         } else {
             "problems"
         }),
-    ]
-    .into_iter()
-    .filter(|p| fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))
-    .collect();
+    ];
+    let mapped_parent = target.parent().expect("mapped parent").to_path_buf();
+    if !structural_parents.contains(&mapped_parent) {
+        structural_parents.push(mapped_parent);
+    }
+    let missing_parents: Vec<_> = structural_parents
+        .into_iter()
+        .filter(|p| {
+            fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+        .collect();
     let parent = guard.create_dir_all(guard.root().join(".cpforge").join("archive"))?;
     let (txn, path) = loop {
         let txn = job::JobId::generate(std::time::SystemTime::now()).map_err(|e| io(&parent, e))?;
@@ -66,14 +81,6 @@ pub(super) fn publish(
         .join(".cpforge")
         .join("staging")
         .join(txn.as_str());
-    let target = guard
-        .root()
-        .join(if source.tree() == "contest" {
-            "contests"
-        } else {
-            "problems"
-        })
-        .join(dir);
     let fetch = guard.root().join(".cpforge").join("fetch").join(dir);
     let mut committed = false;
     let mut lease = None;
@@ -322,16 +329,14 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<bool, E
     }
     validate(&doc, path)?;
     if text(&doc, "phase")? == "staged" {
-        let target = guard
-            .root()
-            .join(
-                if doc.get("tree").and_then(Item::as_str) == Some("contest") {
-                    "contests"
-                } else {
-                    "problems"
-                },
-            )
-            .join(text(&doc, "dir")?);
+        let parsed = ProblemIdentity::parse(text(&doc, "identity")?)
+            .map_err(|e| Error::Workspace(e.to_string()))?;
+        let layout = crate::workspace::layout::Layout::read(guard.root())?;
+        let target = if doc.get("tree").and_then(Item::as_str) == Some("contest") {
+            crate::workspace::layout::contest_dir(guard.root(), layout, &parsed)
+        } else {
+            crate::workspace::layout::problem_dir(guard.root(), layout, &parsed)
+        };
         let published = fs::symlink_metadata(&target)
             .is_ok_and(|m| m.is_dir() && !storage::is_link(&m))
             && object(guard, &target)?.as_deref() == Some(text(&doc, "problem_object")?);

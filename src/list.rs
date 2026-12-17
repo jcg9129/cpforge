@@ -1,7 +1,7 @@
 //! Active organisation listings: no lock, recovery or process.
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::cli::ListArgs;
 use crate::error::Error;
@@ -80,8 +80,11 @@ fn inspect(args: &ListArgs) -> Result<(Vec<u8>, String), Error> {
     for problem in &problems {
         if !args.contests {
             findings.extend(read::field_sources(
-                Path::new("problems")
-                    .join(problem.selected.identity.name().as_str())
+                problem
+                    .selected
+                    .dir
+                    .strip_prefix(&root)
+                    .expect("problem under root")
                     .join("problem.toml"),
                 organisation::findings(problem.fields()),
             ));
@@ -90,9 +93,21 @@ fn inspect(args: &ListArgs) -> Result<(Vec<u8>, String), Error> {
     for contest in &contests {
         if let Err(reason) = organisation::tags(contest.document.get("tags")) {
             findings.extend(read::field_sources(
-                Path::new("contests")
-                    .join(&contest.name)
-                    .join("contest.toml"),
+                crate::workspace::layout::contest(
+                    &root,
+                    &if let Some(id) = contest.identity() {
+                        crate::names::ProblemIdentity::parse(id)
+                            .expect("validated contest identity")
+                    } else {
+                        crate::names::ProblemIdentity::local(
+                            crate::names::Identifier::new(contest.name.clone())
+                                .expect("validated local contest name"),
+                        )
+                    },
+                )?
+                .strip_prefix(&root)
+                .expect("contest under root")
+                .join("contest.toml"),
                 vec![Finding {
                     field: "tags",
                     reason,

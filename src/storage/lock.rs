@@ -230,6 +230,7 @@ impl WorkspaceLock {
         }
         let mut guard = WorkspaceGuard {
             root: &self.root,
+            _layout: crate::workspace::layout::Scope::enter(),
             archive: self.archive,
             state: Some(state),
             created: RefCell::new(created),
@@ -256,6 +257,7 @@ impl WorkspaceLock {
 #[derive(Debug)]
 pub struct WorkspaceGuard<'a> {
     root: &'a Path,
+    _layout: crate::workspace::layout::Scope,
     archive: bool,
     state: Option<MutexGuard<'a, State>>,
     pub(crate) created: RefCell<Vec<PathBuf>>,
@@ -271,6 +273,7 @@ impl<'a> WorkspaceGuard<'a> {
     pub(crate) fn leased(owner: &'a super::job::JobOwner) -> Self {
         Self {
             root: owner.directory(),
+            _layout: crate::workspace::layout::Scope::enter(),
             archive: false,
             state: None,
             created: RefCell::new(Vec::new()),
@@ -314,6 +317,7 @@ impl<'a> WorkspaceGuard<'a> {
         }
         WorkspaceGuard {
             root: self.root,
+            _layout: crate::workspace::layout::Scope::enter(),
             archive: false,
             state: None,
             created: RefCell::new(self.created.borrow().clone()),

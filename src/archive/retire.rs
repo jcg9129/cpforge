@@ -288,6 +288,17 @@ pub(super) fn recover_initialization(guard: &WorkspaceGuard<'_>, path: &Path) ->
     storage::sync_retirement(path.parent().expect("transaction parent")).map_err(|e| io(path, e))
 }
 
+fn journal_source(guard: &WorkspaceGuard<'_>, journal: &Journal) -> Result<PathBuf, Error> {
+    let identity = crate::names::ProblemIdentity::parse(&journal.identity)
+        .map_err(|e| Error::Workspace(e.to_string()))?;
+    let layout = crate::workspace::layout::Layout::read(guard.root())?;
+    Ok(if journal.source_tree() == "contests" {
+        crate::workspace::layout::contest_dir(guard.root(), layout, &identity)
+    } else {
+        crate::workspace::layout::problem_dir(guard.root(), layout, &identity)
+    })
+}
+
 fn jobs_free(guard: &WorkspaceGuard<'_>) -> Result<bool, Error> {
     for path in list(&guard.check_path(guard.root().join(".cpforge").join("runs"))?)? {
         let path = guard.check_path(path)?;
@@ -313,7 +324,9 @@ fn recheck(
         .as_str()
         .expect("planned dir");
     if plan.documents.manifest["kind"] == "contest" {
-        let source = guard.root().join("contests").join(dir);
+        let identity = crate::names::ProblemIdentity::parse(&plan.identity)
+            .map_err(|e| Error::Workspace(e.to_string()))?;
+        let source = crate::workspace::layout::contest(guard.root(), &identity)?;
         return Ok(
             (identity_at(guard, &source)? != plan.source_objects[0]).then_some("source_changed")
         );
@@ -330,7 +343,11 @@ fn recheck(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         _ => return Ok(Some("fetch_incomplete")),
     }
-    let source = guard.root().join("problems").join(dir);
+    let source = crate::workspace::layout::problem(
+        guard.root(),
+        &crate::names::ProblemIdentity::parse(&plan.identity)
+            .map_err(|e| Error::Workspace(e.to_string()))?,
+    )?;
     if identity_at(guard, &source)? != plan.source_objects[0] {
         return Ok(Some("source_changed"));
     }
@@ -520,7 +537,7 @@ pub(super) fn apply(
             });
         }
     };
-    let source = guard.root().join(journal.source_tree()).join(&journal.dir);
+    let source = journal_source(&guard, &journal)?;
     if let Err(error) = fault("rename").and_then(|()| {
         storage::retire_directory(&guard, &source, &path.join("retired")).map_err(Error::from)
     }) {
@@ -615,7 +632,12 @@ fn forward(
         }
     }
     if journal.kind == "problem" {
-        crate::active_link::remove_matching(guard, &journal.dir).map_err(Error::Workspace)?;
+        crate::active_link::remove_matching(
+            guard,
+            &crate::names::ProblemIdentity::parse(&journal.identity)
+                .map_err(|e| Error::Workspace(e.to_string()))?,
+        )
+        .map_err(Error::Workspace)?;
         let state = guard.check_path(guard.root().join(".cpforge").join("state.toml"))?;
         match selection::read_state(&state) {
             Record::Valid(value) => {
@@ -755,11 +777,8 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>, warning: &mut storage::Recover
                 if retired.as_deref() == Some(journal.source.as_str()) {
                     forward(guard, &path, journal, &mut false)?;
                 } else if retired.is_none()
-                    && identity_at(
-                        guard,
-                        &guard.root().join(journal.source_tree()).join(&journal.dir),
-                    )
-                    .is_ok_and(|object| object.as_deref() == Some(journal.source.as_str()))
+                    && identity_at(guard, &journal_source(guard, &journal)?)
+                        .is_ok_and(|object| object.as_deref() == Some(journal.source.as_str()))
                 {
                     cleanup::close::versions(&path)?;
                     remove(guard, &path)?;

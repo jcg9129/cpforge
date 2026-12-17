@@ -79,7 +79,12 @@ fn add_locked(
     } else {
         create_problem(guard, name, language, now, report)?
     };
-    let relative = format!("problems/{}", name.as_str());
+    let directory =
+        crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
+    let relative = directory
+        .strip_prefix(guard.root())
+        .expect("problem under root")
+        .display();
     if created {
         report.lines.push(format!("created {relative}/"));
     } else {
@@ -112,16 +117,14 @@ fn problem_exists(guard: &WorkspaceGuard<'_>, name: &Identifier) -> Result<bool,
         Resolution::Create => Ok(false),
         Resolution::Exists => Ok(true),
         Resolution::NameCollision { reason, entries } => {
+            let directory = crate::workspace::layout::problem(
+                guard.root(),
+                &ProblemIdentity::local(name.clone()),
+            )?;
+            let parent = directory.parent().expect("mapped parent");
             let entries = entries
                 .iter()
-                .map(|entry| {
-                    guard
-                        .root()
-                        .join("problems")
-                        .join(entry)
-                        .display()
-                        .to_string()
-                })
+                .map(|entry| parent.join(entry).display().to_string())
                 .collect::<Vec<String>>()
                 .join(", ");
             Err(Error::Workspace(format!(
@@ -158,10 +161,7 @@ fn create_problem(
         current_dir: guard.root().to_path_buf(),
         workspace_root: Some(guard.root().to_path_buf()),
         problem_file: Some(
-            guard
-                .root()
-                .join("problems")
-                .join(name.as_str())
+            crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?
                 .join("problem.toml"),
         ),
         prospective_problem: Some(problem_record(name, language, None)),
@@ -197,11 +197,11 @@ pub(crate) fn fetch_material(
         config_path,
         workspace_root: Some(guard.root().into()),
         problem_file: Some(
-            guard
-                .root()
-                .join("problems")
-                .join(name.as_str())
-                .join("problem.toml"),
+            crate::workspace::layout::problem(
+                guard.root(),
+                &ProblemIdentity::parse(identity).map_err(|e| Error::Workspace(e.to_string()))?,
+            )?
+            .join("problem.toml"),
         ),
         prospective_problem: Some(document.to_string()),
         operation: Operation::Other,
@@ -304,9 +304,14 @@ fn materialize_problem(
         report,
     )?;
     if let (true, Some((destination, _))) = (created, &template) {
-        report
-            .lines
-            .push(format!("created problems/{}/{destination}", name.as_str()));
+        let dir =
+            crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
+        report.lines.push(format!(
+            "created {}/{destination}",
+            dir.strip_prefix(guard.root())
+                .expect("mapped problem")
+                .display()
+        ));
     }
     if created && template.is_none() {
         report.lines.push(if unresolved {
@@ -404,8 +409,10 @@ fn publish_problem(
             write_staged(guard, &stage.join(destination), bytes)?;
         }
         crash::point("add.staged");
-        guard.create_dir_all("problems")?;
-        let target = guard.check_path(format!("problems/{}", name.as_str()))?;
+        let target =
+            crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
+        guard.create_dir_all(target.parent().expect("problem parent"))?;
+        let target = guard.check_path(target)?;
         publication_attempted = true;
         match storage::publish_dir_noclobber(guard, &stage, &target) {
             Ok(published) => {
@@ -554,7 +561,7 @@ pub(crate) fn contest_members(document: &DocumentMut) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn check_contest(document: &DocumentMut, name: &Identifier) -> Result<(), String> {
+pub(crate) fn check_contest(document: &DocumentMut, root: &Path, dir: &Path) -> Result<(), String> {
     // The edit primitive has already bounded and parsed this fresh baseline.
     // Check the schema directly so rendering cannot change the byte-size check.
     if let Some(item) = document.get("schema") {
@@ -571,7 +578,7 @@ pub(crate) fn check_contest(document: &DocumentMut, name: &Identifier) -> Result
         }
     }
     contest_members(document).map_err(|reason| format!("malformed: {reason}"))?;
-    crate::selection::contest_binding(document, name)
+    crate::selection::contest_binding_at(root, dir, document)
 }
 
 fn append_member(document: &mut DocumentMut, id: &str, label: Option<&str>) -> Result<(), String> {
@@ -621,7 +628,9 @@ fn add_membership(
     label: Option<&str>,
     report: &mut Report,
 ) -> Result<(), Error> {
-    let contests = guard.create_dir_all("contests")?;
+    let target =
+        crate::workspace::layout::contest(guard.root(), &ProblemIdentity::local(contest.clone()))?;
+    let contests = guard.create_dir_all(target.parent().expect("contest parent"))?;
     for entry in fs::read_dir(&contests).map_err(|error| StorageError::io(&contests, error))? {
         let entry = entry.map_err(|error| StorageError::io(&contests, error))?;
         if names::collides_with_native(contest.as_str(), &entry.file_name())
@@ -641,8 +650,11 @@ fn add_membership(
             Ok(published) => {
                 publication_warnings(report, &path, &published);
                 report.lines.push(format!(
-                    "created contests/{}/contest.toml",
-                    contest.as_str()
+                    "created {}/contest.toml",
+                    directory
+                        .strip_prefix(guard.root())
+                        .expect("mapped contest")
+                        .display()
                 ));
                 crash::point("add.contest_created");
             }
@@ -659,7 +671,7 @@ fn add_membership(
     let published = storage::edit_toml_replay(
         guard,
         &path,
-        |document| check_contest(document, contest),
+        |document| check_contest(document, guard.root(), &directory),
         |document| append_member(document, id, label),
     )
     .map_err(|error| Error::Workspace(format!("{}: {error}", path.display())))?;

@@ -77,10 +77,13 @@ fn recovery_plan(
     let contest = manifest["kind"] == "contest";
     let dir = field(&manifest, "dir")?;
     let tree = if contest { "contest" } else { "problem" };
-    let source = guard
-        .root()
-        .join(if contest { "contests" } else { "problems" })
-        .join(dir);
+    let identity = crate::names::ProblemIdentity::parse(field(&manifest, "identity")?)
+        .map_err(|e| Error::Workspace(e.to_string()))?;
+    let source = if contest {
+        crate::workspace::layout::contest(guard.root(), &identity)?
+    } else {
+        crate::workspace::layout::problem(guard.root(), &identity)?
+    };
     let mut objects = vec![Some(field(&manifest, "source_object")?.to_owned())];
     for side in ["fetch", "submit", "facts"] {
         objects.push(if contest {
@@ -347,7 +350,9 @@ pub(in crate::archive) fn continue_run(
         storage::crash::barrier(&format!("archive.before_member_retire#{}", index + 1));
         let dir = member["dir"].as_str().expect("dir");
         let guard = lock.acquire("contest member retirement binding")?;
-        let source = guard.root().join("problems").join(dir);
+        let identity = crate::names::ProblemIdentity::parse(field(member, "identity")?)
+            .map_err(|e| Error::Workspace(e.to_string()))?;
+        let source = crate::workspace::layout::problem(guard.root(), &identity)?;
         let actual = object_at(&guard, &source)?;
         let reason = match actual.as_deref() {
             None => Some("member_absent"),
@@ -445,7 +450,9 @@ pub(in crate::archive) fn continue_run(
     if ready {
         storage::crash::barrier("archive.before_contest_retire");
         let guard = lock.acquire("contest retirement binding")?;
-        let source = guard.root().join("contests").join(&journal.dir);
+        let identity = crate::names::ProblemIdentity::parse(&journal.identity)
+            .map_err(|e| Error::Workspace(e.to_string()))?;
+        let source = crate::workspace::layout::contest(guard.root(), &identity)?;
         let actual = object_at(&guard, &source)?;
         if actual.is_none() {
             retired = true;

@@ -183,12 +183,7 @@ fn preflight(
         evidence.workspace = Some(selected.root.clone());
         evidence.problem = Some(crate::jobs::engine::Problem {
             identity: selected.identity.to_string(),
-            name: selected
-                .dir
-                .file_name()
-                .expect("problem")
-                .to_string_lossy()
-                .into_owned(),
+            name: selected.identity.name().to_string(),
             kind: kind.into(),
             dir: selected.dir.clone(),
         });

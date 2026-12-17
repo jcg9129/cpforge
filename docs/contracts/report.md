@@ -1187,7 +1187,7 @@ Serialized maxima include quotes; they feed §3.7.
 | `fid` | saved-failure id, optionally one `-s` suffix (stress contract §§7.1, 8.1) | 80 |
 | `jid` | job id (S §6.2) | 36 |
 | `ident` | Identifier (S §2.1, ≤ 64) | 66 |
-| `pident` | problem identity: `local:` + Identifier, or a remote identity `<site>:<native>` (S §2.1; ≤ 64 bytes, since its directory name `<site>-<native>` is an Identifier) | 72 |
+| `pident` | problem identity: `local:` + Identifier, or a remote identity `<site>:<native>` (S §2.1; ≤ 64 bytes, since its key `<site>-<native>` is an Identifier) | 72 |
 | `ver` | crate version, ≤ 32 ASCII | 34 |
 | `rel` | job- or workspace-relative path built from the ids above; maximum stated per member | per member |
 | `text` | cpf-generated text, serialized ≤ 260 bytes including quotes (the writer cuts at a character boundary and ends with `…`); informative | 260 |
@@ -1317,7 +1317,7 @@ stated sum keeps that slack.
 | hook entry | name 66, trigger, `u32`, outcome (kind + one token) | 244 | |
 | capture (header) | check 195 + 2 × (16 × `nsum(128)` + dropped) + counts + `u64` + digest + manifest `rel` 28 | 13 311 | |
 | build (header) | max of: `succeeded` + 16 artifacts × 399 (6 574); `failed{missing_output}` with 16 names × 399 and no artifacts (6 664) | 6 664 | |
-| base header | prior 53 781 + two additional LocalLimits (conservatively 2 × 482) + new fields on two prior limits 2 × 80 + CPU counts 2 × 28 | 54 961 | |
+| base header | prior 53 781 + two additional LocalLimits (conservatively 2 × 482) + new fields on two prior limits 2 × 80 + CPU counts 2 × 28 + layout path 4 | 54 965 | |
 | `Diagnostic` | file `nsum(256)` 655, key text, 2 × `u32`, message text | 1 237 | |
 | `output_file` (`tests[]` member, key and comma) | `collected`: kind, `u64`, `hex64`, path 19 (`too_large` 83, others smaller); `null` 19 | 169 | |
 | `target.io` (key and comma) | two distinct names of ≤ 255 bytes (never escaped, C §6.2), `stdin` `null_device`, keys | 562 | |
@@ -1333,7 +1333,7 @@ stated sum keeps that slack.
 | `tests[]` entry base | the comparison-only entry 2 868, its class widened to 204 (+ 35), `score` set (13 + 22), `validation`, `judges`, `session`, `output_file` null or empty (18 + 12 + 15 + 19), `rerun` null (13; counted in the `session` row when set) | 3 037 (3 015 + null override field 22) | **3 KiB** |
 | **`tests[]` entry** of a shape | base 3 037 + x × 1 KiB + v × `validation` + j × `judges[]` entry + s × `session` + o × (`output_file` 169 − 19) | | **T = 3 KiB + x × 1 KiB + v × 2.5 KiB + j × 11 KiB + s × 19 KiB + o × 192** |
 | **`roles[]` entry** | name field 74 + role, profile, origin 709, build 6 664, capture 13 355 (§4.2 capture plus `content_sha256`), provenance 594, keys | 21 528 | **22 KiB** |
-| judging header without named roles/group rows | prior 119 180 + base-header increase 1 180 + 3 names × 74 + new score metadata (≤ 256) + inactive run_twice 17 | ≤ 120 855 | |
+| judging header without named roles/group rows | prior 119 180 + base-header increase 1 180 + 3 names × 74 + new score metadata (≤ 256) + inactive run_twice 17 + layout path 4 | ≤ 120 859 | |
 | named checker roles | R ≤ 16 used named roles, each entry + comma within 22 KiB | ≤ 22 KiB × R | |
 | group score array | G ≤ 64 static rows, I ≤ N_t selected indices across rows (disjoint), keys/brackets inside header slack | ≤ 5 KiB × G + 12 × I | |
 | **`Submission`** | submission contract §9.2 (16 file entries of 521 dominate) | 16 942 | **17 KiB** (17 408) |
@@ -1356,10 +1356,10 @@ bytes to a role or judge; judge entries still fit 11 KiB, role entries need
 
 | Document kind | Derivation | Bound |
 |---|---|---|
-| `job_report`, kinds `build`, `test`, `run`, `cmd`, `hook` | base header ≤ 120 855 + target.io 562 + stress/submission null 32 = 121 449 ≤ 128 KiB; add used named roles/group rows and indices; per execution entry + comma ≤ 11 KiB | **B_base = 128 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
-| `job_report`, kind `submit` | base header 121 449 − 4 + Submission 16 942 = 138 387 ≤ 145 KiB; same variable terms | **B_base = 145 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
-| `job_report`, kind `stress` | header prior 162 478 + 1 180 base increase + 5 × 74 names + 256 score metadata + inactive run_twice 17 = 164 301 ≤ 164 KiB; report 167 936 + 6 × (11 264 + 1) + stress 605 845 + key 10 = 841 381 before the additions of §3.7.2a | **B_S = 2 MiB** (fixed; R = G = I = 0) |
-| `job_report`, refusal (§4.12) | header members a refusal can carry (job, workspace, problem, result, 24 warnings, events, timing, persistence) + refusal (class, error with `nsum(256)`, 64 × 1 237 + dropped) | prior 103 966 + 2 × 26 = 104 018 ≤ **104 KiB** |
+| `job_report`, kinds `build`, `test`, `run`, `cmd`, `hook` | base header ≤ 120 859 + target.io 562 + stress/submission null 32 = 121 453 ≤ 128 KiB; add used named roles/group rows and indices; per execution entry + comma ≤ 11 KiB | **B_base = 128 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
+| `job_report`, kind `submit` | base header 121 453 − 4 + Submission 16 942 = 138 391 ≤ 145 KiB; same variable terms | **B_base = 145 KiB + 22 KiB × R + 5 KiB × G + 12 × I + 11 KiB × N + T × N_t + 256 × N_a** |
+| `job_report`, kind `stress` | header prior 162 478 + 1 180 base increase + 5 × 74 names + 256 score metadata + inactive run_twice 17 + layout path 4 = 164 305 ≤ 164 KiB; report 167 936 + 6 × (11 264 + 1) + stress 605 845 + key 10 = 841 381 before the additions of §3.7.2a | **B_S = 2 MiB** (fixed; R = G = I = 0) |
+| `job_report`, refusal (§4.12) | header members a refusal can carry (job, workspace, problem, result, 24 warnings, events, timing, persistence) + refusal (class, error with `nsum(256)`, 64 × 1 237 + dropped) | prior 103 966 + 2 × 26 + 4 layout bytes = 104 022 ≤ **104 KiB** |
 | `capture_manifest` (§4.2) | exact size computed before it is written | exact |
 | `event_stream` | header line: a few tokens and `cpf_version` (< 400); each event line: max of `run_finished` (summary + 99) 8 848, `iteration_run_finished` (summary + 124) 8 873, `output_chunk` (4 096 bytes → 5 464 base64 + 157) 5 621, with an `irid` 5 656, others ≤ 400; final envelope: the embedded document's bound + 28 (29 with the line feed) | **9 KiB** per line; final envelope B + 28 or B_S + 28 |
 | `error` (§4.12) | `schema`, `document`, `platform`, `command`, `class`, `exit`, error (kind, text, `nsum(256)`) 973, 64 × 1 237 + dropped, keys | 80 487 ≤ **80 KiB** (81 920) |
@@ -1516,7 +1516,13 @@ already retained.
 - `job`: `{id: jid, dir: rel (≤ 50), sequence: {epoch: hex32, n: u64},
   kind: token}`; `dir` = `.cpforge/runs/<id>`.
 - `problem`: `{identity: pident, name: ident, kind: text, dir: rel
-  (≤ 75)}`; `kind` as stored, including unknown strings (C §9).
+  (≤ 79)}`; `kind` as stored, including unknown strings (C §9).
+  `name` is the durable key; `dir` is the actual workspace-relative location
+  under the workspace layout (S §2.1), for example
+  `problems/atcoder/abc086_a` or `problems/local/p`. No report fields or
+  schema version change. A 64-byte local name uses 79 path bytes in site
+  layout; the previous 75-byte leaf bound was insufficient. Header and
+  refusal arithmetic each increase by four bytes, within existing budgets.
 - `capture` (S §6.2 as amended, §7; workspace design §3.2): `{check: Check,
   sources: [nsum(128); 16], support_files: [nsum(128); 16], counts:
   {sources: u32, support_files: u32}, bytes: u64, lists_sha256: hex64,

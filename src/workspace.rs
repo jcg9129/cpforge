@@ -1,5 +1,7 @@
 //! Initial workspace creation under one storage guard.
 
+pub(crate) mod layout;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::io;

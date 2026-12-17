@@ -158,7 +158,11 @@ struct Bases {
 }
 impl Bases {
     fn read(guard: &WorkspaceGuard<'_>, name: &Identifier, identity: &str) -> Result<Self> {
-        let directory = guard.check_path(guard.root().join("problems").join(name.as_str()))?;
+        let directory = guard.check_path(crate::workspace::layout::by_key(
+            guard.root(),
+            "problems",
+            name.as_str(),
+        )?)?;
         let expected = ProblemIdentity::parse(identity).map_err(|e| e.to_string())?;
         let (resolution, _, _) =
             crate::selection::inspect_problem_for(guard.root(), name, Some(&expected))
@@ -537,7 +541,8 @@ impl Attempt {
                 Ok(n)
             }
         }
-        let problem = guard.root().join("problems").join(self.name.as_str());
+        let problem =
+            crate::workspace::layout::by_key(guard.root(), "problems", self.name.as_str())?;
         let tests = guard.create_dir_all(problem.join("tests"))?;
         let target = test_path(&problem, &planned.path);
         #[cfg(feature = "storage-test-hooks")]
@@ -747,9 +752,8 @@ fn publish_creation(
         ) {
             return Err("name_taken".to_owned().into());
         }
-        let target = guard
-            .create_dir_all(guard.root().join("problems"))?
-            .join(name.as_str());
+        let target = crate::workspace::layout::by_key(guard.root(), "problems", name.as_str())?;
+        guard.create_dir_all(target.parent().expect("problem parent"))?;
         match storage::publish_dir_noclobber(guard, &stage, &target) {
             Ok(published) => out.publication(published),
             Err(error) => {
@@ -861,7 +865,7 @@ fn commit_catalog(
     let test_guard = guard.fetch_test_step("catalog");
     #[cfg(feature = "storage-test-hooks")]
     let guard = &test_guard;
-    let directory = guard.root().join("problems").join(name.as_str());
+    let directory = crate::workspace::layout::by_key(guard.root(), "problems", name.as_str())?;
     let path = directory.join("tests.toml");
     let base = journal.document["base"]["catalog"]
         .as_str()
@@ -1054,11 +1058,15 @@ fn metadata(
     let test_guard = guard.fetch_test_step("metadata");
     #[cfg(feature = "storage-test-hooks")]
     let guard = &test_guard;
-    let path = guard
-        .root()
-        .join("problems")
-        .join(name.as_str())
-        .join("problem.toml");
+    let directory = match crate::workspace::layout::by_key(guard.root(), "problems", name.as_str())
+    {
+        Ok(directory) => directory,
+        Err(error) => {
+            out.findings.push(error.to_string());
+            return false;
+        }
+    };
+    let path = directory.join("problem.toml");
     if recovered && journal.document["phase"].as_str() == Some("metadata") {
         if file_state(&path)
             != journal.document["metadata_step"]["after_sha256"]

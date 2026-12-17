@@ -8,25 +8,70 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
     let mut warning = RecoveryIncomplete::default();
     scan_temps(guard, guard.root(), &mut warning);
     scan_temps(guard, &guard.root().join(".cpforge"), &mut warning);
-    for (parent, tests) in [
-        (guard.root().join("problems"), true),
-        (guard.root().join("contests"), false),
-        (guard.root().join(".cpforge").join("facts"), false),
-        (guard.root().join(".cpforge").join("fetch"), false),
-    ] {
-        for child in entries(guard, &parent, &mut warning) {
-            match fs::symlink_metadata(&child) {
-                // Linked user locations are not recovery trees we own.
-                Ok(metadata) if sys::is_link(&metadata) => {}
-                Ok(metadata) if metadata.is_dir() => {
-                    scan_temps(guard, &child, &mut warning);
-                    if tests {
-                        scan_temps(guard, &child.join("tests"), &mut warning);
+    let mut locations = Vec::new();
+    match crate::workspace::layout::Layout::read(guard.root()) {
+        Ok(layout) => {
+            for (tree, tests) in [("problems", true), ("contests", false)] {
+                // Group folders are structural directories with their own edit
+                // temporaries; linked and stray groups are never recovery trees.
+                if layout == crate::workspace::layout::Layout::Site {
+                    for group in entries(guard, &guard.root().join(tree), &mut warning) {
+                        if group
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(crate::workspace::layout::group)
+                            && fs::symlink_metadata(&group)
+                                .is_ok_and(|m| m.is_dir() && !sys::is_link(&m))
+                            && crate::workspace::layout::check_group(
+                                guard.root(),
+                                &group.join("candidate"),
+                            )
+                            .is_ok()
+                        {
+                            scan_temps(guard, &group, &mut warning);
+                        }
                     }
                 }
-                Ok(_) => {}
-                Err(error) => warning.push(child, error),
+                match crate::workspace::layout::entries(guard.root(), tree, layout) {
+                    Ok(children) => locations.extend(
+                        children
+                            .into_iter()
+                            .filter(|p| {
+                                layout == crate::workspace::layout::Layout::Flat
+                                    || p.strip_prefix(guard.root().join(tree))
+                                        .is_ok_and(|p| p.components().count() == 2)
+                            })
+                            .map(|p| (p, tests)),
+                    ),
+                    Err(error) => warning.push(guard.root().join(tree), io::Error::other(error)),
+                }
             }
+        }
+        Err(error) => warning.push(guard.root().join("cpforge.toml"), io::Error::other(error)),
+    }
+    for tree in ["facts", "fetch"] {
+        locations.extend(
+            entries(
+                guard,
+                &guard.root().join(".cpforge").join(tree),
+                &mut warning,
+            )
+            .into_iter()
+            .map(|p| (p, false)),
+        );
+    }
+    for (child, tests) in locations {
+        match fs::symlink_metadata(&child) {
+            // Linked user locations are not recovery trees we own.
+            Ok(metadata) if sys::is_link(&metadata) => {}
+            Ok(metadata) if metadata.is_dir() => {
+                scan_temps(guard, &child, &mut warning);
+                if tests {
+                    scan_temps(guard, &child.join("tests"), &mut warning);
+                }
+            }
+            Ok(_) => {}
+            Err(error) => warning.push(child, error),
         }
     }
     let submissions = guard.root().join(".cpforge").join("submit");

@@ -1,4 +1,5 @@
 //! Read-only archive plans use real binaries and contract-shaped on-disk records.
+mod layout_support;
 #[allow(dead_code)] // Shared helpers; this file uses only some of them.
 mod storage_support;
 use serde_json::Value;
@@ -168,13 +169,19 @@ impl Fixture {
         Self::with_identity("p", "local:p")
     }
     fn with_identity(problem: &'static str, identity: &'static str) -> Self {
+        Self::with_layout(problem, identity, "flat")
+    }
+    fn with_layout(problem: &'static str, identity: &'static str, layout: &str) -> Self {
         let f = Self {
             workspace: Directory::new(),
             archive: Directory::new(),
             problem,
             identity,
         };
-        f.write("cpforge.toml", "schema=1\n");
+        f.write(
+            "cpforge.toml",
+            format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+        );
         f.write("user.toml", "schema=1\n");
         f.write("problems/p/problem.toml", BASE.replace("local:p", identity));
         f.write("problems/p/main.cpp", "int main() {}\n");
@@ -182,10 +189,11 @@ impl Fixture {
         f
     }
     fn path(&self, path: &str) -> PathBuf {
-        path.split('/')
-            .fold(self.workspace.0.clone(), |base, part| {
-                base.join(if part == "p" { self.problem } else { part })
-            })
+        let relative = path
+            .split('/')
+            .map(|part| if part == "p" { self.problem } else { part })
+            .collect::<PathBuf>();
+        layout_support::path(&self.workspace.0, relative)
     }
     fn write(&self, path: &str, data: impl AsRef<[u8]>) {
         let path = self.path(path);

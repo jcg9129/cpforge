@@ -17,6 +17,12 @@ and `report.md`; *sites* to `sites.md`; *workspace design* to
 
 MUST / MUST NOT / never are requirements.
 
+Throughout this contract `<p>` is the durable problem key returned by
+`ProblemIdentity::name()` (local name or `<site>-<native>`). In particular,
+`.cpforge/submit/<p>/` does not acquire group folders in site layout.
+`<problem-dir>` denotes the problem's mapped location under storage §2.1;
+selection, source capture and external artifact tests use that real directory.
+
 ## 1. Scope and guarantees
 
 ### 1.1 What it does
@@ -37,7 +43,7 @@ MUST / MUST NOT / never are requirements.
     directory** (§7) against the problem's tests with its selected
     checker or interactor. Linux and macOS; Windows refuses it before
     admission (§12).
-- The source in `problems/<p>/` is never modified: every artifact is
+- The source in `<problem-dir>/` is never modified: every artifact is
   written beside it, in the reserved tree (§8).
 
 ### 1.2 What it narrows (scope changes, design ratification)

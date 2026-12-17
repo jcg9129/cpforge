@@ -463,7 +463,7 @@ impl ProblemIdentity {
         Self::Local(name)
     }
 
-    /// Directory name, including the site prefix for remote problems.
+    /// Durable key, including the site prefix for remote problems.
     pub fn name(&self) -> &Identifier {
         match self {
             Self::Local(name) => name,
@@ -625,6 +625,17 @@ pub fn resolve_problem(
     expected: Option<&ProblemIdentity>,
     entries: &[ProblemEntry],
 ) -> Resolution {
+    resolve_problem_bound(name, expected, entries, |identity| {
+        identity.check_binding(name).is_ok()
+    })
+}
+
+pub(crate) fn resolve_problem_bound(
+    name: &Identifier,
+    expected: Option<&ProblemIdentity>,
+    entries: &[ProblemEntry],
+    bound: impl Fn(&ProblemIdentity) -> bool,
+) -> Resolution {
     let key = collision_key(name.as_str());
     let matches: Vec<_> = entries
         .iter()
@@ -654,7 +665,7 @@ pub fn resolve_problem(
                 ProblemMetadata::Valid { identity } => match ProblemIdentity::parse(identity) {
                     Err(_) => CollisionReason::MetadataMalformed,
                     Ok(identity)
-                        if identity.check_binding(name).is_err()
+                        if !bound(&identity)
                             || expected.is_some_and(|expected| *expected != identity) =>
                     {
                         CollisionReason::IdentityMismatch

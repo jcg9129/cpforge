@@ -156,16 +156,26 @@ pub(super) fn write_file(
 }
 
 impl SnapshotPlan {
-    fn source(&self, tree: &str) -> PathBuf {
+    fn source(&self, tree: &str) -> Result<PathBuf, Error> {
         let dir = self.documents.manifest["dir"]
             .as_str()
             .expect("planned dir");
         if tree == "contest" {
-            self.workspace.join("contests").join(dir)
+            let identity = crate::names::ProblemIdentity::parse(&self.identity)
+                .map_err(|e| Error::Workspace(e.to_string()))?;
+            Ok(crate::workspace::layout::contest(
+                &self.workspace,
+                &identity,
+            )?)
         } else if tree == "problem" {
-            self.workspace.join("problems").join(dir)
+            let identity = crate::names::ProblemIdentity::parse(&self.identity)
+                .map_err(|e| Error::Workspace(e.to_string()))?;
+            Ok(crate::workspace::layout::problem(
+                &self.workspace,
+                &identity,
+            )?)
         } else {
-            self.workspace.join(".cpforge").join(tree).join(dir)
+            Ok(self.workspace.join(".cpforge").join(tree).join(dir))
         }
     }
 
@@ -177,7 +187,7 @@ impl SnapshotPlan {
             &["problem", "fetch", "submit"]
         };
         for &tree in trees {
-            let path = self.source(tree);
+            let path = self.source(tree)?;
             let expected: Vec<_> = self.entries.iter().filter(|e| e.tree == tree).collect();
             let object = storage::source_object(&self.workspace, &path)
                 .map_err(|e| source_error(&path, tree, e))?;
@@ -247,7 +257,7 @@ impl SnapshotPlan {
                 }
                 continue;
             }
-            let source_path = child(&self.source(entry.tree), &entry.data.path);
+            let source_path = child(&self.source(entry.tree)?, &entry.data.path);
             let mut source = self.readers[entry.tree]
                 .open(&entry.data)
                 .map_err(|e| source_error(&source_path, &entry.data.path, e))?

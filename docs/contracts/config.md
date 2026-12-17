@@ -76,6 +76,7 @@ and the problem record, not to configuration.
 | `retention.{keep_jobs, job_bytes, workspace_bytes, cwd_bytes, build_bytes}` | §7.1 types | 1, 2 | §7.3 |
 | `workspace.ignore` | array of patterns | 1, 2 | §7.4 |
 | `workspace.active` | relative path string | 2 only | §7.4.1; absent by default |
+| `workspace.layout` | `"flat"` or `"site"` | 2 only, outside overlays | §7.4.2; absent means `"flat"` |
 | `status.values` | array of status names | 1, 2 | §7.5; replace-as-unit |
 | `archive.roots` | array of root paths, ≤ 16 | 1, 2 | §7.6; replace-as-unit |
 | `archive.default_root` | root path | 1, 2 | §7.6 |
@@ -968,7 +969,18 @@ with `/` separators on every platform. Leading/trailing `/`, empty, `.` or
 It cannot name the root, or `.cpforge`, `problems` or `contests` or anything
 below them (cpf walks those trees and refuses links in them). Reserved roots are compared ASCII-case-insensitively to
 avoid filesystem aliases. The link lifecycle is storage contract §5.7.1;
-real files always remain in `problems/<name>/`.
+real files remain in the mapped problem directory (storage §2.1).
+
+#### 7.4.2 Workspace directory layout
+
+`[workspace] layout = "flat" | "site"` selects the problem and contest
+locations in storage §2.1. Only `cpforge.toml` (layer 2) may contain it;
+user/problem/language/profile tables and platform overlays cannot set it.
+Unknown values and non-string values are errors. `cpf config show` exposes
+the selected value and its origin; an absent key displays the effective
+`flat` default. Problem selection reads this key independently of other
+configuration fields. It never moves directories. The initializer currently
+omits it; migration and the site default are deferred to storage §5.10.
 
 ### 7.5 Workflow status vocabulary
 

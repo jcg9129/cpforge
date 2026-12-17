@@ -174,7 +174,8 @@ cpf config show
 ```
 
 Set `active = "active"` in the `[workspace]` table of `cpforge.toml` to edit `active/main.cpp` for the selected problem.
-`cpf switch` re-points the link; files stay in `problems/<name>/` (Unix; Windows support comes later).
+`cpf switch` re-points the link to the mapped problem directory (Unix;
+Windows support comes later).
 
 Supply the solution sources named by the effective configuration; `add`
 creates a source file only when a template is configured. Register an
@@ -277,6 +278,18 @@ already reserved by either catalog role and determine candidate ordering
 (with exact spelling breaking ties). Invalid portable filenames are reported
 as diagnostics instead of offered for registration. These spelling choices
 make discovery deterministic even on filesystems that distinguish case.
+
+Workspace folders can follow a site layout: set `[workspace] layout = "site"`
+in an empty workspace's `cpforge.toml`. Remote problems then live in
+`problems/atcoder/abc086_a` or `problems/cses/1068`; local problems live in
+`problems/local/sum`. Contests use the same grouping. Keys and references
+stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
+`contest/A`); there is no site/native reference syntax. Active links, fetch,
+archive/restore and readers follow the selected layout.
+
+An absent key means flat. `cpf init` currently leaves that key absent and
+preserves existing configuration. Automatic migration and the future site
+default for new workspaces are planned; changing the key never moves files.
 
 ## License
 

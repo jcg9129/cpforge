@@ -8,7 +8,10 @@ mod retirement;
 const ORDER: [&str; 4] = ["d", "b", "p", "a"];
 
 fn fixture() -> Fixture {
-    let f = Fixture::new();
+    fixture_layout("flat")
+}
+fn fixture_layout(layout: &str) -> Fixture {
+    let f = Fixture::with_layout("p", "local:p", layout);
     let mut contest = String::from("schema=1\ntags=['practice']\n# keep this comment\n");
     for (index, dir) in ORDER.iter().enumerate() {
         f.write(
@@ -326,27 +329,31 @@ fn assert_restored(f: &Fixture, archive: &Fixture, contest: &Path, count: usize)
 
 #[test]
 fn contest_restore_round_trip_rerun_and_snapshot_id_lookup() {
-    let archive = fixture();
-    let contest = exported_contest(&archive);
-    let destination = empty_destination();
-    let before = snapshot(&archive.archive.0);
-    let result = output(restore_command(&destination, &contest), 0).1;
-    assert_eq!(result["snapshot"]["kind"], "contest");
-    assert_eq!(result["snapshot"]["complete"], true);
-    assert_eq!(result["contest"], "c");
-    assert_eq!(result["restored"].as_array().unwrap().len(), 4);
-    assert_restored(&destination, &archive, &contest, 4);
-    destination.unchanged(restore_command(&destination, &contest), 0);
-    assert_eq!(snapshot(&archive.archive.0), before);
-    let other = empty_destination();
-    let mut c = other.command(&[
-        "restore",
-        contest.file_name().unwrap().to_str().unwrap(),
-        "--json",
-    ]);
-    c.arg("--root").arg(&archive.archive.0);
-    output(c, 0);
-    assert_restored(&other, &archive, &contest, 4);
+    for layout in ["flat", "site"] {
+        let archive = fixture_layout(layout);
+        let contest = exported_contest(&archive);
+        let destination = Fixture::with_layout("p", "local:p", layout);
+        fs::remove_dir_all(destination.path("problems/p")).unwrap();
+        let before = snapshot(&archive.archive.0);
+        let result = output(restore_command(&destination, &contest), 0).1;
+        assert_eq!(result["snapshot"]["kind"], "contest");
+        assert_eq!(result["snapshot"]["complete"], true);
+        assert_eq!(result["contest"], "c");
+        assert_eq!(result["restored"].as_array().unwrap().len(), 4);
+        assert_restored(&destination, &archive, &contest, 4);
+        destination.unchanged(restore_command(&destination, &contest), 0);
+        assert_eq!(snapshot(&archive.archive.0), before);
+        let other = Fixture::with_layout("p", "local:p", layout);
+        fs::remove_dir_all(other.path("problems/p")).unwrap();
+        let mut c = other.command(&[
+            "restore",
+            contest.file_name().unwrap().to_str().unwrap(),
+            "--json",
+        ]);
+        c.arg("--root").arg(&archive.archive.0);
+        output(c, 0);
+        assert_restored(&other, &archive, &contest, 4);
+    }
 }
 
 #[test]

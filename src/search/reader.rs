@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::{Results, match_problem, source};
@@ -109,6 +109,74 @@ impl<'a> Budget<'a> {
         root: &Path,
         directory: &str,
     ) -> Result<Result<Inventory, Error>, Stop> {
+        let layout = match crate::workspace::layout::Layout::read(root) {
+            Ok(layout) => layout,
+            Err(error) => return Ok(Err(error.into())),
+        };
+        let groups = match self.inventory_level(root, directory)? {
+            Ok(groups) => groups,
+            Err(error) => return Ok(Err(error)),
+        };
+        if layout == crate::workspace::layout::Layout::Flat {
+            return Ok(Ok(groups));
+        }
+        let mut inventory = Inventory {
+            layout,
+            ..Inventory::default()
+        };
+        for entry in groups.entries {
+            let known = entry
+                .name
+                .to_str()
+                .is_some_and(crate::workspace::layout::group);
+            let unique = entry.name.to_str().is_some_and(|n| {
+                groups.keys.get(&(PathBuf::new(), names::collision_key(n))) == Some(&1)
+            });
+            if known
+                && unique
+                && entry
+                    .kind
+                    .as_ref()
+                    .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+            {
+                let path = Path::new(directory).join(&entry.name);
+                let children =
+                    match self.inventory_level(root, path.to_str().expect("known group"))? {
+                        Ok(children) => children,
+                        Err(error) => return Ok(Err(error)),
+                    };
+                for mut child in children.entries {
+                    child.name = Path::new(&entry.name).join(child.name).into_os_string();
+                    inventory.entries.push(child);
+                }
+            } else {
+                inventory.entries.push(entry);
+            }
+        }
+        for entry in &inventory.entries {
+            if let Some(name) = Path::new(&entry.name).file_name().and_then(|n| n.to_str()) {
+                *inventory
+                    .keys
+                    .entry((
+                        Path::new(&entry.name)
+                            .parent()
+                            .unwrap_or(Path::new(""))
+                            .to_path_buf(),
+                        names::collision_key(name),
+                    ))
+                    .or_default() += 1;
+            }
+        }
+        inventory
+            .entries
+            .sort_by(|a, b| a.name.as_encoded_bytes().cmp(b.name.as_encoded_bytes()));
+        Ok(Ok(inventory))
+    }
+    fn inventory_level(
+        &mut self,
+        root: &Path,
+        directory: &str,
+    ) -> Result<Result<Inventory, Error>, Stop> {
         self.before()?;
         self.trace("enumerate", Path::new(directory), 0);
         // The containment check, directory handle and iterator belong to the
@@ -148,7 +216,7 @@ impl<'a> Budget<'a> {
             if let Some(name) = entry.file_name().to_str() {
                 *inventory
                     .keys
-                    .entry(names::collision_key(name))
+                    .entry((PathBuf::new(), names::collision_key(name)))
                     .or_default() += 1;
             }
             inventory.entries.push(Entry {
@@ -381,7 +449,8 @@ impl<'a> Budget<'a> {
 #[derive(Default)]
 struct Inventory {
     entries: Vec<Entry>,
-    keys: BTreeMap<String, usize>,
+    keys: BTreeMap<(PathBuf, String), usize>,
+    layout: crate::workspace::layout::Layout,
 }
 struct Entry {
     name: OsString,
@@ -390,9 +459,14 @@ struct Entry {
 impl Inventory {
     fn validate(&self, entry: &Entry, directory: &str) -> Result<Identifier, Source> {
         let path = Path::new(directory).join(&entry.name);
-        let id = Identifier::from_os_str(&entry.name)
+        let relative = Path::new(&entry.name);
+        let id = Identifier::from_os_str(relative.file_name().unwrap_or(&entry.name))
             .map_err(|error| source(&path, "invalid_name", error))?;
-        if self.keys.get(&names::collision_key(id.as_str())) != Some(&1) {
+        if self.keys.get(&(
+            relative.parent().unwrap_or(Path::new("")).to_path_buf(),
+            names::collision_key(id.as_str()),
+        )) != Some(&1)
+        {
             return Err(source(&path, "name_collision", "colliding directory names"));
         }
         let kind = entry.kind.as_ref().map_err(Clone::clone)?;
@@ -401,6 +475,15 @@ impl Inventory {
         }
         if !kind.is_dir() {
             return Err(source(&path, "not_a_directory", "entry is not a directory"));
+        }
+        if self.layout == crate::workspace::layout::Layout::Site
+            && crate::workspace::layout::problem_at(self.layout, relative).is_none()
+        {
+            return Err(source(
+                &path,
+                "invalid_name",
+                "invalid group or native name for site layout",
+            ));
         }
         Ok(id)
     }
@@ -445,6 +528,7 @@ pub(super) fn inspect(
     cancel: &CancelState,
     shared: &Mutex<Results>,
 ) -> Result<(), Error> {
+    let _layout = crate::workspace::layout::Scope::enter();
     let mut budget = Budget::new(cancel, shared);
     let zone = crate::organisation_dates::zone(&args.filters);
     match sources(root, args, config, contests, &mut budget, &zone) {
@@ -495,10 +579,42 @@ fn traverse(
             {
                 continue;
             }
+            let identity = match crate::workspace::layout::key_identity(name) {
+                Ok(identity) => identity,
+                Err(error) => return Ok(Err(Error::Workspace(error))),
+            };
+            let mut mapped =
+                crate::workspace::layout::contest_dir(root, inventory.layout, &identity);
+            let relative = mapped
+                .strip_prefix(root.join("contests"))
+                .expect("mapped contest");
+            let has_remote = inventory.entries.iter().any(|entry| {
+                let path = Path::new(&entry.name);
+                path.parent() == relative.parent()
+                    && path.file_name().is_some_and(|name| {
+                        names::collides_with_native(
+                            relative
+                                .file_name()
+                                .expect("contest leaf")
+                                .to_str()
+                                .expect("mapped leaf"),
+                            name,
+                        )
+                    })
+            });
+            if !has_remote && inventory.layout == crate::workspace::layout::Layout::Site {
+                let local = crate::names::ProblemIdentity::local(
+                    Identifier::new(name.clone()).expect("validated key"),
+                );
+                mapped = crate::workspace::layout::contest_dir(root, inventory.layout, &local);
+            }
+            let relative = mapped
+                .strip_prefix(root.join("contests"))
+                .expect("mapped contest");
             let found = inventory
                 .entries
                 .iter()
-                .find(|entry| entry.name == name.as_str());
+                .find(|entry| Path::new(&entry.name) == relative);
             let Some(entry) = found else {
                 return Ok(Err(Error::Workspace(format!(
                     "contest {name}: no valid contest"
@@ -510,7 +626,7 @@ fn traverse(
                     source.message
                 ))));
             }
-            let path = Path::new("contests").join(name).join("contest.toml");
+            let path = Path::new("contests").join(&entry.name).join("contest.toml");
             let document = match budget.file(root, &path, false)?.document(&path, true) {
                 Ok(document) => document,
                 Err(source) => {
@@ -520,8 +636,7 @@ fn traverse(
                     ))));
                 }
             };
-            let id = Identifier::new(name.clone()).expect("argument validated");
-            if let Err(error) = crate::selection::contest_binding(&document, &id) {
+            if let Err(error) = crate::selection::contest_binding_at(root, &mapped, &document) {
                 return Ok(Err(Error::Workspace(format!("contest {name}: {error}"))));
             }
             let mut result = budget.shared.lock().unwrap();
@@ -549,8 +664,8 @@ fn traverse(
         .collect::<Vec<_>>();
     for entry in &inventory.entries {
         budget.stopped()?;
-        let id = match inventory.validate(entry, "problems") {
-            Ok(id) => id,
+        match inventory.validate(entry, "problems") {
+            Ok(_) => {}
             Err(source) => {
                 publish(budget, None, vec![source], false, None);
                 continue;
@@ -569,14 +684,19 @@ fn traverse(
             &crate::selection::problem_identity(&document).expect("validated identity"),
         )
         .expect("validated identity");
-        if let Err(reason) = identity.check_binding(&id) {
+        if !crate::workspace::layout::bound(
+            root,
+            inventory.layout,
+            &root.join(&directory),
+            &identity,
+        ) {
             publish(
                 budget,
                 None,
                 vec![source(
                     &path,
                     "identity_mismatch",
-                    format!("{reason:?}: {identity}"),
+                    format!("IdentityMismatch: {identity}"),
                 )],
                 false,
                 None,

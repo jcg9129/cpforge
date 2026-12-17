@@ -1,5 +1,7 @@
 //! Local problem and contest transactions through the real command binary.
 
+mod layout_support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -47,10 +49,7 @@ impl Workspace {
 
     fn path(&self, relative: impl AsRef<Path>) -> PathBuf {
         // Join per component so `/` in fixtures becomes the native separator.
-        relative
-            .as_ref()
-            .components()
-            .fold(self.0.clone(), |path, part| path.join(part))
+        layout_support::path(&self.0, relative)
     }
 
     fn command(&self) -> Command {
@@ -963,4 +962,52 @@ fn maximum_size_contest_can_be_kept_without_rendering_or_rewriting_it() {
     fs::write(&path, &bytes).unwrap();
     success(&workspace.add(&["one", "--contest", "round"]));
     assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn both_layouts_publish_problems_and_contests_and_keep_identity_keys() {
+    for layout in ["flat", "site"] {
+        let workspace = Workspace::new();
+        fs::write(
+            workspace.path("cpforge.toml"),
+            format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+        )
+        .unwrap();
+        success(&workspace.add(&["p", "--contest", "round", "--label", "A"]));
+        let problem = workspace.path("problems/p");
+        let contest = workspace.path("contests/round");
+        let doc: toml_edit::DocumentMut = fs::read_to_string(problem.join("problem.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(doc["problem"]["id"].as_str(), Some("local:p"));
+        assert!(contest.join("contest.toml").is_file());
+        let before = fs::read(problem.join("problem.toml")).unwrap();
+        failure(&workspace.add(&["P"]), 8, "DifferentSpelling");
+        success(&workspace.add(&["p", "--contest", "round", "--label", "A"]));
+        assert_eq!(fs::read(problem.join("problem.toml")).unwrap(), before);
+        let current = workspace
+            .command()
+            .args(["current", "--problem", "round/A", "--path"])
+            .output()
+            .unwrap();
+        success(&current);
+        assert_eq!(
+            String::from_utf8_lossy(&current.stdout).trim(),
+            problem.to_string_lossy()
+        );
+        let patterns = workspace.command().arg("gitignore").output().unwrap();
+        success(&patterns);
+        assert_eq!(
+            String::from_utf8_lossy(&patterns.stdout).contains("problems/*/*/stress/failures/"),
+            layout == "site"
+        );
+        let init = workspace.command().arg("init").output().unwrap();
+        success(&init);
+        let doc: toml_edit::DocumentMut = fs::read_to_string(workspace.path("cpforge.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(doc["workspace"]["layout"].as_str(), Some(layout));
+    }
 }

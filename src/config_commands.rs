@@ -628,6 +628,16 @@ fn effective_tree(loaded: &LoadedConfig) -> EffectiveNode {
         insert(&mut workspace, "ignore", ignore);
         insert(&mut root, "workspace", workspace);
     }
+    if root.at(&["workspace", "layout"]).is_none() {
+        let mut workspace = root
+            .get("workspace")
+            .cloned()
+            .unwrap_or_else(|| empty("workspace"));
+        let mut layout = empty("layout");
+        layout.value = EffectiveValue::Scalar(RawValue::String("flat".into()));
+        insert(&mut workspace, "layout", layout);
+        insert(&mut root, "workspace", workspace);
+    }
     let mut hooks = root.get("hooks").cloned().unwrap_or_else(|| empty("hooks"));
     if hooks.get("enabled").is_none() {
         let mut enabled = empty("enabled");

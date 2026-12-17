@@ -51,7 +51,7 @@ pub(super) fn check_current(selected: &Selected) -> Result<(), Error> {
         .root
         .join(".cpforge")
         .join("submit")
-        .join(selected.dir.file_name().expect("selected problem"))
+        .join(selected.identity.name().as_str())
         .join("current");
     storage::checked_path(&selected.root, &path, false)?;
     current(&path)
