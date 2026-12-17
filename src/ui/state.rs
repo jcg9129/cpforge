@@ -51,6 +51,7 @@ pub struct Live {
 #[derive(Debug)]
 pub struct State {
     pub timeline: Box<super::transcript_state::Timeline>,
+    pub watch: Box<super::watch::Model>,
     pub screen: Screen,
     pub problems: Vec<Problem>,
     pub reports: BTreeMap<String, Box<Report>>,
@@ -97,6 +98,7 @@ impl State {
     pub fn new(no_color: bool) -> Self {
         Self {
             timeline: Box::default(),
+            watch: Box::default(),
             screen: Screen::Workspace,
             problems: Vec::new(),
             reports: BTreeMap::new(),
@@ -350,6 +352,7 @@ pub enum Loaded {
 }
 #[derive(Debug)]
 pub enum Msg {
+    Watch(super::watch::Notice),
     Key(KeyEvent),
     Resize(u16, u16),
     Tick,
@@ -362,6 +365,7 @@ pub enum Msg {
 }
 #[derive(Debug)]
 pub enum Effect {
+    Watch(super::watch::Control),
     History(super::history::Work),
     Palette(super::palette::Work),
     Stress(Box<super::stress::Work>),
@@ -389,7 +393,14 @@ pub enum Effect {
 }
 
 pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
-    let mut effects = update_inner(state, msg);
+    let observation = super::watch::observe(state, &msg);
+    let mut effects = if super::watch::skip_report(state, &msg) {
+        Vec::new()
+    } else {
+        update_inner(state, msg)
+    };
+    let watch_effects = super::watch::after_update(state, observation, &effects);
+    effects.extend(watch_effects);
     effects.extend(super::history::effects(state));
     if let Some(effect) = super::transcript_state::after_update(state) {
         effects.push(effect);
@@ -401,6 +412,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
 }
 fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
     match msg {
+        Msg::Watch(notice) => super::watch::notice(state, notice),
         Msg::Returned { result, note } => {
             state.busy = false;
             state.dirty = true;
@@ -555,7 +567,9 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
                         .unwrap_or_default()
                 );
             }
-            if !state.live.problem.is_empty() {
+            if !state.live.problem.is_empty()
+                && (!state.live.refusal_seen || !state.live.job.is_empty())
+            {
                 let job = (!state.live.job.is_empty()).then(|| state.live.job.clone());
                 effects.push(state.reload_report(state.live.problem.clone(), job));
             }
@@ -723,6 +737,17 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         return effects;
     }
     match code {
+        KeyCode::Char('W') if matches!(state.screen, Screen::Workspace | Screen::Problem) => {
+            return super::watch::toggle(state);
+        }
+        KeyCode::Char('A')
+            if matches!(
+                state.screen,
+                Screen::Workspace | Screen::Problem | Screen::Live
+            ) =>
+        {
+            return super::watch::setting(state);
+        }
         KeyCode::Char('S') if state.screen == Screen::Problem => return super::stress::open(state),
         KeyCode::Char('I') if state.screen == Screen::Problem => {
             return super::transcript_state::open(state);

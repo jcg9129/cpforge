@@ -14,6 +14,7 @@ mod transcript;
 mod transcript_state;
 mod transcript_view;
 mod view;
+mod watch;
 
 use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
@@ -238,6 +239,7 @@ fn app(
     let (messages, inbox) = mpsc::channel();
     let (job_events, job_inbox) = mpsc::channel();
     let mut workers = Workers::new();
+    let polling = watch::Polling::start(runner.clone(), messages.clone())?;
     let mut job: Option<RunningJob> = None;
     let mut effects = vec![Effect::LoadWorkspace];
     let mut last_draw = Instant::now() - Duration::from_secs(1);
@@ -261,6 +263,7 @@ fn app(
         }
         for effect in effects.drain(..) {
             match effect {
+                Effect::Watch(command) => polling.send(command),
                 Effect::Start(request) => {
                     if job.is_none() {
                         match runner.start(request, job_events.clone()) {
@@ -414,6 +417,7 @@ fn app(
     }
     // Owned handles kill/reap children and stop metadata before leaving raw mode.
     drop(job);
+    drop(polling);
     Ok(exit)
 }
 

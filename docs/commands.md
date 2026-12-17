@@ -409,6 +409,8 @@ line endings remain visible so a missing final newline can be distinguished.
 | `h`, Left, Space | Toggle a selected contest |
 | `/` | Incremental name/tag filter; Enter accepts, Esc clears |
 | `t` | Run all tests of the selected problem |
+| `W` (Workspace/Problem) | Toggle watch for the selected problem |
+| `A` (watch settings line) | Toggle cancellation of the running job on change |
 | `T` (Problem) | Run tests whose shown verdict is not `passed`, using repeated `--case ID`; refuse if none |
 | Enter (Problem) | Run the selected test with `--case ID` |
 | `R` (Problem) | Run `test --rerun JOB` for the shown job when it has eligible failed interactive sessions |
@@ -466,6 +468,38 @@ current limits, catalog test counts and report locations, so those preview
 values use the latest retained test report and are unavailable before the first
 completed run. Retained reports supply group/subtask assignments and effective
 run deadlines. The UI does not infer verdicts or read internal workspace records.
+
+
+## Watching tests
+
+`W` in Workspace or Problem toggles watching for the selected problem. `W` on
+another problem moves the watch there. Esc returns to Workspace and leaves the
+watched problem active; navigating alone does not move the watch. The Problem
+header shows `watching` and the number of currently observed files. Missing
+inputs remain watched so creating them also triggers a run.
+
+Watch uses the same declared sources, support files, enabled test inputs and
+answers, judge inputs and configuration as `cpf test --watch`, including its
+exclusions and debounce. Polling and declaration reads run on an owned thread.
+Jobs remain ordinary `test --events` children. The UI limits declaration and
+judge-selection evidence reads to 1 MiB; unreadable or oversized selection
+evidence stops watch instead of silently changing its inputs.
+
+A stable change reruns the last selection for that problem: all tests, failed
+tests from the latest report, or the explicitly selected test. If no selection
+has been used, it runs all tests. If the failed selection is empty, the footer
+explains that no tests can be rerun. Changes during a job queue one rerun; later
+changes coalesce into it. The watch settings line shows `A`, which toggles
+**cancel on change**. When enabled, a change requests cancellation once and the
+rerun starts after the child exits and its final report has been recovered.
+It never forces termination automatically; `x` remains available to do so.
+
+Watch results show the first triggering path, `+N more`, and local time. Runs
+started manually while watching say `manual run`. Inputs changed after a run
+started mark its result `stale`; it remains marked until a rerun completes.
+Labels stay with retained results for the current UI session. Scan-size and
+I/O errors stop watching and appear in the footer. Quit stops and joins the
+poller as well as cleaning up the owned child.
 
 
 ## History, comparison and command palette
