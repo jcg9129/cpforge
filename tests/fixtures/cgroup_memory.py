@@ -6,6 +6,15 @@ import sys
 import time
 
 
+def publish(path, text):
+    """Write a barrier file whole: the test treats existence as readiness and
+    may kill this process immediately after it appears."""
+    path = Path(path)
+    temporary = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    temporary.write_text(text)
+    os.replace(temporary, path)
+
+
 def own_group():
     group = next(line[3:] for line in Path('/proc/self/cgroup').read_text().splitlines()
                  if line.startswith('0::'))
@@ -55,12 +64,12 @@ def escaped_child():
             time.sleep(10)
     os.close(acknowledgement)
     assert os.read(ready, 1) == b'1'
-    Path(sys.argv[2]).write_text(str(pid))
+    publish(sys.argv[2], str(pid))
 
 
 mode = sys.argv[1]
 if mode in ('session_oom', 'session_hold'):
-    Path(sys.argv[3]).write_text(str(own_group()))
+    publish(sys.argv[3], str(own_group()))
     deadline = time.monotonic() + 5
     while not Path(sys.argv[4]).exists():
         assert time.monotonic() < deadline, 'session peer did not enter its leaf'
@@ -70,7 +79,7 @@ if mode == 'child_oom':
     child_oom()
 elif mode == 'oom_then_hold':
     child_oom()
-    Path(sys.argv[2]).write_text('ready')
+    publish(sys.argv[2], 'ready')
     time.sleep(30)
 elif mode in ('escape', 'escape_hold'):
     escaped_child()
@@ -93,7 +102,7 @@ elif mode in ('identity', 'pids_identity'):
         assert (group / 'pids.max').read_text().strip() == '4'
     else:
         assert (group / 'memory.oom.group').read_text().strip() == '1'
-    Path(sys.argv[2]).write_text(str(group))
+    publish(sys.argv[2], str(group))
     time.sleep(0.15)
 elif mode == 'hold':
     time.sleep(30)
