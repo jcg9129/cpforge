@@ -211,14 +211,17 @@ pub fn work(runs: &Path, work: Work, stop: &AtomicBool) -> Loaded {
                         if stop.load(Ordering::Acquire) {
                             return Err("comparison cancelled".into());
                         }
+                        // A useful baseline ran the same command: a stress
+                        // job shares no tests with a test job.
                         if let Ok(Some(snapshot)) = read(runs, &job)
                             && snapshot.report.problem == selected.report.problem
+                            && snapshot.raw.get("command") == selected.raw.get("command")
                         {
                             found = Some(snapshot);
                             break;
                         }
                     }
-                    found.ok_or("No previous readable job for this problem")?
+                    found.ok_or("No previous readable job of this kind for this problem")?
                 };
                 let (a, b) = if selected.report.job < other.report.job {
                     (selected, other)

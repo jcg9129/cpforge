@@ -571,7 +571,7 @@ Problem with a **historical job · read-only** header. Run keys still invoke the
 current sources. Esc returns to History and then to the screen that opened it.
 
 In History, `c` marks or unmarks a job (up to two). `C` compares the marked pair,
-or the selected job with its previous readable job of the same problem among
+or the selected job with its previous readable job of the same problem and command among
 the retained listing. Different problems are refused in the footer. The
 comparison groups tests as regressed, fixed, still failing, still passing,
 added, removed, changed test, changed limits/config, or not comparable.
