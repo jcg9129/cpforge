@@ -499,6 +499,14 @@ impl Captures {
             }
             if !state.frozen && state.reader_stopped && (state.worker_done || now >= cutoff) {
                 if !state.worker_done {
+                    #[cfg(feature = "storage-test-hooks")]
+                    if forward {
+                        crate::storage::crash::clock_deadline(
+                            "CPF_STORAGE_CONSOLE_FLUSH_CLOCK",
+                            start,
+                            cutoff,
+                        );
+                    }
                     state.loss(if forward {
                         CaptureLoss::ForwardIncomplete
                     } else {

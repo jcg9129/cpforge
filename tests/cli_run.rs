@@ -463,7 +463,6 @@ mod execution {
     #[cfg(feature = "storage-test-hooks")]
     #[test]
     fn blocked_raw_stderr_uses_separate_console_flush_and_final_diagnostic_clocks() {
-        use std::time::{SystemTime, UNIX_EPOCH};
         let w = Workspace::new(Some("fixture"));
         let fixture = cpf_fixture::harness::fixture_path();
         let argv = serde_json::to_string(&[
@@ -477,50 +476,37 @@ mod execution {
         .unwrap();
         w.write("cpforge.toml", &format!("schema = 1\n[languages.fixture]\nsources = ['main.txt']\nbuild = false\n[languages.fixture.run]\nargv = {argv}\n"));
         w.write("problems/A/main.txt", "source\n");
-        let drain_file = w.path("console-drain");
-        let queued_file = w.path("stderr-queued");
+        let flush_clock = w.path("console-flush-clock");
+        let final_clock = w.path("stderr-final-clock");
         let mut child = w
             .command(&["run"])
-            .env("CPF_STORAGE_CONSOLE_DRAIN", &drain_file)
-            .env("CPF_STORAGE_STDERR_QUEUED", &queued_file)
+            .env("CPF_STORAGE_CONSOLE_FLUSH_CLOCK", &flush_clock)
+            .env("CPF_STORAGE_STDERR_FINAL_CLOCK", &final_clock)
             .spawn()
             .unwrap();
         // Retain the reader without draining it: forwarding stalls, while the
         // child's captured pipe can still reach EOF and the drain milestone.
         let blocked = child.stderr.take().unwrap();
-        marker(&w, &drain_file, &mut child);
-        marker(&w, &queued_file, &mut child);
-        let stamp = |path: &Path| {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                if let Ok(nanos) = fs::read_to_string(path).unwrap().parse::<u64>() {
-                    break UNIX_EPOCH + Duration::from_nanos(nanos);
-                }
-                assert!(Instant::now() < deadline, "incomplete timing milestone");
-                std::thread::yield_now();
-            }
-        };
-        let drain = stamp(&drain_file);
-        let tq = stamp(&queued_file);
-        let scale = if cfg!(target_os = "macos") {
-            4
-        } else if std::env::var_os("GITHUB_ACTIONS").is_some() {
-            2
-        } else {
-            1
-        };
-        // Forwarding uses drain + 2 s; report settlement and delivery between
-        // that flush and t_q carry only their observation allowance here.
-        assert!(tq.duration_since(drain).unwrap() >= Duration::from_secs(2));
-        assert!(
-            tq.duration_since(drain).unwrap()
-                <= Duration::from_secs(2) + Duration::from_millis(100 * scale)
-        );
         let output = wait(child);
-        let elapsed = SystemTime::now().duration_since(tq).unwrap();
-        assert!(elapsed >= Duration::from_secs(2));
-        assert!(elapsed <= Duration::from_secs(2) + Duration::from_millis(100 * scale));
         status(&output, 1);
+        // Inspect the deadlines actually consumed by the two clocks. The
+        // drain-to-enqueue interval also includes publication and delivery;
+        // process exit includes scheduling of the blocked writer and reader.
+        // Neither interval has a scheduler-independent upper bound.
+        let flush: Value = serde_json::from_slice(&fs::read(flush_clock).unwrap()).unwrap();
+        let final_wait: Value = serde_json::from_slice(&fs::read(final_clock).unwrap()).unwrap();
+        for clock in [&flush, &final_wait] {
+            assert_eq!(clock["budget_ns"], "2000000000", "{clock}");
+            assert!(
+                clock["elapsed_ns"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+                    >= 2_000_000_000,
+                "completed before its deadline: {clock}",
+            );
+        }
         let (_, report) = w.report();
         assert_eq!(report["result"]["verdict"], "nonzero_exit");
         assert_eq!(raw(&report)["summary"]["execution"]["status"]["code"], 3);

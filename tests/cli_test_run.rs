@@ -8,6 +8,13 @@ mod spec_digest;
 
 use cpforge::cli::Cli;
 
+#[cfg(all(
+    feature = "storage-test-hooks",
+    any(target_os = "linux", target_os = "macos")
+))]
+#[path = "support/execution_diagnostics.rs"]
+mod execution_diagnostics;
+
 #[test]
 fn test_job_options_and_catalog_subcommands_parse_without_positional_cases() {
     for mode in ["--json", "--events", "--events=output"] {
@@ -976,7 +983,12 @@ mod execution {
         let mut paused = PausedJob::start_args(&w, "stderr.write", &["cmd", "flood", "--json"]);
         let delivered = paused.line();
         let report: Value = serde_json::from_slice(&delivered).unwrap();
-        assert_eq!(report["result"]["verdict"], "succeeded");
+        assert_eq!(
+            report["result"]["verdict"],
+            "succeeded",
+            "{}",
+            crate::execution_diagnostics::output(&w.0, &delivered),
+        );
         assert_eq!(report["executions"].as_array().unwrap().len(), 10_000);
         assert_eq!(report["tests"].as_array().unwrap().len(), 10);
         let warnings = report["warnings"].as_array().unwrap();

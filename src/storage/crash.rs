@@ -163,6 +163,9 @@
 //! `CPF_STORAGE_STDERR_QUEUED=<path>` and `CPF_STORAGE_CONSOLE_DRAIN=<path>`
 //! receive the wall-clock nanoseconds of the final stderr batch enqueue (t_q)
 //! and of the raw console drain milestone, for subprocess timing fixtures.
+//! `CPF_STORAGE_CONSOLE_FLUSH_CLOCK=<path>` and
+//! `CPF_STORAGE_STDERR_FINAL_CLOCK=<path>` record the actual deadline budget
+//! and elapsed monotonic time at console freeze and final stderr wait completion.
 //! `CPF_STORAGE_PERSISTENCE_STATS=<path>` records queue credit wait, service
 //! cycle samples and W-to-finished timing after the engine returns.
 //! `delivery.failed` pauses after a machine-output failure is latched, before
@@ -372,6 +375,25 @@ pub(crate) fn panic_point(name: &'static str) {
 #[cfg(feature = "storage-test-hooks")]
 pub(crate) fn stderr_final_queued(queued_at: std::time::Instant) {
     timing_milestone("CPF_STORAGE_STDERR_QUEUED", queued_at);
+}
+
+/// Observe the deadline used by a clock, independently of subprocess startup,
+/// report publication, and the scheduling of the test's pipe reader.
+#[cfg(feature = "storage-test-hooks")]
+pub(crate) fn clock_deadline(
+    variable: &str,
+    origin: std::time::Instant,
+    deadline: std::time::Instant,
+) {
+    if let Some(path) = std::env::var_os(variable) {
+        let budget = deadline.duration_since(origin).as_nanos();
+        let elapsed = origin.elapsed().as_nanos();
+        std::fs::write(
+            path,
+            format!("{{\"budget_ns\":\"{budget}\",\"elapsed_ns\":\"{elapsed}\"}}"),
+        )
+        .expect("publish clock deadline");
+    }
 }
 
 /// Debug origin of the raw console's independent forwarding-flush clock.

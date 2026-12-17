@@ -1,4 +1,6 @@
 //! Real search programs; Windows exercises the same command lines at its gate.
+#[path = "support/execution_diagnostics.rs"]
+mod execution_diagnostics;
 #[path = "support/spec_digest.rs"]
 mod spec_digest;
 
@@ -76,11 +78,18 @@ impl Fixture {
             .unwrap()
     }
     fn run(&self, args: &[&str], code: i32) -> Output {
-        Self::finish(self.start(args, &[]), args, code)
+        self.finish(self.start(args, &[]), args, code)
     }
-    fn finish(child: std::process::Child, args: &[&str], code: i32) -> Output {
+    fn finish(&self, child: std::process::Child, args: &[&str], code: i32) -> Output {
         let output = Self::finish_output(child);
-        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{args:?}: status={}\nstderr: {}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr),
+            execution_diagnostics::output(&self.0, &output.stdout),
+        );
         output
     }
     fn finish_output(mut child: std::process::Child) -> Output {
@@ -1120,8 +1129,8 @@ fn st_f03_concurrent_jobs_allocate_distinct_failure_ids() {
     ];
     let first = f.start(&args, &[]);
     let second = f.start(&args, &[]);
-    let first = wire::read::read_json(&Fixture::finish(first, &args, 1).stdout).unwrap();
-    let second = wire::read::read_json(&Fixture::finish(second, &args, 1).stdout).unwrap();
+    let first = wire::read::read_json(&f.finish(first, &args, 1).stdout).unwrap();
+    let second = wire::read::read_json(&f.finish(second, &args, 1).stdout).unwrap();
     let mut ids = std::collections::HashSet::new();
     for doc in [&first, &second] {
         assert_eq!(doc["stress"]["iterations"]["promoted"], 2);
@@ -1209,7 +1218,7 @@ fn fault_report(f: &Fixture, fault: &str, count: &str) -> Value {
         count,
         "--keep-going",
     ];
-    let output = Fixture::finish(
+    let output = f.finish(
         f.start(&args, &[("CPF_STORAGE_STRESS_FAULT", fault)]),
         &args,
         1,
@@ -1264,7 +1273,7 @@ fn at_promotion(f: &Fixture, action: impl FnOnce(), hold: Option<Duration>) -> V
     if let Some(duration) = hold {
         std::thread::sleep(duration);
     }
-    let output = Fixture::finish(child, &args, 1);
+    let output = f.finish(child, &args, 1);
     wire::read::read_json(&output.stdout).unwrap()
 }
 
@@ -1371,7 +1380,7 @@ fn st_f16_twenty_failed_staging_attempts_then_count_only() {
         "25",
         "--keep-going",
     ];
-    let output = Fixture::finish(
+    let output = f.finish(
         f.start(
             &args,
             &[
@@ -1592,7 +1601,7 @@ fn st_f09_lease_protects_staging_until_report_publication() {
         assert!(String::from_utf8_lossy(&clean.stdout).contains(": active"));
         assert!(job.exists());
         fs::write(barrier.join("persist.report.release"), b"").unwrap();
-        let output = Fixture::finish(child, &args, 1);
+        let output = f.finish(child, &args, 1);
         wire::read::read_json(&output.stdout).unwrap();
         assert!(job.join("report.json").is_file());
     }

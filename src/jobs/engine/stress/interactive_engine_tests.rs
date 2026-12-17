@@ -277,6 +277,8 @@ async fn passing(iterations: u64) {
                     assert_eq!(resources.credits_in_use, 3); // job 2 + cleanup 1
                     assert_eq!(resources.service_pending, 0);
                     assert_eq!(resources.transferred_workers, 0);
+                    #[cfg(feature = "storage-test-hooks")]
+                    assert_eq!(resources.owned_resources, 0, "{resources:?}");
                     assert_eq!(
                         fs::read_dir(directory.join("iterations")).unwrap().count(),
                         0
@@ -292,9 +294,23 @@ async fn passing(iterations: u64) {
                         if let Some((files, usage, process)) = samples.as_ref() {
                             assert_eq!(measured.0, *files);
                             assert_eq!(measured.1, *usage);
-                            assert_eq!(measured.2.threads, process.threads);
-                            assert_eq!(measured.2.descriptors, process.descriptors);
-                            assert!(measured.2.resident <= process.resident + (16 << 20));
+                            // Linux can still enumerate an exiting task after
+                            // pthread_join returns. Thread ownership is checked
+                            // above by the credits and pending-worker counters,
+                            // which must agree at every retirement. A procfs
+                            // task count is not that release barrier.
+                            assert_eq!(
+                                measured.2.descriptors,
+                                process.descriptors,
+                                "iteration {iteration}: first={process:?}, current={:?}\n{}",
+                                measured.2,
+                                supervisor::thread_report(),
+                            );
+                            assert!(
+                                measured.2.resident <= process.resident + (16 << 20),
+                                "iteration {iteration}: first={process:?}, current={:?}",
+                                measured.2,
+                            );
                         } else {
                             *samples = Some(measured);
                         }

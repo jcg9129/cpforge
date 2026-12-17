@@ -1,4 +1,6 @@
 //! Two-pass jobs through the real CLI, with bounded child waits.
+#[path = "support/execution_diagnostics.rs"]
+mod execution_diagnostics;
 #[allow(dead_code)]
 mod storage_support;
 
@@ -88,7 +90,14 @@ impl Fixture {
             stdout: out.join().unwrap(),
             stderr: err.join().unwrap(),
         };
-        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{args:?}: status={}\nstderr: {}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr),
+            execution_diagnostics::output(&self.0.0, &output.stdout),
+        );
         output
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]

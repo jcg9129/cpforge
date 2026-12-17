@@ -411,8 +411,15 @@ impl ProgressWriter {
         lines: &[String],
         timeout: Duration,
     ) -> Result<(), crate::error::Error> {
-        self.queue.enqueue_final(lines, timeout);
-        self.wait()
+        let _queued_at = self.queue.enqueue_final(lines, timeout);
+        let result = self.wait();
+        #[cfg(feature = "storage-test-hooks")]
+        crate::storage::crash::clock_deadline(
+            "CPF_STORAGE_STDERR_FINAL_CLOCK",
+            _queued_at,
+            *self.queue.0.deadline.get().expect("final deadline"),
+        );
+        result
     }
     fn wait(&mut self) -> Result<(), crate::error::Error> {
         if let Some(worker) = self.worker.take() {
