@@ -96,9 +96,39 @@ impl Fixture {
             "{args:?}: status={}\nstderr: {}\n{}",
             output.status,
             String::from_utf8_lossy(&output.stderr),
-            execution_diagnostics::output(&self.0.0, &output.stdout),
+            self.diagnostics(&output.stdout),
         );
         output
+    }
+    fn diagnostics(&self, stdout: &[u8]) -> String {
+        let mut text = execution_diagnostics::output(&self.0.0, stdout);
+        // Human output has no JSON document. Read the retained reports now,
+        // before another invocation can prune them; cleanup_unverified alone
+        // does not identify the supervisor's reason or the affected pass.
+        let entries = match fs::read_dir(self.path(".cpforge/runs")) {
+            Ok(entries) => entries,
+            Err(error) => return format!("{text}\nretained jobs: {error}"),
+        };
+        let mut jobs = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) => jobs.push(entry.path()),
+                Err(error) => text.push_str(&format!("\nretained job entry: {error}")),
+            }
+        }
+        jobs.sort();
+        for job in jobs {
+            let path = job.join("report.json");
+            let detail = match fs::read(&path) {
+                Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
+                    Ok(report) => execution_diagnostics::report(&self.0.0, &report),
+                    Err(error) => format!("invalid report: {error}"),
+                },
+                Err(error) => error.to_string(),
+            };
+            text.push_str(&format!("\n{}:\n{detail}", path.display()));
+        }
+        text
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn test(&self, code: i32) -> Value {

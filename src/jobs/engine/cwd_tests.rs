@@ -91,7 +91,12 @@ impl Drop for Release {
 }
 
 async fn idle() {
-    tokio::time::timeout(allowance(), async {
+    idle_with(String::new).await;
+}
+
+async fn idle_with(diagnostics: impl FnOnce() -> String) {
+    let started = Instant::now();
+    let result = tokio::time::timeout(allowance(), async {
         loop {
             let counters = supervisor::debug_counters();
             if counters.slots_in_use == 0
@@ -103,8 +108,16 @@ async fn idle() {
             tokio::task::yield_now().await;
         }
     })
-    .await
-    .expect("cleanup did not return worker credits");
+    .await;
+    assert!(
+        result.is_ok(),
+        "cleanup did not return worker credits: {result:?}; elapsed={:?}, bound={:?}, counters={:?}\n{}\n{}",
+        started.elapsed(),
+        allowance(),
+        supervisor::debug_counters(),
+        supervisor::thread_report(),
+        diagnostics(),
+    );
 }
 
 async fn stalled(point: Point, cancelling: bool) {
@@ -870,6 +883,11 @@ async fn file_stall(point: &'static str, cancelling: bool) {
                     .unwrap()
                     .recv_timeout(Duration::from_secs(30))
                     .unwrap();
+                operations.lock().unwrap().push((
+                    "fixture.pause.released",
+                    0,
+                    std::thread::current().id(),
+                ));
             }
         }
     });
@@ -958,8 +976,14 @@ async fn file_stall(point: &'static str, cancelling: bool) {
     );
     let drain = stamps.get(supervisor::Milestone::DrainStart).unwrap();
     let frozen = stamps.get(supervisor::Milestone::CaptureFrozen).unwrap();
-    assert!(frozen.duration_since(drain) >= Duration::from_secs(5));
-    assert!(frozen.duration_since(drain) <= Duration::from_secs(5) + allowance());
+    let elapsed = frozen.duration_since(drain);
+    assert!(
+        elapsed >= Duration::from_secs(5) && elapsed <= Duration::from_secs(5) + allowance(),
+        "{point}, cancelling={cancelling}: drain-to-freeze={elapsed:?}, allowance={:?}, counters={:?}, operations={:?}",
+        allowance(),
+        supervisor::debug_counters(),
+        log.lock().unwrap(),
+    );
     assert!(
         budget.usage().reserved >= 4096,
         "worker keeps its reservation"
@@ -969,6 +993,7 @@ async fn file_stall(point: &'static str, cancelling: bool) {
     if point == "file_io.write" {
         assert_eq!(fs::metadata(&output).unwrap().len(), 0);
     }
+    let evidence = format!("{:?}", data.executions[0].evidence);
     drop(final_report);
     drop(persistence);
     drop(executor);
@@ -982,8 +1007,18 @@ async fn file_stall(point: &'static str, cancelling: bool) {
     assert_eq!(supervisor::debug_counters().file_io_directories, 1);
     assert!(matches!(probe(&directory), ProbeOutcome::Held));
     let before = log.lock().unwrap().clone();
+    let before_release = supervisor::debug_counters();
     drop(release);
-    idle().await;
+    idle_with(|| {
+        format!(
+            "{point}, cancelling={cancelling}: before_release={before_release:?}, budget={:?}, lease={:?}, output={:?}, operations={:?}\nevidence={evidence}",
+            budget.usage(),
+            probe(&directory),
+            fs::metadata(&output),
+            log.lock().unwrap(),
+        )
+    })
+    .await;
     assert_eq!(supervisor::debug_counters().file_io_directories, 0);
     released_budget(&budget).await;
     assert_eq!(

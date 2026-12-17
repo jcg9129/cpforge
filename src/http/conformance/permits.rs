@@ -437,42 +437,72 @@ async fn h2_refusal_records_connection_without_wire_request() {
     server.finish(0).await;
 }
 
-#[tokio::test]
-async fn si_2_24_every_redirect_and_retry_consumes_request_budget() {
-    let mut script = vec![Reply::new(200).path("/section")];
-    for index in 0..50 {
-        let path = format!("/member/{index}");
-        let target = format!("{path}/final");
-        script.push(Reply::new(302).header("Location", &target).path(&path));
-        script.extend(std::iter::repeat_n(Reply::new(502).path(&target), 3));
-    }
-    script.truncate(200);
-    let server = Server::start(script).await;
-    let mut fixture = Fixture::new(server.address);
-    fixture.at(Host::Cses, "/section").await.unwrap();
-    for index in 0..50 {
-        let result = fixture.at(Host::Cses, &format!("/member/{index}")).await;
-        class(
-            &result,
-            if index < 49 {
-                ("network", "status")
-            } else {
-                ("network", "budget")
-            },
-            &fixture.dispatcher,
-            &server,
-        );
-    }
-    for index in 50..53 {
-        class(
-            &fixture.at(Host::Cses, &format!("/member/{index}")).await,
-            ("network", "budget"),
-            &fixture.dispatcher,
-            &server,
-        );
-    }
-    assert_eq!(fixture.dispatcher.wire_requests(), 200);
-    server.finish(200).await;
+#[test]
+fn si_2_24_every_redirect_and_retry_consumes_request_budget() {
+    crate::jobs::engine::tests::run_test(move || async move {
+        // Sites §10 permits replay. This row tests the request counter; real
+        // TLS scheduling can exhaust the independent §3.4 time/attempt bounds
+        // first. Keep all scaled waits, with both clocks advancing together,
+        // under run_test's real-time watchdog. SI-2.25 covers the time budget.
+        tokio::time::pause();
+        let mut timing = timing();
+        timing.test.clock = Some((server::now(), Instant::now()));
+        let exchange = |path: &str, status, headers| Exchange {
+            url: format!("https://cses.fi{path}"),
+            conditional: false,
+            status,
+            headers,
+            body: b"page".to_vec(),
+        };
+        let mut script = vec![exchange("/section", 200, HeaderMap::new())];
+        for index in 0..50 {
+            let path = format!("/member/{index}");
+            let target = format!("{path}/final");
+            let mut headers = HeaderMap::new();
+            headers.insert("location", target.parse().unwrap());
+            script.push(exchange(&path, 302, headers));
+            script.extend((0..3).map(|_| exchange(&target, 502, HeaderMap::new())));
+        }
+        script.truncate(200);
+        let replay = Replay::new(script);
+        let directory = Directory::new();
+        let mut dispatcher = Dispatcher::new(PermitStore::new(directory.0.clone(), timing))
+            .with_test_transport(Transport::replay(replay.clone()).unwrap());
+        let cancel = CancelToken::new();
+        dispatcher
+            .get(
+                Host::Cses,
+                "https://cses.fi/section",
+                &Identity,
+                None,
+                &cancel,
+            )
+            .await
+            .unwrap();
+        for index in 0..53 {
+            let result = dispatcher
+                .get(
+                    Host::Cses,
+                    &format!("https://cses.fi/member/{index}"),
+                    &Identity,
+                    None,
+                    &cancel,
+                )
+                .await;
+            class_traced(
+                &result,
+                if index < 49 {
+                    ("network", "status")
+                } else {
+                    ("network", "budget")
+                },
+                &dispatcher,
+                None,
+            );
+        }
+        assert_eq!(dispatcher.wire_requests(), 200);
+        replay.assert_finished(dispatcher.wire_requests());
+    });
 }
 
 #[test]

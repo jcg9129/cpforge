@@ -14,6 +14,28 @@ pub(crate) fn run(args: &[String]) -> i32 {
 }
 fn solution(args: &[String]) -> io::Result<()> {
     let mode = args.first().map_or("echo", String::as_str);
+    #[cfg(unix)]
+    if matches!(mode, "cancel-parent-int" | "cancel-parent-term") {
+        let signal = if mode == "cancel-parent-int" {
+            libc::SIGINT
+        } else {
+            libc::SIGTERM
+        };
+        // Send from the running solution, without scheduling the test driver
+        // between a readiness marker and the signal. The parent installed its
+        // listener before starting any declared solution (E §8.2).
+        // SAFETY: getppid has no preconditions. Reject a reparented fixture.
+        let parent = unsafe { libc::getppid() };
+        if parent <= 1 {
+            return Err(io::Error::other("solution fixture lost its parent"));
+        }
+        // SAFETY: a positive pid targets only the supervising parent process.
+        if unsafe { libc::kill(parent, signal) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        std::thread::sleep(Duration::from_secs(30));
+        return Ok(());
+    }
     fs::write(
         "argv.txt",
         format!("{:?}", std::env::args_os().collect::<Vec<_>>()),

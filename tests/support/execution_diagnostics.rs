@@ -34,7 +34,13 @@ pub fn report(root: &Path, report: &Value) -> String {
     if let Some(runs) = report["executions"].as_array() {
         for run in runs {
             if run["coverage"]["kind"] != "skipped"
-                && run["summary"]["class"]["kind"] != "exited_zero"
+                && (run["summary"]["class"]["kind"] != "exited_zero"
+                    // Successful processes can still have unverified cleanup
+                    // or incomplete captures. Include their deciding records.
+                    || report["result"]["verdict"] == "unchecked"
+                    || run["summary"]["notes"].as_array().is_some_and(|notes| {
+                        notes.iter().any(|note| note == "cleanup_unverified")
+                    }))
             {
                 execution(&mut text, &job, run);
             }

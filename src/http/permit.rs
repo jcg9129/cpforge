@@ -58,6 +58,8 @@ pub struct TestTiming {
     /// Integration fixtures use ten; zero means production time.
     pub divisor: u32,
     pub wall_offset_ms: Option<Arc<std::sync::atomic::AtomicI64>>,
+    /// Anchor permit wall time to Tokio time for paused-clock replay fixtures.
+    pub clock: Option<(u64, Instant)>,
     pub barrier: Option<TestBarrier>,
     /// Exact wall-clock samples used in expiry calculations, not later reads.
     pub record: Option<TestRecorder>,
@@ -106,6 +108,10 @@ impl Timing {
         Duration::from_millis(self.ms(milliseconds))
     }
     pub(crate) fn now(&self) -> u64 {
+        #[cfg(feature = "http-test-hooks")]
+        if let Some((wall, start)) = self.test.clock {
+            return wall.saturating_add(start.elapsed().as_millis().min(u64::MAX as u128) as u64);
+        }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()

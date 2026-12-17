@@ -1535,38 +1535,19 @@ fn cancellation_in_a_later_solution_lists_the_rest_and_reraises_the_signal() {
     use std::os::unix::process::ExitStatusExt;
     for signal in [libc::SIGINT, libc::SIGTERM] {
         let f = Fixture::new();
-        f.solution_language("slow", "hold");
+        // The old marker/poll/kill sequence could run after the later job's
+        // ordinary deadline and F, when normal exit is allowed (R §5.3).
+        // Have the later solution send the real OS signal as it starts.
+        f.solution_language(
+            "slow",
+            if signal == libc::SIGINT {
+                "cancel-parent-int"
+            } else {
+                "cancel-parent-term"
+            },
+        );
         f.declare(&["sol", "slow"], &["sol"]);
         let mut child = f.command(&["interactor-test"], &[]).spawn().unwrap();
-        let until = Instant::now() + Duration::from_secs(20);
-        loop {
-            let ready = fs::read_dir(f.path(".cpforge/runs"))
-                .ok()
-                .is_some_and(|entries| {
-                    let mut jobs: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
-                    jobs.sort();
-                    jobs.len() == 2
-                        && jobs[1]
-                            .join("r00000")
-                            .join("cwd")
-                            .join("argv.txt")
-                            .is_file()
-                });
-            if ready {
-                break;
-            }
-            if Instant::now() >= until || child.try_wait().unwrap().is_some() {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!(
-                    "later solution did not start: {}",
-                    fs::read_to_string(f.path("stderr")).unwrap()
-                );
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // SAFETY: this child is still owned and has not been reaped.
-        assert_eq!(unsafe { libc::kill(child.id() as libc::pid_t, signal) }, 0);
         let until = Instant::now() + Duration::from_secs(20);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
@@ -1579,7 +1560,12 @@ fn cancellation_in_a_later_solution_lists_the_rest_and_reraises_the_signal() {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        assert_eq!(status.signal(), Some(signal));
+        let stderr = fs::read_to_string(f.path("stderr")).unwrap();
+        assert_eq!(
+            status.signal(),
+            Some(signal),
+            "status={status}, stderr={stderr}"
+        );
         let reports = f.reports();
         assert_eq!(reports.len(), 2);
         assert_eq!(reports[0]["result"]["verdict"], "passed");
@@ -1592,7 +1578,6 @@ fn cancellation_in_a_later_solution_lists_the_rest_and_reraises_the_signal() {
             reports[1]["result"]["pre_delivery_exit"],
             serde_json::json!({"code": code, "reraise": reraise})
         );
-        let stderr = fs::read_to_string(f.path("stderr")).unwrap();
         assert!(stderr.contains("bad 1: not run"), "{stderr}");
         assert!(stderr.contains("interactor-test:"), "{stderr}");
     }
