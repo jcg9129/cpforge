@@ -685,3 +685,112 @@ mod hooks {
         assert!(!incomplete.join("manifest.json").exists());
     }
 }
+
+#[test]
+fn contest_restore_refuses_shared_keys_in_both_directions_and_layouts() {
+    for layout in ["flat", "site"] {
+        for remote_source in [false, true] {
+            let f = Fixture::new();
+            let key = "atcoder-abc086";
+            let source = if remote_source {
+                "atcoder:abc086"
+            } else {
+                "local:atcoder-abc086"
+            };
+            let other = if remote_source {
+                "local:atcoder-abc086"
+            } else {
+                "atcoder:abc086"
+            };
+            let header = if remote_source {
+                "[contest]\nid='atcoder:abc086'\n"
+            } else {
+                ""
+            };
+            f.write(
+                "contests/atcoder-abc086/contest.toml",
+                format!("schema=1\n{header}[[problem]]\nid='local:p'\nlabel='A'\n"),
+            );
+            let mut c = f.command(&[
+                "archive",
+                "contest:atcoder-abc086",
+                "--apply",
+                "--cleanup",
+                "keep",
+                "--json",
+            ]);
+            c.arg("--to").arg(&f.archive.0);
+            let result = output(c, 0).1;
+            let relative = result["contest"]["snapshot"]["path"].as_str().unwrap();
+            let archived = path(&f.archive.0, relative);
+            fs::remove_dir_all(f.path("problems")).unwrap();
+            fs::remove_dir_all(f.path("contests")).unwrap();
+            f.write(
+                "cpforge.toml",
+                format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            );
+            let directory = if layout == "flat" {
+                f.workspace.0.join("contests").join(key)
+            } else if other.starts_with("local:") {
+                f.workspace.0.join("contests").join("local").join(key)
+            } else {
+                f.workspace
+                    .0
+                    .join("contests")
+                    .join("atcoder")
+                    .join("abc086")
+            };
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join("contest.toml"),
+                if remote_source {
+                    "schema=1\n"
+                } else {
+                    "schema=1\n[contest]\nid='atcoder:abc086'\n"
+                },
+            )
+            .unwrap();
+            let out = f.unchanged(restore_command(&f, &archived), 8);
+            let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let message = value["error"]["message"].as_str().unwrap();
+            assert!(message.contains(source), "{message}");
+            assert!(message.contains(other), "{message}");
+        }
+    }
+}
+
+#[test]
+fn contest_restore_applies_destination_local_name_limit_before_members() {
+    for (layout, length, code) in [("site", 60, 0), ("site", 61, 8), ("flat", 64, 0)] {
+        let f = Fixture::new();
+        let name = "x".repeat(length);
+        f.write(
+            &format!("contests/{name}/contest.toml"),
+            "schema=1\n[[problem]]\nid='local:p'\nlabel='A'\n",
+        );
+        let target = format!("contest:{name}");
+        let mut c = f.command(&["archive", &target, "--apply", "--cleanup", "keep", "--json"]);
+        c.arg("--to").arg(&f.archive.0);
+        let result = output(c, 0).1;
+        let archived = path(
+            &f.archive.0,
+            result["contest"]["snapshot"]["path"].as_str().unwrap(),
+        );
+        fs::remove_dir_all(f.path("problems")).unwrap();
+        fs::remove_dir_all(f.path("contests")).unwrap();
+        f.write(
+            "cpforge.toml",
+            format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+        );
+        if code == 0 {
+            output(restore_command(&f, &archived), 0);
+            assert!(f.path(&format!("contests/{name}/contest.toml")).is_file());
+        } else {
+            let out = f.unchanged(restore_command(&f, &archived), code);
+            assert!(
+                String::from_utf8_lossy(&out.stdout).contains("60 bytes"),
+                "{out:?}"
+            );
+        }
+    }
+}

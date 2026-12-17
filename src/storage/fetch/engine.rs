@@ -276,6 +276,9 @@ impl Attempt {
             .name()
             .clone();
         let guard = lock.acquire("fetch prepare").map_err(|e| e.to_string())?;
+        let expected = ProblemIdentity::parse(identity).map_err(|e| e.to_string())?;
+        crate::workspace::layout::check_key(guard.root(), "problems", &expected)
+            .map_err(|e| e.to_string())?;
         let result: Result<Self> = (|| {
             reconcile(&guard, &name)?;
             storage::crash::barrier("fetch.after_reconcile");
@@ -353,12 +356,25 @@ impl Attempt {
                 .push("download belongs to another workspace".into());
             return out;
         }
-        let mut outcome = match downloaded {
-            Ok((parsed, hashes)) => self.commit(&guard, &parsed, &hashes),
-            Err(error) => {
-                let mut out = Outcome::new("failed");
-                out.findings.push(error.reason);
-                out
+        let key_check = ProblemIdentity::parse(&self.identity)
+            .map_err(|e| e.to_string())
+            .and_then(|identity| {
+                crate::workspace::layout::check_key(guard.root(), "problems", &identity)
+                    .map_err(|e| e.to_string())
+            });
+        let key_conflict = key_check.is_err();
+        let mut outcome = if let Err(error) = key_check {
+            let mut out = Outcome::new("refused");
+            out.findings.push(error);
+            out
+        } else {
+            match downloaded {
+                Ok((parsed, hashes)) => self.commit(&guard, &parsed, &hashes),
+                Err(error) => {
+                    let mut out = Outcome::new("failed");
+                    out.findings.push(error.reason);
+                    out
+                }
             }
         };
         if let Some(warning) = guard.recovery_warning() {
@@ -366,7 +382,10 @@ impl Attempt {
                 .warnings
                 .extend(warning.errors.iter().map(ToString::to_string));
         }
-        if !outcome.status_attempted && super::incomplete(guard.root(), &self.name).is_none() {
+        if !key_conflict
+            && !outcome.status_attempted
+            && super::incomplete(guard.root(), &self.name).is_none()
+        {
             status(&guard, &self.name, attempted_at, None, false, &mut outcome);
         }
         let released = self.area.release(&guard);

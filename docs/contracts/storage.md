@@ -176,6 +176,17 @@ native error, never treated as success.
   Throughout this contract `<problem-dir>` and `<contest-dir>` denote
   these mapped paths relative to the workspace. `<p>` inside `.cpforge/`
   denotes the durable key, never the group/native location.
+  Creators (including add and restore with `--into`/`--as`) limit local
+  problem and contest names to **60 bytes in site layout**, **64 in flat**.
+  This keeps report `problem.dir` within its frozen 75-byte schema-1 bound.
+  The later layout migration must refuse flat local names over 60 bytes.
+- **Workspace-wide key uniqueness**: within each of problems and contests,
+  two different identities must never share a durable key. Before add,
+  fetch or restore, inspect every candidate location for that key, applying
+  the spelling-collision rules in each parent: in site layout both
+  `local/<key>` and every valid `<site>/<native>` expansion of the key;
+  in flat layout the shared `<key>` directory and its metadata identity.
+  Refusals name both identities. `fsck` reports existing shared-key pairs.
 - **Binding**: a valid identity must map to the directory containing its
   metadata under the selected layout, with exact spelling. Otherwise it is
   `IdentityMismatch`, a finding and unavailable to lookup. Remote contests
@@ -185,7 +196,8 @@ native error, never treated as success.
 - **Traversal and creation**: site scans descend exactly two levels.
   Depth-1 entries must be `local` or a known site token; other entries are
   strays. Only real group directories are descended into; links and other
-  types are findings. Depth-2 entries are candidate problems/contests.
+  types are findings. An unreadable group or tree is a finding at that
+  path; scans continue with the remaining entries. Depth-2 entries are candidate problems/contests.
   Spelling-collision keys apply separately in every parent directory,
   including the parent of the group folders. A colliding group is not
   resolved. Missing group folders are created with `create_dir` under the
@@ -216,6 +228,15 @@ native error, never treated as success.
   - every rule above with accepted and rejected examples;
   - reserved names: the accepted/rejected lists above, any case, trailing
     U+0020 before the dot, U+00A0 not trimmed;
+  - add and restore (including `--into`/`--as`): site local problem and
+    contest names of 60 bytes accepted, 61 refused; flat names of 64 accepted;
+    longest site local and remote `problem.dir` paths remain ≤ 75 bytes;
+  - add/fetch/restore shared-key refusals in both identity directions and
+    layouts, including contests and spelling collisions at alternate locations;
+    `fsck` reports existing pairs with both identities;
+  - unreadable site groups (Unix mode 000, skipped as root) and linked
+    groups/tree roots are findings at their paths; other entries are scanned;
+    flat `fsck` retains the original inspection behaviour;
   - lengths: 64/65-character identifiers; `é`×127 + `a` (255 bytes)
     accepted, `é`×128 (256 bytes) rejected; 127 × U+0390 (254 bytes)
     accepted although its key is longer;

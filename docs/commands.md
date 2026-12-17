@@ -56,7 +56,8 @@ entries in the other layout are findings. `cpf config show` displays the
 value. `cpf layout` and a new-workspace site default are planned together.
 
 `add` creates `problems/<name>` (flat) or `problems/local/<name>` (site)
-with identity `local:<name>`; `--language` records the
+with identity `local:<name>`. Local problem and contest names allow at most
+60 bytes in site layout and 64 bytes in flat layout. `--language` records the
 language and selects its configured template. Omitted language uses the
 effective default when available; a source is created only with a template.
 `--contest` also registers contest membership; `--label` requires it and
@@ -2058,7 +2059,8 @@ destination. Restore needs no `--apply`, runs no hooks, leaves selection alone
 and keeps the snapshot. `--json` writes one `restore` document; refusals write
 an `error` document with command `restore`.
 
-`--into <dir>` takes an Identifier and restores a copy as `local:<dir>`.
+`--into <dir>` (alias `--as`) takes an Identifier and restores a copy as
+`local:<dir>`. Local names allow 60 bytes in site layout and 64 in flat.
 Only the identity and, when absent, `origin` are edited in `problem.toml`;
 comments, other fields, relative catalog paths and stress ids are preserved.
 An existing `origin` is kept, including across successive copies. Fetch

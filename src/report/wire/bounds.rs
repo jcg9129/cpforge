@@ -465,7 +465,7 @@ fn max_header(binary: bool) -> Value {
             ("identity", s(format!("local:{}", "x".repeat(64)))),
             ("name", s("x".repeat(64))),
             ("kind", txt()),
-            ("dir", s("x".repeat(79))),
+            ("dir", s("x".repeat(75))),
         ]),
     );
     let mut dec_fields = vec![("kind", s("float"))];
@@ -621,7 +621,7 @@ fn max_score() -> Value {
 }
 /// All interactive fields are present, including optional idle evidence.
 // The required inactive run_twice member adds 17 bytes, within the
-// preserved conservative header allowance (120958 bytes).
+// preserved conservative header allowance (120954 bytes).
 fn max_check_config() -> Value {
     obj([
         ("kind", tok()),
@@ -721,7 +721,7 @@ fn every_arithmetic_row_in_both_native_forms() {
         row(
             "report header",
             &max_header(binary),
-            120958,
+            120954,
             REPORT_HEADER_BOUND,
         );
         // Every shape uses the same header allowance.
@@ -765,7 +765,7 @@ fn every_arithmetic_row_in_both_native_forms() {
                 ("diagnostics_dropped", n(u32::MAX)),
             ]),
         );
-        row("refusal", &refusal, 104022, REFUSAL_BOUND);
+        row("refusal", &refusal, 104018, REFUSAL_BOUND);
         let event = obj([
             ("event", s("run_finished")),
             ("seq", u(u64::MAX)),
@@ -834,7 +834,7 @@ fn ten_thousand_full_structural_entries_fit_reserved_report() {
     }
     bytes.push(b'}');
     let len = bytes.len() - start;
-    let table = 120958 + 14344 * 10_000;
+    let table = 120954 + 14344 * 10_000;
     eprintln!("10000 executions: serialized={len}, table={table}, reserved={bound}");
     assert!(len <= table);
     assert!(len <= bound);

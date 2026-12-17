@@ -32,19 +32,21 @@ pub(crate) fn recover(guard: &WorkspaceGuard<'_>) -> Option<RecoveryIncomplete> 
                         }
                     }
                 }
-                match crate::workspace::layout::entries(guard.root(), tree, layout) {
-                    Ok(children) => locations.extend(
-                        children
-                            .into_iter()
-                            .filter(|p| {
-                                layout == crate::workspace::layout::Layout::Flat
-                                    || p.strip_prefix(guard.root().join(tree))
-                                        .is_ok_and(|p| p.components().count() == 2)
-                            })
-                            .map(|p| (p, tests)),
-                    ),
-                    Err(error) => warning.push(guard.root().join(tree), io::Error::other(error)),
+                let inventory = crate::workspace::layout::entries(guard.root(), tree, layout);
+                for (path, error) in inventory.findings {
+                    warning.push(path, io::Error::other(error));
                 }
+                locations.extend(
+                    inventory
+                        .paths
+                        .into_iter()
+                        .filter(|p| {
+                            layout == crate::workspace::layout::Layout::Flat
+                                || p.strip_prefix(guard.root().join(tree))
+                                    .is_ok_and(|p| p.components().count() == 2)
+                        })
+                        .map(|p| (p, tests)),
+                );
             }
         }
         Err(error) => warning.push(guard.root().join("cpforge.toml"), io::Error::other(error)),

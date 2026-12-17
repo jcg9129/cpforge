@@ -1998,3 +1998,52 @@ fn fetch_never_runs_enabled_trusted_hooks() {
     assert!(!f.path(".cpforge/runs").exists());
     assert_eq!(fs::read(f.path(".cpforge/job-seq")).unwrap(), before);
 }
+
+#[test]
+fn local_keys_refuse_problem_and_contest_fetch_before_network_in_both_layouts() {
+    for layout in ["flat", "site"] {
+        for (tree_name, native, url) in [
+            ("problems", "abc400_a", URL),
+            (
+                "contests",
+                "abc400",
+                "https://atcoder.jp/contests/abc400/tasks",
+            ),
+        ] {
+            let f = Fixture::new();
+            f.write(
+                "cpforge.toml",
+                format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            );
+            let key = format!("atcoder-{native}");
+            let relative = if layout == "flat" {
+                format!("{tree_name}/{key}")
+            } else {
+                format!("{tree_name}/local/{key}")
+            };
+            let record = if tree_name == "problems" {
+                format!("schema=1\n[problem]\nid='local:{key}'\n")
+            } else {
+                "schema=1\n".to_owned()
+            };
+            let metadata = format!(
+                "{relative}/{}.toml",
+                if tree_name == "problems" {
+                    "problem"
+                } else {
+                    "contest"
+                }
+            );
+            f.write(&metadata, &record);
+            // An empty replay refuses any accidental network request.
+            let out = f.run(&["fetch", url, "--json"], 8);
+            let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(text.contains(&format!("local:{key}")), "{text}");
+            assert!(text.contains(&format!("atcoder:{native}")), "{text}");
+            assert_eq!(value["network"]["wire_requests"], 0);
+            assert_eq!(fs::read_to_string(f.path(&metadata)).unwrap(), record);
+            assert!(!f.path(&format!(".cpforge/fetch/{key}")).exists());
+        }
+    }
+}

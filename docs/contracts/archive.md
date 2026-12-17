@@ -1250,7 +1250,8 @@ read; they are reported.
 
 ### 7.4 `--into <dir>`
 
-`<dir>` is an Identifier (S §2.1); the problem is restored as
+`--as` is an alias for `--into`. `<dir>` is an Identifier (S §2.1),
+limited to 60 bytes in site layout and 64 in flat; the problem is restored as
 the mapped location for identity `local:<dir>` (`problems/<dir>` in flat,
 `problems/local/<dir>` in site layout). The staged `problem.toml` is
 edited with the S §4.4 operation semantics: `[problem] id =

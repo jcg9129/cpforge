@@ -1421,11 +1421,17 @@ fn problem_location_changes_without_changing_the_key_or_report_shape() {
             "problems/atcoder/abc400_a".to_owned(),
         ),
         (
-            format!("local:{}", "x".repeat(64)),
-            "x".repeat(64),
-            format!("problems/local/{}", "x".repeat(64)),
+            format!("local:{}", "x".repeat(60)),
+            "x".repeat(60),
+            format!("problems/local/{}", "x".repeat(60)),
+        ),
+        (
+            format!("atcoder:{}", "a".repeat(56)),
+            format!("atcoder-{}", "a".repeat(56)),
+            format!("problems/atcoder/{}", "a".repeat(56)),
         ),
     ] {
+        assert!(dir.len() <= 75);
         let mut report = passing();
         let problem = report.details.problem.as_mut().unwrap();
         problem.identity = identity.clone();
@@ -1437,8 +1443,22 @@ fn problem_location_changes_without_changing_the_key_or_report_shape() {
         });
         let bytes = encode_report_data(&report).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        read::validate_job_source(&value, bytes.len()).unwrap();
         assert_eq!(value["problem"]["identity"], identity);
         assert_eq!(value["problem"]["name"], name);
         assert_eq!(value["problem"]["dir"], dir);
     }
+}
+
+#[test]
+fn problem_directory_bound_remains_75_for_schema_one() {
+    let mut report = passing();
+    let bytes = encode_report_data(&report).unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let too_long = format!("problems/local/{}", "x".repeat(61));
+    assert_eq!(too_long.len(), 76);
+    value["problem"]["dir"] = too_long.clone().into();
+    assert!(read::validate_job_source(&value, bytes.len()).is_err());
+    report.details.problem.as_mut().unwrap().dir = too_long.split('/').collect();
+    assert!(encode_report_data(&report).is_err());
 }

@@ -427,3 +427,160 @@ fn linked_workspace_marker_still_selects_the_layout() {
         target
     );
 }
+
+#[test]
+fn durable_keys_are_reserved_in_both_directions_for_both_trees_and_layouts() {
+    for layout in [Layout::Flat, Layout::Site] {
+        for tree in ["problems", "contests"] {
+            let native = if tree == "problems" {
+                "abc086_a"
+            } else {
+                "abc086"
+            };
+            let local = ProblemIdentity::parse(&format!("local:atcoder-{native}")).unwrap();
+            let remote = ProblemIdentity::parse(&format!("atcoder:{native}")).unwrap();
+            for (existing, requested) in [(&local, &remote), (&remote, &local)] {
+                let directory = Directory::new(layout);
+                let path = location(&directory.0, tree, layout, existing);
+                let file = if tree == "problems" {
+                    "problem.toml"
+                } else {
+                    "contest.toml"
+                };
+                let record = if tree == "contests" && matches!(existing, ProblemIdentity::Local(_))
+                {
+                    "schema=1\n".to_owned()
+                } else {
+                    format!(
+                        "schema=1\n[{}]\nid='{existing}'\n",
+                        if tree == "problems" {
+                            "problem"
+                        } else {
+                            "contest"
+                        }
+                    )
+                };
+                directory.write(&path.join(file), &record);
+                let error = check_key(&directory.0, tree, requested)
+                    .unwrap_err()
+                    .to_string();
+                assert!(error.contains(&existing.to_string()), "{error}");
+                assert!(error.contains(&requested.to_string()), "{error}");
+                assert!(check_key(&directory.0, tree, existing).is_ok());
+            }
+        }
+    }
+}
+
+#[test]
+fn alternate_locations_apply_spelling_collisions_in_both_directions() {
+    for tree in ["problems", "contests"] {
+        for (group, name, requested) in [
+            ("local", "ATCODER-ABC086_A", "atcoder:abc086_a"),
+            ("atcoder", "ABC086_A", "local:atcoder-abc086_a"),
+            ("atcoder", "abc086_a", "local:ATCODER-ABC086_A"),
+        ] {
+            let directory = Directory::new(Layout::Site);
+            let path = directory.0.join(tree).join(group).join(name);
+            fs::create_dir_all(&path).unwrap();
+            let requested = ProblemIdentity::parse(requested).unwrap();
+            let error = check_key(&directory.0, tree, &requested)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("workspace key collision"), "{error}");
+            assert!(error.contains(&path.display().to_string()), "{error}");
+        }
+    }
+}
+
+#[test]
+fn fetch_refuses_local_key_before_writing_shared_history() {
+    for layout in [Layout::Flat, Layout::Site] {
+        let directory = Directory::new(layout);
+        directory.problem(layout, "local:atcoder-abc086_a");
+        let lock = WorkspaceLock::new(&directory.0).unwrap();
+        let error = storage::fetch::engine::Attempt::prepare(
+            &lock,
+            "atcoder:abc086_a",
+            "2026-11-23T10:15:00Z",
+        )
+        .unwrap_err();
+        assert!(error.contains("local:atcoder-abc086_a"), "{error}");
+        assert!(error.contains("atcoder:abc086_a"), "{error}");
+        assert!(
+            !directory
+                .0
+                .join(".cpforge")
+                .join("fetch")
+                .join("atcoder-abc086_a")
+                .exists()
+        );
+    }
+}
+
+#[test]
+fn fetch_rechecks_key_after_network_before_status_or_commit() {
+    for layout in [Layout::Flat, Layout::Site] {
+        let directory = Directory::new(layout);
+        let lock = WorkspaceLock::new(&directory.0).unwrap();
+        let attempt = storage::fetch::engine::Attempt::prepare(
+            &lock,
+            "atcoder:abc086_a",
+            "2026-11-23T10:15:00Z",
+        )
+        .unwrap();
+        directory.problem(layout, "local:atcoder-abc086_a");
+        let out = attempt.finish(&lock, Err("adapter failed".into()), "2026-11-23T10:15:00Z");
+        assert_eq!(out.outcome, "refused", "{out:?}");
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.contains("local:atcoder-abc086_a") && f.contains("atcoder:abc086_a")),
+            "{out:?}"
+        );
+        assert!(
+            !directory
+                .0
+                .join(".cpforge")
+                .join("fetch")
+                .join("atcoder-abc086_a")
+                .exists()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_site_groups_are_findings_and_healthy_groups_continue() {
+    let directory = Directory::new(Layout::Site);
+    let target = directory.problem(Layout::Site, "local:p");
+    let group = directory.0.join("problems").join("atcoder");
+    std::os::unix::fs::symlink("..", &group).unwrap();
+    let inventory = entries(&directory.0, "problems", Layout::Site);
+    assert_eq!(inventory.paths, [target]);
+    assert_eq!(inventory.findings.len(), 1);
+    assert_eq!(inventory.findings[0].0, group);
+    let (valid, findings) = crate::organisation_read::problems(&directory.0).unwrap();
+    assert_eq!(valid.len(), 1);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].path, Path::new("problems").join("atcoder"));
+    let lock = WorkspaceLock::new(&directory.0).unwrap();
+    let guard = lock.acquire("recover linked group").unwrap();
+    assert!(guard.recovery_warning().unwrap().paths.contains(&group));
+}
+
+#[test]
+fn a_local_remote_shaped_key_keeps_its_own_spelling() {
+    for layout in [Layout::Flat, Layout::Site] {
+        let directory = Directory::new(layout);
+        let target = directory.problem(layout, "local:ATCODER-ABC086_A");
+        let identity = ProblemIdentity::parse("local:ATCODER-ABC086_A").unwrap();
+        assert!(check_key(&directory.0, "problems", &identity).is_ok());
+        assert_eq!(
+            selection::lookup(&directory.0, &identity.to_string())
+                .unwrap()
+                .dir,
+            target
+        );
+    }
+}

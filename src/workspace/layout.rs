@@ -235,26 +235,160 @@ pub(crate) fn bound(root: &Path, layout: Layout, dir: &Path, identity: &ProblemI
     problem_dir(root, layout, identity) == dir
 }
 
-/// Enumerate parents, leaving stray groups in the result for callers to report.
-/// Links and non-directories are never descended into.
-pub(crate) fn entries(
+/// Validate a prospective local name without narrowing the durable Identifier
+/// grammar: existing flat names remain readable in either layout.
+pub(crate) fn validate_local(root: &Path, identity: &ProblemIdentity) -> Result<(), String> {
+    if Layout::read(root).map_err(|e| e.to_string())? == Layout::Site
+        && let ProblemIdentity::Local(name) = identity
+        && name.as_str().len() > 60
+    {
+        return Err("invalid local name: site layout allows at most 60 bytes".into());
+    }
+    Ok(())
+}
+
+/// Reserve durable keys across local and remote identities. Inspect each
+/// possible location with the same native spelling rules as ordinary lookup.
+pub(crate) fn check_key(
     root: &Path,
     tree: &str,
-    layout: Layout,
-) -> Result<Vec<PathBuf>, StorageError> {
-    fn children(root: &Path, parent: &Path) -> Result<Vec<PathBuf>, StorageError> {
+    identity: &ProblemIdentity,
+) -> Result<(), StorageError> {
+    let layout = Layout::read(root)?;
+    let local = ProblemIdentity::local(identity.name().clone());
+    let mut candidates = vec![local];
+    if layout == Layout::Site
+        && let Ok(remote @ ProblemIdentity::Remote(_)) =
+            key_identity(&crate::names::collision_key(identity.name().as_str()))
+    {
+        candidates.push(remote);
+    }
+    let target = location(root, tree, layout, identity);
+    for candidate in candidates {
+        let path = location(root, tree, layout, &candidate);
+        check_group(root, &path)?;
+        let parent = path.parent().expect("mapped parent");
         storage::checked_path(root, parent, false)?;
-        match fs::read_dir(parent) {
-            Ok(entries) => entries
-                .map(|e| e.map(|e| e.path()).map_err(|e| StorageError::io(parent, e)))
-                .collect(),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(StorageError::io(parent, e)),
+        let listing = match fs::read_dir(parent) {
+            Ok(listing) => listing,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(StorageError::io(parent, e)),
+        };
+        let component = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("mapped name");
+        for entry in listing {
+            let entry = entry.map_err(|e| StorageError::io(parent, e))?;
+            if !crate::names::collides_with_native(component, &entry.file_name()) {
+                continue;
+            }
+            // At the requested location normal lookup owns spelling/type and
+            // malformed metadata errors. A valid different identity must name
+            // both parties even in flat layout, where they share a location.
+            let other = if path == target {
+                if entry.file_name() != std::ffi::OsStr::new(component) {
+                    continue;
+                }
+                let metadata = fs::symlink_metadata(entry.path())
+                    .map_err(|e| StorageError::io(entry.path(), e))?;
+                if storage::is_link(&metadata) || !metadata.is_dir() {
+                    continue;
+                }
+                let record = storage::read_user_record(
+                    entry.path().join(if tree == "problems" {
+                        "problem.toml"
+                    } else {
+                        "contest.toml"
+                    }),
+                    1,
+                    |doc| {
+                        if tree == "problems" {
+                            crate::selection::problem_identity(doc).and_then(|id| {
+                                ProblemIdentity::parse(&id).map_err(|e| e.to_string())
+                            })
+                        } else if let Some(id) = doc
+                            .get("contest")
+                            .and_then(|c| c.get("id"))
+                            .and_then(toml_edit::Item::as_str)
+                        {
+                            ProblemIdentity::parse(id).map_err(|e| e.to_string())
+                        } else {
+                            Identifier::from_os_str(&entry.file_name())
+                                .map(ProblemIdentity::local)
+                                .map_err(|e| e.to_string())
+                        }
+                    },
+                );
+                match record {
+                    storage::Record::Valid(other)
+                        if other != *identity && other.name() == identity.name() =>
+                    {
+                        other
+                    }
+                    _ => continue,
+                }
+            } else if matches!(candidate, ProblemIdentity::Local(_)) {
+                Identifier::from_os_str(&entry.file_name())
+                    .map(ProblemIdentity::local)
+                    .unwrap_or_else(|_| candidate.clone())
+            } else {
+                candidate.clone()
+            };
+            return Err(StorageError::io(
+                entry.path(),
+                io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!(
+                        "workspace key collision (IdentityMismatch): {identity} and {other} share key {}",
+                        identity.name()
+                    ),
+                ),
+            ));
         }
     }
+    Ok(())
+}
+
+/// A partial inventory keeps enumeration failures at their own paths.
+#[derive(Debug, Default)]
+pub(crate) struct Entries {
+    pub(crate) paths: Vec<PathBuf>,
+    pub(crate) findings: Vec<(PathBuf, StorageError)>,
+}
+
+/// Enumerate parents, leaving stray groups in the result for callers to report.
+/// Links and non-directories are never descended into.
+pub(crate) fn entries(root: &Path, tree: &str, layout: Layout) -> Entries {
+    fn children(
+        root: &Path,
+        parent: &Path,
+        findings: &mut Vec<(PathBuf, StorageError)>,
+    ) -> Vec<PathBuf> {
+        if let Err(error) = storage::checked_path(root, parent, false) {
+            findings.push((parent.to_owned(), error));
+            return Vec::new();
+        }
+        let listing = match fs::read_dir(parent) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
+            Err(e) => {
+                findings.push((parent.to_owned(), StorageError::io(parent, e)));
+                return Vec::new();
+            }
+        };
+        let mut paths = Vec::new();
+        for entry in listing {
+            match entry {
+                Ok(entry) => paths.push(entry.path()),
+                Err(e) => findings.push((parent.to_owned(), StorageError::io(parent, e))),
+            }
+        }
+        paths
+    }
     let parent = root.join(tree);
-    let mut result = Vec::new();
-    let paths = children(root, &parent)?;
+    let mut result = Entries::default();
+    let paths = children(root, &parent, &mut result.findings);
     let mut keys = BTreeMap::<String, usize>::new();
     for path in &paths {
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
@@ -268,15 +402,37 @@ pub(crate) fn entries(
                 .and_then(|s| s.to_str())
                 .is_some_and(|s| keys.get(&crate::names::collision_key(s)) == Some(&1))
             && path.file_name().and_then(|s| s.to_str()).is_some_and(group)
-            && fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !storage::is_link(&m))
         {
-            result.extend(children(root, &path)?);
+            match storage::checked_path(root, &path, false) {
+                Err(error) => result.findings.push((path, error)),
+                Ok(_) => match fs::symlink_metadata(&path) {
+                    Ok(metadata) if metadata.is_dir() && !storage::is_link(&metadata) => {
+                        result
+                            .paths
+                            .extend(children(root, &path, &mut result.findings));
+                    }
+                    Ok(_) => {
+                        let error = StorageError::io(
+                            &path,
+                            io::Error::new(
+                                io::ErrorKind::NotADirectory,
+                                "group must be a real directory",
+                            ),
+                        );
+                        result.findings.push((path, error));
+                    }
+                    Err(error) => {
+                        let error = StorageError::io(&path, error);
+                        result.findings.push((path, error));
+                    }
+                },
+            }
         } else {
-            result.push(path);
+            result.paths.push(path);
         }
     }
-    result.sort();
-    Ok(result)
+    result.paths.sort();
+    result
 }
 
 #[cfg(test)]

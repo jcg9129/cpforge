@@ -73,6 +73,14 @@ fn add_locked(
     now: &str,
     report: &mut Report,
 ) -> Result<(), Error> {
+    crate::workspace::layout::validate_local(guard.root(), &ProblemIdentity::local(name.clone()))
+        .map_err(Error::Workspace)?;
+    if let Some(contest) = contest {
+        let identity = ProblemIdentity::local(contest.clone());
+        crate::workspace::layout::validate_local(guard.root(), &identity)
+            .map_err(Error::Workspace)?;
+        crate::workspace::layout::check_key(guard.root(), "contests", &identity)?;
+    }
     crash::point("add.locked");
     let created = if problem_exists(guard, name)? {
         false
@@ -387,6 +395,9 @@ fn publish_problem(
     template: Option<&(String, Vec<u8>)>,
     report: &mut Report,
 ) -> Result<bool, Error> {
+    let identity = ProblemIdentity::local(name.clone());
+    crate::workspace::layout::validate_local(guard.root(), &identity).map_err(Error::Workspace)?;
+    crate::workspace::layout::check_key(guard.root(), "problems", &identity)?;
     guard.create_dir_all(".cpforge/staging")?;
     let stage = loop {
         let mut bits = [0_u8; 16];
@@ -409,6 +420,7 @@ fn publish_problem(
             write_staged(guard, &stage.join(destination), bytes)?;
         }
         crash::point("add.staged");
+        crate::workspace::layout::check_key(guard.root(), "problems", &identity)?;
         let target =
             crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
         guard.create_dir_all(target.parent().expect("problem parent"))?;
@@ -628,6 +640,11 @@ fn add_membership(
     label: Option<&str>,
     report: &mut Report,
 ) -> Result<(), Error> {
+    crate::workspace::layout::check_key(
+        guard.root(),
+        "contests",
+        &ProblemIdentity::local(contest.clone()),
+    )?;
     let target =
         crate::workspace::layout::contest(guard.root(), &ProblemIdentity::local(contest.clone()))?;
     let contests = guard.create_dir_all(target.parent().expect("contest parent"))?;

@@ -154,6 +154,22 @@ pub async fn selection(
             }]
         }
         Resolved::Contest(reference) => {
+            let preflight = (|| {
+                let guard = lock
+                    .acquire("fetch contest preflight")
+                    .map_err(|e| e.to_string())?;
+                let identity = crate::names::ProblemIdentity::parse(&reference.identity)
+                    .map_err(|e| e.to_string())?;
+                crate::workspace::layout::check_key(guard.root(), "contests", &identity)
+                    .map_err(|e| e.to_string())
+            })();
+            if let Err(error) = preflight {
+                out.kind = "contest";
+                out.identity = Some(reference.identity.clone());
+                out.url.clone_from(&reference.url);
+                out.membership_error = Some(error);
+                return Ok(out);
+            }
             let fetched = sites::fetch_contest(http, reference, cancel)
                 .await
                 .map_err(SelectionError::Site)?;

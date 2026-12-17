@@ -1011,3 +1011,312 @@ fn both_layouts_publish_problems_and_contests_and_keep_identity_keys() {
         assert_eq!(doc["workspace"]["layout"].as_str(), Some(layout));
     }
 }
+
+#[test]
+fn local_name_limits_follow_layout_for_problems_and_contests() {
+    for (layout, accepted, refused) in [("site", 60, 61), ("flat", 64, 65)] {
+        let workspace = Workspace::new();
+        fs::write(
+            workspace.path("cpforge.toml"),
+            format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+        )
+        .unwrap();
+        let name = "x".repeat(accepted);
+        success(&workspace.add(&[&name, "--contest", &name]));
+        assert!(
+            workspace
+                .path(Path::new("problems").join(&name))
+                .join("problem.toml")
+                .is_file()
+        );
+        assert!(
+            workspace
+                .path(Path::new("contests").join(&name))
+                .join("contest.toml")
+                .is_file()
+        );
+        let too_long = "y".repeat(refused);
+        failure(
+            &workspace.add(&[&too_long]),
+            8,
+            if layout == "site" {
+                "60 bytes"
+            } else {
+                "invalid problem name"
+            },
+        );
+        failure(
+            &workspace.add(&["uncreated", "--contest", &too_long]),
+            8,
+            if layout == "site" {
+                "60 bytes"
+            } else {
+                "invalid contest id"
+            },
+        );
+        assert!(!workspace.path("problems/uncreated").exists());
+    }
+}
+
+#[test]
+fn add_refuses_remote_keys_for_local_problems_and_contests_in_both_layouts() {
+    for layout in ["flat", "site"] {
+        for tree in ["problems", "contests"] {
+            let workspace = Workspace::new();
+            fs::write(
+                workspace.path("cpforge.toml"),
+                format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            )
+            .unwrap();
+            let key = if tree == "problems" {
+                "atcoder-abc086_a"
+            } else {
+                "atcoder-abc086"
+            };
+            let remote = if tree == "problems" {
+                "atcoder:abc086_a"
+            } else {
+                "atcoder:abc086"
+            };
+            let directory = workspace.path(Path::new(tree).join(key));
+            fs::create_dir_all(&directory).unwrap();
+            let metadata = directory.join(if tree == "problems" {
+                "problem.toml"
+            } else {
+                "contest.toml"
+            });
+            let bytes = format!(
+                "schema=1\n[{}]\nid='{remote}'\n",
+                if tree == "problems" {
+                    "problem"
+                } else {
+                    "contest"
+                }
+            );
+            fs::write(&metadata, &bytes).unwrap();
+            let args = if tree == "problems" {
+                vec![key]
+            } else {
+                vec!["uncreated", "--contest", key]
+            };
+            let out = workspace.add(&args);
+            failure(&out, 8, remote);
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(&format!("local:{key}")),
+                "{out:?}"
+            );
+            assert_eq!(fs::read_to_string(metadata).unwrap(), bytes);
+            assert!(!workspace.path("problems/uncreated").exists());
+        }
+    }
+}
+
+#[test]
+fn fsck_reports_existing_problem_and_contest_key_pairs() {
+    let workspace = Workspace::new();
+    fs::write(
+        workspace.path("cpforge.toml"),
+        "schema=1\n[workspace]\nlayout='site'\n",
+    )
+    .unwrap();
+    for (tree, native, record) in [
+        ("problems", "abc086_a", "problem"),
+        ("contests", "abc086", "contest"),
+    ] {
+        let remote = workspace.0.join(tree).join("atcoder").join(native);
+        let local = workspace
+            .0
+            .join(tree)
+            .join("local")
+            .join(format!("atcoder-{native}"));
+        fs::create_dir_all(&remote).unwrap();
+        fs::create_dir_all(&local).unwrap();
+        fs::write(
+            remote.join(format!("{record}.toml")),
+            format!("schema=1\n[{record}]\nid='atcoder:{native}'\n"),
+        )
+        .unwrap();
+        fs::write(
+            local.join(format!("{record}.toml")),
+            if record == "problem" {
+                format!("schema=1\n[problem]\nid='local:atcoder-{native}'\n")
+            } else {
+                "schema=1\n".to_owned()
+            },
+        )
+        .unwrap();
+    }
+    let out = workspace.command().arg("fsck").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    for native in ["abc086_a", "abc086"] {
+        assert!(
+            text.lines()
+                .any(|line| line.contains("workspace key collision")
+                    && line.contains(&format!("local:atcoder-{native}"))
+                    && line.contains(&format!("atcoder:{native}"))),
+            "{text}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn flat_fsck_reports_linked_problems_and_keeps_inspecting() {
+    let workspace = Workspace::new();
+    fs::write(
+        workspace.path("cpforge.toml"),
+        "schema=1\n[workspace]\nlayout='flat'\n",
+    )
+    .unwrap();
+    let target = workspace.0.join("linked-problems");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("keep"), "outside tree").unwrap();
+    std::os::unix::fs::symlink("linked-problems", workspace.0.join("problems")).unwrap();
+    let contest = workspace.0.join("contests").join("round");
+    fs::create_dir_all(&contest).unwrap();
+    fs::write(contest.join("contest.toml"), "schema=1\n").unwrap();
+    let out = workspace.command().arg("fsck").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("problems: unreadable:")
+                && line.contains("refusing a link or junction")),
+        "{text}"
+    );
+    assert!(
+        text.contains("contests/round/contest.toml: valid"),
+        "{text}"
+    );
+    assert_eq!(
+        fs::read_to_string(target.join("keep")).unwrap(),
+        "outside tree"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_site_group_is_a_finding_and_other_groups_are_scanned() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid only reads process identity; root bypasses permission bits.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let workspace = Workspace::new();
+    fs::write(
+        workspace.path("cpforge.toml"),
+        "schema=1\n[workspace]\nlayout='site'\n",
+    )
+    .unwrap();
+    success(&workspace.add(&["p", "--contest", "round"]));
+    let group = workspace.0.join("problems").join("atcoder");
+    fs::create_dir(&group).unwrap();
+    let remote = group.join("abc086_a");
+    fs::create_dir(&remote).unwrap();
+    fs::write(
+        remote.join("problem.toml"),
+        "schema=1\n[problem]\nid='atcoder:abc086_a'\n",
+    )
+    .unwrap();
+    let contest = workspace.path("contests/round/contest.toml");
+    let text = fs::read_to_string(&contest).unwrap();
+    fs::write(
+        &contest,
+        format!("{text}[[problem]]\nid='atcoder:abc086_a'\nlabel='B'\n"),
+    )
+    .unwrap();
+    let permissions = fs::metadata(&group).unwrap().permissions();
+    fs::set_permissions(&group, fs::Permissions::from_mode(0o000)).unwrap();
+    let fsck = workspace.command().arg("fsck").output().unwrap();
+    let ls = workspace.command().args(["ls", "--json"]).output().unwrap();
+    let status = workspace
+        .command()
+        .args(["status", "--all"])
+        .output()
+        .unwrap();
+    let search = workspace
+        .command()
+        .args(["search", "p", "--no-archives", "--json"])
+        .output()
+        .unwrap();
+    fs::set_permissions(&group, permissions).unwrap();
+    assert_eq!(status.status.code(), Some(0), "{status:?}");
+    assert!(
+        String::from_utf8_lossy(&status.stderr).contains("problems/atcoder"),
+        "{status:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&status.stdout).contains("local:p"),
+        "{status:?}"
+    );
+    assert_eq!(search.status.code(), Some(0), "{search:?}");
+    assert!(
+        String::from_utf8_lossy(&search.stdout).contains("problems/atcoder"),
+        "{search:?}"
+    );
+    assert_eq!(fsck.status.code(), Some(0), "{fsck:?}");
+    assert_eq!(ls.status.code(), Some(0), "{ls:?}");
+    let text = String::from_utf8_lossy(&fsck.stdout);
+    assert!(text.contains("problems/atcoder: unreadable:"), "{text}");
+    assert!(
+        text.contains("problems/local/p/problem.toml: valid"),
+        "{text}"
+    );
+    assert!(
+        text.contains("contests/local/round/contest.toml: valid"),
+        "{text}"
+    );
+    let value: serde_json::Value = serde_json::from_slice(&ls.stdout).unwrap();
+    assert!(
+        value["invalid"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["path"]["utf8"] == "problems/atcoder"),
+        "{value}"
+    );
+    assert!(String::from_utf8_lossy(&ls.stdout).contains("local:p"));
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_site_group_is_a_finding_for_every_scan() {
+    let workspace = Workspace::new();
+    fs::write(
+        workspace.path("cpforge.toml"),
+        "schema=1\n[workspace]\nlayout='site'\n",
+    )
+    .unwrap();
+    success(&workspace.add(&["p"]));
+    let group = workspace.0.join("problems").join("atcoder");
+    std::os::unix::fs::symlink("..", &group).unwrap();
+    for args in [
+        &["fsck"][..],
+        &["ls", "--json"][..],
+        &["status", "--all"][..],
+        &["search", "p", "--no-archives", "--json"][..],
+    ] {
+        let out = workspace.command().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("problems/atcoder")
+                || String::from_utf8_lossy(&out.stderr).contains("problems/atcoder"),
+            "{args:?}: {out:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(if args[0] == "fsck" {
+                "problems/local/p/problem.toml: valid"
+            } else {
+                "local:p"
+            }),
+            "{args:?}: {out:?}"
+        );
+    }
+    assert!(
+        fs::symlink_metadata(&group)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}

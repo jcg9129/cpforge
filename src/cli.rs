@@ -100,7 +100,7 @@ pub enum Command {
         /// Snapshot id or path to a snapshot directory
         snapshot: String,
         /// Restore a problem copy with this local directory name
-        #[arg(long, value_name = "DIR")]
+        #[arg(long, visible_alias = "as", value_name = "DIR")]
         into: Option<String>,
         /// Allow incomplete contests or problems with contest membership
         #[arg(long)]

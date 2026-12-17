@@ -833,3 +833,93 @@ fn bad_archive_journals_block_restore_until_close() {
         }
     }
 }
+
+#[test]
+fn restore_refuses_shared_problem_keys_in_both_directions_and_layouts() {
+    let key = "atcoder-abc086_a";
+    for layout in ["flat", "site"] {
+        for (restored, other) in [
+            ("atcoder:abc086_a", "local:atcoder-abc086_a"),
+            ("local:atcoder-abc086_a", "atcoder:abc086_a"),
+        ] {
+            // Export in flat layout so the source can also contain a local
+            // remote-shaped key, then restore into either destination layout.
+            let f = Fixture::with_identity(key, restored);
+            let archived = export(&f);
+            remove_active(&f);
+            f.write(
+                "cpforge.toml",
+                format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            );
+            let directory = if layout == "flat" {
+                f.workspace.0.join("problems").join(key)
+            } else if other.starts_with("local:") {
+                f.workspace.0.join("problems").join("local").join(key)
+            } else {
+                f.workspace
+                    .0
+                    .join("problems")
+                    .join("atcoder")
+                    .join("abc086_a")
+            };
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join("problem.toml"),
+                format!("schema=1\n[problem]\nid='{other}'\n"),
+            )
+            .unwrap();
+            let out = f.unchanged(command(&f, &archived), 8);
+            let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let message = value["error"]["message"].as_str().unwrap();
+            assert!(message.contains(restored), "{message}");
+            assert!(message.contains(other), "{message}");
+            empty_transactions(&f);
+        }
+    }
+}
+
+#[test]
+fn restore_local_name_limits_apply_to_into_as_and_original_names() {
+    for (layout, limit) in [("site", 60), ("flat", 64)] {
+        for option in ["--into", "--as"] {
+            let f = Fixture::new();
+            let archived = export(&f);
+            f.write(
+                "cpforge.toml",
+                format!("schema=1\n[workspace]\nlayout='{layout}'\n"),
+            );
+            let accepted = "x".repeat(limit);
+            let mut c = command(&f, &archived);
+            c.args([option, &accepted]);
+            output(c, 0);
+            assert!(
+                f.path(&format!("problems/{accepted}/problem.toml"))
+                    .is_file()
+            );
+            let refused = "y".repeat(limit + 1);
+            let mut c = command(&f, &archived);
+            c.args([option, &refused]);
+            let out = f.unchanged(c, 8);
+            if layout == "site" {
+                assert!(
+                    String::from_utf8_lossy(&out.stdout).contains("60 bytes"),
+                    "{out:?}"
+                );
+            }
+        }
+    }
+    let name = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    assert_eq!(name.len(), 61);
+    let f = Fixture::with_identity(
+        name,
+        "local:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    );
+    let archived = export(&f);
+    remove_active(&f);
+    f.write("cpforge.toml", "schema=1\n[workspace]\nlayout='site'\n");
+    let out = f.unchanged(command(&f, &archived), 8);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("60 bytes"),
+        "{out:?}"
+    );
+}

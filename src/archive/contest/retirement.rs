@@ -350,8 +350,12 @@ pub(in crate::archive) fn continue_run(
         storage::crash::barrier(&format!("archive.before_member_retire#{}", index + 1));
         let dir = member["dir"].as_str().expect("dir");
         let guard = lock.acquire("contest member retirement binding")?;
-        let identity = crate::names::ProblemIdentity::parse(field(member, "identity")?)
-            .map_err(|e| Error::Workspace(e.to_string()))?;
+        let identity = crate::names::ProblemIdentity::parse(
+            member["identity"]
+                .as_str()
+                .ok_or_else(|| Error::Workspace("contest member without identity".into()))?,
+        )
+        .map_err(|e| Error::Workspace(e.to_string()))?;
         let source = crate::workspace::layout::problem(guard.root(), &identity)?;
         let actual = object_at(&guard, &source)?;
         let reason = match actual.as_deref() {

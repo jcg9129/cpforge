@@ -53,7 +53,7 @@ pub(super) fn problem(v: &Problem, workspace: Option<&Path>) -> Result<Value> {
         ("identity", s(&v.identity)),
         ("name", ident(&v.name)?),
         ("kind", text(&v.kind)),
-        ("dir", relative(&v.dir, workspace, 79)?),
+        ("dir", relative(&v.dir, workspace, 75)?),
     ]))
 }
 pub(super) fn float(v: f64) -> Value {

@@ -238,11 +238,66 @@ impl Inspection<'_, '_> {
         }
     }
 
+    fn problem_deleted(&mut self, path: &Path, name: &Identifier) -> Result<bool, Error> {
+        match deleted(self.guard, name) {
+            Ok(deleted) => Ok(deleted),
+            Err(error)
+                if crate::workspace::layout::Layout::read(self.guard.root())?
+                    == crate::workspace::layout::Layout::Site =>
+            {
+                self.note(path, format!("problem presence unavailable: {error}; kept"));
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn key_finding(
+        &mut self,
+        identities: &mut BTreeMap<String, Vec<(ProblemIdentity, PathBuf)>>,
+        identity: &ProblemIdentity,
+        dir: &Path,
+    ) {
+        let key = names::collision_key(identity.name().as_str());
+        let previous = identities.entry(key).or_default();
+        for (other, path) in previous.iter() {
+            if other != identity {
+                self.note(
+                    dir,
+                    format!(
+                        "workspace key collision: {identity} and {other} share key {}; other at {}",
+                        identity.name(),
+                        path.display()
+                    ),
+                );
+            }
+        }
+        previous.push((identity.clone(), dir.to_owned()));
+    }
+
+    fn layout_entries(
+        &mut self,
+        tree: &str,
+        layout: crate::workspace::layout::Layout,
+    ) -> Vec<PathBuf> {
+        let root = self.guard.root();
+        // Preserve the flat inspection helper's path checks and findings exactly.
+        if layout == crate::workspace::layout::Layout::Flat {
+            return self.entries(&root.join(tree));
+        }
+        let inventory = crate::workspace::layout::entries(root, tree, layout);
+        for (path, error) in inventory.findings {
+            self.note(&path, format!("unreadable: {error}"));
+        }
+        inventory.paths
+    }
+
     fn problems(&mut self, config_path: Option<PathBuf>) -> Result<(), Error> {
         let root = self.guard.root();
         let layout = crate::workspace::layout::Layout::read(root)?;
-        let mut spellings = BTreeMap::new();
-        for dir in crate::workspace::layout::entries(root, "problems", layout)? {
+        let mut spellings = BTreeMap::<_, PathBuf>::new();
+        let mut identities = BTreeMap::<String, Vec<(ProblemIdentity, PathBuf)>>::new();
+        for dir in self.layout_entries("problems", layout) {
             if layout == crate::workspace::layout::Layout::Site
                 && crate::workspace::layout::problem_at(
                     layout,
@@ -299,6 +354,7 @@ impl Inspection<'_, '_> {
             if let Some(id) = document["problem"]["id"].as_str() {
                 self.stress_failures(&dir, id);
                 let identity = ProblemIdentity::parse(id).expect("validated identity");
+                self.key_finding(&mut identities, &identity, &dir);
                 if !crate::workspace::layout::bound(root, layout, &dir, &identity) {
                     self.note(
                         &path,
@@ -360,8 +416,9 @@ impl Inspection<'_, '_> {
     fn contests(&mut self) -> Result<(), Error> {
         let root = self.guard.root();
         let layout = crate::workspace::layout::Layout::read(root)?;
-        let mut spellings = BTreeMap::new();
-        for dir in crate::workspace::layout::entries(root, "contests", layout)? {
+        let mut spellings = BTreeMap::<_, PathBuf>::new();
+        let mut identities = BTreeMap::<String, Vec<(ProblemIdentity, PathBuf)>>::new();
+        for dir in self.layout_entries("contests", layout) {
             if layout == crate::workspace::layout::Layout::Site
                 && crate::workspace::layout::problem_at(
                     layout,
@@ -413,12 +470,24 @@ impl Inspection<'_, '_> {
                 self.note(&dir, "invalid contest directory name; kept");
                 continue;
             }
+            let identity = document
+                .get("contest")
+                .and_then(|c| c.get("id"))
+                .and_then(Item::as_str)
+                .and_then(|id| ProblemIdentity::parse(id).ok())
+                .unwrap_or_else(|| {
+                    ProblemIdentity::local(
+                        Identifier::from_os_str(dir.file_name().expect("validated name"))
+                            .expect("validated name"),
+                    )
+                });
+            self.key_finding(&mut identities, &identity, &dir);
             let mut dangling = false;
             if let Some(members) = document.get("problem").and_then(Item::as_array_of_tables) {
                 for member in members {
                     let id = member["id"].as_str().expect("validated member");
                     let identity = ProblemIdentity::parse(id).expect("validated identity");
-                    if deleted(self.guard, identity.name())? {
+                    if self.problem_deleted(&path, identity.name())? {
                         self.note(&path, format!("dangling contest reference: {id}"));
                         dangling = true;
                     }
@@ -445,7 +514,7 @@ impl Inspection<'_, '_> {
                 self.note(&dir, "unexpected fact problem name; kept");
                 continue;
             };
-            let orphan = deleted(self.guard, &problem)?;
+            let orphan = self.problem_deleted(&dir, &problem)?;
             for path in self.entries(&dir) {
                 let target = path
                     .file_stem()

@@ -38,6 +38,13 @@ pub(super) fn publish(
     history: bool,
 ) -> Result<ExitCode, Error> {
     let parsed = ProblemIdentity::parse(identity).map_err(|e| Error::Workspace(e.to_string()))?;
+    let tree = if source.tree() == "contest" {
+        "contests"
+    } else {
+        "problems"
+    };
+    crate::workspace::layout::validate_local(guard.root(), &parsed).map_err(Error::Workspace)?;
+    crate::workspace::layout::check_key(guard.root(), tree, &parsed)?;
     let layout = crate::workspace::layout::Layout::read(guard.root())?;
     let target = if source.tree() == "contest" {
         crate::workspace::layout::contest_dir(guard.root(), layout, &parsed)
@@ -147,6 +154,7 @@ pub(super) fn publish(
         if !problem_done {
             guard.create_dir_all(target.parent().expect("problem parent"))?;
             storage::crash::barrier("restore.before_publish");
+            crate::workspace::layout::check_key(guard.root(), tree, &parsed)?;
             containment(guard, &target)?;
             let published = storage::publish_dir_noclobber(guard, &stage, &target)?;
             committed = true;

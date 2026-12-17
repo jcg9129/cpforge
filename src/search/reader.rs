@@ -115,6 +115,13 @@ impl<'a> Budget<'a> {
         };
         let groups = match self.inventory_level(root, directory)? {
             Ok(groups) => groups,
+            Err(error) if layout == crate::workspace::layout::Layout::Site => {
+                self.finding(source(Path::new(directory), "metadata_unreadable", error));
+                return Ok(Ok(Inventory {
+                    layout,
+                    ..Inventory::default()
+                }));
+            }
             Err(error) => return Ok(Err(error)),
         };
         if layout == crate::workspace::layout::Layout::Flat {
@@ -143,7 +150,13 @@ impl<'a> Budget<'a> {
                 let children =
                     match self.inventory_level(root, path.to_str().expect("known group"))? {
                         Ok(children) => children,
-                        Err(error) => return Ok(Err(error)),
+                        Err(error) => {
+                            inventory.entries.push(Entry {
+                                name: entry.name,
+                                kind: Err(source(&path, "metadata_unreadable", error)),
+                            });
+                            continue;
+                        }
                     };
                 for mut child in children.entries {
                     child.name = Path::new(&entry.name).join(child.name).into_os_string();

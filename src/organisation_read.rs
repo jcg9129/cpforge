@@ -75,13 +75,30 @@ impl Contest {
     }
 }
 
-fn entries(root: &Path, directory: &str) -> Result<Vec<OsString>, Error> {
+fn entries(root: &Path, directory: &str) -> Result<(Vec<OsString>, Vec<Source>), Error> {
     let active = crate::active_link::scan_path(root);
     if active.as_ref() == Some(&root.join(directory)) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let layout = crate::workspace::layout::Layout::read(root)?;
-    let mut result = crate::workspace::layout::entries(root, directory, layout)?
+    let mut inventory = crate::workspace::layout::entries(root, directory, layout);
+    if layout == crate::workspace::layout::Layout::Flat && !inventory.findings.is_empty() {
+        // Flat readers retain their original fatal enumeration errors; fsck
+        // uses its own inspection helper to turn those errors into findings.
+        return Err(inventory.findings.remove(0).1.into());
+    }
+    let findings = inventory
+        .findings
+        .into_iter()
+        .map(|(path, error)| Source {
+            path: path.strip_prefix(root).unwrap_or(&path).to_owned(),
+            kind: "metadata_unreadable",
+            field: None,
+            message: error.to_string(),
+        })
+        .collect();
+    let mut result = inventory
+        .paths
         .into_iter()
         .filter(|path| active.as_ref() != Some(path))
         .map(|path| {
@@ -92,7 +109,7 @@ fn entries(root: &Path, directory: &str) -> Result<Vec<OsString>, Error> {
         })
         .collect::<Vec<_>>();
     result.sort_by(|left, right| left.as_encoded_bytes().cmp(right.as_encoded_bytes()));
-    Ok(result)
+    Ok((result, findings))
 }
 
 fn entry_name(
@@ -235,9 +252,8 @@ fn problem_entry(root: &Path, name: &OsStr, names: &[OsString]) -> Result<Proble
 /// both in directory-name byte order.
 pub(crate) fn problems(root: &Path) -> Result<(Vec<Problem>, Vec<Source>), Error> {
     let _layout = crate::workspace::layout::Scope::enter();
-    let names = entries(root, "problems")?;
+    let (names, mut invalid) = entries(root, "problems")?;
     let mut valid = Vec::new();
-    let mut invalid = Vec::new();
     for name in &names {
         match problem_entry(root, name, &names) {
             Ok(problem) => valid.push(problem),
@@ -288,9 +304,8 @@ fn contest_entry(root: &Path, name: &OsStr, names: &[OsString]) -> Result<Contes
 /// Every entry of `contests/`, as `problems` does for `problems/`.
 pub(crate) fn contests(root: &Path) -> Result<(Vec<Contest>, Vec<Source>), Error> {
     let _layout = crate::workspace::layout::Scope::enter();
-    let names = entries(root, "contests")?;
+    let (names, mut invalid) = entries(root, "contests")?;
     let mut valid = Vec::new();
-    let mut invalid = Vec::new();
     for name in &names {
         match contest_entry(root, name, &names) {
             Ok(contest) => valid.push(contest),

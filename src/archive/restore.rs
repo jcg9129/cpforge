@@ -168,6 +168,8 @@ fn already_problem(
     identity: &ProblemIdentity,
     rewritten: &[u8],
 ) -> Result<bool, Error> {
+    crate::workspace::layout::validate_local(guard.root(), identity).map_err(Error::Workspace)?;
+    crate::workspace::layout::check_key(guard.root(), "problems", identity)?;
     guard
         .check_path(crate::workspace::layout::problem(guard.root(), identity)?.join("problem.toml"))
         .map_err(|e| Error::Workspace(format!("identity_conflict: {dir}: {e}")))?;

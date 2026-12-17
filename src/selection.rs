@@ -55,6 +55,9 @@ pub(crate) fn inspect_problem_for(
     expected: Option<&ProblemIdentity>,
 ) -> Result<(Resolution, String, Option<ProblemIdentity>), StorageError> {
     let _layout = layout::Scope::enter();
+    if let Some(identity) = expected {
+        layout::check_key(root, "problems", identity)?;
+    }
     let result = inspect_problem_at(root, name, expected)?;
     if expected.is_none()
         && matches!(&result.0, Resolution::Create)
@@ -784,7 +787,11 @@ pub(crate) fn select_many(
 ) -> Result<Vec<Problem>, Error> {
     if all && Layout::read(root)? == Layout::Site {
         let (valid, invalid) = crate::organisation_read::problems(root)?;
-        if let Some(source) = invalid.first() {
+        for source in invalid {
+            if source.kind == "metadata_unreadable" && source.path.components().count() <= 2 {
+                crate::stderrln!("cpf: {}: {}", source.path.display(), source.message);
+                continue;
+            }
             return Err(Error::Workspace(format!(
                 "{}: {}",
                 source.path.display(),

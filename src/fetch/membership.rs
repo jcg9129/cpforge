@@ -84,6 +84,9 @@ fn apply(
     let guard = lock
         .acquire("fetch membership")
         .map_err(|e| e.to_string())?;
+    let parsed = ProblemIdentity::parse(&contest.identity).map_err(|e| e.to_string())?;
+    crate::workspace::layout::check_key(guard.root(), "contests", &parsed)
+        .map_err(|e| e.to_string())?;
     let mut admitted = Vec::new();
     for member in selected {
         if committed(&guard, member)? {
