@@ -1,9 +1,12 @@
 //! Terminal application. The UI process never starts the job supervisor.
 mod compare;
 mod details;
+mod doctor;
 mod documents;
 mod events;
+mod flows;
 mod format;
+mod forms;
 mod history;
 mod palette;
 mod runner;
@@ -324,6 +327,9 @@ fn app(
                             }
                             Effect::Palette(work) => {
                                 Loaded::Palette(Box::new(palette::work(&runner, work, &stop)))
+                            }
+                            Effect::Flows(work) => {
+                                Loaded::Flows(Box::new(flows::work(&runner, *work, &stop)))
                             }
                             Effect::Stress(work) => {
                                 Loaded::Stress(Box::new(stress::execute(&runner, *work, &stop)))
