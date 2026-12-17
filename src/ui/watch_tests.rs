@@ -682,9 +682,10 @@ impl Directory {
         let problem = root.0.join("problems").join("p");
         fs::write(problem.join("problem.toml"), "schema = 1\n[problem]\nid = 'local:p'\n[config]\nlanguage = 'python'\nsources = ['solution.py']\n").unwrap();
         fs::write(problem.join("solution.py"), "print(1)\n").unwrap();
-        fs::write(problem.join("tests.toml"), "schema = 1\n[[test]]\nid = 'a'\ninput = 'a.in'\nanswer = 'a.ans'\norigin = 'custom'\nenabled = true\n").unwrap();
-        fs::write(problem.join("a.in"), "1\n").unwrap();
-        fs::write(problem.join("a.ans"), "1\n").unwrap();
+        fs::write(problem.join("tests.toml"), "schema = 1\n[[test]]\nid = 'a'\ninput = 'tests/a.in'\nanswer = 'tests/a.ans'\norigin = 'custom'\nenabled = true\n").unwrap();
+        fs::create_dir_all(problem.join("tests")).unwrap();
+        fs::write(problem.join("tests").join("a.in"), "1\n").unwrap();
+        fs::write(problem.join("tests").join("a.ans"), "1\n").unwrap();
         root
     }
     fn runner(&self) -> ProcessRunner {
