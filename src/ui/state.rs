@@ -1,5 +1,5 @@
 //! Pure Elm-style state transitions; all I/O is described by Effects.
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -51,6 +51,9 @@ pub struct Live {
 }
 #[derive(Debug)]
 pub struct State {
+    pub mouse: super::mouse::Mouse,
+    pub ascii: bool,
+    pub truecolor: bool,
     pub timeline: Box<super::transcript_state::Timeline>,
     pub watch: Box<super::watch::Model>,
     pub screen: Screen,
@@ -99,6 +102,9 @@ pub struct State {
 impl State {
     pub fn new(no_color: bool) -> Self {
         Self {
+            mouse: super::mouse::Mouse::default(),
+            ascii: false,
+            truecolor: false,
             timeline: Box::default(),
             watch: Box::default(),
             screen: Screen::Workspace,
@@ -118,7 +124,7 @@ impl State {
             active: false,
             quit: false,
             dirty: true,
-            note: "Loading workspace…".into(),
+            note: "Loading workspace...".into(),
             size: (80, 24),
             no_color,
             tab: 0,
@@ -215,7 +221,7 @@ impl State {
             return;
         }
         self.note = format!(
-            "{} · {} tests · {}",
+            "{} | {} tests | {}",
             super::format::human(&report.verdict),
             report.tests.len(),
             super::format::duration(Some(report.elapsed_us))
@@ -252,7 +258,7 @@ impl State {
             self.detail_reveal = false;
         }
     }
-    fn scroll_detail(&mut self, down: bool, step: usize) {
+    pub(super) fn scroll_detail(&mut self, down: bool, step: usize) {
         let len = self.current_detail().map_or(0, |detail| {
             if self.tab == 0 {
                 detail.display_rows(self.unified).count()
@@ -317,7 +323,7 @@ impl State {
         self.dirty = true;
         vec![Effect::Start(request)]
     }
-    fn preview(&mut self) -> Vec<Effect> {
+    pub(super) fn preview(&mut self) -> Vec<Effect> {
         if let Some(id) = self.selected_problem().map(|p| p.id.clone())
             && !self.notes.contains_key(&id)
             && self.pending.insert(id.clone())
@@ -358,6 +364,7 @@ pub enum Loaded {
 pub enum Msg {
     Watch(super::watch::Notice),
     Key(KeyEvent),
+    Mouse(MouseEvent),
     Resize(u16, u16),
     Tick,
     Runner(RunnerEvent),
@@ -417,6 +424,7 @@ pub fn update(state: &mut State, msg: Msg) -> Vec<Effect> {
 }
 fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
     match msg {
+        Msg::Mouse(event) => super::mouse::update(state, event),
         Msg::Watch(notice) => super::watch::notice(state, notice),
         Msg::Returned { result, note } => {
             state.busy = false;
@@ -436,6 +444,8 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
         Msg::Resize(w, h) => {
             state.dirty |= state.size != (w, h);
             state.size = (w, h);
+            state.mouse.screen = None;
+            state.mouse.dragging = None;
             Vec::new()
         }
         Msg::Key(key) if key.kind != KeyEventKind::Release => key_update(state, key),
@@ -504,7 +514,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
                                 .position(|r| matches!(r, WorkspaceRow::Problem(_)))
                                 .unwrap_or(0)
                         });
-                    if state.note == "Loading workspace…" {
+                    if state.note == "Loading workspace..." {
                         state.note.clear();
                     }
                     state.preview()
@@ -569,7 +579,7 @@ fn update_inner(state: &mut State, msg: Msg) -> Vec<Effect> {
             let mut effects = vec![Effect::LoadWorkspace];
             if state.live.reader.cut() {
                 state.note = format!(
-                    "Run ended{}; loading final report…",
+                    "Run ended{}; loading final report...",
                     code.map(|code| format!(" (exit {code})"))
                         .unwrap_or_default()
                 );
@@ -660,7 +670,7 @@ pub(super) fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
     Vec::new()
 }
 
-fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
+pub(super) fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
     let code = key.code;
     if state.palette.open {
         return super::palette::key(state, key).unwrap_or_default();
@@ -845,7 +855,7 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         KeyCode::Char('s') if state.screen == Screen::Problem && !state.active && !state.busy => {
             if let Some(problem) = state.problem.clone() {
                 state.busy = true;
-                state.note = "Preparing source-copy submission…".into();
+                state.note = "Preparing source-copy submission...".into();
                 state.dirty = true;
                 return vec![Effect::Submit(problem)];
             }
@@ -877,6 +887,7 @@ fn key_update(state: &mut State, key: KeyEvent) -> Vec<Effect> {
         }
         KeyCode::Char('?') => {
             state.help = true;
+            state.mouse.help_scroll = 0;
         }
         KeyCode::Char('q') => {
             state.quit = true;
@@ -1274,7 +1285,7 @@ mod tests {
             &mut state,
             Msg::Returned {
                 result: Ok(()),
-                note: "Editor returned; reloading status…",
+                note: "Editor returned; reloading status...",
             },
         );
         assert!(effects.iter().any(|e| matches!(e, Effect::LoadWorkspace)));

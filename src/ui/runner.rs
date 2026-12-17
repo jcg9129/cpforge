@@ -286,7 +286,7 @@ fn run_child(
         "cpf-ui-stderr",
         Box::new(move || {
             if let Err(error) = lines(stderr, STDERR_BYTES, |bytes, _, _| {
-                let mut line = String::from_utf8_lossy(bytes).into_owned();
+                let mut line = super::details::escape(bytes, false);
                 let mut end = line.len().min(STDERR_BYTES);
                 while !line.is_char_boundary(end) {
                     end -= 1;
@@ -637,7 +637,7 @@ impl ProcessRunner {
 }
 
 fn console_return(code: i32, input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()> {
-    writeln!(output, "[exit {code} — press Enter to return]")?;
+    writeln!(output, "[exit {code} - press Enter to return]")?;
     output.flush()?;
     let mut line = String::new();
     loop {
@@ -685,7 +685,7 @@ mod editor_tests {
         console_return(10, &mut input, &mut output).unwrap();
         assert_eq!(
             String::from_utf8(output).unwrap(),
-            "[exit 10 — press Enter to return]\n"
+            "[exit 10 - press Enter to return]\n"
         );
         assert_eq!(input.position(), 1);
     }

@@ -16,6 +16,7 @@ fn block(title: impl Into<Line<'static>>, theme: Theme) -> Block<'static> {
     Block::default()
         .title(title)
         .borders(Borders::ALL)
+        .border_set(theme.borders())
         .border_style(theme.border())
         .title_style(theme.accent())
 }
@@ -37,6 +38,42 @@ fn text(
         area,
     );
 }
+fn scroll_text(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    title: impl Into<Line<'static>>,
+    lines: Vec<Line<'static>>,
+    theme: Theme,
+    hits: &crate::ui::mouse::Hits,
+    scroll: usize,
+) {
+    let content = lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let wrapped = crate::ui::forms::lines(&content, area.width.saturating_sub(2));
+    let limit = wrapped
+        .len()
+        .saturating_sub(usize::from(area.height.saturating_sub(2)));
+    hits.scroll(area, crate::ui::mouse::Target::Output, limit);
+    text(
+        frame,
+        area,
+        title,
+        wrapped
+            .into_iter()
+            .skip(scroll.min(limit))
+            .map(Line::from)
+            .collect(),
+        theme,
+    );
+}
 fn region(area: Rect, offset: u16, height: u16) -> Rect {
     let offset = offset.min(area.height);
     Rect::new(
@@ -46,8 +83,27 @@ fn region(area: Rect, offset: u16, height: u16) -> Rect {
         height.min(area.height - offset),
     )
 }
-pub fn render(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+pub fn render(
+    model: &Model,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    theme: Theme,
+    hits: &crate::ui::mouse::Hits,
+) {
+    use crate::ui::mouse::{Target, inner};
     if let Some(form) = &model.form {
+        hits.add(area, Target::StressField, None);
+        let fields = inner(area);
+        hits.rows(
+            Rect::new(
+                fields.x,
+                fields.y + 2,
+                fields.width,
+                fields.height.saturating_sub(2),
+            ),
+            Target::StressField,
+            0..form.values.len(),
+        );
         let mut lines = vec![
             safe("Blank options use configuration. Tab/Up/Down: field; Enter: search."),
             safe("Sizes come from [stress.size]; cpf stress has no size override flag."),
@@ -70,23 +126,18 @@ pub fn render(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         lines.push(safe(
             "Shrink budgets enable shrinking; keep-going conflicts with shrinking.",
         ));
-        text(frame, area, "New stress search · Esc closes", lines, theme);
+        frame.render_widget(
+            Paragraph::new(lines)
+                .style(theme.text())
+                .block(block("New stress search | Esc closes", theme)),
+            area,
+        );
         return;
     }
-    let (list_area, detail_area) = if area.width >= 100 {
-        let width = (u32::from(area.width) * 2 / 5) as u16;
-        (
-            Rect::new(area.x, area.y, width, area.height),
-            Rect::new(area.x + width, area.y, area.width - width, area.height),
-        )
-    } else {
-        let height = (area.height / 3).max(3).min(area.height);
-        (
-            region(area, 0, height),
-            region(area, height, area.height - height),
-        )
-    };
-    list(model, frame, list_area, theme);
+    let (list_area, detail_area) = crate::ui::view::themed_panes(area, theme, false);
+    hits.add(list_area, Target::Stress, None);
+    hits.scroll(detail_area, Target::Output, 0);
+    list(model, frame, list_area, theme, hits);
     if let Some(id) = &model.confirm {
         text(
             frame,
@@ -95,11 +146,18 @@ pub fn render(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             vec![
                 safe(format!("Failure: {id}")),
                 safe("The command cannot report the target test id before mutation."),
-                safe("Enter confirms · Esc cancels"),
+                safe("Enter confirms | Esc cancels"),
             ],
             theme,
         );
     } else if let Some((id, input)) = &model.detail {
+        let limit = input
+            .input
+            .lines
+            .len()
+            .max(input.answer.lines.len())
+            .saturating_sub(usize::from(detail_area.height.saturating_sub(3)));
+        hits.scroll(detail_area, Target::Output, limit);
         let left_width = detail_area.width / 2;
         let left = Rect::new(detail_area.x, detail_area.y, left_width, detail_area.height);
         let right = Rect::new(
@@ -125,7 +183,7 @@ pub fn render(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         text(
             frame,
             left,
-            format!("Input · {}", fmt::short_id(id)),
+            format!("Input | {}", fmt::short_id(id)),
             capture_lines(&input.input),
             theme,
         );
@@ -137,13 +195,13 @@ pub fn render(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             theme,
         );
     } else if model.live.shrink.is_some() {
-        shrinking(model, frame, detail_area, theme);
+        shrinking(model, frame, detail_area, theme, hits);
     } else if model.live.started.is_some() || model.live.final_seen {
-        live(model, frame, detail_area, theme);
+        live(model, frame, detail_area, theme, hits);
     } else {
         let mut lines = vec![
-            safe("n: new search · Enter: replay · b: retained programs"),
-            safe("p: promote selected failure · o: open input"),
+            safe("n: new search | Enter: replay | b: retained programs"),
+            safe("p: promote selected failure | o: open input"),
         ];
         if let Some(failure) = model.listing.failures.get(model.selected) {
             lines.extend([
@@ -153,14 +211,14 @@ pub fn render(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 )),
                 safe(format!("Class: {}", failure.class)),
                 safe(format!(
-                    "Size: {} · input: {} bytes",
+                    "Size: {} | input: {} bytes",
                     value(failure.size),
                     value(failure.bytes)
                 )),
                 safe(format!("Seed: {}", value(failure.seed))),
                 safe(format!("Created: {}", failure.created)),
                 safe(format!(
-                    "Programs: {} · promoted test: {}",
+                    "Programs: {} | promoted test: {}",
                     failure.binaries,
                     failure.promoted.as_deref().unwrap_or("unknown")
                 )),
@@ -170,13 +228,27 @@ pub fn render(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         lines.push(safe(
             "Hashes are verified by replay/promotion, not by this viewer.",
         ));
-        text(frame, detail_area, "Failure details", lines, theme);
+        scroll_text(
+            frame,
+            detail_area,
+            "Failure details",
+            lines,
+            theme,
+            hits,
+            model.pane_scroll,
+        );
     }
 }
 fn value(number: Option<u64>) -> String {
-    number.map_or_else(|| "—".into(), |n| n.to_string())
+    number.map_or_else(|| "-".into(), |n| n.to_string())
 }
-fn list(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+fn list(
+    model: &Model,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    theme: Theme,
+    hits: &crate::ui::mouse::Hits,
+) {
     let count = usize::from(area.height.saturating_sub(2) / 4).max(1);
     let start = model.selected / count * count;
     let rows: Vec<_> = model
@@ -189,14 +261,14 @@ fn list(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             let marker = failure
                 .promoted
                 .as_ref()
-                .map(|id| format!(" · test {id}"))
-                .unwrap_or_else(|| " · test ?".into());
+                .map(|id| format!(" | test {id}"))
+                .unwrap_or_else(|| " | test ?".into());
             let lines = if let Some(id) = &failure.id {
                 vec![
                     safe(format!("{id}{marker}")),
-                    safe(format!("{} · size {}", failure.class, value(failure.size),)),
+                    safe(format!("{} | size {}", failure.class, value(failure.size),)),
                     safe(format!("seed {}", value(failure.seed))),
-                    safe(format!("{} · {}", failure.created, failure.binaries)),
+                    safe(format!("{} | {}", failure.created, failure.binaries)),
                 ]
             } else {
                 vec![
@@ -207,12 +279,30 @@ fn list(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ListItem::new(lines)
         })
         .collect();
+    let mut y = area.y + 1;
+    for (index, failure) in model
+        .listing
+        .failures
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(count)
+    {
+        let height = if failure.id.is_some() { 4 } else { 2 };
+        let visible = height.min(area.bottom().saturating_sub(1).saturating_sub(y));
+        hits.add(
+            Rect::new(area.x + 1, y, area.width.saturating_sub(2), visible),
+            crate::ui::mouse::Target::Stress,
+            Some(index),
+        );
+        y += visible;
+    }
     let title = format!(
         "Saved failures {}{}{}",
         model.listing.failures.len(),
-        if model.loading { " · loading" } else { "" },
+        if model.loading { " | loading" } else { "" },
         if model.listing.dropped > 0 {
-            format!(" · {} omitted", model.listing.dropped)
+            format!(" | {} omitted", model.listing.dropped)
         } else {
             String::new()
         }
@@ -222,14 +312,24 @@ fn list(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     frame.render_stateful_widget(
         List::new(rows)
             .style(theme.text())
-            .block(block(title, theme))
+            .block(block(title, theme).border_style(if model.detail_focus {
+                theme.border()
+            } else {
+                theme.accent()
+            }))
             .highlight_style(theme.selection())
             .highlight_symbol("> "),
         area,
         &mut selection,
     );
 }
-fn live(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+fn live(
+    model: &Model,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    theme: Theme,
+    hits: &crate::ui::mouse::Hits,
+) {
     let live = &model.live;
     let budget = live.budget.map_or_else(
         || "effective budget in final report".into(),
@@ -269,7 +369,7 @@ fn live(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                     )
                 })
                 .collect::<Vec<_>>()
-                .join(" · "),
+                .join(" | "),
         ));
     }
     if !live.replay.is_empty() {
@@ -280,30 +380,43 @@ fn live(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     }
     if live.reader.gaps > 0 || live.reader.dropped > 0 {
         lines.push(safe(format!(
-            "{} gaps · {} dropped; live counts/rate are observed",
+            "{} gaps | {} dropped; live counts/rate are observed",
             live.reader.gaps, live.reader.dropped
         )));
     }
     let chart_height = area.height.saturating_sub(lines.len() as u16 + 2).min(5);
     let info_height = area.height - chart_height;
-    text(
+    scroll_text(
         frame,
         region(area, 0, info_height),
         "Stress search / replay",
         lines,
         theme,
+        hits,
+        model.pane_scroll,
     );
     if chart_height > 0 {
         frame.render_widget(
             Sparkline::default()
                 .data(live.rates.iter().map(|(_, count)| *count))
+                .bar_set(if theme.ascii {
+                    crate::ui::theme::ASCII_BARS
+                } else {
+                    ratatui::symbols::bar::NINE_LEVELS
+                })
                 .style(theme.accent())
-                .block(block("Observed iterations/s · last 60 s", theme)),
+                .block(block("Observed iterations/s | last 60 s", theme)),
             region(area, info_height, chart_height),
         );
     }
 }
-fn shrinking(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+fn shrinking(
+    model: &Model,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    theme: Theme,
+    hits: &crate::ui::mouse::Hits,
+) {
     let shrink = model.live.shrink.as_ref().expect("shrink view");
     let lines = vec![
         safe(format!(
@@ -316,7 +429,7 @@ fn shrinking(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         )),
         safe(&model.live.replay),
         safe(format!(
-            "Attempts: {} · accepted steps: {}{}",
+            "Attempts: {} | accepted steps: {}{}",
             shrink.attempts,
             shrink.steps.len(),
             if shrink.incomplete || model.live.reader.gaps > 0 {
@@ -326,7 +439,7 @@ fn shrinking(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             }
         )),
         safe(format!(
-            "Size: {} → {} · stop: {}",
+            "Size: {} -> {} | stop: {}",
             shrink.from,
             if shrink.stop.is_empty() {
                 "pending".into()
@@ -339,15 +452,38 @@ fn shrinking(model: &Model, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 &shrink.stop
             }
         )),
-        safe("o: open minimized saved input · bounded size-guided search"),
+        safe("o: open minimized saved input | bounded size-guided search"),
     ];
     let info_height = 7.min(area.height);
-    text(frame, region(area, 0, info_height), "Shrink", lines, theme);
+    scroll_text(
+        frame,
+        region(area, 0, info_height),
+        "Shrink",
+        lines,
+        theme,
+        hits,
+        model.pane_scroll,
+    );
     let chart = region(area, info_height, area.height.saturating_sub(info_height));
     if chart.height < 2 {
         return;
     }
-    if area.width < 90 {
+    if theme.ascii {
+        let maximum = shrink.from.max(1);
+        let width = usize::from(chart.width.saturating_sub(18));
+        let lines = std::iter::once((0, shrink.from))
+            .chain(shrink.steps.iter().copied())
+            .map(|(attempt, size)| {
+                let filled = (u128::from(size) * width as u128 / u128::from(maximum))
+                    .min(width as u128) as usize;
+                safe(format!(
+                    "{attempt}: {size} {}",
+                    theme.glyphs().full.repeat(filled)
+                ))
+            })
+            .collect();
+        text(frame, chart, "Size per accepted step", lines, theme);
+    } else if area.width < 90 {
         let mut bars = vec![Bar::default().label("orig").value(shrink.from)];
         bars.extend(
             shrink

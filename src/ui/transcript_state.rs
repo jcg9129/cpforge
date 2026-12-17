@@ -55,7 +55,7 @@ impl Timeline {
             self.pending = None;
         }
     }
-    fn scroll_chunk(&mut self, down: bool, page: usize) {
+    pub(super) fn scroll_chunk(&mut self, down: bool, page: usize) {
         let lines = self
             .data
             .as_ref()
@@ -113,7 +113,7 @@ pub fn after_update(state: &mut State) -> Option<Effect> {
             {
                 state.timeline.message = "Playback report names a different source session".into();
             } else {
-                state.timeline.message = format!("{verdict} · {}", playback.summary);
+                state.timeline.message = format!("{verdict} | {}", playback.summary);
                 state.timeline.playback = Some(playback.clone());
             }
         } else {
@@ -343,7 +343,7 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
                 started: Some(std::time::Instant::now()),
                 ..Live::default()
             };
-            state.note = "Transcript playback · diagnostic heuristic".into();
+            state.note = "Transcript playback | diagnostic heuristic".into();
             state.dirty = true;
             return Some(vec![Effect::Start(request)]);
         }

@@ -56,7 +56,7 @@ fn command() -> ExitCode {
         }
     }
     #[cfg(feature = "ui")]
-    if matches!(&parsed, Ok(cli) if matches!(cli.command, Some(Command::Ui))) {
+    if matches!(&parsed, Ok(cli) if matches!(cli.command, Some(Command::Ui { .. }))) {
         return report_result(parsed.and_then(cpforge::run));
     }
     if let Err(error) = cpforge::supervisor::init_process() {

@@ -159,7 +159,7 @@ impl Form {
                 value: String::new(),
                 present: false,
                 help: arg.get_help().map(ToString::to_string).unwrap_or_default(),
-                constraints: constraints.join(" · "),
+                constraints: constraints.join(" | "),
                 error: None,
             });
         }
@@ -520,10 +520,11 @@ pub fn view(
     area: Rect,
     theme: Theme,
     config: Option<&std::path::Path>,
+    hits: &super::mouse::Hits,
 ) {
     let field = &form.fields[form.selected];
     let mut text = format!(
-        "{} · field {}/{}\n",
+        "{} | field {}/{}\n",
         form.command,
         form.selected + 1,
         form.fields.len()
@@ -545,7 +546,7 @@ pub fn view(
         if let Some(error) = &field.error {
             text.push_str(&format!("ERROR: {}\n", doc::clean(error)));
         }
-        text.push_str("Tab/↑/↓ fields · Space flag · ←/→ choice · Backspace edit\n");
+        text.push_str("Tab/Up/Down fields | Space flag | <-/-> choice | Backspace edit\n");
     }
     if !form.error.is_empty() {
         text.push_str(&format!("{}\n", doc::clean(&form.error)));
@@ -556,6 +557,13 @@ pub fn view(
         Err(error) => text.push_str(&doc::clean(&error)),
     }
     let wrapped = lines(&text, area.width.saturating_sub(2));
+    hits.scroll(
+        area,
+        super::mouse::Target::Guided,
+        wrapped
+            .len()
+            .saturating_sub(usize::from(area.height.saturating_sub(2))),
+    );
     let scroll = form.scroll.min(
         wrapped
             .len()
@@ -571,9 +579,10 @@ pub fn view(
         )
         .block(
             Block::default()
-                .title(" Guided form · Enter review/run · PgUp/PgDn argv · Esc back ")
+                .title(" Guided form | Enter review/run | PgUp/PgDn argv | Esc back ")
                 .title_style(theme.accent())
-                .borders(Borders::ALL),
+                .borders(Borders::ALL)
+                .border_set(theme.borders()),
         )
         .style(theme.text()),
         area,
@@ -690,13 +699,22 @@ mod tests {
     }
     #[test]
     fn all_forms_render_at_supported_sizes_with_monochrome_focus() {
-        for (w, h) in [(80, 24), (160, 48)] {
+        for (w, h) in [(80, 24), (100, 30), (160, 48)] {
             for name in COMMANDS {
                 let mut terminal =
                     ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
                 let form = Form::new(name).unwrap();
                 terminal
-                    .draw(|f| view(&form, f, f.area(), Theme { no_color: true }, None))
+                    .draw(|f| {
+                        view(
+                            &form,
+                            f,
+                            f.area(),
+                            Theme::new(true),
+                            None,
+                            &Default::default(),
+                        )
+                    })
                     .unwrap();
                 let text = terminal
                     .backend()
@@ -719,7 +737,16 @@ mod tests {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
             terminal
-                .draw(|f| view(&invalid, f, f.area(), Theme { no_color: true }, None))
+                .draw(|f| {
+                    view(
+                        &invalid,
+                        f,
+                        f.area(),
+                        Theme::new(true),
+                        None,
+                        &Default::default(),
+                    )
+                })
                 .unwrap();
             let text = terminal
                 .backend()

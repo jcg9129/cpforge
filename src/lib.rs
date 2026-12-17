@@ -89,8 +89,13 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
     }
     match cli.command {
         #[cfg(feature = "ui")]
-        Some(Command::Ui) => {
-            return ui::run(cli.problem, cli.config, cli.color == cli::Color::Never);
+        Some(Command::Ui { ascii }) => {
+            return ui::run(
+                cli.problem,
+                cli.config,
+                cli.color == cli::Color::Never,
+                ascii,
+            );
         }
         Some(Command::Fetch(args)) => return fetch_command::run(args, cli.config),
         Some(Command::Archive(args)) => return archive::run(args, cli.config),

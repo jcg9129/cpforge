@@ -2,7 +2,7 @@
 use serde_json::Value;
 
 pub fn duration(us: Option<u64>) -> String {
-    let Some(us) = us else { return "—".into() };
+    let Some(us) = us else { return "-".into() };
     if us < 1_000 {
         return format!("{} ms", decimal(us as f64 / 1000.0, 3));
     }
@@ -22,12 +22,12 @@ fn decimal(value: f64, precision: usize) -> String {
 }
 pub fn time_limit(us: Option<u64>) -> String {
     us.map(|us| format!("{} s", decimal(us as f64 / 1_000_000.0, 3)))
-        .unwrap_or_else(|| "—".into())
+        .unwrap_or_else(|| "-".into())
 }
 pub fn memory_limit(bytes: Option<u64>) -> String {
     bytes
         .map(|n| format!("{} MiB", decimal(n as f64 / 1_048_576.0, 2)))
-        .unwrap_or_else(|| "—".into())
+        .unwrap_or_else(|| "-".into())
 }
 pub fn memory(recorded: &str) -> String {
     recorded
@@ -35,7 +35,7 @@ pub fn memory(recorded: &str) -> String {
         .next()
         .and_then(|s| s.parse::<u64>().ok())
         .map(|n| format!("{:.1} MiB", n as f64 / 1_048_576.0))
-        .unwrap_or_else(|| "—".into())
+        .unwrap_or_else(|| "-".into())
 }
 pub fn exit(class: &str, recorded: &str) -> String {
     match class {
@@ -66,7 +66,7 @@ pub fn exit(class: &str, recorded: &str) -> String {
         }),
         _ => None,
     }
-    .unwrap_or_else(|| "—".into())
+    .unwrap_or_else(|| "-".into())
 }
 pub fn human(token: &str) -> String {
     match token {
@@ -96,7 +96,7 @@ pub fn chip(verdict: &str) -> &'static str {
         "scored" => " SC  ",
         "presentation_error" => " PE  ",
         "infrastructure" | "internal_error" | "checker_failed" | "refused" => " ERR ",
-        _ => " ··  ",
+        _ => super::theme::Glyphs::UNICODE.pending,
     }
 }
 pub fn short_id(id: &str) -> String {
@@ -113,7 +113,7 @@ pub fn name(name: &str) -> String {
 }
 pub fn relative(timestamp: &str, now: i64) -> String {
     let Ok(stamp) = timestamp.parse::<jiff::Timestamp>() else {
-        return "—".into();
+        return "-".into();
     };
     let seconds = now.saturating_sub(stamp.as_second()).max(0);
     match seconds {
@@ -124,27 +124,49 @@ pub fn relative(timestamp: &str, now: i64) -> String {
     }
 }
 pub fn utf8_locale(locale: Option<&str>) -> bool {
-    locale.is_none_or(|s| s.to_ascii_lowercase().replace('-', "").contains("utf8"))
+    locale.is_some_and(|s| s.to_ascii_lowercase().replace('-', "").contains("utf8"))
 }
 pub fn unicode() -> bool {
     let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
         .into_iter()
-        .filter_map(|key| std::env::var(key).ok())
+        .filter_map(std::env::var_os)
+        .map(|value| value.to_string_lossy().into_owned())
         .find(|s| !s.is_empty());
     utf8_locale(locale.as_deref())
 }
 pub fn bar(wall: Option<u64>, limit: Option<u64>, unicode: bool) -> String {
+    bar_width(wall, limit, unicode, 8)
+}
+pub fn bar_width(wall: Option<u64>, limit: Option<u64>, unicode: bool, width: usize) -> String {
     let used = match (wall, limit) {
         (Some(wall), Some(limit)) if limit > 0 => {
-            (u128::from(wall) * 8 / u128::from(limit)).min(8) as usize
+            let minimum = u128::from(wall > 0 && width > 0);
+            (u128::from(wall) * width as u128 / u128::from(limit)).clamp(minimum, width as u128)
+                as usize
         }
         _ => 0,
     };
-    let (full, empty) = if unicode { ("▰", "▱") } else { ("#", "-") };
-    format!("{}{}", full.repeat(used), empty.repeat(8 - used))
+    let glyphs = if unicode {
+        super::theme::Glyphs::UNICODE
+    } else {
+        super::theme::Glyphs::ASCII
+    };
+    let (full, empty) = (glyphs.full, glyphs.empty);
+    format!("{}{}", full.repeat(used), empty.repeat(width - used))
 }
 pub fn output_line(bytes: &[u8], whitespace: bool) -> String {
-    super::details::escape(bytes.strip_suffix(b"\n").unwrap_or(bytes), whitespace)
+    output_line_with_glyphs(bytes, whitespace, super::theme::Glyphs::UNICODE)
+}
+pub fn output_line_with_glyphs(
+    bytes: &[u8],
+    whitespace: bool,
+    glyphs: super::theme::Glyphs,
+) -> String {
+    super::details::escape_with_glyphs(
+        bytes.strip_suffix(b"\n").unwrap_or(bytes),
+        whitespace,
+        glyphs,
+    )
 }
 pub fn excerpt(s: &str) -> String {
     let escaped = super::details::escape(s.as_bytes(), false);
@@ -155,7 +177,7 @@ pub fn excerpt(s: &str) -> String {
     format!(
         "{}{}",
         &escaped[..end],
-        if end < escaped.len() { "…" } else { "" }
+        if end < escaped.len() { "..." } else { "" }
     )
 }
 fn scalar(v: &Value) -> String {
@@ -169,8 +191,8 @@ fn item(v: &Value) -> String {
         .and_then(Value::as_str)
         .map(|s| {
             let text = excerpt(s);
-            if v["truncated"].as_bool() == Some(true) && !text.ends_with('…') {
-                format!("{text}…")
+            if v["truncated"].as_bool() == Some(true) && !text.ends_with("...") {
+                format!("{text}...")
             } else {
                 text
             }
@@ -263,14 +285,14 @@ mod tests {
         ] {
             assert_eq!(duration(Some(us)), expected);
         }
-        assert_eq!(duration(None), "—");
+        assert_eq!(duration(None), "-");
         assert_eq!(time_limit(Some(10_000_000)), "10 s");
         assert_eq!(time_limit(Some(2_000_000)), "2 s");
-        assert_eq!(time_limit(None), "—");
+        assert_eq!(time_limit(None), "-");
         assert_eq!(memory_limit(Some(268_435_456)), "256 MiB");
-        assert_eq!(memory_limit(None), "—");
+        assert_eq!(memory_limit(None), "-");
         assert_eq!(memory("3250585 bytes (process, complete)"), "3.1 MiB");
-        assert_eq!(memory("unavailable"), "—");
+        assert_eq!(memory("unavailable"), "-");
     }
     #[test]
     fn exits_and_human_tokens() {
@@ -297,7 +319,7 @@ mod tests {
             ),
             ("wall_deadline", "null", "time limit"),
             ("memory_limit", "null", "memory limit"),
-            ("unknown", "null", "—"),
+            ("unknown", "null", "-"),
         ] {
             assert_eq!(exit(class, status), expected);
         }
@@ -335,13 +357,13 @@ mod tests {
             ("2026-12-16T12:02:10Z", "just now"),
             ("2026-12-16T10:02:00Z", "2 h ago"),
             ("2026-12-14T12:02:00Z", "2 d ago"),
-            ("", "—"),
+            ("", "-"),
         ] {
             assert_eq!(relative(stamp, now), text);
         }
         assert!(utf8_locale(Some("en_US.UTF-8")));
         assert!(utf8_locale(Some("C.utf8")));
-        assert!(utf8_locale(None));
+        assert!(!utf8_locale(None));
         assert!(!utf8_locale(Some("C")));
         assert_eq!(bar(Some(5), Some(10), unicode()).chars().count(), 8);
         assert_eq!(bar(Some(5), Some(10), true), "▰▰▰▰▱▱▱▱");
@@ -424,7 +446,7 @@ mod tests {
         }
         let mut truncated = a;
         truncated["truncated"] = true.into();
-        assert_eq!(item(&truncated), "12…");
+        assert_eq!(item(&truncated), "12...");
         assert_eq!(diagnostic(&Value::Null, None), "");
         assert_eq!(scalar(&json!(42)), "42");
         assert_eq!(output_line(b"value\n", false), "value");
@@ -433,7 +455,7 @@ mod tests {
         assert_eq!(excerpt("a\x1b\n"), r"a\x1B\x0A");
         assert_eq!(
             excerpt("abcdefghijklmnopqrstuvwxyz"),
-            "abcdefghijklmnopqrst…"
+            "abcdefghijklmnopqrst..."
         );
     }
 }

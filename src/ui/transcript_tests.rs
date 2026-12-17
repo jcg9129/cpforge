@@ -99,7 +99,7 @@ fn ordered_partial_prefix_fixture_keeps_reads_forwards_and_terminal_markers() {
     assert_eq!(data.chunk(&data.rows[8]), b"X");
     assert!(matches!(&data.rows[6].kind, Kind::Marker(s) if s == "EOF"));
     assert!(matches!(&data.rows[7].kind, Kind::Marker(s) if s == "I exit 0"));
-    assert!(matches!(&data.rows[9].kind, Kind::Marker(s) if s == "close · eof"));
+    assert!(matches!(&data.rows[9].kind, Kind::Marker(s) if s == "close | eof"));
     assert!(matches!(&data.rows[12].kind, Kind::Marker(s) if s == "S signal 15 (TERM)"));
 }
 
@@ -703,7 +703,7 @@ fn failed_writer_path_uses_the_recorded_interactor_execution() {
         serde_json::json!({"kind":"failed","format":2,"error":"disk full","at_offset":"0"});
     let session = Session::from_report(&test, &doc::Run::default(), &report).unwrap();
     assert_eq!(session.dir.as_deref(), Some("r00001/transcript"));
-    assert_eq!(session.status, "failed · disk full");
+    assert_eq!(session.status, "failed | disk full");
     assert!(
         Session::parse(
             &serde_json::json!({"session":null}),
@@ -761,7 +761,7 @@ fn child_failure_cancellation_and_refusal_leave_inline_diagnostics() {
 
 #[test]
 fn timeline_and_summary_fit_both_sizes_with_escaped_bytes_and_monochrome_marks() {
-    for (width, height) in [(80, 24), (160, 48)] {
+    for (width, height) in [(80, 24), (100, 30), (160, 48)] {
         for no_color in [false, true] {
             let mut state = timeline();
             state.no_color = no_color;
@@ -780,7 +780,7 @@ fn timeline_and_summary_fit_both_sizes_with_escaped_bytes_and_monochrome_marks()
                 let buffer = terminal.backend().buffer();
                 let mut text = String::new();
                 for row in buffer.content.chunks(usize::from(width)) {
-                    let line: String = row.iter().map(|cell| cell.symbol()).collect();
+                    let line: String = crate::ui::test_support::row_text(row);
                     assert!(Line::from(line.as_str()).width() <= usize::from(width));
                     assert!(!line.chars().any(char::is_control));
                     text.push_str(&line);
@@ -799,7 +799,7 @@ fn timeline_and_summary_fit_both_sizes_with_escaped_bytes_and_monochrome_marks()
                             .any(|c| c.style().add_modifier.contains(Modifier::UNDERLINED))
                     );
                 } else {
-                    assert!(text.contains("I · open transcript timeline"));
+                    assert!(text.contains("I | open transcript timeline"));
                 }
                 if no_color {
                     assert!(

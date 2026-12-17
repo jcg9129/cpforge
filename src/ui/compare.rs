@@ -189,10 +189,10 @@ fn passed(test: &Value) -> Option<bool> {
 
 fn verdict_change(a: &Value, b: &Value) -> (Class, &'static str) {
     match (passed(a), passed(b)) {
-        (Some(true), Some(false)) => (Class::Regressed, "Passed → failed"),
-        (Some(false), Some(true)) => (Class::Fixed, "Failed → passed"),
-        (Some(false), Some(false)) => (Class::StillFailing, "Failed → failed"),
-        (Some(true), Some(true)) => (Class::StillPassing, "Passed → passed"),
+        (Some(true), Some(false)) => (Class::Regressed, "Passed -> failed"),
+        (Some(false), Some(true)) => (Class::Fixed, "Failed -> passed"),
+        (Some(false), Some(false)) => (Class::StillFailing, "Failed -> failed"),
+        (Some(true), Some(true)) => (Class::StillPassing, "Passed -> passed"),
         _ => (Class::NotComparable, "A verdict is incomplete or undecided"),
     }
 }
@@ -267,9 +267,16 @@ pub fn compare(older: &Value, newer: &Value) -> Result<Comparison> {
     })
 }
 
-pub fn view(comparison: &Comparison, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+pub fn view(
+    comparison: &Comparison,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    theme: Theme,
+    hits: &crate::ui::mouse::Hits,
+) {
+    hits.add(area, super::mouse::Target::Comparison, None);
     let title = format!(
-        " Comparison · {} · {} → {} ",
+        " Comparison | {} | {} -> {} ",
         comparison.summary(),
         super::format::short_id(&comparison.older),
         super::format::short_id(&comparison.newer)
@@ -288,7 +295,7 @@ pub fn view(comparison: &Comparison, frame: &mut Frame<'_>, area: Rect, theme: T
                     }),
                 ),
                 Span::raw(format!(
-                    " {} · {}",
+                    " {} | {}",
                     super::documents::clean(&row.id),
                     row.reason
                 )),
@@ -298,10 +305,20 @@ pub fn view(comparison: &Comparison, frame: &mut Frame<'_>, area: Rect, theme: T
     let mut selection = ListState::default().with_selected(Some(comparison.selected));
     frame.render_stateful_widget(
         List::new(items)
-            .block(Block::default().title(title).borders(Borders::ALL))
+            .block(
+                Block::default()
+                    .title(title)
+                    .borders(Borders::ALL)
+                    .border_set(theme.borders()),
+            )
             .highlight_style(theme.selection()),
         area,
         &mut selection,
+    );
+    hits.rows(
+        super::mouse::inner(area),
+        super::mouse::Target::Comparison,
+        selection.offset()..comparison.rows.len(),
     );
 }
 
@@ -416,12 +433,20 @@ mod tests {
     }
     #[test]
     fn renders_at_supported_sizes() {
-        for (w, h) in [(80, 24), (160, 48)] {
+        for (w, h) in [(80, 24), (100, 30), (160, 48)] {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
             let c = compare(&projection("passed"), &projection("wrong_answer")).unwrap();
             terminal
-                .draw(|frame| view(&c, frame, frame.area(), Theme { no_color: true }))
+                .draw(|frame| {
+                    view(
+                        &c,
+                        frame,
+                        frame.area(),
+                        Theme::new(true),
+                        &Default::default(),
+                    )
+                })
                 .unwrap();
             let text = terminal
                 .backend()

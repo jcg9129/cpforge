@@ -15,11 +15,11 @@ pub(super) fn promoted(captured: Captured) -> doc::Result<String> {
         return Err(error);
     }
     let first = |bytes: &[u8]| {
-        String::from_utf8_lossy(bytes)
-            .lines()
-            .map(str::trim)
+        bytes
+            .split(|byte| *byte == b'\n')
+            .map(<[u8]>::trim_ascii)
             .find(|line| !line.is_empty())
-            .map(doc::clean)
+            .map(|line| crate::ui::details::escape(line, false))
     };
     if captured.code != Some(0) {
         let reason = first(&captured.stderr).unwrap_or_else(|| "no message".into());
@@ -28,7 +28,8 @@ pub(super) fn promoted(captured: Captured) -> doc::Result<String> {
             None => format!("terminated: {reason}"),
         });
     }
-    let stdout = String::from_utf8_lossy(&captured.stdout);
+    let stdout = std::str::from_utf8(&captured.stdout)
+        .map_err(|_| "cpf test add printed a non-UTF-8 test id")?;
     let mut lines = stdout.lines().filter(|line| !line.trim().is_empty());
     match (lines.next().map(str::trim), lines.next()) {
         (Some(id), None) if crate::names::Identifier::new(id).is_ok() => Ok(id.to_owned()),

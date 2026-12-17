@@ -62,7 +62,7 @@ fn change(state: &mut State, generation: u64, description: &str) -> Vec<Effect> 
         Msg::Watch(Notice::Changed {
             generation,
             files: 8,
-            trigger: Trigger(format!("{description} (+2 more) · 12:34:56")),
+            trigger: Trigger(format!("{description} (+2 more) | 12:34:56")),
         }),
     )
 }
@@ -303,7 +303,7 @@ fn changed_result_stays_stale_when_recovery_has_no_report_or_an_old_report() {
 
 #[test]
 fn watch_and_stale_change_labels_fit_small_large_and_monochrome_screens() {
-    for (width, height) in [(80, 24), (160, 48)] {
+    for (width, height) in [(80, 24), (100, 30), (160, 48)] {
         for no_color in [false, true] {
             for screen in [Screen::Workspace, Screen::Problem, Screen::Live] {
                 let mut state = fixture();
@@ -325,7 +325,7 @@ fn watch_and_stale_change_labels_fit_small_large_and_monochrome_screens() {
                     .content
                     .chunks(usize::from(width))
                 {
-                    let line: String = row.iter().map(|cell| cell.symbol()).collect();
+                    let line: String = crate::ui::test_support::row_text(row);
                     assert!(Line::from(line.as_str()).width() <= usize::from(width));
                     assert!(!line.chars().any(char::is_control));
                     text.push_str(&line);
@@ -338,12 +338,12 @@ fn watch_and_stale_change_labels_fit_small_large_and_monochrome_screens() {
                         text.lines()
                             .next()
                             .unwrap()
-                            .contains("stale · watching 8 files"),
+                            .contains("stale | watching 8 files"),
                         "{text}"
                     );
                 }
                 if screen == Screen::Live {
-                    for expected in ["stale · change: solution.py", "+2 more", "12:34:56"] {
+                    for expected in ["stale | change: solution.py", "+2 more", "12:34:56"] {
                         assert!(text.contains(expected), "{text}");
                     }
                 }
@@ -470,7 +470,7 @@ fn pre_admission_refusal_keeps_its_inline_result_and_change_label_after_exit() {
     );
     recovered(&mut state, "20260101000000000-0000000000000001");
     assert_eq!(state.reports["local:p"].verdict, "refused");
-    for (width, height) in [(80, 24), (160, 48)] {
+    for (width, height) in [(80, 24), (100, 30), (160, 48)] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| view::view(&mut state, frame))
@@ -540,11 +540,11 @@ fn long_escaped_change_paths_keep_change_count_and_time_visible() {
         stale: true,
     };
     for width in [80, 160] {
-        let line = change_line(&label, width);
+        let line = change_line(&label, width, Theme::new(false));
         assert!(Line::from(line.as_str()).width() <= width);
         assert!(line.contains("(+8 more)"));
-        assert!(line.contains('…'));
-        assert!(line.contains(label.trigger.0.rsplit_once(" · ").unwrap().1));
+        assert!(line.contains(Theme::new(false).glyphs().ellipsis));
+        assert!(line.contains(label.trigger.0.rsplit_once(" | ").unwrap().1));
     }
 }
 
@@ -562,7 +562,7 @@ fn quit_discards_a_pending_rerun() {
 
 #[test]
 fn watch_help_lists_both_keys_at_both_sizes() {
-    for (width, height) in [(80, 24), (160, 48)] {
+    for (width, height) in [(80, 24), (100, 30), (160, 48)] {
         for screen in [Screen::Workspace, Screen::Problem] {
             let mut state = fixture();
             enable(&mut state);

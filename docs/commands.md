@@ -385,6 +385,16 @@ Cancellation exits by the signal on Unix (status 6 otherwise).
 be terminals; otherwise it exits 2. Stdout is left available for redirection.
 The `ui` Cargo feature is enabled by default; `--no-default-features` removes
 the command. `NO_COLOR` uses labels, bold, reverse and underline without colors.
+Use `cpf ui --ascii` for plain borders, `#`/`-` gauges and ASCII symbols.
+ASCII mode is automatic on `TERM=linux` and with a non-UTF-8 (or unset) locale;
+locale precedence is `LC_ALL`, `LC_CTYPE`, then `LANG`. `COLORTERM=truecolor`
+or `COLORTERM=24bit` enables subtle RGB selection and verdict backgrounds.
+
+Click a row to select it and focus its pane. The wheel scrolls the pane under
+its pointer; clicking a tab selects it. Drag the vertical list/detail divider
+to resize it between 25% and 75%; the width lasts for this UI session. Below
+100 columns panes stack, and Workspace offers Problems and Preview tabs.
+Mouse capture is restored on exit, panic and editor/console suspension.
 
 The Workspace screen groups problems by contest, shows the last verdict,
 workflow status and tags, and marks source/test changes since the last completed
@@ -395,45 +405,87 @@ terminals stack the test list and detail panes; the layout supports 80×24.
 The detail tabs are Diff (expected answer and received stdout with line numbers),
 Input, Stderr (the solution capture), and Checker (judge messages and stderr
 from the report). The diagnostic's first difference is brought into view,
-including its column on long lines; `…` marks horizontally cut edges.
+including its column on long lines; `…` (`.` in ASCII mode) marks horizontally cut edges.
 Changed tokens are highlighted on that line. Files load when a tab/test is
 selected, from frozen job inputs and the report's capture paths. Each file read
-is capped at 1 MiB, with `… N more bytes` for the rest. Missing or pruned files
+is capped at 1 MiB, with `... N more bytes` for the rest. Missing or pruned files
 show `not retained`. Invalid UTF-8 and control bytes are escaped as `\xNN`;
 line endings remain visible so a missing final newline can be distinguished.
 
-| Key | Action |
-|---|---|
-| `j`/`k`, Down/Up | Move selection; scroll one line when the detail pane has focus |
-| Enter, `l`, Right | Open a problem; toggle a selected contest |
-| `h`, Left, Space | Toggle a selected contest |
-| `/` | Incremental name/tag filter; Enter accepts, Esc clears |
-| `t` | Run all tests of the selected problem |
-| `W` (Workspace/Problem) | Toggle watch for the selected problem |
-| `A` (watch settings line) | Toggle cancellation of the running job on change |
-| `T` (Problem) | Run tests whose shown verdict is not `passed`, using repeated `--case ID`; refuse if none |
-| Enter (Problem) | Run the selected test with `--case ID` |
-| `R` (Problem) | Run `test --rerun JOB` for the shown job when it has eligible failed interactive sessions |
-| `e` (Workspace/Problem) | Open the selected problem's main solution file in the editor |
-| Tab / Shift-Tab (Problem) | Switch focus between the test list and detail pane |
-| `[` / `]` (Problem) | Previous / next detail tab |
-| PageUp / PageDown (Problem) | Scroll by the detail pane's visible content height |
-| `h`/`l`, Left/Right (detail focus) | Scroll horizontally; `0` resets to the left edge |
-| `d` / `w` (Problem) | Toggle unified / side-by-side diff and visible spaces |
-| `s` (Problem) | Prepare a source-copy submission and show its version, files and clipboard result |
-| `u` (Problem) | Prepare a stage submission through the live job screen |
-| `F` / `a` (Workspace) | Open the fetch / archive guided flow |
-| `D` (Workspace) | Inspect doctor, effective configuration and configuration paths |
-| `H` (Workspace/Problem) | Open retained-job History |
-| `c` / `C` (History) | Mark jobs / compare marked or previous jobs |
-| `:` / Ctrl-P | Open the command palette unless a text input is focused |
-| Ctrl-F (palette) | Open a guided form for the typed command |
-| `L` | Toggle the last test job's stderr ring |
-| `x`, Ctrl-C (while running) | Request cancellation; a second request forces termination |
-| Esc | Return to Workspace; an active job continues |
-| `r` (Workspace) | Refresh metadata |
-| `?` | Show the current screen's key map |
-| `q` | Quit, killing and reaping owned children |
+The footer and `?` overlay use the same per-screen key map
+(`src/ui/keys.rs`); the table below mirrors that content. Wheel-scroll help
+when the current screen has more keys than fit in the terminal.
+
+| Screen | Key | Action |
+|---|---|---|
+| All | `:` / Ctrl-P | Open command palette unless a text input has focus |
+| Palette | Ctrl-F | Open guided form for typed command |
+| Palette | Tab | Complete selected command |
+| Palette | Up/Down | Choose completion |
+| Palette | Ctrl-Up/Down | Recall command history |
+| Palette | Enter | Run command / review confirmation |
+| Palette | Esc | Close palette / cancel confirmation |
+| Confirmation | `y` Enter | Execute reviewed command |
+| All | `j`/`k` / Up/Down | Move selection / scroll detail |
+| All | `L` | Show last job stderr |
+| All | `?` / Esc (help) | Show / close help |
+| All | `q` | Quit (text inputs retain typed characters) |
+| Workspace, Problem | `W` | Toggle watch for selected problem |
+| Workspace, Problem, Live | `A` | Watch: cancel running job on change |
+| Workspace | `F` / `a` / `D` | Fetch / archive / doctor and config |
+| Workspace, Problem | `H` | Open job History |
+| Workspace | Enter / `l` / Right | Open problem / fold contest |
+| Workspace | `h` / Left / Space | Fold contest |
+| Workspace | `t` | Run tests |
+| Workspace | `/` | Filter names and tags |
+| Workspace | `e` | Edit solution |
+| Workspace | `r` | Refresh workspace |
+| Problem | `u` | Prepare and test stage submission |
+| Problem | `S` | Open stress failures |
+| Problem | `I` | Open retained transcript timeline |
+| Problem | `t` / `T` | Run all / failed tests |
+| Problem | Enter | Run selected test |
+| Problem | `R` | Rerun failed sessions |
+| Problem | `e` / `s` | Edit / prepare source copy |
+| Problem | Tab / Shift-Tab | Switch pane focus |
+| Problem | `[` / `]` | Previous / next detail tab |
+| Problem | `h`/`l` / Left/Right | Scroll detail horizontally |
+| Problem | `0` | Reset horizontal scroll |
+| Problem | `d` / `w` | Diff mode / show whitespace |
+| Problem | PgUp / PgDn | Scroll detail by a page |
+| Problem | Esc | Back to workspace / previous screen |
+| Live, Stress | Ctrl-C / `x` | Cancel; repeat to kill |
+| Live | Esc | Back to workspace (or pending transcript playback) |
+| History | `c` | Mark / unmark job |
+| History | `C` | Compare marked / previous job |
+| History | Enter | Open historical job |
+| History, command result, guided | Esc | Back to previous screen |
+| Comparison | Enter | Open test Diff in historical job |
+| Comparison | Esc | Back to History |
+| Command result | Up/Down / PgUp/PgDn | Scroll command output |
+| Stress | `n` | New stress search |
+| Stress | Enter / `b` | Replay / use retained programs |
+| Stress | `p` | Confirm promotion to test |
+| Stress | `o` | Open saved / minimized input |
+| Stress | Tab / Shift-Tab | Switch input pane focus |
+| Stress | PgUp / PgDn | Scroll saved input |
+| Stress | Esc | Close input / back to Problem |
+| Stress form | Tab / Up/Down | Choose stress search field |
+| Stress form | Enter | Start stress search |
+| Transcript | `f` | Cycle all / S to I / I to S |
+| Transcript | `g` / `G` | First / last event |
+| Transcript | `n` / `N` | Next / previous gap or marker |
+| Transcript | `P` | Play back current solution |
+| Transcript | `B` | Play back preserved binaries |
+| Transcript | `E` | Play back eagerly |
+| Transcript | `D` | Jump to report divergence offset |
+| Transcript | PgUp / PgDn | Scroll full selected chunk |
+| Transcript | Esc | Back to source test |
+| Guided | Tab / Up / Down | Choose form field |
+| Guided | Space / Left / Right | Toggle flag / choose value |
+| Guided | Enter | Review argv / run / confirm yes |
+| Guided | Backspace | Edit focused value |
+| Guided | PgUp / PgDn | Scroll argv, plan or result |
 
 Tests run as a child of the current `cpf` executable with `test --events`,
 explicit `--problem`, the UI's `--config` when supplied, and `--color never`.
@@ -442,6 +494,7 @@ not initialize the job supervisor. Only one test job runs at a time.
 Cancellation sends SIGINT on Unix, then SIGKILL; Windows terminates the child
 (job commands currently refuse on Windows before admission).
 
+Nonzero times always have at least one gauge mark, with their numeric value shown.
 Live rows show run classes and measured time, with a checking state after a
 successful solution run. Verdicts come from the final report. The completed
 job returns to Problem and preserves the selected test by id if it still exists.

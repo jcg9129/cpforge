@@ -156,7 +156,7 @@ pub fn inspect(state: &mut State) -> Vec<Effect> {
     if !available(state) {
         return Vec::new();
     }
-    begin(state, "Doctor / configuration · read-only");
+    begin(state, "Doctor / configuration | read-only");
     state.flows.running = true;
     state.busy = true;
     vec![Effect::Flows(Box::new(Work::Doctor {
@@ -415,7 +415,7 @@ pub fn plan(bytes: &[u8]) -> doc::Result<Output> {
     let mut lines = vec![format!("Plan: {hash}")];
     for problem in doc::array(doc::member(&value, "problems")?)? {
         lines.push(format!(
-            "{} · {} · cleanup {}",
+            "{} | {} | cleanup {}",
             string(problem, "problem")?,
             string(problem, "decision")?,
             string(problem, "cleanup")?
@@ -436,7 +436,7 @@ pub fn plan(bytes: &[u8]) -> doc::Result<Output> {
                 .as_bool()
                 .ok_or("Invalid keep decision")?;
             lines.push(format!(
-                "  {}: {files} files · {bytes} bytes · {}",
+                "  {}: {files} files | {bytes} bytes | {}",
                 string(class, "class")?,
                 if kept { "keep" } else { "discard" }
             ));
@@ -546,7 +546,7 @@ pub fn stage(value: &Value) -> doc::Result<Output> {
             submission["id"].as_str().unwrap_or("not published")
         ),
         format!(
-            "Artifact test: {} · result {} · {} tests",
+            "Artifact test: {} | result {} | {} tests",
             if tested {
                 "tested"
             } else {
@@ -814,13 +814,24 @@ pub fn runner(state: &mut State, event: RunnerEvent) -> Vec<Effect> {
     Vec::new()
 }
 pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+    state
+        .mouse
+        .hits
+        .add(area, super::mouse::Target::Guided, None);
     if let Some(form) = &state.flows.form {
-        forms::view(form, frame, area, theme, state.palette.config.as_deref());
+        forms::view(
+            form,
+            frame,
+            area,
+            theme,
+            state.palette.config.as_deref(),
+            &state.mouse.hits,
+        );
         return;
     }
     let mut text = Vec::new();
     if state.flows.running {
-        text.push("Running…".into());
+        text.push("Running...".into());
     }
     if let Some(confirm) = state
         .flows
@@ -835,12 +846,19 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     }
     text.extend(state.flows.lines.iter().map(|line| doc::clean(line)));
     let wrapped = forms::lines(&text.join("\n"), area.width.saturating_sub(2));
+    state.mouse.hits.scroll(
+        area,
+        super::mouse::Target::Guided,
+        wrapped
+            .len()
+            .saturating_sub(usize::from(area.height.saturating_sub(2))),
+    );
     let scroll = state.flows.scroll.min(
         wrapped
             .len()
             .saturating_sub(usize::from(area.height.saturating_sub(2))),
     );
-    let title = format!(" {} · PgUp/PgDn scroll · Esc back ", state.flows.title);
+    let title = format!(" {} | PgUp/PgDn scroll | Esc back ", state.flows.title);
     frame.render_widget(
         Paragraph::new(
             wrapped
@@ -853,7 +871,8 @@ pub fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             Block::default()
                 .title(title)
                 .title_style(theme.accent())
-                .borders(Borders::ALL),
+                .borders(Borders::ALL)
+                .border_set(theme.borders()),
         )
         .style(theme.text()),
         area,
@@ -1095,7 +1114,7 @@ mod tests {
         let value = crate::report::wire::read::read_json(STAGE).unwrap();
         let result = stage(&value).unwrap().lines.join("\n");
         assert!(result.contains("v-20261124T153012345Z-1a2b3c4d"));
-        assert!(result.contains("Artifact test: tested · result passed · 1 tests"));
+        assert!(result.contains("Artifact test: tested | result passed | 1 tests"));
         assert!(result.contains("Clipboard: not_requested"));
         assert!(result.contains("Publication:"));
     }
@@ -1287,7 +1306,7 @@ mod tests {
     }
     #[test]
     fn interpreted_results_refresh_workspace_and_render_with_bounded_escaped_lines() {
-        for (w, h) in [(80, 24), (160, 48)] {
+        for (w, h) in [(80, 24), (100, 30), (160, 48)] {
             for no_color in [false, true] {
                 for kind in ["archive", "fetch", "stage", "doctor"] {
                     let mut state = State::new(no_color);

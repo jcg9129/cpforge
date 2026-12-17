@@ -58,7 +58,7 @@ impl Capture {
         if !self.retained {
             "not retained".into()
         } else if self.more > 0 {
-            format!("… {} more bytes", self.more)
+            format!("... {} more bytes", self.more)
         } else {
             String::new()
         }
@@ -68,6 +68,9 @@ impl Capture {
 /// Render controls and invalid UTF-8 as individual hexadecimal bytes. Captures
 /// retain LF on each row so newline-only differences remain visible.
 pub fn escape(bytes: &[u8], whitespace: bool) -> String {
+    escape_with_glyphs(bytes, whitespace, super::theme::Glyphs::UNICODE)
+}
+pub fn escape_with_glyphs(bytes: &[u8], whitespace: bool, glyphs: super::theme::Glyphs) -> String {
     use std::fmt::Write;
     let mut result = String::new();
     let mut remaining = bytes;
@@ -83,7 +86,7 @@ pub fn escape(bytes: &[u8], whitespace: bool) -> String {
                     let _ = write!(result, "\\x{b:02X}");
                 }
             } else if c == ' ' && whitespace {
-                result.push('·');
+                result.push(glyphs.whitespace);
             } else {
                 result.push(c);
             }
@@ -290,7 +293,12 @@ pub fn align(a: &[Vec<u8>], b: &[Vec<u8>]) -> Vec<Row> {
 }
 
 /// Highlight changed tokens on the focused row only; preserve whitespace.
-pub fn tokens(bytes: &[u8], other: &[u8], visible: bool) -> Vec<(String, bool)> {
+pub fn tokens(
+    bytes: &[u8],
+    other: &[u8],
+    visible: bool,
+    glyphs: super::theme::Glyphs,
+) -> Vec<(String, bool)> {
     let split = |bytes: &[u8]| {
         let mut chunks = Vec::new();
         let mut start = 0;
@@ -309,7 +317,12 @@ pub fn tokens(bytes: &[u8], other: &[u8], visible: bool) -> Vec<(String, bool)> 
     split(bytes)
         .iter()
         .enumerate()
-        .map(|(i, part)| (escape(part, visible), other.get(i) != Some(part)))
+        .map(|(i, part)| {
+            (
+                escape_with_glyphs(part, visible, glyphs),
+                other.get(i) != Some(part),
+            )
+        })
         .collect()
 }
 
@@ -437,7 +450,12 @@ mod tests {
             Some(2)
         );
         assert_eq!(
-            tokens(b"a 123", b"a 124", false),
+            tokens(
+                b"a 123",
+                b"a 124",
+                false,
+                super::super::theme::Glyphs::UNICODE
+            ),
             [
                 ("a".into(), false),
                 (" ".into(), false),
@@ -467,6 +485,6 @@ mod tests {
         let capture = Capture::read(&root, path.file_name().map(Path::new));
         std::fs::remove_file(path).unwrap();
         assert_eq!(capture.lines[0].len(), CAP as usize);
-        assert_eq!(capture.notice(), "… 17 more bytes");
+        assert_eq!(capture.notice(), "... 17 more bytes");
     }
 }

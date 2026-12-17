@@ -58,22 +58,22 @@ impl Session {
                     .find(|fact| fact["kind"] == "root_exited" && fact["role"] == "interactor")
             })
             .map(|fact| fmt::exit("", &fact["status"].to_string()))
-            .unwrap_or_else(|| "—".into());
+            .unwrap_or_else(|| "-".into());
         Some(Box::new(Self {
             dir: transcript["dir"].as_str().map(str::to_owned),
             status: if status == "gapped" {
                 format!(
-                    "gapped · {} records / {} bytes dropped",
+                    "gapped | {} records / {} bytes dropped",
                     transcript["dropped_records"].as_str().unwrap_or("?"),
                     transcript["dropped_bytes"].as_str().unwrap_or("?")
                 )
             } else if status == "failed" {
-                format!("failed · {}", transcript["error"].as_str().unwrap_or("?"))
+                format!("failed | {}", transcript["error"].as_str().unwrap_or("?"))
             } else {
                 status.into()
             },
             header: format!(
-                "{} · S {} · I {} · {}",
+                "{} | S {} | I {} | {}",
                 fmt::human(
                     session["verdict"]["fail"]
                         .as_str()
@@ -84,7 +84,7 @@ impl Session {
                 interactor_exit,
                 fmt::duration(read::read_u64(&session["timing"]["elapsed_us"]).ok())
             ),
-            counts: format!("S → I {} bytes · I → S {} bytes", count(0), count(1)),
+            counts: format!("S -> I {} bytes | I -> S {} bytes", count(0), count(1)),
         }))
     }
 }
@@ -120,7 +120,7 @@ impl Playback {
             offset,
             outcome: outcome.into(),
             summary: format!(
-                "{} · {}{} · {termination}{}",
+                "{} | {}{} | {termination}{}",
                 if replay["eager"] == true {
                     "eager"
                 } else {
@@ -130,7 +130,7 @@ impl Playback {
                 offset.map(|n| format!(" at byte {n}")).unwrap_or_default(),
                 if offset.is_some() {
                     format!(
-                        " · expected {}, actual {}",
+                        " | expected {}, actual {}",
                         bytes("expected_byte"),
                         bytes("actual_byte")
                     )
@@ -492,7 +492,7 @@ impl Transport {
                 return Err("invalid transcript gap".into());
             }
             self.gapped = true;
-            row.kind = Kind::Marker(format!("GAP · {records} records / {bytes} bytes dropped"));
+            row.kind = Kind::Marker(format!("GAP | {records} records / {bytes} bytes dropped"));
             return Ok(row);
         }
         row.offset = number(value, "offset")?;
@@ -552,7 +552,7 @@ impl Transport {
                     return Err("invalid transcript close".into());
                 }
                 self.closed[d] = true;
-                row.kind = Kind::Marker(format!("close · {}", fmt::human(reason)));
+                row.kind = Kind::Marker(format!("close | {}", fmt::human(reason)));
             }
             "write_failed" => {
                 let error = doc::member(value, "os_error")?;
@@ -561,7 +561,7 @@ impl Transport {
                 {
                     return Err("invalid transcript write failure".into());
                 }
-                row.kind = Kind::Marker(format!("write failed · {error}"));
+                row.kind = Kind::Marker(format!("write failed | {error}"));
             }
             _ => return Err("invalid transcript record".into()),
         }

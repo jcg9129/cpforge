@@ -2,6 +2,7 @@
 use super::{
     details::{self, Capture, Detail},
     documents as doc, format as fmt,
+    mouse::{self, Target},
     state::{Screen, State, WorkspaceRow},
     theme::Theme,
 };
@@ -11,14 +12,14 @@ use ratatui::{
     style::Modifier,
     symbols::merge::MergeStrategy,
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 
 fn block(title: &str, theme: Theme) -> Block<'_> {
     Block::default()
         .title(title)
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_set(theme.rounded_borders())
         .border_style(theme.border())
         .title_style(theme.accent())
         .merge_borders(MergeStrategy::Fuzzy)
@@ -54,9 +55,11 @@ fn panes(area: Rect) -> (Rect, Rect) {
 // merges also need explicit junctions when the two panes share a row.
 fn join_panes(frame: &mut Frame<'_>, left: Rect, right: Rect, theme: Theme) {
     if left.y == right.y && left.height >= 2 {
-        let mut lines = vec![Line::from("┬")];
-        lines.extend((0..left.height.saturating_sub(2)).map(|_| Line::from("│")));
-        lines.push(Line::from("┴"));
+        let mut lines = vec![Line::from(theme.glyphs().top)];
+        lines.extend(
+            (0..left.height.saturating_sub(2)).map(|_| Line::from(theme.glyphs().vertical)),
+        );
+        lines.push(Line::from(theme.glyphs().bottom));
         frame.render_widget(
             Paragraph::new(lines).style(theme.accent()),
             Rect::new(right.x, right.y, 1, left.height),
@@ -67,11 +70,11 @@ fn join_panes(frame: &mut Frame<'_>, left: Rect, right: Rect, theme: Theme) {
             Rect::new(right.x, right.y, right.width, 1),
         );
         frame.render_widget(
-            Paragraph::new("├").style(theme.accent()),
+            Paragraph::new(theme.glyphs().left).style(theme.accent()),
             Rect::new(right.x, right.y, 1, 1),
         );
         frame.render_widget(
-            Paragraph::new("┤").style(theme.accent()),
+            Paragraph::new(theme.glyphs().right).style(theme.accent()),
             Rect::new(right.right() - 1, right.y, 1, 1),
         );
     }
@@ -89,13 +92,10 @@ fn safe_line(s: impl AsRef<str>) -> Line<'static> {
     Line::from(doc::clean(s.as_ref()))
 }
 fn chip(verdict: &str, theme: Theme) -> Span<'static> {
-    Span::styled(fmt::chip(verdict), theme.verdict(verdict))
+    Span::styled(theme.chip(verdict), theme.verdict(verdict))
 }
 fn time_bar(wall: Option<u64>, limit: Option<u64>, theme: Theme) -> Span<'static> {
-    Span::styled(
-        fmt::bar(wall, limit, fmt::unicode()),
-        theme.bar(wall, limit),
-    )
+    Span::styled(fmt::bar(wall, limit, !theme.ascii), theme.bar(wall, limit))
 }
 fn wide_panes(area: Rect) -> (Rect, Rect) {
     if area.width < 100 {
@@ -111,6 +111,26 @@ fn wide_panes(area: Rect) -> (Rect, Rect) {
             area.height,
         ),
     )
+}
+pub(super) fn themed_panes(area: Rect, theme: Theme, wide: bool) -> (Rect, Rect) {
+    if area.width >= 100
+        && let Some(percent) = theme.split
+    {
+        let width = (u32::from(area.width) * u32::from(percent.clamp(25, 75)) / 100) as u16;
+        (
+            Rect::new(area.x, area.y, width, area.height),
+            Rect::new(
+                area.x + width - 1,
+                area.y,
+                area.width - width + 1,
+                area.height,
+            ),
+        )
+    } else if wide {
+        wide_panes(area)
+    } else {
+        panes(area)
+    }
 }
 fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let problem = match state.screen {
@@ -143,13 +163,16 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let (status, style) = if let Some(status) = super::watch::status(state) {
         (status, theme.warning())
     } else if state.screen == Screen::Problem && state.history.shown.is_some() {
-        ("historical job · read-only".into(), theme.warning())
+        ("historical job | read-only".into(), theme.warning())
     } else if state.filtering || !state.filter.is_empty() {
         (format!("/ {}", doc::clean(&state.filter)), theme.accent())
     } else if state.active {
         ("running".into(), theme.running())
     } else if problem.is_some_and(|p| p.edited()) {
-        ("● edited since last run".into(), theme.warning())
+        (
+            format!("{} edited since last run", theme.glyphs().edited),
+            theme.warning(),
+        )
     } else if state.screen == Screen::Workspace {
         (
             format!(
@@ -198,195 +221,45 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         Rect::new(area.right() - right_width, area.y, right_width, 1),
     );
 }
-fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
-    match screen {
-        Screen::Guided => &[
-            ("Tab", "field"),
-            ("Enter", "review/run"),
-            ("PgUp/Dn", "scroll"),
-            ("?", "keys"),
-            ("Esc", "back"),
-        ],
-        Screen::History => &[
-            ("c", "mark"),
-            ("C", "compare"),
-            ("Enter", "open"),
-            (":/^P", "palette"),
-            ("?", "keys"),
-            ("Esc", "back"),
-        ],
-        Screen::Comparison => &[
-            ("Enter", "Diff"),
-            (":/^P", "palette"),
-            ("?", "keys"),
-            ("Esc", "back"),
-        ],
-        Screen::PaletteResult => &[
-            ("↑/↓", "scroll"),
-            (":/^P", "palette"),
-            ("?", "keys"),
-            ("Esc", "back"),
-        ],
-        Screen::Workspace => &[
-            ("W", "watch"),
-            ("A", "cancel on change"),
-            ("F", "fetch"),
-            ("a", "archive"),
-            ("D", "doctor"),
-            ("H", "history"),
-            (":/^P", "palette"),
-            ("↵", "open"),
-            ("t", "test"),
-            ("/", "filter"),
-            ("e", "edit"),
-            ("r", "refresh"),
-            ("?", "keys"),
-            ("q", "quit"),
-        ],
-        Screen::Problem => &[
-            ("W", "watch"),
-            ("A", "cancel on change"),
-            ("u", "stage submit"),
-            ("H", "history"),
-            (":/^P", "palette"),
-            ("S", "stress"),
-            ("I", "timeline"),
-            ("t", "test"),
-            ("T", "failed only"),
-            ("e", "edit"),
-            ("Tab", "focus"),
-            ("]", "next tab"),
-            ("d", "diff mode"),
-            ("?", "keys"),
-            ("esc", "back"),
-        ],
-        Screen::Stress => &[
-            ("n", "search"),
-            ("↵", "replay"),
-            ("b", "binaries"),
-            ("p", "promote"),
-            ("o", "input"),
-            ("?", "keys"),
-            ("esc", "back"),
-        ],
-        Screen::Live => &[
-            ("A", "cancel on change"),
-            (":/^P", "palette"),
-            ("^C", "cancel"),
-            ("esc", "back"),
-            ("j/k", "select run"),
-            ("?", "keys"),
-            ("q", "quit"),
-        ],
-        Screen::Transcript => super::transcript_view::KEYS,
-    }
+fn keys(screen: Screen) -> Vec<(&'static str, &'static str)> {
+    super::keys::entries(screen)
+        .into_iter()
+        .map(|(key, label, _)| (key, label))
+        .collect()
+}
+fn footer_binding(spans: &mut Vec<Span<'static>>, key: &str, label: &str, theme: Theme) {
+    spans.push(Span::styled(
+        format!(" {key} "),
+        theme.text().add_modifier(Modifier::REVERSED),
+    ));
+    spans.push(Span::styled(format!(" {label}  "), theme.dim()));
 }
 fn footer(screen: Screen, width: u16, theme: Theme) -> Line<'static> {
+    let entries = keys(screen);
+    let hint = entries.iter().find(|(_, label)| *label == "keys").copied();
+    let reserved = hint.map_or(0, |(key, label)| Span::raw(key).width() + label.len() + 5);
     let mut spans = vec![Span::raw(" ")];
     let mut used = 1;
-    for (key, label) in keys(screen) {
-        let size = Span::raw(*key).width() + label.len() + 5;
-        if used + size > usize::from(width) {
+    for (key, label) in entries.into_iter().filter(|(_, label)| *label != "keys") {
+        let size = Span::raw(key).width() + label.len() + 5;
+        if used + size + reserved > usize::from(width) {
             break;
         }
-        spans.push(Span::styled(
-            format!(" {key} "),
-            theme.text().add_modifier(Modifier::REVERSED),
-        ));
-        spans.push(Span::styled(format!(" {label}  "), theme.dim()));
+        footer_binding(&mut spans, key, label, theme);
         used += size;
+    }
+    if used + reserved <= usize::from(width)
+        && let Some((key, label)) = hint
+    {
+        footer_binding(&mut spans, key, label, theme);
     }
     Line::from(spans)
 }
 fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-    let mut entries = match state.screen {
-        Screen::Guided => vec![
-            ("Tab / ↑ / ↓", "Choose form field"),
-            ("Space / ← / →", "Toggle flag / choose value"),
-            ("Enter", "Review argv / run / confirm yes"),
-            ("PgUp / PgDn", "Scroll argv, plan or result"),
-            ("Esc", "Back to previous screen"),
-        ],
-        Screen::History => vec![
-            ("Enter", "Open historical job"),
-            ("c", "Mark / unmark job"),
-            ("C", "Compare marked / previous job"),
-            ("Esc", "Back to previous screen"),
-        ],
-        Screen::Comparison => vec![
-            ("Enter", "Open test Diff in historical job"),
-            ("Esc", "Back to History"),
-        ],
-        Screen::PaletteResult => vec![
-            ("PgUp / PgDn", "Scroll command output"),
-            ("Esc", "Back to previous screen"),
-        ],
-        Screen::Workspace => vec![
-            ("F / a / D", "Fetch / archive / doctor and config"),
-            ("Enter / l", "Open problem / fold contest"),
-            ("h / ← / Space", "Fold contest"),
-            ("/", "Filter names and tags"),
-            ("t", "Run tests"),
-            ("e", "Edit solution"),
-            ("r", "Refresh workspace"),
-        ],
-        Screen::Problem => vec![
-            ("u", "Prepare and test stage submission"),
-            ("S", "Open stress failures"),
-            ("I", "Open retained transcript timeline"),
-            ("t / T", "Run all / failed tests"),
-            ("Enter", "Run selected test"),
-            ("R", "Rerun failed sessions"),
-            ("e / s", "Edit / prepare source copy"),
-            ("Tab", "Switch pane focus"),
-            ("[ / ]", "Previous / next detail tab"),
-            ("h/l / ←/→", "Scroll detail horizontally"),
-            ("0", "Reset horizontal scroll"),
-            ("d / w", "Diff mode / show whitespace"),
-            ("PgUp / PgDn", "Scroll detail by a page"),
-            (
-                "Esc",
-                if state.history.shown.is_some() {
-                    "Back to previous screen"
-                } else {
-                    "Back to workspace"
-                },
-            ),
-        ],
-        Screen::Stress => vec![
-            ("n", "New stress search"),
-            ("Enter / b", "Replay / use retained programs"),
-            ("p", "Confirm promotion to test"),
-            ("o", "Open saved / minimized input"),
-            ("Tab", "Switch input pane focus"),
-            ("PgUp / PgDn", "Scroll saved input"),
-            ("Ctrl-C / x", "Cancel; repeat to kill"),
-            ("Esc", "Close input / back to Problem"),
-        ],
-        Screen::Live => vec![
-            ("Ctrl-C / x", "Cancel; repeat to kill"),
-            ("Esc", "Back to workspace"),
-        ],
-        Screen::Transcript => super::transcript_view::help(),
-    };
-    if matches!(state.screen, Screen::Workspace | Screen::Problem) {
-        entries.push(("H", "Open job History"));
-        entries.insert(0, ("W", "Toggle watch for selected problem"));
-    }
-    if matches!(
-        state.screen,
-        Screen::Workspace | Screen::Problem | Screen::Live
-    ) {
-        entries.insert(0, ("A", "Watch: cancel running job on change"));
-    }
-    entries.push((": / Ctrl-P", "Open command palette"));
-    entries.push(("Ctrl-F (palette)", "Open guided form for typed command"));
-    entries.extend([
-        ("j/k / ↑/↓", "Move selection / scroll detail"),
-        ("L", "Show last job stderr"),
-        ("? / Esc", "Close help"),
-        ("q", "Quit"),
-    ]);
+    let entries: Vec<_> = super::keys::entries(state.screen)
+        .into_iter()
+        .map(|(key, _, description)| (key, description))
+        .collect();
     let key_width = entries
         .iter()
         .map(|(k, _)| Span::raw(*k).width())
@@ -402,8 +275,21 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         h,
     );
     frame.render_widget(Clear, popup);
+    state.mouse.hits.scroll(
+        popup,
+        Target::Help,
+        entries
+            .len()
+            .saturating_sub(usize::from(h.saturating_sub(2))),
+    );
+    let start = state.mouse.help_scroll.min(
+        entries
+            .len()
+            .saturating_sub(usize::from(h.saturating_sub(2))),
+    );
     let lines = entries
         .into_iter()
+        .skip(start)
         .map(|(k, v)| {
             Line::from(vec![
                 Span::styled(
@@ -417,7 +303,13 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             ])
         })
         .collect();
-    paragraph(frame, popup, " Keys ", lines, theme);
+    paragraph(
+        frame,
+        popup,
+        " Keys | ? / Esc Close help | wheel scroll ",
+        lines,
+        theme,
+    );
 }
 
 pub fn view(state: &mut State, frame: &mut Frame<'_>) {
@@ -426,13 +318,17 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     if state.screen != Screen::Problem || area.width < 20 || area.height < 8 {
         state.record_detail_viewport(0, 0);
     }
+    state.mouse.begin(state.screen);
     let theme = Theme {
-        no_color: state.no_color,
+        ascii: state.ascii,
+        truecolor: state.truecolor,
+        split: state.mouse.percent,
+        ..Theme::new(state.no_color)
     };
     frame.render_widget(Block::default().style(theme.text()), area);
     if area.width < 20 || area.height < 8 {
         frame.render_widget(
-            Paragraph::new("Resize terminal · q quit").style(theme.accent()),
+            Paragraph::new("Resize terminal | q quit").style(theme.accent()),
             area,
         );
         return;
@@ -452,17 +348,23 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     let body = super::watch::view(state, frame, body, theme);
     match state.screen {
         Screen::Guided => super::flows::view(state, frame, body, theme),
-        Screen::History => super::history::view(&state.history, frame, body, theme),
+        Screen::History => {
+            super::history::view(&state.history, frame, body, theme, &state.mouse.hits)
+        }
         Screen::Comparison => {
             if let Some(pair) = &state.history.compared {
-                super::compare::view(&pair.comparison, frame, body, theme);
+                super::compare::view(&pair.comparison, frame, body, theme, &state.mouse.hits);
             }
         }
-        Screen::PaletteResult => super::palette::result_view(&state.palette, frame, body, theme),
+        Screen::PaletteResult => {
+            super::palette::result_view(&state.palette, frame, body, theme, &state.mouse.hits)
+        }
         Screen::Workspace => workspace(state, frame, body, theme),
         Screen::Problem => problem(state, frame, body, theme),
         Screen::Live => live(state, frame, body, theme),
-        Screen::Stress => super::stress::render(&state.stress, frame, body, theme),
+        Screen::Stress => {
+            super::stress::render(&state.stress, frame, body, theme, &state.mouse.hits)
+        }
         Screen::Transcript => super::transcript_view::view(state, frame, body, theme),
     }
     let pane_area = if state.screen == Screen::Live {
@@ -476,20 +378,51 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         body
     };
     let (left, right) = if state.screen == Screen::Problem {
-        panes(pane_area)
+        themed_panes(pane_area, theme, false)
     } else {
-        wide_panes(pane_area)
+        themed_panes(pane_area, theme, true)
     };
     if matches!(
         state.screen,
         Screen::Workspace | Screen::Problem | Screen::Live
-    ) {
+    ) && !(state.screen == Screen::Workspace && body.width < 100)
+    {
+        state.mouse.panes(pane_area, left, right);
         join_panes(frame, left, right, theme);
+    }
+    if state.screen == Screen::Problem && state.report().is_some() {
+        let mut x = right.x + 9;
+        for index in 0..super::transcript_state::tab_count(state) {
+            let name = if index == 4 {
+                "Transcript"
+            } else {
+                details::TABS[index]
+            };
+            let label = if index == state.tab {
+                format!("[{name}]")
+            } else {
+                format!(" {name} ")
+            };
+            let width = (label.len() as u16).min(right.right().saturating_sub(1).saturating_sub(x));
+            frame.render_widget(
+                Paragraph::new(label).style(if index == state.tab {
+                    theme.accent()
+                } else {
+                    theme.dim()
+                }),
+                Rect::new(x, right.y, width, 1),
+            );
+            x += width;
+        }
+    }
+    if state.screen == Screen::Stress && state.stress.form.is_none() {
+        let (left, right) = themed_panes(body, theme, false);
+        state.mouse.panes(body, left, right);
     }
     let mut note = if let Some(error) = super::watch::error(state) {
         error.into()
     } else if state.editor_pending {
-        "opening editor…".into()
+        "opening editor...".into()
     } else {
         let mut note = state.note.clone();
         for report in state.reports.values() {
@@ -503,16 +436,16 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         doc::clean(&note)
     };
     if state.live.reader.newer && !note.contains("Update cpf") {
-        note.push_str(" · update cpf to view this run");
+        note.push_str(" | update cpf to view this run");
     }
     if state.live.reader.gaps > 0 {
-        note.push_str(&format!(" · {} updates missed", state.live.reader.gaps));
+        note.push_str(&format!(" | {} updates missed", state.live.reader.gaps));
     }
     if state.live.reader.dropped > 0 {
-        note.push_str(&format!(" · {} updates dropped", state.live.reader.dropped));
+        note.push_str(&format!(" | {} updates dropped", state.live.reader.dropped));
     }
     if !state.active && !state.live.job.is_empty() && state.live.reader.cut() {
-        note.push_str(" · connection ended");
+        note.push_str(" | connection ended");
     }
     frame.render_widget(
         Paragraph::new(note).style(theme.dim()),
@@ -531,36 +464,78 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
             height,
         );
         frame.render_widget(Clear, logs);
+        let visible = usize::from(height.saturating_sub(2));
+        let limit = state.stderr.len().saturating_sub(visible);
+        state.mouse.hits.scroll(logs, Target::Logs, limit);
+        let start = limit.saturating_sub(state.mouse.logs_scroll.min(limit));
         let lines = state
             .stderr
             .iter()
-            .skip(
-                state
-                    .stderr
-                    .len()
-                    .saturating_sub(usize::from(height.saturating_sub(2))),
-            )
+            .skip(start)
+            .take(visible)
             .map(safe_line)
             .collect();
-        paragraph(frame, logs, " Last job stderr · L close ", lines, theme);
+        paragraph(frame, logs, " Last job stderr | L close ", lines, theme);
     }
     if let Some(submission) = &state.submission {
         frame.render_widget(Clear, body);
+        let content = submission
+            .lines()
+            .map(doc::clean)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let lines = super::forms::lines(&content, body.width.saturating_sub(2));
+        let limit = lines
+            .len()
+            .saturating_sub(usize::from(body.height.saturating_sub(2)));
+        state.mouse.hits.scroll(body, Target::Submission, limit);
         paragraph(
             frame,
             body,
-            " Source-copy submission · Esc close ",
-            submission.lines().map(safe_line).collect(),
+            " Source-copy submission | Esc close ",
+            lines
+                .into_iter()
+                .skip(state.mouse.submission_scroll.min(limit))
+                .map(Line::from)
+                .collect(),
             theme,
         );
     }
     if state.help {
         help(state, frame, area, theme);
     }
-    super::palette::overlay(&state.palette, frame, area, theme);
+    super::palette::overlay(&state.palette, frame, area, theme, &state.mouse.hits);
 }
 fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-    let (left, right) = wide_panes(area);
+    let (mut left, mut right) = themed_panes(area, theme, true);
+    let compact = area.width < 100;
+    if compact {
+        let tabs = [("Problems", 0), ("Preview", 1)];
+        let mut x = area.x;
+        for (label, index) in tabs {
+            let rect = Rect::new(x, area.y, label.len() as u16 + 4, 1);
+            frame.render_widget(
+                Paragraph::new(format!("[{label}] ")).style(
+                    if state.mouse.preview == (index == 1) {
+                        theme.accent()
+                    } else {
+                        theme.dim()
+                    },
+                ),
+                rect,
+            );
+            state.mouse.hits.add(rect, Target::PreviewTab, Some(index));
+            x += rect.width;
+        }
+        let content = Rect::new(
+            area.x,
+            area.y + 1,
+            area.width,
+            area.height.saturating_sub(1),
+        );
+        left = content;
+        right = content;
+    }
     let rows = state.rows();
     let name_width = usize::from(left.width.saturating_sub(39)).clamp(12, 28);
     let items = rows
@@ -584,16 +559,16 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                         format!(
                             "{} {}",
                             if state.collapsed.contains(name) {
-                                "▸"
+                                theme.glyphs().folded
                             } else {
-                                "▾"
+                                theme.glyphs().expanded
                             },
                             doc::clean(name)
                         ),
                         theme.accent(),
                     ),
                     Span::styled(
-                        format!("  {} problems · {solved} solved", members.len()),
+                        format!("  {} problems | {solved} solved", members.len()),
                         theme.dim(),
                     ),
                 ]))
@@ -612,7 +587,14 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                         theme.workflow(&p.workflow),
                     ),
                     Span::styled(doc::clean(&p.tags.join(" ")), theme.dim()),
-                    Span::styled(if p.edited() { "  ●" } else { "" }, theme.warning()),
+                    Span::styled(
+                        if p.edited() {
+                            format!("  {}", theme.glyphs().edited)
+                        } else {
+                            String::new()
+                        },
+                        theme.warning(),
+                    ),
                 ]);
                 ListItem::new(Line::from(spans))
             }
@@ -627,13 +609,30 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         })
         .collect::<Vec<_>>();
     let mut selection = ListState::default().with_selected(Some(state.selected));
-    frame.render_stateful_widget(
-        List::new(items)
-            .block(block(" Problems ", theme).border_style(theme.accent()))
-            .highlight_symbol(""),
-        left,
-        &mut selection,
-    );
+    if !compact || !state.mouse.preview {
+        state.mouse.hits.add(left, Target::Workspace, None);
+        frame.render_stateful_widget(
+            List::new(items)
+                .block(block(" Problems ", theme).border_style(
+                    if state.mouse.focus == Some(Target::Preview) {
+                        theme.border()
+                    } else {
+                        theme.accent()
+                    },
+                ))
+                .highlight_symbol(""),
+            left,
+            &mut selection,
+        );
+        state.mouse.hits.rows(
+            mouse::inner(left),
+            Target::Workspace,
+            selection.offset()..rows.len(),
+        );
+    }
+    if compact && !state.mouse.preview {
+        return;
+    }
     let mut lines = Vec::new();
     if let Some(p) = state.selected_problem() {
         lines.push(Line::from(Span::styled(
@@ -645,7 +644,7 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             let limit = report.tests.iter().find_map(|t| t.run.limit_us);
             let memory = report.tests.iter().find_map(|t| t.run.memory_limit);
             lines.push(safe_line(format!(
-                "limits {} · {}",
+                "limits {} | {}",
                 fmt::time_limit(limit),
                 fmt::memory_limit(memory)
             )));
@@ -655,12 +654,12 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 .filter(|t| t.id.starts_with("sample"))
                 .count();
             lines.push(safe_line(format!(
-                "tests {} · {samples} samples",
+                "tests {} | {samples} samples",
                 report.tests.len()
             )));
         } else {
-            lines.push(Line::from(Span::styled("limits —", theme.dim())));
-            lines.push(Line::from(Span::styled("tests —", theme.dim())));
+            lines.push(Line::from(Span::styled("limits -", theme.dim())));
+            lines.push(Line::from(Span::styled("tests -", theme.dim())));
         }
         if !p.verdict.is_empty() {
             lines.push(Line::from(vec![
@@ -668,7 +667,7 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 chip(&p.verdict, theme),
                 Span::styled(
                     format!(
-                        " · {}",
+                        " | {}",
                         fmt::relative(&p.finished, jiff::Timestamp::now().as_second())
                     ),
                     theme.dim(),
@@ -678,7 +677,7 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 let mut counts = std::collections::BTreeMap::new();
                 for test in &report.tests {
                     *counts
-                        .entry(fmt::chip(&test.verdict).trim().to_lowercase())
+                        .entry(theme.chip(&test.verdict).trim().to_lowercase())
                         .or_insert(0) += 1;
                 }
                 lines.push(Line::from(Span::styled(
@@ -686,14 +685,14 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                         .into_iter()
                         .map(|(v, n)| format!("{n} {v}"))
                         .collect::<Vec<_>>()
-                        .join(" · "),
+                        .join(" | "),
                     theme.dim(),
                 )));
             }
         }
         if p.edited() {
             lines.push(Line::from(Span::styled(
-                "● edited since last run",
+                format!("{} edited since last run", theme.glyphs().edited),
                 theme.warning(),
             )));
         }
@@ -711,13 +710,37 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             );
         }
     }
-    // A compact preview keeps its first four lines in the same order.
+    state.mouse.hits.scroll(
+        right,
+        Target::Preview,
+        lines
+            .len()
+            .saturating_sub(usize::from(right.height.saturating_sub(2))),
+    );
+    let start = state.mouse.preview_scroll.min(
+        lines
+            .len()
+            .saturating_sub(usize::from(right.height.saturating_sub(2))),
+    );
+    // Keep the preview bounded to its last rendered viewport.
     let lines = lines
         .into_iter()
+        .skip(start)
         .take(usize::from(right.height.saturating_sub(2)))
         .map(|line| clipped_line(line, 0, usize::from(right.width.saturating_sub(2)), theme))
         .collect();
-    paragraph(frame, right, " Preview ", lines, theme);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .style(theme.text())
+            .block(block(" Preview ", theme).border_style(
+                if state.mouse.focus == Some(Target::Preview) {
+                    theme.accent()
+                } else {
+                    theme.border()
+                },
+            )),
+        right,
+    );
 }
 fn detail_areas(right: Rect) -> (Rect, Rect) {
     let inner = Rect::new(
@@ -738,7 +761,9 @@ fn detail_areas(right: Rect) -> (Rect, Rect) {
     )
 }
 fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-    let (left, right) = panes(area);
+    let (left, right) = themed_panes(area, theme, false);
+    state.mouse.hits.add(left, Target::Tests, None);
+    state.mouse.hits.add(right, Target::Detail, None);
     let (header_area, content) = detail_areas(right);
     let width = if state.tab == 0 && !state.unified {
         content.width / 2
@@ -765,12 +790,13 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             frame,
             right,
             " Detail ",
-            vec![safe_line("e edit solution · s prepare source copy")],
+            vec![safe_line("e edit solution | s prepare source copy")],
             theme,
         );
         return;
     };
     let mut items = Vec::new();
+    let mut row_indices = Vec::new();
     let mut group = "";
     let mut selected_row = 0;
     // Ungrouped tests all carry the placeholder group "Tests", which the
@@ -784,28 +810,33 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 .iter()
                 .find(|s| s.starts_with(&format!("{group}:")));
             let title = score.cloned().unwrap_or_else(|| doc::clean(group));
+            row_indices.push(None);
             items.push(ListItem::new(Line::from(Span::styled(
                 title,
                 theme.dim().add_modifier(Modifier::BOLD),
             ))));
         }
+        row_indices.push(Some(i));
         if i == state.test_selected {
             selected_row = items.len();
         }
-        let name_width = usize::from(left.width.saturating_sub(26)).max(8);
+        let numeric = format!("{:>7}", fmt::duration(t.run.wall_us));
+        let inner_width = usize::from(left.width.saturating_sub(2));
+        let gauge_width = inner_width
+            .saturating_sub(5 + numeric.len() + 3 + 8)
+            .clamp(1, 8);
+        let name_width = inner_width.saturating_sub(5 + numeric.len() + 3 + gauge_width);
         let id = clipped_line(safe_line(&t.id), 0, name_width, theme);
-        let padding = name_width.saturating_sub(id.width());
         let mut spans = vec![
             chip(if t.display == "WA" { "WA" } else { &t.verdict }, theme),
+            Span::raw(format!(" {numeric} ")),
+            Span::styled(
+                fmt::bar_width(t.run.wall_us, t.run.limit_us, !theme.ascii, gauge_width),
+                theme.bar(t.run.wall_us, t.run.limit_us),
+            ),
             Span::raw(" "),
         ];
         spans.extend(id.spans);
-        spans.push(Span::raw(format!(
-            "{}{:>7} ",
-            " ".repeat(padding + 1),
-            fmt::duration(t.run.wall_us)
-        )));
-        spans.push(time_bar(t.run.wall_us, t.run.limit_us, theme));
         if !t.score.is_empty() {
             spans.push(Span::styled(
                 format!(" {}", doc::clean(&t.score)),
@@ -872,6 +903,43 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         left,
         &mut selection,
     );
+    for (y, index) in row_indices
+        .iter()
+        .skip(selection.offset())
+        .take(usize::from(left.height.saturating_sub(2)))
+        .enumerate()
+    {
+        if let Some(index) = index {
+            state.mouse.hits.add(
+                Rect::new(
+                    left.x + 1,
+                    left.y + 1 + y as u16,
+                    left.width.saturating_sub(2),
+                    1,
+                ),
+                Target::Tests,
+                Some(*index),
+            );
+        }
+    }
+    // The detail border is a real tab strip, including the transcript tab when present.
+    let mut tab_x = right.x + 9;
+    for index in 0..super::transcript_state::tab_count(state) {
+        let label = if index == 4 {
+            "Transcript"
+        } else {
+            details::TABS[index]
+        };
+        let label = if index == state.tab {
+            format!("[{label}]")
+        } else {
+            format!(" {label} ")
+        };
+        let width = (label.len() as u16).min(right.right().saturating_sub(1).saturating_sub(tab_x));
+        let rect = Rect::new(tab_x, right.y, width, 1);
+        state.mouse.hits.add(rect, Target::Tab, Some(index));
+        tab_x += width;
+    }
     let Some(test) = report.tests.get(state.test_selected) else {
         paragraph(
             frame,
@@ -887,7 +955,7 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         return;
     }
     let title = format!(
-        " Detail · {} · [{}] ",
+        " Detail | {} | [{}] ",
         doc::clean(&test.id),
         super::transcript_state::tab_name(state)
     );
@@ -897,7 +965,7 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         fmt::human(&test.reason)
     };
     let mut timing = format!(
-        "time {} / {} · memory {}",
+        "time {} / {} | memory {}",
         fmt::duration(test.run.wall_us),
         fmt::time_limit(test.run.limit_us),
         fmt::memory(&test.run.memory)
@@ -906,7 +974,7 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         timing.push_str(&format!(" / {}", fmt::memory_limit(test.run.memory_limit)));
     }
     timing.push_str(&format!(
-        " · {}",
+        " | {}",
         fmt::exit(&test.run.class, &test.run.exit)
     ));
     let fallback = serde_json::from_str(&test.diag).unwrap_or_default();
@@ -952,11 +1020,11 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     );
     frame.render_widget(Paragraph::new(header).style(theme.text()), header_area);
     let Some((key, detail)) = &state.detail else {
-        frame.render_widget(Paragraph::new("Loading…").style(theme.dim()), content);
+        frame.render_widget(Paragraph::new("Loading...").style(theme.dim()), content);
         return;
     };
     if state.detail_key().as_ref() != Some(key) {
-        frame.render_widget(Paragraph::new("Loading…").style(theme.dim()), content);
+        frame.render_widget(Paragraph::new("Loading...").style(theme.dim()), content);
         return;
     }
     if state.tab == 0 {
@@ -970,7 +1038,10 @@ fn diagnostic_line(text: &str, theme: Theme) -> Line<'static> {
     if text.is_empty() {
         return Line::default();
     }
-    let mut spans = vec![Span::styled("▸ first difference: ", theme.dim())];
+    let mut spans = vec![Span::styled(
+        format!("{} first difference: ", theme.glyphs().folded),
+        theme.dim(),
+    )];
     if let Some((position, values)) = text.split_once("expected ") {
         spans.push(Span::raw(position.to_owned()));
         spans.push(Span::styled("expected ", theme.dim()));
@@ -1004,7 +1075,7 @@ fn capture(state: &State, capture: &Capture, frame: &mut Frame<'_>, area: Rect, 
                     Line::from(format!(
                         "{:>4} {}",
                         i + 1,
-                        fmt::output_line(bytes, state.whitespace)
+                        fmt::output_line_with_glyphs(bytes, state.whitespace, theme.glyphs())
                     )),
                     state.detail_horizontal,
                     usize::from(area.width),
@@ -1026,7 +1097,7 @@ fn clipped_line(line: Line<'_>, offset: usize, width: usize, theme: Theme) -> Li
     let end = offset.saturating_add(capacity);
     let mut spans = Vec::new();
     if left > 0 {
-        spans.push(Span::styled("…", theme.dim()));
+        spans.push(Span::styled(theme.glyphs().ellipsis, theme.dim()));
     }
     let mut column: usize = 0;
     let mut used = 0;
@@ -1053,7 +1124,7 @@ fn clipped_line(line: Line<'_>, offset: usize, width: usize, theme: Theme) -> Li
     if right > 0 {
         spans.push(Span::raw(" ".repeat(capacity.saturating_sub(used))));
         if left < width {
-            spans.push(Span::styled("…", theme.dim()));
+            spans.push(Span::styled(theme.glyphs().ellipsis, theme.dim()));
         }
     }
     Line::from(spans)
@@ -1080,7 +1151,7 @@ fn diff_line(
     )];
     if focused {
         spans.extend(
-            details::tokens(bytes, other, state.whitespace)
+            details::tokens(bytes, other, state.whitespace, theme.glyphs())
                 .into_iter()
                 .map(|(text, changed)| {
                     Span::styled(
@@ -1094,10 +1165,17 @@ fn diff_line(
                 }),
         );
     } else {
-        spans.push(Span::raw(details::escape(bytes, state.whitespace)));
+        spans.push(Span::raw(details::escape_with_glyphs(
+            bytes,
+            state.whitespace,
+            theme.glyphs(),
+        )));
     }
     if missing_newline {
-        spans.push(Span::styled(" ⏎ missing", theme.dim()));
+        spans.push(Span::styled(
+            format!(" {} missing", theme.glyphs().missing),
+            theme.dim(),
+        ));
     }
     Line::from(spans)
 }
@@ -1113,7 +1191,7 @@ fn diff(state: &State, detail: &Detail, frame: &mut Frame<'_>, area: Rect, theme
     .filter(|(_, notice)| !notice.is_empty())
     .map(|(side, notice)| format!("{side}: {notice}"))
     .collect();
-    let notice = notices.join(" · ");
+    let notice = notices.join(" | ");
     frame.render_widget(
         Paragraph::new(notice).style(theme.dim()),
         Rect::new(area.x, area.bottom() - 1, area.width, 1),
@@ -1121,7 +1199,10 @@ fn diff(state: &State, detail: &Detail, frame: &mut Frame<'_>, area: Rect, theme
     let body = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
     let mut expected = vec![Line::from(Span::styled("expected", theme.dim()))];
     let mut received = vec![Line::from(Span::styled("received", theme.dim()))];
-    let mut unified = vec![safe_line("− expected / + received")];
+    let mut unified = vec![safe_line(format!(
+        "{} expected / + received",
+        theme.glyphs().minus
+    ))];
     for (i, received_half) in detail
         .display_rows(state.unified)
         .skip(state.detail_scroll)
@@ -1150,7 +1231,7 @@ fn diff(state: &State, detail: &Detail, frame: &mut Frame<'_>, area: Rect, theme
                     focused,
                     state,
                     theme,
-                    if a == b { " " } else { "−" },
+                    if a == b { " " } else { theme.glyphs().minus },
                 )
             };
             unified.push(clipped_line(
@@ -1198,7 +1279,7 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let elapsed = state.live.started.map(|start| start.elapsed());
     let elapsed_us = elapsed.map(|elapsed| elapsed.as_micros().min(u128::from(u64::MAX)) as u64);
     let label = format!(
-        " {} / {} tests · {}",
+        " {} / {} tests | {}",
         state.live.done,
         state.live.total,
         fmt::duration(elapsed_us)
@@ -1215,8 +1296,8 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     let empty = usize::from(gauge_width).saturating_sub(filled);
     frame.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled("━".repeat(filled), theme.accent()),
-            Span::styled("─".repeat(empty), theme.dim()),
+            Span::styled(theme.glyphs().full.repeat(filled), theme.accent()),
+            Span::styled(theme.glyphs().empty.repeat(empty), theme.dim()),
         ])),
         Rect::new(area.x, area.y, gauge_width, 1),
     );
@@ -1230,8 +1311,10 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         area.width,
         area.height.saturating_sub(1),
     );
-    let (left, right) = wide_panes(remaining);
-    let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    let (left, right) = themed_panes(remaining, theme, true);
+    state.mouse.hits.add(left, Target::Live, None);
+    state.mouse.hits.add(right, Target::Output, None);
+    let spinner = theme.glyphs().spinner;
     let tick = elapsed.map_or(0, |elapsed| (elapsed.as_millis() / 100 % 10) as usize);
     let items = state
         .live
@@ -1246,15 +1329,18 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             let role = if row.role.is_empty() || row.role == "test" {
                 String::new()
             } else {
-                format!(" · {}", fmt::human(&row.role))
+                format!(" | {}", fmt::human(&row.role))
             };
             let mut spans = Vec::new();
             if let Some(run) = &row.summary {
-                spans.push(Span::styled(" ✓   ", theme.accent()));
+                spans.push(Span::styled(
+                    format!(" {:<3} ", theme.glyphs().check),
+                    theme.accent(),
+                ));
                 spans.push(Span::raw(format!(
-                    "{}  {}  {} · {}{role}",
-                    doc::clean(id),
+                    "{}  {}  {} | {}{role}",
                     fmt::duration(run.wall_us),
+                    doc::clean(id),
                     fmt::exit(&run.class, &run.exit),
                     fmt::human(&row.phase)
                 )));
@@ -1266,12 +1352,9 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                     format!("  {}  ", spinner[tick]),
                     theme.verdict("running"),
                 ));
-                spans.push(Span::raw(format!(
-                    "{}  {}  ",
-                    doc::clean(id),
-                    fmt::duration(wall)
-                )));
+                spans.push(Span::raw(format!("{} ", fmt::duration(wall))));
                 spans.push(time_bar(wall, limit, theme));
+                spans.push(Span::raw(format!(" {}", doc::clean(id))));
                 spans.push(Span::styled(
                     format!(" / {}", fmt::time_limit(limit)),
                     theme.dim(),
@@ -1295,16 +1378,32 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         .collect::<Vec<_>>();
     let mut selection = ListState::default().with_selected(Some(state.test_selected));
     frame.render_stateful_widget(
-        List::new(items).block(block(" Runs ", theme).border_style(theme.accent())),
+        List::new(items).block(block(" Runs ", theme).border_style(
+            if state.mouse.focus == Some(Target::Output) {
+                theme.border()
+            } else {
+                theme.accent()
+            },
+        )),
         left,
         &mut selection,
     );
-    paragraph(
-        frame,
+    state.mouse.hits.rows(
+        mouse::inner(left),
+        Target::Live,
+        selection.offset()..state.live.rows.len(),
+    );
+    frame.render_widget(
+        Paragraph::new("waiting for output")
+            .style(theme.dim())
+            .block(block(" Output ", theme).border_style(
+                if state.mouse.focus == Some(Target::Output) {
+                    theme.accent()
+                } else {
+                    theme.border()
+                },
+            )),
         right,
-        " Output ",
-        vec![Line::from(Span::styled("waiting for output", theme.dim()))],
-        theme,
     );
 }
 
@@ -1429,7 +1528,7 @@ mod tests {
                         .chunks(usize::from(width))
                         .skip(usize::from(content.y + 1))
                         .take(visible)
-                        .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+                        .map(|row| crate::ui::test_support::row_text(row))
                         .collect();
                     for ((i, received_half), text) in display.iter().skip(start).zip(&shown) {
                         let a = format!("a{i:02}");
@@ -1550,7 +1649,7 @@ mod tests {
 
     #[test]
     fn clipping_marks_both_edges_and_preserves_wide_and_combining_graphemes() {
-        let theme = Theme { no_color: false };
+        let theme = Theme::new(false);
         let text = |line: Line<'_>| {
             line.spans
                 .iter()
@@ -1593,11 +1692,11 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(footer.contains("opening editor…"), "{footer}");
+        assert!(footer.contains("opening editor..."), "{footer}");
     }
     #[test]
     fn all_detail_panes_fit_both_sizes_and_render_escaped_content() {
-        for (width, height) in [(80, 24), (120, 36)] {
+        for (width, height) in [(80, 24), (100, 30), (160, 48)] {
             for tab in 0..4 {
                 for unified in [false, true] {
                     let mut state = fixture(Screen::Problem, false);
@@ -1626,14 +1725,14 @@ mod tests {
                     state.detail = Some((state.detail_key().unwrap(), Box::new(detail)));
                     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                     terminal.draw(|f| view(&mut state, f)).unwrap();
-                    let buffer = terminal.backend().buffer();
                     assert_eq!(
-                        buffer.content.len(),
+                        terminal.backend().buffer().content.len(),
                         usize::from(width) * usize::from(height)
                     );
+                    let buffer = terminal.backend().buffer();
                     let mut text = String::new();
                     for row in buffer.content.chunks(usize::from(width)) {
-                        let line: String = row.iter().map(|c| c.symbol()).collect();
+                        let line: String = crate::ui::test_support::row_text(row);
                         assert!(line.chars().count() <= usize::from(width));
                         assert!(!line.chars().any(char::is_control));
                         text.push_str(&line);
@@ -1664,7 +1763,7 @@ mod tests {
 
     #[test]
     fn missing_files_and_last_stderr_and_submission_are_visible() {
-        for (width, height) in [(80, 24), (120, 36)] {
+        for (width, height) in [(80, 24), (100, 30), (160, 48)] {
             let mut state = fixture(Screen::Problem, true);
             state.tab = 2;
             state.detail = Some((state.detail_key().unwrap(), Box::default()));
@@ -1705,23 +1804,8 @@ mod tests {
     }
 
     fn rendered_text(terminal: &Terminal<TestBackend>, width: u16) -> String {
-        let mut text = String::new();
-        for row in terminal
-            .backend()
-            .buffer()
-            .content
-            .chunks(usize::from(width))
-        {
-            let line: String = row.iter().map(|cell| cell.symbol()).collect();
-            assert!(
-                Line::from(line.as_str()).width() <= usize::from(width),
-                "overflow: {line}"
-            );
-            assert!(!line.chars().any(char::is_control));
-            text.push_str(&line);
-            text.push('\n');
-        }
-        text
+        assert_eq!(terminal.backend().buffer().area.width, width);
+        super::super::test_support::buffer_text(terminal.backend().buffer())
     }
 
     fn assert_presentation(
@@ -1766,7 +1850,10 @@ mod tests {
             [(left.x, right.y, "├"), (right.right() - 1, right.y, "┤")]
         };
         let buffer = terminal.backend().buffer();
-        for (x, y, glyph) in junctions {
+        for (x, y, glyph) in junctions
+            .into_iter()
+            .filter(|_| screen != Screen::Workspace || width >= 100)
+        {
             assert_eq!(
                 buffer.content[usize::from(y) * usize::from(width) + usize::from(x)].symbol(),
                 glyph,
@@ -1785,7 +1872,7 @@ mod tests {
 
     #[test]
     fn passed_and_wrong_answer_details_keep_chips_diff_context_and_selection() {
-        for (width, height) in [(80, 24), (120, 36)] {
+        for (width, height) in [(80, 24), (100, 30), (160, 48)] {
             for no_color in [false, true] {
                 for selected in [0, 1] {
                     let mut s = fixture(Screen::Problem, no_color);
@@ -1849,8 +1936,8 @@ mod tests {
                         assert!(text.contains("⏎ missing"), "{text}");
                         let buffer = terminal.backend().buffer();
                         for style in [
-                            Theme { no_color }.difference(false),
-                            Theme { no_color }.difference(true),
+                            Theme::new(no_color).difference(false),
+                            Theme::new(no_color).difference(true),
                         ] {
                             assert!(buffer.content.iter().any(|cell| {
                                 cell.style().add_modifier.contains(Modifier::UNDERLINED)
@@ -1863,7 +1950,7 @@ mod tests {
                     let buffer = terminal.backend().buffer();
                     let row_start = selected_row * usize::from(width) + 1;
                     let first = &buffer.content[row_start];
-                    let chip_style = Theme { no_color }.verdict(if selected == 0 {
+                    let chip_style = Theme::new(no_color).verdict(if selected == 0 {
                         "passed"
                     } else {
                         "wrong_answer"
@@ -1880,7 +1967,7 @@ mod tests {
                         let (left, _) = panes(Rect::new(0, 1, width, height - 3));
                         let end = &buffer.content
                             [selected_row * usize::from(width) + usize::from(left.width) - 2];
-                        assert_eq!(Some(end.bg), Theme { no_color }.selection().bg);
+                        assert_eq!(Some(end.bg), Theme::new(no_color).selection().bg);
                     }
                 }
             }
@@ -1889,7 +1976,7 @@ mod tests {
 
     #[test]
     fn live_rows_and_progress_keep_the_label_beside_the_gauge() {
-        for (width, height) in [(80, 24), (120, 36)] {
+        for (width, height) in [(80, 24), (100, 30), (160, 48)] {
             for no_color in [false, true] {
                 let mut s = fixture(Screen::Live, no_color);
                 s.live.total = 3;
@@ -1938,7 +2025,7 @@ mod tests {
     fn footer_keeps_whole_key_labels_and_help_uses_aligned_columns() {
         for screen in [Screen::Workspace, Screen::Problem, Screen::Live] {
             for width in [20, 40, 80, 120] {
-                let line = footer(screen, width, Theme { no_color: true });
+                let line = footer(screen, width, Theme::new(true));
                 assert!(line.width() <= usize::from(width));
                 assert!(line.spans.len() % 2 == 1);
                 for pair in line.spans[1..].chunks(2) {
@@ -1979,18 +2066,23 @@ mod tests {
 
     #[test]
     fn fixture_screens_fit_small_and_large_terminals_and_monochrome_has_no_colors() {
-        for (width, height) in [(80, 24), (120, 36)] {
+        for (width, height) in [(80, 24), (100, 30), (160, 48)] {
             for screen in [Screen::Workspace, Screen::Problem, Screen::Live] {
                 for no_color in [false, true] {
                     let mut s = fixture(screen, no_color);
                     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                     terminal.draw(|f| view(&mut s, f)).unwrap();
-                    let buffer = terminal.backend().buffer();
                     assert_eq!(
-                        buffer.content.len(),
+                        terminal.backend().buffer().content.len(),
                         usize::from(width) * usize::from(height)
                     );
-                    let text = assert_presentation(&terminal, width, height, screen, no_color);
+                    let mut text = assert_presentation(&terminal, width, height, screen, no_color);
+                    if screen == Screen::Workspace && width < 100 {
+                        s.mouse.preview = true;
+                        terminal.draw(|f| view(&mut s, f)).unwrap();
+                        text.push_str(&rendered_text(&terminal, width));
+                    }
+                    let buffer = terminal.backend().buffer();
                     if screen != Screen::Workspace {
                         assert!(!text.lines().next().unwrap().contains("local:p"));
                     }

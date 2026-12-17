@@ -5,7 +5,7 @@ use super::{
     state::{Effect, Screen, State},
     theme::Theme,
 };
-use clap::{Command, CommandFactory};
+use clap::{Command as ClapCommand, CommandFactory};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
@@ -73,12 +73,12 @@ pub fn split(input: &str) -> Result<Vec<String>> {
     Ok(args)
 }
 
-fn tree() -> Command {
+fn tree() -> ClapCommand {
     let mut command = crate::cli::Cli::command();
     command.build();
     command
 }
-fn option<'a>(command: &'a Command, token: &str) -> Option<&'a clap::Arg> {
+fn option<'a>(command: &'a ClapCommand, token: &str) -> Option<&'a clap::Arg> {
     command.get_arguments().find(|arg| {
         arg.get_long()
             .is_some_and(|long| token == format!("--{long}"))
@@ -87,7 +87,7 @@ fn option<'a>(command: &'a Command, token: &str) -> Option<&'a clap::Arg> {
                 .is_some_and(|short| token == format!("-{short}"))
     })
 }
-fn subcommand<'a>(command: &'a Command, name: &str) -> Option<&'a Command> {
+fn subcommand<'a>(command: &'a ClapCommand, name: &str) -> Option<&'a ClapCommand> {
     command
         .get_subcommands()
         .find(|sub| sub.get_name() == name || sub.get_all_aliases().any(|alias| alias == name))
@@ -556,7 +556,7 @@ fn result_len(palette: &Palette) -> usize {
 fn result_lines(palette: &Palette) -> Box<dyn Iterator<Item = Line<'static>> + '_> {
     let Some(result) = &palette.result else {
         return Box::new(std::iter::once(Line::from(if palette.running {
-            "Running…"
+            "Running..."
         } else {
             "No output"
         })));
@@ -567,7 +567,7 @@ fn result_lines(palette: &Palette) -> Box<dyn Iterator<Item = Line<'static>> + '
         result
             .error
             .as_ref()
-            .map(|s| format!(" · {}", doc::clean(s)))
+            .map(|s| format!(" | {}", doc::clean(s)))
             .unwrap_or_default()
     ));
     let pipes = [
@@ -579,7 +579,7 @@ fn result_lines(palette: &Palette) -> Box<dyn Iterator<Item = Line<'static>> + '
             std::iter::once(Line::from(format!(
                 "{label}{}",
                 if truncated {
-                    " · truncated at 1 MiB"
+                    " | truncated at 1 MiB"
                 } else {
                     ""
                 }
@@ -632,7 +632,18 @@ fn confirmation_len(palette: &Palette, width: u16) -> usize {
         .map_or(0, |prepared| argv_lines(palette, prepared, width).len())
         + result_len(palette)
 }
-pub fn result_view(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+pub fn result_view(
+    palette: &Palette,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    theme: Theme,
+    hits: &crate::ui::mouse::Hits,
+) {
+    hits.scroll(
+        area,
+        super::mouse::Target::Result,
+        result_len(palette).saturating_sub(usize::from(area.height.saturating_sub(2))),
+    );
     let lines = result_lines(palette)
         .skip(palette.scroll)
         .take(usize::from(area.height.saturating_sub(2)))
@@ -641,14 +652,21 @@ pub fn result_view(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: 
         Paragraph::new(lines)
             .block(
                 Block::default()
-                    .title(" Command result · ↑/↓ PgUp/PgDn · Esc back ")
-                    .borders(Borders::ALL),
+                    .title(" Command result | Up/Down PgUp/PgDn | Esc back ")
+                    .borders(Borders::ALL)
+                    .border_set(theme.borders()),
             )
             .style(theme.text()),
         area,
     );
 }
-pub fn overlay(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+pub fn overlay(
+    palette: &Palette,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    theme: Theme,
+    hits: &super::mouse::Hits,
+) {
     if !palette.open {
         return;
     }
@@ -663,6 +681,7 @@ pub fn overlay(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: Them
         area.width,
         height,
     );
+    hits.add(popup, super::mouse::Target::Palette, None);
     frame.render_widget(Clear, popup);
     let mut lines = vec![Line::from(Span::styled(
         format!(": {}", doc::clean(&palette.input)),
@@ -670,12 +689,18 @@ pub fn overlay(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: Them
     ))];
     let title;
     if let Some(prepared) = &palette.pending {
-        title = " Confirm · PgUp/PgDn plan · Esc cancel ";
+        hits.scroll(
+            popup,
+            super::mouse::Target::Palette,
+            confirmation_len(palette, area.width)
+                .saturating_sub(usize::from(height.saturating_sub(4))),
+        );
+        title = " Confirm | PgUp/PgDn plan | Esc cancel ";
         lines.push(Line::from(Span::styled(
             if palette.ready {
                 format!("Type y then Enter to execute: {}", palette.confirmation)
             } else if palette.running {
-                "Reviewing plan…".into()
+                "Reviewing plan...".into()
             } else {
                 "Plan failed; Esc to cancel".into()
             },
@@ -689,8 +714,19 @@ pub fn overlay(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: Them
                 .take(usize::from(height.saturating_sub(4))),
         );
     } else {
-        title = " Command palette · Tab complete · Ctrl-F form · Ctrl-↑/↓ history ";
+        title = " Command palette | Tab complete | Ctrl-F form | Ctrl-Up/Down history ";
         let start = palette.selected.saturating_sub(2);
+        let rows = Rect::new(
+            popup.x + 1,
+            popup.y + 2,
+            popup.width.saturating_sub(2),
+            popup.height.saturating_sub(3).min(5),
+        );
+        hits.rows(
+            rows,
+            super::mouse::Target::Palette,
+            start..palette.choices.len(),
+        );
         lines.extend(
             palette
                 .choices
@@ -703,7 +739,11 @@ pub fn overlay(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: Them
                         Span::styled(
                             format!(
                                 "{} {}",
-                                if i == palette.selected { "›" } else { " " },
+                                if i == palette.selected {
+                                    theme.glyphs().folded
+                                } else {
+                                    " "
+                                },
                                 c.word
                             ),
                             if i == palette.selected {
@@ -719,7 +759,12 @@ pub fn overlay(palette: &Palette, frame: &mut Frame<'_>, area: Rect, theme: Them
     }
     frame.render_widget(
         Paragraph::new(lines)
-            .block(Block::default().title(title).borders(Borders::ALL))
+            .block(
+                Block::default()
+                    .title(title)
+                    .borders(Borders::ALL)
+                    .border_set(theme.borders()),
+            )
             .style(theme.text()),
         popup,
     );
@@ -830,7 +875,7 @@ mod tests {
                     &mut state,
                     super::super::state::Msg::Returned {
                         result: Ok(()),
-                        note: "Console run returned; reloading status…",
+                        note: "Console run returned; reloading status...",
                     },
                 );
                 assert!(!state.busy && state.dirty);
@@ -1027,7 +1072,7 @@ mod tests {
     }
     #[test]
     fn renders_overlay_and_bounded_escaped_results_at_supported_sizes() {
-        for (w, h) in [(80, 24), (160, 48)] {
+        for (w, h) in [(80, 24), (100, 30), (160, 48)] {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
             let mut state = State::new(true);
@@ -1044,13 +1089,15 @@ mod tests {
                         &state.palette,
                         frame,
                         frame.area(),
-                        Theme { no_color: true },
+                        Theme::new(true),
+                        &Default::default(),
                     );
                     overlay(
                         &state.palette,
                         frame,
                         frame.area(),
-                        Theme { no_color: true },
+                        Theme::new(true),
+                        &Default::default(),
                     );
                 })
                 .unwrap();

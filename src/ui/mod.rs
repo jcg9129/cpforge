@@ -8,10 +8,16 @@ mod flows;
 mod format;
 mod forms;
 mod history;
+mod keys;
+mod mouse;
 mod palette;
+#[cfg(test)]
+mod polish_tests;
 mod runner;
 mod state;
 mod stress;
+#[cfg(test)]
+mod test_support;
 mod theme;
 mod transcript;
 mod transcript_state;
@@ -36,7 +42,7 @@ use ratatui::{
     crossterm::{
         self,
         cursor::{Hide, Show},
-        event::{self, Event},
+        event::{self, DisableMouseCapture, EnableMouseCapture, Event},
         terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
     },
 };
@@ -50,6 +56,7 @@ fn restore() {
     let _ = disable_raw_mode();
     let _ = crossterm::execute!(
         io::stderr(),
+        DisableMouseCapture,
         Show,
         LeaveAlternateScreen,
         crossterm::style::ResetColor
@@ -158,6 +165,7 @@ pub fn run(
     problem: Option<String>,
     config: Option<PathBuf>,
     no_color: bool,
+    ascii: bool,
 ) -> Result<ExitCode, Error> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err(clap::Error::raw(
@@ -176,13 +184,15 @@ pub fn run(
     let _signals = SignalHandlers::install().map_err(ui_error)?;
     let _restore = Restore;
     enable_raw_mode().map_err(ui_error)?;
-    crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide).map_err(ui_error)?;
+    crossterm::execute!(io::stderr(), EnterAlternateScreen, EnableMouseCapture, Hide)
+        .map_err(ui_error)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr())).map_err(ui_error)?;
     let result = app(
         &mut terminal,
         ProcessRunner { cwd, config },
         problem,
         no_color,
+        ascii,
     );
     // poll/read may return EINTR before the next loop check. Owned handles have
     // already followed the same cleanup path when app returns an I/O error.
@@ -235,9 +245,12 @@ fn app(
     runner: ProcessRunner,
     initial: Option<String>,
     no_color: bool,
+    ascii: bool,
 ) -> io::Result<ExitCode> {
     let mut state =
         State::new(no_color || std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()));
+    state.ascii = theme::ascii_mode(ascii);
+    state.truecolor = theme::truecolor(std::env::var("COLORTERM").ok().as_deref());
     state.palette.config.clone_from(&runner.config);
     let (messages, inbox) = mpsc::channel();
     let (job_events, job_inbox) = mpsc::channel();
@@ -296,11 +309,11 @@ fn app(
                                         Err(format!("Editor exited {status}"))
                                     }
                                 }),
-                            "Editor returned; reloading status…",
+                            "Editor returned; reloading status...",
                         ),
                         runner::Foreground::Console(request) => (
                             runner.console(request).map_err(|e| e.to_string()),
-                            "Console run returned; reloading status…",
+                            "Console run returned; reloading status...",
                         ),
                     };
                     // Ctrl-C in the foreground child also reaches the UI.
@@ -308,7 +321,12 @@ fn app(
                     SIGNALS.interrupt.store(false, Ordering::Relaxed);
                     // Restore the UI even when the child failed to launch.
                     enable_raw_mode()?;
-                    crossterm::execute!(io::stderr(), EnterAlternateScreen, Hide)?;
+                    crossterm::execute!(
+                        io::stderr(),
+                        EnterAlternateScreen,
+                        EnableMouseCapture,
+                        Hide
+                    )?;
                     terminal.clear()?;
                     let _ = messages.send(Msg::Returned { result, note });
                 }
@@ -412,6 +430,7 @@ fn app(
         if event::poll(Duration::from_millis(10))? {
             let msg = match event::read()? {
                 Event::Key(key) => Some(Msg::Key(key)),
+                Event::Mouse(mouse) => Some(Msg::Mouse(mouse)),
                 Event::Resize(w, h) => Some(Msg::Resize(w, h)),
                 _ => None,
             };
@@ -571,9 +590,10 @@ fn load_notes(
     file.take(4096)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&bytes)
-        .lines()
+    Ok(bytes
+        .split(|byte| *byte == b'\n')
         .take(3)
+        .map(|line| details::escape(line, false))
         .collect::<Vec<_>>()
         .join("\n"))
 }

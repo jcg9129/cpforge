@@ -346,7 +346,7 @@ impl Report {
         }
         result.tests.sort_by(|a, b| a.group.cmp(&b.group));
         result.summary = format!(
-            "{} · {} tests · {}",
+            "{} | {} tests | {}",
             label(&result.verdict),
             result.tests.len(),
             result.job
@@ -385,7 +385,7 @@ pub fn summary_head(v: &Value) -> String {
         .unwrap_or(0)
         .saturating_sub(bytes.len() as u64);
     if more > 0 {
-        result.push_str(&format!("\n… {more} more bytes"));
+        result.push_str(&format!("\n... {more} more bytes"));
     }
     result
 }
@@ -479,7 +479,7 @@ pub fn label(verdict: &str) -> &str {
         "no_tests" => "NO TESTS",
         "no_iterations" => "NO ITERATIONS",
         "refused" => "REFUSED",
-        "" => "—",
+        "" => "-",
         other => other,
     }
 }

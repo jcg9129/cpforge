@@ -61,7 +61,7 @@ pub struct Listing {
 #[derive(Debug)]
 pub struct Form {
     values: Vec<String>,
-    selected: usize,
+    pub(super) selected: usize,
 }
 impl Default for Form {
     fn default() -> Self {
@@ -245,7 +245,7 @@ impl Live {
         self.stop = doc::text(&stress["stop"]["reason"])?.into();
         if let Some(reproduced) = stress["replay"]["reproduced"].as_bool() {
             self.replay = format!(
-                "Replay {} · original {}",
+                "Replay {} | original {}",
                 if reproduced {
                     "reproduced"
                 } else {
@@ -345,6 +345,7 @@ pub struct Model {
     pub detail: Option<(String, Box<Input>)>,
     pub detail_pending: Option<String>,
     pub detail_scroll: usize,
+    pub pane_scroll: usize,
     pub detail_focus: bool,
     pub promoted: BTreeMap<String, String>,
 }
@@ -434,7 +435,7 @@ pub fn open(state: &mut State) -> Vec<Effect> {
         };
     }
     state.screen = Screen::Stress;
-    state.note = "Loading saved failures…".into();
+    state.note = "Loading saved failures...".into();
     state.dirty = true;
     vec![refresh(state)]
 }
@@ -514,7 +515,7 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
             KeyCode::Enter if !state.active && !state.busy => {
                 state.stress.confirm = None;
                 state.busy = true;
-                state.note = "Promoting failure…".into();
+                state.note = "Promoting failure...".into();
                 return Some(vec![effect(Work::Promote {
                     problem: state.stress.problem.clone(),
                     id,
@@ -579,7 +580,7 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
             if let Some(id) = id {
                 state.stress.detail_pending = Some(id.clone());
                 state.stress.detail_scroll = 0;
-                state.note = "Loading saved input…".into();
+                state.note = "Loading saved input...".into();
                 let shrink_input = state
                     .stress
                     .live
@@ -620,7 +621,7 @@ pub fn key(state: &mut State, key: KeyEvent) -> Option<Vec<Effect>> {
     }
     Some(Vec::new())
 }
-fn scroll(model: &mut Model, down: bool, amount: usize) {
+pub(super) fn scroll(model: &mut Model, down: bool, amount: usize) {
     let len = model.detail.as_ref().map_or(0, |(_, detail)| {
         detail.input.lines.len().max(detail.answer.lines.len())
     });
@@ -675,7 +676,7 @@ pub fn runner(state: &mut State, event: RunnerEvent) -> Vec<Effect> {
             let live = &state.stress.live;
             if live.reader.cut() {
                 state.note = format!(
-                    "Cut stream (exit {code:?}); loading final report… {}",
+                    "Cut stream (exit {code:?}); loading final report... {}",
                     state.stderr.back().map(String::as_str).unwrap_or("")
                 );
             } else if code != Some(0) && live.verdict.is_empty() {
@@ -726,7 +727,7 @@ pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
                         })
                         .unwrap_or(0);
                     state.stress.listing = listing;
-                    if state.note == "Loading saved failures…" {
+                    if state.note == "Loading saved failures..." {
                         state.note.clear();
                     }
                 }

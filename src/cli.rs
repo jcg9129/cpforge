@@ -33,7 +33,11 @@ pub struct Cli {
 pub enum Command {
     /// Open the full-screen terminal interface
     #[cfg(feature = "ui")]
-    Ui,
+    Ui {
+        /// Use plain ASCII terminal symbols
+        #[arg(long)]
+        ascii: bool,
+    },
     /// Fetch problems and sample tests, or inspect fetch history
     Fetch(FetchArgs),
     /// Add tags to a problem or contest.
@@ -1159,6 +1163,17 @@ mod tests {
         assert!(date_range("2024-02-29").is_ok());
         for value in ["..", "2026-02-29", "2026-12-01..2026-11-01"] {
             assert!(date_range(value).is_err());
+        }
+    }
+    #[cfg(feature = "ui")]
+    #[test]
+    fn ui_accepts_explicit_ascii_and_defaults_to_capability_detection() {
+        for (args, expected) in [
+            (vec!["cpf", "ui"], false),
+            (vec!["cpf", "ui", "--ascii"], true),
+        ] {
+            let cli = Cli::try_parse_from(args).unwrap();
+            assert!(matches!(cli.command, Some(Command::Ui { ascii }) if ascii == expected));
         }
     }
 }

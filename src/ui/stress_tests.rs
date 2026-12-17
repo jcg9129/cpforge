@@ -561,7 +561,7 @@ fn mismatched_drops_and_nonzero_empty_stream_stay_inline() {
 }
 #[test]
 fn stress_list_live_shrink_form_and_input_fit_both_sizes_and_no_color() {
-    for (width, height) in [(80, 24), (160, 48)] {
+    for (width, height) in [(80, 24), (100, 30), (160, 48)] {
         for no_color in [false, true] {
             for mode in 0..5 {
                 let mut state = State::new(no_color);
@@ -611,7 +611,7 @@ fn stress_list_live_shrink_form_and_input_fit_both_sizes_and_no_color() {
                 let text = buffer
                     .content
                     .chunks(usize::from(width))
-                    .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+                    .map(|row| crate::ui::test_support::row_text(row))
                     .collect::<Vec<_>>()
                     .join("\n");
                 let expected = match mode {
@@ -649,12 +649,13 @@ fn stress_panes_fit_the_widest_terminal() {
                 &model,
                 frame,
                 ratatui::layout::Rect::new(0, 0, width, 3),
-                crate::ui::theme::Theme { no_color: false },
+                crate::ui::theme::Theme::new(false),
+                &Default::default(),
             );
         })
         .unwrap();
     let buffer = terminal.backend().buffer();
-    assert_eq!(buffer.content[26_214].symbol(), "┌");
+    assert_eq!(buffer.content[26_213].symbol(), "┌");
     assert_eq!(buffer.content[usize::from(width) - 1].symbol(), "┐");
 }
 

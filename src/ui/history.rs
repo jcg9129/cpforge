@@ -154,7 +154,7 @@ pub fn read(runs: &Path, job: &str) -> doc::Result<Option<Box<Snapshot>>> {
                 .strftime("%m-%d %H:%M:%S")
                 .to_string()
         })
-        .unwrap_or_else(|| "—".into());
+        .unwrap_or_else(|| "-".into());
     let command = raw["command"].as_str().unwrap_or("unknown").into();
     Ok(Some(Box::new(Snapshot {
         raw,
@@ -266,7 +266,7 @@ pub fn open(state: &mut State) -> Vec<Effect> {
         ..History::default()
     };
     state.screen = Screen::History;
-    state.note = "Loading retained jobs…".into();
+    state.note = "Loading retained jobs...".into();
     state.dirty = true;
     vec![Effect::History(Work::Index { epoch })]
 }
@@ -296,16 +296,16 @@ pub fn effects(state: &mut State) -> Vec<Effect> {
         })
         .collect()
 }
-fn selection_note(history: &History) -> Option<String> {
+pub(super) fn selection_note(history: &History) -> Option<String> {
     let visible = history.visible();
     let entry = &history.entries[*visible.get(history.selected)?];
     Some(match &entry.loaded {
         Some(Ok(snapshot)) => format!(
-            "{} · {} · {} · {}",
+            "{} | {} | {} | {}",
             snapshot.report.problem, snapshot.command, snapshot.started, snapshot.report.summary
         ),
         Some(Err(error)) => format!("Unreadable: {error}"),
-        None => format!("Loading {}…", entry.job),
+        None => format!("Loading {}...", entry.job),
     })
 }
 pub fn loaded(state: &mut State, loaded: Loaded) -> Vec<Effect> {
@@ -470,7 +470,7 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
                     .map(|e| e.job.clone())
                     .collect();
                 state.history.comparing = true;
-                state.note = "Loading comparison…".into();
+                state.note = "Loading comparison...".into();
                 return Some(vec![Effect::History(Work::Compare {
                     epoch: state.history.epoch,
                     selected,
@@ -493,7 +493,15 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
     Some(Vec::new())
 }
 
-pub fn view(history: &History, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+pub fn view(
+    history: &History,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    theme: Theme,
+    hits: &crate::ui::mouse::Hits,
+) {
+    use super::mouse::{Target, inner};
+    hits.add(area, Target::History, None);
     let visible = history.visible();
     let height = usize::from(area.height.saturating_sub(3)).max(1);
     let start = history.selected / height * height;
@@ -518,7 +526,7 @@ pub fn view(history: &History, frame: &mut Frame<'_>, area: Rect, theme: Theme) 
                                 .started
                                 .split_whitespace()
                                 .next_back()
-                                .unwrap_or("—")
+                                .unwrap_or("-")
                                 .to_owned()
                         } else {
                             snapshot.started.clone()
@@ -526,7 +534,7 @@ pub fn view(history: &History, frame: &mut Frame<'_>, area: Rect, theme: Theme) 
                         Line::from(doc::clean(&snapshot.command)),
                         Line::from(doc::clean(&report.problem)),
                         Line::from(Span::styled(
-                            super::format::chip(&report.verdict),
+                            theme.chip(&report.verdict),
                             theme.verdict(&report.verdict),
                         )),
                         Line::from(format!(
@@ -550,7 +558,7 @@ pub fn view(history: &History, frame: &mut Frame<'_>, area: Rect, theme: Theme) 
                     format!("unreadable: {}", doc::clean(error)),
                 ])
                 .style(theme.warning()),
-                None => Row::new(vec![format!("{mark}{}", entry.job), "loading…".into()]),
+                None => Row::new(vec![format!("{mark}{}", entry.job), "loading...".into()]),
             }
         })
         .collect::<Vec<_>>();
@@ -576,10 +584,10 @@ pub fn view(history: &History, frame: &mut Frame<'_>, area: Rect, theme: Theme) 
         ]
     };
     let title = format!(
-        " History · {} · newest {} jobs{} ",
+        " History | {} | newest {} jobs{} ",
         doc::clean(history.filter.as_deref().unwrap_or("all problems")),
         LIMIT,
-        if history.loading { " · loading" } else { "" }
+        if history.loading { " | loading" } else { "" }
     );
     let mut selection =
         TableState::default().with_selected(Some(history.selected.saturating_sub(start)));
@@ -590,10 +598,26 @@ pub fn view(history: &History, frame: &mut Frame<'_>, area: Rect, theme: Theme) 
                 Row::new(["Job id", "Local", "Kind", "Problem", "Chip", "P/T", "Time"])
                     .style(theme.accent()),
             )
-            .block(Block::default().title(title).borders(Borders::ALL))
+            .block(
+                Block::default()
+                    .title(title)
+                    .borders(Borders::ALL)
+                    .border_set(theme.borders()),
+            )
             .row_highlight_style(theme.selection()),
         area,
         &mut selection,
+    );
+    let inner = inner(area);
+    hits.rows(
+        Rect::new(
+            inner.x,
+            inner.y + 1,
+            inner.width,
+            inner.height.saturating_sub(1),
+        ),
+        Target::History,
+        start..visible.len(),
     );
     for (offset, i) in visible.iter().skip(start).take(height).enumerate() {
         let entry = &history.entries[*i];
@@ -740,7 +764,7 @@ mod tests {
         key(&mut state, KeyCode::Enter);
         assert!(state.history.shown.is_some());
         assert_eq!(state.reports[&problem].job, "latest cache");
-        for (w, h) in [(80, 24), (160, 48)] {
+        for (w, h) in [(80, 24), (100, 30), (160, 48)] {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
             terminal
@@ -804,7 +828,7 @@ mod tests {
         };
         state.history.compared = Some(Box::new(Compared { comparison, a, b }));
         state.screen = Screen::Comparison;
-        for (w, h) in [(80, 24), (160, 48)] {
+        for (w, h) in [(80, 24), (100, 30), (160, 48)] {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
             terminal
@@ -824,7 +848,7 @@ mod tests {
     }
     #[test]
     fn renders_at_supported_sizes() {
-        for (w, h) in [(80, 24), (160, 48)] {
+        for (w, h) in [(80, 24), (100, 30), (160, 48)] {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
             let history = History {
@@ -836,7 +860,15 @@ mod tests {
                 ..History::default()
             };
             terminal
-                .draw(|frame| view(&history, frame, frame.area(), Theme { no_color: true }))
+                .draw(|frame| {
+                    view(
+                        &history,
+                        frame,
+                        frame.area(),
+                        Theme::new(true),
+                        &Default::default(),
+                    )
+                })
                 .unwrap();
             let text = terminal
                 .backend()

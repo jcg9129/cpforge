@@ -28,7 +28,7 @@ impl Trigger {
                 format!("{path} (+{} more)", change.total.saturating_sub(1))
             },
         );
-        Self(format!("{description} · {}", local.time()))
+        Self(format!("{description} | {}", local.time()))
     }
 }
 
@@ -312,7 +312,7 @@ pub(super) fn toggle(state: &mut State) -> Vec<Effect> {
             generation,
             files: None,
         });
-        state.note = "Starting watch…".into();
+        state.note = "Starting watch...".into();
         vec![Effect::Watch(Control::Start {
             generation,
             problem,
@@ -524,7 +524,7 @@ fn started(
                 .as_ref()
                 .unwrap_or(&jiff::tz::TimeZone::UTC)
                 .to_datetime(jiff::Timestamp::now());
-            Trigger(format!("manual run · {}", local.time()))
+            Trigger(format!("manual run | {}", local.time()))
         };
         state.watch.running = Some(Running {
             label: Label {
@@ -712,8 +712,8 @@ pub(super) fn status(state: &State) -> Option<String> {
     if let Some(target) = watch {
         Some(format!(
             "{}watching {} files",
-            if stale { "stale · " } else { "" },
-            target.files.map_or_else(|| "…".into(), |n| n.to_string())
+            if stale { "stale | " } else { "" },
+            target.files.map_or_else(|| "...".into(), |n| n.to_string())
         ))
     } else if stale {
         Some("stale".into())
@@ -721,7 +721,7 @@ pub(super) fn status(state: &State) -> Option<String> {
         None
     }
 }
-fn clipped(text: &str, width: usize) -> String {
+fn clipped(text: &str, width: usize, theme: Theme) -> String {
     if Line::from(text).width() <= width {
         return text.into();
     }
@@ -738,29 +738,29 @@ fn clipped(text: &str, width: usize) -> String {
         result.push(character);
         used += cells;
     }
-    result.push('…');
+    result.push_str(theme.glyphs().ellipsis);
     result
 }
-fn change_line(label: &Label, width: usize) -> String {
+fn change_line(label: &Label, width: usize, theme: Theme) -> String {
     let prefix = if label.stale {
-        "stale · change: "
+        "stale | change: "
     } else {
         "change: "
     };
     let (description, time) = label
         .trigger
         .0
-        .rsplit_once(" · ")
+        .rsplit_once(" | ")
         .unwrap_or((&label.trigger.0, ""));
     let (path, more) = description
         .rsplit_once(" (+")
         .map_or((description, String::new()), |(path, more)| {
             (path, format!(" (+{more}"))
         });
-    let suffix = format!("{more} · {time}");
+    let suffix = format!("{more} | {time}");
     let width =
         width.saturating_sub(Line::from(prefix).width() + Line::from(suffix.as_str()).width());
-    format!("{prefix}{}{suffix}", clipped(path, width))
+    format!("{prefix}{}{suffix}", clipped(path, width, theme))
 }
 /// Reserve two lines only when there is watch information to present. Paragraph
 /// clipping bounds long escaped paths without inserting terminal controls.
@@ -807,7 +807,7 @@ pub(super) fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Them
         .as_ref()
         .map_or_else(String::new, |target| {
             format!(
-                "[A] cancel on change: {} · watching {} files{} · {}",
+                "[A] cancel on change: {} | watching {} files{} | {}",
                 if state.watch.cancel_on_change {
                     "on"
                 } else {
@@ -815,9 +815,9 @@ pub(super) fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Them
                 },
                 target
                     .files
-                    .map_or_else(|| "…".into(), |files| files.to_string()),
+                    .map_or_else(|| "...".into(), |files| files.to_string()),
                 if state.watch.pending.is_some() {
-                    " · rerun queued"
+                    " | rerun queued"
                 } else {
                     ""
                 },
@@ -840,12 +840,12 @@ pub(super) fn view(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Them
         Line::from(label.map_or_else(
             || {
                 if stale {
-                    "stale · inputs changed; awaiting rerun result".into()
+                    "stale | inputs changed; awaiting rerun result".into()
                 } else {
                     String::new()
                 }
             },
-            |label| change_line(label, usize::from(area.width)),
+            |label| change_line(label, usize::from(area.width), theme),
         )),
     ];
     let height = area.height.min(2);
