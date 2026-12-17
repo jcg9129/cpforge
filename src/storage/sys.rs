@@ -385,6 +385,55 @@ pub(super) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
+/// Atomically swap two existing entries (Linux `RENAME_EXCHANGE`, macOS
+/// `RENAME_SWAP`). Neither entry is removed; callers inspect what moved.
+#[cfg(unix)]
+pub(crate) fn exchange(first: &Path, second: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let first = c_path(first)?;
+        let second = c_path(second)?;
+        // SAFETY: both C strings are terminated and live for the syscall.
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                first.as_ptr(),
+                libc::AT_FDCWD,
+                second.as_ptr(),
+                libc::RENAME_EXCHANGE,
+            )
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let first = c_path(first)?;
+        let second = c_path(second)?;
+        // SAFETY: both C strings are terminated and live for the call.
+        if unsafe { libc::renamex_np(first.as_ptr(), second.as_ptr(), libc::RENAME_SWAP) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (first, second);
+        Err(io::Error::from_raw_os_error(libc::ENOSYS))
+    }
+}
+
+/// No-clobber rename for callers outside storage.
+#[cfg(unix)]
+pub(crate) fn rename_noclobber(source: &Path, target: &Path) -> io::Result<()> {
+    rename_exclusive(source, target)
+}
+
 #[cfg(windows)]
 fn move_file(source: &Path, target: &Path, flags: u32) -> io::Result<()> {
     let source = wide_path(source)?;

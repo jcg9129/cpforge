@@ -113,15 +113,57 @@ fn point(guard: &WorkspaceGuard<'_>, relative: &Path, name: &str) -> Result<(), 
             Err(e) => return Err(format!("{}: {e}", path.display())),
         }
     };
-    let result = (|| {
-        replaceable(&path)?;
-        fs::rename(&temporary, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let result = install(&temporary, &path).and_then(|()| {
         storage::sync_retirement(parent).map_err(|e| format!("{}: {e}", parent.display()))
-    })();
+    });
     if result.is_err() {
-        let _ = fs::remove_file(temporary);
+        // Only ever remove our own link; a swapped-back user entry stays.
+        if fs::symlink_metadata(&temporary).is_ok_and(|m| storage::is_link(&m)) {
+            let _ = fs::remove_file(&temporary);
+        }
     }
     result
+}
+
+/// Put the new link at `path` without ever replacing a real file or
+/// directory, even one created concurrently: a missing destination uses a
+/// no-clobber rename, and an existing link is exchanged atomically and the
+/// displaced entry verified before removal (swapped back if it is not a link).
+#[cfg(unix)]
+fn install(temporary: &Path, path: &Path) -> Result<(), String> {
+    for _ in 0..3 {
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                match storage::rename_noclobber(temporary, path) {
+                    Ok(()) => return Ok(()),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(format!("{}: {e}", path.display())),
+                }
+            }
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+            Ok(m) if !storage::is_link(&m) => {
+                return Err(format!(
+                    "{} is not a link cpf manages; kept",
+                    path.display()
+                ));
+            }
+            Ok(_) => {
+                storage::exchange(temporary, path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                // `temporary` now names the displaced entry.
+                if fs::symlink_metadata(temporary).is_ok_and(|m| storage::is_link(&m)) {
+                    return fs::remove_file(temporary)
+                        .map_err(|e| format!("{}: {e}", temporary.display()));
+                }
+                let _ = storage::exchange(temporary, path);
+                return Err(format!(
+                    "{} is not a link cpf manages; kept",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Err(format!("{} kept changing; not replaced", path.display()))
 }
 
 #[cfg(not(unix))]
@@ -148,6 +190,13 @@ fn target(path: &Path) -> Result<PathBuf, String> {
     // been retired. Canonicalize alone cannot classify a dangling link chain.
     let mut links = 0;
     unresolved_target(&joined, &mut links)
+}
+
+/// Follow the link through the filesystem; `None` when it cannot be resolved.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    fs::canonicalize(path)
+        .ok()
+        .map(|real| storage::paths::plain(&real))
 }
 
 fn unresolved_target(path: &Path, links: &mut usize) -> Result<PathBuf, String> {
@@ -202,15 +251,16 @@ fn state(root: &Path, relative: &Path) -> String {
         Err(e) if e.kind() == io::ErrorKind::NotFound => "missing".into(),
         Err(e) => format!("unreadable: {e}"),
         Ok(m) if !storage::is_link(&m) => "not a link".into(),
-        Ok(_) => match target(&path) {
-            Ok(target) if !target.exists() => "dangling".into(),
-            Ok(target) => match target.strip_prefix(root.join("problems")) {
+        // Health uses the live resolution only: a link that cannot be
+        // followed is dangling even if a normalized spelling would exist.
+        Ok(_) => match resolved(&path) {
+            None => "dangling".into(),
+            Some(target) => match target.strip_prefix(root.join("problems")) {
                 Ok(name) if name.components().count() == 1 => {
                     format!("ok -> problems/{}", name.display())
                 }
                 _ => "outside problems/".into(),
             },
-            Err(e) => format!("unreadable: {e}"),
         },
     }
 }
@@ -246,7 +296,7 @@ pub(crate) fn fsck(guard: &WorkspaceGuard<'_>, apply: bool) -> String {
     let current = state(root, &relative);
     let matches = saved
         .as_ref()
-        .is_some_and(|p| target(&path).is_ok_and(|t| t == p.dir));
+        .is_some_and(|p| resolved(&path).is_some_and(|t| t == p.dir));
     if matches || (saved.is_none() && current == "missing") {
         return format!("active link {}: {current}\n", label(&relative));
     }

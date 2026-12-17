@@ -68,6 +68,8 @@ pub(crate) use record::{
 };
 pub(crate) use recovery::exact_temp_name;
 pub(crate) use sys::{archive_network_root, is_link};
+#[cfg(unix)]
+pub(crate) use sys::{exchange, rename_noclobber};
 // Shared no-follow directory capability, including descriptor-relative creation on Unix.
 pub(crate) use submit_external::directory::Directory as StorageDirectory;
 pub(crate) use walk::sync_tree as sync_submission_tree;
