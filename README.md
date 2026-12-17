@@ -169,6 +169,7 @@ Create a workspace and a local problem, then select it:
 cpf init .
 cpf add sum --language cpp
 cpf switch sum
+cpf edit
 cpf config show
 ```
 

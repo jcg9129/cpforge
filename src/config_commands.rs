@@ -238,7 +238,7 @@ fn run_command(
     Ok(status)
 }
 
-fn report_diagnostics(
+pub(crate) fn report_diagnostics(
     loaded: &LoadedConfig,
     request: &ConfigRequest,
     selection: Option<config::Diagnostic>,

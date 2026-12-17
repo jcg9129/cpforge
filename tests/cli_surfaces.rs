@@ -100,6 +100,7 @@ fn help_lists_all_commands_and_each_command_has_help() {
         "gitignore",
         "current",
         "switch",
+        "edit",
         "add",
         "init",
     ] {

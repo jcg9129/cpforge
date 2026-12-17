@@ -242,6 +242,15 @@ pub enum Command {
         /// Existing problem name, identity, or <contest>/<label> reference.
         reference: String,
     },
+    /// Open the selected problem's solution files in your editor.
+    Edit {
+        /// Problem reference (defaults to the selected problem)
+        #[arg(value_name = "PROBLEM")]
+        reference: Option<String>,
+        /// Print absolute solution paths without starting an editor
+        #[arg(long)]
+        path: bool,
+    },
     /// Add a local problem, optionally to a contest.
     Add {
         /// Problem name (the identity becomes `local:<name>`).
@@ -892,6 +901,11 @@ impl Cli {
                 reference: Some(_), ..
             }) if self.problem.is_some() => {
                 Some("a notes operand cannot be combined with --problem")
+            }
+            Some(Command::Edit {
+                reference: Some(_), ..
+            }) if self.problem.is_some() => {
+                Some("an edit operand cannot be combined with --problem")
             }
             Some(
                 Command::Notes {

@@ -28,8 +28,8 @@ cpf --version
 
 Global options may appear after the subcommand. `--problem` is rejected
 with `fetch`, `tag`, `untag`, `mark`, `archive`, `restore`, `quarantine`,
-`cache` and `prune`; use target operands where available. `notes` accepts
-it only without its own operand. It selects a problem, never a contest.
+`cache` and `prune`; use target operands where available. `notes` and `edit` accept
+it only without their own operands. It selects a problem, never a contest.
 
 ## Workspace and selection
 
@@ -38,6 +38,7 @@ cpf init [<path>]
 cpf add <name> [--contest <name>] [--label <label>] [--language <language>]
 cpf current [--path]
 cpf switch <reference>
+cpf edit [<problem>] [--path]
 ```
 
 `init` initialises an existing directory (default `.`). `add` creates
@@ -49,6 +50,36 @@ otherwise no label is recorded. `current` prints the selected identity,
 or its absolute directory with `--path`. `switch` saves an existing
 problem reference (name, identity or contest/label) and runs configured
 selection hooks.
+
+`edit` opens the solution files from anywhere in the workspace. Its optional
+operand accepts the same references as `switch`: name, `local:<name>`,
+`site:<native>` or `<contest>/<label>`. Without an operand it uses global
+`--problem`, then the current problem directory, then the saved `switch`
+selection. An operand together with `--problem` is a usage error (2).
+
+Files come from the effective target's `solution_files` when explicitly set;
+otherwise `edit` uses only the solution target's sources, in declaration
+order, excluding support files, tests and judge roles. Paths are absolute
+under the problem directory. Missing files are passed to the editor to
+create; cpf creates nothing. An empty list is refused with
+`no solution files to edit` (7). Configuration errors have the same
+diagnostics as `config show`.
+
+The editor is `$VISUAL`, then `$EDITOR`, skipping empty or whitespace-only
+values, then `vi` (`notepad` on Windows). Its value is split on whitespace
+into a program and arguments, without a shell. All solution paths are
+appended to one foreground invocation, with inherited stdin/stdout/stderr
+and the current directory unchanged; cpf waits for it to exit. `--path`
+instead prints the absolute paths, one per line on stdout, and starts no
+editor, for example `code $(cpf edit --path)`.
+
+`edit` takes no workspace lock, performs no recovery, creates no job and
+runs no hooks. It works on Windows. Exit statuses: 0 on success; 2 for
+usage errors; 7 for configuration errors or an empty list; 8 for workspace
+or selection errors, including no selected problem; 10 for an editor that
+cannot be started, cannot be waited on, or exits unsuccessfully (an external
+program infrastructure failure). A start failure names
+the editor program.
 
 ## Build, test and console run
 
@@ -2236,7 +2267,7 @@ judging, solution failure, not verified, success.
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
 | 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
 | 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch`, `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
-| 10 | infrastructure | output-only capture I/O failed, or a program could not be run or observed reliably, or its resources released; job execution on Windows | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
+| 10 | infrastructure | output-only capture I/O failed, or a program could not be run or observed reliably, or its resources released; an editor failed; job execution on Windows | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage), `edit` |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
 | 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` |
 | 70 | internal | a bug in cpf, detected and reported | every command |

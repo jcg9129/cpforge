@@ -2,6 +2,7 @@
 //! the control protocol, binary discovery, and script escaping.
 
 mod distill;
+mod editor;
 pub mod harness;
 mod interactive;
 mod judge;
@@ -18,6 +19,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     if args.first().is_some_and(|arg| arg == "distill") {
         return distill::run(&args[1..]);
+    }
+    if args.first().is_some_and(|arg| arg == "editor") {
+        return editor::run(&args[1..]);
     }
     if args.first().is_some_and(|arg| arg == "session-solution") {
         return interactive::run(&args[1..]);

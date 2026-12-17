@@ -52,6 +52,13 @@ When the first element is `echo-argv`, all remaining elements are UTF-8 data
 rather than steps. Each is written to stdout unchanged followed by one NUL,
 including empty elements. The `echo-argv` selector itself is not printed.
 
+When the first element is `editor`, the fixture writes its current directory,
+then each remaining argument, one per line, to `CPF_EDITOR_RECORD`. This mode
+expects UTF-8 arguments without newlines and never opens the named solution
+files. `CPF_EDITOR_EXIT` selects its exit status (default 0).
+`CPF_EDITOR_STDIO` additionally reads exactly `hello` from stdin and writes
+`editor stdout` / `editor stderr` lines to the respective streams.
+
 The control channel is test-only, outside the supervisor's descriptor inheritance
 rules. On Unix, `CPF_FIXTURE_CTRL` and `CPF_FIXTURE_ACK` name the same inherited
 Unix datagram socket, half of a socketpair. Only that endpoint loses close-on-exec

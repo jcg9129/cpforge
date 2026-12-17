@@ -24,6 +24,8 @@ pub mod color;
 pub mod compare;
 pub mod config;
 mod config_commands;
+mod edit;
+mod editor;
 pub mod error;
 pub mod exec;
 pub mod exit;
@@ -139,6 +141,13 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
         }) => return notes::run(reference.as_deref(), cli.problem.as_deref(), path, json),
         Some(Command::Config { command }) => {
             return config_commands::run(command, cli.problem.as_deref(), cli.config);
+        }
+        Some(Command::Edit { reference, path }) => {
+            return edit::run(
+                reference.as_deref().or(cli.problem.as_deref()),
+                path,
+                cli.config,
+            );
         }
         Some(Command::Cache {
             command: cli::CacheCommand::Clear { json },
