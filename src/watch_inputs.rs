@@ -22,6 +22,58 @@ pub(crate) fn load(
     profile: Option<String>,
     config_path: Option<PathBuf>,
 ) -> Result<WatchSet, Error> {
+    load_with_reader(
+        root,
+        cwd,
+        problem,
+        profile,
+        config_path,
+        crate::report::wire::read::read_job_report,
+    )
+}
+
+/// UI reads use the same derivation, with the UI's smaller report-read budget.
+#[cfg(feature = "ui")]
+pub(crate) fn load_ui(
+    root: &Path,
+    cwd: &Path,
+    problem: &crate::selection::Problem,
+    config_path: Option<PathBuf>,
+) -> Result<WatchSet, Error> {
+    let mut read_error = None;
+    let result = load_with_reader(root, cwd, problem, None, config_path, |path| {
+        let bytes = match storage::read_record_bytes(path) {
+            storage::RecordBytes::Present(bytes) => bytes,
+            other => {
+                let error = match other {
+                    storage::RecordBytes::Missing => "missing report.json".into(),
+                    storage::RecordBytes::TooLarge => "watch selection report exceeds 1 MiB".into(),
+                    storage::RecordBytes::Unreadable(error) => error.to_string(),
+                    storage::RecordBytes::Present(_) => unreachable!(),
+                };
+                // A read failure cannot silently broaden the CLI's watch set.
+                read_error = Some(error.clone());
+                return Err(error);
+            }
+        };
+        let value = crate::report::wire::read::read_json(&bytes).map_err(|e| e.to_string())?;
+        crate::report::wire::read::validate_job_source(&value, bytes.len())?;
+        Ok(value)
+    });
+    if let Some(error) = read_error {
+        return Err(Error::Workspace(error));
+    }
+    result
+}
+
+fn load_with_reader(
+    root: &Path,
+    cwd: &Path,
+    problem: &crate::selection::Problem,
+    profile: Option<String>,
+    config_path: Option<PathBuf>,
+    read_report: impl FnOnce(&Path) -> Result<serde_json::Value, String>,
+) -> Result<WatchSet, Error> {
     let mut request = crate::workspace_files::request(root, cwd, &problem.dir, config_path);
     request.profile = profile;
     let options = DiscoveryOptions {
@@ -86,11 +138,12 @@ pub(crate) fn load(
             Ok(Record::Valid(fact)) => Some(fact),
             _ => None,
         };
-        let check = crate::status::fingerprint_check(
+        let check = crate::status::fingerprint_check_with_reader(
             check,
             fact.as_ref(),
             root,
             &problem.identity.to_string(),
+            read_report,
         )
         .unwrap_or_else(|_| check.clone());
         // The current judge fingerprint uses precisely these declarations and

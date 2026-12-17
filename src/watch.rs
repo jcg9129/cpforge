@@ -173,6 +173,15 @@ impl Watcher {
             )?,
         })
     }
+    /// Currently observed non-directory inputs (recursive roots are expanded).
+    #[cfg(feature = "ui")]
+    pub(crate) fn file_count(&self) -> usize {
+        self.inner
+            .committed
+            .values()
+            .filter(|stamp| stamp.kind != 1)
+            .count()
+    }
     pub fn poll(&mut self) -> io::Result<Option<Change>> {
         self.inner.poll()
     }

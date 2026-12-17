@@ -560,10 +560,26 @@ pub(crate) fn fingerprint_check(
     root: &Path,
     identity: &str,
 ) -> Result<crate::config::CheckConfig, String> {
+    fingerprint_check_with_reader(
+        check,
+        fact,
+        root,
+        identity,
+        crate::report::wire::read::read_job_report,
+    )
+}
+
+pub(crate) fn fingerprint_check_with_reader(
+    check: &crate::config::CheckConfig,
+    fact: Option<&facts::FactRecord>,
+    root: &Path,
+    identity: &str,
+    read_report: impl FnOnce(&Path) -> Result<serde_json::Value, String>,
+) -> Result<crate::config::CheckConfig, String> {
     let selection_dependent = check.judge_selection_dependent();
     let ids = if selection_dependent {
         let fact = fact.ok_or("no fact selection")?;
-        let report = crate::report::wire::read::read_job_report(
+        let report = read_report(
             &root
                 .join(".cpforge")
                 .join("runs")

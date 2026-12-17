@@ -139,7 +139,9 @@ fn header(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     } else {
         problem.map(|p| p.site.as_str()).unwrap_or("")
     };
-    let (status, style) = if state.screen == Screen::Problem && state.history.shown.is_some() {
+    let (status, style) = if let Some(status) = super::watch::status(state) {
+        (status, theme.warning())
+    } else if state.screen == Screen::Problem && state.history.shown.is_some() {
         ("historical job · read-only".into(), theme.warning())
     } else if state.filtering || !state.filter.is_empty() {
         (format!("/ {}", doc::clean(&state.filter)), theme.accent())
@@ -218,6 +220,8 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
             ("Esc", "back"),
         ],
         Screen::Workspace => &[
+            ("W", "watch"),
+            ("A", "cancel on change"),
             ("H", "history"),
             (":/^P", "palette"),
             ("↵", "open"),
@@ -229,6 +233,8 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
             ("q", "quit"),
         ],
         Screen::Problem => &[
+            ("W", "watch"),
+            ("A", "cancel on change"),
             ("H", "history"),
             (":/^P", "palette"),
             ("S", "stress"),
@@ -252,6 +258,7 @@ fn keys(screen: Screen) -> &'static [(&'static str, &'static str)] {
             ("esc", "back"),
         ],
         Screen::Live => &[
+            ("A", "cancel on change"),
             (":/^P", "palette"),
             ("^C", "cancel"),
             ("esc", "back"),
@@ -343,6 +350,13 @@ fn help(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     };
     if matches!(state.screen, Screen::Workspace | Screen::Problem) {
         entries.push(("H", "Open job History"));
+        entries.insert(0, ("W", "Toggle watch for selected problem"));
+    }
+    if matches!(
+        state.screen,
+        Screen::Workspace | Screen::Problem | Screen::Live
+    ) {
+        entries.insert(0, ("A", "Watch: cancel running job on change"));
     }
     entries.push((": / Ctrl-P", "Open command palette"));
     entries.extend([
@@ -413,6 +427,7 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
         area.width,
         area.height.saturating_sub(3),
     );
+    let body = super::watch::view(state, frame, body, theme);
     match state.screen {
         Screen::History => super::history::view(&state.history, frame, body, theme),
         Screen::Comparison => {
@@ -448,7 +463,9 @@ pub fn view(state: &mut State, frame: &mut Frame<'_>) {
     ) {
         join_panes(frame, left, right, theme);
     }
-    let mut note = if state.editor_pending {
+    let mut note = if let Some(error) = super::watch::error(state) {
+        error.into()
+    } else if state.editor_pending {
         "opening editor…".into()
     } else {
         let mut note = state.note.clone();
