@@ -6,15 +6,21 @@ use std::path::{Component, Path, PathBuf};
 use crate::storage::{self, Record, WorkspaceGuard};
 
 pub(crate) fn valid(text: &str) -> bool {
-    !text.is_empty()
-        && !text.contains(['\\', '\0'])
-        && !(text.as_bytes().get(1) == Some(&b':') && text.as_bytes()[0].is_ascii_alphabetic())
-        && !text.split('/').any(|part| matches!(part, "" | "." | ".."))
-        && !text.split('/').next().is_some_and(|part| {
-            part.eq_ignore_ascii_case(".cpforge")
-                || part.eq_ignore_ascii_case("problems")
-                || part.eq_ignore_ascii_case("contests")
-        })
+    if text.is_empty() || text.contains(['\\', '\0']) {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    if bytes.get(1) == Some(&b':') && bytes[0].is_ascii_alphabetic() {
+        return false; // drive prefix
+    }
+    if text.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return false;
+    }
+    // cpf walks these trees and refuses links in them.
+    let first = text.split('/').next().unwrap_or_default();
+    ![".cpforge", "problems", "contests"]
+        .iter()
+        .any(|reserved| first.eq_ignore_ascii_case(reserved))
 }
 
 /// Read only the workspace key: unrelated target or hook errors must not stop
