@@ -984,14 +984,19 @@ impl<'probe> Engine<'probe> {
         let mut identity_retries = 0_u8;
         while let Some(planned) = retry_planned.take().or_else(|| plan.next()) {
             if test_jobs > 1 && planned.test.is_some() {
-                let remaining = std::iter::once(planned).chain(plan.by_ref()).collect();
+                // Only the contiguous test items run in parallel; trailing
+                // after_test hooks continue through this loop afterwards.
+                let mut remaining = vec![planned];
+                while let Some(next) = plan.next_if(|p| p.test.is_some()) {
+                    remaining.push(next);
+                }
                 Box::pin(parallel::run(
                     &context,
                     remaining,
                     test_jobs,
                     &target,
-                    executor,
-                    persistence,
+                    &mut *executor,
+                    &mut *persistence,
                     &ready,
                     &mut details,
                     &mut executions,
@@ -1008,7 +1013,7 @@ impl<'probe> Engine<'probe> {
                     interactive_config.as_deref(),
                 ))
                 .await;
-                break;
+                continue;
             }
             if kind == JobKind::Cmd && executions.len() == 1 {
                 crate::storage::crash::barrier("command.between_iterations");

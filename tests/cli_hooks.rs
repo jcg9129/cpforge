@@ -222,6 +222,27 @@ fn trusted_hook_follows_tests_and_receives_injected_identity() {
 }
 
 #[test]
+fn parallel_tests_still_run_after_test_hooks_after_every_test() {
+    let w = Workspace::new("printf 'hook:%s\\n' \"$1\" >> \"$2/order\"\n");
+    w.trust(true);
+    let output = w.run(&["--problem", "A", "test", "--jobs", "2", "--json"]);
+    let report = document(&output, 0);
+    assert!(
+        fs::read_to_string(w.path("order"))
+            .unwrap()
+            .ends_with("hook:local:A\n")
+    );
+    assert_eq!(report["hooks"][0]["outcome"]["kind"], "succeeded");
+    let last = report["executions"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(last["stage"], "hook");
+}
+
+#[test]
 fn ordinary_hook_failure_warns_and_preserves_test_exit_even_after_wrong_answer() {
     for wrong in [false, true] {
         let w = Workspace::new("exit 19\n");
