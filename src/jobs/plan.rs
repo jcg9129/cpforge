@@ -236,6 +236,7 @@ fn test_plan_bounds(
         validator,
         judges: u8::from(checker) + u8::from(interactive) + u8::from(bridge),
         interactive,
+        persistent,
         output_file: output_file || target.output_only.is_some(),
         overrides: check.is_some_and(|c| {
             c.selected

@@ -232,12 +232,13 @@ def budget_streams(value, is_test):
     assert value["stream"] == streams[0]
 
 
-def shaped_bound(planned, tests, aggregates, validator=False, judges=0, interactive=False, output=False):
+def shaped_bound(planned, tests, aggregates, validator=False, judges=0, interactive=False, output=False, persistent=False):
     assert 0 <= planned <= 10_000 and 0 <= tests <= 10_000 and 0 <= aggregates <= planned
     assert 0 <= judges <= 2 and not (interactive and output)
+    assert not persistent or interactive
     if validator or judges or interactive:
         assert tests <= 1000
-    per_test = 3584 + validator * 2560 + judges * 11264 + interactive * (19456 + 512) + output * 192
+    per_test = 3584 + validator * 2560 + judges * 11264 + interactive * 19456 + persistent * 512 + output * 192
     return 163840 + planned * 11264 + per_test * tests + aggregates * 256
 
 
@@ -295,9 +296,11 @@ def verify_file_io():
         assert actual <= bound == 153_123_840
         assert 2 * bound == 306_247_680 > 272 * 1024**2
         print(f"file I/O {'base64' if binary else 'utf8'} 10000 full entries: {actual} <= bound {bound}; reservation {2 * bound}")
-    assert shaped_bound(4004, 1000, 0, validator=True, judges=2, interactive=True) == 93_904_896
-    assert 2 * shaped_bound(8327, 1000, 0, validator=True, judges=2, interactive=True) == 285_198_336
-    assert 2 * shaped_bound(8328, 1000, 0, validator=True, judges=2, interactive=True) > 272 * 1024**2
+    assert 2 * shaped_bound(8373, 1000, 0, validator=True, judges=2, interactive=True) == 285_210_624
+    assert 2 * shaped_bound(8374, 1000, 0, validator=True, judges=2, interactive=True) > 272 * 1024**2
+    assert shaped_bound(4004, 1000, 0, validator=True, judges=2, interactive=True, persistent=True) == 93_904_896
+    assert 2 * shaped_bound(8327, 1000, 0, validator=True, judges=2, interactive=True, persistent=True) == 285_198_336
+    assert 2 * shaped_bound(8328, 1000, 0, validator=True, judges=2, interactive=True, persistent=True) > 272 * 1024**2
 
 
 def score(value):
@@ -1475,16 +1478,16 @@ def verify_sessions():
                 value = test(signal(), None)
                 index = 4 if binary else 0
                 value.update(score=SCORE, session=maximum, rerun=dict(of_job="9" * 17 + "-" + "f" * 16, of_index=U32, of_test="x" * 64, reproduced=False), judges=[judge_sizes[index]] * judges, validation=judge_sizes[index + 1] if validator else None)
-                t = 3584 + validator * 2560 + judges * 11264 + 19456 + 512
+                t = 3584 + validator * 2560 + judges * 11264 + 19456
                 assert len(encode(value)) < t
                 n = min(10000, (136 * 1024 * 1024 - 163840 - t * 1000) // 11264)
                 actual = len(encode(header(binary))) + n * (len(encode(entry(binary))) + 1) - 1 + 1000 * (len(encode(value)) + 1) - 1
                 bound = shaped_bound(n, 1000, 0, validator, judges, True)
                 assert actual <= bound and 2 * bound <= 285212672
-    assert 2 * shaped_bound(8327, 1000, 0, True, 2, True) == 285198336
-    assert 2 * shaped_bound(8328, 1000, 0, True, 2, True) == 285220864 > 285212672
-    assert 2 * shaped_bound(8327, 1000, 28, True, 2, True) == 285212672
-    assert 2 * shaped_bound(8327, 1000, 29, True, 2, True) == 285213184 > 285212672
+    assert 2 * shaped_bound(8327, 1000, 0, True, 2, True, persistent=True) == 285198336
+    assert 2 * shaped_bound(8328, 1000, 0, True, 2, True, persistent=True) == 285220864 > 285212672
+    assert 2 * shaped_bound(8327, 1000, 28, True, 2, True, persistent=True) == 285212672
+    assert 2 * shaped_bound(8327, 1000, 29, True, 2, True, persistent=True) == 285213184 > 285212672
     print("sessions: all verdicts, decisions, ten fact kinds, canonical scores and escaped text bounds")
 
 

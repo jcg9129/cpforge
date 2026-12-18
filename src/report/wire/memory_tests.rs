@@ -224,6 +224,7 @@ fn amended_report_reservation_thresholds() {
         validator: true,
         judges: 2,
         interactive: true,
+        persistent: false,
         output_file: false,
         overrides: false,
         named_roles: 0,
@@ -232,10 +233,10 @@ fn amended_report_reservation_thresholds() {
     };
     // Exercise equality at the cap as well as the first aggregate over it.
     assert_eq!(
-        report_reservation(8327, 1000, 28, Some(shape)).unwrap(),
+        report_reservation(8373, 1000, 4, Some(shape)).unwrap(),
         285_212_672
     );
-    assert!(report_reservation(8327, 1000, 29, Some(shape)).is_err());
+    assert!(report_reservation(8373, 1000, 5, Some(shape)).is_err());
 }
 
 #[test]

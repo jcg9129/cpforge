@@ -39,6 +39,9 @@ impl Fixture {
         f.problem("interactor", "", "");
         f
     }
+    fn markers(&self) -> PathBuf {
+        self.0.with_extension("markers")
+    }
     fn path(&self, relative: &str) -> PathBuf {
         relative.split('/').fold(self.0.clone(), |p, c| p.join(c))
     }
@@ -260,6 +263,7 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(self.markers());
     }
 }
 fn verdict(report: &Value) -> &Value {
@@ -295,7 +299,12 @@ fn persistent_command_restrictions_precede_admission() {
     for (args, code, message) in [
         (vec!["test", "--jobs", "2", "--json"], 2, "--jobs"),
         (
-            vec!["test", "--replay-transcript", "missing/a", "--json"],
+            vec![
+                "test",
+                "--replay-transcript",
+                "20260101000000000-0123456789abcdef/a",
+                "--json",
+            ],
             7,
             "solution playback is unavailable for persistent sessions: a case depends on earlier cases",
         ),

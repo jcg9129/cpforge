@@ -185,6 +185,7 @@ pub fn encode_event(v: &e::Event) -> Result<Vec<u8>> {
             ],
         ),
         e::EventPayload::RunStarted {
+            persistent,
             run,
             execution,
             stage: v_stage,
@@ -192,7 +193,7 @@ pub fn encode_event(v: &e::Event) -> Result<Vec<u8>> {
             digest,
         } => ("run_started", {
             stage_role(*v_stage, v_role)?;
-            vec![
+            let mut fields = vec![
                 ("run", run_id(run.as_str())?),
                 ("execution", n(*execution)),
                 ("stage", stage(*v_stage)),
@@ -203,7 +204,20 @@ pub fn encode_event(v: &e::Event) -> Result<Vec<u8>> {
                         .as_ref()
                         .ok_or(Error("run_started needs spec digest"))?),
                 ),
-            ]
+            ];
+            if let Some((position, total)) = persistent {
+                if *position >= *total
+                    || *total > 1000
+                    || !matches!(v_role, e::Role::Interactor { .. })
+                {
+                    return Err(Error("invalid persistent case position"));
+                }
+                fields.push((
+                    "persistent",
+                    obj([("position", n(*position)), ("total", n(*total))]),
+                ));
+            }
+            fields
         }),
         e::EventPayload::OutputChunk { run, stream, bytes } => {
             if bytes.len() > 4096 {

@@ -30,6 +30,7 @@ pub enum WorkspaceRow {
 }
 #[derive(Debug, Default)]
 pub struct LiveRow {
+    pub position: Option<String>,
     pub started: Option<Instant>,
     pub phase: String,
     pub role: String,
@@ -603,7 +604,12 @@ pub(super) fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
         }
         Event::Header { newer: false } => {}
         Event::JobStarted(job) => state.live.job = job,
-        Event::RunStarted { run, test, role } => {
+        Event::RunStarted {
+            run,
+            test,
+            role,
+            position,
+        } => {
             let id = test.unwrap_or_else(|| format!("[{role}]"));
             state.live.runs.insert(run, (id.clone(), role.clone()));
             let row = state.live.rows.entry(id).or_default();
@@ -617,6 +623,9 @@ pub(super) fn apply_event(state: &mut State, event: Event) -> Vec<Effect> {
                 row.started = Some(Instant::now());
             }
             row.role = role;
+            if position.is_some() {
+                row.position = position;
+            }
         }
         Event::RunFinished { run, summary } => {
             if let Some((id, role)) = state.live.runs.get(&run)
@@ -1519,6 +1528,7 @@ mod tests {
         apply_event(
             &mut s,
             Event::RunStarted {
+                position: None,
                 run: "r00000".into(),
                 test: Some("a".into()),
                 role: "test".into(),
@@ -1527,6 +1537,7 @@ mod tests {
         apply_event(
             &mut s,
             Event::RunStarted {
+                position: None,
                 run: "r00001".into(),
                 test: Some("a".into()),
                 role: "interactor".into(),

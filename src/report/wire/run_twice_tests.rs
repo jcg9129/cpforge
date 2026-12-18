@@ -338,6 +338,7 @@ fn pass_and_bridge_run_events_preserve_stage_and_role() {
         let event = e::Event {
             seq: u64::MAX,
             payload: e::EventPayload::RunStarted {
+                persistent: None,
                 run: e::wire_fixture_run(99999),
                 execution: u32::MAX,
                 stage,

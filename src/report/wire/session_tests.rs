@@ -714,6 +714,10 @@ fn unknown_kinds_missing_members_and_noncanonical_scores_are_rejected() {
         assert!(read::read_session_fact(&fact).is_ok());
     }
     for key in original.as_object().unwrap().keys() {
+        // Legacy sessions predate this nullable schema-2 extension.
+        if key == "persistent" {
+            continue;
+        }
         let mut v = original.clone();
         v.as_object_mut().unwrap().remove(key);
         assert!(read::read_session(&v).is_err(), "{key}");

@@ -633,6 +633,7 @@ pub(super) fn test_in_session(
         validator: v.validation.is_some(),
         judges: v.judges.len() as u8,
         interactive: v.session.is_some() || v.rerun.is_some(),
+        persistent: v.session.as_ref().is_some_and(|s| s.persistent.is_some()),
         output_file: v.output_file.is_some(),
         overrides: check_override.is_some(),
         named_roles: 0,

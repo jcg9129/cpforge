@@ -229,6 +229,28 @@ fn cleanup_and_flush_are_prerequisites_of_the_window() {
 
 #[test]
 fn solution_cap_is_shared_and_discarding_does_not_hide_excess() {
+    // The boundary drain requires EOF after closing our writer. Other tests
+    // spawn processes in parallel, which can briefly inherit that descriptor
+    // before exec closes CLOEXEC handles. Keep this EOF assertion isolated.
+    const CHILD: &str = "CPF_PERSISTENT_TRANSPORT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "supervisor::session::persistent::transport::tests::solution_cap_is_shared_and_discarding_does_not_hide_excess",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
     runtime(async {
         let mut solution = program();
         let mut transport = Transport::wire(&mut solution, 3, 1024, 16).unwrap();
@@ -241,7 +263,20 @@ fn solution_cap_is_shared_and_discarding_does_not_hide_excess() {
             drop(i_input);
             drop(i_output);
             transport.interactor_exited().unwrap();
-            s_output.write_all(bytes).unwrap();
+            let mut remaining = bytes;
+            while !remaining.is_empty() {
+                match s_output.write(remaining) {
+                    Ok(0) => panic!("solution feeder made no progress"),
+                    Ok(written) => remaining = &remaining[written..],
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        // The feeder shares the runtime with the pipe reader.
+                        // Drive it to free capacity before retrying the write.
+                        transport.step().await.unwrap();
+                    }
+                    Err(error) => panic!("solution feeder: {error}"),
+                }
+            }
             while transport.active.as_ref().unwrap().s_to_i.stats.bytes_read < 2 {
                 transport.step().await.unwrap();
             }

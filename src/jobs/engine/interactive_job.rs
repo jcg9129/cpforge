@@ -136,6 +136,7 @@ impl Publication<'_, '_> {
             })
             .await;
         self.context.events.offer(EventPayload::RunStarted {
+            persistent: None,
             run: member.run.clone(),
             execution: member.plan.index - self.context.cache_hits.get(),
             stage: member.plan.stage,

@@ -1649,6 +1649,7 @@ fn serialized_session_rows_and_interactive_shapes_fit_bounds() {
                     validator,
                     judges,
                     interactive: true,
+                    persistent: false,
                     output_file: false,
                     overrides: false,
                     named_roles: 0,

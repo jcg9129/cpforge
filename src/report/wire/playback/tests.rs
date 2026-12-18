@@ -148,6 +148,7 @@ fn versioned_replay_members_are_required_only_in_schema_two() {
     }
     let mut legacy = reports[0].clone();
     legacy["schema"] = 1.into();
+    legacy.as_object_mut().unwrap().remove("sessions");
     legacy["replay"].as_object_mut().unwrap().remove("side");
     legacy["replay"].as_object_mut().unwrap().remove("judge");
     let bytes = serde_json::to_vec(&legacy).unwrap();

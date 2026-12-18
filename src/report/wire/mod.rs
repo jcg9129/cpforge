@@ -100,6 +100,7 @@ pub struct ReportShape {
     pub validator: bool,
     pub judges: u8,
     pub interactive: bool,
+    pub persistent: bool,
     pub output_file: bool,
     pub overrides: bool,
     pub named_roles: u8,
@@ -108,14 +109,18 @@ pub struct ReportShape {
 }
 impl ReportShape {
     pub fn test_bound(self) -> Result<usize> {
-        if self.judges > 2 || (self.interactive && self.output_file) {
+        if self.judges > 2
+            || (self.interactive && self.output_file)
+            || (self.persistent && !self.interactive)
+        {
             return Err(Error("invalid report shape"));
         }
         Ok(3 * 1024
             + 512
             + usize::from(self.validator) * 2560
             + usize::from(self.judges) * 11 * 1024
-            + usize::from(self.interactive) * (19 * 1024 + 512)
+            + usize::from(self.interactive) * 19 * 1024
+            + usize::from(self.persistent) * 512
             + usize::from(self.output_file) * 192
             + usize::from(self.overrides) * 1024)
     }
@@ -214,17 +219,17 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
             && pair_skipped
                 .iter()
                 .all(|e| matches!(e.result.coverage, crate::report::Coverage::Skipped { .. }));
-        let pair_skipped = pair_skipped
-            || (interactive.is_some_and(|c| c.persistent)
-                && matches!(
-                    test.verdict,
-                    Some(crate::report::TestVerdict::NotRun { .. })
-                ));
+        // report_value validates persistent membership and pre-admission
+        // failures before encoding; these cases legitimately have no session.
+        let session_absent =
+            pair_skipped || (interactive.is_some_and(|c| c.persistent) && test.session.is_none());
         match (interactive, test.session.as_deref()) {
             (Some(config), Some(session))
-                if config.checking == session.checking && config.mode == session.mode => {}
+                if config.checking == session.checking
+                    && config.mode == session.mode
+                    && config.persistent == session.persistent.is_some() => {}
             (None, None) => {}
-            (Some(_), None) if pair_skipped => {}
+            (Some(_), None) if session_absent => {}
             _ => {
                 return Err(Error(
                     "session does not match target interactive configuration",
@@ -232,9 +237,10 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
             }
         }
         if let Some(shape) = v.details.shape {
-            if test.validation.is_some() != shape.validator
+            if shape.persistent != interactive.is_some_and(|c| c.persistent)
+                || test.validation.is_some() != shape.validator
                 || test.judges.len() > usize::from(shape.judges)
-                || (test.session.is_some() != shape.interactive && !pair_skipped)
+                || (test.session.is_some() != shape.interactive && !session_absent)
             {
                 return Err(Error("judge evidence does not match planned shape"));
             }

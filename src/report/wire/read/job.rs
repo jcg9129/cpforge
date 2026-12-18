@@ -1605,7 +1605,6 @@ pub(in crate::report::wire) fn comparator(v: &serde_json::Value) -> Result<()> {
 
 // The UI consumes the same nested schemas as persisted reports. Keep this
 // validator here so additions to RunSummary cannot drift between readers.
-#[cfg(feature = "ui")]
 pub(crate) fn stream_event(v: &Json) -> Result<()> {
     let seeds = Object(&[("interactor", Nullable(&U64)), ("solution", Nullable(&U64))]);
     let budget = Object(&[("attempts", U32), ("time_us", U64), ("extra_seeds", U32)]);
@@ -1641,6 +1640,14 @@ pub(crate) fn stream_event(v: &Json) -> Result<()> {
                 super::read_stage(&v["stage"])?,
                 &super::read_execution_role(&v["role"])?,
             )?;
+            if let Some(persistent) = v.get("persistent") {
+                Object(&[("position", U32), ("total", U32)]).validate(persistent)?;
+                let position = super::read_u32(&persistent["position"])?;
+                let total = super::read_u32(&persistent["total"])?;
+                if position >= total || total > 1000 || v["role"]["kind"] != "interactor" {
+                    return Err(Error("invalid persistent case position"));
+                }
+            }
             EMPTY
         }
         "run_finished" => Object(&[("run", RUN_ID), ("summary", SUMMARY)]),
@@ -1725,7 +1732,6 @@ pub(crate) fn stream_event(v: &Json) -> Result<()> {
     schema.validate(v)
 }
 
-#[cfg(feature = "ui")]
 fn iteration_run_id(v: &Json) -> Result<()> {
     let run = string(v)?;
     let (iteration, role) = run

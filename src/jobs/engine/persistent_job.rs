@@ -41,6 +41,7 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
         cancel: s::CancelToken,
     ) -> JobFuture<'a, Result<(), p::PreparationError>> {
         Box::pin(async move {
+            let total = self.cases.len() as u32;
             let item = &mut self.cases[position];
             // Validator work also stays under shared-S supervision. Its run
             // belongs to this test's range, before that test's interactor.
@@ -167,7 +168,13 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
             *self.admission_closed |= member.resources.is_none() || member.metadata.is_none();
             // Publish even a failed preparation: its committed run id, spec
             // and eventual NotStarted record remain inspectable.
-            admit(self.context, member, self.persistence).await;
+            admit(
+                self.context,
+                member,
+                self.persistence,
+                Some((position as u32, total)),
+            )
+            .await;
             item.admitted = true;
             case.interactor = connected_program(member, self.context.dir);
             case.resources = member.resources.take();
@@ -272,7 +279,12 @@ fn prepare_failure(member: &mut Member) -> Option<s::NotStarted> {
     None
 }
 
-async fn admit(context: &Context<'_>, member: &mut Member, persistence: &mut dyn Persistence) {
+async fn admit(
+    context: &Context<'_>,
+    member: &mut Member,
+    persistence: &mut dyn Persistence,
+    persistent: Option<(u32, u32)>,
+) {
     let metadata = member.metadata.as_mut().and_then(|m| m.split(512 * 1024));
     persistence
         .enqueue(PendingArtifacts {
@@ -287,6 +299,7 @@ async fn admit(context: &Context<'_>, member: &mut Member, persistence: &mut dyn
         })
         .await;
     context.events.offer(EventPayload::RunStarted {
+        persistent,
         run: member.run.clone(),
         execution: member.plan.index - context.cache_hits.get(),
         stage: member.plan.stage,
@@ -474,7 +487,7 @@ impl Context<'_> {
         *admission_closed |=
             report_refused || member.resources.is_none() || member.metadata.is_none();
         let creator = executor.session_creator();
-        admit(self, &mut member, persistence).await;
+        admit(self, &mut member, persistence, None).await;
         let judging: Vec<_> = plans
             .iter()
             .map(|plan| {

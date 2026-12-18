@@ -670,14 +670,17 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
             && pair_skipped
                 .iter()
                 .all(|e| e["coverage"]["kind"] == "skipped");
-        let pair_skipped = pair_skipped
-            || (interactive.as_ref().is_some_and(|c| c.persistent)
-                && test["verdict"]["kind"] == "not_run");
+        // Persistent membership validation above checks every null session:
+        // unstarted members and preparation/validator failures have no I facts.
+        let session_absent = pair_skipped
+            || (interactive.as_ref().is_some_and(|c| c.persistent) && session.is_none());
         match (interactive.as_ref(), session.as_ref()) {
             (Some(config), Some(session))
-                if config.checking == session.checking && config.mode == session.mode => {}
+                if config.checking == session.checking
+                    && config.mode == session.mode
+                    && config.persistent == session.persistent.is_some() => {}
             (None, None) => {}
-            (Some(_), None) if pair_skipped => {}
+            (Some(_), None) if session_absent => {}
             _ => {
                 return Err(Error(
                     "session does not match target interactive configuration",

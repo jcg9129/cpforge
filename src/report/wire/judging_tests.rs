@@ -311,6 +311,7 @@ fn grouped_metadata_vectors_fit_the_amended_size_rows() {
             validator: vector["validator"].as_bool().unwrap(),
             judges: vector["judges"].as_u64().unwrap() as u8,
             interactive: vector["interactive"].as_bool().unwrap(),
+            persistent: false,
             output_file: vector["output_file"].as_bool().unwrap(),
             overrides: vector["overrides"].as_bool().unwrap(),
             named_roles: vector["named_roles"].as_u64().unwrap() as u8,

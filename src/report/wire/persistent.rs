@@ -186,14 +186,19 @@ pub(super) fn validate(v: &Json) -> Result<()> {
             let failed_before_start = matches!(
                 test["verdict"]["kind"].as_str(),
                 Some("infrastructure" | "cancelled" | "checker_failed")
-            ) && !executions[first..end]
+            );
+            let interactor_started = executions[first..end]
                 .iter()
                 .any(|e| e["role"]["kind"] == "interactor" && e["coverage"]["kind"] == "started");
-            if test["verdict"]["kind"] != "not_run" && !failed_before_start {
+            if interactor_started || (test["verdict"]["kind"] != "not_run" && !failed_before_start)
+            {
                 return Err(Error("started persistent test has no participation"));
             }
         }
         if test["verdict"]["reason"] == "session_ended" {
+            if !test["session"].is_null() {
+                return Err(Error("session_ended member has participation"));
+            }
             let ended = session
                 .ended_by
                 .as_ref()

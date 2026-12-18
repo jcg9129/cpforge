@@ -187,3 +187,118 @@ fn preparation_failure_has_no_case_participation_and_is_not_an_accepted_case() {
         validate(&value).unwrap();
     }
 }
+
+// Exercise both sides of publication, including the full fsck/source reader.
+fn engine_report() -> e::ReportData {
+    let vector = report();
+    let mut data = super::super::tests::passing();
+    data.comparator = None;
+    let fixture = super::super::tests::ready_support::Fixture::new();
+    data.target = Some(fixture.target("python", ""));
+    data.details.problem.as_mut().unwrap().kind = "interactive".into();
+    data.details.target = Some(e::Target {
+        pattern: None,
+        name: Some("solution".into()),
+        language: Some("python".into()),
+        profile: None,
+        build_free: true,
+        compare: None,
+        check: Some(read::read_check_config(&vector["target"]["check"]).unwrap()),
+        io: None,
+        run_deadline: None,
+        published_limits: None,
+        local_limits: Vec::new(),
+    });
+    data.details.shape = Some(super::super::ReportShape {
+        interactive: true,
+        persistent: true,
+        ..Default::default()
+    });
+    data.details.sessions = serde_json::from_value(vector["sessions"].clone()).unwrap();
+    data.tests[0].check = None;
+    data.tests[0].first_execution = 1;
+    data.tests[0].session = Some(Box::new(
+        read::read_session(&vector["tests"][0]["session"]).unwrap(),
+    ));
+    data.executions[0].plan = e::wire_fixture_plan(0, e::Role::Session { session: 0 });
+    let mut interactor = data.executions[0].clone();
+    interactor.plan = e::wire_fixture_plan(1, e::Role::Interactor { test: "a".into() });
+    interactor.plan.stage = e::Stage::Interactor;
+    interactor.plan.set_test(Some(data.tests[0].frozen.clone()));
+    interactor.run = Some(e::wire_fixture_run(1));
+    interactor.spec.as_mut().unwrap().path = Some("r00001/spec.json".into());
+    interactor.record.as_mut().unwrap().path = Some("r00001/record.json".into());
+    data.executions.push(interactor);
+    data.result.counts.primary.planned = 2;
+    data.result.counts.primary.started = 2;
+    data.result.counts.by_class.exited_zero = 2;
+    data
+}
+
+#[test]
+fn persistent_publication_and_full_reader_agree_on_case_admission() {
+    let started = engine_report();
+    let bytes = super::super::encode_report_data(&started).unwrap();
+    read::validate_job_source(&read::read_json(&bytes).unwrap(), bytes.len()).unwrap();
+    for verdict in [
+        r::TestVerdict::Infrastructure,
+        r::TestVerdict::Cancelled,
+        r::TestVerdict::CheckerFailed,
+        r::TestVerdict::NotRun {
+            reason: r::SkipReason::AdmissionClosed,
+        },
+    ] {
+        let mut data = started.clone();
+        data.tests[0].session = None;
+        data.tests[0].verdict = Some(verdict);
+        data.details.sessions[0].ended_by = Some("a".into());
+        // A started I always needs participation, even for a not-run verdict.
+        assert!(super::super::encode_report_data(&data).is_err());
+        data.executions[1].result.coverage = r::Coverage::Skipped {
+            reason: r::SkipReason::AdmissionClosed,
+        };
+        data.executions[1].summary = None;
+        let bytes = super::super::encode_report_data(&data).unwrap();
+        let value = read::read_json(&bytes).unwrap();
+        read::validate_job_source(&value, bytes.len()).unwrap();
+        assert!(value["tests"][0]["session"].is_null());
+    }
+}
+
+#[test]
+fn session_ended_member_round_trips_with_null_session_and_shared_solution() {
+    let mut data = engine_report();
+    data.details.sessions[0].tests.push("b".into());
+    data.details.sessions[0].ended_by = Some("a".into());
+    data.tests[0].verdict = Some(r::TestVerdict::WrongAnswer);
+    let mut second = data.tests[0].clone();
+    second.frozen.id = crate::names::Identifier::new("b").unwrap();
+    second.first_execution = 2;
+    second.session = None;
+    second.class = None;
+    second.verdict = Some(r::TestVerdict::NotRun {
+        reason: r::SkipReason::SessionEnded,
+    });
+    let mut interactor = data.executions[1].clone();
+    interactor.plan = e::wire_fixture_plan(2, e::Role::Interactor { test: "b".into() });
+    interactor.plan.stage = e::Stage::Interactor;
+    interactor.plan.set_test(Some(second.frozen.clone()));
+    interactor.run = None;
+    interactor.program = None;
+    interactor.spec = None;
+    interactor.record = None;
+    interactor.summary = None;
+    interactor.evidence = None;
+    interactor.result.coverage = r::Coverage::Skipped {
+        reason: r::SkipReason::SessionEnded,
+    };
+    interactor.result.class = None;
+    data.tests.push(second);
+    data.executions.push(interactor);
+    data.result.counts.primary.planned = 3;
+    let bytes = super::super::encode_report_data(&data).unwrap();
+    let value = read::read_json(&bytes).unwrap();
+    read::validate_job_source(&value, bytes.len()).unwrap();
+    assert!(value["tests"][1]["session"].is_null());
+    assert_eq!(value["tests"][1]["solution"], 0);
+}

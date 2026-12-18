@@ -3601,6 +3601,7 @@ impl Context<'_> {
                     ));
                 } else {
                     self.events.offer(EventPayload::RunStarted {
+                        persistent: None,
                         run: report_run.clone().expect("ordinary run"),
                         execution: execution_index,
                         stage: plan.stage,

@@ -67,6 +67,8 @@ pub enum EventPayload {
         kind: JobKind,
     },
     RunStarted {
+        /// Zero-based case position and membership size for persistent I.
+        persistent: Option<(u32, u32)>,
         run: RunId,
         execution: u32,
         stage: Stage,

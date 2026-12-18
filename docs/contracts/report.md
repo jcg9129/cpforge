@@ -2481,15 +2481,20 @@ The session object still fits 19 KiB with rerun evidence: add a conservative
 256 B to its amended 18 874 B base, then 165 B for rerun = 19 295 B.
 Membership entries cost at most 100 B per selected id plus 256 B fixed;
 the shared execution uses the ordinary 11 KiB execution row. Add **512 B
-per interactive test** to T for membership/counter headroom, for fresh and
-persistent plans alike. Header and 272 MiB reservation ceilings remain
-unchanged. With 1 000 interactive cases, validator and follow-up checker,
-T = 48 640 B; N = 4004 reserves 187 809 792 B, N = 8327 reserves
-285 198 336 B, and N = 8328 exceeds the cap.
+per persistent test** to T for membership/counter headroom. Fresh plans
+retain their existing allowance; null/empty persistent members add no
+reservation. Header and 272 MiB reservation ceilings remain unchanged.
+With 1 000 fresh interactive cases, validator and follow-up checker,
+T = 48 128 B; N = 4004 reserves 186 785 792 B, N = 8373 reserves
+285 210 624 B, and N = 8374 exceeds the cap.
 
 Human output has one `persistent session: n cases` header, ordinary per-test
 lines and one shared S resource summary. History and Live show position
 `k/n` (one-based presentation); transcript selection remains per case.
+A persistent interactor's `run_started` event adds optional
+`persistent{position, total}` with zero-based u32 position and selected
+membership size (1–1000), so Live can show position before the final report.
+Ordinary run events omit this member.
 Persistent transcripts use format 3, with per-case offsets/counters and a
 terminal `boundary{unconsumed}` instead of S→I EOF (E §9b.1). Interactor-side
 playback starts a fresh I and closes its stdin at the boundary. Solution-side

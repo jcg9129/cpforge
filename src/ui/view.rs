@@ -1357,6 +1357,10 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             } else {
                 format!(" | {}", fmt::human(&row.role))
             };
+            let label = row.position.as_ref().map_or_else(
+                || doc::clean(id),
+                |position| format!("{} {position}", doc::clean(id)),
+            );
             let mut spans = Vec::new();
             if let Some(run) = &row.summary {
                 spans.push(Span::styled(
@@ -1366,7 +1370,7 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 spans.push(Span::raw(format!(
                     "{}  {}  {} | {}{role}",
                     fmt::duration(run.wall_us),
-                    doc::clean(id),
+                    label,
                     fmt::exit(&run.class, &run.exit),
                     fmt::human(&row.phase)
                 )));
@@ -1380,16 +1384,13 @@ fn live(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
                 ));
                 spans.push(Span::raw(format!("{} ", fmt::duration(wall))));
                 spans.push(time_bar(wall, limit, theme));
-                spans.push(Span::raw(format!(" {}", doc::clean(id))));
+                spans.push(Span::raw(format!(" {label}")));
                 spans.push(Span::styled(
                     format!(" / {}", fmt::time_limit(limit)),
                     theme.dim(),
                 ));
             } else {
-                spans.push(Span::styled(
-                    format!("     {}  queued", doc::clean(id)),
-                    theme.dim(),
-                ));
+                spans.push(Span::styled(format!("     {label}  queued"), theme.dim()));
             }
             ListItem::new(Line::from(spans))
         })
@@ -1997,6 +1998,51 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn persistent_start_event_shows_case_position_in_live_view() {
+        use crate::jobs::engine as e;
+        use crate::report::wire;
+        use crate::ui::{events, state};
+        let event = e::Event {
+            seq: 0,
+            payload: e::EventPayload::RunStarted {
+                persistent: Some((1, 3)),
+                run: e::wire_fixture_run(1),
+                execution: 1,
+                stage: e::Stage::Interactor,
+                role: e::Role::Interactor {
+                    test: "custom-2".into(),
+                },
+                digest: Some([0; 32]),
+            },
+        };
+        let header =
+            wire::encode_event_header("unix", crate::report::JobKind::Test, "0.2.0", false)
+                .unwrap();
+        let mut reader = events::Reader::default();
+        reader.line(&header).unwrap();
+        let bytes = wire::encode_event(&event).unwrap();
+        let mut s = fixture(Screen::Live, true);
+        state::apply_event(&mut s, reader.line(&bytes).unwrap());
+        assert_eq!(s.live.rows["custom-2"].position.as_deref(), Some("2/3"));
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|f| view(&mut s, f)).unwrap();
+        let text = assert_presentation(&terminal, 100, 30, Screen::Live, true);
+        assert!(text.contains("custom-2 2/3"), "{text}");
+        let original = wire::read::read_json(&bytes).unwrap();
+        for bad in [
+            serde_json::json!({"position":3,"total":3}),
+            serde_json::json!({"position":0,"total":0}),
+            serde_json::json!({"position":"1","total":3}),
+        ] {
+            let mut invalid = original.clone();
+            invalid["persistent"] = bad;
+            let mut reader = events::Reader::default();
+            reader.line(&header).unwrap();
+            assert!(reader.line(&serde_json::to_vec(&invalid).unwrap()).is_err());
         }
     }
 

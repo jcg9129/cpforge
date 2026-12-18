@@ -3,6 +3,7 @@ use super::*;
 
 fn fixture(solution: &str, scenarios: &[&str]) -> Fixture {
     let f = Fixture::new();
+    fs::create_dir_all(f.markers()).unwrap();
     f.language(solution, "persistent", "accepted", "");
     f.problem(
         "interactor", "",
@@ -18,7 +19,10 @@ fn fixture(solution: &str, scenarios: &[&str]) -> Fixture {
         let id = ["a", "b", "c"][position];
         catalog.push_str(&format!("[[test]]\nid = '{id}'\ninput = 'tests/{id}.in'\nanswer = 'tests/{id}.ans'\norigin = 'custom'\nenabled = true\n"));
         let input = if position == 0 {
-            format!("{scenario}\n{}\n", f.path("case-one-ended").display())
+            format!(
+                "{scenario}\n{}\n",
+                f.markers().join("case-one-ended").display()
+            )
         } else {
             format!("{scenario}\n")
         };
@@ -28,7 +32,8 @@ fn fixture(solution: &str, scenarios: &[&str]) -> Fixture {
     f.write("problems/A/tests.toml", &catalog);
     if matches!(solution, "persistent-extra" | "persistent-crash-between") {
         let config = fs::read_to_string(f.path("cpforge.toml")).unwrap();
-        let marker = serde_json::to_string(&f.path("case-one-ended").to_string_lossy()).unwrap();
+        let marker =
+            serde_json::to_string(&f.markers().join("case-one-ended").to_string_lossy()).unwrap();
         f.write(
             "cpforge.toml",
             &config.replace(

@@ -506,6 +506,7 @@ fn every_event_envelope_golden_bytes() {
             kind: r::JobKind::Test,
         },
         e::EventPayload::RunStarted {
+            persistent: None,
             run: run.clone(),
             execution: 0,
             stage: e::Stage::Run,
@@ -803,6 +804,7 @@ fn missing_evidence_and_out_of_domain_values_fail_encoding() {
     let event = e::Event {
         seq: 0,
         payload: e::EventPayload::RunStarted {
+            persistent: None,
             run: e::wire_fixture_run(0),
             execution: 0,
             stage: e::Stage::Run,

@@ -617,6 +617,7 @@ pub fn validate_run_started(bytes: &[u8]) -> Result<()> {
         &read_execution_role(member(&v, "role")?)?,
     )?;
     super::roles::read_hash(member(&v, "digest")?)?;
+    job::stream_event(&v)?;
     Ok(())
 }
 
@@ -723,6 +724,7 @@ pub(crate) fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result
             .try_into()
             .map_err(|_| Error("too many judges"))?,
         interactive: !v["target"]["check"]["interactive"].is_null(),
+        persistent: v["target"]["check"]["interactive"]["persistent"] == true,
         output_file: v["target"]["kind"] == "files" || !v["target"]["io"]["output"].is_null(),
         overrides: tests.iter().any(|t| !t["check_override"].is_null()),
         named_roles: v["roles"].as_array().map_or(0, |roles| {

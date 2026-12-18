@@ -440,6 +440,7 @@ fn all_report_shapes_use_the_contract_reservation() {
                         validator,
                         judges,
                         interactive,
+                        persistent: false,
                         output_file,
                         overrides: false,
                         named_roles: 0,
@@ -453,7 +454,7 @@ fn all_report_shapes_use_the_contract_reservation() {
                     let t = 3584
                         + usize::from(validator) * 2560
                         + usize::from(judges) * 11264
-                        + usize::from(interactive) * (19456 + 512)
+                        + usize::from(interactive) * 19456
                         + usize::from(output_file) * 192;
                     if interactive {
                         for binary in [false, true] {
@@ -481,6 +482,7 @@ fn all_report_shapes_use_the_contract_reservation() {
         validator: true,
         judges: 2,
         interactive: true,
+        persistent: false,
         output_file: false,
         overrides: false,
         named_roles: 0,
@@ -489,13 +491,26 @@ fn all_report_shapes_use_the_contract_reservation() {
     };
     assert_eq!(
         report_reservation(4004, 1000, 0, Some(shape)).unwrap(),
-        187809792
+        186785792
     );
     assert_eq!(
-        report_reservation(8327, 1000, 0, Some(shape)).unwrap(),
+        report_reservation(8373, 1000, 0, Some(shape)).unwrap(),
+        285210624
+    );
+    assert!(report_reservation(8374, 1000, 0, Some(shape)).is_err());
+    let persistent = ReportShape {
+        persistent: true,
+        ..shape
+    };
+    assert_eq!(
+        persistent.test_bound().unwrap() - shape.test_bound().unwrap(),
+        512
+    );
+    assert_eq!(
+        report_reservation(8327, 1000, 0, Some(persistent)).unwrap(),
         285198336
     );
-    assert!(report_reservation(8328, 1000, 0, Some(shape)).is_err());
+    assert!(report_reservation(8328, 1000, 0, Some(persistent)).is_err());
     for populations in [(0, 0, 0), (1, 1, 0), (10000, 10000, 10000)] {
         let (n, nt, na) = populations;
         assert_eq!(
@@ -589,6 +604,7 @@ fn judging_run_events_use_existing_envelopes_and_bounds() {
         let event = e::Event {
             seq: u64::MAX,
             payload: e::EventPayload::RunStarted {
+                persistent: None,
                 run: e::wire_fixture_run(99999),
                 execution: u32::MAX,
                 stage,
@@ -621,6 +637,7 @@ fn judging_run_events_use_existing_envelopes_and_bounds() {
         let event = e::Event {
             seq: 0,
             payload: e::EventPayload::RunStarted {
+                persistent: None,
                 run: e::wire_fixture_run(0),
                 execution: 0,
                 stage,
@@ -634,6 +651,7 @@ fn judging_run_events_use_existing_envelopes_and_bounds() {
         encode_event(&e::Event {
             seq: 0,
             payload: e::EventPayload::RunStarted {
+                persistent: None,
                 run: e::wire_fixture_run(0),
                 execution: 0,
                 stage: e::Stage::Checker,

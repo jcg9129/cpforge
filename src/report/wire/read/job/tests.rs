@@ -118,6 +118,10 @@ fn complete_finished_report_vectors_require_every_nested_member_and_type() {
         let mut paths = Vec::new();
         members(&original, "", &mut paths);
         for path in paths {
+            // Early schema-2 reports omit the persistent extensions (§4.17.1).
+            let legacy_optional = path == "/sessions"
+                || path == "/target/check/interactive/persistent"
+                || path.ends_with("/session/persistent");
             let (parent, key) = path.rsplit_once('/').unwrap();
             let mut missing = original.clone();
             missing
@@ -126,7 +130,11 @@ fn complete_finished_report_vectors_require_every_nested_member_and_type() {
                 .as_object_mut()
                 .unwrap()
                 .remove(key);
-            assert!(validate_source(&missing).is_err(), "missing {path}");
+            assert_eq!(
+                validate_source(&missing).is_ok(),
+                legacy_optional,
+                "missing {path}"
+            );
 
             let mut wrong_type = original.clone();
             let value = wrong_type.pointer_mut(&path).unwrap();

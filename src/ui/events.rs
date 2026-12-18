@@ -9,6 +9,7 @@ pub enum Event {
     },
     JobStarted(String),
     RunStarted {
+        position: Option<String>,
         run: String,
         test: Option<String>,
         role: String,
@@ -137,6 +138,9 @@ impl Reader {
         Ok(match event {
             "job_started" => Event::JobStarted(string("job")?),
             "run_started" => Event::RunStarted {
+                position: v
+                    .get("persistent")
+                    .map(|p| format!("{}/{}", p["position"].as_u64().unwrap() + 1, p["total"])),
                 run: string("run")?,
                 test: v["role"]["test"].as_str().map(str::to_owned),
                 role: doc::text(&v["role"]["kind"])?.into(),
