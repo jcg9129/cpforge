@@ -104,7 +104,7 @@ fn invocation(runs: &Path, report: &Value, execution: &Value) -> Option<Invocati
             if bytes == run.as_bytes() {
                 return b"<run-id>".to_vec();
             }
-            for separator in [b'/', b'\\'] {
+            for separator in *b"/\\" {
                 let mut from = b"<job-dir>".to_vec();
                 from.push(separator);
                 let mut to = from.clone();
