@@ -71,6 +71,28 @@ fn configure(f: &Fixture, checker: bool, validator: bool) {
 fn failure_id(report: &Value) -> &str {
     report["stress"]["failures"][0]["id"].as_str().unwrap()
 }
+
+#[test]
+fn persistent_sessions_refuse_stress_before_job_registration() {
+    let f = Fixture::new();
+    configure(&f, false, false);
+    let problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    f.write(
+        "problems/A/problem.toml",
+        &problem.replace(
+            "[check.interactive]",
+            "[check.interactive]\npersistent = true",
+        ),
+    );
+    let sequence = fs::read(f.path(".cpforge/job-seq")).unwrap();
+    let output = f.run(&["stress", "--json", "--iterations", "1"], 7);
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("cpf stress is unavailable for persistent sessions"),
+        "{output:?}"
+    );
+    f.unchanged(&sequence);
+}
 fn failure_dir(f: &Fixture, id: &str) -> PathBuf {
     f.path("problems/A/stress/failures").join(id)
 }

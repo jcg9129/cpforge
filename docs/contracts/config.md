@@ -1312,6 +1312,7 @@ Every key not listed is a phase-1 error naming it; `check.interactor`
 | `interactive.interactor` | role spec | required | profile `testlib` only |
 | `interactive.checking` | string | required, no default | `interactor`, `checker`, `interactor+checker` (checkers design §6.3) |
 | `interactive.mode` | string | `"relay"` | `relay` or `direct` (checkers design §5.2) |
+| `interactive.persistent` | boolean | `false` | `true` requires `mode = "relay"` and `checking = "interactor"`; otherwise a phase-2 error names `check.interactive.persistent`; incompatible with run-twice and file I/O (§9.7) |
 | `interactive.idle_s` | duration or `0` | `0` | the number `0` turns the watchdog off; any other value follows §7.1, so one that rounds to 0 ms is an error; non-zero with `mode = "direct"` → phase-2 error |
 | `interactive.early_reader_close` | boolean | `false` | checkers design §6.5 |
 | `interactive.interactor_allowance_s` | duration | 1 s | §7.1 |
@@ -1319,6 +1320,22 @@ Every key not listed is a phase-1 error naming it; `check.interactor`
 | `interactive.solution_seed` | string | `"none"` | `none` or `env` (§9.1.6) |
 | `interactor_test` | table | – | only with `kind = "interactive"` (§9.1.7) |
 | `interactor_test.good`, `.bad` | arrays of solution specs | `[]` | §9.1.7 |
+
+Persistent sessions select one solution process over the ordered membership
+of a test job. `cpf stress`, custom commands with `for_each_test`, and
+solution-side transcript playback refuse them before job registration (7).
+Solution playback reports "solution playback is unavailable for persistent
+sessions: a case depends on earlier cases". `--jobs N` with `N > 1` is a
+usage error (2). Interactor-side playback remains eligible because each
+interactor starts fresh. `[problem] kind = "multi-case"` remains unsupported.
+
+**S2b implementation boundary:** the boolean, cross-field validation,
+command restrictions and checked aggregate budget planning are implemented.
+Shared-process execution is still gated at planning (7, "persistent session
+execution is not implemented yet"). This gate prevents the existing
+per-test pair executor from interpreting `persistent = true` as independent
+sessions. Format-3 playback and the persistent schema-2 report extensions
+are pending with the coordinator; `false` retains the existing behavior.
 
 #### 9.1.2 Role specs and their stages
 
@@ -1910,9 +1927,11 @@ Raw `run` is refused (7, "run-twice needs cpf test"); `build` builds the
 solution only. `test`, `stress` and submission artifact testing support
 this shape. `interactor-test` refuses it (7). Custom commands do not
 perform the two-pass protocol; `for_each_test` is refused (7), while
-`needs_build` alone may consume the built artefact. Persistent multi-case
-sessions remain refused, including `check.interactive.persistent` on
-presence (7, even `false`); no `tests[].session` index model is introduced.
+`needs_build` alone may consume the built artefact. Persistent interactive
+sessions are incompatible with this shape. `check.interactive.persistent`
+is a boolean (default `false`); `true` on a run-twice problem is a phase-2
+error naming that key. The containing `[check.interactive]` table remains
+invalid for run-twice even when `persistent = false` (§9.1.1).
 
 ## 10. `cpf config`
 

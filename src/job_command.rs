@@ -46,6 +46,7 @@ use crate::transport::{self, Delivery, MachineArgs, MachineMode};
 
 mod interactor;
 pub(crate) use interactor::playback as interactor_playback;
+mod persistent;
 mod playback;
 mod rerun;
 mod stress;
@@ -1373,6 +1374,19 @@ fn plan_invocation(
             refusal.diagnostics = diagnostics(&e.diagnostics);
             Error::Config(e.to_string())
         })?);
+    }
+    if config
+        .judging()
+        .map_err(|e| Error::Config(e.to_string()))?
+        .is_some_and(|c| c.persistent())
+    {
+        persistent::validate(
+            command.kind(),
+            command.jobs(),
+            command.transcript_playback().is_some(),
+            command.playback_interactor(),
+            named.as_ref().is_some_and(|p| p.for_each_test.value),
+        )?;
     }
     if presentation
         .as_ref()

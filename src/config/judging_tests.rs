@@ -148,6 +148,8 @@ fn interactive_defaults_seeds_and_solution_specs_are_inspectable() {
         assert_eq!(interactive.interactor_allowance_ms.value, 1000);
         assert_eq!(interactive.peer_allowance_ms.value, 1000);
         assert!(!interactive.early_reader_close.value);
+        assert!(!interactive.persistent.value);
+        assert_eq!(interactive.persistent.provenance, Provenance::BuiltIn);
         assert_eq!(interactive.solution_seed.value, SeedMode::None);
         assert_eq!(interactive.interactor.seed.unwrap().value, SeedMode::None);
         for seed in ["none", "env", "argv"] {
@@ -177,6 +179,129 @@ fn interactive_defaults_seeds_and_solution_specs_are_inspectable() {
                 "checking = 'interactor'\nmode = 'direct'\nidle_s = 0",
             ),
             platform,
+        );
+    }
+}
+
+#[test]
+fn persistent_is_a_boolean_with_an_inspectable_default_and_origin() {
+    for platform in platforms() {
+        for value in [false, true] {
+            let config = checked(&format!("{INTERACTIVE}persistent = {value}\n"), platform);
+            let persistent = &config.interactive.as_ref().unwrap().persistent;
+            assert_eq!(persistent.value, value);
+            assert_eq!(config.persistent(), value);
+            assert!(matches!(persistent.provenance, Provenance::File { .. }));
+            assert_eq!(persistent.origin.key_path, "check.interactive.persistent");
+        }
+        for value in ["1", "'true'", "[]", "{}"] {
+            let config = problem(&format!("{INTERACTIVE}persistent = {value}\n"), platform);
+            assert!(config.diagnostics.iter().any(|d| {
+                d.origin.key_path == "check.interactive.persistent" && d.message.contains("boolean")
+            }));
+            assert!(check(&config, &Selection::default()).executable().is_none());
+        }
+    }
+}
+
+#[test]
+fn persistent_cross_field_errors_name_the_key_and_conflicting_setting() {
+    for platform in platforms() {
+        for (text, other) in [
+            (
+                format!("{INTERACTIVE}mode = 'direct'\npersistent = true\n"),
+                "check.interactive.mode",
+            ),
+            (
+                format!("{INTERACTIVE}persistent = true\n")
+                    .replace("checking = 'interactor'", "checking = 'checker'"),
+                "check.interactive.checking",
+            ),
+            (
+                format!("{INTERACTIVE}persistent = true\n")
+                    .replace("checking = 'interactor'", "checking = 'interactor+checker'"),
+                "check.interactive.checking",
+            ),
+            (
+                format!("kind = 'run_twice'\n{INTERACTIVE}persistent = true\n"),
+                "problem.kind",
+            ),
+            (
+                format!("[config]\nio = {{ input = 'in' }}\n{INTERACTIVE}persistent = true\n"),
+                "config.io",
+            ),
+        ] {
+            let config = problem(&text, platform);
+            assert!(config.diagnostics.is_empty(), "{:?}", config.diagnostics);
+            let report = check(&config, &Selection::default());
+            assert!(
+                report.diagnostics().iter().any(|d| {
+                    d.origin.key_path == "check.interactive.persistent"
+                        && d.second_origin
+                            .as_ref()
+                            .is_some_and(|o| o.key_path == other)
+                }),
+                "{text}: {:?}",
+                report.diagnostics()
+            );
+            assert!(report.executable().is_none());
+        }
+        // false imposes no extra mode or checking restrictions.
+        checked(
+            &format!("{INTERACTIVE}mode = 'direct'\npersistent = false\n"),
+            platform,
+        );
+        let text = format!("{INTERACTIVE}persistent = false\n")
+            .replace("checking = 'interactor'", "checking = 'checker'")
+            .replace(
+                "kind = 'interactive'",
+                "kind = 'interactive'\nchecker = { program = 'c', profile = 'simple' }",
+            );
+        checked(&text, platform);
+        let missing = problem(
+            &format!("{INTERACTIVE}persistent = true\n").replace("checking = 'interactor'\n", ""),
+            platform,
+        );
+        assert!(
+            check(&missing, &Selection::default())
+                .diagnostics()
+                .iter()
+                .any(|d| d.origin.key_path == "check.interactive.persistent")
+        );
+        for invalid in ["mode = 1", "checking = 1"] {
+            let text = if invalid.starts_with("checking") {
+                INTERACTIVE.replace("checking = 'interactor'", invalid)
+            } else {
+                format!("{INTERACTIVE}{invalid}\n")
+            };
+            let config = problem(&format!("{text}persistent = true\n"), platform);
+            assert!(
+                check(&config, &Selection::default())
+                    .diagnostics()
+                    .iter()
+                    .all(|d| d.origin.key_path != "check.interactive.persistent")
+            );
+        }
+    }
+}
+
+#[test]
+fn persistent_plans_refuse_until_the_shared_solution_supervisor_is_available() {
+    use crate::jobs::plan::{self, PlanError};
+    for platform in platforms() {
+        let config = checked(&format!("{INTERACTIVE}persistent = true\n"), platform);
+        let target = TargetPlan::for_role(&config.interactive.as_ref().unwrap().interactor);
+        for tests in [0, 1, 3] {
+            assert_eq!(
+                plan::validate_test_plan(&target, Some(&config), tests, 0, false).unwrap_err(),
+                PlanError::PersistentUnsupported,
+            );
+        }
+        let mut target = target;
+        target.run.deadline.milliseconds.value = u64::MAX;
+        assert_eq!(
+            plan::validate_test_plan(&target, Some(&config), 3, 0, false).unwrap_err(),
+            PlanError::PersistentLimitOverflow,
         );
     }
 }

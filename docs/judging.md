@@ -397,6 +397,14 @@ interactor in `[check.interactive]`. `checking` selects `interactor`,
 only the known-good and known-bad solutions declared in
 `[check.interactor_test]`.
 
+The `persistent` boolean in `[check.interactive]` defaults to `false`.
+`true` requires `mode = "relay"` and `checking = "interactor"`; file I/O
+and run-twice remain incompatible. Configuration and aggregate limit planning
+are available, but persistent test execution still refuses before creating a
+job directory until the shared solution coordinator is implemented. Ordinary
+fresh sessions and interactor-side playback remain available. See
+[configuration §9.1.1](contracts/config.md#911-keys).
+
 Adaptive correctness is the problem author's contract. Document it in the
 problem's `interactor.md`; cpf does not verify it. Passing
 `cpf interactor-test` does not prove the contract. Copy this template and

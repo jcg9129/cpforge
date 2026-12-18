@@ -70,6 +70,8 @@ pub struct InteractiveSettings {
     pub interactor: RoleSpec,
     pub checking: Sourced<InteractiveChecking>,
     pub mode: Sourced<InteractiveMode>,
+    /// Keep one solution process across the selected tests, in order.
+    pub persistent: Sourced<bool>,
     /// Zero disables the watchdog.
     pub idle_ms: Sourced<u64>,
     pub early_reader_close: Sourced<bool>,
@@ -127,6 +129,12 @@ pub struct CheckConfig {
 }
 
 impl CheckConfig {
+    pub fn persistent(&self) -> bool {
+        self.interactive
+            .as_ref()
+            .is_some_and(|i| i.persistent.value)
+    }
+
     pub fn grouped(&self) -> bool {
         matches!(&self.scoring.value, ScoringConfig::Groups)
             || matches!(&self.scoring.value, ScoringConfig::Points(p) if p.aggregation.value == Aggregation::Groups)
@@ -432,6 +440,7 @@ pub(super) fn defaults(root: &mut EffectiveNode) {
                 insert_default(i, key, RawValue::String(value.into()), None);
             }
             insert_default(i, "early_reader_close", RawValue::Boolean(false), None);
+            insert_default(i, "persistent", RawValue::Boolean(false), None);
             for (key, seconds) in [
                 ("idle_s", 0),
                 ("interactor_allowance_s", 1),
@@ -819,6 +828,48 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
         .and_then(|i| i.get("checking"))
         .filter(|n| clean(n))
         .and_then(EffectiveNode::string);
+    if let Some(persistent) = interactive
+        .and_then(|i| i.get("persistent"))
+        .filter(|n| clean(n) && n.boolean() == Some(true))
+    {
+        if let Some(mode) = interactive
+            .and_then(|i| i.get("mode"))
+            .filter(|n| clean(n) && n.string().is_some_and(|s| s != "relay"))
+        {
+            error(
+                v,
+                persistent,
+                "check.interactive.persistent = true requires mode = relay",
+                Some(mode),
+            );
+        }
+        if checking.is_some_and(|c| c != "interactor")
+            || interactive.is_some_and(|i| i.get("checking").is_none())
+        {
+            error(
+                v,
+                persistent,
+                "check.interactive.persistent = true requires checking = interactor",
+                interactive.and_then(|i| i.get("checking")),
+            );
+        }
+        if super::run_twice::is_twice(merged) {
+            error(
+                v,
+                persistent,
+                "check.interactive.persistent is not allowed for run-twice problems",
+                merged.problem_kind.as_deref(),
+            );
+        }
+        if let Some(io) = merged.at(&["config", "io"]).filter(|n| clean(n)) {
+            error(
+                v,
+                persistent,
+                "check.interactive.persistent is not allowed with file I/O",
+                Some(io),
+            );
+        }
+    }
     let needs_checker = match kind {
         Some("checker") => Some(true),
         Some("interactive") => checking.map(|c| c != "interactor"),
@@ -964,6 +1015,10 @@ pub(super) fn validate(v: &mut Validator<'_>, selection: &Selection) -> Option<B
                 } else {
                     InteractiveMode::Relay
                 },
+            ),
+            persistent: sourced(
+                leaf(i, "persistent"),
+                leaf(i, "persistent").boolean().unwrap(),
             ),
             idle_ms: millis(leaf(i, "idle_s")),
             early_reader_close: sourced(

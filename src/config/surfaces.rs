@@ -61,6 +61,7 @@ display = "cpf"
 "#;
 pub const INTERACTIVE_DEFAULTS: &str = r#"
 mode = "relay"
+persistent = false
 idle_s = 0
 early_reader_close = false
 interactor_allowance_s = 1
@@ -238,12 +239,7 @@ impl Validator<'_> {
                 );
             }
             (S::RunTwice, "checker_run1") => self.boolean(n),
-            (S::Interactive, "persistent") => {
-                self.error(
-                    n,
-                    "persistent multi-case sessions are unsupported in this version",
-                );
-            }
+            (S::Interactive, "persistent") => self.boolean(n),
             (S::Check, "kind") => self.choice(n, &["compare", "checker", "interactive"]),
             (S::Check, "answer") => self.choice(n, &["file", "none"]),
             (S::Check, "display") => self.choice(n, &["cpf", "judge-cf"]),

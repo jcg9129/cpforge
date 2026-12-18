@@ -1490,6 +1490,15 @@ is no `{run}` placeholder or persistent process shared between passes.
 
 # Transcript playback
 
+`[check.interactive] persistent` now accepts a boolean, default `false`.
+`true` requires relay mode and interactor-only judging. Persistent test
+execution remains gated before a job directory is created while the shared
+solution coordinator is pending. Stress, `cmd` with `for_each_test`, and
+solution-side playback refuse persistent sessions (7); `test --jobs N`
+with `N > 1` is a usage error (2). Interactor-side playback remains eligible.
+See [configuration §9.1.1](contracts/config.md#911-keys) for implementation
+status and the remaining format-3/report work.
+
 ```
 cpf test --replay-transcript <job>/<test-id-or-run-id> [--replay-binaries] [--eager]
          [--profile <p>] [--deadline <d>] [--cache] [--no-cache]

@@ -91,6 +91,8 @@ pub struct TestJobPlan {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanError {
+    PersistentUnsupported,
+    PersistentLimitOverflow,
     ExecutionCap,
     JudgedTestCap,
     ReportCap,
@@ -103,6 +105,8 @@ impl PlanError {
 impl fmt::Display for PlanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::PersistentUnsupported => "persistent session execution is not implemented yet",
+            Self::PersistentLimitOverflow => "persistent session limits overflow; select fewer cases or lower the limits",
             Self::ExecutionCap => "planned runs exceed the 10 000 execution cap",
             Self::JudgedTestCap => "at most 1 000 tests per job on a problem with a checker, validator or interactor; select fewer with --case",
             Self::ReportCap => "report reservation exceeds plan cap",
@@ -153,6 +157,33 @@ pub fn validate_test_plan(
     hooks: usize,
     output_file: bool,
 ) -> Result<PlanBounds, PlanError> {
+    // S2b declarations are accepted independently of the supervisor/engine work.
+    // Never let a persistent declaration silently launch one solution per test.
+    if check.is_some_and(CheckConfig::persistent) {
+        let settings = check
+            .and_then(|c| c.interactive.as_ref())
+            .expect("persistent settings");
+        let case = crate::supervisor::session::persistent::CaseBudget {
+            wall_us: target
+                .run
+                .deadline
+                .milliseconds
+                .value
+                .checked_mul(1000)
+                .ok_or(PlanError::PersistentLimitOverflow)?,
+            cpu_seconds: target.run.limits.cpu_time.as_ref().map(|limit| limit.value),
+            stdout_bytes: target.run.stdout.bytes.value,
+            stderr_bytes: target.run.stderr.bytes.value,
+        };
+        let allowance = settings
+            .interactor_allowance_ms
+            .value
+            .checked_mul(1000)
+            .ok_or(PlanError::PersistentLimitOverflow)?;
+        crate::supervisor::session::persistent::Budgets::repeated(case, tests, allowance)
+            .map_err(|_| PlanError::PersistentLimitOverflow)?;
+        return Err(PlanError::PersistentUnsupported);
+    }
     let interactive = check.is_some_and(|c| c.kind.value == CheckMode::Interactive);
     let checker =
         check.is_some_and(|c| c.main_used() || c.checkers.keys().any(|n| c.named_used(n)));

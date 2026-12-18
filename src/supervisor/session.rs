@@ -4,6 +4,7 @@ pub use order::order_wakeup;
 pub(crate) use order::role_closed;
 mod record;
 pub use record::*;
+pub mod persistent;
 pub mod playback;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod relay;

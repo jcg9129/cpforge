@@ -62,7 +62,9 @@ sandbox), redistributing statements, judge-equivalent timing.
    release, including opt-in build cache, output-only file sets, bounded
    size-guided stress shrinking, diagnostic solution/interactor transcript playback
    and two-pass run-twice. Their combined schema-1 contracts are configuration
-   §§9.3–9.7 and report §4.16. Persistent multi-case sessions remain refused. `cpf test --jobs N`
+   §§9.3–9.7 and report §4.16. Persistent multi-case configuration and checked
+   budget planning are accepted, with execution gated pending the shared
+   solution coordinator (configuration §9.1.1). `cpf test --jobs N`
    opts into up to four concurrent test groups without changing schema 1.
 3. **TUI** over the same job API: problem navigation, tests, bounded logs,
    diff, cancellation, stress status.

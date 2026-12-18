@@ -264,6 +264,78 @@ fn verdict(report: &Value) -> &Value {
 }
 
 #[test]
+fn persistent_configuration_is_inspectable_without_admitting_a_job() {
+    for (setting, expected) in [
+        ("", false),
+        ("persistent = false", false),
+        ("persistent = true", true),
+    ] {
+        let f = Fixture::new();
+        f.problem("interactor", "", setting);
+        let sequence = fs::read(f.path(".cpforge/job-seq")).unwrap();
+        let output = f.run(&["config", "show", "--json"], &[]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            value["config"]["check"]["interactive"]["persistent"],
+            expected
+        );
+        let output = f.run(&["config", "check"], &[]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(fs::read(f.path(".cpforge/job-seq")).unwrap(), sequence);
+        assert!(!f.path(".cpforge/runs").exists());
+    }
+}
+
+#[test]
+fn persistent_command_restrictions_and_execution_guard_precede_admission() {
+    for (args, code, message) in [
+        (vec!["test", "--jobs", "2", "--json"], 2, "--jobs"),
+        (
+            vec!["test", "--replay-transcript", "missing/a", "--json"],
+            7,
+            "solution playback is unavailable for persistent sessions: a case depends on earlier cases",
+        ),
+        (vec!["cmd", "each", "--json"], 7, "for_each_test"),
+        (
+            vec!["test", "--json"],
+            7,
+            "persistent session execution is not implemented yet",
+        ),
+        (
+            vec!["interactor-test"],
+            7,
+            "persistent session execution is not implemented yet",
+        ),
+    ] {
+        let f = Fixture::new();
+        f.problem("interactor", "", "persistent = true");
+        f.declare(&["sol"], &[]);
+        f.append(
+            "cpforge.toml",
+            "\n[commands.each]\nargv = ['echo']\nfor_each_test = true\n",
+        );
+        let sequence = fs::read(f.path(".cpforge/job-seq")).unwrap();
+        let output = f.run(&args, &[]);
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(message),
+            "{output:?}"
+        );
+        assert_eq!(fs::read(f.path(".cpforge/job-seq")).unwrap(), sequence);
+        assert!(!f.path(".cpforge/runs").exists());
+    }
+}
+
+#[test]
+fn persistent_false_keeps_fresh_pair_judging_available() {
+    let f = Fixture::new();
+    f.problem("interactor", "", "persistent = false");
+    let report = f.report(0, &[]);
+    assert_eq!(verdict(&report), "passed");
+}
+
+#[test]
 fn interactive_build_and_building_commands_build_the_solution_target() {
     let f = Fixture::new();
     let executable = serde_json::to_string(&fixture_path().to_string_lossy()).unwrap();
