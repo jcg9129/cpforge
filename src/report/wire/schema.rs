@@ -470,6 +470,7 @@ pub(super) fn interactive_test_fields(
     }
     Ok(())
 }
+#[cfg(test)]
 pub(super) fn test(v: &e::TestReport) -> Result<Value> {
     test_in_session(v, &[])
 }

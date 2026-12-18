@@ -83,6 +83,8 @@ pub async fn run_judged_persistent_session(
     run_observed_persistent_session(spec, judging, None).await
 }
 
+// Judging entries are large and moved one by one into case tasks.
+#[allow(clippy::vec_box)]
 pub(in crate::jobs::engine) async fn run_observed_persistent_session(
     mut spec: p::Spec,
     judging: Vec<Box<SessionJudging>>,

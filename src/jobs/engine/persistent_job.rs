@@ -551,6 +551,8 @@ impl Context<'_> {
                 .collect(),
             admission_closed,
         };
+        // The else branch runs only after the creator was checked to be present.
+        #[allow(clippy::unnecessary_unwrap)]
         let mut judged =
             if failure.is_some() || report_refused || solution_seed_failed || creator.is_none() {
                 let reason = failure.unwrap_or_else(|| {

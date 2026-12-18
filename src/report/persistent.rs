@@ -214,7 +214,7 @@ pub(crate) fn persistent_test_outcome(
             SessionVerdict::OutputBudget => output_class(),
             SessionVerdict::MemoryLimit => RunClass::MemoryLimit,
             SessionVerdict::CpuTimeLimit => RunClass::CpuTimeLimit,
-            _ => natural_resource.unwrap_or_else(|| match status {
+            _ => natural_resource.unwrap_or(match status {
                 Some(Termination::Signalled {
                     signal,
                     core_dumped,

@@ -73,7 +73,7 @@ fn three_cases_keep_solution_endpoints_and_reset_counters() {
         let mut solution = program();
         let mut transport = Transport::wire(&mut solution, 1024, 1024, 16).unwrap();
         let (mut s_input, mut s_output) = child_ends(solution);
-        for value in [b'a', b'b', b'c'] {
+        for value in *b"abc" {
             let mut interactor = program();
             let ends = InteractorEnds::wire(&mut interactor).unwrap();
             let (mut i_input, mut i_output) = child_ends(interactor);

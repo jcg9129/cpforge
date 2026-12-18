@@ -650,9 +650,7 @@ pub fn report_schema_prefix(bytes: &[u8]) -> Result<u32> {
 
 /// Load a persisted job report with the same regular-file, nonblocking reader
 /// as workspace records, bounded by the largest permitted report reservation.
-pub(crate) fn read_job_report(
-    path: &std::path::Path,
-) -> std::result::Result<serde_json::Value, String> {
+pub fn read_job_report(path: &std::path::Path) -> std::result::Result<serde_json::Value, String> {
     use crate::storage::{RecordBytes, read_record_bytes_with_limit};
     let bytes =
         match read_record_bytes_with_limit(path, (super::REPORT_RESERVATION_CAP / 2) as usize) {
