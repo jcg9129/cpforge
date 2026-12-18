@@ -2,8 +2,8 @@ use super::*;
 use crate::supervisor::{Cleanup, Termination, session::*};
 use std::time::{Duration, Instant};
 
-fn state(unconsumed: u64) -> persistent::Coordinator {
-    let mut lifecycle = persistent::Coordinator::new(2);
+fn state(unconsumed: u64) -> crate::supervisor::session::persistent::Coordinator {
+    let mut lifecycle = crate::supervisor::session::persistent::Coordinator::new(2);
     let now = Instant::now();
     lifecycle.case_started(now).unwrap();
     lifecycle
@@ -48,7 +48,10 @@ fn record(accepted: bool) -> SessionRecord {
     }
     record
 }
-fn project(record: &SessionRecord, lifecycle: &persistent::Coordinator) -> PersistentCaseResult {
+fn project(
+    record: &SessionRecord,
+    lifecycle: &crate::supervisor::session::persistent::Coordinator,
+) -> PersistentCaseResult {
     persistent_case_result(
         record.events(),
         &lifecycle.cases()[0],
@@ -150,7 +153,7 @@ fn points_are_missing_for_global_failures_and_zero_for_boundary_wa() {
         scale: Score::parse("100").unwrap(),
         aggregation: Aggregation::Sum,
     };
-    let project = |lifecycle: &persistent::Coordinator| {
+    let project = |lifecycle: &crate::supervisor::session::persistent::Coordinator| {
         persistent_case_result(record.events(), &lifecycle.cases()[0], None, scoring)
     };
     assert_eq!(project(&lifecycle).score, Score::new(0));

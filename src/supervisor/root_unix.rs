@@ -202,7 +202,7 @@ impl Root {
         if let Some(usage) = self.early_usage {
             usage.cpu_us
         } else {
-            sys::session_usage::cpu_us(self.pid() as i32)
+            crate::supervisor::sys::session_usage::cpu_us(self.pid() as i32)
         }
     }
 

@@ -296,8 +296,11 @@ pub(crate) fn persistent_case_decision(
         return record
             .iter()
             .find_map(|e| {
-                matches!(e.fact, Fact::Infrastructure { .. })
-                    .then_some(SessionDecision::Infrastructure { fact: e.obs_seq })
+                matches!(e.fact, Fact::Infrastructure { .. }).then_some(
+                    SessionDecision::Infrastructure {
+                        fact: e.obs_seq as u32,
+                    },
+                )
             })
             .unwrap_or(SessionDecision::Invariant {
                 rule: "persistent_infrastructure".into(),
@@ -307,8 +310,9 @@ pub(crate) fn persistent_case_decision(
         return record
             .iter()
             .find_map(|e| {
-                matches!(e.fact, Fact::CancelRequested)
-                    .then_some(SessionDecision::Cancelled { fact: e.obs_seq })
+                matches!(e.fact, Fact::CancelRequested).then_some(SessionDecision::Cancelled {
+                    fact: e.obs_seq as u32,
+                })
             })
             .unwrap_or(SessionDecision::Invariant {
                 rule: "persistent_cancelled".into(),
@@ -325,7 +329,7 @@ pub(crate) fn persistent_case_decision(
         .min_by_key(|e| e.decision_pos)
     {
         return SessionDecision::Decisive {
-            fact: event.obs_seq,
+            fact: event.obs_seq as u32,
         };
     }
     if matches!(result.verdict, SessionVerdict::RuntimeError) && result.message.is_some() {
@@ -336,8 +340,9 @@ pub(crate) fn persistent_case_decision(
     record
         .iter()
         .find_map(|e| {
-            matches!(e.fact, Fact::AuthorityComplete { .. })
-                .then_some(SessionDecision::Authority { fact: e.obs_seq })
+            matches!(e.fact, Fact::AuthorityComplete { .. }).then_some(SessionDecision::Authority {
+                fact: e.obs_seq as u32,
+            })
         })
         .unwrap_or(SessionDecision::Invariant {
             rule: "persistent_solution".into(),
