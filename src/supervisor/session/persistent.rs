@@ -3,7 +3,7 @@
 //! Budget planning is portable and read-only. The Unix transport retains S's
 //! endpoints across case boundaries. The Unix driver owns the shared root and
 //! per-case roots; the engine supplies judge results before further admission.
-//! Job admission stays gated until engine publication is connected.
+//! CLI admission stays gated pending native verification and per-case transcripts.
 use std::fmt;
 
 mod lifecycle;
@@ -15,7 +15,7 @@ mod transport;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod driver;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use driver::{CaseExecution, Driver, Outcome, SessionCase, Spec};
+pub use driver::{CaseExecution, Driver, Outcome, PreparationError, SessionCase, Spec};
 
 const DIALOGUE_CAP: u64 = 64 * 1024 * 1024;
 

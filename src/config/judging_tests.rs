@@ -286,7 +286,7 @@ fn persistent_cross_field_errors_name_the_key_and_conflicting_setting() {
 }
 
 #[test]
-fn persistent_plans_refuse_until_the_shared_solution_supervisor_is_available() {
+fn persistent_cli_admission_stays_gated_while_internal_planning_uses_one_solution() {
     use crate::jobs::plan::{self, PlanError};
     for platform in platforms() {
         let config = checked(&format!("{INTERACTIVE}persistent = true\n"), platform);
@@ -296,6 +296,45 @@ fn persistent_plans_refuse_until_the_shared_solution_supervisor_is_available() {
                 plan::validate_test_plan(&target, Some(&config), tests, 0, false).unwrap_err(),
                 PlanError::PersistentUnsupported,
             );
+        }
+        for tests in [0, 1, 3] {
+            let planned = plan::plan_test_job(
+                &target,
+                Some(&config),
+                tests,
+                0,
+                false,
+                std::path::Path::new("job"),
+            )
+            .unwrap();
+            assert_eq!(planned.executions.len(), tests + usize::from(tests != 0));
+            assert_eq!(
+                planned
+                    .executions
+                    .iter()
+                    .filter(|e| matches!(e.role, plan::ExecutionRole::Session(0)))
+                    .count(),
+                usize::from(tests != 0)
+            );
+            assert!(
+                !planned
+                    .executions
+                    .iter()
+                    .any(|e| e.role == plan::ExecutionRole::Solution)
+            );
+            for (position, interactor) in planned
+                .executions
+                .iter()
+                .skip(usize::from(tests != 0))
+                .enumerate()
+            {
+                assert_eq!(
+                    interactor.role,
+                    plan::ExecutionRole::Judge(crate::report::RoleName::Interactor)
+                );
+                assert_eq!(interactor.test, Some(position));
+                assert_eq!(interactor.index, position as u32 + 1);
+            }
         }
         let mut target = target;
         target.run.deadline.milliseconds.value = u64::MAX;

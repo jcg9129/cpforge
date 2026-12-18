@@ -2442,7 +2442,10 @@ indices are JSON integers. Appendix A order is `executions`, `sessions`,
 `ended_by`, `unconsumed`. Within the per-test session, `persistent` precedes
 `policy`; its fields are `session`, `position`, `unconsumed`, `s_cpu_us`,
 `s_wall_us`. Unstarted members have a null `session`, a not-run verdict and
-the shared `solution` reference.
+the shared `solution` reference. A preparation failure before I starts may
+instead have `infrastructure` or `cancelled`; a rejected validator has
+`checker_failed`. These pre-admission failures also have a null `session`.
+A started I always requires participation, including after cancellation.
 
 Shared S precedes the first I and belongs to no test's contiguous execution
 range. Each Ik keeps its own execution, APPES evidence and transcript in its
@@ -2454,11 +2457,18 @@ instead affects the active case and leaves unstarted members
 `solution wrote N bytes after the case ended` even after accepted Ik
 judging. S evidence only replaces accepted authority in its attributed case;
 the shared S final class must not be copied over all earlier tests.
+For a boundary failure, `session.decided_by` uses
+`invariant{rule: "persistent_boundary"}` to reference the positive
+`persistent.unconsumed` policy condition. For a failed S input without a
+natural failure-status fact it uses `invariant{rule: "persistent_solution"}`.
+These participation rules do not themselves imply an internal-error verdict;
+ordinary decisive facts and authority references are used when available.
 
 Readers and fsck check session indices, exact membership order and uniqueness,
 the shared execution role/stage/index, exclusion from every test range,
 per-case session/position references, and the checked counter sum.
-`session_ended` requires an earlier ending member. Schema-1 reports refuse
+`session_ended` requires an earlier ending member. Null participation on a
+failed preparation requires that test's I not have started. Schema-1 reports refuse
 all these additions on presence, including empty `sessions`, false target
 `persistent`, null per-session `persistent`, session-role executions and the
 new not-run reason. Early schema-2 reports without these members remain
@@ -2482,11 +2492,19 @@ terminal `boundary{unconsumed}` instead of S→I EOF (E §9b.1). Interactor-side
 playback starts a fresh I and closes its stdin at the boundary. Solution-side
 playback is refused because the case depends on earlier cases.
 
-**Implementation checkpoint (continuation 4):** the model, writer members,
+**Implementation checkpoint (continuation 5):** the model, writer members,
 reader/fsck membership checks, configuration fingerprint and size accounting
-are implemented. Native judging and resource-delta adapters are implemented,
-but the job engine's persistent planning/publication is still gated. Rust
-compilation/runtime checks, full CLI/fsck jobs, rerun membership/seeds,
+are implemented. The main engine now plans the shared execution, admits
+interactors lazily, publishes their specs/records with ordinary retention,
+and constructs per-case reports from finalized attribution. Validator
+rejection and first-case preparation failures retain their own verdicts
+without fabricated I participation. Build-cache compaction rebases the
+session's solution index. The pre-job CLI gate remains pending native Rust
+compilation/runtime checks and per-case transcripts; internal engine and
+policy regression tests have been added but not run locally. The offline
+wire/size oracle passes. Interrupted validator publication and admission/
+retention edge checks must finish before gate removal. Full CLI/fsck jobs,
+rerun membership/seeds,
 format-3 recording/playback and human/UI integration remain pending.
 
 ## 5. Exit statuses

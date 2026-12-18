@@ -29,6 +29,9 @@ pub(super) fn plan(
                     has_build = true;
                     (Role::RoleBuild { role }, Recipe::TargetRun, None)
                 }
+                ExecutionRole::Session(session) => {
+                    (Role::Session { session }, Recipe::TargetRun, None)
+                }
                 ExecutionRole::Solution => (
                     Role::Test {
                         test: test.as_ref().expect("test").id.to_string(),

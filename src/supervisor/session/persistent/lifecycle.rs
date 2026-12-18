@@ -252,6 +252,18 @@ impl Coordinator {
         Ok(())
     }
 
+    /// A validator rejected the next input before I admission. The failed
+    /// test has no participation record; prior S attribution remains active
+    /// until finalization and subsequent members are session_ended.
+    pub fn reject_next(&mut self) -> Result<(), TransitionError> {
+        let position = self.next_position().ok_or(TransitionError(
+            "persistent validation rejection without open admission",
+        ))?;
+        self.ended_by = Some(position);
+        self.end_reason = Some(EndReason::SessionEnded);
+        Ok(())
+    }
+
     /// S crash/limit/idle evidence is retained by the driver for the current
     /// case. It replaces accepted authority; a rejected judge verdict survives.
     pub fn solution_failed(&mut self) -> Result<(), TransitionError> {
@@ -288,8 +300,8 @@ impl Coordinator {
     }
 
     fn close_admission(&mut self, reason: EndReason) {
-        if self.ended_by.is_none() {
-            self.ended_by = self.active_position();
+        if let Some(active) = self.active_position() {
+            self.ended_by = Some(self.ended_by.map_or(active, |ending| ending.min(active)));
         }
         if self.end_reason.is_none() || reason == EndReason::AdmissionClosed {
             self.end_reason = Some(reason);
@@ -327,7 +339,7 @@ impl Coordinator {
     /// `solution_failed` / `cancel` / `infrastructure` must be reconciled before
     /// this call. No verdict is mutable once Finished has been published.
     pub fn finish(&mut self) -> Result<(), TransitionError> {
-        if self.state == State::Starting && self.end_reason == Some(EndReason::AdmissionClosed) {
+        if self.state == State::Starting && self.end_reason.is_some() {
             self.state = State::Finished;
             return Ok(());
         }

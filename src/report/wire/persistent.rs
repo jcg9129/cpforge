@@ -180,8 +180,18 @@ pub(super) fn validate(v: &Json) -> Result<()> {
             totals[session.index as usize] = totals[session.index as usize]
                 .checked_add(participation.unconsumed)
                 .ok_or(Error("persistent byte count overflow"))?;
-        } else if test["verdict"]["kind"] != "not_run" {
-            return Err(Error("started persistent test has no participation"));
+        } else {
+            // Preparation can fail or be cancelled before I starts. Such a
+            // test has no participation facts, but still owns that failure.
+            let failed_before_start = matches!(
+                test["verdict"]["kind"].as_str(),
+                Some("infrastructure" | "cancelled" | "checker_failed")
+            ) && !executions[first..end]
+                .iter()
+                .any(|e| e["role"]["kind"] == "interactor" && e["coverage"]["kind"] == "started");
+            if test["verdict"]["kind"] != "not_run" && !failed_before_start {
+                return Err(Error("started persistent test has no participation"));
+            }
         }
         if test["verdict"]["reason"] == "session_ended" {
             let ended = session
@@ -264,7 +274,7 @@ pub(super) fn validate_engine(v: &e::ReportData) -> Result<()> {
             _ => None,
         };
         json!({"role":role, "stage":if execution.plan.stage == e::Stage::Run {"run"} else {"other"},
-            "coverage":{"reason":reason}})
+            "coverage":{"kind":execution.result.coverage.wire_token(),"reason":reason}})
     }).collect::<Vec<_>>();
     let tests = v.tests.iter().map(|t| {
         let owner = v.details.sessions.iter().find(|s| s.tests.iter().any(|id| id == t.frozen.id.as_str()));

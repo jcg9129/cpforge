@@ -1398,6 +1398,57 @@ impl<'probe> Engine<'probe> {
             }
             identity_retries = 0;
             #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if matches!(planned.role, Role::Session { .. }) {
+                let config = interactive_config.as_deref().expect("persistent judging");
+                let mut cases = Vec::new();
+                while plan.peek().is_some_and(|next| next.test.is_some()) {
+                    let validator =
+                        plan.next_if(|next| matches!(next.role, Role::Validator { .. }));
+                    let interactor = plan.next().expect("persistent interactor");
+                    assert!(matches!(interactor.role, Role::Interactor { .. }));
+                    cases.push(interactive_job::CasePlan {
+                        validator,
+                        interactor,
+                    });
+                }
+                let (members, results, session, warnings) = Box::pin(context.persistent_tests(
+                    planned,
+                    cases,
+                    active_target,
+                    ready.target.as_ref().expect("test target"),
+                    config,
+                    executor,
+                    persistence,
+                    &mut admission_closed,
+                    skip,
+                    report_refused,
+                ))
+                .await;
+                details.sessions.push(session);
+                details.warnings.extend(warnings);
+                executions.extend(members);
+                for test in &results {
+                    if let Some(report::TestVerdict::InternalError { invariant }) = test.verdict {
+                        record_internal(
+                            &cancel,
+                            invariant,
+                            InternalLocus::Test {
+                                test: test.frozen.id.to_string(),
+                            },
+                        );
+                    }
+                }
+                tests.extend(results);
+                if admission_closed && admission_closed_from_test.is_none() {
+                    admission_closed_from_test = Some(0);
+                }
+                events.offer(EventPayload::Progress {
+                    done: executions.len() as u32,
+                    total: planned_count,
+                });
+                continue;
+            }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             if let Some(config) = interactive_config
                 .as_deref()
                 .filter(|_| matches!(planned.role, Role::Test { .. } | Role::Pass { .. }))

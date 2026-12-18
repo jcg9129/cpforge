@@ -173,3 +173,17 @@ fn legacy_interactive_reports_remain_readable_without_new_members() {
         read::validate_job_source(&value, bytes.len()).unwrap();
     }
 }
+
+#[test]
+fn preparation_failure_has_no_case_participation_and_is_not_an_accepted_case() {
+    for verdict in ["cancelled", "infrastructure", "checker_failed"] {
+        let mut value = report();
+        value["tests"][0]["session"] = Json::Null;
+        value["tests"][0]["verdict"] = json!({"kind":verdict});
+        value["sessions"][0]["ended_by"] = "a".into();
+        // A preparation failure must not erase actual I admission.
+        assert!(validate(&value).is_err());
+        value["executions"][1]["coverage"] = json!({"kind":"not_started","reason":"setup"});
+        validate(&value).unwrap();
+    }
+}

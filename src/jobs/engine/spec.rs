@@ -63,7 +63,10 @@ impl ExecutionSpec {
             stdout: capture("stdout", &self.resolved.stdout),
             stderr: capture("stderr", &self.resolved.stderr),
             deadline_group: self.connected_peer.as_ref().map(|peer| {
-                if matches!(self.role, super::Role::Test { .. }) {
+                if matches!(
+                    self.role,
+                    super::Role::Test { .. } | super::Role::Session { .. }
+                ) {
                     self.run.as_str().into_owned()
                 } else {
                     peer.as_str().to_owned()

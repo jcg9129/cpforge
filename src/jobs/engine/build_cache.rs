@@ -150,6 +150,9 @@ pub(super) fn compact(
     if let Some(build) = build {
         build.execution = build.execution.map(index);
     }
+    for session in &mut details.sessions {
+        session.solution = index(session.solution);
+    }
     for role in &mut details.roles {
         if let Some(build) = &mut role.build {
             build.execution = build.execution.map(index);

@@ -1690,3 +1690,6 @@ fn persistent_judging_wall_and_cancellation_keep_finished_cases() {
         },
     );
 }
+
+#[path = "persistent_engine_tests.rs"]
+mod persistent_engine_tests;

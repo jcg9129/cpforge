@@ -13,6 +13,7 @@ mod persistent;
 pub use persistent::{
     JudgedPersistentCase, JudgedPersistentSession, run_judged_persistent_session,
 };
+pub(super) use persistent::{PersistentObserver, run_observed_persistent_session};
 
 #[derive(Debug)]
 pub struct SessionChecker {

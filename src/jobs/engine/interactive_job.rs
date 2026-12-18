@@ -28,6 +28,31 @@ struct Member {
     writable: bool,
 }
 
+/// Cwd/diagnostic evidence is shared by fresh-pair and persistent adapters.
+struct FinishEvidence<'a> {
+    notes: &'a [(c::Role, r::RunNote)],
+    cwd_overflow: &'a [(c::Role, u64)],
+    scratch_kept: &'a [c::Role],
+}
+impl<'a> From<&'a JudgedSession> for FinishEvidence<'a> {
+    fn from(value: &'a JudgedSession) -> Self {
+        Self {
+            notes: &value.notes,
+            cwd_overflow: &value.cwd_overflow,
+            scratch_kept: &value.scratch_kept,
+        }
+    }
+}
+impl<'a> From<&'a connected::JudgedPersistentCase> for FinishEvidence<'a> {
+    fn from(value: &'a connected::JudgedPersistentCase) -> Self {
+        Self {
+            notes: &value.notes,
+            cwd_overflow: &value.cwd_overflow,
+            scratch_kept: &value.scratch_kept,
+        }
+    }
+}
+
 struct Publication<'a, 'ctx> {
     context: &'a Context<'ctx>,
     members: &'a mut [Member],
@@ -316,6 +341,7 @@ impl Context<'_> {
                 executor,
                 iteration_id(0),
                 tracking.as_ref(),
+                None,
             )
             .await,
         );
@@ -329,6 +355,7 @@ impl Context<'_> {
                 executor,
                 iteration_id(1),
                 tracking.as_ref(),
+                None,
             )
             .await,
         );
@@ -343,6 +370,7 @@ impl Context<'_> {
                     executor,
                     iteration_id(2),
                     tracking.as_ref(),
+                    None,
                 )
                 .await,
             );
@@ -718,7 +746,7 @@ impl Context<'_> {
                     member,
                     record,
                     evidence,
-                    &judged,
+                    FinishEvidence::from(&*judged),
                     role,
                     stress.as_deref_mut(),
                     tracking.as_ref(),
@@ -871,6 +899,7 @@ impl Context<'_> {
         executor: &mut dyn Executor,
         iteration: Option<super::stress::IterationRunId>,
         tracking: Option<&Arc<std::sync::Mutex<connected::SessionTracking>>>,
+        persistent: Option<(RunId, Option<c::persistent::Budgets>)>,
     ) -> Member {
         let run = RunId(iteration.map_or_else(
             || format!("r{number:05}"),
@@ -897,8 +926,10 @@ impl Context<'_> {
             tracking
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .preparation[usize::from(!matches!(plan.role, Role::Test { .. }))] =
-                release.clone();
+                .preparation[usize::from(!matches!(
+                plan.role,
+                Role::Test { .. } | Role::Session { .. }
+            ))] = release.clone();
             super::executor::PreparationRelease(release)
         });
         let prepared = if checker {
@@ -954,15 +985,28 @@ impl Context<'_> {
                 .await
         };
         let mut spec = prepared.stage.and_then(|mut resolved| {
-            if !checker {
+            if let Some((_, Some(budgets))) = &persistent {
+                resolved.stdout.bytes.value = budgets.stdout_bytes;
+                resolved.stdout.policy = crate::config::CapPolicy::Kill;
+                resolved.stderr.bytes.value = budgets.stderr_bytes;
+                resolved.deadline.milliseconds.value = budgets.session_us.div_ceil(1000);
+                if let Some(cpu) = &mut resolved.limits.cpu_time {
+                    cpu.value = budgets.cpu_seconds.expect("configured session CPU limit");
+                }
+            }
+            if !checker && !matches!(plan.role, Role::Session { .. }) {
                 resolved.stdout.bytes.value = 64 * 1024 * 1024;
                 resolved.stdout.policy = crate::config::CapPolicy::Kill;
                 resolved.stderr.bytes.value = STDERR_RESERVATION;
                 resolved.stderr.policy = crate::config::CapPolicy::Discard;
             }
-            inject_environment(&mut resolved, seed, matches!(plan.role, Role::Test { .. }));
+            inject_environment(
+                &mut resolved,
+                seed,
+                matches!(plan.role, Role::Test { .. } | Role::Session { .. }),
+            );
             let mut command = resolved.launch_command(self.platform).ok()?;
-            if !matches!(plan.role, Role::Test { .. }) {
+            if !matches!(plan.role, Role::Test { .. } | Role::Session { .. }) {
                 let cwd = &resolved.cwd;
                 command.args.extend([
                     cwd.join("input").into_os_string(),
@@ -984,7 +1028,9 @@ impl Context<'_> {
             }
             let mut spec = ExecutionSpec {
                 playback: false,
-                connected_peer: if checker {
+                connected_peer: if let Some((peer, _)) = &persistent {
+                    Some(peer.clone())
+                } else if checker {
                     None
                 } else if let Some(id) = iteration {
                     use super::stress::BatchRole as B;
@@ -1003,7 +1049,7 @@ impl Context<'_> {
                 } else {
                     Some(RunId(format!(
                         "r{:05}",
-                        if matches!(plan.role, Role::Test { .. }) {
+                        if matches!(plan.role, Role::Test { .. } | Role::Session { .. }) {
                             number + 1
                         } else {
                             number - 1
@@ -1070,6 +1116,8 @@ impl Context<'_> {
                         .saturating_add(s.resolved.stderr.bytes.value)
                 })
             })
+        } else if matches!(plan.role, Role::Session { .. }) {
+            spec.as_ref().map_or(0, |s| s.resolved.stderr.bytes.value)
         } else {
             STDERR_RESERVATION
         };
@@ -1089,9 +1137,9 @@ impl Context<'_> {
                 let counter = resources.retained_counter();
                 let release = tracking.map(|tracking| {
                     let release = resources.track_release();
-                    tracking.lock().unwrap_or_else(|e| e.into_inner()).streams
-                        [usize::from(!matches!(plan.role, Role::Test { .. }))] =
-                        (release.clone(), counter.clone());
+                    tracking.lock().unwrap_or_else(|e| e.into_inner()).streams[usize::from(
+                        !matches!(plan.role, Role::Test { .. } | Role::Session { .. }),
+                    )] = (release.clone(), counter.clone());
                     release
                 });
                 #[allow(unused_mut)] // Linux borrows from this run's fixed metadata allowance.
@@ -1130,7 +1178,7 @@ impl Context<'_> {
         member: Member,
         record: Arc<ExecutionRecord>,
         evidence: Option<Box<JudgeEvidence>>,
-        judged: &JudgedSession,
+        judged: FinishEvidence<'_>,
         role: c::Role,
         stress: Option<&mut StressSession>,
         tracking: Option<&Arc<std::sync::Mutex<connected::SessionTracking>>>,
@@ -1715,16 +1763,7 @@ pub(super) fn finish_test(
 fn validation(runs: &[&ExecutionReport], profile: r::JudgeProfile) -> Option<r::Validation> {
     runs.iter()
         .find(|e| matches!(e.plan.role, Role::Validator { .. }))
-        .map(|e| r::Validation {
-            execution: e.plan.index,
-            profile,
-            outcome: if e.result.class == Some(RunClass::ExitedZero) {
-                r::ValidationOutcome::Valid
-            } else {
-                r::ValidationOutcome::NotRun
-            },
-            stderr: e.judge_stderr.clone(),
-        })
+        .map(|e| judging::validation_result(e, profile))
 }
 
 fn judge_result(
@@ -1872,3 +1911,7 @@ mod transcript_reservation_tests {
         );
     }
 }
+
+#[path = "persistent_job.rs"]
+mod persistent_job;
+pub(super) use persistent_job::CasePlan;

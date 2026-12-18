@@ -269,7 +269,7 @@ impl Event {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(transparent)]
 pub struct SessionRecord {
     events: Vec<Event>,

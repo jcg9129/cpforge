@@ -331,3 +331,37 @@ fn empty_and_pre_admission_cancelled_sessions_start_no_case() {
         }
     }
 }
+
+#[test]
+fn rejected_preparation_ends_at_the_unstarted_member_without_revising_acceptance() {
+    for previous in [false, true] {
+        let mut coordinator = Coordinator::new(3);
+        let now = Instant::now();
+        if previous {
+            coordinator.case_started(now).unwrap();
+            coordinator.interactor_exited(now).unwrap();
+            coordinator.boundary_complete(0).unwrap();
+            coordinator.judged(CaseDisposition::Accepted).unwrap();
+        }
+        coordinator.reject_next().unwrap();
+        let ending = usize::from(previous);
+        assert_eq!(coordinator.ended_by(), Some(ending));
+        assert_eq!(coordinator.next_position(), None);
+        if previous {
+            coordinator.begin_finalizing().unwrap();
+        }
+        coordinator.finish().unwrap();
+        if previous {
+            assert_eq!(
+                coordinator.cases()[0].disposition,
+                Some(CaseDisposition::Accepted)
+            );
+            assert!(coordinator.cases()[0].final_verdict);
+        }
+        assert_eq!(
+            coordinator.not_run(ending + 1),
+            Some(EndReason::SessionEnded)
+        );
+        assert!(coordinator.reject_next().is_err());
+    }
+}

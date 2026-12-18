@@ -95,6 +95,37 @@ fn collected(solution: &ExecutionReport) -> bool {
     )
 }
 
+pub(super) fn validation_result(v: &ExecutionReport, profile: r::JudgeProfile) -> r::Validation {
+    r::Validation {
+        execution: v.plan.index,
+        profile,
+        outcome: match (v.result.coverage, v.result.class.as_ref()) {
+            (Coverage::Started, Some(RunClass::ExitedZero)) => r::ValidationOutcome::Valid,
+            (
+                Coverage::Started,
+                Some(
+                    class @ (RunClass::MemoryLimit
+                    | RunClass::CpuTimeLimit
+                    | RunClass::Signal { .. }
+                    | RunClass::NonzeroExit { .. }
+                    | RunClass::WallDeadline
+                    | RunClass::OutputBudget { .. }),
+                ),
+            ) => {
+                if profile == r::JudgeProfile::Testlib {
+                    r::ValidationOutcome::ValidationFailed
+                } else if matches!(class, RunClass::NonzeroExit { code: 1 }) {
+                    r::ValidationOutcome::Invalid
+                } else {
+                    r::ValidationOutcome::ValidatorFailed
+                }
+            }
+            _ => r::ValidationOutcome::NotRun,
+        },
+        stderr: v.judge_stderr.clone(),
+    }
+}
+
 pub(super) fn input(execution: &ExecutionReport, profile: r::JudgeProfile) -> r::JudgeInput {
     r::JudgeInput {
         execution: execution.result.clone(),
@@ -213,37 +244,7 @@ pub(super) fn finish_test(
             .expect("planned judge profile")
     };
     // Report §4.6 outcomes, by the same profile reading as B5–B7.
-    let validation = validator.map(|v| {
-        let validator_profile = profile(r::RoleName::Validator);
-        r::Validation {
-            execution: v.plan.index,
-            profile: validator_profile,
-            outcome: match (v.result.coverage, v.result.class.as_ref()) {
-                (Coverage::Started, Some(RunClass::ExitedZero)) => r::ValidationOutcome::Valid,
-                (
-                    Coverage::Started,
-                    Some(
-                        class @ (RunClass::MemoryLimit
-                        | RunClass::CpuTimeLimit
-                        | RunClass::Signal { .. }
-                        | RunClass::NonzeroExit { .. }
-                        | RunClass::WallDeadline
-                        | RunClass::OutputBudget { .. }),
-                    ),
-                ) => {
-                    if validator_profile == r::JudgeProfile::Testlib {
-                        r::ValidationOutcome::ValidationFailed
-                    } else if matches!(class, RunClass::NonzeroExit { code: 1 }) {
-                        r::ValidationOutcome::Invalid
-                    } else {
-                        r::ValidationOutcome::ValidatorFailed
-                    }
-                }
-                _ => r::ValidationOutcome::NotRun,
-            },
-            stderr: v.judge_stderr.clone(),
-        }
-    });
+    let validation = validator.map(|v| validation_result(v, profile(r::RoleName::Validator)));
     let v = validator.map(|v| input(v, profile(r::RoleName::Validator)));
     let c = checker.map(|c| input(c, profile(r::RoleName::Checker)));
     let run1 = runs

@@ -836,9 +836,10 @@ The former schema-freeze wording, run-id/build-id identity, shared-build
 prohibition and deferred-feature refusals conflicted with the approved
 scope; this amendment replaces them. No contract choice remains open for
 these five features. Implementation and review remain separate work;
-persistent job publication remains gated: its Unix supervisor driver, supervised
-APPES adapter, per-case S deltas and schema-2 membership codec are present,
-but main engine integration and Rust compilation/runtime checks are pending
+persistent CLI admission remains gated: its Unix supervisor driver, supervised
+APPES adapter, per-case S deltas, schema-2 membership codec and main-engine
+spec/record publication are present. Native Rust and end-to-end CLI checks,
+recorded reruns, format-3 recording/playback and human/UI work remain pending
 (execution §9a.1). Interactor-side playback is
 supported by the later schema-2 amendment (report §4.17).
 

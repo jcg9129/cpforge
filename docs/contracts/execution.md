@@ -2516,7 +2516,7 @@ allowance and idle watchdog restart for each case. S keeps one session seed;
 each interactor gets its own seed. Reruns preserve recorded membership order
 and seeds; a selector creates a new shorter session.
 
-**Implementation checkpoint (S2b continuation 4):** checked planning, the
+**Implementation checkpoint (S2b continuation 5):** checked planning, the
 portable lifecycle, Unix boundary transport and shared-root process driver
 are implemented. The engine's `run_judged_persistent_session` adapter stages
 only the next I while supervising S, uses ordinary exit/APPES extraction,
@@ -2547,14 +2547,43 @@ not its first per-case delta.
 
 The report models, shared execution role, membership/position validation,
 `session_ended` vocabulary and fsck reader path are implemented (§4.17).
-The ordinary engine has not yet connected persistent planning, shared S spec/
-record publication, Ik execution publication and per-test `TestReport` values.
-The pre-job planning gate therefore remains. Next: connect those paths,
-validate and remove the gate with end-to-end CLI tests; then implement recorded
-seeds/rerun membership, format-3 per-case transcripts and interactor playback,
-and UI/human output. The new adapter/CPU/policy/report Rust tests, as well as
-prior driver tests, require compilation and runtime verification. No local
-build was performed in continuations 3 or 4. Ordinary format-2 sessions remain
+The ordinary engine now plans one shared S followed by each test's optional
+validator and I. It assigns committed run ids lazily, publishes S/I specs at
+engine admission, queues each closed I record while supervising S, and
+publishes the single S record after session cleanup. Every admitted member
+owns its stream and metadata reservations; ordinary persistence settles the
+references. The S spec records aggregate CPU/capture/session limits and a
+stable deadline group named by S's run id. Its initial connected peer names
+the first prospective I; subsequent I specs point at S in that same group.
+Assets are rebased from plan paths to actual run paths, including after
+build-cache hits. Compaction also updates the shared solution reference.
+
+Each admitted case becomes a per-test report with attributed S evidence,
+APPES data, resource deltas and the generated seeds. Unstarted cases retain
+their complete ordered membership and shared S reference. A validator may
+reject the next input without starting I: that test is `checker_failed`,
+its I is `skipped{input_not_validated}`, and later members are
+`not_run{session_ended}`. Earlier S evidence remains attributed through
+finalization. Setup/cancellation before the first I produces a failure on
+the first affected test without inventing participation facts.
+
+The pre-job CLI planning gate remains until native compilation/runtime
+verification and format-3 recording are complete. Internal engine fixtures
+cover one PID across three cases, spec/record publication, normal case
+failure and skipped members, boundary bytes, late S failure, per-case wall,
+cancellation, validator rejection and failed S preparation. These Rust tests
+have been added but not compiled or run locally; no local build was performed
+in continuations 3–5. The offline wire/size oracle and process-ownership audit
+run without compilation. The internal adapter reports a failed transcript
+status explicitly until format-3 recording exists; it creates no transcript
+artifact. Before enabling admission, finish publication of a validator whose
+execution future is interrupted by S failure/cancellation during preparation:
+its committed run must survive as execution evidence rather than a skipped
+marker. Native tests must also cover cancelled metadata-credit waits and quota
+refusals. Next: those admission edges, native verification and end-to-end
+CLI/fsck tests, remove the admission gate, recorded membership/seeds for
+reruns, format-3 recording and
+interactor playback, then UI/human output. Ordinary format-2 sessions remain
 available.
 
 ## 9b. Transcript format and playback

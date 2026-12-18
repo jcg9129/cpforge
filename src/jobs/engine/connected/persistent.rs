@@ -55,12 +55,37 @@ impl JudgedPersistentSession {
     }
 }
 
+/// Engine preparation runs under S supervision, immediately before staging
+/// the next I. The standalone adapter supplies already prepared programs.
+pub(in crate::jobs::engine) trait PersistentObserver {
+    fn prepare_case<'a>(
+        &'a mut self,
+        position: usize,
+        case: &'a mut p::SessionCase,
+        judging: &'a mut SessionJudging,
+    ) -> super::super::JobFuture<'a, Result<(), p::PreparationError>>;
+
+    fn finalized<'a>(
+        &'a mut self,
+        position: usize,
+        record: &'a RunRecord,
+    ) -> super::super::JobFuture<'a, ()>;
+}
+
 /// Fresh judge scratch and arguments for each I, ordinary exit/APPES policy,
 /// and no checker. Programs/run directories and their reservations are owned
 /// by the supplied spec, as for the ordinary judged-session adapter.
 pub async fn run_judged_persistent_session(
+    spec: p::Spec,
+    judging: Vec<Box<SessionJudging>>,
+) -> io::Result<Box<JudgedPersistentSession>> {
+    run_observed_persistent_session(spec, judging, None).await
+}
+
+pub(in crate::jobs::engine) async fn run_observed_persistent_session(
     mut spec: p::Spec,
     judging: Vec<Box<SessionJudging>>,
+    mut observer: Option<&mut dyn PersistentObserver>,
 ) -> io::Result<Box<JudgedPersistentSession>> {
     if spec.cases.len() != judging.len()
         || judging
@@ -84,15 +109,21 @@ pub async fn run_judged_persistent_session(
     let mut driver = p::Driver::start(spec).await;
     let mut cases = Vec::new();
     let mut scoring = Vec::new();
-    for config in judging {
+    for (position, mut config) in judging.into_iter().enumerate() {
         if driver.lifecycle().next_position().is_none() {
             break;
         }
-        let config_ref = &*config;
+        let config_ref = &mut *config;
+        let observer_ref = &mut observer;
         let creator_ref = &*creator;
         let cancel_ref = &cancel;
         let scratch = driver
-            .prepare_next(|mut case| async move {
+            .prepare_next_judged(|mut case| async move {
+                if let Some(observer) = observer_ref {
+                    observer
+                        .prepare_case(position, &mut case, config_ref)
+                        .await?;
+                }
                 let directory = case
                     .interactor
                     .cwd
@@ -118,6 +149,17 @@ pub async fn run_judged_persistent_session(
             break;
         }
         let position = driver.cases().len() - 1;
+        if let Some(observer) = &mut observer {
+            let physical = &driver.cases()[position].interactor;
+            let physical = match physical {
+                RunRecord::Started(root) => RunRecord::Started(root.clone()),
+                RunRecord::NotStarted(reason) => RunRecord::NotStarted(reason.clone()),
+                RunRecord::Transferred => RunRecord::Transferred,
+            };
+            driver
+                .supervise(observer.finalized(position, &physical))
+                .await;
+        }
         let mut judged = JudgedPersistentCase {
             position,
             result: r::PersistentCaseResult {

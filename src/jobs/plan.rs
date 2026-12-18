@@ -16,6 +16,7 @@ pub enum ExecutionRole {
     SolutionBuild,
     RoleBuild(RoleName),
     Solution,
+    Session(u32),
     Pass(u32),
     Judge(RoleName),
     Hook,
@@ -157,10 +158,22 @@ pub fn validate_test_plan(
     hooks: usize,
     output_file: bool,
 ) -> Result<PlanBounds, PlanError> {
-    // S2b's shared-root driver and judged-session adapter exist. The ordinary
-    // engine's persistent planning and artifact publication are not connected.
-    // Keep admission closed:
-    // a persistent declaration must never launch one solution per test.
+    let bounds = test_plan_bounds(target, check, tests, hooks, output_file)?;
+    // Keep CLI admission gated until persistent publication has passed native
+    // end-to-end verification and per-case transcripts are available.
+    if check.is_some_and(CheckConfig::persistent) {
+        return Err(PlanError::PersistentUnsupported);
+    }
+    Ok(bounds)
+}
+
+fn test_plan_bounds(
+    target: &TargetPlan,
+    check: Option<&CheckConfig>,
+    tests: usize,
+    hooks: usize,
+    output_file: bool,
+) -> Result<PlanBounds, PlanError> {
     if check.is_some_and(CheckConfig::persistent) {
         let settings = check
             .and_then(|c| c.interactive.as_ref())
@@ -184,8 +197,8 @@ pub fn validate_test_plan(
             .ok_or(PlanError::PersistentLimitOverflow)?;
         crate::supervisor::session::persistent::Budgets::repeated(case, tests, allowance)
             .map_err(|_| PlanError::PersistentLimitOverflow)?;
-        return Err(PlanError::PersistentUnsupported);
     }
+    let persistent = check.is_some_and(CheckConfig::persistent);
     let interactive = check.is_some_and(|c| c.kind.value == CheckMode::Interactive);
     let checker =
         check.is_some_and(|c| c.main_used() || c.checkers.keys().any(|n| c.named_used(n)));
@@ -209,12 +222,13 @@ pub fn validate_test_plan(
     let bridge = check.is_some_and(|c| c.run_twice.as_ref().is_some_and(|r| r.bridge.is_some()));
     let per_test = usize::from(twice)
         + usize::from(bridge)
-        + usize::from(target.output_only.is_none())
+        + usize::from(target.output_only.is_none() && !persistent)
         + usize::from(validator)
         + usize::from(interactive);
     let planned = tests
         .checked_mul(per_test)
         .and_then(|n| n.checked_add(checker_runs))
+        .and_then(|n| n.checked_add(usize::from(persistent && tests != 0)))
         .and_then(|n| n.checked_add(builds))
         .and_then(|n| n.checked_add(hooks))
         .filter(|&n| n <= 10_000)
@@ -274,7 +288,7 @@ pub fn plan_test_job(
         planned,
         shape,
         report_bytes,
-    } = validate_test_plan(target, check, tests, hooks, output_file)?;
+    } = test_plan_bounds(target, check, tests, hooks, output_file)?;
     let mut executions = Vec::with_capacity(planned);
     let mut push = |stage, role, test, name| {
         let index = executions.len();
@@ -302,6 +316,10 @@ pub fn plan_test_job(
             }
         }
     }
+    let persistent = check.is_some_and(CheckConfig::persistent);
+    if persistent && tests != 0 {
+        push(Stage::Run, ExecutionRole::Session(0), None, None);
+    }
     for test in 0..tests {
         if shape.validator {
             push(
@@ -317,7 +335,7 @@ pub fn plan_test_job(
             for (stage, role) in two_pass_stages(bridge) {
                 push(stage, role, Some(test), None);
             }
-        } else if target.output_only.is_none() {
+        } else if target.output_only.is_none() && !persistent {
             push(Stage::Run, ExecutionRole::Solution, Some(test), None);
         }
         if shape.interactive {

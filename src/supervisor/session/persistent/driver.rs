@@ -70,6 +70,19 @@ pub struct CaseExecution {
     pub solution_wall: Option<Duration>,
 }
 
+/// Judge rejection during input validation differs from a setup/worker
+/// failure: it closes the session normally without admitting a fresh I.
+#[derive(Debug)]
+pub enum PreparationError {
+    NotStarted(s::NotStarted),
+    Rejected,
+}
+impl From<s::NotStarted> for PreparationError {
+    fn from(reason: s::NotStarted) -> Self {
+        Self::NotStarted(reason)
+    }
+}
+
 struct CaseAccounting {
     origin: Instant,
     cpu_us: Option<u64>,
@@ -309,6 +322,18 @@ impl Driver {
         F: FnOnce(SessionCase) -> W,
         W: Future<Output = Result<(SessionCase, T), s::NotStarted>>,
     {
+        self.prepare_next_judged(|case| async move {
+            prepare(case).await.map_err(PreparationError::from)
+        })
+        .await
+    }
+
+    /// Engine preparation additionally supports ordinary validator rejection.
+    pub async fn prepare_next_judged<T, F, W>(&mut self, prepare: F) -> Option<T>
+    where
+        F: FnOnce(SessionCase) -> W,
+        W: Future<Output = Result<(SessionCase, T), PreparationError>>,
+    {
         self.reconcile().await;
         self.lifecycle.next_position()?;
         let case = self.remaining.pop_front()?;
@@ -317,8 +342,14 @@ impl Driver {
                 self.remaining.push_front(case);
                 Some(value)
             }
-            Some(Err(reason)) => {
+            Some(Err(PreparationError::NotStarted(reason))) => {
                 self.interactor_failed(reason);
+                None
+            }
+            Some(Err(PreparationError::Rejected)) => {
+                self.lifecycle
+                    .reject_next()
+                    .expect("open validation admission");
                 None
             }
             None => None,

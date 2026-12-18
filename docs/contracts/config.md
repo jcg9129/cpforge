@@ -1329,12 +1329,14 @@ sessions: a case depends on earlier cases". `--jobs N` with `N > 1` is a
 usage error (2). Interactor-side playback remains eligible because each
 interactor starts fresh. `[problem] kind = "multi-case"` remains unsupported.
 
-**S2b implementation checkpoint (continuation 4):** configuration,
+**S2b implementation checkpoint (continuation 5):** configuration,
 restrictions, checked budgets, the Unix shared-root driver, supervised engine
 judge extraction, per-case S deltas, and schema-2 membership encoding/reading
-are implemented (execution §9a.1; report §4.17). The ordinary test engine's
-planning/admission and artifact publication still need the persistent path.
-Execution remains gated before job creation (7, "persistent session execution
+are implemented (execution §9a.1; report §4.17). The ordinary test engine now
+plans a shared solution, lazily admits interactors and publishes specs/records
+with retention accounting and per-case reports. Internal engine tests cover
+these paths, including validation rejection and failed preparation; they
+have not been compiled or run locally. Execution remains gated before job creation (7, "persistent session execution
 is not implemented yet"). Rust compilation/runtime verification, recorded
 membership/seeds for reruns, format-3 transcripts/playback, UI/human output
 and end-to-end CLI coverage remain pending. `false` retains fresh sessions.
