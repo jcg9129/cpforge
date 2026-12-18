@@ -11,7 +11,10 @@ use crate::supervisor::{
     Cleanup, OutputSpec, ParentReader, ProgramSpec, StdinSpec, stdout_pipe, sys,
 };
 use std::io;
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 use tokio::net::unix::pipe::Sender;
 
 pub(super) const BOUNDARY_WINDOW: Duration = Duration::from_millis(50);
@@ -69,6 +72,7 @@ pub(super) enum Step {
 /// Dropping the owner closes all endpoints; process teardown remains with E.
 pub(super) struct Transport {
     output: Option<ParentReader>,
+    output_eof: bool,
     input: Option<Sender>,
     active: Option<Case>,
     solution_cap: u64,
@@ -99,6 +103,7 @@ impl Transport {
         solution.stdout = OutputSpec::Pipe(output.child);
         Ok(Self {
             output: Some(output.parent),
+            output_eof: false,
             input: Some(destination),
             active: None,
             solution_cap,
@@ -120,19 +125,27 @@ impl Transport {
         if interactor_cap > super::DIALOGUE_CAP {
             return Err(invalid("invalid persistent interactor output cap"));
         }
-        if self.output.is_none() || self.input.is_none() {
+        if (self.output.is_none() && !self.output_eof) || self.input.is_none() {
             return Err(invalid("persistent solution stream is closed"));
         }
         if self.solution_read > self.solution_cap {
             return Err(invalid("persistent solution output cap exceeded"));
         }
-        let mut s_to_i = Relay::new(
-            self.output.take().expect("checked solution stdout"),
-            ends.input,
-            self.solution_cap - self.solution_read,
-            self.queue_bytes,
-            self.queue_records,
-        );
+        let mut s_to_i = match self.output.take() {
+            Some(output) => Relay::new(
+                output,
+                ends.input,
+                self.solution_cap - self.solution_read,
+                self.queue_bytes,
+                self.queue_records,
+            ),
+            None => Relay::at_eof(
+                ends.input,
+                self.solution_cap - self.solution_read,
+                self.queue_bytes,
+                self.queue_records,
+            ),
+        };
         let mut i_to_s = Relay::new(
             ends.output,
             self.input.take().expect("checked solution stdin"),
@@ -199,6 +212,88 @@ impl Transport {
             .or(case.i_to_s.error.as_deref())
     }
 
+    pub(super) fn last_progress(&self, origin: Instant) -> Instant {
+        let last = self.active.as_ref().map_or(0, |case| {
+            [&case.s_to_i, &case.i_to_s]
+                .into_iter()
+                .map(|r| r.counters.last_forward_ns.load(Ordering::Acquire))
+                .max()
+                .unwrap_or(0)
+        });
+        origin + Duration::from_nanos(last)
+    }
+
+    pub(super) fn solution_bytes(&self) -> u64 {
+        self.solution_read
+            + self
+                .active
+                .as_ref()
+                .map_or(0, |case| case.s_to_i.stats.bytes_read)
+    }
+
+    pub(super) fn solution_exceeded(&self) -> bool {
+        self.solution_bytes() > self.solution_cap
+    }
+
+    pub(super) fn interactor_bytes(&self) -> u64 {
+        self.active
+            .as_ref()
+            .map_or(0, |case| case.i_to_s.stats.bytes_read)
+    }
+
+    pub(super) fn solution_output_eof(&self) -> bool {
+        self.output.is_none() && self.output_eof
+    }
+
+    pub(super) fn draining(&self) -> bool {
+        self.active.as_ref().is_some_and(|case| {
+            matches!(case.phase, Phase::Draining { .. } | Phase::Complete)
+                || (case.phase == Phase::Flushing
+                    && case.i_to_s.done()
+                    && case.i_to_s.stats.source_eof
+                    && case.i_to_s.stats.bytes_queued_at_end == 0)
+        })
+    }
+
+    /// Interrupted containment cannot safely drain the retained child read end.
+    /// Preserve available statistics and restore S's endpoints for teardown;
+    /// the caller must leave the boundary's unconsumed measurement unavailable.
+    pub(super) fn abort_case(&mut self) -> Option<(RelayStatistics, RelayStatistics)> {
+        let case = self.active.take()?;
+        let (output, _, s_to_i) = case.s_to_i.into_parts();
+        let (_, input, i_to_s) = case.i_to_s.into_parts();
+        self.output = output;
+        self.output_eof = s_to_i.source_eof;
+        self.input = input;
+        self.solution_read += s_to_i.bytes_read;
+        Some((s_to_i, i_to_s))
+    }
+
+    /// After closing S stdin, keep consuming its stdout while waiting for exit.
+    /// This prevents a final write from blocking exit and enforces the same
+    /// whole-session cap. There is no subsequent case to receive these bytes.
+    pub(super) async fn drain_solution(&mut self) -> io::Result<()> {
+        if self.active.is_some() {
+            return Err(invalid("cannot finalize an active persistent relay"));
+        }
+        let Some(output) = &mut self.output else {
+            return std::future::pending().await;
+        };
+        let mut buffer = [0; 64 * 1024];
+        match output.read_chunk(&mut buffer).await {
+            crate::supervisor::ReadResult::Data(bytes) => self.solution_read += bytes as u64,
+            crate::supervisor::ReadResult::Eof => {
+                self.output.take();
+                self.output_eof = true;
+            }
+            crate::supervisor::ReadResult::Failed(error) => {
+                self.output.take();
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     /// One cancellation-safe relay operation, or the boundary deadline. A
     /// caller may select this against root readiness, deadlines and cancel.
     pub(super) async fn step(&mut self) -> io::Result<Step> {
@@ -259,6 +354,7 @@ impl Transport {
         let (output, _, s_to_i) = case.s_to_i.into_parts();
         let (_, input, i_to_s) = case.i_to_s.into_parts();
         self.output = output;
+        self.output_eof = s_to_i.source_eof;
         self.input = input;
         self.solution_read = self
             .solution_read

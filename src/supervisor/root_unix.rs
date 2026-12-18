@@ -1461,6 +1461,12 @@ impl Root {
         self.outcome().timing.create_end
     }
 
+    /// Persistent case accounting ends at observation, before waited CPU
+    /// accounting or containment cleanup can suspend the observer.
+    pub(in crate::supervisor) fn session_exit_observed(&self) -> Option<Instant> {
+        self.outcome.as_ref().unwrap().timing.exit_observed
+    }
+
     pub(in crate::supervisor) fn playback_start(&mut self, events: super::EventSender) -> Instant {
         self.captures.as_ref().unwrap().set_events(Some(events));
         self.outcome().timing.create_end

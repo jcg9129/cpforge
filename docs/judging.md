@@ -401,9 +401,9 @@ The `persistent` boolean in `[check.interactive]` defaults to `false`.
 `true` requires `mode = "relay"` and `checking = "interactor"`; file I/O
 and run-twice remain incompatible. Configuration and aggregate limit planning
 are available, but persistent test execution still refuses before creating a
-job directory. The supervisor's lifecycle state machine and boundary transport
-are implemented; the shared solution process driver and engine integration
-remain pending. Ordinary
+job directory. The supervisor's lifecycle state machine, boundary transport
+and Unix process driver are implemented; engine judging/publication integration
+and driver compilation/runtime verification remain pending. Ordinary
 fresh sessions and interactor-side playback remain available. See
 [configuration §9.1.1](contracts/config.md#911-keys).
 

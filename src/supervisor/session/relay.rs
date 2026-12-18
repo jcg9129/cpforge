@@ -89,6 +89,22 @@ impl Relay {
         bytes: usize,
         records: usize,
     ) -> Self {
+        Self::with_source(Some(source), destination, cap, bytes, records)
+    }
+    /// A shared S may already have exited zero. Later interactors still see
+    /// its EOF, without recreating a solution or inventing output bytes.
+    pub fn at_eof(destination: Sender, cap: u64, bytes: usize, records: usize) -> Self {
+        let mut relay = Self::with_source(None, destination, cap, bytes, records);
+        relay.stats.source_eof = true;
+        relay
+    }
+    fn with_source(
+        source: Option<ParentReader>,
+        destination: Sender,
+        cap: u64,
+        bytes: usize,
+        records: usize,
+    ) -> Self {
         Self {
             #[cfg(all(
                 feature = "storage-test-hooks",
@@ -100,7 +116,7 @@ impl Relay {
             origin: Instant::now(),
             #[cfg(debug_assertions)]
             pause_after: None,
-            source: Some(source),
+            source,
             destination: Some(destination),
             queue: VecDeque::new(),
             prefix: 0,

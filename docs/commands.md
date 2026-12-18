@@ -1493,8 +1493,9 @@ is no `{run}` placeholder or persistent process shared between passes.
 `[check.interactive] persistent` now accepts a boolean, default `false`.
 `true` requires relay mode and interactor-only judging. Persistent test
 execution remains gated before a job directory is created while the shared
-solution process driver and engine integration are pending. The supervisor's
-admission/attribution state machine and boundary transport are in place
+solution's engine integration and publication are pending. The supervisor's
+admission/attribution state machine, boundary transport and Unix process
+driver are in place; driver compilation/runtime verification is pending
 ([execution §9a.1](contracts/execution.md#9a1-persistent-session-lifecycle)).
 Stress, `cmd` with `for_each_test`, and
 solution-side playback refuse persistent sessions (7); `test --jobs N`

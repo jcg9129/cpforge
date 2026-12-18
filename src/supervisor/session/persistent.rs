@@ -1,23 +1,21 @@
 //! Supervisor support for a solution shared by several interactors.
 //!
 //! Budget planning is portable and read-only. The Unix transport retains S's
-//! endpoints across case boundaries; process ownership and judging remain the
-//! responsibility of the coordinator. Persistent job admission stays gated
-//! until that coordinator and the engine's publication protocol are connected.
+//! endpoints across case boundaries. The Unix driver owns the shared root and
+//! per-case roots; the engine supplies judge results before further admission.
+//! Job admission stays gated until engine publication is connected.
 use std::fmt;
 
 mod lifecycle;
 pub use lifecycle::{CaseDisposition, CaseState, Coordinator, EndReason, State, TransitionError};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "S2b process coordinator integration is still gated"
-    )
-)]
 mod transport;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod driver;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use driver::{CaseExecution, Driver, Outcome, SessionCase, Spec};
 
 const DIALOGUE_CAP: u64 = 64 * 1024 * 1024;
 

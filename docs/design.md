@@ -836,7 +836,9 @@ The former schema-freeze wording, run-id/build-id identity, shared-build
 prohibition and deferred-feature refusals conflicted with the approved
 scope; this amendment replaces them. No contract choice remains open for
 these five features. Implementation and review remain separate work;
-persistent-session protocol remains deferred. Interactor-side playback is
+persistent job publication remains gated: its Unix supervisor driver is present,
+but engine integration and driver compilation/runtime verification are pending
+(execution §9a.1). Interactor-side playback is
 supported by the later schema-2 amendment (report §4.17).
 
 Additional decisions: name **cpforge**, command `cpf`; default

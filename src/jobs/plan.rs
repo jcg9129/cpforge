@@ -157,8 +157,8 @@ pub fn validate_test_plan(
     hooks: usize,
     output_file: bool,
 ) -> Result<PlanBounds, PlanError> {
-    // S2b lifecycle/transport components exist, but the shared-root process
-    // driver and engine publication are not connected. Keep admission closed:
+    // S2b's shared-root supervisor driver exists, but engine judging and
+    // publication are not connected. Keep admission closed:
     // a persistent declaration must never launch one solution per test.
     if check.is_some_and(CheckConfig::persistent) {
         let settings = check

@@ -2516,27 +2516,50 @@ allowance and idle watchdog restart for each case. S keeps one session seed;
 each interactor gets its own seed. Reruns preserve recorded membership order
 and seeds; a selector creates a new shorter session.
 
-**Implementation checkpoint (S2b continuation 2):** budget planning,
-the portable `persistent::Coordinator` state machine, and the Unix
-case-boundary transport are implemented. The transport owns endpoints and
-bounded relay queues without background tasks. It exposes separate root-exit,
-confirmed-containment, flushing and drain transitions; the process driver
-must continue polling it during cleanup and enforce the allowance.
+**Implementation checkpoint (S2b continuation 3):** budget planning,
+the portable `persistent::Coordinator` state machine, the Unix case-boundary
+transport and the Unix `persistent::Driver` process owner are implemented.
+The driver uses the job's creation thread and ordinary root admission,
+capture, limit installation and transferred-cleanup paths. It starts S once,
+starts fresh I roots in order, and polls the bounded relay transport while
+I's containment cleanup runs under its allowance. There are no detached
+relay tasks. A naturally exited S retains its EOF for later interactors;
+its buffered final stdout is drained concurrently with S cleanup and checked
+against the aggregate cap.
+
+`Driver::run_next` returns after a case boundary; the engine must extract
+the ordinary interactor judge result, append validation/authority facts and
+call `judged` before admitting another case. `Driver::supervise` services S
+while caller-owned staging/extraction runs, retaining attribution to the
+preceding boundary. `finish` closes S stdin and applies the peer allowance,
+then returns one shared S run record, per-case I run records, case facts,
+transport measurements and the finalized admission/attribution state. These
+case facts describe participation in a shared root and cannot be passed to
+the fresh-pair reducer as independent sessions. Per-case resource-delta
+sampling/publication still needs integration.
+
 The retained child read end stays blocking while I runs, and close-on-exec.
 Only after confirmed containment and closing its sole parent writer does it
 become nonblocking for the final bounded drain. A lingering writer or more
 unread bytes than were forwarded is an error, never a blocking reactor read.
 
-The OS process driver, per-case supervision and engine publication are not
-connected yet, and persistent execution still refuses before job creation.
-The lifecycle unit tests cover attribution/admission, and transport unit
-tests cover endpoint reuse, unread/queued bytes, cutoff ordering, aggregate
-stdout caps and cancellation-safe polling. These are component tests, not
-end-to-end persistent job tests. Shared execution/report/fsck members,
-seed/rerun integration, format-3 transcripts/playback, UI/human output and
-their remaining contracts and end-to-end coverage are still pending. The
-planning gate must remain until those execution/report paths can publish a
-consistent job. Ordinary format-2 pair sessions are unchanged.
+The driver is exported by the supervisor but is not connected to the engine's
+judge extraction, execution/spec publication, verdict publication or
+`not_run{session_ended}` report mapping. Persistent execution still refuses
+before job creation. New driver component tests exercise one S pid across
+three cases, aggregate budgets, rejection, unconsumed output, crash attribution,
+final nonzero exit, per-case wall/idle limits, cancellation and descendant
+cleanup; a storage-hook test covers bounded cleanup transfer. These Rust
+tests were added without a local build in continuation 3; compilation and
+runtime verification remain pending. Existing lifecycle/transport tests also
+remain component coverage, not end-to-end persistent job tests.
+
+Next: wire the driver into the engine and publication protocol; add per-case S
+resource deltas, recorded seeds/rerun membership, schema-2 shared session
+executions and report/fsck validation, format-3 transcripts/interactor playback,
+UI/human output, their remaining contracts and end-to-end tests. The planning
+gate must remain until those execution/report paths can publish a consistent
+job. Ordinary format-2 pair sessions are unchanged.
 
 ## 9b. Transcript format and playback
 

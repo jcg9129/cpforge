@@ -1331,9 +1331,10 @@ interactor starts fresh. `[problem] kind = "multi-case"` remains unsupported.
 
 **S2b implementation boundary:** the boolean, cross-field validation,
 command restrictions and checked aggregate budget planning are implemented.
-The supervisor also has the portable admission/attribution state machine and
-Unix case-boundary transport (execution §9a.1). The OS process driver and engine
-publication integration are pending; these components do not start a job.
+The supervisor also has the portable admission/attribution state machine,
+Unix case-boundary transport and shared-root process driver (execution §9a.1).
+Engine judging/publication integration and driver compilation/runtime
+verification are pending; these components do not yet start a persistent job.
 Shared-process execution is still gated at planning (7, "persistent session
 execution is not implemented yet"). This gate prevents the existing
 per-test pair executor from interpreting `persistent = true` as independent
