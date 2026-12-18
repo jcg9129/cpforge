@@ -16,6 +16,26 @@ fn runtime(body: impl std::future::Future<Output = ()>) {
         });
 }
 
+fn isolated(name: &str, body: impl FnOnce()) {
+    // Concurrent spawns may inherit even CLOEXEC descriptors until exec. A
+    // child briefly holding a read end masks EPIPE; a writer delays EOF.
+    const CHILD: &str = "CPF_PERSISTENT_TRANSPORT_CHILD";
+    if std::env::var_os(CHILD).as_deref() == Some(std::ffi::OsStr::new(name)) {
+        body();
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--test-threads=1", "--nocapture"])
+        .env(CHILD, name)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+}
+
 fn program() -> ProgramSpec {
     ProgramSpec {
         program: PathBuf::new(),
@@ -229,68 +249,53 @@ fn cleanup_and_flush_are_prerequisites_of_the_window() {
 
 #[test]
 fn solution_cap_is_shared_and_discarding_does_not_hide_excess() {
-    // The boundary drain requires EOF after closing our writer. Other tests
-    // spawn processes in parallel, which can briefly inherit that descriptor
-    // before exec closes CLOEXEC handles. Keep this EOF assertion isolated.
-    const CHILD: &str = "CPF_PERSISTENT_TRANSPORT_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "supervisor::session::persistent::transport::tests::solution_cap_is_shared_and_discarding_does_not_hide_excess",
-                "--test-threads=1",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-            "{output:?}"
-        );
-        return;
-    }
-    runtime(async {
-        let mut solution = program();
-        let mut transport = Transport::wire(&mut solution, 3, 1024, 16).unwrap();
-        let (_s_input, mut s_output) = child_ends(solution);
-        for (index, bytes) in [b"ab".as_slice(), b"cd".as_slice()].into_iter().enumerate() {
-            let mut interactor = program();
-            let ends = InteractorEnds::wire(&mut interactor).unwrap();
-            let (i_input, i_output) = child_ends(interactor);
-            transport.start_case(ends, 1024, Instant::now()).unwrap();
-            drop(i_input);
-            drop(i_output);
-            transport.interactor_exited().unwrap();
-            let mut remaining = bytes;
-            while !remaining.is_empty() {
-                match s_output.write(remaining) {
-                    Ok(0) => panic!("solution feeder made no progress"),
-                    Ok(written) => remaining = &remaining[written..],
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        // The feeder shares the runtime with the pipe reader.
-                        // Drive it to free capacity before retrying the write.
+    isolated(
+        "supervisor::session::persistent::transport::tests::solution_cap_is_shared_and_discarding_does_not_hide_excess",
+        || {
+            runtime(async {
+                let mut solution = program();
+                let mut transport = Transport::wire(&mut solution, 3, 1024, 16).unwrap();
+                let (_s_input, mut s_output) = child_ends(solution);
+                for (index, bytes) in [b"ab".as_slice(), b"cd".as_slice()].into_iter().enumerate() {
+                    let mut interactor = program();
+                    let ends = InteractorEnds::wire(&mut interactor).unwrap();
+                    let (i_input, i_output) = child_ends(interactor);
+                    transport.start_case(ends, 1024, Instant::now()).unwrap();
+                    drop(i_input);
+                    drop(i_output);
+                    transport.interactor_exited().unwrap();
+                    let mut remaining = bytes;
+                    while !remaining.is_empty() {
+                        match s_output.write(remaining) {
+                            Ok(0) => panic!("solution feeder made no progress"),
+                            Ok(written) => remaining = &remaining[written..],
+                            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                                continue;
+                            }
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                                // The feeder shares the runtime with the pipe reader.
+                                // Drive it to free capacity before retrying the write.
+                                transport.step().await.unwrap();
+                            }
+                            Err(error) => panic!("solution feeder: {error}"),
+                        }
+                    }
+                    while transport.active.as_ref().unwrap().s_to_i.stats.bytes_read < 2 {
                         transport.step().await.unwrap();
                     }
-                    Err(error) => panic!("solution feeder: {error}"),
+                    assert_eq!(transport.exceeded(), [index == 1, false]);
+                    transport.containment_gone(Cleanup::Confirmed).unwrap();
+                    while transport.step().await.unwrap() != Step::BoundaryComplete {}
+                    let outcome = transport.finish_case().unwrap();
+                    assert_eq!(outcome.unconsumed, 2);
+                    assert_eq!(outcome.s_to_i.discarded_over_cap, u64::from(index == 1));
                 }
-            }
-            while transport.active.as_ref().unwrap().s_to_i.stats.bytes_read < 2 {
-                transport.step().await.unwrap();
-            }
-            assert_eq!(transport.exceeded(), [index == 1, false]);
-            transport.containment_gone(Cleanup::Confirmed).unwrap();
-            while transport.step().await.unwrap() != Step::BoundaryComplete {}
-            let outcome = transport.finish_case().unwrap();
-            assert_eq!(outcome.unconsumed, 2);
-            assert_eq!(outcome.s_to_i.discarded_over_cap, u64::from(index == 1));
-        }
-        let mut interactor = program();
-        let ends = InteractorEnds::wire(&mut interactor).unwrap();
-        assert!(transport.start_case(ends, 1024, Instant::now()).is_err());
-    });
+                let mut interactor = program();
+                let ends = InteractorEnds::wire(&mut interactor).unwrap();
+                assert!(transport.start_case(ends, 1024, Instant::now()).is_err());
+            })
+        },
+    );
 }
 
 #[test]
@@ -321,30 +326,61 @@ fn solution_stdout_eof_before_boundary_does_not_lose_unread_pipe_evidence() {
 
 #[test]
 fn broken_solution_input_cannot_complete_the_interactor_flush() {
-    runtime(async {
-        let mut solution = program();
-        let mut transport = Transport::wire(&mut solution, 1024, 1024, 16).unwrap();
-        let (s_input, _s_output) = child_ends(solution);
-        let mut interactor = program();
-        let ends = InteractorEnds::wire(&mut interactor).unwrap();
-        let (i_input, mut i_output) = child_ends(interactor);
-        transport.start_case(ends, 1024, Instant::now()).unwrap();
-        drop(s_input);
-        i_output.write_all(b"final").unwrap();
-        drop(i_output);
-        drop(i_input);
-        transport.interactor_exited().unwrap();
-        transport.containment_gone(Cleanup::Confirmed).unwrap();
-        while !transport.active.as_ref().unwrap().i_to_s.done() {
-            transport.step().await.unwrap();
-        }
-        let error = transport.step().await.unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
-        // EPIPE is peer evidence; the driver reconciles S's actual exit before
-        // deriving its verdict, rather than inventing a transport I/O failure.
-        assert_eq!(transport.error(), None);
-        assert!(transport.finish_case().is_err());
-    });
+    isolated(
+        "supervisor::session::persistent::transport::tests::broken_solution_input_cannot_complete_the_interactor_flush",
+        || {
+            runtime(async {
+                for during_cleanup in [false, true] {
+                    let mut solution = program();
+                    let mut transport = Transport::wire(&mut solution, 1024, 1024, 16).unwrap();
+                    let (s_input, _s_output) = child_ends(solution);
+                    let mut interactor = program();
+                    let ends = InteractorEnds::wire(&mut interactor).unwrap();
+                    let (i_input, mut i_output) = child_ends(interactor);
+                    transport.start_case(ends, 1024, Instant::now()).unwrap();
+                    // This is S's sole stdin read end. With no concurrent forks in this
+                    // isolated process, the next nonempty relay write must get EPIPE.
+                    drop(s_input);
+                    i_output.write_all(b"final").unwrap();
+                    drop(i_output);
+                    drop(i_input);
+                    transport.interactor_exited().unwrap();
+                    if during_cleanup {
+                        while !transport.active.as_ref().unwrap().i_to_s.done() {
+                            assert_eq!(transport.step().await.unwrap(), Step::Progress);
+                        }
+                        assert!(!transport.draining());
+                        assert!(transport.finish_case().is_err());
+                    }
+                    transport.containment_gone(Cleanup::Confirmed).unwrap();
+                    let error = loop {
+                        match transport.step().await {
+                            Ok(Step::Progress) => {}
+                            Ok(Step::BoundaryComplete) => {
+                                panic!("broken S stdin completed I's flush")
+                            }
+                            Err(error) => break error,
+                        }
+                    };
+                    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+                    let relay = &transport.active.as_ref().unwrap().i_to_s;
+                    assert_eq!(relay.stats.final_state, RelayState::SinkGone);
+                    assert_eq!(relay.stats.bytes_forwarded, 0);
+                    assert_eq!(relay.stats.bytes_queued_at_end, 5);
+                    assert!(!transport.draining());
+                    // Observing the error cannot consume it and allow a later boundary.
+                    assert_eq!(
+                        transport.step().await.unwrap_err().kind(),
+                        io::ErrorKind::BrokenPipe
+                    );
+                    // EPIPE is peer evidence; the driver reconciles S's actual exit before
+                    // deriving its verdict, rather than inventing a transport I/O failure.
+                    assert_eq!(transport.error(), None);
+                    assert!(transport.finish_case().is_err());
+                }
+            })
+        },
+    );
 }
 
 #[test]

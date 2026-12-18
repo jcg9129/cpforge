@@ -6,7 +6,7 @@
 //! become unconsumed, and I's final output can still reach S. An external
 //! allowance bounds cleanup and flushing. The 50 ms timer starts only once
 //! containment is gone and I's output has reached S.
-use super::super::{RelayStatistics, relay::Relay};
+use super::super::{RelayState, RelayStatistics, relay::Relay};
 use crate::supervisor::{
     Cleanup, OutputSpec, ParentReader, ProgramSpec, StdinSpec, stdout_pipe, sys,
 };
@@ -262,6 +262,7 @@ impl Transport {
             matches!(case.phase, Phase::Draining { .. } | Phase::Complete)
                 || (case.phase == Phase::Flushing
                     && case.i_to_s.done()
+                    && case.i_to_s.stats.final_state != RelayState::SinkGone
                     && case.i_to_s.stats.source_eof
                     && case.i_to_s.stats.bytes_queued_at_end == 0)
         })
@@ -314,7 +315,12 @@ impl Transport {
             .as_mut()
             .ok_or_else(|| invalid("no active case"))?;
         if case.phase == Phase::Flushing && case.i_to_s.done() {
-            if !case.i_to_s.stats.source_eof || case.i_to_s.stats.bytes_queued_at_end != 0 {
+            // A broken S input remains terminal peer evidence, including when
+            // observed during I cleanup. EOF cannot make that flush succeed.
+            if case.i_to_s.stats.final_state == RelayState::SinkGone
+                || !case.i_to_s.stats.source_eof
+                || case.i_to_s.stats.bytes_queued_at_end != 0
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::BrokenPipe,
                     "interactor output could not be delivered to the persistent solution",

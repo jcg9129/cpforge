@@ -133,11 +133,15 @@ fn three_cases_reuse_one_pid_and_aggregate_cpu_and_stderr_budgets() {
             ]);
         }
         spec.solution.args.push("echo".into());
+        // Darwin currently refuses CpuTime limits (E §4.2); requesting one
+        // would test a failed start rather than shared-root reuse. Portable
+        // budget-planning tests still verify CPU aggregation on every host.
+        #[cfg(target_os = "linux")]
         for case in &mut spec.cases {
             case.budget.cpu_seconds = Some(2);
         }
         let mut driver = Driver::start(spec).await;
-        let pid = driver.solution_pid().unwrap();
+        let pid = driver.solution_pid().expect("start must publish S's pid");
         let mut identity = None;
         for position in 0..3 {
             assert!(driver.run_next().await);
@@ -188,6 +192,7 @@ fn three_cases_reuse_one_pid_and_aggregate_cpu_and_stderr_budgets() {
         assert_eq!(solution.status, s::Termination::Exited { code: 0 });
         assert_eq!(solution.stderr.as_ref().unwrap().observed, 1500);
         assert!(solution.stderr.as_ref().unwrap().exceeded_at.is_none());
+        #[cfg(target_os = "linux")]
         assert!(
             solution
                 .limits

@@ -500,7 +500,11 @@ fn interrupted_validators_settle_their_admitted_records_without_admitting_the_in
                     let validator = &value["executions"][validator_index];
                     assert_eq!(validator["run"], format!("r{validator_index:05}"));
                     assert_eq!(validator["coverage"]["kind"], "started");
-                    assert_eq!(validator["class"]["kind"], "cancelled");
+                    // Report §4.5: ordinary finalized executions carry their
+                    // class in the summary; the fallback class stays null.
+                    assert_eq!(validator["summary"]["class"]["kind"], "cancelled");
+                    assert!(validator["class"].is_null());
+                    assert!(validator["invariant"].is_null());
                     for name in ["spec", "record"] {
                         assert!(validator[name]["error"].is_null(), "{value}");
                         assert!(
