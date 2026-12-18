@@ -61,6 +61,7 @@ fn spec(solution: &[&str], count: usize) -> Spec {
         resources: None,
         cases: (0..count)
             .map(|_| SessionCase {
+                transcript: None,
                 interactor: program(&["pingpong:1"]),
                 resources: None,
                 budget: CaseBudget {
@@ -520,5 +521,54 @@ fn session_cap_stops_solution_without_abandoning_bounded_judge_extraction() {
         let outcome = driver.finish().await;
         assert_eq!(disposition(&outcome, 0), Some(CaseDisposition::Rejected));
         assert_eq!(outcome.lifecycle.not_run(1), Some(EndReason::SessionEnded));
+    });
+}
+
+#[test]
+fn each_case_records_a_complete_format_three_trace_while_solution_stays_alive() {
+    runtime(async {
+        use crate::supervisor::session::playback::{Evidence, SourceError, VerifiedTranscript};
+        let directory = Directory::new();
+        let mut spec = spec(&[], 3);
+        for (position, case) in spec.cases.iter_mut().enumerate() {
+            case.transcript = Some((directory.0.join(format!("case-{position}")), 7));
+            spec.solution
+                .args
+                .extend(["read-exactly:1".into(), "write:stdout:1".into()]);
+        }
+        spec.solution.args.push("echo".into());
+        let mut driver = Driver::start(spec).await;
+        for position in 0..3 {
+            assert!(driver.run_next().await);
+            let case = &driver.cases()[position];
+            assert!(matches!(
+                case.transcript.status,
+                super::super::super::TranscriptStatus::Complete
+            ));
+            let path = directory.0.join(format!("case-{position}"));
+            let source = VerifiedTranscript::open_interactor(&path, &Evidence::default()).unwrap();
+            assert_eq!(source.persistent(), Some((7, position as u32, 0)));
+            assert!(matches!(
+                VerifiedTranscript::open(&path, &Evidence::default()),
+                Err(SourceError::Ineligible(_))
+            ));
+            let meta: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path.join("meta.json")).unwrap()).unwrap();
+            assert_eq!(meta["s_read"], "1");
+            assert_eq!(meta["i_read"], "1");
+            assert!(
+                !case
+                    .record
+                    .events()
+                    .iter()
+                    .any(|e| matches!(e.fact, Fact::RootExited { role: Role::S, .. }))
+            );
+            accepted(&mut driver);
+        }
+        let outcome = driver.finish().await;
+        assert_eq!(
+            root(outcome.solution.as_ref().unwrap()).status,
+            s::Termination::Exited { code: 0 }
+        );
     });
 }

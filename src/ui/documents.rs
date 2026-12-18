@@ -202,6 +202,7 @@ impl Run {
 
 #[derive(Clone, Debug)]
 pub struct Test {
+    pub position: Option<String>,
     pub session: Option<Box<super::transcript::Session>>,
     pub id: String,
     pub group: String,
@@ -290,7 +291,15 @@ impl Report {
                 })
                 .collect::<Vec<_>>()
                 .join("; ");
+            let position = v["sessions"].as_array().and_then(|sessions| {
+                sessions.iter().find_map(|session| {
+                    let members = session["tests"].as_array()?;
+                    let position = members.iter().position(|id| id == &t["id"])?;
+                    Some(format!("{}/{}", position + 1, members.len()))
+                })
+            });
             result.tests.push(Test {
+                position,
                 session: super::transcript::Session::from_report(t, &run, v),
                 id: text(&t["id"])?.into(),
                 group: group.into(),

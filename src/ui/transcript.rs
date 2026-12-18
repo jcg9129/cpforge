@@ -1,4 +1,4 @@
-//! Contract-only transcript presentation models and bounded format-2 reader.
+//! Contract-only transcript presentation models and bounded format-2/3 reader.
 use std::io::Read;
 use std::path::{Component, Path};
 
@@ -13,6 +13,7 @@ const FILE_CAP: usize = 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct Session {
+    pub persistent: bool,
     pub dir: Option<String>,
     pub status: String,
     pub header: String,
@@ -32,6 +33,18 @@ impl Session {
                 .and_then(|index| report["executions"].get(index))
                 .and_then(|execution| execution["run"].as_str())
                 .map(|run| format!("{run}/transcript"));
+        }
+        if let Some(p) = test["session"].get("persistent").filter(|p| !p.is_null()) {
+            if let (Some(index), Some(position)) = (p["session"].as_u64(), p["position"].as_u64()) {
+                if let Some(count) = report["sessions"]
+                    .get(index as usize)
+                    .and_then(|s| s["tests"].as_array())
+                    .map(Vec::len)
+                {
+                    session.header =
+                        format!("case {}/{} | {}", position + 1, count, session.header);
+                }
+            }
         }
         Some(session)
     }
@@ -60,6 +73,7 @@ impl Session {
             .map(|fact| fmt::exit("", &fact["status"].to_string()))
             .unwrap_or_else(|| "-".into());
         Some(Box::new(Self {
+            persistent: !session["persistent"].is_null(),
             dir: transcript["dir"].as_str().map(str::to_owned),
             status: if status == "gapped" {
                 format!(
@@ -295,7 +309,8 @@ impl Data {
     }
     fn parse_records(&mut self, meta: &[u8], events: &[u8]) -> doc::Result<()> {
         let meta = read::read_json(meta).map_err(|e| e.to_string())?;
-        if meta["schema"] != 2 {
+        let persistent = meta["schema"] == 3;
+        if meta["schema"] != 2 && !persistent {
             return Err("unknown transcript format; diagnostic excerpt unavailable".into());
         }
         if !matches!(meta["mode"].as_str(), Some("session" | "playback"))
@@ -323,6 +338,18 @@ impl Data {
             }
             fields.push("side");
         }
+        if persistent {
+            fields.push("persistent");
+            let p = &meta["persistent"];
+            if meta["mode"] != "session"
+                || p.as_object().is_none_or(|o| o.len() != 2)
+                || ["session", "position"]
+                    .iter()
+                    .any(|key| read::read_u32(&p[key]).is_err())
+            {
+                return Err("invalid persistent transcript metadata".into());
+            }
+        }
         if meta.as_object().is_none_or(|o| o.len() != fields.len())
             || fields.iter().any(|key| meta.get(key).is_none())
         {
@@ -344,7 +371,10 @@ impl Data {
                 return Err("invalid transcript SHA-256".into());
             }
         }
-        let mut transport = Transport::default();
+        let mut transport = Transport {
+            persistent,
+            ..Transport::default()
+        };
         for line in events.split_inclusive(|b| *b == b'\n') {
             if line.len() > 512 || !line.ends_with(b"\n") {
                 return Err(
@@ -392,6 +422,8 @@ impl Data {
         let exits_complete = if meta["mode"] == "playback" {
             let side = usize::from(meta["side"] == "interactor");
             transport.exited[side] && !transport.exited[1 - side]
+        } else if persistent {
+            transport.exited[1] && transport.boundary
         } else {
             transport.exited.into_iter().all(|v| v)
         };
@@ -441,6 +473,8 @@ fn number(value: &Value, key: &str) -> doc::Result<u64> {
 
 #[derive(Default)]
 struct Transport {
+    persistent: bool,
+    boundary: bool,
     seq: u64,
     records: u64,
     at: u64,
@@ -453,6 +487,9 @@ struct Transport {
 }
 impl Transport {
     fn record(&mut self, value: &Value, raw: &[Vec<u8>; 2]) -> doc::Result<Row> {
+        if self.boundary {
+            return Err("transcript event follows persistent boundary".into());
+        }
         let seq = number(value, "seq")?;
         let at = number(value, "at_us")?;
         if seq != self.seq || at < self.at {
@@ -480,6 +517,7 @@ impl Transport {
             "forward" => &["offset", "bytes", "s_observed", "s_delivered"],
             "eof" => &["offset"],
             "close" => &["offset", "reason", "s_observed", "s_delivered"],
+            "boundary" if self.persistent => &["offset", "unconsumed", "s_observed", "s_delivered"],
             "write_failed" => &["offset", "os_error"],
             "root_exit" => &["side", "termination"],
             "gap" => &["first", "last", "records", "bytes"],
@@ -526,7 +564,7 @@ impl Transport {
             return Ok(row);
         }
         row.offset = number(value, "offset")?;
-        if matches!(kind, "forward" | "close") {
+        if matches!(kind, "forward" | "close" | "boundary") {
             let observed = number(value, "s_observed")?;
             let delivered = number(value, "s_delivered")?;
             if !self.gapped && (observed != self.read[0] || delivered != self.forwarded[0]) {
@@ -571,9 +609,28 @@ impl Transport {
                 self.eof[d] = true;
                 row.kind = Kind::Marker("EOF".into());
             }
+            "boundary" => {
+                let unconsumed = number(value, "unconsumed")?;
+                if d != 0
+                    || self.boundary
+                    || !self.gapped
+                        && (self.closed[0]
+                            || !self.closed[1]
+                            || !self.exited[1]
+                            || row.offset != self.forwarded[0]
+                            || unconsumed > self.read[0]
+                            || unconsumed < self.read[0] - self.forwarded[0])
+                {
+                    return Err("invalid persistent boundary".into());
+                }
+                self.boundary = true;
+                self.closed[0] = true;
+                row.kind = Kind::Marker(format!("boundary | {unconsumed} unconsumed bytes"));
+            }
             "close" => {
                 let reason = doc::text(doc::member(value, "reason")?)?;
-                if !matches!(reason, "eof" | "peer_exit" | "broken_pipe" | "teardown")
+                if (self.persistent && d == 0)
+                    || !matches!(reason, "eof" | "peer_exit" | "broken_pipe" | "teardown")
                     || !self.gapped
                         && (self.closed[d]
                             || row.offset != self.forwarded[d]

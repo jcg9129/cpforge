@@ -1506,12 +1506,18 @@ previously unstarted I draws a fresh seed only if it starts. Persistence and
 seed declaration changes refuse before job creation; an unavailable required
 S seed refuses (8). Reruns publish neither facts nor after-test hooks.
 
-Implementation checkpoint: native engine/CLI/fsck regression tests are added
-but have not been compiled or executed locally. Format-3 recording and
-interactor-side playback of persistent cases, human output and UI integration
-remain pending. Persistent case reports currently mark transcript recording
-failed without creating artifacts. Ordinary format-2 sessions/playback remain
-available. See [configuration §9.1.1](contracts/config.md#911-keys).
+Persistent failures retain a format-3 transcript for the failed case. Use
+`cpf interactor-test --replay-transcript <job>/<test-id-or-interactor-run-id>`
+(with optional `--eager`) to replay that case against a fresh current
+interactor. Its stdin closes at the recorded case boundary. Solution playback
+is unavailable because a case depends on earlier cases; changing the current
+configuration does not make a persistent source eligible.
+
+Human output starts with `persistent session: n cases`, prints each verdict,
+and prints the shared solution's resources once. History and the per-case
+transcript view show `k/n`; transcript playback keys `P`/`E` use the interactor.
+Active Live position integration and native engine/CLI/UI verification remain
+pending. See [configuration §9.1.1](contracts/config.md#911-keys).
 
 ```
 cpf test --replay-transcript <job>/<test-id-or-run-id> [--replay-binaries] [--eager]

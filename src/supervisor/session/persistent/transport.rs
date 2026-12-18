@@ -167,6 +167,18 @@ impl Transport {
         Ok(())
     }
 
+    pub(super) fn record(&mut self, directions: [Option<super::super::transcript::Direction>; 2]) {
+        let case = self.active.as_mut().expect("active transcript case");
+        let [s, i] = directions;
+        case.s_to_i.transcript = s;
+        case.i_to_s.transcript = i;
+        if case.s_to_i.stats.source_eof {
+            if let Some(direction) = &case.s_to_i.transcript {
+                direction.observed(&[]);
+            }
+        }
+    }
+
     pub(super) fn interactor_exited(&mut self) -> io::Result<()> {
         let case = self
             .active

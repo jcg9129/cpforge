@@ -2495,7 +2495,7 @@ terminal `boundary{unconsumed}` instead of S→I EOF (E §9b.1). Interactor-side
 playback starts a fresh I and closes its stdin at the boundary. Solution-side
 playback is refused because the case depends on earlier cases.
 
-**Implementation checkpoint (continuation 6):** CLI admission, shared
+**Implementation checkpoint (continuation 7):** CLI admission, shared
 execution publication and interrupted validator settlement are implemented.
 A validator cancelled during subordinate teardown keeps its physical record
 without replacing S's attributed failure with a job cancellation. Engine
@@ -2508,12 +2508,15 @@ I generates its seed only if newly admitted. If every I was prevented, S's
 verified retained spec supplies its recorded seed. These changes add no wire
 members or sizing rows.
 
-Rust compilation and native engine/CLI verification have not been run locally
-because builds are prohibited. The offline wire/size oracle and ownership
-audit pass. Format-3 recording and interactor playback of persistent cases,
-including their CLI regression, plus human/UI integration remain pending.
-Persistent reports explicitly mark the transcript failed and retain no
-transcript artifact until recording is implemented.
+Format-3 case recording, interactor-side playback and its CLI regression are
+implemented. Report transcript formats are 3 for retained persistent cases,
+2 for fresh sessions and new diagnostic playback traces, and null after
+removal. Existing report status/path bounds are unchanged. Human output
+prints the header, each test verdict (including `NOT RUN  session ended`),
+and one shared S resource summary. History and transcript views display the
+case position; active Live rows still need membership/position integration.
+Rust compilation and native engine/CLI/UI verification remain required under
+the no-build constraint.
 
 ## 5. Exit statuses
 
@@ -3928,6 +3931,7 @@ row allows it. Ids cite the design's normative statements one by one.
 | J-P15 | retention of a failed session: mode `interactor+checker`, the interactor accepting and the follow-up checker rejecting (WA); the same problem with a passing test | failed test: the job's frozen input and answer, `<interactor run>/judge/tout`, `judge/report` of both the interactor and the checker run, and the stderr captures of both are present after the job, each byte-equal to what the judges received or wrote; passing test: `tout` and the transcript removed (`transcript.kind` `removed`), both reports kept |
 | J-P16 | session record: interactor with `seed = "env"`, `solution_seed = "env"`, a declared asset, mode `relay` | the persisted `spec.json` of the solution and of the interactor execution holds its effective argv and environment, with `CPF_SEED_INTERACTOR` and `CPF_SEED_SOLUTION` equal to `session.seeds`, and its digest equals `executions[].spec.digest`; `executions[].program` names each resolved executable; the asset's bytes are covered by `roles[].capture.content_sha256`; the frozen answer's hash in the job's input manifest equals the test answer's SHA-256; `session.mode` and `session.deadlines` equal the configured values |
 | J-P17 | `cpf interactor-test` undecided: a `good` solution whose every test is `unchecked{checking_unverified}` (interactor cleanup `unverified`, injected); a `bad` solution whose tests are all `unchecked` the same way; a `good` solution whose job ends `checker_failed`, listed before two other solutions | 4; 4; 5, and the two later solutions are never admitted (no job directory for them) |
+| J-P18 | persistent case-2 WA, positive boundary count, final nonzero S exit; paced/eager interactor replay; switch current config to fresh | failed case retains complete format-3 metadata/boundary; passing prefixes remove transcripts; replay matches the fresh I including its judge result; solution playback refuses (7) for test ids and the shared S run |
 
 ### 9.7 Stress
 
@@ -4820,6 +4824,7 @@ nullability; it extends, rather than replaces, the preceding lists:
 | Persistent sessions | `sessions[]` {index, solution, tests, ended_by?, unconsumed}; shared `session{session}` execution role |
 | Persistent test | shared `solution`; `session.persistent` {session, position, unconsumed, s_cpu_us?, s_wall_us?}; `not_run.reason` adds `session_ended` |
 | Interactive target | required `persistent: bool`, after mode; false for ordinary jobs |
+| Persistent transcript | existing status object with `format: 3`; per-case path; no new report members or size rows |
 
 No other document's schema number changes. Schema-1 Replay has neither
 new member; schema-2-only members/enum values in schema 1 are rejected.

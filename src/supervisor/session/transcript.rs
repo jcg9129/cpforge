@@ -158,6 +158,7 @@ impl Sequencer {
         self.closed.into_iter().all(|v| v)
             && match self.mode {
                 TranscriptMode::Session => self.exited[0] && self.exited[1],
+                TranscriptMode::Persistent { .. } => self.exited[1],
                 TranscriptMode::Playback => self.exited[0],
                 TranscriptMode::PlaybackInteractor => self.exited[1],
             }
@@ -314,6 +315,12 @@ impl Direction {
         if state.closed[self.index] {
             return;
         }
+        // The persistent S direction terminates at the measured boundary,
+        // even when S reaches EOF or I closes its input earlier.
+        if self.index == 0 && matches!(state.mode, TranscriptMode::Persistent { .. }) {
+            close();
+            return;
+        }
         let fields = vec![
             ("offset", u(state.forwarded[self.index])),
             ("reason", s(reason)),
@@ -424,11 +431,18 @@ impl Worker {
         }
         let digest = |index: usize| s(format!("{:x}", self.hashes[index].clone().finalize()));
         let mut meta = obj([
-            ("schema", n(2)),
+            (
+                "schema",
+                n(if matches!(self.mode, TranscriptMode::Persistent { .. }) {
+                    3
+                } else {
+                    2
+                }),
+            ),
             (
                 "mode",
                 s(match self.mode {
-                    TranscriptMode::Session => "session",
+                    TranscriptMode::Session | TranscriptMode::Persistent { .. } => "session",
                     TranscriptMode::Playback | TranscriptMode::PlaybackInteractor => "playback",
                 }),
             ),
@@ -449,6 +463,17 @@ impl Worker {
         if self.mode == TranscriptMode::PlaybackInteractor {
             if let crate::report::wire::value::Value::Object(fields) = &mut meta {
                 fields.insert(2, ("side", s("interactor")));
+            }
+        }
+        if let TranscriptMode::Persistent { session, position } = self.mode {
+            if let Value::Object(fields) = &mut meta {
+                fields.insert(
+                    2,
+                    (
+                        "persistent",
+                        obj([("session", n(session)), ("position", n(position))]),
+                    ),
+                );
             }
         }
         let meta = encode(&meta);
@@ -615,6 +640,17 @@ impl Writer {
         ];
         state.event_for(role.index(), None, "root_exit", fields, &[]);
         state.exited[role.index()] = true;
+    }
+    pub fn boundary(&self, unconsumed: u64) {
+        let mut state = self.shared.lock().unwrap();
+        let fields = vec![
+            ("offset", u(state.forwarded[0])),
+            ("unconsumed", u(unconsumed)),
+            ("s_observed", u(state.read[0])),
+            ("s_delivered", u(state.forwarded[0])),
+        ];
+        state.closed[0] = true;
+        state.event(Some(0), "boundary", fields, &[]);
     }
     pub fn record_events(&mut self, record: &SessionRecord) {
         for event in record.events().iter().skip(self.event_cursor) {

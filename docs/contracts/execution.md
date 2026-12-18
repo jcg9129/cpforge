@@ -2596,12 +2596,16 @@ solutions, pre-admission refusals, fsck and recorded-seed reruns. These Rust
 tests have been added but not compiled or executed locally; no local build
 was performed. The offline wire/size oracle and process-ownership audit pass.
 
-The current adapter explicitly reports failed transcript status without a
-transcript artifact. Next: format-3 recording and interactor-side playback of
-persistent cases (including their CLI acceptance test), then human output and
-UI integration. Native compilation and Linux/macOS runtime verification of
-all engine and CLI cases remain required. Ordinary format-2 sessions remain
-available.
+Continuation 7 adds per-case format-3 recording through the existing bounded
+nonblocking sequencer and disk worker. A case reserves the existing transcript
+bound before I admission; after the worker joins, measurement settles the
+reservation to retained bytes. S remains supervised during writer finalization
+and retention measurement. Passing cases remove the directory and release
+its retained bytes. Interrupted transcript finalization or an incomplete
+boundary leaves a failed or gapped trace, never a complete playback source. Native compilation and
+Linux/macOS runtime verification remain required; no local build was run.
+Human output and History/transcript views are implemented; active Live rows
+still need membership/position integration.
 
 ## 9b. Transcript format and playback
 
@@ -2676,7 +2680,10 @@ schema-2 job session and its zero-based case position. Each I run owns one
 transcript directory; all offsets, timestamps and S observation/delivery
 counters restart for that case. S's root is shared, so the trace requires
 Ik's root-exit event and I→S closure, and records an S exit only when actually
-observed in that case. It never fabricates an S exit for a live shared root.
+observed before that case's terminal boundary. It never fabricates an S exit
+for a live shared root. I→S `close{reason: eof}` closes that case's logical
+direction after its queued output has reached S; the shared physical S stdin
+remains open for the next interactor.
 
 At case end, S→I ends with `boundary`, carrying `offset`, `s_observed`,
 `s_delivered` as for `close`, and `unconsumed: u64`. It closes that direction
@@ -2689,9 +2696,11 @@ Passing cases delete their transcripts under the existing retention policy.
 Format-2 readers refuse format 3. The interactor-side reader accepts it,
 feeds only successful S→I prefixes, and closes the fresh I's stdin at
 `boundary`. Solution-side playback of a persistent case is unavailable:
-a case depends on earlier cases (C §9.1.1). Format-3 writing, playback and
-transcript UI support are still pending at the continuation-4 checkpoint;
-this paragraph specifies their required codec, not current availability.
+a case depends on earlier cases (C §9.1.1). Interactor playback still writes
+a format-2 diagnostic playback trace: its actual input close is `close{eof}`
+after feeding the recorded successful prefixes. The source's format-3 files
+are frozen without alteration. UI transcript selection and display are per
+case; playback keys use the current interactor for persistent cases.
 
 ### 9b.2 Playback lifecycle
 

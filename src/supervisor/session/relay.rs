@@ -240,6 +240,11 @@ impl Relay {
                     "teardown"
                 });
             }
+            if self.keep_destination_at_eof && self.stats.source_eof {
+                if let Some(transcript) = &self.transcript {
+                    transcript.close("eof", || {});
+                }
+            }
             self.transition(if self.stats.source_eof {
                 RelayState::HalfClosed
             } else {

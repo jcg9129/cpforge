@@ -365,3 +365,101 @@ fn rerun_recovers_the_shared_seed_when_the_first_validator_prevented_all_cases()
         8,
     );
 }
+
+#[test]
+fn format_three_is_retained_per_failed_case_and_replays_the_interactor() {
+    for (solution, scenarios, failed) in [
+        ("persistent", ["accepted", "wa", "accepted"], 1),
+        ("persistent-extra", ["accepted"; 3], 0),
+        ("persistent-final-nonzero", ["accepted"; 3], 2),
+    ] {
+        let f = fixture(solution, &scenarios);
+        let source = f.report(1, &[]);
+        for (position, test) in source["tests"].as_array().unwrap().iter().enumerate() {
+            if position < failed {
+                assert_eq!(test["session"]["transcript"]["kind"], "removed");
+                let index = test["judges"][0]["execution"].as_u64().unwrap() as usize;
+                assert!(!f.run_path(&source, index).join("transcript").exists());
+            }
+        }
+        let test = &source["tests"][failed];
+        assert_eq!(
+            test["session"]["transcript"]["kind"], "complete",
+            "{source}"
+        );
+        assert_eq!(test["session"]["transcript"]["format"], 3);
+        let path = f
+            .path(source["job"]["dir"].as_str().unwrap())
+            .join(test["session"]["transcript"]["dir"].as_str().unwrap());
+        let meta: Value =
+            wire::read::read_json(&fs::read(path.join("meta.json")).unwrap()).unwrap();
+        assert_eq!(meta["schema"], 3);
+        assert_eq!(
+            meta["persistent"],
+            serde_json::json!({"session":0,"position":failed})
+        );
+        assert_eq!(meta["complete"], true);
+        let events = fs::read(path.join("events.jsonl")).unwrap();
+        let boundary = wire::read::read_json(
+            events
+                .split(|b| *b == b'\n')
+                .filter(|line| !line.is_empty())
+                .last()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(boundary["kind"], "boundary");
+        assert_eq!(
+            boundary["unconsumed"],
+            test["session"]["persistent"]["unconsumed"]
+        );
+        for eager in [false, true] {
+            let (replay, _) = super::interactor_playback::replay(
+                &f,
+                &source,
+                test["id"].as_str().unwrap(),
+                eager,
+                0,
+            );
+            assert_eq!(replay["replay"]["outcome"], "matched");
+            assert_eq!(replay["replay"]["judge"]["matches"], true);
+        }
+        let output = f.run(&["fsck"], &[]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    }
+}
+
+#[test]
+fn human_persistent_output_names_members_and_prints_the_shared_summary_once() {
+    let f = fixture("persistent", &["accepted", "wa", "accepted"]);
+    let output = f.run(&["test"], &[]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        text.matches("persistent session: 3 cases").count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("a  OK"), "{text}");
+    assert!(text.contains("b  WA"), "{text}");
+    assert!(text.contains("c  NOT RUN  session ended"), "{text}");
+    assert_eq!(text.matches("shared solution:").count(), 1, "{text}");
+}
+
+#[test]
+fn solution_playback_refuses_a_persistent_source_after_configuration_becomes_fresh() {
+    let f = fixture("persistent", &["accepted", "wa", "accepted"]);
+    let source = f.report(1, &[]);
+    let problem = fs::read_to_string(f.path("problems/A/problem.toml")).unwrap();
+    f.write(
+        "problems/A/problem.toml",
+        &problem.replace("persistent = true", "persistent = false"),
+    );
+    for suffix in ["b", "c", "r00000"] {
+        let selector = format!("{}/{suffix}", source["job"]["id"].as_str().unwrap());
+        rerun::refuse(&f, &["test", "--replay-transcript", &selector, "--json"], 7);
+        assert!(fs::read_to_string(f.path("stderr")).unwrap().contains(
+            "solution playback is unavailable for persistent sessions: a case depends on earlier cases"
+        ));
+    }
+}

@@ -501,3 +501,95 @@ fn output_outcomes_and_termination_comparison_are_independent() {
         2 * (1024 * 1024 + (65_536 + 64 + 1) * 512) + 1024
     );
 }
+
+fn persistent_fixture() -> Value {
+    serde_json::from_slice(include_bytes!(
+        "../../../report/wire/fixtures/persistent_transcript_vectors.json"
+    ))
+    .unwrap()
+}
+fn read_interactor(files: &[Vec<u8>; 4]) -> Result<VerifiedTranscript, SourceError> {
+    let [meta, events, solution, interactor] = files;
+    VerifiedTranscript::read_interactor(
+        [
+            &mut meta.as_slice(),
+            &mut events.as_slice(),
+            &mut solution.as_slice(),
+            &mut interactor.as_slice(),
+        ],
+        &Evidence::default(),
+    )
+}
+
+#[test]
+fn persistent_case_replays_only_the_fresh_interactor_and_closes_at_boundary() {
+    let files = files(&mut persistent_fixture());
+    assert!(matches!(
+        read(&files, &Evidence::default()),
+        Err(SourceError::Ineligible(_))
+    ));
+    let source = Arc::new(read_interactor(&files).unwrap());
+    assert_eq!(source.side(), Side::Interactor);
+    assert_eq!(source.persistent(), Some((0, 1, 4)));
+    assert_eq!(source.close_reason, "boundary");
+    assert_eq!(
+        source.recorded_termination(),
+        Termination::Exited { code: 0 }
+    );
+    let mut playback = Playback::new(source, false);
+    assert_eq!(playback.feed(), Feed::Wait);
+    playback.observe(b"UVWX");
+    assert_eq!(playback.feed(), Feed::Bytes(b"ab"));
+    playback.advance(2).unwrap();
+    assert_eq!(playback.feed(), Feed::Bytes(b"c"));
+    playback.advance(1).unwrap();
+    assert_eq!(playback.feed(), Feed::Close);
+    playback.close();
+    assert!(
+        playback
+            .finish(Termination::Exited { code: 0 })
+            .successful()
+    );
+}
+
+#[test]
+fn persistent_reader_rejects_missing_duplicate_misdirected_and_inconsistent_boundaries() {
+    for mutation in 0..9 {
+        let mut vector = persistent_fixture();
+        let events = vector["events"].as_array_mut().unwrap();
+        match mutation {
+            0 => {
+                events.pop();
+            }
+            1 => {
+                events.push(events.last().unwrap().clone());
+            }
+            2 => events.last_mut().unwrap()["direction"] = "i_to_s".into(),
+            3 => events.last_mut().unwrap()["unconsumed"] = "2".into(),
+            4 => events.last_mut().unwrap()["unconsumed"] = "7".into(),
+            5 => events.last_mut().unwrap()["offset"] = "4".into(),
+            6 => events.last_mut().unwrap()["s_observed"] = "5".into(),
+            7 => {
+                events.remove(9);
+            }
+            8 => {
+                events.remove(7);
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            read_interactor(&files(&mut vector)).is_err(),
+            "mutation {mutation}"
+        );
+    }
+    for persistent in [
+        json!(null),
+        json!({"session": 0}),
+        json!({"session": "0", "position": 1}),
+        json!({"session": 0, "position": 1, "extra": 0}),
+    ] {
+        let mut vector = persistent_fixture();
+        vector["meta"]["persistent"] = persistent;
+        assert!(read_interactor(&files(&mut vector)).is_err());
+    }
+}

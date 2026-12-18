@@ -268,6 +268,7 @@ fn retained_files_load_from_interactor_run_and_reads_obey_total_budget() {
         std::fs::write(directory.join(name), bytes).unwrap();
     }
     let session = Session {
+        persistent: false,
         dir: Some("r00001/transcript".into()),
         status: "complete".into(),
         header: String::new(),
@@ -879,4 +880,61 @@ fn schema_two_interactor_playback_is_labelled_in_history_and_job_summary() {
     ))
     .unwrap();
     crate::ui::documents::Report::parse(&legacy).unwrap();
+}
+
+#[test]
+fn format_three_timeline_displays_a_case_boundary_without_a_solution_exit() {
+    let vector = read::read_json(include_bytes!(
+        "../report/wire/fixtures/persistent_transcript_vectors.json"
+    ))
+    .unwrap();
+    let raw = [b"abcdef".to_vec(), b"UVWX".to_vec()];
+    let (meta, events) = reseal(
+        &serde_json::to_vec(&vector["meta"]).unwrap(),
+        vector["events"].as_array().unwrap(),
+        &raw,
+    );
+    let data = Data::parse(&meta, &events, raw.clone(), false);
+    assert_valid(&data);
+    assert!(
+        matches!(&data.rows.last().unwrap().kind, Kind::Marker(s) if s == "boundary | 4 unconsumed bytes")
+    );
+    let mut legacy = read::read_json(&meta).unwrap();
+    legacy["schema"] = 2.into();
+    legacy.as_object_mut().unwrap().remove("persistent");
+    let data = Data::parse(&serde_json::to_vec(&legacy).unwrap(), &events, raw, false);
+    assert!(data.rows.iter().any(|r| matches!(r.kind, Kind::Error(_))));
+}
+
+#[test]
+fn persistent_history_shows_position_and_timeline_uses_interactor_playback() {
+    let value = read::read_json(include_bytes!(
+        "../report/wire/fixtures/persistent_report.json"
+    ))
+    .unwrap();
+    let report = Report::parse(&value).unwrap();
+    assert_eq!(report.tests[0].position.as_deref(), Some("1/1"));
+    assert!(
+        report.tests[0]
+            .session
+            .as_ref()
+            .unwrap()
+            .header
+            .contains("case 1/1")
+    );
+    for mode in ['P', 'E'] {
+        let mut state = timeline();
+        state.timeline.session.as_mut().unwrap().persistent = true;
+        let effects = press(&mut state, KeyCode::Char(mode));
+        let [Effect::Start(request)] = effects.as_slice() else {
+            panic!("{effects:?}")
+        };
+        assert_eq!(request.args[0], "interactor-test");
+        assert_eq!(request.args.iter().any(|arg| arg == "--eager"), mode == 'E');
+    }
+    let mut state = timeline();
+    state.timeline.session.as_mut().unwrap().persistent = true;
+    assert!(press(&mut state, KeyCode::Char('B')).is_empty());
+    assert!(!state.active);
+    assert!(state.note.contains("current-interactor playback"));
 }

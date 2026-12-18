@@ -1420,6 +1420,7 @@ async fn persistent_run(
         .iter()
         .enumerate()
         .map(|(position, scenario)| p::SessionCase {
+            transcript: None,
             interactor: connected(
                 job.dir.join(format!("i{position}")).join("cwd"),
                 &["judge", "interactor", scenario],

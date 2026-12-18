@@ -5,7 +5,13 @@ fn original(f: &Fixture) -> Value {
     f.language("echo", "wa", "accepted", "");
     f.report(1, &[])
 }
-fn replay(f: &Fixture, source: &Value, suffix: &str, eager: bool, code: i32) -> (Value, Output) {
+pub(super) fn replay(
+    f: &Fixture,
+    source: &Value,
+    suffix: &str,
+    eager: bool,
+    code: i32,
+) -> (Value, Output) {
     let selector = format!("{}/{suffix}", source["job"]["id"].as_str().unwrap());
     let mut args = vec![
         "interactor-test",

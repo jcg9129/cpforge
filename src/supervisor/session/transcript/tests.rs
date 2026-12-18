@@ -330,3 +330,47 @@ fn interactor_playback_completes_with_only_the_interactor_exit() {
     s.shared.lock().unwrap().mode = TranscriptMode::Session;
     assert!(!s.shared.lock().unwrap().complete());
 }
+
+#[test]
+fn persistent_boundary_closes_the_case_without_closing_the_shared_solution() {
+    let ([s, i], receiver) = transport(32);
+    s.shared.lock().unwrap().mode = TranscriptMode::Persistent {
+        session: 0,
+        position: 1,
+    };
+    s.read(b"abcdef");
+    i.read(b"UVWX");
+    s.write(|| Ok(3)).unwrap();
+    i.write(|| Ok(4)).unwrap();
+    i.eof();
+    i.close("eof", || {});
+    root(
+        &i,
+        Role::I,
+        crate::supervisor::Termination::Exited { code: 0 },
+    );
+    // An ordinary close may close a physical endpoint, but cannot replace the
+    // measured persistent terminal event in the transcript.
+    s.close("eof", || {});
+    assert!(!s.shared.lock().unwrap().closed[0]);
+    let writer = Writer {
+        handle: None,
+        shared: s.shared.clone(),
+        final_record: Arc::new(OnceLock::new()),
+        shutdown: Arc::new(Shutdown::default()),
+        event_cursor: 0,
+    };
+    writer.boundary(4);
+    assert!(s.shared.lock().unwrap().complete());
+    let events: Vec<_> = receiver.try_iter().map(event).collect();
+    let boundary = events.last().unwrap();
+    assert_eq!(boundary["kind"], "boundary");
+    assert_eq!(boundary["unconsumed"], "4");
+    assert_eq!(boundary["offset"], "3");
+    assert_eq!(boundary["s_observed"], "6");
+    assert!(
+        !events
+            .iter()
+            .any(|e| e["kind"] == "close" && e["direction"] == "s_to_i")
+    );
+}

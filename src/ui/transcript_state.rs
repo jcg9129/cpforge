@@ -325,12 +325,21 @@ pub fn key(state: &mut State, code: KeyCode) -> Option<Vec<Effect>> {
             if !state.active && !state.busy && timeline.saved_report.is_none() =>
         {
             let problem = timeline.source_problem.clone();
-            let request = playback_request(
+            let persistent = timeline.session.as_ref().is_some_and(|s| s.persistent);
+            if persistent && mode == 'B' {
+                state.note = "Persistent cases support current-interactor playback (P or E)".into();
+                state.dirty = true;
+                return Some(Vec::new());
+            }
+            let mut request = playback_request(
                 problem.clone(),
                 &timeline.source_job,
                 &timeline.source_test,
                 mode,
             );
+            if persistent {
+                request.args[0] = "interactor-test".into();
+            }
             timeline.saved_report = state.reports.get(&problem).cloned();
             state.keep_test = Some(timeline.source_test.clone());
             timeline.awaiting_playback = true;

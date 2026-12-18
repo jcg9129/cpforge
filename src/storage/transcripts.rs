@@ -142,6 +142,11 @@ pub fn load_test_side(
             "source must be an interactive test job of this problem",
         ));
     }
+    if side == Side::Solution && report["target"]["check"]["interactive"]["persistent"] == true {
+        return Err(ineligible(
+            "solution playback is unavailable for persistent sessions: a case depends on earlier cases",
+        ));
+    }
     let tests = report["tests"]
         .as_array()
         .ok_or_else(|| workspace("missing source tests"))?;
@@ -201,14 +206,24 @@ pub fn load_test_side(
         ));
     }
     let session = wire::read::read_session(&occurrence["session"]).map_err(workspace)?;
+    if side == Side::Solution && session.persistent.is_some() {
+        return Err(ineligible(
+            "solution playback is unavailable for persistent sessions: a case depends on earlier cases",
+        ));
+    }
     if !failed(&session.verdict) {
         return Err(ineligible("source is not a retained failed test session"));
     }
     let path = match &session.transcript {
         r::SessionTranscript::Complete {
-            format: Some(2),
+            format: Some(format),
             dir,
-        } if session.mode == r::InteractiveMode::Relay => dir,
+        } if session.mode == r::InteractiveMode::Relay
+            && (*format == 2
+                || (*format == 3 && side == Side::Interactor && session.persistent.is_some())) =>
+        {
+            dir
+        }
         _ => {
             return Err(ineligible(
                 "source has no complete format-2 session transcript",
@@ -233,6 +248,16 @@ pub fn load_test_side(
             .and_then(|index| executions.get(index))
             .ok_or_else(|| workspace("missing session execution"))?;
         let role = if side == 0 { "test" } else { "interactor" };
+        if side == 0 && session.persistent.is_some() {
+            let p = session.persistent.as_ref().unwrap();
+            if execution["role"]["kind"] != "session" || execution["role"]["session"] != p.session {
+                return Err(workspace(
+                    "solution does not belong to the persistent session",
+                ));
+            }
+            // S can exit in a later case; this trace records only local evidence.
+            continue;
+        }
         if execution["role"]["kind"] != role || execution["role"]["test"] != occurrence["id"] {
             return Err(workspace(
                 "execution does not belong to the selected session",
@@ -262,12 +287,28 @@ pub fn load_test_side(
         }
         evidence.termination[side] = Some(status);
     }
-    if evidence.termination.iter().any(Option::is_none) {
+    if evidence.termination[1].is_none()
+        || (session.persistent.is_none() && evidence.termination[0].is_none())
+    {
         return Err(ineligible(
             "source has no preserved termination evidence for both roots",
         ));
     }
-    let transcript = VerifiedTranscript::open(&path, &evidence)?;
+    let transcript = if side == Side::Interactor {
+        VerifiedTranscript::open_interactor(&path, &evidence)?
+    } else {
+        VerifiedTranscript::open(&path, &evidence)?
+    };
+    if transcript.persistent()
+        != session
+            .persistent
+            .as_ref()
+            .map(|p| (p.session, p.position, p.unconsumed))
+    {
+        return Err(workspace(
+            "transcript disagrees with persistent session participation",
+        ));
+    }
     let interactor = if side == Side::Interactor {
         let id = &candidates[selected].test;
         let repeated = candidates[..selected].iter().any(|c| &c.test == id);
@@ -322,11 +363,7 @@ pub fn load_test_side(
     } else {
         None
     };
-    let transcript = Arc::new(if side == Side::Interactor {
-        transcript.for_interactor()?
-    } else {
-        transcript
-    });
+    let transcript = Arc::new(transcript);
     let selected = &candidates[selected];
     Ok(Box::new(Source {
         interactor,

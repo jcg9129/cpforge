@@ -28,6 +28,8 @@ const TICK: Duration = Duration::from_millis(10);
 
 #[derive(Debug)]
 pub struct SessionCase {
+    /// Case-local transcript directory and shared session index.
+    pub transcript: Option<(std::path::PathBuf, u32)>,
     pub interactor: s::ProgramSpec,
     pub resources: Option<SessionResources>,
     pub budget: CaseBudget,
@@ -62,6 +64,7 @@ pub struct CaseExecution {
     pub interactor_to_solution: Option<RelayStatistics>,
     /// Absent if containment/flush could not be completed reliably.
     pub unconsumed: Option<u64>,
+    pub transcript: super::super::TranscriptOutcome,
     /// Evidence with no ordinary nonzero/limit witness (e.g. closed S stdin).
     pub solution_error: Option<BoundedText>,
     /// S deltas from I admission through the next I admission or S exit.
@@ -121,6 +124,7 @@ pub struct Driver {
     solution_stderr_kill: bool,
     interactor_stderr_kill: bool,
     transport: Option<Transport>,
+    transcript_writer: Option<super::super::transcript::Writer>,
     cases: Vec<CaseExecution>,
     unstarted_interactor: Option<RunRecord>,
     lifecycle: Coordinator,
@@ -188,6 +192,7 @@ impl Driver {
             solution_stderr_kill: matches!(&spec.solution.stderr, s::OutputSpec::Capture(p) if p.on_exceed == s::Exceed::Kill),
             interactor_stderr_kill: false,
             transport: None,
+            transcript_writer: None,
             cases: Vec::new(),
             unstarted_interactor: None,
             lifecycle: Coordinator::new(count),
@@ -430,6 +435,42 @@ impl Driver {
     /// and supply its judge result before calling again. Evidence can revise
     /// the preceding case during preparation; it is finalized only at admission.
     pub async fn run_next(&mut self) -> bool {
+        let admitted = self.run_next_inner().await;
+        if let Some(mut writer) = self.transcript_writer.take() {
+            let case = self.cases.last().expect("recorded case");
+            writer.record_events(&case.record);
+            if let Some(unconsumed) = case.unconsumed {
+                writer.boundary(unconsumed);
+            }
+            // S remains live during disk finalization. Keep its limits and
+            // cancellation under the same supervision as APPES extraction.
+            let transcript = self
+                .wait(
+                    writer.finish(Instant::now() + super::super::TRANSCRIPT_FINALIZE),
+                    false,
+                )
+                .await
+                .unwrap_or_else(|| super::super::TranscriptOutcome {
+                    status: super::super::TranscriptStatus::Failed {
+                        error: BoundedText::new("transcript finalization interrupted"),
+                        at_offset: 0,
+                    },
+                    dropped_bytes: 0,
+                    excerpt: true,
+                    directions: std::array::from_fn(|_| {
+                        super::super::TranscriptStatistics::default()
+                    }),
+                });
+            let case = self.cases.last_mut().expect("recorded case");
+            case.transcript = transcript;
+            if let RunRecord::Started(root) = &mut case.interactor {
+                root.transcript = Some(Box::new(case.transcript.clone()));
+            }
+        }
+        admitted
+    }
+
+    async fn run_next_inner(&mut self) -> bool {
         self.reconcile().await;
         if self.lifecycle.next_position().is_none() {
             return false;
@@ -445,12 +486,17 @@ impl Driver {
                 creator.prepare(&cancel, move || {
                     let _enter = runtime.enter();
                     let ends = InteractorEnds::wire(&mut case.interactor)?;
-                    Ok::<_, std::io::Error>((case, ends))
+                    let files = case
+                        .transcript
+                        .as_ref()
+                        .map(|(path, _)| s::sys::TranscriptFiles::create(path))
+                        .transpose()?;
+                    Ok::<_, std::io::Error>((case, ends, files))
                 }),
                 true,
             )
             .await;
-        let (case, ends) = match wiring {
+        let (case, ends, transcript_files) = match wiring {
             Some(Ok(Ok(wiring))) => wiring,
             Some(Ok(Err(error))) => {
                 self.interactor_failed(s::NotStarted::Setup(error));
@@ -546,6 +592,7 @@ impl Driver {
             solution_to_interactor: None,
             interactor_to_solution: None,
             unconsumed: None,
+            transcript: super::super::TranscriptOutcome::inactive(super::super::SessionMode::Relay),
             solution_error: None,
             solution_cpu_us: None,
             solution_wall: None,
@@ -558,6 +605,20 @@ impl Driver {
         {
             self.infrastructure(InfrastructureKind::Transport, &error.to_string());
         }
+        if let Some(files) = transcript_files {
+            let (writer, directions) = super::super::transcript::Writer::start(
+                files,
+                origin,
+                self.idle,
+                super::super::TranscriptMode::Persistent {
+                    session: case.transcript.expect("transcript identity").1,
+                    position: position as u32,
+                },
+                &super::super::TranscriptTestOptions::default(),
+            );
+            self.transport.as_mut().unwrap().record(directions);
+            self.transcript_writer = Some(writer);
+        }
         let mut i_stopped = false;
         loop {
             let exited = observe(
@@ -568,6 +629,9 @@ impl Driver {
             )
             .await;
             if exited {
+                if let Some(writer) = &mut self.transcript_writer {
+                    writer.record_events(&self.cases.last().unwrap().record);
+                }
                 self.case_deadline = None;
                 self.reconcile().await;
                 self.lifecycle

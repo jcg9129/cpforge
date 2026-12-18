@@ -24,6 +24,7 @@ pub enum SessionMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TranscriptMode {
     Session,
+    Persistent { session: u32, position: u32 },
     Playback,
     PlaybackInteractor,
 }
@@ -312,10 +313,13 @@ pub struct TranscriptOutcome {
 }
 impl TranscriptOutcome {
     pub(crate) fn report(&self, dir: &str) -> crate::report::SessionTranscript {
+        self.report_format(dir, 2)
+    }
+    pub(crate) fn report_format(&self, dir: &str, format: u32) -> crate::report::SessionTranscript {
         use crate::report::SessionTranscript as T;
         match &self.status {
             TranscriptStatus::Complete => T::Complete {
-                format: Some(2),
+                format: Some(format),
                 dir: dir.into(),
             },
             TranscriptStatus::Gapped => {
@@ -330,7 +334,7 @@ impl TranscriptOutcome {
                     )
                 });
                 T::Gapped {
-                    format: Some(2),
+                    format: Some(format),
                     dir: dir.into(),
                     gaps: ranges,
                     dropped_records: records,
@@ -338,12 +342,12 @@ impl TranscriptOutcome {
                 }
             }
             TranscriptStatus::Failed { error, at_offset } => T::Failed {
-                format: Some(2),
+                format: Some(format),
                 error: error.as_str().into(),
                 at_offset: *at_offset,
             },
             TranscriptStatus::Disabled => T::Failed {
-                format: Some(2),
+                format: Some(format),
                 error: "session did not start".into(),
                 at_offset: 0,
             },

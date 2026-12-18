@@ -838,7 +838,11 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             .saturating_sub(5 + numeric.len() + 3 + 8)
             .clamp(1, 8);
         let name_width = inner_width.saturating_sub(5 + numeric.len() + 3 + gauge_width);
-        let id = clipped_line(safe_line(&t.id), 0, name_width, theme);
+        let name = t
+            .position
+            .as_ref()
+            .map_or_else(|| t.id.clone(), |position| format!("{} {position}", t.id));
+        let id = clipped_line(safe_line(&name), 0, name_width, theme);
         let mut spans = vec![
             chip(if t.display == "WA" { "WA" } else { &t.verdict }, theme),
             Span::raw(format!(" {numeric} ")),
@@ -968,7 +972,12 @@ fn problem(state: &mut State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
     }
     let title = format!(
         " Detail | {} | [{}] ",
-        doc::clean(&test.id),
+        doc::clean(
+            &test
+                .position
+                .as_ref()
+                .map_or_else(|| test.id.clone(), |p| format!("{} {p}", test.id))
+        ),
         super::transcript_state::tab_name(state)
     );
     let reason = if test.reason.is_empty() {

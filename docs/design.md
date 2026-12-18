@@ -64,7 +64,10 @@ sandbox), redistributing statements, judge-equivalent timing.
    and two-pass run-twice. Their combined schema-1 contracts are configuration
    §§9.3–9.7 and report §4.16. Persistent multi-case configuration and checked
    budget planning are accepted; the shared driver, judge adapter and schema-2
-   membership codec, CLI admission and recorded-seed reruns are implemented; native verification, format-3 transcripts and human/UI remain pending (configuration §9.1.1). `cpf test --jobs N`
+   membership codec, CLI admission, recorded-seed reruns, format-3 recording and
+   interactor playback are implemented, along with human output and
+   History/transcript views. Active Live positions and native verification
+   remain pending (configuration §9.1.1). `cpf test --jobs N`
    opts into up to four concurrent test groups without changing schema 1.
 3. **TUI** over the same job API: problem navigation, tests, bounded logs,
    diff, cancellation, stress status.
@@ -839,11 +842,12 @@ these five features. Implementation and review remain separate work;
 persistent CLI admission and recorded-membership/seed reruns are implemented.
 Interrupted validators settle their admitted records under shared-S
 supervision. Engine and end-to-end CLI/fsck regression tests are present but
-have not been compiled or executed locally. Format-3 recording/playback and
-human/UI integration remain pending (execution §9a.1). Persistent case
-reports explicitly mark recording failed without creating artifacts until
-that work is complete. Ordinary format-2 interactor-side playback is
-supported by the schema-2 amendment (report §4.17).
+have not been compiled or executed locally. Persistent cases now record
+format-3 transcripts and support fresh-interactor playback (execution §9b.1).
+Human output prints session size, verdicts and shared resources once; History
+and transcript views show positions and per-case boundaries. Active Live
+membership/position integration remains pending. Ordinary format-2
+interactor-side playback is supported by the schema-2 amendment (report §4.17).
 
 Additional decisions: name **cpforge**, command `cpf`; default
 cleanup mode `trash`; float comparison methods configurable, integer answers

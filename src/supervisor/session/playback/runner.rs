@@ -330,7 +330,10 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
                 let reason = if state.playback.mismatch.is_some() {
                     "teardown"
                 } else {
-                    state.playback.source.close_reason
+                    match state.playback.source.close_reason {
+                        "boundary" => "eof",
+                        reason => reason,
+                    }
                 };
                 state.close(reason);
             }

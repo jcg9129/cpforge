@@ -1,5 +1,5 @@
-//! Bounded, strict format-2 reader. A verified value owns the exact source
-//! bytes, so subsequent freezing never reopens a prunable source job.
+//! Bounded format-2 reader and format-3 interactor playback reader. Verified
+//! values own the source bytes; freezing never reopens a prunable source job.
 use super::{Prefix, Side};
 use crate::report::wire::read::{read_json, read_u64};
 use crate::supervisor::Termination;
@@ -50,6 +50,8 @@ fn invalid(message: &str) -> SourceError {
 
 /// Available session evidence must agree with the ordered trace. Authoritative
 /// transcript status is checked by selection, before opening its payload files.
+/// A shared S may exit after this persistent trace has ended; only I needs a
+/// case-local exit. Any recorded S exit still has to agree with the evidence.
 #[derive(Clone, Debug, Default)]
 pub struct Evidence {
     pub termination: [Option<Termination>; 2],
@@ -60,6 +62,7 @@ pub struct Evidence {
 #[derive(Clone, Debug)]
 pub struct VerifiedTranscript {
     side: Side,
+    persistent: Option<(u32, u32, u64)>,
     other_termination: Termination,
     meta: Box<[u8]>,
     events: Box<[u8]>,
@@ -78,6 +81,16 @@ impl VerifiedTranscript {
     /// or a user-supplied arbitrary path. Its storage resolver checks ancestors;
     /// this reader checks the directory itself and all four regular files.
     pub fn open(directory: &Path, evidence: &Evidence) -> Result<Self, SourceError> {
+        Self::open_side(directory, evidence, false)
+    }
+    pub fn open_interactor(directory: &Path, evidence: &Evidence) -> Result<Self, SourceError> {
+        Self::open_side(directory, evidence, true)
+    }
+    fn open_side(
+        directory: &Path,
+        evidence: &Evidence,
+        interactor_side: bool,
+    ) -> Result<Self, SourceError> {
         let missing = |error: io::Error| {
             if error.kind() == io::ErrorKind::NotFound {
                 SourceError::Ineligible("transcript source is no longer retained")
@@ -98,17 +111,31 @@ impl VerifiedTranscript {
         let [meta, events, solution, interactor] = files.as_mut_slice() else {
             unreachable!("four transcript files")
         };
-        Self::read([meta, events, solution, interactor], evidence)
+        let readers: [&mut dyn Read; 4] = [meta, events, solution, interactor];
+        Self::read_side(readers, evidence, interactor_side)
     }
 
     pub fn read(readers: [&mut dyn Read; 4], evidence: &Evidence) -> Result<Self, SourceError> {
+        Self::read_side(readers, evidence, false)
+    }
+    pub fn read_interactor(
+        readers: [&mut dyn Read; 4],
+        evidence: &Evidence,
+    ) -> Result<Self, SourceError> {
+        Self::read_side(readers, evidence, true)
+    }
+    fn read_side(
+        readers: [&mut dyn Read; 4],
+        evidence: &Evidence,
+        interactor: bool,
+    ) -> Result<Self, SourceError> {
         let [meta, events, expected, input] = readers;
         let meta = bounded(meta, 1024)?;
         let value = json(&meta)?;
         let schema = member(&value, "schema")?
             .as_u64()
             .ok_or_else(|| invalid("invalid transcript schema"))?;
-        if schema != 2 {
+        if schema != 2 && !(schema == 3 && interactor) {
             return Err(SourceError::Ineligible(
                 "playback requires transcript format 2",
             ));
@@ -133,6 +160,20 @@ impl VerifiedTranscript {
             }
             fields.push("side");
         }
+        let persistent = if schema == 3 {
+            fields.push("persistent");
+            let p = member(&value, "persistent")?;
+            keys(p, &["session", "position"])?;
+            let index = |key| {
+                member(p, key)?
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| invalid("invalid persistent transcript index"))
+            };
+            Some((index("session")?, index("position")?))
+        } else {
+            None
+        };
         keys(&value, &fields)?;
         let mode = text(&value, "mode")?;
         if !matches!(mode, "session" | "playback") {
@@ -180,7 +221,10 @@ impl VerifiedTranscript {
         if read != [expected.len() as u64, input.len() as u64] {
             return Err(invalid("transcript raw lengths do not match meta"));
         }
-        let mut transport = Transport::default();
+        let mut transport = Transport {
+            persistent: persistent.is_some(),
+            ..Transport::default()
+        };
         let mut prefixes = Vec::new();
         let mut close_observed = None;
         let mut close_reason = None;
@@ -203,14 +247,18 @@ impl VerifiedTranscript {
             || transport.read != read
             || transport.forwarded != forwarded
             || !transport.closed.into_iter().all(|v| v)
-            || transport.termination.iter().any(Option::is_none)
+            || transport.termination[1].is_none()
+            || (persistent.is_none() && transport.termination[0].is_none())
+            || (persistent.is_some() && transport.boundary.is_none())
         {
             return Err(invalid(
                 "transcript final counters or terminal events do not match",
             ));
         }
         for (index, termination) in evidence.termination.iter().enumerate() {
-            if termination.is_some() && *termination != transport.termination[index]
+            if termination.is_some()
+                && *termination != transport.termination[index]
+                && !(persistent.is_some() && index == 0 && transport.termination[0].is_none())
                 || evidence.read[index].is_some_and(|v| v != read[index])
                 || evidence.forwarded[index].is_some_and(|v| v != forwarded[index])
             {
@@ -218,8 +266,15 @@ impl VerifiedTranscript {
             }
         }
         let digest = Sha256::digest(&meta).into();
-        Ok(Self {
+        let result = Self {
             side: Side::Solution,
+            persistent: persistent.map(|(session, position)| {
+                (
+                    session,
+                    position,
+                    transport.boundary.expect("validated boundary"),
+                )
+            }),
             other_termination: transport.termination[1].expect("validated interactor root exit"),
             meta,
             events,
@@ -228,10 +283,18 @@ impl VerifiedTranscript {
             prefixes,
             close_observed: close_observed.ok_or_else(|| invalid("missing input close"))?,
             close_reason: close_reason.expect("validated input close reason"),
-            termination: transport.termination[0].expect("validated solution root exit"),
+            termination: transport.termination[0].unwrap_or(Termination::Unknown),
             idle_us,
             digest,
-        })
+        };
+        if interactor {
+            result.for_interactor()
+        } else {
+            Ok(result)
+        }
+    }
+    pub fn persistent(&self) -> Option<(u32, u32, u64)> {
+        self.persistent
     }
     pub fn side(&self) -> Side {
         self.side
@@ -239,11 +302,17 @@ impl VerifiedTranscript {
     /// Mirror already verified ordered events; original file bytes and digest
     /// remain intact when this source is frozen into the new job.
     pub fn for_interactor(&self) -> Result<Self, SourceError> {
+        if self.side == Side::Interactor {
+            return Ok(self.clone());
+        }
         let mut mirrored = self.clone();
         mirrored.side = Side::Interactor;
         std::mem::swap(&mut mirrored.expected, &mut mirrored.input);
         std::mem::swap(&mut mirrored.termination, &mut mirrored.other_termination);
-        let mut transport = Transport::default();
+        let mut transport = Transport {
+            persistent: self.persistent.is_some(),
+            ..Transport::default()
+        };
         let mut prefixes = Vec::new();
         let mut close = None;
         let mut reason = None;
@@ -319,6 +388,8 @@ impl VerifiedTranscript {
 
 #[derive(Default)]
 struct Transport {
+    persistent: bool,
+    boundary: Option<u64>,
     seq: u64,
     at_us: u64,
     records: [u64; 2],
@@ -337,6 +408,9 @@ impl Transport {
         close_observed: &mut Option<u64>,
         close_reason: &mut Option<&'static str>,
     ) -> Result<(), SourceError> {
+        if self.boundary.is_some() {
+            return Err(invalid("transcript event follows persistent boundary"));
+        }
         let seq = number(event, "seq")?;
         let at_us = number(event, "at_us")?;
         if seq != self.seq || at_us < self.at_us {
@@ -358,6 +432,7 @@ impl Transport {
             "forward" => &["offset", "bytes", "s_observed", "s_delivered"],
             "eof" => &["offset"],
             "close" => &["offset", "reason", "s_observed", "s_delivered"],
+            "boundary" if self.persistent => &["offset", "unconsumed", "s_observed", "s_delivered"],
             "write_failed" => &["offset", "os_error"],
             "root_exit" => &["side", "termination"],
             "gap" => return Err(invalid("a complete transcript contains a gap")),
@@ -385,7 +460,7 @@ impl Transport {
         let index = direction.ok_or_else(|| invalid("transport event has no direction"))?;
         self.charge(index)?;
         let offset = number(event, "offset")?;
-        if matches!(kind, "forward" | "close")
+        if matches!(kind, "forward" | "close" | "boundary")
             && (number(event, "s_observed")? != self.read[0]
                 || number(event, "s_delivered")? != self.forwarded[0])
         {
@@ -429,9 +504,30 @@ impl Transport {
                 }
                 self.eof[index] = true;
             }
+            "boundary" => {
+                let unconsumed = number(event, "unconsumed")?;
+                if index != 0
+                    || self.boundary.is_some()
+                    || self.closed[0]
+                    || !self.closed[1]
+                    || self.termination[1].is_none()
+                    || offset != self.forwarded[0]
+                    || unconsumed > self.read[0]
+                    || unconsumed < self.read[0] - self.forwarded[0]
+                {
+                    return Err(invalid("invalid persistent boundary"));
+                }
+                self.boundary = Some(unconsumed);
+                self.closed[0] = true;
+                if output == 1 {
+                    *close_observed = Some(self.read[1]);
+                    *close_reason = Some("boundary");
+                }
+            }
             "close" => {
                 let reason = text(event, "reason")?;
-                if !matches!(reason, "eof" | "peer_exit" | "broken_pipe" | "teardown")
+                if (self.persistent && index == 0)
+                    || !matches!(reason, "eof" | "peer_exit" | "broken_pipe" | "teardown")
                     || self.closed[index]
                     || offset != self.forwarded[index]
                     || reason == "eof" && (!self.eof[index] || offset != self.read[index])

@@ -1329,7 +1329,7 @@ sessions: a case depends on earlier cases". `--jobs N` with `N > 1` is a
 usage error (2). Interactor-side playback remains eligible because each
 interactor starts fresh. `[problem] kind = "multi-case"` remains unsupported.
 
-**S2b implementation checkpoint (continuation 6):** persistent test and
+**S2b implementation checkpoint (continuation 7):** persistent test and
 interactor-test CLI admission is enabled. Shared-root execution, supervised
 APPES extraction, per-case S deltas, schema-2 membership readers/writers and
 spec/record publication are implemented. Interrupted validator preparation
@@ -1345,12 +1345,15 @@ If validation prevented every I, the bounded, digest-verified shared S spec
 supplies S's recorded seed. A required seed whose spec is unavailable refuses
 as a workspace error (8).
 
-Engine and CLI regression tests, including fsck, are present but have not
-been compiled or executed locally; local builds remain prohibited. The offline
-wire/size oracle and process-ownership audit pass. Format-3 recording and
-interactor playback of persistent cases, human output and UI integration
-remain pending. Persistent case reports explicitly carry a failed transcript
-status and create no transcript artifacts at this checkpoint. `false`
+Persistent cases record format-3 transcripts in each interactor's run
+directory, with session/position metadata and a measured terminal boundary
+(E §9b.1). Failed cases retain their transcript; passing cases remove it.
+Interactor-side playback accepts format 3 and closes the fresh I's stdin at
+the boundary. Solution-side playback refuses persistent sources even when
+the current configuration has changed to fresh sessions. Human output and
+History/transcript views are implemented. Active Live rows still need
+membership/position integration. Rust engine/CLI/UI tests are added but have
+not been compiled or run locally under the no-build constraint. `false`
 retains ordinary fresh sessions and format-2 playback.
 
 #### 9.1.2 Role specs and their stages

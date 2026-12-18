@@ -1411,6 +1411,9 @@ impl<'probe> Engine<'probe> {
                         interactor,
                     });
                 }
+                if let Some(progress) = &progress {
+                    progress.result(&format!("persistent session: {} cases", cases.len()));
+                }
                 let (members, results, session, warnings) = Box::pin(context.persistent_tests(
                     planned,
                     cases,
@@ -1429,6 +1432,20 @@ impl<'probe> Engine<'probe> {
                 details.warnings.extend(warnings);
                 executions.extend(members);
                 for test in &results {
+                    if let Some(progress) = &progress {
+                        progress.result(&format!(
+                            "{}  {}",
+                            test.frozen.id,
+                            report::render_label(&judging::display(
+                                test,
+                                &executions,
+                                comparator.as_ref().expect("test comparator"),
+                                ready.target.as_ref().expect("test target"),
+                                &config.report_config(),
+                                None,
+                            ))
+                        ));
+                    }
                     if let Some(report::TestVerdict::InternalError { invariant }) = test.verdict {
                         record_internal(
                             &cancel,
@@ -1437,6 +1454,36 @@ impl<'probe> Engine<'probe> {
                                 test: test.frozen.id.to_string(),
                             },
                         );
+                    }
+                }
+                if let Some(progress) = &progress {
+                    if let Some(ExecutionRecord::Started(root)) = executions
+                        .iter()
+                        .find(|e| matches!(e.plan.role, Role::Session { .. }))
+                        .and_then(|e| e.evidence.as_deref())
+                    {
+                        let wall = root.timing.wall.map_or_else(
+                            || "unavailable".into(),
+                            |d| format!("{} us", d.as_micros()),
+                        );
+                        let metric = |kind| {
+                            root.measurements
+                                .iter()
+                                .find(|m| m.kind == kind)
+                                .and_then(|m| m.value)
+                        };
+                        let cpu = metric(crate::supervisor::MetricKind::CpuTime)
+                            .map_or_else(|| "unavailable".into(), |n| format!("{n} us"));
+                        let memory = root
+                            .measurements
+                            .iter()
+                            .filter(|m| m.unit == crate::supervisor::Unit::Bytes)
+                            .filter_map(|m| m.value)
+                            .max()
+                            .map_or_else(|| "unavailable".into(), |n| format!("{n} bytes"));
+                        progress.result(&format!(
+                            "shared solution: wall {wall} | CPU {cpu} | peak memory {memory}"
+                        ));
                     }
                 }
                 tests.extend(results);

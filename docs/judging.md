@@ -393,7 +393,7 @@ unavailable. See [configuration §9.7](contracts/config.md#97-two-pass-problems)
 An interactive problem declares `[check] kind = "interactive"` and an
 interactor in `[check.interactive]`. `checking` selects `interactor`,
 `checker`, or `interactor+checker`; the latter two require `[check] checker`.
-`cpf test` runs each test in a fresh session. `cpf interactor-test` checks
+By default, `cpf test` runs each test in a fresh session. `cpf interactor-test` checks
 only the known-good and known-bad solutions declared in
 `[check.interactor_test]`.
 
@@ -406,14 +406,18 @@ recorded membership order, accepted prefixes and available seeds; a selector
 builds a shorter session. Previously unstarted interactors draw seeds only
 if newly admitted. Changes to persistence or seed declarations refuse.
 
-Implementation checkpoint (continuation 6): interrupted validator records
-settle before teardown, CLI admission is enabled, and engine/CLI/fsck/rerun
-regressions are added. Native compilation and execution remain unverified
-under the no-build constraint. Format-3 recording and playback of persistent
-cases, plus human/UI integration, remain pending. Persistent case reports
-currently mark recording failed without a transcript artifact. Ordinary fresh
-sessions and format-2 interactor playback remain available. See
-[configuration §9.1.1](contracts/config.md#911-keys).
+Each persistent case records a format-3 transcript with its session position
+and measured boundary count. Failed cases retain it in that interactor's run
+directory; passing cases remove it. `cpf interactor-test --replay-transcript`
+replays a failed case against a fresh current interactor and closes its stdin
+at the boundary. Solution-side playback is unavailable because the case
+depends on earlier cases.
+
+Human output prints the session size, each test verdict, and shared solution
+resources once. History and per-case transcript views show the case position;
+active Live position integration remains pending. Native engine/CLI/UI tests
+have been added but not compiled or executed locally under the no-build
+constraint. See [configuration §9.1.1](contracts/config.md#911-keys).
 
 Adaptive correctness is the problem author's contract. Document it in the
 problem's `interactor.md`; cpf does not verify it. Passing

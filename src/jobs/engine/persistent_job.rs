@@ -15,6 +15,9 @@ struct CaseMember {
     record: Option<Arc<ExecutionRecord>>,
     admitted: bool,
     original: Option<SeededTest>,
+    transcript: Option<Reservation>,
+    transcript_bytes: Option<u64>,
+    transcript_warning: bool,
 }
 
 struct PersistentPublication<'a, 'ctx, 'target> {
@@ -24,6 +27,7 @@ struct PersistentPublication<'a, 'ctx, 'target> {
     executor: &'a mut dyn Executor,
     persistence: &'a mut dyn Persistence,
     solution: RunId,
+    session: u32,
     cases: Vec<CaseMember>,
     admission_closed: &'a mut bool,
 }
@@ -151,6 +155,14 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
                     invalid_limit: None,
                 });
             }
+            item.transcript = self.context.budget.reserve(TRANSCRIPT_RESERVATION).ok();
+            if item.transcript.is_none() {
+                member.resources = None;
+            }
+            case.transcript = Some((
+                run_directory(self.context.dir, &member.run).join("transcript"),
+                self.session,
+            ));
             let failure = prepare_failure(member);
             *self.admission_closed |= member.resources.is_none() || member.metadata.is_none();
             // Publish even a failed preparation: its committed run id, spec
@@ -184,6 +196,18 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
             let physical = record(member, physical);
             publish(self.context, member, physical.clone(), self.persistence).await;
             item.record = Some(physical);
+            if let Some(reservation) = item.transcript.take() {
+                let (bytes, warning) = settle_transcript(
+                    self.context.owner.clone(),
+                    reservation,
+                    run_directory(self.context.dir, &member.run).join("transcript"),
+                    None,
+                    None,
+                )
+                .await;
+                item.transcript_bytes = bytes;
+                item.transcript_warning = warning;
+            }
         })
     }
 }
@@ -492,6 +516,7 @@ impl Context<'_> {
                 interactor.cwd =
                     crate::jobs::plan::RunLayout::new(self.dir, plan.interactor.index as usize).cwd;
                 p::SessionCase {
+                    transcript: None,
                     interactor,
                     resources: None,
                     budget: case_budget,
@@ -507,6 +532,7 @@ impl Context<'_> {
             executor,
             persistence,
             solution: member.run.clone(),
+            session: index,
             cases: plans
                 .into_iter()
                 .enumerate()
@@ -518,6 +544,9 @@ impl Context<'_> {
                     record: None,
                     admitted: false,
                     original: originals.get(position).cloned(),
+                    transcript: None,
+                    transcript_bytes: None,
+                    transcript_warning: false,
                 })
                 .collect(),
             admission_closed,
@@ -690,6 +719,18 @@ impl Context<'_> {
                 tests.push(test);
                 continue;
             };
+            if let Some(reservation) = item.transcript.take() {
+                let (bytes, warning) = settle_transcript(
+                    self.owner.clone(),
+                    reservation,
+                    run_directory(self.dir, &member.run).join("transcript"),
+                    None,
+                    None,
+                )
+                .await;
+                item.transcript_bytes = bytes;
+                item.transcript_warning = warning;
+            }
             let case = judged.execution.cases.get(position);
             let fallback_reason = if cancelled_at_finish {
                 s::NotStarted::CancelledBeforeStart
@@ -777,7 +818,7 @@ impl Context<'_> {
                 &interactor.result,
                 config.report_config().scoring,
             );
-            let session_report = Box::new(r::Session {
+            let mut session_report = Box::new(r::Session {
                 persistent: Some(participation),
                 policy: r::SessionPolicy::InteractiveV7,
                 checking: r::InteractiveChecking::Interactor,
@@ -800,11 +841,13 @@ impl Context<'_> {
                 .into_iter()
                 .map(|(stats, name)| persistent_direction(stats.as_ref(), name))
                 .collect(),
-                transcript: r::SessionTranscript::Failed {
-                    format: None,
-                    error: "persistent transcript recording is not implemented".into(),
-                    at_offset: 0,
-                },
+                transcript: case.transcript.report_format(
+                    &format!(
+                        "{}/transcript",
+                        interactor.run.as_ref().expect("admitted I").as_str()
+                    ),
+                    3,
+                ),
                 seeds: r::SessionSeeds {
                     solution: solution_seed,
                     interactor: item.seed,
@@ -838,7 +881,7 @@ impl Context<'_> {
             let cleanup = finish_evidence(
                 self.owner.clone(),
                 self.budget.clone(),
-                None,
+                item.transcript_bytes,
                 run_directory(self.dir, interactor.run.as_ref().expect("admitted I"))
                     .join("transcript"),
                 projected
@@ -849,6 +892,18 @@ impl Context<'_> {
                 projected.verdict == r::TestVerdict::Passed,
             )
             .await;
+            if cleanup.transcript_removed {
+                session_report.transcript = r::SessionTranscript::Removed { format: None };
+            }
+            if cleanup.transcript_kept || item.transcript_warning {
+                warnings.push(WireWarning {
+                    kind: WarningKind::JudgeScratch {
+                        run: interactor.run.as_ref().expect("admitted I").as_str().into(),
+                        detail: r::JudgeScratchDetail::TranscriptKept,
+                    },
+                    message: "session transcript could not be removed or measured".into(),
+                });
+            }
             if cleanup.tout_kept {
                 warnings.push(WireWarning {
                     kind: WarningKind::JudgeScratch {
