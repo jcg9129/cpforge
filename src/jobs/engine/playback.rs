@@ -96,58 +96,6 @@ pub(super) async fn execute(
     (record, observation)
 }
 
-/// Legacy failure bundles preserve the APPES bytes and both raw root exits.
-/// Reuse the ordinary judge table to recover their recorded judge outcome.
-pub(crate) fn recorded_interactor_result(
-    termination: crate::supervisor::Termination,
-    appes: Option<&[u8]>,
-    scoring: crate::report::Scoring,
-    recorded_class: Option<&str>,
-) -> Option<crate::report::JudgeResult> {
-    use crate::report as r;
-    use crate::supervisor::Termination as T;
-    let class = match termination {
-        T::Exited { code: 0 } => r::RunClass::ExitedZero,
-        T::Exited { code } => r::RunClass::NonzeroExit { code },
-        T::Signalled {
-            signal,
-            core_dumped,
-        } => r::RunClass::Signal {
-            signal,
-            core_dumped,
-        },
-        T::Unknown => return None,
-    };
-    let class = match recorded_class {
-        Some("wall_deadline") => r::RunClass::WallDeadline,
-        Some("memory_limit") => r::RunClass::MemoryLimit,
-        Some("cpu_time_limit") => r::RunClass::CpuTimeLimit,
-        Some("output_budget") => r::RunClass::OutputBudget {
-            streams: r::BudgetStreams {
-                stdout: true,
-                stderr: false,
-                output_file: false,
-            },
-        },
-        _ => class,
-    };
-    super::judging::own_result(
-        &r::JudgeInput {
-            execution: r::ExecutionResult {
-                coverage: r::Coverage::Started,
-                class: Some(class),
-                invariant: None,
-            },
-            profile: r::JudgeProfile::Testlib,
-            cleanup_unverified: false,
-            read: appes.map_or(r::JudgeRead::Invalid(r::JudgeReason::ReportMissing), |b| {
-                super::testlib::parse(b, scoring).0
-            }),
-        },
-        scoring,
-    )
-}
-
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn configure_interactor(
     stage: &mut crate::exec::ResolvedStage,

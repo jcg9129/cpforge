@@ -420,34 +420,11 @@ pub fn load_failure_side(
     )?;
     let interactor = if side == Side::Interactor {
         let input = failure_file(&failure, &directory, "input", true)?;
-        let report = if failure
-            .files
-            .iter()
-            .any(|f| f.path == "judge/candidate_interactor/report")
-        {
-            Some(failure_file(
-                &failure,
-                &directory,
-                "judge/candidate_interactor/report",
-                false,
-            )?)
-        } else {
-            None
-        };
-        let mirrored = transcript.for_interactor()?;
-        let judge = failure
-            .interactor_result
-            .clone()
-            .or_else(|| {
-                crate::jobs::engine::recorded_interactor_result(
-                    mirrored.recorded_termination(),
-                    report.as_deref(),
-                    scoring,
-                    failure.interactor_class.as_deref(),
-                )
-                .filter(|result| !matches!(result, r::JudgeResult::Scored { .. }))
-            })
-            .ok_or_else(|| ineligible("source has no recorded interactor judge result"))?;
+        // Failures saved before interactor playback recorded no judge result;
+        // rebuilding one from current settings would not be historical evidence.
+        let judge = failure.interactor_result.clone().ok_or_else(|| {
+            ineligible("failure was saved before interactor playback; save it again to replay the interactor")
+        })?;
         Some(InteractorSource {
             test: "candidate".into(),
             input,

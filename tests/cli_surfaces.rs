@@ -215,7 +215,13 @@ fn unsupported_job_flags_are_usage_errors_and_create_nothing() {
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("unexpected argument"), "{args:?}: {stderr}");
+        // interactor-test accepts machine output only with transcript playback.
+        let expected = if args[0] == "interactor-test" {
+            "--replay-transcript"
+        } else {
+            "unexpected argument"
+        };
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
         assert!(stderr.contains(flag), "{args:?}: {stderr}");
         assert!(stderr.contains("Usage:"), "{args:?}: {stderr}");
         assert!(!stderr.contains("not available yet"), "{args:?}: {stderr}");

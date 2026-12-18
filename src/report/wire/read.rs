@@ -88,10 +88,9 @@ pub(crate) fn read_json_detailed(
 /// Other document-specific members still require their own readers.
 pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
     let value = read_json(bytes)?;
-    if !matches!(
-        value.get("schema").and_then(serde_json::Value::as_u64),
-        Some(1)
-    ) && !(value["document"] == "job_report" && value["schema"] == 2)
+    let schema = value.get("schema").and_then(serde_json::Value::as_u64);
+    let supported = schema == Some(1) || (schema == Some(2) && value["document"] == "job_report");
+    if !supported
         || !matches!(
             value.get("platform").and_then(serde_json::Value::as_str),
             Some("unix" | "windows")

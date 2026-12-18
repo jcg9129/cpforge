@@ -1051,10 +1051,9 @@ New interactive failure bundles additionally retain optional `interactor_result`
 a compact JSON string containing the existing full JudgeResult wire object.
 The failure manifest schema remains 1. This preserves recorded score/scale and
 failure reasons independently of later configuration changes. Older bundles
-without this member recover their own result from their retained candidate
-APPES report, recorded run class and termination through the same judging
-table. A legacy points result lacking its recorded scale cannot be recovered
-from APPES alone and refuses 7 as missing recorded judge evidence.
+without this member refuse interactor playback with 7 (missing recorded
+judge evidence); a result rebuilt from current configuration would not be
+historical evidence.
 
 ## 9. Report, events and human output
 

@@ -53,7 +53,6 @@ mod judging;
 mod parallel;
 mod persistence;
 mod playback;
-pub(crate) use playback::recorded_interactor_result;
 mod report_value;
 mod role_builds;
 mod spec;
