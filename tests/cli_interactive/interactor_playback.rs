@@ -164,7 +164,9 @@ fn missing_recorded_input_refuses_before_admission_and_case_selection_conflicts(
 fn repeated_test_selector_is_ambiguous_but_interactor_run_selects_one_occurrence() {
     let f = Fixture::new();
     f.language("echo", "wa", "accepted", "");
-    let source = f.report(1, &["--case", "a", "--case", "a"]);
+    let output = f.run(&["test", "--json", "--case", "a", "--case", "a"], &[]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let source: Value = serde_json::from_slice(&output.stdout).unwrap();
     let selector = format!("{}/a", source["job"]["id"].as_str().unwrap());
     let output = f.run(&["interactor-test", "--replay-transcript", &selector], &[]);
     assert_eq!(output.status.code(), Some(7), "{output:?}");

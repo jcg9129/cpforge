@@ -363,7 +363,10 @@ impl e::Context<'_> {
             let mut finalized_at = tokio::time::Instant::now();
             let mut runs = Vec::with_capacity(5);
             let mut evidence = Vec::with_capacity(5);
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             let mut interactor_result = None;
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let interactor_result = None;
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             let mut sessions: [Option<Box<r::Session>>; 2] = [None, None];
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]

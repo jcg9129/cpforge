@@ -871,12 +871,12 @@ fn schema_two_interactor_playback_is_labelled_in_history_and_job_summary() {
         .iter()
         .find(|r| r["replay"]["side"] == "interactor")
         .unwrap();
-    let report = super::documents::Report::parse(value).unwrap();
+    let report = crate::ui::documents::Report::parse(value).unwrap();
     assert!(report.summary.contains("interactor playback"));
     assert!(report.playback.unwrap().summary.contains("judge matched"));
     let legacy: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../report/wire/fixtures/schema1_passing.json"
     ))
     .unwrap();
-    super::documents::Report::parse(&legacy).unwrap();
+    crate::ui::documents::Report::parse(&legacy).unwrap();
 }
