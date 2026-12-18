@@ -632,6 +632,14 @@ impl Driver {
                 if let Some(writer) = &mut self.transcript_writer {
                     writer.record_events(&self.cases.last().unwrap().record);
                 }
+                // An I exit observed at or after the case deadline still
+                // exceeds S's case wall, even when no tick ran in between.
+                let exited_at = interactor
+                    .session_exit_observed()
+                    .unwrap_or_else(Instant::now);
+                if self.case_deadline.is_some_and(|d| exited_at >= d) {
+                    self.stop_solution(StopCause::OwnLimit(OwnLimit::Wall));
+                }
                 self.case_deadline = None;
                 self.reconcile().await;
                 self.lifecycle

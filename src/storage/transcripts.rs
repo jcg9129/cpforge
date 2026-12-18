@@ -254,7 +254,17 @@ pub fn load_test_side(
                     "solution does not belong to the persistent session",
                 ));
             }
-            // S can exit in a later case; this trace records only local evidence.
+            // S can exit in a later case; this trace records only local
+            // evidence, but an S exit it does record must match the shared run.
+            let raw = &execution["summary"]["execution"];
+            if raw["kind"] == "started" {
+                let status = wire::read_termination(&raw["status"]).map_err(workspace)?;
+                if evidence.termination[0].is_some_and(|fact| fact != status) {
+                    return Err(workspace(
+                        "session facts disagree with finalized root status",
+                    ));
+                }
+            }
             continue;
         }
         if execution["role"]["kind"] != role || execution["role"]["test"] != occurrence["id"] {

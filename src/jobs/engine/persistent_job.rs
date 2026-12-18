@@ -431,6 +431,15 @@ impl Context<'_> {
                 }
                 executions.push(skipped(plan.interactor, reason));
                 let mut test = unstarted(test, first, count, reason);
+                test.validation = validation(
+                    &executions[executions.len() - count as usize..]
+                        .iter()
+                        .collect::<Vec<_>>(),
+                    config
+                        .validator
+                        .as_ref()
+                        .map_or(r::JudgeProfile::Simple, |v| v.profile.value),
+                );
                 attach_rerun(&mut test, originals.get(tests.len()));
                 tests.push(test);
             }
