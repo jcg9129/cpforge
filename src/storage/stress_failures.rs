@@ -57,7 +57,6 @@ pub(crate) struct Failure {
     pub seed: u64,
     pub interactor_seed: Option<u64>,
     pub interactor_result: Option<crate::report::JudgeResult>,
-    pub interactor_class: Option<String>,
     pub solution_seed: Option<u64>,
     pub shape: String,
     pub created_at: String,
@@ -956,13 +955,6 @@ pub(crate) fn validate(
     {
         return Err("answer must name the listed batch brute output".into());
     }
-    let interactor_class = runs
-        .iter()
-        .find_map(|run| {
-            (string(*run, "role").ok() == Some("candidate_interactor"))
-                .then(|| string(*run, "class").map(str::to_owned))
-        })
-        .transpose()?;
     let interactor_result = root
         .get("interactor_result")
         .map(|_| {
@@ -999,7 +991,6 @@ pub(crate) fn validate(
         seed,
         interactor_seed,
         interactor_result,
-        interactor_class,
         solution_seed,
         shape: shape.into(),
         created_at: created_at.into(),

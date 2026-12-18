@@ -355,7 +355,6 @@ fn stress_failure_listing_document_goldens() {
                 files: vec![],
                 shrunk_from: None,
                 interactor_result: None,
-                interactor_class: None,
             })),
         },
         Entry {
