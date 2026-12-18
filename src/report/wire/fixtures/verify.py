@@ -129,7 +129,7 @@ def header(binary=False):
     compare = dict(kind="float")
     for key in ["abs", "rel", "rel_base", "combine", "ulps", "int_exact", "reserved_a", "reserved_b"]:
         compare[key] = dict(text="x" * 32, bits="f" * 16)
-    value["target"] = dict(kind="program", pattern=None, name="x" * 64, language="x" * 64, profile="x" * 64, build_free=False, compare=compare, check=dict(kind=TOKEN, answer=TOKEN, scoring=dict(kind=TOKEN, scale=SCORE, aggregation=TOKEN), display=TOKEN, interactive=dict(checking=TOKEN, mode=TOKEN, idle_us=U64, early_reader_close=False, interactor_allowance_us=U64, peer_allowance_us=U64, solution_seed=TOKEN, interactor_seed=TOKEN), run_twice=None), io=None, run_deadline=dict(us=U64, source=TOKEN), published_limits=dict(time_ms=U32, memory_bytes=U64), local_limits=[limit()] * 4)
+    value["target"] = dict(kind="program", pattern=None, name="x" * 64, language="x" * 64, profile="x" * 64, build_free=False, compare=compare, check=dict(kind=TOKEN, answer=TOKEN, scoring=dict(kind=TOKEN, scale=SCORE, aggregation=TOKEN), display=TOKEN, interactive=dict(checking=TOKEN, mode=TOKEN, persistent=False, idle_us=U64, early_reader_close=False, interactor_allowance_us=U64, peer_allowance_us=U64, solution_seed=TOKEN, interactor_seed=TOKEN), run_twice=None), io=None, run_deadline=dict(us=U64, source=TOKEN), published_limits=dict(time_ms=U32, memory_bytes=U64), local_limits=[limit()] * 4)
     value["capture"] = capture(binary)
     value["fingerprints"] = dict(source=HEX, tests=HEX, judge=HEX)
     value["build"] = build(binary)
@@ -237,7 +237,7 @@ def shaped_bound(planned, tests, aggregates, validator=False, judges=0, interact
     assert 0 <= judges <= 2 and not (interactive and output)
     if validator or judges or interactive:
         assert tests <= 1000
-    per_test = 3584 + validator * 2560 + judges * 11264 + interactive * 19456 + output * 192
+    per_test = 3584 + validator * 2560 + judges * 11264 + interactive * (19456 + 512) + output * 192
     return 163840 + planned * 11264 + per_test * tests + aggregates * 256
 
 
@@ -295,9 +295,9 @@ def verify_file_io():
         assert actual <= bound == 153_123_840
         assert 2 * bound == 306_247_680 > 272 * 1024**2
         print(f"file I/O {'base64' if binary else 'utf8'} 10000 full entries: {actual} <= bound {bound}; reservation {2 * bound}")
-    assert shaped_bound(4004, 1000, 0, validator=True, judges=2, interactive=True) == 93_392_896
-    assert 2 * shaped_bound(8373, 1000, 0, validator=True, judges=2, interactive=True) == 285_210_624
-    assert 2 * shaped_bound(8374, 1000, 0, validator=True, judges=2, interactive=True) > 272 * 1024**2
+    assert shaped_bound(4004, 1000, 0, validator=True, judges=2, interactive=True) == 93_904_896
+    assert 2 * shaped_bound(8327, 1000, 0, validator=True, judges=2, interactive=True) == 285_198_336
+    assert 2 * shaped_bound(8328, 1000, 0, validator=True, judges=2, interactive=True) > 272 * 1024**2
 
 
 def score(value):
@@ -385,7 +385,7 @@ def verify_judging():
     print("batch judging: result/validation/score vectors; full 4 KiB message + 1 KiB diagnostic fit T")
 
 
-REPORT_MEMBERS = ["schema", "document", "platform", "outcome", "cpf_version", "command", "job", "workspace", "problem", "target", "capture", "fingerprints", "build", "roles", "executions", "tests", "aggregates", "result", "fact", "submission", "hooks", "hooks_dropped", "warnings", "warnings_dropped", "events", "timing", "refusal", "stress", "replay"]
+REPORT_MEMBERS = ["schema", "document", "platform", "outcome", "cpf_version", "command", "job", "workspace", "problem", "target", "capture", "fingerprints", "build", "roles", "executions", "sessions", "tests", "aggregates", "result", "fact", "submission", "hooks", "hooks_dropped", "warnings", "warnings_dropped", "events", "timing", "refusal", "stress", "replay"]
 TEST_MEMBERS = ["id", "solution", "passes", "origin", "answer", "input_sha256", "answer_sha256", "executions", "class", "check", "diagnostic", "verdict", "score", "validation", "judges", "session", "rerun", "check_override", "output_file"]
 BY_VERDICT = ["passed", "output_rejected", "wrong_answer", "unchecked", "checker_failed", "wall_deadline", "output_budget", "memory_limit", "cpu_time_limit", "signal", "nonzero_exit", "cancelled", "infrastructure", "not_run", "internal_error", "presentation_error", "scored", "session_limit", "idle"]
 
@@ -473,7 +473,7 @@ def verify_roles():
     for config in configs:
         assert list(config) == ["kind", "answer", "scoring", "display", "interactive", "run_twice"] and config["kind"] == "interactive"
         i = config["interactive"]
-        assert list(i) == ["checking", "mode", "idle_us", "early_reader_close", "interactor_allowance_us", "peer_allowance_us", "solution_seed", "interactor_seed"]
+        assert list(i) == ["checking", "mode", "persistent", "idle_us", "early_reader_close", "interactor_allowance_us", "peer_allowance_us", "solution_seed", "interactor_seed"]
         assert i["checking"] in ["interactor", "checker", "interactor_checker"] and i["mode"] in ["relay", "direct"]
         for key in ["idle_us", "interactor_allowance_us", "peer_allowance_us"]:
             if i[key] is not None:
@@ -693,7 +693,8 @@ def rerun_read(test):
 def job_report_members(report, path):
     """Appendix A order with every always-present member (report §3.6)."""
     members = list(report)
-    assert members in [REPORT_MEMBERS, REPORT_MEMBERS + ["persistence"]], path
+    expected = REPORT_MEMBERS if report["schema"] == 2 else [k for k in REPORT_MEMBERS if k != "sessions"]
+    assert members in [expected, expected + ["persistence"]], path
     if report["target"] is not None:
         assert list(report["target"]) == ["kind", "pattern", "name", "language", "profile", "build_free", "compare", "check", "io", "run_deadline", "published_limits", "local_limits"], path
     if report["fingerprints"] is not None:
@@ -968,6 +969,7 @@ def verify():
     verify_memory()
     verify_resources()
     verify_sessions()
+    verify_persistent_report()
 
 
 def judge_fingerprint_vectors():
@@ -1018,7 +1020,7 @@ def judge_fingerprint_vectors():
     ]
     inputs = [(name, prefix + data) for name, data in cases]
     interactive = dict(kind="interactive", answer="none", scoring=dict(kind="points", scale="100", aggregation="min"),
-                       interactive=dict(checking="interactor_checker", mode="relay", idle_us="1000000", early_reader_close=True,
+                       interactive=dict(checking="interactor_checker", mode="relay", persistent=False, idle_us="1000000", early_reader_close=True,
                                         interactor_allowance_us="2000000", peer_allowance_us="3000000", solution_seed="env", interactor_seed="argv"))
     data = string("cpf-fp-judge-v1") + string(encode(interactive)) + b"\0\0" + role("interactor", False, shell=True)
     inputs.append(("interactive_shell", data))
@@ -1050,7 +1052,7 @@ def verify_judged_summaries():
 
 
 def session_base(verdict):
-    return dict(policy="interactive_v7", checking="interactor", mode="relay", verdict=verdict,
+    return dict(persistent=None, policy="interactive_v7", checking="interactor", mode="relay", verdict=verdict,
                 decided_by=dict(kind="invariant", rule="emission"), facts=[],
                 deadlines=dict(solution_us="1000000", interactor_us="2000000", session_us="3000000", peer_allowance_us="1000000", idle_us=None),
                 directions=[], transcript=dict(kind="removed", format=None),
@@ -1199,7 +1201,7 @@ def session_fact_vectors():
     return [dict(kind=f.pop("kind"), obs_seq=U32, decision_pos=U32, **f) for f in facts]
 
 
-SESSION_MEMBERS = ["policy", "checking", "mode", "verdict", "decided_by", "facts", "deadlines", "directions", "transcript", "seeds", "early_reader_close", "sigpipe_normalised", "timing", "idle"]
+SESSION_MEMBERS = ["persistent", "policy", "checking", "mode", "verdict", "decided_by", "facts", "deadlines", "directions", "transcript", "seeds", "early_reader_close", "sigpipe_normalised", "timing", "idle"]
 SESSION_VERDICTS = dict(passed=[], rejected=["fail", "role"], scored=["raw", "scale", "role"], wall_deadline=[], output_budget=[], memory_limit=[], cpu_time_limit=[], runtime_error=[], session_limit=[], idle=[], checker_failed=["class", "role", "reason"], unchecked=["reason"], cancelled=[], infrastructure=[], internal_policy_error=[])
 FACT_MEMBERS = dict(started=["role"], not_started=["role", "reason"], checker_skipped=["reason"], stop_requested=["role", "cause"], cancel_requested=[], root_exited=["role", "status", "provenance", "memory_limit", "cpu_limit"], cleanup_result=["role", "cleanup"], validation_done=["role", "outcome"], authority_complete=["result"], infrastructure=["detail", "suppressed"])
 
@@ -1430,7 +1432,7 @@ def verify_sessions():
     assert sizes == session_size_vectors()
     for value in sizes:
         assert encode(session_read(json.loads(encode(value)))) == encode(value)
-        assert len(encode(value)) <= 18874 and len(encode(value["facts"])) <= 13074
+        assert len(encode(value)) <= 19130 and len(encode(value["facts"])) <= 13074
     report = json.loads((ROOT / "interactive_report.json").read_bytes(), object_pairs_hook=unique)
     assert report == interactive_report_vector()
     session_read(report["tests"][0]["session"])
@@ -1458,9 +1460,9 @@ def verify_sessions():
     # The session row includes the rerun value as well as the session.
     rerun_size = max(len(encode(rerun)) for rerun in reruns)
     assert rerun_size == 165
-    assert 18874 + rerun_size == 19039 <= 19456
+    assert 19130 + rerun_size == 19295 <= 19456
     bounds = (ROOT / "bounds.txt").read_text().splitlines()
-    for name, value, total, bound in [("session facts", maximum["facts"], 13074, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", transcript_maximum, 347 + 32, 379), ("session", maximum, 19039, 19456)]:
+    for name, value, total, bound in [("session facts", maximum["facts"], 13074, 16384), ("Direction", maximum["directions"][0], 353, 353), ("transcript", transcript_maximum, 347 + 32, 379), ("session", maximum, 19295, 19456)]:
         actual = len(encode(value)) + (rerun_size if name == "session" else 0)
         assert actual <= total <= bound
         row = f"{name}: {actual} <= table {total} <= bound {bound}"
@@ -1473,16 +1475,16 @@ def verify_sessions():
                 value = test(signal(), None)
                 index = 4 if binary else 0
                 value.update(score=SCORE, session=maximum, rerun=dict(of_job="9" * 17 + "-" + "f" * 16, of_index=U32, of_test="x" * 64, reproduced=False), judges=[judge_sizes[index]] * judges, validation=judge_sizes[index + 1] if validator else None)
-                t = 3584 + validator * 2560 + judges * 11264 + 19456
+                t = 3584 + validator * 2560 + judges * 11264 + 19456 + 512
                 assert len(encode(value)) < t
                 n = min(10000, (136 * 1024 * 1024 - 163840 - t * 1000) // 11264)
                 actual = len(encode(header(binary))) + n * (len(encode(entry(binary))) + 1) - 1 + 1000 * (len(encode(value)) + 1) - 1
                 bound = shaped_bound(n, 1000, 0, validator, judges, True)
                 assert actual <= bound and 2 * bound <= 285212672
-    assert 2 * shaped_bound(8373, 1000, 0, True, 2, True) == 285210624
-    assert 2 * shaped_bound(8374, 1000, 0, True, 2, True) == 285233152 > 285212672
-    assert 2 * shaped_bound(8373, 1000, 4, True, 2, True) == 285212672
-    assert 2 * shaped_bound(8373, 1000, 5, True, 2, True) == 285213184 > 285212672
+    assert 2 * shaped_bound(8327, 1000, 0, True, 2, True) == 285198336
+    assert 2 * shaped_bound(8328, 1000, 0, True, 2, True) == 285220864 > 285212672
+    assert 2 * shaped_bound(8327, 1000, 28, True, 2, True) == 285212672
+    assert 2 * shaped_bound(8327, 1000, 29, True, 2, True) == 285213184 > 285212672
     print("sessions: all verdicts, decisions, ten fact kinds, canonical scores and escaped text bounds")
 
 
@@ -1509,6 +1511,34 @@ def session_size_vectors():
     return values
 
 
+def verify_persistent_report():
+    report = json.loads((ROOT / "persistent_report.json").read_bytes(), object_pairs_hook=unique)
+    job_report_members(report, "persistent_report.json")
+    assert report["schema"] == 2 and report["target"]["check"]["interactive"]["persistent"] is True
+    assert len(report["sessions"]) == 1
+    session = report["sessions"][0]
+    assert list(session) == ["index", "solution", "tests", "ended_by", "unconsumed"]
+    assert session["tests"] == [t["id"] for t in report["tests"]]
+    assert len(set(session["tests"])) == len(session["tests"])
+    solution = report["executions"][session["solution"]]
+    assert solution["role"] == dict(kind="session", session=session["index"]) and solution["stage"] == "run"
+    total = 0
+    for position, test in enumerate(report["tests"]):
+        participation = test["session"]["persistent"]
+        assert list(participation) == ["session", "position", "unconsumed", "s_cpu_us", "s_wall_us"]
+        assert participation["session"] == session["index"] and participation["position"] == position
+        assert test["solution"] == session["solution"] < test["executions"]["first"]
+        total += decimal(participation["unconsumed"])
+        for key in ["s_cpu_us", "s_wall_us"]:
+            if participation[key] is not None: decimal(participation[key])
+    assert decimal(session["unconsumed"]) == total
+    assert len(encode(report)) <= shaped_bound(2, 1, 0, judges=1, interactive=True)
+    legacy = json.loads((ROOT / "schema1_passing.json").read_bytes())
+    assert "sessions" not in legacy
+    assert all(t["session"] is None or "persistent" not in t["session"] for t in legacy["tests"])
+    print("persistent report: shared solution, ordered unique membership, case deltas, schema-1 absence and reserved size")
+
+
 def interactive_report_vector():
     report = json.loads((ROOT / "passing.json").read_bytes(), object_pairs_hook=unique)
     report.pop("persistence", None)
@@ -1517,7 +1547,7 @@ def interactive_report_vector():
     import copy
     report["target"] = dict(kind="program", pattern=None, name="solution", language="python", profile=None, build_free=True, compare=None,
                             check=dict(kind="interactive", answer="file", scoring=dict(kind="pass_fail"), display="cpf",
-                                       interactive=dict(checking="interactor", mode="relay", idle_us=None, early_reader_close=False,
+                                       interactive=dict(checking="interactor", mode="relay", persistent=False, idle_us=None, early_reader_close=False,
                                                         interactor_allowance_us="1000000", peer_allowance_us="1000000", solution_seed="none", interactor_seed="env"), run_twice=None),
                             io=None, run_deadline=None, published_limits=None, local_limits=[])
     report["problem"]["kind"] = "interactive"

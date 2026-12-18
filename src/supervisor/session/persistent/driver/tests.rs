@@ -495,3 +495,30 @@ fn bounded_interactor_cleanup_keeps_finished_verdicts_and_closes_admission() {
         );
     });
 }
+
+#[test]
+fn session_cap_stops_solution_without_abandoning_bounded_judge_extraction() {
+    runtime(async {
+        let mut driver = Driver::start(spec(&["pong:1", "hold"], 2)).await;
+        assert!(driver.run_next().await);
+        driver.deadline = Instant::now();
+        let extracted = driver
+            .supervise(async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                42
+            })
+            .await;
+        assert_eq!(extracted, Some(42));
+        assert!(driver.cases()[0].record.events().iter().any(|e| matches!(
+            e.fact,
+            Fact::StopRequested {
+                role: Role::S,
+                cause: StopCause::SessionLimit
+            }
+        )));
+        driver.judged(CaseDisposition::Rejected).unwrap();
+        let outcome = driver.finish().await;
+        assert_eq!(disposition(&outcome, 0), Some(CaseDisposition::Rejected));
+        assert_eq!(outcome.lifecycle.not_run(1), Some(EndReason::SessionEnded));
+    });
+}

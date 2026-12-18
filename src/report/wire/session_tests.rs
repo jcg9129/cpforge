@@ -26,6 +26,7 @@ fn push(events: &mut Vec<c::Event>, fact: c::Fact) -> u32 {
 }
 fn base(verdict: r::SessionVerdict) -> r::Session {
     r::Session {
+        persistent: None,
         policy: r::SessionPolicy::InteractiveV7,
         checking: r::InteractiveChecking::Interactor,
         mode: r::InteractiveMode::Relay,
@@ -1107,7 +1108,7 @@ fn session_maxima_and_optional_variants_fit_the_contract_bounds() {
     assert_eq!(bytes, include_bytes!("fixtures/session_size_vectors.json"));
     for v in values {
         let bytes = encode_session(&v).unwrap();
-        assert!(bytes.len() <= 18874);
+        assert!(bytes.len() <= 19130);
         let decoded = read::read_session(&read::read_json(&bytes).unwrap()).unwrap();
         assert_eq!(encode_session(&decoded).unwrap(), bytes);
         let facts = encode(&checked_array(&v.facts, 17, session::fact).unwrap());
@@ -1155,6 +1156,7 @@ fn interactive_schema_emits_session_and_batch_keeps_null() {
             run_twice: None,
             kind: r::CheckMode::Interactive,
             interactive: Some(r::InteractiveConfig {
+                persistent: false,
                 checking: session.checking,
                 mode: session.mode,
                 idle_us: None,
@@ -1397,7 +1399,7 @@ fn test_rerun_round_trip_requires_all_members_and_canonical_bounds() {
     }
     let session = encode_session(&max_session()).unwrap();
     let rerun = encode(&session::rerun(&max_rerun()).unwrap());
-    assert!(session.len() + rerun.len() <= 19039);
+    assert!(session.len() + rerun.len() <= 19295);
     assert!(read::read_json(&session).unwrap().get("rerun").is_none());
     // The entry has the s=1 allowance even if the session did not start.
     let mut test = tests::passing().tests.remove(0);

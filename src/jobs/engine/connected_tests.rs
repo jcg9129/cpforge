@@ -1371,3 +1371,322 @@ fn real_sampled_memory_closes_solution_interactor_and_checker_records() {
         },
     );
 }
+
+async fn persistent_run(
+    f: &Fixture,
+    solution: &str,
+    scenarios: &[&str],
+    wall: Duration,
+    cancel_second: bool,
+) -> Box<JudgedPersistentSession> {
+    use s::session::persistent as p;
+    let job = f.job(256 << 20, PrunePolicy::default());
+    let budget = job.budget.clone();
+    let input = job.dir.join("frozen-input");
+    let answer = job.dir.join("frozen-answer");
+    std::fs::write(&input, b"input\n").unwrap();
+    std::fs::write(&answer, b"answer\n").unwrap();
+    let connected = |cwd, args: &[&str]| {
+        let mut p = program(cwd, args);
+        p.stdin = s::StdinSpec::Connected;
+        p.stdout = s::OutputSpec::Connected;
+        p.stderr = s::OutputSpec::Capture(s::StreamPolicy {
+            sink: s::Sink::Memory,
+            budget: 4096,
+            on_exceed: s::Exceed::Kill,
+            events: false,
+        });
+        p.measure = vec![s::MetricKind::CpuTime];
+        p
+    };
+    let s_cwd = job.dir.join("s").join("cwd");
+    std::fs::create_dir_all(&s_cwd).unwrap();
+    let cancel = s::CancelToken::new();
+    let cancellation = cancel_second.then(|| {
+        let token = cancel.clone();
+        let marker = job.dir.join("second-case");
+        tokio::spawn(async move {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while !marker.exists() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                token.cancel();
+            })
+            .await
+            .expect("second interactor never started");
+        })
+    });
+    let cases = scenarios
+        .iter()
+        .enumerate()
+        .map(|(position, scenario)| p::SessionCase {
+            interactor: connected(
+                job.dir.join(format!("i{position}")).join("cwd"),
+                &["judge", "interactor", scenario],
+            ),
+            resources: None,
+            budget: p::CaseBudget {
+                wall_us: wall.as_micros() as u64,
+                cpu_seconds: None,
+                stdout_bytes: 4096,
+                stderr_bytes: 4096,
+            },
+            interactor_cap: 4096,
+            spawn_options: s::SpawnOptions::default(),
+        })
+        .collect();
+    let judging = scenarios
+        .iter()
+        .map(|_| {
+            Box::new(SessionJudging {
+                tracking: None,
+                walker: Arc::default(),
+                checking: Checking::Interactor,
+                scoring: r::Scoring::PassFail,
+                input: input.clone(),
+                answer: Some(answer.clone()),
+                checker: None,
+                owner: job.owner.clone(),
+                budget: budget.clone(),
+                cwd_bytes: 1024 * 1024,
+                early_reader_close: false,
+                assets: [Vec::new(), Vec::new()],
+                arguments_prepared: false,
+                checker_cleanup: None,
+                before_checker: None,
+                directory_cancel: None,
+                staging_cancel: None,
+            })
+        })
+        .collect();
+    let mut solution_program = connected(s_cwd, &["session-solution", solution]);
+    if cancel_second {
+        solution_program
+            .args
+            .push(job.dir.join("second-case").into_os_string());
+    }
+    if matches!(solution, "persistent-extra" | "persistent-crash-between") {
+        solution_program.args.push(
+            job.dir
+                .join("i0")
+                .join("cwd")
+                .join("report")
+                .into_os_string(),
+        );
+    }
+    let spec = p::Spec {
+        creator: Arc::new(s::Creator::start().unwrap()),
+        owner: Some(job.owner.clone()),
+        solution: solution_program,
+        resources: None,
+        cases,
+        interactor_allowance: Duration::from_secs(1),
+        peer_allowance: Duration::from_millis(100),
+        idle: None,
+        queue_bytes: 64 * 1024,
+        queue_records: 64,
+        cancel,
+        spawn_options: s::SpawnOptions::default(),
+    };
+    let outcome = run_judged_persistent_session(spec, judging).await.unwrap();
+    if let Some(task) = cancellation {
+        task.await.unwrap();
+    }
+    drop(job);
+    released_budget(&budget).await;
+    outcome
+}
+
+#[test]
+fn persistent_judging_reuses_one_solution_and_retains_each_appes_result() {
+    isolated(
+        "persistent_judging_reuses_one_solution_and_retains_each_appes_result",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let outcome = persistent_run(
+                    &f,
+                    "persistent",
+                    &["accepted"; 3],
+                    Duration::from_secs(2),
+                    false,
+                )
+                .await;
+                assert_eq!(outcome.cases.len(), 3);
+                assert!(
+                    outcome
+                        .cases
+                        .iter()
+                        .all(|c| c.result.accepted() && c.interactor_evidence.is_some())
+                );
+                assert_eq!(outcome.execution.lifecycle.ended_by(), None);
+                let RunRecord::Started(solution) = outcome.execution.solution.as_ref().unwrap()
+                else {
+                    panic!("shared S was not started")
+                };
+                let stderr = String::from_utf8_lossy(&solution.stderr.as_ref().unwrap().retained);
+                let pids: Vec<_> = stderr
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("persistent pid="))
+                    .map(|line| line.split_whitespace().next().unwrap())
+                    .collect();
+                assert_eq!(pids.len(), 3);
+                assert!(pids.iter().all(|pid| *pid == pids[0]));
+                assert!(
+                    outcome
+                        .execution
+                        .cases
+                        .iter()
+                        .all(|c| c.solution_wall.is_some())
+                );
+                let wall: Duration = outcome
+                    .execution
+                    .cases
+                    .iter()
+                    .filter_map(|c| c.solution_wall)
+                    .sum();
+                if let Some(total) = solution.timing.wall {
+                    assert!(wall <= total);
+                }
+                let participation = outcome.participation(0, 1).unwrap();
+                assert_eq!(
+                    (
+                        participation.session,
+                        participation.position,
+                        participation.unconsumed
+                    ),
+                    (0, 1, 0)
+                );
+                assert!(participation.s_wall_us.is_some());
+
+                let outcome = persistent_run(
+                    &f,
+                    "persistent",
+                    &["accepted", "wa", "accepted"],
+                    Duration::from_secs(2),
+                    false,
+                )
+                .await;
+                assert_eq!(outcome.cases.len(), 2);
+                assert!(outcome.cases[0].result.accepted());
+                assert_eq!(
+                    outcome.cases[1].result.verdict,
+                    r::SessionVerdict::Rejected {
+                        fail: r::JudgeFail::WrongAnswer,
+                        role: r::JudgeRole::Interactor
+                    }
+                );
+                assert_eq!(
+                    outcome.execution.lifecycle.not_run(2),
+                    Some(s::session::persistent::EndReason::SessionEnded)
+                );
+                assert_eq!(
+                    outcome.not_run(2),
+                    Some(r::TestVerdict::NotRun {
+                        reason: r::SkipReason::SessionEnded
+                    })
+                );
+            });
+        },
+    );
+}
+
+#[test]
+fn persistent_judging_attributes_boundary_and_final_solution_failures() {
+    isolated(
+        "persistent_judging_attributes_boundary_and_final_solution_failures",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let extra = persistent_run(
+                    &f,
+                    "persistent-extra",
+                    &["accepted"; 3],
+                    Duration::from_secs(2),
+                    false,
+                )
+                .await;
+                assert_eq!(extra.cases.len(), 1);
+                assert_eq!(
+                    extra.cases[0].result.message.as_deref(),
+                    Some("solution wrote 4 bytes after the case ended")
+                );
+                let crash = persistent_run(
+                    &f,
+                    "persistent-crash-between",
+                    &["accepted"; 3],
+                    Duration::from_secs(2),
+                    false,
+                )
+                .await;
+                assert_eq!(crash.cases.len(), 1);
+                assert_eq!(
+                    crash.cases[0].result.verdict,
+                    r::SessionVerdict::RuntimeError
+                );
+                let final_exit = persistent_run(
+                    &f,
+                    "persistent-final-nonzero",
+                    &["accepted"; 3],
+                    Duration::from_secs(2),
+                    false,
+                )
+                .await;
+                assert_eq!(final_exit.cases.len(), 3);
+                assert!(final_exit.cases[..2].iter().all(|c| c.result.accepted()));
+                assert_eq!(
+                    final_exit.cases[2].result.verdict,
+                    r::SessionVerdict::RuntimeError
+                );
+            });
+        },
+    );
+}
+
+#[test]
+fn persistent_judging_wall_and_cancellation_keep_finished_cases() {
+    isolated(
+        "persistent_judging_wall_and_cancellation_keep_finished_cases",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let wall = persistent_run(
+                    &f,
+                    "persistent",
+                    &["accepted", "hold-before-dialogue", "accepted"],
+                    Duration::from_millis(500),
+                    false,
+                )
+                .await;
+                assert!(wall.cases[0].result.accepted());
+                assert_eq!(
+                    wall.cases[1].result.verdict,
+                    r::SessionVerdict::WallDeadline
+                );
+                let cancelled = persistent_run(
+                    &f,
+                    "persistent",
+                    &["accepted", "hold", "accepted"],
+                    Duration::from_secs(2),
+                    true,
+                )
+                .await;
+                assert!(cancelled.cases[0].result.accepted());
+                assert_eq!(
+                    cancelled.cases[1].result.verdict,
+                    r::SessionVerdict::Cancelled
+                );
+                assert_eq!(
+                    cancelled.execution.lifecycle.not_run(2),
+                    Some(s::session::persistent::EndReason::AdmissionClosed)
+                );
+                assert_eq!(
+                    cancelled.not_run(2),
+                    Some(r::TestVerdict::NotRun {
+                        reason: r::SkipReason::AdmissionClosed
+                    })
+                );
+            });
+        },
+    );
+}

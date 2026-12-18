@@ -749,6 +749,7 @@ pub(super) fn reference(v: &e::ArtifactRef) -> Result<Value> {
 }
 pub(super) fn role(v: &e::Role) -> Result<Value> {
     Ok(match v {
+        e::Role::Session { session } => obj([("kind", s("session")), ("session", n(*session))]),
         e::Role::Build => kind("build"),
         e::Role::SubmitProbe => kind("submit_probe"),
         e::Role::Submit => kind("submit"),
@@ -793,6 +794,7 @@ pub(super) fn role(v: &e::Role) -> Result<Value> {
 /// the same name (and only that role).
 pub(super) fn stage_role(stage: e::Stage, role: &e::Role) -> Result<()> {
     let expected = match role {
+        e::Role::Session { .. } => Some(e::Stage::Run),
         e::Role::Pass { .. } => Some(e::Stage::Run),
         e::Role::RoleBuild { .. } => Some(e::Stage::Build),
         e::Role::Checker { .. } => Some(e::Stage::Checker),

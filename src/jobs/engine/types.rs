@@ -58,6 +58,9 @@ pub enum Stage {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
+    Session {
+        session: u32,
+    },
     SubmitProbe,
     Submit,
     Build,

@@ -198,6 +198,7 @@ impl CheckConfig {
             interactive: self.interactive.as_ref().map(|i| InteractiveConfig {
                 checking: i.checking.value,
                 mode: i.mode.value,
+                persistent: i.persistent.value,
                 idle_us: (i.idle_ms.value != 0).then_some(i.idle_ms.value * 1000),
                 early_reader_close: i.early_reader_close.value,
                 interactor_allowance_us: i.interactor_allowance_ms.value * 1000,

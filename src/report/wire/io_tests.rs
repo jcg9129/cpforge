@@ -579,16 +579,16 @@ fn shape_formula_and_reservation_caps_match_contract_vectors() {
         groups: 0,
         group_members: 0,
     };
-    assert_eq!(interactive.test_bound().unwrap(), 48_128);
+    assert_eq!(interactive.test_bound().unwrap(), 48_640);
     assert_eq!(
         shaped_report_bound(4004, 1000, 0, interactive).unwrap(),
-        93_392_896
+        93_904_896
     );
     assert_eq!(
-        report_reservation(8373, 1000, 0, Some(interactive)).unwrap(),
-        285_210_624
+        report_reservation(8327, 1000, 0, Some(interactive)).unwrap(),
+        285_198_336
     );
-    assert!(report_reservation(8374, 1000, 0, Some(interactive)).is_err());
+    assert!(report_reservation(8328, 1000, 0, Some(interactive)).is_err());
     assert!(shaped_report_bound(4004, 1001, 0, interactive).is_err());
     assert!(shaped_report_bound(1, 2, 0, shape).is_ok());
     assert!(shaped_report_bound(10_001, 0, 0, shape).is_err());

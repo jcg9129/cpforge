@@ -64,6 +64,15 @@ pub struct CaseExecution {
     pub unconsumed: Option<u64>,
     /// Evidence with no ordinary nonzero/limit witness (e.g. closed S stdin).
     pub solution_error: Option<BoundedText>,
+    /// S deltas from I admission through the next I admission or S exit.
+    /// Missing CPU snapshots stay unavailable; they are never charged as zero.
+    pub solution_cpu_us: Option<u64>,
+    pub solution_wall: Option<Duration>,
+}
+
+struct CaseAccounting {
+    origin: Instant,
+    cpu_us: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -89,6 +98,7 @@ pub struct Driver {
     budgets: Budgets,
     deadline: Instant,
     case_deadline: Option<Instant>,
+    case_accounting: Option<CaseAccounting>,
     remaining: VecDeque<SessionCase>,
     solution: Option<Box<roots::Root>>,
     solution_pid: Option<u32>,
@@ -155,6 +165,7 @@ impl Driver {
             }),
             deadline: deadline.unwrap_or(now),
             case_deadline: None,
+            case_accounting: None,
             remaining: spec.cases.into(),
             solution: None,
             solution_pid: None,
@@ -290,6 +301,30 @@ impl Driver {
         self.wait(work, false).await
     }
 
+    /// Stage only the next I while retaining supervision of S. Preparation
+    /// owns that case's reservations until it completes or is dropped. A
+    /// failure closes admission without inventing a newly started case.
+    pub async fn prepare_next<T, F, W>(&mut self, prepare: F) -> Option<T>
+    where
+        F: FnOnce(SessionCase) -> W,
+        W: Future<Output = Result<(SessionCase, T), s::NotStarted>>,
+    {
+        self.reconcile().await;
+        self.lifecycle.next_position()?;
+        let case = self.remaining.pop_front()?;
+        match self.wait(prepare(case), true).await {
+            Some(Ok((case, value))) => {
+                self.remaining.push_front(case);
+                Some(value)
+            }
+            Some(Err(reason)) => {
+                self.interactor_failed(reason);
+                None
+            }
+            None => None,
+        }
+    }
+
     async fn wait<F: Future>(&mut self, work: F, admission: bool) -> Option<F::Output> {
         tokio::pin!(work);
         loop {
@@ -300,7 +335,10 @@ impl Driver {
             if admission && self.lifecycle.next_position().is_none() {
                 return None;
             }
-            if Instant::now() >= self.deadline {
+            // S's cap closes further admission and stops its root. Bounded
+            // judge extraction must still finish so rejected I authority can
+            // survive that S failure, just as for per-case limits/crashes.
+            if admission && Instant::now() >= self.deadline {
                 return None;
             }
             tokio::select! { biased;
@@ -404,6 +442,8 @@ impl Driver {
             return false;
         }
         let origin = interactor.session_start();
+        let cpu_us = self.solution.as_ref().and_then(|s| s.session_cpu_us());
+        self.finish_case_accounting(origin, cpu_us);
         let s_deadline = origin
             .checked_add(wall)
             .unwrap_or(self.deadline)
@@ -417,6 +457,7 @@ impl Driver {
             .case_started(origin)
             .expect("open case admission");
         self.case_deadline = Some(s_deadline);
+        self.case_accounting = Some(CaseAccounting { origin, cpu_us });
         let mut record = SessionRecord::default();
         record.wakeup(vec![
             Fact::Started { role: Role::S },
@@ -430,6 +471,8 @@ impl Driver {
             interactor_to_solution: None,
             unconsumed: None,
             solution_error: None,
+            solution_cpu_us: None,
+            solution_wall: None,
         });
         if let Err(error) =
             self.transport
@@ -777,6 +820,15 @@ impl Driver {
             if let Some(case) = self.cases.last_mut() {
                 finish_record(&mut case.record, Role::S, &outcome);
             }
+            let cpu_us = outcome
+                .measurements
+                .iter()
+                .find(|m| m.kind == s::MetricKind::CpuTime)
+                .and_then(|m| m.value);
+            self.finish_case_accounting(
+                outcome.timing.exit_observed.unwrap_or_else(Instant::now),
+                cpu_us,
+            );
             if outcome_failed(&outcome) && self.lifecycle.active_position().is_some() {
                 self.lifecycle.solution_failed().expect("active final case");
             }
@@ -797,6 +849,25 @@ impl Driver {
             unstarted_interactor: self.unstarted_interactor,
             lifecycle: self.lifecycle,
         }
+    }
+
+    fn finish_case_accounting(&mut self, now: Instant, cpu_us: Option<u64>) {
+        let Some(accounting) = self.case_accounting.take() else {
+            return;
+        };
+        let Some(case) = self.cases.last_mut() else {
+            return;
+        };
+        // A root that already exited contributes no wall time after its exit.
+        let end = self
+            .solution
+            .as_ref()
+            .and_then(|s| s.session_exit_observed())
+            .map_or(now, |exit| exit.min(now));
+        case.solution_wall = end.checked_duration_since(accounting.origin);
+        case.solution_cpu_us = cpu_us
+            .zip(accounting.cpu_us)
+            .and_then(|(end, start)| end.checked_sub(start));
     }
 
     fn admission(

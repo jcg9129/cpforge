@@ -747,6 +747,7 @@ impl Context<'_> {
         });
         let reduction = outcome.reduction;
         let mut session = Box::new(r::Session {
+            persistent: None,
             policy: r::SessionPolicy::InteractiveV7,
             checking: settings.checking.value,
             mode: settings.mode.value,

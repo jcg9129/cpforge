@@ -1493,15 +1493,16 @@ is no `{run}` placeholder or persistent process shared between passes.
 `[check.interactive] persistent` now accepts a boolean, default `false`.
 `true` requires relay mode and interactor-only judging. Persistent test
 execution remains gated before a job directory is created while the shared
-solution's engine integration and publication are pending. The supervisor's
-admission/attribution state machine, boundary transport and Unix process
-driver are in place; driver compilation/runtime verification is pending
+solution's main engine admission and publication are pending. The Unix
+driver, supervised judge-extraction adapter, per-case resource deltas and
+schema-2 membership readers/writers are in place; Rust compilation/runtime
+verification is pending
 ([execution §9a.1](contracts/execution.md#9a1-persistent-session-lifecycle)).
 Stress, `cmd` with `for_each_test`, and
 solution-side playback refuse persistent sessions (7); `test --jobs N`
 with `N > 1` is a usage error (2). Interactor-side playback remains eligible.
 See [configuration §9.1.1](contracts/config.md#911-keys) for implementation
-status and the remaining format-3/report work.
+status and the remaining publication, rerun, format-3 and UI work.
 
 ```
 cpf test --replay-transcript <job>/<test-id-or-run-id> [--replay-binaries] [--eager]

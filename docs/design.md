@@ -63,8 +63,8 @@ sandbox), redistributing statements, judge-equivalent timing.
    size-guided stress shrinking, diagnostic solution/interactor transcript playback
    and two-pass run-twice. Their combined schema-1 contracts are configuration
    §§9.3–9.7 and report §4.16. Persistent multi-case configuration and checked
-   budget planning are accepted, with execution gated pending the shared
-   solution coordinator (configuration §9.1.1). `cpf test --jobs N`
+   budget planning are accepted; the shared driver, judge adapter and schema-2
+   membership codec exist, with execution gated pending engine publication (configuration §9.1.1). `cpf test --jobs N`
    opts into up to four concurrent test groups without changing schema 1.
 3. **TUI** over the same job API: problem navigation, tests, bounded logs,
    diff, cancellation, stress status.
@@ -836,8 +836,9 @@ The former schema-freeze wording, run-id/build-id identity, shared-build
 prohibition and deferred-feature refusals conflicted with the approved
 scope; this amendment replaces them. No contract choice remains open for
 these five features. Implementation and review remain separate work;
-persistent job publication remains gated: its Unix supervisor driver is present,
-but engine integration and driver compilation/runtime verification are pending
+persistent job publication remains gated: its Unix supervisor driver, supervised
+APPES adapter, per-case S deltas and schema-2 membership codec are present,
+but main engine integration and Rust compilation/runtime checks are pending
 (execution §9a.1). Interactor-side playback is
 supported by the later schema-2 amendment (report §4.17).
 

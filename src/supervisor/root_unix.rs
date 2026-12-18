@@ -198,6 +198,14 @@ impl Root {
         self.outcome.as_ref().unwrap().cpu_limit
     }
 
+    pub(in crate::supervisor) fn session_cpu_us(&self) -> Option<u64> {
+        if let Some(usage) = self.early_usage {
+            usage.cpu_us
+        } else {
+            sys::session_usage::cpu_us(self.pid() as i32)
+        }
+    }
+
     // Candidate crashes need waited usage before a RootExited fact can be
     // published. Freeze counters at observation, tear down our own containment
     // while identity is protected, revoke numeric signalling, then consume wait4.

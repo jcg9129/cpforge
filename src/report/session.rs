@@ -205,6 +205,7 @@ pub struct TestRerun {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Session {
+    pub persistent: Option<PersistentParticipation>,
     pub policy: SessionPolicy,
     pub checking: InteractiveChecking,
     pub mode: InteractiveMode,
@@ -219,6 +220,30 @@ pub struct Session {
     pub sigpipe_normalised: bool,
     pub timing: SessionTiming,
     pub idle: Option<SessionIdle>,
+}
+
+/// Shared S identity and ordered membership, outside all per-test ranges.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistentSession {
+    pub index: u32,
+    pub solution: u32,
+    pub tests: Vec<String>,
+    pub ended_by: Option<String>,
+    #[serde(with = "super::judging::duration")]
+    pub unconsumed: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistentParticipation {
+    pub session: u32,
+    /// Zero based, matching the ordered sessions[].tests membership.
+    pub position: u32,
+    #[serde(with = "super::judging::duration")]
+    pub unconsumed: u64,
+    #[serde(with = "super::judging::optional_duration")]
+    pub s_cpu_us: Option<u64>,
+    #[serde(with = "super::judging::optional_duration")]
+    pub s_wall_us: Option<u64>,
 }
 
 /// I1–I4 apply after B1–B7 have settled validation. I1–I3 bypass reduction;

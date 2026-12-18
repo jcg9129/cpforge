@@ -5,6 +5,13 @@ use std::time::Duration;
 
 pub(crate) fn run(args: &[String]) -> i32 {
     match solution(args) {
+        Ok(())
+            if args
+                .first()
+                .is_some_and(|s| s == "persistent-final-nonzero") =>
+        {
+            9
+        }
         Ok(()) => 0,
         Err(error) => {
             eprintln!("solution fixture: {error}");
@@ -77,6 +84,54 @@ fn solution(args: &[String]) -> io::Result<()> {
             let pwd = std::env::var_os("PWD").unwrap_or_else(|| "<unset>".into());
             io::stdout().write_all(pwd.as_encoded_bytes())?;
             io::stdout().write_all(b"\n")?;
+        }
+        "persistent"
+        | "persistent-extra"
+        | "persistent-crash-between"
+        | "persistent-final-nonzero" => {
+            let mut input = io::stdin().lock();
+            let mut line = Vec::new();
+            let mut position = 0;
+            loop {
+                line.clear();
+                if input.read_until(b'\n', &mut line)? == 0 {
+                    break;
+                }
+                position += 1;
+                eprintln!("persistent pid={} case={position}", std::process::id());
+                io::stdout().write_all(&line)?;
+                io::stdout().flush()?;
+                if mode == "persistent" && position == 2 {
+                    if let Some(marker) = args.get(1) {
+                        // Seeing I2's bytes proves the relay committed its
+                        // admission, unlike a marker written during spawn.
+                        fs::write(marker, "second case admitted")?;
+                    }
+                }
+                if position == 1 && matches!(mode, "persistent-extra" | "persistent-crash-between")
+                {
+                    // The marker is I's APPES report, written after it read
+                    // the reply. A sleep alone could let buffered stdin
+                    // prefetch the extra bytes before that read on a slow CI.
+                    let marker = args
+                        .get(1)
+                        .ok_or_else(|| io::Error::other("boundary marker missing"))?;
+                    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                    while !std::path::Path::new(marker).exists() {
+                        if std::time::Instant::now() >= deadline {
+                            return Err(io::Error::other("boundary marker timed out"));
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+                if position == 1 && mode == "persistent-extra" {
+                    io::stdout().write_all(b"tail")?;
+                    io::stdout().flush()?;
+                }
+                if position == 1 && mode == "persistent-crash-between" {
+                    return Err(io::Error::other("persistent boundary failure"));
+                }
+            }
         }
         "hold" => std::thread::sleep(Duration::from_secs(30)),
         "exchange-exit" | "exchange-hold" | "sigpipe" => {

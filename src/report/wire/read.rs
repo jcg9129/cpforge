@@ -564,6 +564,9 @@ pub fn read_execution_role(v: &serde_json::Value) -> Result<crate::jobs::engine:
         Ok(s.into())
     };
     let role = match string(member(v, "kind")?)? {
+        "session" => R::Session {
+            session: read_u32(member(v, "session")?)?,
+        },
         "build" => R::Build,
         "submit_probe" => R::SubmitProbe,
         "submit" => R::Submit,

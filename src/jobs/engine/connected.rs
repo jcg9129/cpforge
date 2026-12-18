@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
 
+mod persistent;
+pub use persistent::{
+    JudgedPersistentCase, JudgedPersistentSession, run_judged_persistent_session,
+};
+
 #[derive(Debug)]
 pub struct SessionChecker {
     /// Profile arguments are appended by the session, using private copies.

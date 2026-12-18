@@ -373,6 +373,8 @@ tokens!(SeedMode { None, Env, Argv });
 pub struct InteractiveConfig {
     pub checking: InteractiveChecking,
     pub mode: InteractiveMode,
+    #[serde(default)]
+    pub persistent: bool,
     #[serde(with = "optional_duration")]
     pub idle_us: Option<u64>,
     pub early_reader_close: bool,

@@ -22,6 +22,7 @@ mod judging;
 mod ls;
 mod model;
 mod native;
+mod persistent;
 mod playback;
 pub use playback::{encode_transcript_replay, read_transcript_replay};
 pub(crate) use session::read_status as read_termination;
@@ -114,7 +115,7 @@ impl ReportShape {
             + 512
             + usize::from(self.validator) * 2560
             + usize::from(self.judges) * 11 * 1024
-            + usize::from(self.interactive) * 19 * 1024
+            + usize::from(self.interactive) * (19 * 1024 + 512)
             + usize::from(self.output_file) * 192
             + usize::from(self.overrides) * 1024)
     }
@@ -213,6 +214,12 @@ pub(crate) fn report_data_bound(v: &e::ReportData) -> Result<usize> {
             && pair_skipped
                 .iter()
                 .all(|e| matches!(e.result.coverage, crate::report::Coverage::Skipped { .. }));
+        let pair_skipped = pair_skipped
+            || (interactive.is_some_and(|c| c.persistent)
+                && matches!(
+                    test.verdict,
+                    Some(crate::report::TestVerdict::NotRun { .. })
+                ));
         match (interactive, test.session.as_deref()) {
             (Some(config), Some(session))
                 if config.checking == session.checking && config.mode == session.mode => {}
@@ -428,7 +435,13 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
             "executions",
             checked_array(&v.executions, 10_000, run::execution)?,
         ),
-        ("tests", checked_array(&v.tests, 10_000, test)?),
+        ("sessions", persistent::sessions(&meta.sessions)?),
+        (
+            "tests",
+            checked_array(&v.tests, 10_000, |t| {
+                schema::test_in_session(t, &meta.sessions)
+            })?,
+        ),
         (
             "aggregates",
             checked_array(&v.aggregates, 10_000, aggregate)?,
@@ -502,6 +515,7 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
         fields.push(("persistence", persistence(persist)?));
     }
     let value = document("job_report", v.platform, fields)?;
+    persistent::validate_engine(v)?;
     if meta.replay.is_some() {
         playback::envelope(&read::read_json(&encode(&value))?)?;
     }
@@ -594,6 +608,7 @@ fn refusal_value(v: &Refusal) -> Result<Value> {
             ("build", Value::Null),
             ("roles", Value::Array(vec![])),
             ("executions", Value::Array(vec![])),
+            ("sessions", Value::Array(vec![])),
             ("tests", Value::Array(vec![])),
             ("aggregates", Value::Array(vec![])),
             ("result", result),

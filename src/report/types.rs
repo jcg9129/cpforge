@@ -73,6 +73,7 @@ impl TryFrom<supervisor::session::StartFailureKind> for NotStartedReason {
 }
 tokens! {
     pub enum SkipReason {
+        SessionEnded => "session_ended",
         BuildNotSucceeded => "build_not_succeeded", AdmissionClosed => "admission_closed",
         SubmitNotSucceeded => "submit_not_succeeded", InputNotValidated => "input_not_validated",
         NotEligible => "not_eligible", StopPolicy => "stop_policy", Cancelled => "cancelled", JobNotEligible => "job_not_eligible"

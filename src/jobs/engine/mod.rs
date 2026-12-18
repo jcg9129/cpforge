@@ -4119,6 +4119,7 @@ fn report_details(
 ) -> ReportDetails {
     let target = ready.target.as_ref().filter(|_| capture);
     ReportDetails {
+        sessions: Vec::new(),
         replay: None,
         submission: None,
         stress: None,

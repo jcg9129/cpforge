@@ -2516,50 +2516,46 @@ allowance and idle watchdog restart for each case. S keeps one session seed;
 each interactor gets its own seed. Reruns preserve recorded membership order
 and seeds; a selector creates a new shorter session.
 
-**Implementation checkpoint (S2b continuation 3):** budget planning,
-the portable `persistent::Coordinator` state machine, the Unix case-boundary
-transport and the Unix `persistent::Driver` process owner are implemented.
-The driver uses the job's creation thread and ordinary root admission,
-capture, limit installation and transferred-cleanup paths. It starts S once,
-starts fresh I roots in order, and polls the bounded relay transport while
-I's containment cleanup runs under its allowance. There are no detached
-relay tasks. A naturally exited S retains its EOF for later interactors;
-its buffered final stdout is drained concurrently with S cleanup and checked
-against the aggregate cap.
+**Implementation checkpoint (S2b continuation 4):** checked planning, the
+portable lifecycle, Unix boundary transport and shared-root process driver
+are implemented. The engine's `run_judged_persistent_session` adapter stages
+only the next I while supervising S, uses ordinary exit/APPES extraction,
+finishes judge cwd accounting under supervision, records validation/authority,
+and supplies the admission disposition. It recomputes provisional results
+from finalized attribution, preserving earlier cases after cancellation and
+Ik rejection after S failure. Unconsumed output has the exact byte diagnostic.
+These are per-case participation records; the fresh-pair reducer still
+requires its original closed pair and rejects them.
 
-`Driver::run_next` returns after a case boundary; the engine must extract
-the ordinary interactor judge result, append validation/authority facts and
-call `judged` before admitting another case. `Driver::supervise` services S
-while caller-owned staging/extraction runs, retaining attribution to the
-preceding boundary. `finish` closes S stdin and applies the peer allowance,
-then returns one shared S run record, per-case I run records, case facts,
-transport measurements and the finalized admission/attribution state. These
-case facts describe participation in a shared root and cannot be passed to
-the fresh-pair reducer as independent sessions. Per-case resource-delta
-sampling/publication still needs integration.
+`Driver::prepare_next` retains ownership of the next program and its resources
+through asynchronous staging. A failed stage closes admission without
+inventing an admitted case. `run_next` owns I creation, bounded containment
+cleanup, queued I→S delivery and the 50 ms drain. The retained child read end
+stays blocking and close-on-exec while I runs; only confirmed containment and
+closing the parent writer permit the final nonblocking drain. `finish` closes
+S stdin, applies peer allowance and returns a single S record.
 
-The retained child read end stays blocking while I runs, and close-on-exec.
-Only after confirmed containment and closing its sole parent writer does it
-become nonblocking for the final bounded drain. A lingering writer or more
-unread bytes than were forwarded is an error, never a blocking reactor read.
+Per-case informative S wall deltas run from I admission through the next I
+admission, or S exit for the last case, including boundary/extraction time.
+They differ from the enforced wall charge (I start to I exit). CPU snapshots
+sum root and waited-child CPU: Linux `/proc/<owned root>/stat` ticks and
+Darwin `proc_pid_rusage` nanoseconds, normalized to microseconds. The final
+snapshot uses waited accounting. A missing or decreasing snapshot makes
+that delta unavailable; it never becomes a reported zero. Memory remains a
+whole-session peak. Startup CPU before the first I is in the shared summary,
+not its first per-case delta.
 
-The driver is exported by the supervisor but is not connected to the engine's
-judge extraction, execution/spec publication, verdict publication or
-`not_run{session_ended}` report mapping. Persistent execution still refuses
-before job creation. New driver component tests exercise one S pid across
-three cases, aggregate budgets, rejection, unconsumed output, crash attribution,
-final nonzero exit, per-case wall/idle limits, cancellation and descendant
-cleanup; a storage-hook test covers bounded cleanup transfer. These Rust
-tests were added without a local build in continuation 3; compilation and
-runtime verification remain pending. Existing lifecycle/transport tests also
-remain component coverage, not end-to-end persistent job tests.
-
-Next: wire the driver into the engine and publication protocol; add per-case S
-resource deltas, recorded seeds/rerun membership, schema-2 shared session
-executions and report/fsck validation, format-3 transcripts/interactor playback,
-UI/human output, their remaining contracts and end-to-end tests. The planning
-gate must remain until those execution/report paths can publish a consistent
-job. Ordinary format-2 pair sessions are unchanged.
+The report models, shared execution role, membership/position validation,
+`session_ended` vocabulary and fsck reader path are implemented (§4.17).
+The ordinary engine has not yet connected persistent planning, shared S spec/
+record publication, Ik execution publication and per-test `TestReport` values.
+The pre-job planning gate therefore remains. Next: connect those paths,
+validate and remove the gate with end-to-end CLI tests; then implement recorded
+seeds/rerun membership, format-3 per-case transcripts and interactor playback,
+and UI/human output. The new adapter/CPU/policy/report Rust tests, as well as
+prior driver tests, require compilation and runtime verification. No local
+build was performed in continuations 3 or 4. Ordinary format-2 sessions remain
+available.
 
 ## 9b. Transcript format and playback
 
@@ -2627,6 +2623,29 @@ writes; the 512-byte record ceiling and existing raw-byte caps keep E §5.4
 transcript reservations finite. The amended §5.4 reservation includes
 meta.json separately.
 Final bytes not forwarded are retained evidence, never playback input.
+
+**Persistent extension: format 3.** This is format 2 with meta `schema: 3`
+and `persistent: {session: u32, position: u32}` after `mode`, identifying the
+schema-2 job session and its zero-based case position. Each I run owns one
+transcript directory; all offsets, timestamps and S observation/delivery
+counters restart for that case. S's root is shared, so the trace requires
+Ik's root-exit event and I→S closure, and records an S exit only when actually
+observed in that case. It never fabricates an S exit for a live shared root.
+
+At case end, S→I ends with `boundary`, carrying `offset`, `s_observed`,
+`s_delivered` as for `close`, and `unconsumed: u64`. It closes that direction
+in the trace after the bounded boundary drain; no later forward belongs to
+that case. It replaces the ordinary S→I `close{reason: eof}` and does not
+claim physical S stdout EOF. The count equals the case's report counter.
+Other format-2 ordering, hashing, cap, gap and completeness rules still apply.
+Passing cases delete their transcripts under the existing retention policy.
+
+Format-2 readers refuse format 3. The interactor-side reader accepts it,
+feeds only successful S→I prefixes, and closes the fresh I's stdin at
+`boundary`. Solution-side playback of a persistent case is unavailable:
+a case depends on earlier cases (C §9.1.1). Format-3 writing, playback and
+transcript UI support are still pending at the continuation-4 checkpoint;
+this paragraph specifies their required codec, not current availability.
 
 ### 9b.2 Playback lifecycle
 

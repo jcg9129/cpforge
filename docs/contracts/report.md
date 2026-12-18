@@ -1335,7 +1335,7 @@ stated sum keeps that slack.
 | `check_override` (key/comma included) | compare variant with fully expanded comparator budgeted at eight dec-sized members, keys; checker variant smaller | ≤ 786 | **1 KiB** increment over null |
 | `GroupScore` | name 66, points u32 10, policy token 34, requires ≤ 63 × (66 + comma), state token 34, optional score 26, keys; tests indices separately ≤ 11 each | ≤ 4 600 + 11 × members | **5 KiB + 12 × members** |
 | `tests[]` entry base | the comparison-only entry 2 868, its class widened to 204 (+ 35), `score` set (13 + 22), `validation`, `judges`, `session`, `output_file` null or empty (18 + 12 + 15 + 19), `rerun` null (13; counted in the `session` row when set) | 3 037 (3 015 + null override field 22) | **3 KiB** |
-| **`tests[]` entry** of a shape | base 3 037 + x × 1 KiB + v × `validation` + j × `judges[]` entry + s × `session` + o × (`output_file` 169 − 19) | | **T = 3 KiB + x × 1 KiB + v × 2.5 KiB + j × 11 KiB + s × 19 KiB + o × 192** |
+| **`tests[]` entry** of a shape | base 3 037 + x × 1 KiB + v × `validation` + j × `judges[]` entry + s × `session` + o × (`output_file` 169 − 19) | | **T = 3 KiB + x × 1 KiB + v × 2.5 KiB + j × 11 KiB + s × (19 KiB + 512 B) + o × 192** |
 | **`roles[]` entry** | name field 74 + role, profile, origin 709, build 6 664, capture 13 355 (§4.2 capture plus `content_sha256`), provenance 594, keys | 21 528 | **22 KiB** |
 | judging header without named roles/group rows | prior 119 180 + base-header increase 1 180 + 3 names × 74 + new score metadata (≤ 256) + inactive run_twice 17 | ≤ 120 855 | |
 | named checker roles | R ≤ 16 used named roles, each entry + comma within 22 KiB | ≤ 22 KiB × R | |
@@ -1395,8 +1395,8 @@ Amended examples (using §3.7.2a, 272 MiB = 285,212,672 B cap on 2 × B):
   N = 9312 reserves 285200384 B; N = 9313 reserves
   285230976 B and is refused.
 - 1 000 interactive tests, validator/follow-up checker, four builds:
-  N = 4004, T = 48128, `2 * B = 186785792` B.
-  With hooks the largest admitted N is 8373; one more is refused.
+  N = 4004, T = 48640, `2 * B = 187809792` B (schema 2 §4.17.1).
+  With hooks the largest admitted N is 8327; one more is refused.
 - 10 000 output-only compare tests, no roles/groups/hooks: N = 0,
   T = 3776, `2 * B = 75847680` B. Tests are independent of
   execution count; this is not a no-tests job.
@@ -2412,6 +2412,82 @@ matched/differed/unknown lines. History/job views label it `interactor playback`
 
 The replay section remains bounded by 2 KiB, including the new members
 (§3.7.2a); no report reservation formula changes.
+
+
+#### 4.17.1 Persistent multi-case sessions
+
+With `target.check.interactive.persistent: true`, one selected ordered
+membership shares one S execution (E §9a.1). The boolean is always emitted
+in interactive schema-2 configurations, including false. Its Appendix A
+position is after `mode`; it participates in the judge fingerprint.
+
+| Member | Type | Meaning |
+|---|---|---|
+| `sessions` | array | required for new schema-2 reports; empty for ordinary jobs; at most one nonempty session per job |
+| `sessions[].index` | u32 | zero-based session index |
+| `.solution` | u32 | shared S execution index |
+| `.tests` | array of ident | complete selected membership, including unstarted tests, in report order; no repeated id |
+| `.ended_by` | ident? | active case that ended the session; null after all accepted cases |
+| `.unconsumed` | u64 | checked sum of per-case unconsumed counters |
+| `executions[].role` | variant | `{kind: "session", session: u32}`, stage `run`, for shared S |
+| `tests[].solution` | u32 | shared S execution index, including unstarted members |
+| `tests[].session.persistent` | object? | null for fresh sessions; fields below for an admitted persistent case |
+| `.persistent.session`, `.position` | u32 | existing session and zero-based index in its ordered membership |
+| `.persistent.unconsumed` | u64 | this case's boundary count |
+| `.persistent.s_cpu_us`, `.s_wall_us` | u64? | informative S deltas, unavailable as null; wall includes the boundary, unlike the enforced per-case wall charge |
+
+As elsewhere, u64 counters/durations are canonical decimal strings; u32
+indices are JSON integers. Appendix A order is `executions`, `sessions`,
+`tests` at top level; a session entry is `index`, `solution`, `tests`,
+`ended_by`, `unconsumed`. Within the per-test session, `persistent` precedes
+`policy`; its fields are `session`, `position`, `unconsumed`, `s_cpu_us`,
+`s_wall_us`. Unstarted members have a null `session`, a not-run verdict and
+the shared `solution` reference.
+
+Shared S precedes the first I and belongs to no test's contiguous execution
+range. Each Ik keeps its own execution, APPES evidence and transcript in its
+own run directory. Finished cases keep their verdict when a later case
+fails. Later members are `not_run{session_ended}` after an ordinary failure;
+the human label is `NOT RUN  session ended`. Cancellation or infrastructure
+instead affects the active case and leaves unstarted members
+`not_run{admission_closed}`. A positive unconsumed count means WA with
+`solution wrote N bytes after the case ended` even after accepted Ik
+judging. S evidence only replaces accepted authority in its attributed case;
+the shared S final class must not be copied over all earlier tests.
+
+Readers and fsck check session indices, exact membership order and uniqueness,
+the shared execution role/stage/index, exclusion from every test range,
+per-case session/position references, and the checked counter sum.
+`session_ended` requires an earlier ending member. Schema-1 reports refuse
+all these additions on presence, including empty `sessions`, false target
+`persistent`, null per-session `persistent`, session-role executions and the
+new not-run reason. Early schema-2 reports without these members remain
+readable with empty/false/null meanings. New writers always emit them.
+
+The session object still fits 19 KiB with rerun evidence: add a conservative
+256 B to its amended 18 874 B base, then 165 B for rerun = 19 295 B.
+Membership entries cost at most 100 B per selected id plus 256 B fixed;
+the shared execution uses the ordinary 11 KiB execution row. Add **512 B
+per interactive test** to T for membership/counter headroom, for fresh and
+persistent plans alike. Header and 272 MiB reservation ceilings remain
+unchanged. With 1 000 interactive cases, validator and follow-up checker,
+T = 48 640 B; N = 4004 reserves 187 809 792 B, N = 8327 reserves
+285 198 336 B, and N = 8328 exceeds the cap.
+
+Human output has one `persistent session: n cases` header, ordinary per-test
+lines and one shared S resource summary. History and Live show position
+`k/n` (one-based presentation); transcript selection remains per case.
+Persistent transcripts use format 3, with per-case offsets/counters and a
+terminal `boundary{unconsumed}` instead of S→I EOF (E §9b.1). Interactor-side
+playback starts a fresh I and closes its stdin at the boundary. Solution-side
+playback is refused because the case depends on earlier cases.
+
+**Implementation checkpoint (continuation 4):** the model, writer members,
+reader/fsck membership checks, configuration fingerprint and size accounting
+are implemented. Native judging and resource-delta adapters are implemented,
+but the job engine's persistent planning/publication is still gated. Rust
+compilation/runtime checks, full CLI/fsck jobs, rerun membership/seeds,
+format-3 recording/playback and human/UI integration remain pending.
 
 ## 5. Exit statuses
 
@@ -4159,7 +4235,8 @@ exception of §3.2. `dec` is {`text`, `bits`}. Reader rejections:
 Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
 `refused`), `cpf_version`, `command` (`build`, `test`, `run`, `cmd`,
 `hook`, `stress`, `submit_prep`), `job`, `workspace`, `problem`, `target`,
-`capture`, `fingerprints`, `build`, `roles`, `executions`, `tests`,
+`capture`, `fingerprints`, `build`, `roles`, `executions`, `sessions`
+(schema 2 §4.17.1), `tests`,
 `aggregates`, `result`, `fact`, `submission`, `hooks` + `hooks_dropped`,
 `warnings` + `warnings_dropped`, `events`, `timing`, `refusal`, `stress`, `replay` (§4.16),
 `persistence` (stdout document and final envelope only).
@@ -4183,7 +4260,8 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   (`pass_fail`, `points` {`scale`, `aggregation`: `sum`, `min`, `groups`},
   `groups` for compare),
   `display` (`cpf`, `judge_cf`), `interactive` {`checking` (`interactor`,
-  `checker`, `interactor_checker`), `mode` (`relay`, `direct`), `idle_us`,
+  `checker`, `interactor_checker`), `mode` (`relay`, `direct`),
+  `persistent` (schema 2 bool), `idle_us`,
   `early_reader_close`, `interactor_allowance_us`, `peer_allowance_us`,
   `solution_seed`, `interactor_seed` (`none`, `env`, `argv`)},
   `run_twice` {`bridge`, `checker_run1`} (nullable). `io`
@@ -4215,14 +4293,14 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `submit_probe`), `role` (`build`, `test{test}`, `command{test,
   iteration}`, `raw`, `hook{name, trigger}`, `role_build{role}`,
   `checker{test}`, `validator{test}`, `interactor{test}`, `bridge{test}`,
-  `test{test, pass}` (two-pass), `submit`,
+  `test{test, pass}` (two-pass), `session{session}` (schema 2), `submit`,
   `submit_probe`), `coverage` (`started`, `transferred`,
   `not_started{reason}`, `skipped{reason}`, `admitted`), `run`,
   `program`, `spec`, `record`, `summary`, `class`, `invariant`
   (`record_missing`, `summary_underivable`, orphan invariants).
   `skipped.reason`: `build_not_succeeded`, `admission_closed`,
   `stop_policy`, `cancelled`, `job_not_eligible`, `submit_not_succeeded`,
-  `input_not_validated`, `not_eligible`. `NotStarted`:
+  `input_not_validated`, `not_eligible`, `session_ended` (schema 2). `NotStarted`:
   `cancelled_before_start`, `create_failed{api, os_error}`,
   `limit{os_error}`, `unsupported_limit`, `unsupported`,
   `containment_unavailable`, `setup{os_error}`, `cleanup_capacity`,
@@ -4334,7 +4412,8 @@ Top level (§4.1): `schema`, `document`, `platform`, `outcome` (`finished`,
   `unreadable{os_error}`, `too_large{bytes, budget}`,
   `not_collected{reason, os_error}` (`io`, `timeout`, `unstable`),
   `not_attempted`.
-- `session` (§4.6): `policy` (`interactive_v7`), `checking`, `mode`,
+- `session` (§§4.6, 4.17.1): `persistent` {`session`, `position`,
+  `unconsumed`, `s_cpu_us?`, `s_wall_us?`} (nullable), `policy` (`interactive_v7`), `checking`, `mode`,
   `verdict` (`passed`, `rejected{fail, role}`, `scored{raw, scale,
   role}`, `wall_deadline`, `output_budget`, `memory_limit`, `cpu_time_limit`, `runtime_error`,
   `session_limit`, `idle`, `checker_failed{class, role, reason}`,
@@ -4712,6 +4791,9 @@ nullability; it extends, rather than replaces, the preceding lists:
 | JudgeComparison | `recorded: JudgeResult`, `actual: JudgeResult?`, `matches: bool` |
 | Interactor replay execution | existing stage `interactor`, existing role `{kind: interactor, test: ident}` with empty tests |
 | Replay source run | I `rid` for job sources; candidate-interactor `irid` for failure sources |
+| Persistent sessions | `sessions[]` {index, solution, tests, ended_by?, unconsumed}; shared `session{session}` execution role |
+| Persistent test | shared `solution`; `session.persistent` {session, position, unconsumed, s_cpu_us?, s_wall_us?}; `not_run.reason` adds `session_ended` |
+| Interactive target | required `persistent: bool`, after mode; false for ordinary jobs |
 
 No other document's schema number changes. Schema-1 Replay has neither
 new member; schema-2-only members/enum values in schema 1 are rejected.

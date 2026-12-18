@@ -496,6 +496,7 @@ fn judge_independent_bytes_and_hash_vectors() {
         },
         display: r::DisplayProfile::JudgeCf,
         interactive: Some(r::InteractiveConfig {
+            persistent: false,
             checking: r::InteractiveChecking::InteractorChecker,
             mode: r::InteractiveMode::Relay,
             idle_us: Some(1_000_000),
@@ -995,6 +996,7 @@ fn judge_check_configuration_is_covered_except_display() {
     let mut check = check;
     check.kind = r::CheckMode::Interactive;
     check.interactive = Some(r::InteractiveConfig {
+        persistent: false,
         checking: r::InteractiveChecking::Interactor,
         mode: r::InteractiveMode::Relay,
         idle_us: Some(10),
@@ -1008,6 +1010,7 @@ fn judge_check_configuration_is_covered_except_display() {
     let hash = judge_fingerprint(&check, &roles).unwrap();
     type Change = fn(&mut r::InteractiveConfig);
     let changes: &[Change] = &[
+        |i| i.persistent = true,
         |i| i.checking = r::InteractiveChecking::Checker,
         |i| i.checking = r::InteractiveChecking::InteractorChecker,
         |i| i.mode = r::InteractiveMode::Direct,

@@ -151,6 +151,7 @@ pub(super) fn passing() -> e::ReportData {
     };
     e::ReportData {
         details: e::ReportDetails {
+            sessions: Vec::new(),
             replay: None,
             submission: None,
             stress: None,

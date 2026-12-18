@@ -1329,17 +1329,15 @@ sessions: a case depends on earlier cases". `--jobs N` with `N > 1` is a
 usage error (2). Interactor-side playback remains eligible because each
 interactor starts fresh. `[problem] kind = "multi-case"` remains unsupported.
 
-**S2b implementation boundary:** the boolean, cross-field validation,
-command restrictions and checked aggregate budget planning are implemented.
-The supervisor also has the portable admission/attribution state machine,
-Unix case-boundary transport and shared-root process driver (execution §9a.1).
-Engine judging/publication integration and driver compilation/runtime
-verification are pending; these components do not yet start a persistent job.
-Shared-process execution is still gated at planning (7, "persistent session
-execution is not implemented yet"). This gate prevents the existing
-per-test pair executor from interpreting `persistent = true` as independent
-sessions. Format-3 playback and the persistent schema-2 report extensions
-are pending; `false` retains the existing behavior.
+**S2b implementation checkpoint (continuation 4):** configuration,
+restrictions, checked budgets, the Unix shared-root driver, supervised engine
+judge extraction, per-case S deltas, and schema-2 membership encoding/reading
+are implemented (execution §9a.1; report §4.17). The ordinary test engine's
+planning/admission and artifact publication still need the persistent path.
+Execution remains gated before job creation (7, "persistent session execution
+is not implemented yet"). Rust compilation/runtime verification, recorded
+membership/seeds for reruns, format-3 transcripts/playback, UI/human output
+and end-to-end CLI coverage remain pending. `false` retains fresh sessions.
 
 #### 9.1.2 Role specs and their stages
 

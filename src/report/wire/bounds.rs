@@ -640,6 +640,7 @@ fn max_check_config() -> Value {
             obj([
                 ("checking", tok()),
                 ("mode", tok()),
+                ("persistent", b(false)),
                 ("idle_us", u(u64::MAX)),
                 ("early_reader_close", b(false)),
                 ("interactor_allowance_us", u(u64::MAX)),
@@ -1638,7 +1639,7 @@ fn serialized_session_rows_and_interactive_shapes_fit_bounds() {
         "session",
         encode(&session).len()
             + encode(&session::rerun(&session_tests::max_rerun()).unwrap()).len(),
-        19039,
+        19295,
         19456,
     );
     for binary in [false, true] {

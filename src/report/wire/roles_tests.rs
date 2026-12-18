@@ -397,6 +397,7 @@ fn interactive_configuration_vectors_round_trip() {
                 run_twice: None,
                 kind: r::CheckMode::Interactive,
                 interactive: Some(r::InteractiveConfig {
+                    persistent: false,
                     checking,
                     mode,
                     idle_us: (mode == r::InteractiveMode::Relay).then_some(u64::MAX),
@@ -452,7 +453,7 @@ fn all_report_shapes_use_the_contract_reservation() {
                     let t = 3584
                         + usize::from(validator) * 2560
                         + usize::from(judges) * 11264
-                        + usize::from(interactive) * 19456
+                        + usize::from(interactive) * (19456 + 512)
                         + usize::from(output_file) * 192;
                     if interactive {
                         for binary in [false, true] {
@@ -488,13 +489,13 @@ fn all_report_shapes_use_the_contract_reservation() {
     };
     assert_eq!(
         report_reservation(4004, 1000, 0, Some(shape)).unwrap(),
-        186785792
+        187809792
     );
     assert_eq!(
-        report_reservation(8373, 1000, 0, Some(shape)).unwrap(),
-        285210624
+        report_reservation(8327, 1000, 0, Some(shape)).unwrap(),
+        285198336
     );
-    assert!(report_reservation(8374, 1000, 0, Some(shape)).is_err());
+    assert!(report_reservation(8328, 1000, 0, Some(shape)).is_err());
     for populations in [(0, 0, 0), (1, 1, 0), (10000, 10000, 10000)] {
         let (n, nt, na) = populations;
         assert_eq!(

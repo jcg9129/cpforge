@@ -471,6 +471,12 @@ pub(super) fn interactive_test_fields(
     Ok(())
 }
 pub(super) fn test(v: &e::TestReport) -> Result<Value> {
+    test_in_session(v, &[])
+}
+pub(super) fn test_in_session(
+    v: &e::TestReport,
+    sessions: &[r::PersistentSession],
+) -> Result<Value> {
     let check_override = if v.verdict.is_some() {
         v.frozen
             .settings
@@ -516,7 +522,12 @@ pub(super) fn test(v: &e::TestReport) -> Result<Value> {
         ("id", ident(v.frozen.id.as_str())?),
         (
             "solution",
-            if v.passes.is_some()
+            if let Some(session) = sessions
+                .iter()
+                .find(|s| s.tests.iter().any(|id| id == v.frozen.id.as_str()))
+            {
+                n(session.solution)
+            } else if v.passes.is_some()
                 || matches!(v.output_file, Some(r::OutputFile::Submitted { .. }))
                 || v.verdict.is_none()
             {

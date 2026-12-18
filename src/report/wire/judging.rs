@@ -20,6 +20,15 @@ pub(super) fn config(v: &r::CheckConfig) -> Result<Value> {
     if v.run_twice.is_some() && v.interactive.is_some() {
         return Err(Error("two-pass cannot be interactive"));
     }
+    if v.interactive.as_ref().is_some_and(|i| {
+        i.persistent
+            && (i.mode != r::InteractiveMode::Relay
+                || i.checking != r::InteractiveChecking::Interactor)
+    }) {
+        return Err(Error(
+            "persistent config requires relay and interactor checking",
+        ));
+    }
     r::test_score(v.scoring, &r::TestVerdict::Passed, None)
         .map_err(|_| Error("invalid scoring scale"))?;
     // Wire nullable members are required even when the fingerprint's compact
@@ -235,7 +244,16 @@ pub fn read_check_config(v: &Json) -> Result<r::CheckConfig> {
             member(interactive, key)?;
         }
     }
-    let result = parsed(v)?;
+    // Schema-1 and early schema-2 configurations predate persistence. The
+    // envelope reader rejects new members in schema 1 before this fallback.
+    let mut normalized = v.clone();
+    if let Some(interactive) = normalized
+        .get_mut("interactive")
+        .and_then(Json::as_object_mut)
+    {
+        interactive.entry("persistent").or_insert(Json::Bool(false));
+    }
+    let result = parsed(&normalized)?;
     config(&result)?;
     Ok(result)
 }
@@ -476,6 +494,7 @@ pub fn read_aggregate_score(v: &Json) -> Result<r::AggregateScore> {
     Ok(result)
 }
 pub(super) fn validate_members(v: &Json) -> Result<()> {
+    super::persistent::validate(v)?;
     validate_two_pass(v)?;
     for key in ["roles", "submission", "stress"] {
         member(v, key)?;
@@ -651,6 +670,9 @@ pub(super) fn validate_members(v: &Json) -> Result<()> {
             && pair_skipped
                 .iter()
                 .all(|e| e["coverage"]["kind"] == "skipped");
+        let pair_skipped = pair_skipped
+            || (interactive.as_ref().is_some_and(|c| c.persistent)
+                && test["verdict"]["kind"] == "not_run");
         match (interactive.as_ref(), session.as_ref()) {
             (Some(config), Some(session))
                 if config.checking == session.checking && config.mode == session.mode => {}

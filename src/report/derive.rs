@@ -161,6 +161,9 @@ pub fn validate_execution(
     if execution.invariant.is_none() {
         if let Coverage::Skipped { reason } = execution.coverage {
             let legal = match reason {
+                // Persistent membership is validated with its session, rather
+                // than with the independent-run skip conditions below.
+                SkipReason::SessionEnded => false,
                 SkipReason::SubmitNotSucceeded => conditions.submit_not_succeeded,
                 SkipReason::InputNotValidated => conditions.input_not_validated,
                 SkipReason::NotEligible => conditions.not_eligible,

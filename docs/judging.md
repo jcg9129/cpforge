@@ -402,8 +402,10 @@ The `persistent` boolean in `[check.interactive]` defaults to `false`.
 and run-twice remain incompatible. Configuration and aggregate limit planning
 are available, but persistent test execution still refuses before creating a
 job directory. The supervisor's lifecycle state machine, boundary transport
-and Unix process driver are implemented; engine judging/publication integration
-and driver compilation/runtime verification remain pending. Ordinary
+and Unix process driver, supervised APPES adapter, S deltas and schema-2
+membership codec are implemented. Main engine admission/publication and Rust
+compilation/runtime checks remain pending, followed by persistent reruns,
+format-3 recording/playback and human/UI integration. Ordinary
 fresh sessions and interactor-side playback remain available. See
 [configuration §9.1.1](contracts/config.md#911-keys).
 

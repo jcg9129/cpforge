@@ -95,7 +95,7 @@ fn failed(role: Role, class: JudgeFailClass, reason: JudgeReason) -> SessionVerd
 
 /// §6.2 decisive table, in table order. Teardown, NotRead, other Ok results,
 /// cancelled starts and CheckerSkipped are explicitly non-decisive.
-fn decisive(
+pub(super) fn decisive(
     event: &Event,
     events: &[Event],
     authority: InteractiveAuthority,
@@ -346,6 +346,15 @@ fn validate(
     record: &[Event],
     authority: InteractiveAuthority,
     scoring: Scoring,
+) -> Result<(), &'static str> {
+    validate_record(record, authority, scoring, false)
+}
+
+pub(super) fn validate_record(
+    record: &[Event],
+    authority: InteractiveAuthority,
+    scoring: Scoring,
+    persistent: bool,
 ) -> Result<(), &'static str> {
     let events = record;
     if events.len() > 17 {
@@ -642,7 +651,10 @@ fn validate(
         let Some(start) = facts.start else {
             return Err("start_required");
         };
-        if matches!(start.fact, Fact::Started { .. })
+        // A persistent case records S's participation. Its root can remain
+        // live after this case is final; only the shared execution closes S.
+        if !(persistent && role == Role::S)
+            && matches!(start.fact, Fact::Started { .. })
             && (facts.exit.is_none()
                 || facts.cleanup.is_none()
                 || (role != Role::S && facts.validation.is_none()))

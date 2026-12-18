@@ -392,6 +392,13 @@ fn json(value: &Value) -> Result<Json> {
 }
 
 pub(super) fn session(v: &r::Session) -> Result<Value> {
+    if v.persistent.is_some()
+        && (v.mode != r::InteractiveMode::Relay || v.checking != r::InteractiveChecking::Interactor)
+    {
+        return Err(Error(
+            "persistent participation requires relay and interactor checking",
+        ));
+    }
     if v.facts.len() > 17 || v.directions.len() > 2 {
         return Err(Error("session list exceeds bound"));
     }
@@ -487,6 +494,7 @@ pub(super) fn session(v: &r::Session) -> Result<Value> {
     let facts = checked_array(&v.facts, 17, fact)?;
     bounded(&facts, 16 * 1024)?;
     let value = obj([
+        ("persistent", serialized(&v.persistent)?),
         ("policy", serialized(&v.policy)?),
         ("checking", serialized(&v.checking)?),
         ("mode", serialized(&v.mode)?),
@@ -507,6 +515,11 @@ pub(super) fn session(v: &r::Session) -> Result<Value> {
 }
 pub fn read_session(v: &Json) -> Result<r::Session> {
     let result = r::Session {
+        persistent: v
+            .get("persistent")
+            .map(|v| optional(v, parsed))
+            .transpose()?
+            .flatten(),
         policy: parsed(member(v, "policy")?)?,
         checking: parsed(member(v, "checking")?)?,
         mode: parsed(member(v, "mode")?)?,
@@ -528,6 +541,12 @@ pub fn read_session(v: &Json) -> Result<r::Session> {
         idle: optional(member(v, "idle")?, parsed)?,
     };
     let mut expected = json(&session(&result)?)?;
+    if v.get("persistent").is_none() {
+        expected
+            .as_object_mut()
+            .expect("session object")
+            .remove("persistent");
+    }
     // Old recording statuses predate the format member. Preserve their
     // diagnostic readability; encoding always emits an explicit nullable format.
     if member(v, "transcript")?.get("format").is_none() {

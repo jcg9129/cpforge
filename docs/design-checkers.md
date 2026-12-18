@@ -870,7 +870,7 @@ changes the stored result.
 | File-based I/O, batch S (declared names in the run's own directory; `cpf test` only, not stress) | ✓ | stress | |
 | File-based I/O for S in an interactive problem | | | ✓ |
 | Output-only (captured file set, compare/checker, scoring) | ✓ (C §9.4) | | |
-| Multi-case persistent session | | configuration/refusals, budget planning, lifecycle, boundary transport and Unix process driver implemented (E §9a.1); engine judging/publication and driver compilation/runtime verification pending | ✓ |
+| Multi-case persistent session | supported by the S2b contract (E §9a.1; report §4.17.1) | implementation checkpoint: driver, APPES adapter, deltas and report codec exist; engine publication/runtime verification remain gated | |
 | Two-pass run-twice (`CPF_RUN`, optional bridge) | ✓ test and submission artifact testing (C §9.7) | stress | raw run, interactor-test, stress until implemented |
 | Multi-party (manager + several S) | | | ✓ until designed |
 | Grader-linked, extra sources | ✓ as `batch` with file roles (`support_files`, `solution_files`, problem `entry`; configuration contract §6.2) when the local grader is one ordinary program | callbacks per language, interface-aware stubs | |
@@ -989,7 +989,8 @@ limits are in this release (C §§7, 9.1.5; report §§2.12–2.13). Output-only
 two-pass run-twice with bridge, solution-side transcript playback and bounded
 stress shrinking have schema-1 contracts (C §§9.3–9.7, E §§2.2–2.3, 9b,
 report §§2.16–2.17, 4.16, stress §§8.1–8.2). Interactor-side playback uses
-job-report schema 2 (report §4.17). Persistent multi-case sessions remain refused. Stress of file-based I/O
+job-report schema 2 (report §4.17). Persistent multi-case support is specified in E §9a.1; the implementation gate
+and remaining work are documented there. Stress of file-based I/O
 problems is not in this release and is refused.
 
 ## 13. Design caveats and rationale
