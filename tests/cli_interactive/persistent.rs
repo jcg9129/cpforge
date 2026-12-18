@@ -403,8 +403,7 @@ fn format_three_is_retained_per_failed_case_and_replays_the_interactor() {
         let boundary = wire::read::read_json(
             events
                 .split(|b| *b == b'\n')
-                .filter(|line| !line.is_empty())
-                .last()
+                .rfind(|line| !line.is_empty())
                 .unwrap(),
         )
         .unwrap();

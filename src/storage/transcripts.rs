@@ -248,8 +248,7 @@ pub fn load_test_side(
             .and_then(|index| executions.get(index))
             .ok_or_else(|| workspace("missing session execution"))?;
         let role = if side == 0 { "test" } else { "interactor" };
-        if side == 0 && session.persistent.is_some() {
-            let p = session.persistent.as_ref().unwrap();
+        if let (0, Some(p)) = (side, session.persistent.as_ref()) {
             if execution["role"]["kind"] != "session" || execution["role"]["session"] != p.session {
                 return Err(workspace(
                     "solution does not belong to the persistent session",
