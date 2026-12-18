@@ -1389,7 +1389,8 @@ mod execution {
             );
             let mut command = w.command(&["test", "--json"]);
             command.env("PWD", w.path("false-inherited-pwd"));
-            status(&wait(command.spawn().unwrap()), 0);
+            // The case has no answer, so the run is unchecked (exit 4).
+            status(&wait(command.spawn().unwrap()), 4);
             let (dir, report) = w.report();
             let spec_path = dir.join(report["executions"][0]["spec"]["path"].as_str().unwrap());
             let run_dir = spec_path.parent().unwrap();

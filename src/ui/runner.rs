@@ -633,6 +633,8 @@ fn console_return(code: i32, input: &mut impl BufRead, output: &mut impl Write) 
 #[cfg(test)]
 mod editor_tests {
     use super::*;
+    use std::ffi::OsStr;
+    use std::path::Path;
     #[test]
     fn console_arguments_keep_color_and_pause_after_nonzero_exit() {
         let runner = ProcessRunner {
@@ -660,7 +662,7 @@ mod editor_tests {
                 expected
             );
             assert_eq!(command.get_current_dir(), Some(runner.cwd.as_path()));
-            assert_eq!(command.get_envs().count(), 0);
+            assert_only_pwd(&command, &runner.cwd);
         }
         let mut input = io::Cursor::new(b"\nnext input\n");
         let mut output = Vec::new();
@@ -670,6 +672,25 @@ mod editor_tests {
             "[exit 10 - press Enter to return]\n"
         );
         assert_eq!(input.position(), 1);
+    }
+
+    /// The only environment edit is the Unix PWD of the child's cwd.
+    pub(super) fn assert_only_pwd(command: &Command, cwd: &Path) {
+        let envs: Vec<_> = command
+            .get_envs()
+            .map(|(name, value)| (name.to_owned(), value.map(OsStr::to_owned)))
+            .collect();
+        if cfg!(unix) {
+            assert_eq!(
+                envs,
+                [(
+                    OsString::from("PWD"),
+                    Some(std::path::absolute(cwd).unwrap().into_os_string())
+                )]
+            );
+        } else {
+            assert!(envs.is_empty(), "{envs:?}");
+        }
     }
 
     #[test]
@@ -716,7 +737,7 @@ mod tests {
             .map(OsString::from)
         );
         assert_eq!(command.get_current_dir(), Some(cwd.as_path()));
-        assert_eq!(command.get_envs().count(), 0);
+        super::editor_tests::assert_only_pwd(&command, &cwd);
     }
 
     #[test]
