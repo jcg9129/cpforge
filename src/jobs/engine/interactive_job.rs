@@ -67,7 +67,8 @@ impl Publication<'_, '_> {
         let spec = Arc::make_mut(spec);
         spec.run = RunIdentity::Report(run);
         spec.directory = new.clone();
-        spec.resolved.cwd = new.join("cwd");
+        spec.resolved
+            .set_cwd(new.join("cwd"), self.context.platform);
         for arg in &mut spec.command.args {
             rebase_argument(arg, &old, &new);
         }
@@ -132,6 +133,9 @@ impl connected::SessionObserver for Publication<'_, '_> {
     ) {
         if let Some((old, new)) = self.number_checker() {
             checker.program.cwd = new.join("cwd");
+            if let Some(spec) = &self.members[2].spec {
+                checker.program.env = spec.resolved.environment.clone();
+            }
             for arg in &mut checker.program.args {
                 rebase_argument(arg, &old, &new);
             }
@@ -901,6 +905,7 @@ impl Context<'_> {
             let cwd = directory.join("cwd");
             let token = self.cancel.token();
             let owner = self.owner.clone();
+            let platform = self.platform;
             match executor.session_creator() {
                 Some(creator) => creator
                     .prepare(&token, move || {
@@ -913,7 +918,7 @@ impl Context<'_> {
                             _ => None,
                         }
                         .map(|mut stage| {
-                            stage.cwd = cwd;
+                            stage.set_cwd(cwd, platform);
                             stage
                         });
                         PreparedRun {

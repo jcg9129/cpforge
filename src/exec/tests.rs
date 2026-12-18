@@ -104,6 +104,18 @@ fn pairs(values: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
         .collect()
 }
 
+fn pairs_with_pwd(
+    values: &[(&str, &str)],
+    cwd: &std::path::Path,
+    platform: Platform,
+) -> Vec<(OsString, OsString)> {
+    let mut expected = pairs(values);
+    if platform != Platform::Windows {
+        expected.push(("PWD".into(), cwd.as_os_str().to_owned()));
+    }
+    expected
+}
+
 pub(super) fn prepared(stage: &StagePlan, ctx: &Context) -> PreparedStage {
     prepare(stage, ctx, &Baseline::default(), Platform::host(), &[]).unwrap()
 }
@@ -791,7 +803,10 @@ fn environment_edits_replace_in_place_and_append_new_names() {
     let snapshot = baseline.clone();
     let ctx = command_context(&plan, dir.dirs());
     let result = prepare(&plan.stage, &ctx, &baseline, Platform::host(), &[]).unwrap();
-    assert_eq!(result.environment, pairs(&[("B", "x"), ("D", "y")]));
+    assert_eq!(
+        result.environment,
+        pairs_with_pwd(&[("B", "x"), ("D", "y")], &result.cwd, Platform::host())
+    );
     assert_eq!(baseline, snapshot);
 }
 
@@ -812,7 +827,11 @@ fn environment_name_equality_and_winning_spelling_follow_the_platform() {
         let expected = if platform == Platform::Windows {
             pairs(&[("PATH", "z"), ("ä", "new")])
         } else {
-            pairs(&[("Path", "old"), ("Ä", "old"), ("PATH", "z"), ("ä", "new")])
+            pairs_with_pwd(
+                &[("Path", "old"), ("Ä", "old"), ("PATH", "z"), ("ä", "new")],
+                &result.cwd,
+                platform,
+            )
         };
         assert_eq!(result.environment, expected);
         let plan = dir.command("argv = ['prog']\nenv_remove = ['path']");
@@ -823,7 +842,7 @@ fn environment_name_equality_and_winning_spelling_follow_the_platform() {
             if platform == Platform::Windows {
                 pairs(&[("Ä", "old")])
             } else {
-                baseline.entries().to_vec()
+                pairs_with_pwd(&[("Path", "old"), ("Ä", "old")], &result.cwd, platform)
             }
         );
     }
@@ -835,7 +854,11 @@ fn environment_name_equality_and_winning_spelling_follow_the_platform() {
     let result = prepare(&plan.stage, &ctx, &baseline, Platform::Linux, &[]).unwrap();
     assert_eq!(
         result.environment,
-        pairs(&[("path", "lower"), ("PATH", "upper")])
+        pairs_with_pwd(
+            &[("path", "lower"), ("PATH", "upper")],
+            &result.cwd,
+            Platform::Linux
+        )
     );
 }
 
@@ -873,7 +896,10 @@ fn extra_args_and_environment_values_are_verbatim() {
     let mut expected = strings(&["configured"]);
     expected.extend(extra);
     assert_eq!(args(&result), expected);
-    assert_eq!(result.environment, pairs(&[("E", "{sources} $HOME")]));
+    assert_eq!(
+        result.environment,
+        pairs_with_pwd(&[("E", "{sources} $HOME")], &result.cwd, Platform::host())
+    );
 }
 
 #[test]
@@ -940,13 +966,17 @@ fn native_non_utf8_bindings_and_baselines_survive_without_loss() {
     let mut native_path = dir.path("ws/").into_os_string();
     native_path.push(OsString::from_vec(vec![0xff, b'{', b'x', b'}']));
     dirs.problem.as_mut().unwrap().dir = native_path.clone().into();
+    dirs.run_cwd = native_path.clone().into();
     let ctx = command_context(&plan, dirs);
     let native_name = OsString::from_vec(vec![b'A', 0xff]);
     let native_value = OsString::from_vec(vec![0xfe, b'X']);
     let baseline = Baseline::from_entries(vec![(native_name.clone(), native_value.clone())]);
     let result = prepare(&plan.stage, &ctx, &baseline, Platform::Linux, &[]).unwrap();
-    assert_eq!(args(&result), [native_path]);
-    assert_eq!(result.environment, [(native_name, native_value)]);
+    assert_eq!(args(&result), std::slice::from_ref(&native_path));
+    assert_eq!(
+        result.environment,
+        [(native_name, native_value), ("PWD".into(), native_path)]
+    );
 }
 
 #[cfg(windows)]
@@ -1186,7 +1216,11 @@ fn remove_then_set_and_repeated_baseline_names_have_documented_order() {
     let result = prepare(&plan.stage, &ctx, &baseline, Platform::host(), &[]).unwrap();
     assert_eq!(
         result.environment,
-        pairs(&[("B", "last"), ("A", "new"), ("C", "3")])
+        pairs_with_pwd(
+            &[("B", "last"), ("A", "new"), ("C", "3")],
+            &result.cwd,
+            Platform::host(),
+        )
     );
 }
 

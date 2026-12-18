@@ -156,6 +156,19 @@ pub struct ResolvedStage {
     pub plan: StagePlan,
 }
 
+impl ResolvedStage {
+    /// Keep the default Unix PWD in sync when admission rebinds a stage's cwd.
+    pub(crate) fn set_cwd(&mut self, cwd: PathBuf, platform: Platform) {
+        super::prepare::set_pwd(
+            &mut self.environment,
+            &self.plan.environment,
+            &cwd,
+            platform,
+        );
+        self.cwd = cwd;
+    }
+}
+
 /// Immediate resolution or a consumer waiting for its producer.
 #[derive(Clone, Debug)]
 pub enum Resolution {

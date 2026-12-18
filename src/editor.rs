@@ -34,6 +34,8 @@ pub(crate) fn run(
     command.args(&argv[1..]).args(paths);
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
+        #[cfg(unix)]
+        command.env("PWD", std::path::absolute(cwd)?);
     }
     command
         .stdin(Stdio::inherit())

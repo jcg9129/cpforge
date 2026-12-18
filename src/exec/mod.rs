@@ -94,6 +94,7 @@ pub enum PreparedCommand {
 /// Environment order is baseline order, replacements in place under the winning
 /// spelling, then new names in edit order. Duplicate baseline names use the same
 /// rule (last spelling/value, first position). Removed and re-added names append.
+/// The default Unix PWD replaces its inherited value or appends if absent.
 /// `environment` is exactly §4.3 steps 1–3; job admission owns step 4 (`CPF_*`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparedStage {

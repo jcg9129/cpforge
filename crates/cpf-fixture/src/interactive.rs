@@ -73,6 +73,11 @@ fn solution(args: &[String]) -> io::Result<()> {
         fs::write("descriptors.txt", format!("{kinds:?}"))?;
     }
     match mode {
+        "pwd" => {
+            let pwd = std::env::var_os("PWD").unwrap_or_else(|| "<unset>".into());
+            io::stdout().write_all(pwd.as_encoded_bytes())?;
+            io::stdout().write_all(b"\n")?;
+        }
         "hold" => std::thread::sleep(Duration::from_secs(30)),
         "exchange-exit" | "exchange-hold" | "sigpipe" => {
             let mut bytes = [0; 6];

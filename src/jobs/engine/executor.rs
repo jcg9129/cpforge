@@ -221,7 +221,7 @@ impl RunPreparation {
                         }
                     }
                     if !stage.shared_cwd {
-                        stage.cwd = cwd;
+                        stage.set_cwd(cwd, crate::config::Platform::host());
                     }
                     if matches!(
                         stage.kind,

@@ -1,5 +1,5 @@
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::config::{
     Cwd, EnvEdit, Origin, Placeholder, Platform, Provenance, StageCommand, StageKind, StagePlan,
@@ -149,7 +149,10 @@ pub fn prepare(
             expansion.error(field, None, kind, origin, provenance);
         }
     }
-    let environment = environment(baseline, &stage.environment, platform);
+    let mut environment = environment(baseline, &stage.environment, platform);
+    if let Some(cwd) = &cwd {
+        set_pwd(&mut environment, &stage.environment, cwd, platform);
+    }
     let artifact_dir = ctx.artifact_dir().cloned();
     if let Some(path) = &artifact_dir {
         for (invalid, reason) in [
@@ -417,6 +420,27 @@ pub(super) fn environment(
         }
     }
     entries
+}
+
+/// Cwd is already an absolute native path. Explicit stage edits, including
+/// removals and tombstones, always win over the Unix default.
+pub(super) fn set_pwd(
+    entries: &mut Vec<(OsString, OsString)>,
+    edits: &[EnvEdit],
+    cwd: &Path,
+    platform: Platform,
+) {
+    if platform == Platform::Windows
+        || edits.iter().any(|edit| {
+            let name = match edit {
+                EnvEdit::Remove(name) | EnvEdit::Unset(name) | EnvEdit::Set { name, .. } => name,
+            };
+            name.value == "PWD"
+        })
+    {
+        return;
+    }
+    install(entries, "PWD".into(), cwd.as_os_str().to_owned(), platform);
 }
 
 fn install(

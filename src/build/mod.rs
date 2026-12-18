@@ -305,7 +305,7 @@ impl RunRecipe {
         // cwd through C2, while the preflighted program selection stays frozen.
         let prepared = self.prepare(cwd)?;
         let mut stage = stage.clone();
-        stage.cwd = prepared.cwd;
+        stage.set_cwd(prepared.cwd, self.platform);
         Ok(stage)
     }
 }
@@ -354,7 +354,7 @@ impl StageRecipe {
             &[],
         )?;
         let mut stage = self.stage;
-        stage.cwd = prepared.cwd;
+        stage.set_cwd(prepared.cwd, self.recipe.platform);
         Ok(stage)
     }
 }

@@ -8,6 +8,45 @@ use serde_json::Value;
 
 use crate::report::wire;
 
+// Per-terminal state is not invocation evidence. A trailing * denotes a prefix;
+// all other names are exact. Keep PWD: it describes the child's normalized cwd.
+const PER_TERMINAL_ENV: &[&str] = &[
+    "OLDPWD",
+    "SHLVL",
+    "_",
+    "TERM_SESSION_ID",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "SSH_CLIENT",
+    "SSH_CONNECTION",
+    "SSH_TTY",
+    "TMUX",
+    "TMUX_PANE",
+    "STY",
+    "WINDOW",
+    "WINDOWID",
+    "GPG_TTY",
+    "XDG_SESSION_ID",
+    "XDG_VTNR",
+    "WT_SESSION",
+    "KITTY_*",
+    "ITERM_*",
+    "WEZTERM_*",
+    "VSCODE_*",
+    "TERM_PROGRAM*",
+];
+
+fn per_terminal(name: &std::ffi::OsStr) -> bool {
+    let bytes = name.as_encoded_bytes();
+    PER_TERMINAL_ENV.iter().any(|pattern| {
+        if let Some(prefix) = pattern.strip_suffix('*') {
+            bytes.starts_with(prefix.as_bytes())
+        } else {
+            bytes == pattern.as_bytes()
+        }
+    })
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Invocation {
     program: Vec<u8>,
@@ -122,17 +161,14 @@ fn invocation(runs: &Path, report: &Value, execution: &Value) -> Option<Invocati
         .iter()
         .map(|arg| Some(normalize(&native(arg)?)))
         .collect::<Option<Vec<_>>>()?;
-    let env = spec
-        .get("env")?
-        .as_array()?
-        .iter()
-        .map(|pair| {
-            Some((
-                normalize(&native(pair.get("name")?)?),
-                normalize(&native(pair.get("value")?)?),
-            ))
-        })
-        .collect::<Option<BTreeMap<_, _>>>()?;
+    let mut env = BTreeMap::new();
+    for pair in spec.get("env")?.as_array()? {
+        let name = native(pair.get("name")?)?;
+        let value = native(pair.get("value")?)?;
+        if !per_terminal(&name) {
+            env.insert(normalize(&name), normalize(&value));
+        }
+    }
     let cwd = PathBuf::from(native(spec.get("cwd")?)?);
     let cwd = normalize(relative(&cwd, path.parent()?)?.as_os_str());
     Some(Invocation {

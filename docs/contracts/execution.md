@@ -141,6 +141,9 @@ pub struct StreamPolicy {
 }
 ```
 
+On Unix, cpf sets `PWD` to the child's working directory unless the stage's
+`env`/`env_remove` names it.
+
 The spec is immutable. The supervisor never reads configuration or workspace
 files. Declared artifacts (design §5.2) are validated by build orchestration
 (build planning), not by the supervisor. Every run persists its resolved spec as a

@@ -52,6 +52,9 @@ When the first element is `echo-argv`, all remaining elements are UTF-8 data
 rather than steps. Each is written to stdout unchanged followed by one NUL,
 including empty elements. The `echo-argv` selector itself is not printed.
 
+`session-solution pwd` prints the inherited `PWD` followed by a newline, or
+`<unset>` if absent, for child-environment checks.
+
 When the first element is `editor`, the fixture writes its current directory,
 then each remaining argument, one per line, to `CPF_EDITOR_RECORD`. This mode
 expects UTF-8 arguments without newlines and never opens the named solution

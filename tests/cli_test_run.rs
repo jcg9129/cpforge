@@ -1372,6 +1372,54 @@ mod execution {
     }
 
     #[test]
+    fn solution_pwd_tracks_run_cwd_and_explicit_stage_edits_win() {
+        let w = Workspace::new(Some("fixture"));
+        let program = serde_json::to_string(&cpf_fixture::harness::fixture_path()).unwrap();
+        w.write("problems/A/main.sh", "fixture\n");
+        w.cases(&[("one", "", None, true)]);
+        for (edit, override_pwd) in [
+            ("", None),
+            ("env = { PWD = 'x' }", Some(Some("x"))),
+            ("env = { PWD = false }", Some(None)),
+            ("env_remove = ['PWD']", Some(None)),
+        ] {
+            w.write(
+                "cpforge.toml",
+                &format!("schema = 1\n[languages.fixture]\nsources = ['main.sh']\nbuild = false\n[languages.fixture.run]\nargv = [{program}, 'session-solution', 'pwd']\n{edit}\n"),
+            );
+            let mut command = w.command(&["test", "--json"]);
+            command.env("PWD", w.path("false-inherited-pwd"));
+            status(&wait(command.spawn().unwrap()), 0);
+            let (dir, report) = w.report();
+            let spec_path = dir.join(report["executions"][0]["spec"]["path"].as_str().unwrap());
+            let run_dir = spec_path.parent().unwrap();
+            let cwd = run_dir.join("cwd");
+            let expected = override_pwd
+                .map(|value| value.map(std::ffi::OsString::from))
+                .unwrap_or_else(|| Some(cwd.clone().into_os_string()));
+            let spec = wire::read::read_json(&fs::read(&spec_path).unwrap()).unwrap();
+            let decode =
+                |value: &Value| wire::decode_native(&serde_json::to_vec(value).unwrap()).unwrap();
+            assert_eq!(decode(&spec["cwd"]), cwd.as_os_str());
+            let recorded = spec["env"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|pair| decode(&pair["name"]) == "PWD")
+                .map(|pair| decode(&pair["value"]));
+            assert_eq!(recorded, expected, "{edit}");
+            let printed = expected
+                .as_deref()
+                .unwrap_or_else(|| std::ffi::OsStr::new("<unset>"));
+            assert_eq!(
+                fs::read(run_dir.join("out/stdout")).unwrap(),
+                [printed.as_encoded_bytes(), b"\n"].concat(),
+                "{edit}"
+            );
+        }
+    }
+
+    #[test]
     fn profile_global_problem_and_events_use_the_shared_pipeline() {
         let w = Workspace::new(Some("python"));
         w.write("cpforge.toml", "schema = 1\n[languages.python.profiles.marker.run]\nenv = { TEST_PROFILE = 'chosen' }\n");

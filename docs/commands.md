@@ -679,7 +679,8 @@ Execution spec digests are not part of comparability evidence, because every
 spec includes its own job's paths. The UI reads retained per-run `spec.json`
 files and compares program, argv, environment and cwd relative to the run
 directory after replacing job directory prefixes and job/run ids with fixed
-placeholders. Equal invocations show no note; differences or unavailable
+placeholders. Per-terminal environment variables are ignored. Equal invocations
+show no note; differences or unavailable
 specs (including pruned or unreadable files and cached builds without a spec)
 add "run argv/env may differ" to comparable verdict rows. Missing specs never
 fail a comparison. Current source and test files are never read to fill gaps

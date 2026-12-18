@@ -445,6 +445,8 @@ mod tests {
                 env: vec![
                     ("JOB".into(), job.into()),
                     ("RUN_DIR".into(), run_dir.clone().into_os_string()),
+                    ("PWD".into(), run_dir.join("cwd").into_os_string()),
+                    ("FOO".into(), "same".into()),
                 ],
                 stdin: wire::SpecStdin::Null,
                 stdout: policy.clone(),
@@ -465,7 +467,7 @@ mod tests {
             report["tests"][0]["executions"]["count"] = json!(1);
             (report, spec, run_dir.join("spec.json"))
         };
-        let (a, _, _) = make("20260101000000000-0000000000000001", "r00000");
+        let (a, mut older_spec, older_path) = make("20260101000000000-0000000000000001", "r00000");
         let (b, spec, path) = make("20260101000000000-0000000000000002", "r00003");
         let check = |note| {
             let comparison = super::compare(&root, &a, &b).unwrap();
@@ -477,11 +479,37 @@ mod tests {
         reordered.env.reverse();
         std::fs::write(&path, wire::encode_spec(&reordered).unwrap()).unwrap();
         check(false);
-        for field in ["argv", "env", "program", "cwd"] {
+        let mut terminal_spec = spec.clone();
+        for name in [
+            "OLDPWD",
+            "SHLVL",
+            "TMUX",
+            "KITTY_WINDOW_ID",
+            "ITERM_SESSION_ID",
+            "WEZTERM_PANE",
+            "VSCODE_PID",
+            "TERM_PROGRAM",
+            "TERM_PROGRAM_VERSION",
+        ] {
+            older_spec.env.push((name.into(), "older terminal".into()));
+            terminal_spec
+                .env
+                .push((name.into(), "newer terminal".into()));
+        }
+        std::fs::write(&older_path, wire::encode_spec(&older_spec).unwrap()).unwrap();
+        std::fs::write(&path, wire::encode_spec(&terminal_spec).unwrap()).unwrap();
+        check(false);
+        // Absence on one side is also ignored.
+        std::fs::write(&path, wire::encode_spec(&spec).unwrap()).unwrap();
+        check(false);
+        for field in ["argv", "env", "PWD", "program", "cwd"] {
             let mut changed = spec.clone();
             match field {
                 "argv" => changed.args.push("--different".into()),
-                "env" => changed.env.push(("EXTRA".into(), "value".into())),
+                "env" | "PWD" => {
+                    let name = if field == "env" { "FOO" } else { "PWD" };
+                    changed.env.iter_mut().find(|(n, _)| n == name).unwrap().1 = "different".into();
+                }
                 "program" => changed.program = "different-program".into(),
                 "cwd" => changed.cwd = changed.cwd.join("different"),
                 _ => unreachable!(),

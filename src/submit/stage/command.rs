@@ -535,7 +535,7 @@ fn bind(
         exec::ResolvedCommand::Argv { args: bound, .. }
         | exec::ResolvedCommand::Shell { args: bound, .. } => *bound = args,
     }
-    stage.cwd = prepared.cwd;
+    stage.set_cwd(prepared.cwd, Platform::host());
     stage
 }
 

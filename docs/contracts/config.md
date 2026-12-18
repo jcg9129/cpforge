@@ -362,6 +362,9 @@ Built for each run from one baseline, in this order:
    case on Windows are an error.
 4. Inject `CPF_*` variables (§8.3) last; configuration cannot override them.
 
+On Unix, cpf sets `PWD` to the child's working directory unless the stage's
+`env`/`env_remove` names it.
+
 **Windows name equality.** Wherever this section compares names on Windows
 (removal, tombstones, later-wins override, same-map duplicates), it uses the
 operating system's ordinal case-insensitive comparison, the comparison

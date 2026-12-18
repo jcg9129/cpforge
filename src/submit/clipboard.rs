@@ -195,7 +195,9 @@ fn unix_copy(path: &Path, workspace: &Path, cancel: &CancelState) -> Clipboard {
             return Clipboard::Unavailable("no_display");
         }
     };
-    let env = crate::exec::Baseline::capture().entries().to_vec();
+    let mut env = crate::exec::Baseline::capture().entries().to_vec();
+    env.retain(|(name, _)| name != "PWD");
+    env.push(("PWD".into(), workspace.as_os_str().to_owned()));
     let Some(program) = crate::exec::helper_program(name.as_ref(), &env) else {
         return Clipboard::Unavailable("tool_missing");
     };

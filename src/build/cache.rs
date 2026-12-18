@@ -549,6 +549,7 @@ impl Attempt {
             }
         }
         let mut stage = pending.build.clone();
+        stage.set_cwd(work.cwd(), pending.recipe.platform);
         let exec::ResolvedCommand::Argv { args, .. } = &mut stage.command else {
             return Err(error());
         };
@@ -558,7 +559,6 @@ impl Attempt {
             .iter()
             .map(|value| self.recipe.render(value))
             .collect::<Result<_, _>>()?;
-        stage.cwd = work.cwd();
         stage.shared_cwd = true;
         let arguments = ExpandedArguments::Argv(
             std::iter::once(PathBuf::from(&self.recipe.program.0).into_os_string())

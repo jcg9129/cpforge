@@ -634,6 +634,7 @@ fn environment_allowlist_absence_removals_and_injected_names() {
     let final_env = [
         ("PATH".into(), "bin".into()),
         ("SHLVL".into(), "9".into()),
+        ("PWD".into(), "/build/cwd".into()),
         ("LC_ALL".into(), "C".into()),
         ("GCC_TEST".into(), "yes".into()),
         ("EXTRA".into(), "".into()),
@@ -646,6 +647,7 @@ fn environment_allowlist_absence_removals_and_injected_names() {
     );
     let get = |name: &str| env.iter().find(|e| e.name.0 == name);
     assert!(get("SHLVL").is_none());
+    assert!(get("PWD").is_none());
     assert!(get("CPF_JOB_ID").is_none());
     assert_eq!(get("REMOVED").unwrap().value, None);
     assert_eq!(get("EXTRA").unwrap().value, Some(Vec::new()));

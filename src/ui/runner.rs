@@ -87,6 +87,8 @@ impl ProcessRunner {
     fn command(&self, request: Request, captured: bool) -> io::Result<Command> {
         let mut command = Command::new(std::env::current_exe()?);
         command.current_dir(&self.cwd);
+        #[cfg(unix)]
+        command.env("PWD", std::path::absolute(&self.cwd)?);
         if captured {
             command.args(["--color", "never"]);
         }

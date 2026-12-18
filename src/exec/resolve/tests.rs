@@ -55,6 +55,88 @@ impl Probe for FakeProbe {
 const YES: ProbeResult = ProbeResult::Regular(Executable::Yes);
 const NO: ProbeResult = ProbeResult::Regular(Executable::No);
 
+#[test]
+fn cwd_rebinding_updates_default_unix_pwd_and_preserves_explicit_edits() {
+    let dir = Directory::new();
+    for (platform, path, tool, cwd, rebound) in [
+        (
+            Platform::Linux,
+            "/bin",
+            "/bin/tool",
+            "/job/cwd",
+            "/job/next/cwd",
+        ),
+        (
+            Platform::Macos,
+            "/bin",
+            "/bin/tool",
+            "/job/cwd",
+            "/job/next/cwd",
+        ),
+        (
+            Platform::Windows,
+            r"C:\bin",
+            r"C:\bin\tool.EXE",
+            r"C:\job\cwd",
+            r"C:\job\next\cwd",
+        ),
+    ] {
+        for inherited in [None, Some("parent-pwd")] {
+            for (edit, override_pwd) in [
+                ("", None),
+                ("env = { PWD = 'x' }", Some(Some("x"))),
+                ("env = { PWD = false }", Some(None)),
+                ("env_remove = ['PWD']", Some(None)),
+            ] {
+                let plan = dir.command(&format!("argv = ['tool']\n{edit}"));
+                let mut dirs = dir.dirs();
+                dirs.run_cwd = cwd.into();
+                let ctx = command_context(&plan, dirs);
+                let mut baseline = env(&[("PATH", path), ("PATHEXT", ".EXE")]);
+                if let Some(value) = inherited {
+                    baseline.push(("PWD".into(), value.into()));
+                }
+                let prepared = prepare(
+                    &plan.stage,
+                    &ctx,
+                    &Baseline::from_entries(baseline),
+                    platform,
+                    &[],
+                )
+                .unwrap();
+                let expected = |cwd: &str| {
+                    override_pwd
+                        .unwrap_or(if platform == Platform::Windows {
+                            inherited
+                        } else {
+                            Some(cwd)
+                        })
+                        .map(OsString::from)
+                };
+                let pwd = |entries: &[(OsString, OsString)]| {
+                    entries
+                        .iter()
+                        .find(|(name, _)| name == "PWD")
+                        .map(|(_, value)| value.clone())
+                };
+                assert_eq!(
+                    pwd(&prepared.environment),
+                    expected(cwd),
+                    "{platform:?}: {edit}"
+                );
+                let mut resolved =
+                    chosen(resolve(prepared, &FakeProbe::with(&[(tool, YES)]), platform).unwrap());
+                resolved.set_cwd(rebound.into(), platform);
+                assert_eq!(
+                    pwd(&resolved.environment),
+                    expected(rebound),
+                    "{platform:?}: {edit}"
+                );
+            }
+        }
+    }
+}
+
 fn env(entries: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     entries
         .iter()

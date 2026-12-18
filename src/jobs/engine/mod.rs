@@ -3235,7 +3235,7 @@ impl Context<'_> {
                 .environment
                 .push(("CPF_RUN".into(), pass.to_string().into()));
             // Each pass always owns a fresh private workspace.
-            stage.cwd = directory.join("cwd");
+            stage.set_cwd(directory.join("cwd"), self.platform);
             stage.shared_cwd = false;
         }
         if plan.stage == Stage::Hook {
