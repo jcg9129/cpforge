@@ -489,6 +489,25 @@ mod tests {
             std::fs::write(&path, wire::encode_spec(&changed).unwrap()).unwrap();
             check(true);
         }
+        // A run id inside user text is not normalised: r00000 vs r00003.
+        let (embedded_a, mut spec_a, path_a) = make("20260101000000000-0000000000000003", "r00000");
+        let (embedded_b, mut spec_b, path_b) = make("20260101000000000-0000000000000004", "r00003");
+        let check_embedded = |note| {
+            assert_eq!(
+                super::compare(&root, &embedded_a, &embedded_b)
+                    .unwrap()
+                    .rows[0]
+                    .reason
+                    .contains("may differ"),
+                note
+            );
+        };
+        check_embedded(false);
+        spec_a.args.push("--pattern=prefixr00000suffix".into());
+        spec_b.args.push("--pattern=prefixr00003suffix".into());
+        std::fs::write(&path_a, wire::encode_spec(&spec_a).unwrap()).unwrap();
+        std::fs::write(&path_b, wire::encode_spec(&spec_b).unwrap()).unwrap();
+        check_embedded(true);
         std::fs::write(&path, b"unreadable spec contents").unwrap();
         check(true);
         std::fs::remove_file(&path).unwrap();

@@ -94,9 +94,23 @@ fn invocation(runs: &Path, report: &Value, execution: &Value) -> Option<Invocati
     let normalize = |value: &std::ffi::OsStr| {
         let mut bytes = replace(&wire::native_bytes(value), &job_prefix, b"<job-dir>");
         bytes = replace(&bytes, job.as_bytes(), b"<job-id>");
+        // Run ids are short (`r00000`), so only generated spellings are
+        // normalised: a run directory under the job, or a whole value. A run
+        // id embedded in user text stays, so real argument changes show.
         for run in report["executions"].as_array().into_iter().flatten() {
-            if let Some(run) = run["run"].as_str().filter(|s| !s.is_empty()) {
-                bytes = replace(&bytes, run.as_bytes(), b"<run-id>");
+            let Some(run) = run["run"].as_str().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if bytes == run.as_bytes() {
+                return b"<run-id>".to_vec();
+            }
+            for separator in [b'/', b'\\'] {
+                let mut from = b"<job-dir>".to_vec();
+                from.push(separator);
+                let mut to = from.clone();
+                from.extend_from_slice(run.as_bytes());
+                to.extend_from_slice(b"<run-id>");
+                bytes = replace(&bytes, &from, &to);
             }
         }
         bytes
