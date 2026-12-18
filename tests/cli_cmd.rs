@@ -198,7 +198,7 @@ mod execution {
         assert_eq!(output.status.code(), Some(expected), "{output:?}");
     }
     fn document(output: &Output) -> Value {
-        assert_eq!(wire::read::report_schema_prefix(&output.stdout).unwrap(), 1);
+        assert_eq!(wire::read::report_schema_prefix(&output.stdout).unwrap(), 2);
         wire::read::read_json(&output.stdout).unwrap()
     }
 
@@ -227,7 +227,7 @@ mod execution {
         assert_eq!(report["aggregates"][0]["iterations"], 1);
         assert_eq!(report["aggregates"][0]["succeeded"], 1);
         let persisted = fs::read(w.job().join("report.json")).unwrap();
-        assert_eq!(wire::read::report_schema_prefix(&persisted).unwrap(), 1);
+        assert_eq!(wire::read::report_schema_prefix(&persisted).unwrap(), 2);
     }
 
     #[test]

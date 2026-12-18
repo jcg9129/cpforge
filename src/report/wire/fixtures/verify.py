@@ -822,7 +822,8 @@ def verify():
             assert raw.startswith(b'{"schema":1,"platform":"unix",'), path
             assert value["execution"] == {"kind": "transferred"}, path
         elif "schema" in value:
-            assert raw.startswith(b'{"schema":1,"document":'), path
+            version = 2 if value.get("document") == "job_report" and path.name != "schema1_passing.json" else 1
+            assert raw.startswith(f'{{"schema":{version},"document":'.encode()), path
         vectors = value if isinstance(value, list) else [value]
         for vector in vectors:
             if not isinstance(vector, dict) or vector.get("document") != "fetch":

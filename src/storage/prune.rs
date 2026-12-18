@@ -401,9 +401,13 @@ fn metadata_schema(guard: &WorkspaceGuard<'_>, path: &Path) -> Result<Option<u64
                 Ok(value) => value,
                 Err(_) => return Ok(None),
             };
-            // The three JSON formats currently all support schema 1; their
-            // versions are independent of job.toml's registration format.
-            Ok(value.schema.filter(|schema| *schema > 1))
+            // JSON document versions are independent of job.toml.
+            let supported = if path.file_name().is_some_and(|n| n == "report.json") {
+                2
+            } else {
+                1
+            };
+            Ok(value.schema.filter(|schema| *schema > supported))
         }
         RecordBytes::Missing | RecordBytes::TooLarge => Ok(None),
     }

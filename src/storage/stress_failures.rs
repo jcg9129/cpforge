@@ -56,6 +56,8 @@ pub(crate) struct Failure {
     pub iteration: u64,
     pub seed: u64,
     pub interactor_seed: Option<u64>,
+    pub interactor_result: Option<crate::report::JudgeResult>,
+    pub interactor_class: Option<String>,
     pub solution_seed: Option<u64>,
     pub shape: String,
     pub created_at: String,
@@ -454,6 +456,7 @@ pub(crate) fn validate(
             "start_seed",
             "size",
             "candidate_verdict",
+            "interactor_result",
             "shrunk_from",
             "shrink",
             "check_kind",
@@ -953,6 +956,24 @@ pub(crate) fn validate(
     {
         return Err("answer must name the listed batch brute output".into());
     }
+    let interactor_class = runs
+        .iter()
+        .find_map(|run| {
+            (string(*run, "role").ok() == Some("candidate_interactor"))
+                .then(|| string(*run, "class").map(str::to_owned))
+        })
+        .transpose()?;
+    let interactor_result = root
+        .get("interactor_result")
+        .map(|_| {
+            if shape != "interactive" {
+                return Err("interactor result on noninteractive failure".to_owned());
+            }
+            let value = wire::read::read_json(string(root, "interactor_result")?.as_bytes())
+                .map_err(|e| e.to_string())?;
+            wire::read::read_judge_result(&value).map_err(|e| e.to_string())
+        })
+        .transpose()?;
     let interactor_seed = seeds
         .contains_key("interactor")
         .then(|| number(seeds, "interactor"))
@@ -977,6 +998,8 @@ pub(crate) fn validate(
         iteration,
         seed,
         interactor_seed,
+        interactor_result,
+        interactor_class,
         solution_seed,
         shape: shape.into(),
         created_at: created_at.into(),

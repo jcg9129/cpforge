@@ -156,8 +156,11 @@ impl Sequencer {
     }
     fn complete(&self) -> bool {
         self.closed.into_iter().all(|v| v)
-            && self.exited[0]
-            && (self.mode == TranscriptMode::Playback || self.exited[1])
+            && match self.mode {
+                TranscriptMode::Session => self.exited[0] && self.exited[1],
+                TranscriptMode::Playback => self.exited[0],
+                TranscriptMode::PlaybackInteractor => self.exited[1],
+            }
             && self
                 .stats
                 .iter()
@@ -420,13 +423,13 @@ impl Worker {
             self.event(gap)?;
         }
         let digest = |index: usize| s(format!("{:x}", self.hashes[index].clone().finalize()));
-        let meta = encode(&obj([
+        let mut meta = obj([
             ("schema", n(2)),
             (
                 "mode",
                 s(match self.mode {
                     TranscriptMode::Session => "session",
-                    TranscriptMode::Playback => "playback",
+                    TranscriptMode::Playback | TranscriptMode::PlaybackInteractor => "playback",
                 }),
             ),
             (
@@ -442,7 +445,13 @@ impl Worker {
             ("events_sha256", digest(0)),
             ("s_sha256", digest(1)),
             ("i_sha256", digest(2)),
-        ]));
+        ]);
+        if self.mode == TranscriptMode::PlaybackInteractor {
+            if let crate::report::wire::value::Value::Object(fields) = &mut meta {
+                fields.insert(2, ("side", s("interactor")));
+            }
+        }
+        let meta = encode(&meta);
         debug_assert!(meta.len() <= 1024);
         self.files.finish(&meta)
     }

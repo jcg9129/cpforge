@@ -114,7 +114,7 @@ mod execution {
             let jobs = self.jobs();
             assert_eq!(jobs.len(), 1, "{jobs:?}");
             let bytes = fs::read(jobs[0].join("report.json")).unwrap();
-            assert_eq!(wire::read::report_schema_prefix(&bytes).unwrap(), 1);
+            assert_eq!(wire::read::report_schema_prefix(&bytes).unwrap(), 2);
             (jobs[0].clone(), wire::read::read_json(&bytes).unwrap())
         }
         fn sequence(&self) -> Vec<u8> {
@@ -170,7 +170,7 @@ mod execution {
             1,
             "{output:?}"
         );
-        assert_eq!(wire::read::report_schema_prefix(&output.stdout).unwrap(), 1);
+        assert_eq!(wire::read::report_schema_prefix(&output.stdout).unwrap(), 2);
         wire::read::read_json(&output.stdout).unwrap()
     }
     fn refused(output: &Output, code: i32, class: &str) -> Value {
@@ -202,7 +202,7 @@ mod execution {
             "{stderr}"
         );
         let (dir, report) = w.report();
-        assert_eq!(report["schema"], 1);
+        assert_eq!(report["schema"], 2);
         assert_eq!(report["command"], "build");
         assert_eq!(report["result"]["verdict"], "succeeded");
         assert!(dir.join("builds/b00000/main").is_file());
@@ -1280,7 +1280,7 @@ fn unsupported_platform_is_infrastructure_before_admission() {
     assert_eq!(output.status.code(), Some(10), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.starts_with("{\"schema\":1,\"document\":\"job_report\","),
+        stdout.starts_with("{\"schema\":2,\"document\":\"job_report\","),
         "{stdout}"
     );
     assert!(stdout.contains("\"class\":\"infrastructure\""), "{stdout}");

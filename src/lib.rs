@@ -226,7 +226,22 @@ pub fn run(cli: Cli) -> Result<exit::ExitCode, Error> {
             cases,
             profile,
             deadline,
+            replay_transcript,
+            eager,
+            machine,
         }) => {
+            if let Some(selector) = replay_transcript {
+                return job_command::interactor_playback(
+                    selector,
+                    eager,
+                    deadline,
+                    cli.problem.as_deref(),
+                    profile,
+                    cli.config,
+                    cache,
+                    machine,
+                );
+            }
             return job_command::interactor_test(
                 cases,
                 deadline,

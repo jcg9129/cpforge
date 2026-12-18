@@ -4,8 +4,9 @@ The combined cache, file-set, shrinking, transcript-playback and two-pass
 amendment specifies release behavior; its fixture rows are requirements,
 not a claim of implementation.
 
-Status: v1 (decisions of 2026-11-21, §11), schema 1 reconciled with
-every gate-2 addition (Appendix A). Normative for the `report` module, the
+Status: job-report schema 2 (2026-12-18), retaining schema-1 readers.
+Schema 1 includes every gate-2 addition (Appendix A); §4.17 lists the
+complete schema-2 delta. Normative for the `report` module, the
 result derivation in `jobs`, and the process exit status of every `cpf`
 command. It is the **report transport** and **report schema** that the
 other contracts refer to: execution contract §§6.2, 6.4, 8, 9; storage
@@ -1270,16 +1271,19 @@ List of n items: 2 + Σ items + (n − 1).
   These retain schema-1 slots for the parked Windows supervisor and future
   accounting; adding enum values after the freeze requires a new schema.
   Encoder vectors and independent oracle round trips cover the reservations.
-- Within schema 1 a writer may add members. Removing or renaming a member,
-  changing a type or meaning, or adding an enum value is a new schema
-  version. Before the first release, schema 1 is still being defined and
-  may change in place. The combined cache/file-set/shrinking/playback/
-  two-pass amendment (§4.16) completes the pre-freeze reconciliation and
-  extends Appendix A. The earlier gate-2 reconciliation was not the freeze.
-  After the schema-1 freeze no contract adds enum values or changes meanings
-  within schema 1 (members may still be added, as above). A reader meeting a newer `schema` uses only `schema`,
-  `document`, `platform` (S §9: raw display only); cpf never prunes a job
-  directory whose `report.json` is newer.
+- **Schema 2 (2026-12-18)** is schema 1 plus exactly the additions in
+  §4.17. Every new `job_report`, including refused reports and reports
+  embedded in event envelopes, declares `schema: 2`. Capture manifests,
+  stress failure records, spec/record files, event-stream headers, listings,
+  caches, archives and all other documents retain their independent versions.
+  Readers accept both 1 and 2 with version-aware validation: schema 1 must
+  not contain schema-2-only members or enum values, even nullable additions;
+  its replay side is implicitly solution. Schema 2 requires the new members.
+  Unknown enum values are errors. Unknown members otherwise remain ignored.
+  Schema 1 is frozen; its pre-freeze reconciliation is §4.16. Removing or
+  renaming members, changing types/meanings or adding enum values requires
+  another version. A reader meeting schema 3 or later uses only `schema`,
+  `document`, `platform` (S §9: raw display only); cpf never prunes such jobs.
 
 ### 3.7 Size bounds
 
@@ -1415,7 +1419,9 @@ cache hit never lowers a reservation already promised to a plan.
 | file target header | kind, pattern `nsum(1024)` ≤ 2 191, keys | 3 KiB additional |
 | file output row | source, kind, path ≤83 (≤168 encoded), bytes/hash/budget/error and keys | 512, including old row allowance |
 | pass references / solution | three u32/null indices, nullable solution index, keys; no output row on same shape | 256 |
-| transcript replay section | source (jid/test/run/fid/hash, run ≤43 encoded bytes), 2 counters, outcome, byte/offset fields, recorded termination ≤108, transcript status ≤400, keys | 2 KiB |
+| transcript replay section (schemas 1 and 2) | source (jid/test/run/fid/hash, run ≤43 encoded bytes), 2 counters, outcome, byte/offset fields, recorded termination ≤108, transcript status ≤400, schema-2 side/judge and keys | 2 KiB |
+| replay.side (schema 2) | `solution` or `interactor`, including member key/punctuation | 21 B |
+| replay.judge (schema 2) | null or two existing judge result objects (≤192 B each), nullable actual and matches/key overhead | 448 B |
 | amended session transcript format | nullable u32 plus key | 32 additional; within per-test delta below |
 | shrink summary | two tuples (3 u64 each), budgets, stop, times, two fid, attempt and summary path, keys | 2 KiB |
 | amended failure ref | prior 14 186 + two extra runs ×1 681 + suffix/ref deltas ≤512 | 18 KiB |
@@ -1476,13 +1482,13 @@ run's admission the job's reserved bytes are therefore the report
 reservation plus that run's own reservations; the capture manifest is
 already retained.
 
-## 4. Report schema (`job_report`, schema 1)
+## 4. Report schema (`job_report`, schemas 1 and 2)
 
 ### 4.1 Top level
 
 | Member | Type | Content |
 |---|---|---|
-| `schema` | `u32` | `1` |
+| `schema` | `u32` | `2` for writers; readers also accept `1` (§3.6) |
 | `document` | `token` | `job_report` |
 | `platform` | `token` | `unix`, `windows` |
 | `outcome` | `token` | `finished` (a ready job ran) or `refused` (§4.12) |
@@ -2347,6 +2353,65 @@ reproduced. `--eager` does not affect the diagnostic nature of the result.
 bytes: u64, busy: u64, errors: u64, exit: u32}`. Fixed bound 256 bytes;
 individual errors go to bounded human diagnostics, not an unbounded list.
 Usage/delivery/cancellation precedence is ordinary non-job precedence.
+
+
+### 4.17 Schema 2
+
+Schema 2 is schema 1 plus the following additions, with all other report
+members, enums and meanings unchanged. It enables diagnostic interactor
+playback through `cpf interactor-test --replay-transcript SOURCE [--eager]`
+(E §9b.3). Ordinary jobs still have `replay: null`.
+
+| Member | Type | Required shape/meaning |
+|---|---|---|
+| `replay.side` | token | `solution` or `interactor`; required for every non-null schema-2 replay |
+| `replay.judge` | object? | required; null for solution, object for interactor |
+| `replay.judge.recorded` | JudgeResult | recorded interactor judge result, using the existing §4.6 judge result object |
+| `replay.judge.actual` | JudgeResult? | actual own result after reliable execution and APPES extraction, null when unavailable |
+| `replay.judge.matches` | bool | true exactly when actual is present and equals recorded, including score/scale and failure reasons |
+
+Appendix A order for Replay becomes `side`, `mode`, `source`, `eager`,
+`idle_us`, `outcome`, `offset`, `expected_byte`, `actual_byte`, `s_bytes`,
+`i_bytes`, `termination_matches`, `recorded_termination`, `judge`,
+`execution`, `transcript`; JudgeComparison order is `recorded`, `actual`,
+`matches`. Schema-1 replay objects omit `side` and `judge` entirely and
+implicitly describe solution playback. Readers reject either new member
+in schema 1, including `judge: null`, and require both in schema 2.
+
+`mode` remains `transcript`. For side interactor, the comparison/offset/byte
+fields describe actual I stdout against recorded `i_to_s.bin`; `s_bytes`
+counts S→I bytes successfully fed, `i_bytes` counts I output observed.
+The source job selector matches a test id or its **I run id**, counting all
+occurrences before eligibility filtering. Failure sources identify
+`<iteration>.candidate_interactor`. Source input/answer must come from
+verified frozen job inputs or the verified failure bundle; answer may be
+absent only for current `answer = none`.
+
+The execution role is **`{kind: "interactor", test: <id>}`**, stage
+`interactor`, with the job's `tests`, `aggregates`, `roles` and `hooks`
+empty and `fact`/score null. Failure sources use test `candidate`. The
+current role is adapted to the ordinary target build planner, so its
+optional build remains stage/role `build` with ordinary build provenance.
+It uses the normal interactor source/profile/limits/environment, fresh
+input/answer staging and fresh `tout` and report paths; it never runs S or
+reuses the source run directory. A failure-id source still produces a
+`command: test` job with `stress: null`. No preserved-binary option exists.
+
+Judge comparison uses the normal interactor `judging::own_result` path.
+`termination_matches` compares I's raw termination. Cancellation,
+supervisor/transport error or incomplete cleanup leaves the byte diagnostic
+and actual judge result unavailable (`matches: false`), with ordinary job
+error precedence. Otherwise the verdict remains `diagnostic`, even for a
+judge rejection or mismatch. Exit 0 requires matched bytes, matching
+termination **and** matching judge result; other reliable diagnostics exit
+1. Build/config/workspace/infrastructure/delivery/cancellation precedence
+remains unchanged. Human output starts
+`transcript playback (interactor, diagnostic heuristic): paced|eager; <outcome>`
+with ` at offset N` where applicable, followed by termination and judge
+matched/differed/unknown lines. History/job views label it `interactor playback`.
+
+The replay section remains bounded by 2 KiB, including the new members
+(§3.7.2a); no report reservation formula changes.
 
 ## 5. Exit statuses
 
@@ -3923,7 +3988,7 @@ as applicable, plus unchanged user inputs and no out-of-tree writes.
 | N7-ST01 | generator/validator, brute/candidate full two-pass shapes, with/without bridge/checker | ≤10 run tokens/records in exact order; CPF_RUN on passes only; brute_run2 answer, independent usage |
 | N7-ST02 | brute bridge rejects; brute bridge crashes; candidate bridge rejects | oracle_failure, judge_failure, candidate_failure respectively; no candidate after oracle failure |
 | N7-R01 | test report, stress saved pair and preserved bridge replay | passes/bridge refs/judges/stage tokens consistent, optional pass, bin/bridge; missing binary7, full pipeline replay |
-| N7-U01 | raw run/interactor-test/file-io stress/persistent session/interactor-side replay | persistent/file-I/O/raw refusals7; no interactor-side selector (unknown flags2); shipped two-pass/playback paths never fall back to batch/seeded rerun |
+| N7-U01 | raw run/interactor-test/file-io stress/persistent session/interactor-side replay | persistent/file-I/O/raw refusals7; interactor playback supported under schema 2 (§4.17); two-pass/playback never fall back to batch/seeded rerun |
 | N7-B01 | worst-shaped two-pass/output-only/playback/stress reports, maximum summaries/strings/ids | amended §3.7.2a bounds; 2×B checked before lookup/run even on hits; B_S2MiB independent of attempts |
 
 ## 10. Amendments to other documents
@@ -4011,7 +4076,8 @@ Decided (user, 2026-11-21):
 Settled with the judging amendment and kept by the schema-1
 reconciliation (§3.6):
 
-- **J1** Judging extends schema 1 in place (§3.6), no schema 2.
+- **J1** The original judging amendment extended schema 1 in place.
+  The later 2026-12-18 schema-2 decision is §3.6/§4.17.
 - **J2** At most 1 000 judged tests per job, and no plan with a report
   reservation above 272 MiB (C §8.2): with 4 KiB messages, 1 KiB
   diagnostics and 19 KiB sessions a judged test costs up to 91 KiB with
@@ -4042,7 +4108,8 @@ No open decisions remain.
 
 ## Appendix A. Schema-1 inventory (implementation checklist)
 
-Every schema-1 document kind, member, enum value and exit row, as defined
+Every schema-1 document kind, member, enum value and exit row, plus the
+schema-2 job-report additions in §4.17, as defined
 in §§1–8 and the contracts they cite. It is an index, not a second
 definition: where it and a section differ, the section governs and the
 difference is a defect of this appendix. The implementation of the report
@@ -4633,4 +4700,18 @@ nullability; it extends, rather than replaces, the preceding lists:
   alias and nullable file-target language/profile (submission §17).
 - Revised report/reservation bounds §3.7.2a and transcript version/budget
   E §9b / §5.4 are part of this reconciliation. Persistent-session and
-  interactor-side-replay variants are not added.
+  interactor-side playback is added separately by schema 2 (§4.17).
+
+
+### A.8 Schema-2 job-report additions (2026-12-18)
+
+| Object | Additional members/values |
+|---|---|
+| `job_report.schema` | writer 2; readers 1 and 2; 3+ raw envelope only |
+| Replay | required `side` (`solution`, `interactor`), required nullable `judge` (§4.17) |
+| JudgeComparison | `recorded: JudgeResult`, `actual: JudgeResult?`, `matches: bool` |
+| Interactor replay execution | existing stage `interactor`, existing role `{kind: interactor, test: ident}` with empty tests |
+| Replay source run | I `rid` for job sources; candidate-interactor `irid` for failure sources |
+
+No other document's schema number changes. Schema-1 Replay has neither
+new member; schema-2-only members/enum values in schema 1 are rejected.

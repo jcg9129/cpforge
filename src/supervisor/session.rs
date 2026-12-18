@@ -24,6 +24,7 @@ pub enum SessionMode {
 pub enum TranscriptMode {
     Session,
     Playback,
+    PlaybackInteractor,
 }
 /// Job-owned reservations follow the physical root through transferred cleanup.
 pub struct SessionResources {

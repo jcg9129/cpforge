@@ -98,7 +98,7 @@ pub struct Playback {
     pub summary: String,
 }
 impl Playback {
-    // The enclosing schema-1 report has already passed wire validation.
+    // The enclosing versioned report has already passed wire validation.
     pub fn parse(report: &Value) -> Option<Box<Self>> {
         let replay = report.get("replay").filter(|r| r["mode"] == "transcript")?;
         let outcome = replay["outcome"].as_str().unwrap_or("unavailable");
@@ -120,7 +120,12 @@ impl Playback {
             offset,
             outcome: outcome.into(),
             summary: format!(
-                "{} | {}{} | {termination}{}",
+                "{}{} | {}{} | {termination}{}{}",
+                if replay["side"] == "interactor" {
+                    "interactor playback | "
+                } else {
+                    ""
+                },
                 if replay["eager"] == true {
                     "eager"
                 } else {
@@ -136,6 +141,19 @@ impl Playback {
                     )
                 } else {
                     String::new()
+                },
+                if replay["side"] == "interactor" {
+                    match if replay["judge"]["actual"].is_null() {
+                        None
+                    } else {
+                        replay["judge"]["matches"].as_bool()
+                    } {
+                        Some(true) => " | judge matched",
+                        Some(false) => " | judge differed",
+                        None => " | judge unknown",
+                    }
+                } else {
+                    ""
                 }
             ),
         }))
@@ -285,7 +303,7 @@ impl Data {
         {
             return Err("invalid transcript metadata".into());
         }
-        let fields = [
+        let mut fields = vec![
             "schema",
             "mode",
             "idle_us",
@@ -299,6 +317,12 @@ impl Data {
             "s_sha256",
             "i_sha256",
         ];
+        if meta.get("side").is_some() {
+            if meta["mode"] != "playback" || meta["side"] != "interactor" {
+                return Err("invalid playback side".into());
+            }
+            fields.push("side");
+        }
         if meta.as_object().is_none_or(|o| o.len() != fields.len())
             || fields.iter().any(|key| meta.get(key).is_none())
         {
@@ -365,10 +389,16 @@ impl Data {
                 return Err(format!("transcript {key} mismatch"));
             }
         }
+        let exits_complete = if meta["mode"] == "playback" {
+            let side = usize::from(meta["side"] == "interactor");
+            transport.exited[side] && !transport.exited[1 - side]
+        } else {
+            transport.exited.into_iter().all(|v| v)
+        };
         if meta["complete"] == true
             && (transport.gapped
                 || !transport.closed.into_iter().all(|v| v)
-                || !transport.exited.into_iter().all(|v| v)
+                || !exits_complete
                 || transport.read != [number(&meta, "s_read")?, number(&meta, "i_read")?]
                 || transport.forwarded
                     != [number(&meta, "s_forwarded")?, number(&meta, "i_forwarded")?]

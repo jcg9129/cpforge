@@ -515,7 +515,7 @@ fn malformed_json_reports_refuse_before_admission_even_outside_case_selection() 
         ("/result/counts/primary/started", Value::Null),
         ("/executions/0/summary/stdout/losses", Value::Null),
         ("/tests/1/origin", serde_json::json!([])),
-        ("/schema", serde_json::json!(2)),
+        ("/schema", serde_json::json!(3)),
     ] {
         let mut invalid = persisted.clone();
         *invalid.pointer_mut(pointer).unwrap() = replacement;

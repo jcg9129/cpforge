@@ -28,27 +28,46 @@ def vectors():
             ("stalled", None, None, None, 2, 0, False),
         ]:
             trace = dict(kind="complete", format=2, dir="r00001/transcript") if outcome else dict(kind="unavailable", format=None)
-            records.append(dict(mode="transcript", source=source, eager=kind == "failure",
+            records.append(dict(side="solution", mode="transcript", source=source, eager=kind == "failure",
                                 idle_us="1000000", outcome=outcome,
                                 offset=str(offset) if offset is not None else None,
                                 expected_byte=expected, actual_byte=actual,
                                 s_bytes=str(observed), i_bytes=str(delivered),
                                 termination_matches=matches,
                                 recorded_termination=dict(kind="exited", code=0, ntstatus=None),
+                                judge=None,
                                 execution=1, transcript=trace))
+    for solution in list(records):
+        interactor = copy.deepcopy(solution)
+        interactor["side"] = "interactor"
+        if interactor["source"]["kind"] == "failure":
+            interactor["source"]["run"] = "18446744073709551615.candidate_interactor"
+        interactor["s_bytes"], interactor["i_bytes"] = solution["i_bytes"], solution["s_bytes"]
+        interactor["judge"] = dict(recorded=dict(kind="passed"),
+                                   actual=dict(kind="passed") if solution["outcome"] else None,
+                                   matches=solution["outcome"] is not None)
+        records.append(interactor)
+    mismatch = copy.deepcopy(next(v for v in records if v["side"] == "interactor" and v["outcome"] == "matched"))
+    mismatch["judge"].update(actual=dict(kind="rejected", fail="wrong_answer"), matches=False)
+    records.append(mismatch)
+    scored = copy.deepcopy(next(v for v in records if v["side"] == "interactor" and v["outcome"] == "matched"))
+    score = dict(kind="scored", raw="50", scale="100")
+    scored["judge"] = dict(recorded=score, actual=copy.deepcopy(score), matches=True)
+    records.append(scored)
     return records
 
 
 def reports():
     records = []
-    for kind in ["job", "failure"]:
+    for side, kind in [("solution", "job"), ("solution", "failure"), ("interactor", "job"), ("interactor", "failure")]:
         report = json.loads((ROOT / "interactive_report.json").read_bytes())
         report.pop("persistence", None)
         for key in ["tests", "aggregates", "roles", "hooks"]:
             report[key] = []
         report["fact"] = None
         report["executions"] = report["executions"][:1]
-        report["executions"][0]["role"] = dict(kind="raw")
+        report["executions"][0]["role"] = dict(kind="raw") if side == "solution" else dict(kind="interactor", test="a" if kind == "job" else "candidate")
+        report["executions"][0]["stage"] = "run" if side == "solution" else "interactor"
         report["capture"] = report["fingerprints"] = None
         summary = report["executions"][0]["summary"]
         summary["stdout"].update(observed="6", stored="6", eof=True, complete=True,
@@ -63,11 +82,11 @@ def reports():
         counts["by_class"]["exited_zero"] = 1
         for key in counts["by_verdict"]:
             counts["by_verdict"][key] = 0
-        replay = copy.deepcopy(next(v for v in vectors() if v["source"]["kind"] == kind and v["outcome"] == "matched"))
+        replay = copy.deepcopy(next(v for v in vectors() if v["side"] == side and v["source"]["kind"] == kind and v["outcome"] == "matched"))
         replay["execution"] = 0
         replay["transcript"]["dir"] = "r00000/transcript"
         report["replay"] = replay
-        if kind == "failure":
+        if kind == "failure" and side == "solution":
             report["command"] = report["job"]["kind"] = "stress"
             report["stress"] = dict(mode="replay_transcript", shrink=None,
                 effective_judge=dict(kind="interactive", overrides_ignored=True, groups_applicable=False),
@@ -95,6 +114,11 @@ def verify():
         record["transcript"] = dict(kind="failed", format=2, error='"' * 128,
                                     at_offset=str(2**64 - 1))
         assert len(encode(record)) <= 2048
+        if record["side"] == "interactor":
+            maximum_score = dict(kind="scored", raw="99999999999999.999999999", scale="99999999999999.999999999")
+            record["judge"] = dict(recorded=maximum_score, actual=maximum_score, matches=True)
+            assert len(encode(record["judge"])) <= 448
+            assert len(encode(record)) <= 2048
     full = json.loads((ROOT / "playback_reports.json").read_bytes())
     assert full == reports()
     for report in full:
@@ -102,7 +126,7 @@ def verify():
         assert report["roles"] == [] and report["aggregates"] == [] and report["hooks"] == []
         replay = report["replay"]
         execution = report["executions"][replay["execution"]]
-        assert execution["role"] == dict(kind="raw")
+        assert execution["role"]["kind"] == ("raw" if replay["side"] == "solution" else "interactor")
         assert replay["transcript"]["dir"] == execution["run"] + "/transcript"
         assert len(encode(replay)) <= 2048
         assert report["result"]["pre_delivery_exit"]["code"] == 0
@@ -113,7 +137,10 @@ def verify():
             assert all(stress[k] is None for k in ["budget", "replay", "shrink"])
             assert all(stress[k] == [] for k in ["classes", "failures", "timing"])
             assert all(stress[k] == "0" for k in ["runs", "captured_bytes", "binaries_bytes", "failures_dropped"])
-    print("playback: 12 source/outcome/null vectors, test/stress report envelopes, and 2 KiB section bound")
+    legacy = json.loads((ROOT / "schema1_passing.json").read_bytes())
+    assert legacy["schema"] == 1 and legacy["replay"] is None
+    assert all(report["schema"] == 2 for report in full)
+    print("playback: 26 side/source/outcome/judge vectors, schema-2 test/stress reports, retained schema-1 report, 2 KiB bound")
 
 
 if __name__ == "__main__":

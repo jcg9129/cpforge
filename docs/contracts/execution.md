@@ -1362,7 +1362,7 @@ contract §6, not a reservation ceiling):
   A playback job (§9b.2) reserves the same amount for its new format-2
   transcript before admitting S. Refusal is `NotStarted{RetentionBudget}`
   like any admission reservation. At the session's resources-released
-  milestone, or S's for playback, it is converted like a stream
+  milestone, or the replayed root's for playback, it is converted like a stream
   reservation. Direct mode writes no transcript and reserves nothing for it.
 - **File-based I/O** (§5.6): at a solution run's
   admission, together with its stream reservations, the job reserves the
@@ -2453,14 +2453,15 @@ provisional items of earlier versions:
   without claiming causality or an exact exit order; verdicts are derived
   only by the reducer of report contract §2.12.
 
-## 9b. Transcript format and solution-side playback
+## 9b. Transcript format and playback
 
 ### 9b.1 Ordered transport records
 
 The earlier §9a / checkers design §5.4 description did not specify an
 on-disk event codec or atomic ordering between opposite partial writes.
 Format **2**, defined here, is required for playback. It is a separate
-transcript version; `job_report` stays schema 1 before its freeze. Old
+transcript version; new `job_report` documents use schema 2, while schema 1
+remains readable (report §4.17). Old
 transcripts stay readable as diagnostic excerpts but are not playable.
 
 `transcript/` contains `meta.json`, `events.jsonl`, `s_to_i.bin` and
@@ -2583,8 +2584,58 @@ recorded feed events in place of I writes and S's actual output/events.
 It has no invented interactor root-exit event, has `mode: "playback"` in
 `meta.json`, and is not itself a playback source.
 Playback is a diagnostic heuristic: altered read chunking, buffering and
-timing can change behavior even when the bytes match. Interactor-side
-replay and persistent multi-case sessions remain refused.
+timing can change behavior even when the bytes match. Persistent multi-case
+sessions remain refused.
+
+### 9b.3 Interactor-side playback (schema-2 job reports)
+
+`cpf interactor-test --replay-transcript SOURCE [--eager]` mirrors §9b.2
+against the **current interactor only**. SOURCE is `<job>/<test-id>`,
+`<job>/<I-run-id>`, or a saved stress failure id (`transcript/candidate`).
+Selection counts all occurrences before eligibility filtering, including
+ambiguous test/run suffixes. The same complete, failed, relay format-2
+source checks and hashes apply. Windows refuses before admission.
+There is no `--replay-binaries` modifier.
+
+Before admission, own verified copies of the original test input and answer
+from the job's frozen `inputs/` snapshot (including repeated occurrences)
+or failure bundle. Missing input/required answer refuses 7 with
+`interactor playback needs the recorded test input`; current `answer = none`
+permits absent answer. Current catalog/live test files are never substituted.
+Build the current interactor through its normal role target/build recipe,
+with current profile, environment and limits. Stage private input/answer
+and assets in a fresh run directory; create a fresh empty `tout`, with a
+fresh APPES report path. Append the ordinary interactor argv
+`<input> <tout> <answer> [<report> -appes]`, followed by argv seed where used.
+Apply the recorded numeric I seed to the current argv/env seed mode when
+available; otherwise use the ordinary current seed policy.
+
+Feed recorded **S→I forward** prefixes in `seq` order. In paced mode a
+prefix is released after actual I output observed reaches the count of
+**I→S read** bytes preceding that prefix in the recorded event stream;
+do not use `s_observed` as an I gate. Eager removes these gates. Close I
+stdin at the recorded S→I close, after preceding forwards (and its paced
+observed-byte gate). Never feed an unforwarded S suffix. An unmet gate
+without progress for source `idle_us`, or 1 s when absent, gives `stalled`.
+Normal wall/resource bounds still apply.
+
+Compare all I stdout against recorded `i_to_s.bin`: the outcomes and first
+byte offsets are exactly §9b.2's matched/diverged/extra_output/premature_eof/
+stalled. Compare I termination separately, then derive its own judge result
+using the normal exit/APPES `judging::own_result` path and compare the full
+result object with the recorded I judge result. Reliable execution uses
+job verdict `diagnostic`; only all three matches exit 0, otherwise 1.
+Cancellation, supervisor/transport error and incomplete cleanup produce no
+byte diagnostic or actual judge comparison, retaining ordinary precedence.
+
+Record the new format-2 trace under `<I-run>/transcript/`, with actual I
+output and fed S prefixes, one I root-exit event and no invented S exit.
+Its meta has `mode: "playback"`, plus `side: "interactor"` immediately
+after mode. Format-2 solution playback retains its existing meta shape
+(implicit solution side); both playback forms are ineligible as sources.
+The same 69 273 600-byte reservation and ownership/finalization rules apply
+using the replayed root's release milestone. Job report §4.17 specifies
+side, byte counts, judge comparison, execution role and human labels.
 
 ## 10. Acceptance criteria for supervisor tests
 

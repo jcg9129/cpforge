@@ -27,7 +27,8 @@ pub fn nullable_text(v: &Value) -> Result<Option<&str>> {
     }
 }
 pub fn envelope(v: &Value, kind: &str) -> Result<()> {
-    if read::read_u32(member(v, "schema")?).map_err(|e| e.to_string())? != 1
+    if !(read::read_u32(member(v, "schema")?).map_err(|e| e.to_string())? == 1
+        || kind == "job_report" && v["schema"] == 2)
         || text(member(v, "document")?)? != kind
         || !matches!(text(member(v, "platform")?)?, "unix" | "windows")
     {
@@ -352,6 +353,14 @@ impl Report {
             result.tests.len(),
             result.job
         );
+        if let Some(playback) = &result.playback {
+            result.summary = format!(
+                "{} | {} | {}",
+                label(&result.verdict),
+                playback.summary,
+                result.job
+            );
+        }
         Ok(result)
     }
 }

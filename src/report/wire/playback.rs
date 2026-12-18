@@ -1,7 +1,7 @@
 //! The bounded replay section; job-envelope integration owns verdicts/exits.
 use super::value::*;
 use crate::report::TranscriptReplaySource as Origin;
-use crate::report::{SessionTranscript, TranscriptReplay};
+use crate::report::{ReplayJudge, ReplaySide, SessionTranscript, TranscriptReplay};
 use crate::supervisor::{
     Termination,
     session::playback::{Diagnostic, Outcome},
@@ -20,7 +20,11 @@ pub(super) fn section(replay: &TranscriptReplay) -> Result<Value> {
             crate::jobs::engine::stress::FailureId::parse(failure)
                 .map_err(|_| Error("invalid replay failure"))?;
             super::schema::warning_run_id(run)?;
-            if !run.ends_with(".candidate") {
+            if !run.ends_with(if replay.side == ReplaySide::Interactor {
+                ".candidate_interactor"
+            } else {
+                ".candidate"
+            }) {
                 return Err(Error("replay source is not a candidate run"));
             }
             ("failure", None, None, run, Some(failure))
@@ -29,21 +33,42 @@ pub(super) fn section(replay: &TranscriptReplay) -> Result<Value> {
     if replay.idle_us == 0 {
         return Err(Error("playback idle must be nonzero"));
     }
+    if (replay.side == ReplaySide::Interactor) != replay.judge.is_some() {
+        return Err(Error("replay judge does not match side"));
+    }
+    if let Some(j) = &replay.judge {
+        for result in std::iter::once(&j.recorded).chain(j.actual.iter()) {
+            let json = serde_json::to_value(result).map_err(|_| Error("invalid replay judge"))?;
+            super::judging::read_judge_result(&json)?;
+        }
+        if j.matches != j.actual.as_ref().is_some_and(|a| *a == j.recorded)
+            || replay.diagnostic.is_none() && j.actual.is_some()
+        {
+            return Err(Error("inconsistent replay judge comparison"));
+        }
+    }
     if let Some(d) = replay.diagnostic {
+        let output_bytes = if replay.side == ReplaySide::Solution {
+            d.s_bytes
+        } else {
+            d.i_bytes
+        };
         let shape = match d.outcome {
             Outcome::Diverged => {
-                d.offset.is_some_and(|offset| offset < d.s_bytes)
+                d.offset.is_some_and(|offset| offset < output_bytes)
                     && d.expected_byte.is_some()
                     && d.actual_byte.is_some()
                     && d.expected_byte != d.actual_byte
             }
             Outcome::ExtraOutput => {
-                d.offset.is_some_and(|offset| offset < d.s_bytes)
+                d.offset.is_some_and(|offset| offset < output_bytes)
                     && d.expected_byte.is_none()
                     && d.actual_byte.is_some()
             }
             Outcome::PrematureEof => {
-                d.offset == Some(d.s_bytes) && d.expected_byte.is_some() && d.actual_byte.is_none()
+                d.offset == Some(output_bytes)
+                    && d.expected_byte.is_some()
+                    && d.actual_byte.is_none()
             }
             Outcome::Matched | Outcome::Stalled => {
                 d.offset.is_none() && d.expected_byte.is_none() && d.actual_byte.is_none()
@@ -81,6 +106,7 @@ pub(super) fn section(replay: &TranscriptReplay) -> Result<Value> {
     }
     let diagnostic = replay.diagnostic;
     let value = obj([
+        ("side", s(replay.side.token())),
         ("mode", s("transcript")),
         (
             "source",
@@ -117,6 +143,28 @@ pub(super) fn section(replay: &TranscriptReplay) -> Result<Value> {
             "recorded_termination",
             super::run::status(replay.recorded_termination)?,
         ),
+        (
+            "judge",
+            replay
+                .judge
+                .as_ref()
+                .map(|j| -> Result<Value> {
+                    let recorded = super::judging::serialized(&j.recorded)?;
+                    let actual = j
+                        .actual
+                        .as_ref()
+                        .map(super::judging::serialized)
+                        .transpose()?
+                        .unwrap_or(Value::Null);
+                    Ok(obj([
+                        ("recorded", recorded),
+                        ("actual", actual),
+                        ("matches", b(j.matches)),
+                    ]))
+                })
+                .transpose()?
+                .unwrap_or(Value::Null),
+        ),
         ("execution", n(replay.execution)),
         (
             "transcript",
@@ -151,6 +199,29 @@ fn byte(value: &Json) -> Result<u8> {
         .map_err(|_| Error("invalid replay byte"))
 }
 pub fn read_transcript_replay(value: &Json) -> Result<TranscriptReplay> {
+    read_version(value, 2)
+}
+pub(super) fn read_version(value: &Json, schema: u32) -> Result<TranscriptReplay> {
+    let (side, judge) = if schema == 1 {
+        if value.get("side").is_some() || value.get("judge").is_some() {
+            return Err(Error("schema-2 replay member in schema-1 report"));
+        }
+        (ReplaySide::Solution, None)
+    } else {
+        let side = match string(member(value, "side")?)? {
+            "solution" => ReplaySide::Solution,
+            "interactor" => ReplaySide::Interactor,
+            _ => return Err(Error("invalid replay side")),
+        };
+        let judge = optional(member(value, "judge")?, |j| -> Result<ReplayJudge> {
+            Ok(ReplayJudge {
+                recorded: super::judging::read_judge_result(member(j, "recorded")?)?,
+                actual: optional(member(j, "actual")?, super::judging::read_judge_result)?,
+                matches: boolean(member(j, "matches")?)?,
+            })
+        })?;
+        (side, judge)
+    };
     let source = member(value, "source")?;
     let source = match string(member(source, "kind")?)? {
         "job" => Origin::Job {
@@ -200,6 +271,8 @@ pub fn read_transcript_replay(value: &Json) -> Result<TranscriptReplay> {
     })
     .transpose()?;
     let replay = TranscriptReplay {
+        side,
+        judge,
         source,
         transcript_sha256,
         eager: boolean(member(value, "eager")?)?,
@@ -212,7 +285,11 @@ pub fn read_transcript_replay(value: &Json) -> Result<TranscriptReplay> {
         transcript: serde_json::from_value(member(value, "transcript")?.clone())
             .map_err(|_| Error("invalid replay transcript"))?,
     };
-    let expected = super::read::read_json(&encode_transcript_replay(&replay)?)?;
+    let mut expected = super::read::read_json(&encode_transcript_replay(&replay)?)?;
+    if schema == 1 {
+        expected.as_object_mut().unwrap().remove("side");
+        expected.as_object_mut().unwrap().remove("judge");
+    }
     required(value, &expected)?;
     Ok(replay)
 }
@@ -228,7 +305,7 @@ pub(super) fn envelope(value: &Json) -> Result<()> {
         }
         return Ok(());
     }
-    let replay = read_transcript_replay(replay)?;
+    let replay = read_version(replay, super::read::read_u32(&value["schema"])?)?;
     if !matches!(value["command"].as_str(), Some("test" | "stress"))
         || ["tests", "aggregates", "roles", "hooks"]
             .into_iter()
@@ -238,8 +315,15 @@ pub(super) fn envelope(value: &Json) -> Result<()> {
     {
         return Err(Error("invalid playback job populations"));
     }
-    if (value["command"] == "stress") != matches!(replay.source, Origin::Failure { .. }) {
+    if replay.side == ReplaySide::Solution
+        && (value["command"] == "stress") != matches!(replay.source, Origin::Failure { .. })
+    {
         return Err(Error("playback source does not match command"));
+    }
+    if replay.side == ReplaySide::Interactor
+        && (value["command"] != "test" || !value["stress"].is_null())
+    {
+        return Err(Error("interactor playback requires a test job"));
     }
     let executions = value["executions"]
         .as_array()
@@ -251,15 +335,41 @@ pub(super) fn envelope(value: &Json) -> Result<()> {
         || executions.len() > 2
         || replay.execution as usize != executions.len() - 1
         || execution["index"].as_u64() != Some(u64::from(replay.execution))
-        || execution["stage"] != "run"
-        || execution["role"]["kind"] != "raw"
+        || execution["stage"]
+            != if replay.side == ReplaySide::Solution {
+                "run"
+            } else {
+                "interactor"
+            }
+        || execution["role"]["kind"]
+            != if replay.side == ReplaySide::Solution {
+                "raw"
+            } else {
+                "interactor"
+            }
         || executions[..executions.len() - 1]
             .iter()
             .any(|e| e["stage"] != "build" || e["role"]["kind"] != "build")
     {
         return Err(Error(
-            "playback plans only a solution build and one raw run",
+            "playback plans only a build and one run of the selected side",
         ));
+    }
+    if replay.side == ReplaySide::Interactor {
+        let test = execution["role"]["test"]
+            .as_str()
+            .ok_or(Error("missing replay interactor test"))?;
+        match &replay.source {
+            Origin::Job {
+                test: source_test, ..
+            } if test != source_test => {
+                return Err(Error("replay interactor test differs from source"));
+            }
+            Origin::Failure { .. } if test != "candidate" => {
+                return Err(Error("replay interactor test must be candidate"));
+            }
+            _ => {}
+        }
     }
     if let SessionTranscript::Complete { dir, .. } | SessionTranscript::Gapped { dir, .. } =
         &replay.transcript
@@ -272,7 +382,12 @@ pub(super) fn envelope(value: &Json) -> Result<()> {
         }
     }
     if execution["coverage"]["kind"] == "started"
-        && super::read::read_u64(&execution["summary"]["stdout"]["observed"])? != replay.s_bytes
+        && super::read::read_u64(&execution["summary"]["stdout"]["observed"])?
+            != if replay.side == ReplaySide::Solution {
+                replay.s_bytes
+            } else {
+                replay.i_bytes
+            }
     {
         return Err(Error("playback byte count disagrees with observed stdout"));
     }

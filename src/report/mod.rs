@@ -1,4 +1,4 @@
-//! Pure result derivation for the v1 [report contract](../../docs/contracts/report.md).
+//! Pure result derivation for the versioned [report contract](../../docs/contracts/report.md).
 //!
 //! Inputs are finalized evidence, not live processes. No function performs I/O,
 //! catches panics, reads cancellation flags, or advances job phases. Callers

@@ -674,6 +674,32 @@ impl Inspection<'_, '_> {
                 let value = serde_json::from_slice::<serde_json::Value>(&bytes);
                 match value {
                     Ok(value) => match value.get("schema").and_then(serde_json::Value::as_u64) {
+                        Some(schema @ (1 | 2))
+                            if path.file_name().is_some_and(|name| name == "report.json") =>
+                        {
+                            let result =
+                                crate::report::wire::read::read_json(&bytes).and_then(|report| {
+                                    if report["outcome"] == "finished" {
+                                        crate::report::wire::read::validate_job_source(
+                                            &report,
+                                            bytes.len(),
+                                        )
+                                    } else if report["document"] == "job_report"
+                                        && report["outcome"] == "refused"
+                                    {
+                                        crate::report::wire::read::read_document_kind(&bytes)
+                                            .map(|_| ())
+                                    } else {
+                                        Err(crate::report::wire::Error(
+                                            "invalid job report envelope",
+                                        ))
+                                    }
+                                });
+                            match result {
+                                Ok(()) => self.note(path, format!("valid schema {schema}")),
+                                Err(e) => self.note(path, format!("malformed: {e}")),
+                            }
+                        }
                         Some(1) => self.note(path, "valid schema 1"),
                         Some(schema) if schema > 1 => {
                             self.note(path, format!("too_new: schema {schema}; kept"))

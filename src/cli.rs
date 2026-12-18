@@ -70,7 +70,8 @@ pub enum Command {
     Search(SearchArgs),
     /// Search for failing inputs or replay a saved failure.
     Stress(StressArgs),
-    /// Check an interactor against declared good and bad solutions.
+    /// Check an interactor against declared solutions or a recorded transcript.
+    #[command(mut_arg("json", |arg| arg.requires("replay_transcript")), mut_arg("events", |arg| arg.requires("replay_transcript")))]
     InteractorTest {
         #[command(flatten)]
         cache: CacheArgs,
@@ -80,6 +81,14 @@ pub enum Command {
         /// Select a language profile
         #[arg(long, value_name = "NAME")]
         profile: Option<String>,
+        /// Replay a recorded failed session against the current interactor
+        #[arg(long, value_parser = interactor_transcript_selector, conflicts_with = "cases", value_name = "SOURCE")]
+        replay_transcript: Option<String>,
+        /// Feed recorded input without output-byte gates
+        #[arg(long, requires = "replay_transcript")]
+        eager: bool,
+        #[command(flatten)]
+        machine: MachineArgs,
         // Validated as for `cpf test`.
         /// Override the solution run deadline (e.g. 500ms, 2s, 1m)
         #[arg(long, allow_hyphen_values = true, value_name = "DURATION")]
@@ -635,6 +644,14 @@ fn test_jobs(value: &str) -> Result<u8, String> {
         .ok()
         .filter(|n| (1..=4).contains(n))
         .ok_or_else(|| "--jobs requires a decimal integer in 1..=4".into())
+}
+
+fn interactor_transcript_selector(value: &str) -> Result<String, String> {
+    if value.contains('/') {
+        transcript_selector(value)
+    } else {
+        failure_id(value)
+    }
 }
 
 fn transcript_selector(value: &str) -> Result<String, String> {

@@ -157,7 +157,7 @@ mod execution {
             let jobs = self.jobs();
             assert_eq!(jobs.len(), 1, "{jobs:?}");
             let bytes = fs::read(jobs[0].join("report.json")).unwrap();
-            assert_eq!(wire::read::report_schema_prefix(&bytes).unwrap(), 1);
+            assert_eq!(wire::read::report_schema_prefix(&bytes).unwrap(), 2);
             (jobs[0].clone(), wire::read::read_json(&bytes).unwrap())
         }
         fn cases(&self, entries: &[(&str, &str, Option<&str>, bool)]) {
@@ -227,7 +227,7 @@ mod execution {
             1,
             "{output:?}"
         );
-        assert_eq!(wire::read::report_schema_prefix(&output.stdout).unwrap(), 1);
+        assert_eq!(wire::read::report_schema_prefix(&output.stdout).unwrap(), 2);
         wire::read::read_json(&output.stdout).unwrap()
     }
     fn verdicts(report: &Value) -> Vec<&str> {

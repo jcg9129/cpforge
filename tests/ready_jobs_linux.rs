@@ -317,7 +317,7 @@ fn managed_two_test_job_persists_reports_and_capture_files() {
         }
         assert_eq!(fs::read(dir.join("r00001/out/stdout")).unwrap(), b"yes\n");
         let bytes = fs::read(dir.join("report.json")).unwrap();
-        assert_eq!(wire::read::report_schema_prefix(&bytes).unwrap(), 1);
+        assert_eq!(wire::read::report_schema_prefix(&bytes).unwrap(), 2);
         assert_eq!(bytes, wire::encode_report(&report).unwrap());
         let value = wire::read::read_json(&bytes).unwrap();
         assert_eq!(

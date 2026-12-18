@@ -84,20 +84,24 @@ pub(crate) fn read_json_detailed(
 ) -> std::result::Result<serde_json::Value, serde_json::Error> {
     serde_json::from_slice::<Unique>(bytes).map(|v| v.0)
 }
-/// Validate the schema-1 envelope and supported job file-I/O extensions.
+/// Validate document versions and supported job report extensions.
 /// Other document-specific members still require their own readers.
 pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
     let value = read_json(bytes)?;
-    if value.get("schema").and_then(serde_json::Value::as_u64) != Some(1)
+    if !matches!(
+        value.get("schema").and_then(serde_json::Value::as_u64),
+        Some(1)
+    ) && !(value["document"] == "job_report" && value["schema"] == 2)
         || !matches!(
             value.get("platform").and_then(serde_json::Value::as_str),
             Some("unix" | "windows")
         )
     {
-        return Err(Error("expected schema-1 document envelope"));
+        return Err(Error("unsupported document envelope"));
     }
     let kind = enumeration(member(&value, "document")?)?;
     if kind == crate::report::DocumentKind::JobReport {
+        super::playback::envelope(&value)?;
         validate_file_io_members(&value)?;
         super::judging::validate_members(&value)?;
     }

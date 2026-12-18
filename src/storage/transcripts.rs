@@ -23,8 +23,20 @@ pub enum Origin {
 
 #[derive(Debug)]
 pub struct Source {
+    pub interactor: Option<InteractorSource>,
     pub origin: Origin,
     pub transcript: Arc<VerifiedTranscript>,
+}
+#[derive(Debug)]
+pub struct InteractorSource {
+    pub test: String,
+    pub input: Vec<u8>,
+    pub answer: Option<Vec<u8>>,
+    pub seed: Option<u64>,
+    pub judge: r::JudgeResult,
+    pub scoring: r::Scoring,
+    pub settings: Option<Box<crate::config::RoleSpec>>,
+    pub assets: Vec<(PathBuf, Vec<u8>)>,
 }
 impl Source {
     pub fn freeze(
@@ -32,7 +44,30 @@ impl Source {
         job: &super::admission::RegisteredJob,
     ) -> Result<PathBuf, super::inputs::InputsError> {
         // Destination budget/I/O errors are not corrupt source metadata.
-        self.transcript.freeze(job)
+        let path = self.transcript.freeze(job)?;
+        if let Some(i) = &self.interactor {
+            let inputs = job.inputs();
+            inputs.copy_exact(
+                Path::new("playback/input"),
+                &mut i.input.as_slice(),
+                i.input.len() as u64,
+            )?;
+            if let Some(answer) = &i.answer {
+                inputs.copy_exact(
+                    Path::new("playback/answer"),
+                    &mut answer.as_slice(),
+                    answer.len() as u64,
+                )?;
+            }
+            for (name, bytes) in &i.assets {
+                inputs.copy_exact(
+                    &Path::new("playback/assets").join(name),
+                    &mut bytes.as_slice(),
+                    bytes.len() as u64,
+                )?;
+            }
+        }
+        Ok(path)
     }
 }
 
@@ -75,6 +110,14 @@ fn workspace(message: impl fmt::Display) -> Error {
 /// Called only after the ordinary platform boundary. Select among all session
 /// occurrences before inspecting the selected session's eligibility.
 pub fn load_test(root: &Path, problem: &str, selector: &str) -> Result<Box<Source>, Error> {
+    load_test_side(root, problem, selector, Side::Solution)
+}
+pub fn load_test_side(
+    root: &Path,
+    problem: &str,
+    selector: &str,
+    side: Side,
+) -> Result<Box<Source>, Error> {
     let (job, suffix) = selector
         .split_once('/')
         .ok_or_else(|| ineligible("expected <job>/<test-id> or <job>/<run-id>"))?;
@@ -113,10 +156,20 @@ pub fn load_test(root: &Path, problem: &str, selector: &str) -> Result<Box<Sourc
     let mut candidates = Vec::new();
     let mut occurrences = Vec::new();
     for test in tests {
-        let run = if test["solution"].is_null() {
+        let no_execution = serde_json::Value::Null;
+        let selected_execution = if side == Side::Solution {
+            &test["solution"]
+        } else {
+            test["judges"]
+                .as_array()
+                .and_then(|js| js.iter().find(|j| j["role"] == "interactor"))
+                .map(|j| &j["execution"])
+                .unwrap_or(&no_execution)
+        };
+        let run = if selected_execution.is_null() {
             None
         } else {
-            let index = test["solution"]
+            let index = selected_execution
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or_else(|| workspace("invalid solution execution index"))?;
@@ -214,9 +267,69 @@ pub fn load_test(root: &Path, problem: &str, selector: &str) -> Result<Box<Sourc
             "source has no preserved termination evidence for both roots",
         ));
     }
-    let transcript = Arc::new(VerifiedTranscript::open(&path, &evidence)?);
+    let transcript = VerifiedTranscript::open(&path, &evidence)?;
+    let interactor = if side == Side::Interactor {
+        let id = &candidates[selected].test;
+        let repeated = candidates[..selected].iter().any(|c| &c.test == id);
+        let relative = if repeated {
+            PathBuf::from(format!("inputs/repeats/{selected}"))
+        } else {
+            PathBuf::from("inputs")
+        };
+        let input = recorded_file(
+            &directory,
+            &relative.join(format!("{id}.in")),
+            Some(&occurrence["input_sha256"]),
+            true,
+        )?;
+        let answer = if occurrence["answer_sha256"].is_null() {
+            None
+        } else {
+            match recorded_file(
+                &directory,
+                &relative.join(format!("{id}.ans")),
+                Some(&occurrence["answer_sha256"]),
+                true,
+            ) {
+                Ok(bytes) => Some(bytes),
+                // The current answer policy decides whether absence is eligible.
+                Err(Error::Ineligible(_)) => None,
+                Err(error) => return Err(error),
+            }
+        };
+        let judge = occurrence["judges"]
+            .as_array()
+            .and_then(|js| js.iter().find(|j| j["role"] == "interactor"))
+            .ok_or_else(|| ineligible("source has no recorded interactor judge result"))?;
+        let judge = wire::read::read_judge(judge)
+            .map_err(workspace)?
+            .result
+            .ok_or_else(|| ineligible("source has no recorded interactor judge result"))?;
+        let seed = match session.seeds.interactor {
+            r::SessionSeed::Env { value } | r::SessionSeed::Argv { value } => Some(value),
+            _ => None,
+        };
+        Some(InteractorSource {
+            test: id.clone(),
+            input,
+            answer,
+            seed,
+            judge,
+            scoring: r::Scoring::PassFail,
+            settings: None,
+            assets: Vec::new(),
+        })
+    } else {
+        None
+    };
+    let transcript = Arc::new(if side == Side::Interactor {
+        transcript.for_interactor()?
+    } else {
+        transcript
+    });
     let selected = &candidates[selected];
     Ok(Box::new(Source {
+        interactor,
         origin: Origin::Job {
             job: job.into(),
             test: selected.test.clone(),
@@ -232,6 +345,21 @@ pub fn load_failure(
     problem_directory: &Path,
     problem: &str,
     id: &str,
+) -> Result<Box<Source>, Error> {
+    load_failure_side(
+        problem_directory,
+        problem,
+        id,
+        Side::Solution,
+        r::Scoring::PassFail,
+    )
+}
+pub fn load_failure_side(
+    problem_directory: &Path,
+    problem: &str,
+    id: &str,
+    side: Side,
+    scoring: r::Scoring,
 ) -> Result<Box<Source>, Error> {
     crate::jobs::engine::stress::FailureId::parse(id).map_err(ineligible)?;
     let entries = super::stress_failures::entries(problem_directory)
@@ -281,7 +409,7 @@ pub fn load_failure(
     let [meta, events, solution, interactor] = files.as_slice() else {
         unreachable!("four transcript files")
     };
-    let transcript = Arc::new(VerifiedTranscript::read(
+    let transcript = VerifiedTranscript::read(
         [
             &mut meta.as_slice(),
             &mut events.as_slice(),
@@ -289,15 +417,122 @@ pub fn load_failure(
             &mut interactor.as_slice(),
         ],
         &Evidence::default(),
-    )?);
+    )?;
+    let interactor = if side == Side::Interactor {
+        let input = failure_file(&failure, &directory, "input", true)?;
+        let report = if failure
+            .files
+            .iter()
+            .any(|f| f.path == "judge/candidate_interactor/report")
+        {
+            Some(failure_file(
+                &failure,
+                &directory,
+                "judge/candidate_interactor/report",
+                false,
+            )?)
+        } else {
+            None
+        };
+        let mirrored = transcript.for_interactor()?;
+        let judge = failure
+            .interactor_result
+            .clone()
+            .or_else(|| {
+                crate::jobs::engine::recorded_interactor_result(
+                    mirrored.recorded_termination(),
+                    report.as_deref(),
+                    scoring,
+                    failure.interactor_class.as_deref(),
+                )
+                .filter(|result| !matches!(result, r::JudgeResult::Scored { .. }))
+            })
+            .ok_or_else(|| ineligible("source has no recorded interactor judge result"))?;
+        Some(InteractorSource {
+            test: "candidate".into(),
+            input,
+            answer: None,
+            seed: failure.interactor_seed,
+            judge,
+            scoring,
+            settings: None,
+            assets: Vec::new(),
+        })
+    } else {
+        None
+    };
+    let transcript = Arc::new(if side == Side::Interactor {
+        transcript.for_interactor()?
+    } else {
+        transcript
+    });
     Ok(Box::new(Source {
+        interactor,
         origin: Origin::Failure {
             failure: failure.id.clone(),
-            run: format!("{}.candidate", failure.iteration),
+            run: format!(
+                "{}.{}",
+                failure.iteration,
+                if side == Side::Interactor {
+                    "candidate_interactor"
+                } else {
+                    "candidate"
+                }
+            ),
             seed: failure.seed,
         },
         transcript,
     }))
+}
+
+fn failure_file(
+    failure: &super::stress_failures::Failure,
+    directory: &Path,
+    name: &str,
+    input: bool,
+) -> Result<Vec<u8>, Error> {
+    if !failure.files.iter().any(|f| f.path == name) {
+        return Err(ineligible(
+            "interactor playback needs the recorded test input",
+        ));
+    }
+    failure
+        .copy_verified(directory, name, |reader| {
+            let mut bytes = Vec::new();
+            reader.read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })
+        .map_err(|e| {
+            if input && e.kind() == std::io::ErrorKind::NotFound {
+                ineligible("interactor playback needs the recorded test input")
+            } else {
+                workspace(e)
+            }
+        })
+}
+fn recorded_file(
+    directory: &Path,
+    relative: &Path,
+    hash: Option<&serde_json::Value>,
+    required: bool,
+) -> Result<Vec<u8>, Error> {
+    use sha2::{Digest, Sha256};
+    let path = super::checked_path(directory, relative, false).map_err(workspace)?;
+    let mut file = super::stress_failures::open_regular(&path).map_err(|e| {
+        if required && e.kind() == std::io::ErrorKind::NotFound {
+            ineligible("interactor playback needs the recorded test input")
+        } else {
+            workspace(e)
+        }
+    })?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(workspace)?;
+    if hash
+        .is_some_and(|hash| hash.as_str() != Some(format!("{:x}", Sha256::digest(&bytes)).as_str()))
+    {
+        return Err(workspace("recorded test input or answer SHA-256 mismatch"));
+    }
+    Ok(bytes)
 }
 
 fn failed(verdict: &r::SessionVerdict) -> bool {

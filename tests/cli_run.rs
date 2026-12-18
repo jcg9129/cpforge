@@ -118,7 +118,7 @@ mod execution {
             let jobs = self.jobs();
             assert_eq!(jobs.len(), 1, "{jobs:?}");
             let bytes = fs::read(jobs[0].join("report.json")).unwrap();
-            assert_eq!(wire::read::report_schema_prefix(&bytes).unwrap(), 1);
+            assert_eq!(wire::read::report_schema_prefix(&bytes).unwrap(), 2);
             (jobs[0].clone(), wire::read::read_json(&bytes).unwrap())
         }
         fn sequence(&self) -> Vec<u8> {

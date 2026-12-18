@@ -1041,8 +1041,20 @@ S's optional build and ordinary execution appear in `executions[]`;
 seeds.start is the selected failure's recorded generator seed and last null, stop
 `replay_transcript`. Top-level `replay` holds the diagnostic outcome.
 This explicitly replaces §1's rule that a stress job plans only builds
-for this mode alone. Interactor-side playback remains refused; no selector is introduced
-(unknown flags are usage 2).
+for this mode alone. Saved failures are also replayable against the current
+interactor alone through `cpf interactor-test --replay-transcript <failure-id>`
+(optionally `--eager`), with recorded input required and absent answer allowed
+only for answer mode none (E §9b.3, report §4.17). This creates a diagnostic
+test job, with no stress iteration or populated `stress` member.
+
+New interactive failure bundles additionally retain optional `interactor_result`,
+a compact JSON string containing the existing full JudgeResult wire object.
+The failure manifest schema remains 1. This preserves recorded score/scale and
+failure reasons independently of later configuration changes. Older bundles
+without this member recover their own result from their retained candidate
+APPES report, recorded run class and termination through the same judging
+table. A legacy points result lacking its recorded scale cannot be recovered
+from APPES alone and refuses 7 as missing recorded judge evidence.
 
 ## 9. Report, events and human output
 

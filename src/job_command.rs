@@ -45,6 +45,7 @@ use crate::tests_store::TestStore;
 use crate::transport::{self, Delivery, MachineArgs, MachineMode};
 
 mod interactor;
+pub(crate) use interactor::playback as interactor_playback;
 mod playback;
 mod rerun;
 mod stress;
@@ -63,6 +64,9 @@ pub trait JobCommand {
     /// Declared solutions have their own target binding and no user hooks.
     fn declared_solution(&self) -> Option<(&str, usize)> {
         None
+    }
+    fn playback_interactor(&self) -> bool {
+        false
     }
     fn rerun_job(&self) -> Option<&str> {
         None
@@ -1006,8 +1010,11 @@ fn run_job(
         policy.enabled = cache.enabled(policy.enabled);
         ready.cache_policy = policy;
         // Judged jobs remove staged scratch before measuring each private cwd.
-        ready.cwd_bytes = (kind == JobKind::Cmd || ready.judging.is_some() || file_io.is_some())
-            .then_some(retention.cwd_bytes.value);
+        ready.cwd_bytes = (kind == JobKind::Cmd
+            || ready.judging.is_some()
+            || file_io.is_some()
+            || command.playback_interactor())
+        .then_some(retention.cwd_bytes.value);
         let shrink = if playback.is_none() {
             command.stress_shrink(&config)?
         } else {
@@ -1433,7 +1440,28 @@ fn plan_invocation(
                 .iter()
                 .any(|v| v.placeholder == crate::config::Placeholder::Entry)
     });
-    let target = if let Some((list, index)) = command.declared_solution() {
+    let target = if command.playback_interactor() {
+        let settings = config
+            .judging()
+            .map_err(|e| Error::Config(e.to_string()))?
+            .and_then(|c| c.interactive.as_ref())
+            .ok_or_else(|| {
+                Error::Config("interactor playback requires an interactive problem".into())
+            })?;
+        let mut target = TargetPlan::for_role(&settings.interactor);
+        // Normal sessions give I the current solution deadline plus its allowance.
+        // An interactor-only problem can omit the solution declaration entirely.
+        let wall = command.deadline_ms()?.unwrap_or_else(|| {
+            config
+                .target()
+                .map_or(target.run.deadline.milliseconds.value, |s| {
+                    s.run.deadline.milliseconds.value
+                })
+        });
+        target.run.deadline.milliseconds.value =
+            wall.saturating_add(settings.interactor_allowance_ms.value);
+        Some(target)
+    } else if let Some((list, index)) = command.declared_solution() {
         if presentation
             .as_ref()
             .is_none_or(|p| p.problem_kind != "interactive")
@@ -1488,6 +1516,7 @@ fn plan_invocation(
             &config,
             target.as_ref().expect("playback target"),
             options,
+            command.playback_interactor(),
         )?;
         let baseline = Baseline::capture();
         if !playback.preserved() {

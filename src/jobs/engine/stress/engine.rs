@@ -363,6 +363,7 @@ impl e::Context<'_> {
             let mut finalized_at = tokio::time::Instant::now();
             let mut runs = Vec::with_capacity(5);
             let mut evidence = Vec::with_capacity(5);
+            let mut interactor_result = None;
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             let mut sessions: [Option<Box<r::Session>>; 2] = [None, None];
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -432,6 +433,12 @@ impl e::Context<'_> {
                         .zip(state.runs)
                     {
                         let role = retirement.id.role;
+                        if role == BatchRole::CandidateInteractor {
+                            interactor_result = e::judging::own_result(
+                                &e::judging::input(execution, r::JudgeProfile::Testlib),
+                                scoring,
+                            );
+                        }
                         let class = execution
                             .result
                             .class
@@ -981,6 +988,7 @@ impl e::Context<'_> {
                         candidate_verdict: super::shrink::candidate_verdict(decision),
                         seed,
                         seeds: delivered_seeds.clone(),
+                        interactor_result: interactor_result.clone(),
                         start: match schedule {
                             Schedule::Search { start_seed, .. } => start_seed,
                             Schedule::Replay { seed, .. } => seed,
@@ -1027,6 +1035,7 @@ impl e::Context<'_> {
                         Schedule::Replay { seed, .. } => seed,
                     },
                     seeds: delivered_seeds.clone(),
+                    interactor_result: interactor_result.clone(),
                     answer: if two_pass.is_some() {
                         passes.oracle_success
                     } else {

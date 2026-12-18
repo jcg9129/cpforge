@@ -53,6 +53,7 @@ mod judging;
 mod parallel;
 mod persistence;
 mod playback;
+pub(crate) use playback::recorded_interactor_result;
 mod report_value;
 mod role_builds;
 mod spec;
@@ -304,6 +305,7 @@ impl<'probe> Engine<'probe> {
                             Stage::Command
                         }
                         (CommandKind::Run, Role::Raw) => Stage::Run,
+                        (CommandKind::Run, Role::Interactor { .. }) => Stage::Interactor,
                         (CommandKind::Submit, Role::SubmitProbe) => Stage::SubmitProbe,
                         (CommandKind::Submit, Role::Submit) => Stage::Submit,
                         (CommandKind::Hook, Role::Hook { name, trigger })
@@ -690,7 +692,7 @@ impl<'probe> Engine<'probe> {
                 &p.source,
                 p.eager,
                 plan.iter()
-                    .find(|p| matches!(p.role, Role::Raw))
+                    .find(|p| matches!(p.role, Role::Raw | Role::Interactor { .. }))
                     .expect("playback run")
                     .index,
             ))
@@ -698,6 +700,7 @@ impl<'probe> Engine<'probe> {
         if let Some(playback) = &playback {
             if let crate::storage::transcripts::Origin::Failure { seed, .. } =
                 playback.source.origin
+                && playback.source.interactor.is_none()
             {
                 let mut stress =
                     stress::StressReport::new(stress::Schedule::Replay { iteration: 0, seed });
@@ -817,7 +820,7 @@ impl<'probe> Engine<'probe> {
                 );
             }
         }
-        let testlib: std::collections::BTreeMap<_, _> = judging
+        let mut testlib: std::collections::BTreeMap<_, _> = judging
             .as_ref()
             .into_iter()
             .flat_map(|j| {
@@ -844,6 +847,47 @@ impl<'probe> Engine<'probe> {
                     })
             })
             .collect();
+        if let Some(i) = playback.as_ref().and_then(|p| p.source.interactor.as_ref()) {
+            let index = details.replay.as_ref().expect("playback report").execution;
+            let cwd = crate::jobs::plan::RunLayout::new(&ready.dir, index as usize).cwd;
+            let frozen = ready.dir.join("inputs/playback");
+            let mut files = vec![
+                crate::jobs::roles::StagedFile {
+                    source: None,
+                    destination: cwd.join("tout"),
+                    bytes: None,
+                },
+                crate::jobs::roles::StagedFile {
+                    source: Some(frozen.join("input")),
+                    destination: cwd.join("input"),
+                    bytes: None,
+                },
+                crate::jobs::roles::StagedFile {
+                    source: i.answer.as_ref().map(|_| frozen.join("answer")),
+                    destination: cwd.join("answer"),
+                    bytes: None,
+                },
+            ];
+            files.extend(
+                i.assets
+                    .iter()
+                    .map(|(name, _)| crate::jobs::roles::StagedFile {
+                        source: Some(frozen.join("assets").join(name)),
+                        destination: cwd.join(name),
+                        bytes: None,
+                    }),
+            );
+            staged.insert(index, files);
+            if i.settings
+                .as_ref()
+                .expect("current interactor settings")
+                .profile
+                .value
+                == report::JudgeProfile::Testlib
+            {
+                testlib.insert(index, i.scoring);
+            }
+        }
         let context = Context {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             playback: playback.as_deref(),
@@ -2254,6 +2298,40 @@ impl<'probe> Engine<'probe> {
             replay.s_bytes = observation.s_bytes;
             replay.i_bytes = observation.i_bytes;
             replay.transcript = observation.transcript;
+            if let Some(judge) = &mut replay.judge {
+                if let Some(execution) =
+                    executions.iter().find(|e| e.plan.index == replay.execution)
+                {
+                    let reliable = replay.diagnostic.is_some()
+                        && cancel.lock().intent.is_none()
+                        && !matches!(
+                            execution.result.class,
+                            Some(
+                                report::RunClass::Infrastructure { .. }
+                                    | report::RunClass::Cancelled
+                            )
+                        )
+                        && execution.summary.as_ref().is_some_and(|s| {
+                            !s.notes.contains(&report::RunNote::CleanupUnverified)
+                        });
+                    if reliable {
+                        let i = playback
+                            .as_ref()
+                            .and_then(|p| p.source.interactor.as_ref())
+                            .expect("interactor playback");
+                        judge.actual = judging::own_result(
+                            &judging::input(
+                                execution,
+                                i.settings.as_ref().expect("current settings").profile.value,
+                            ),
+                            i.scoring,
+                        );
+                        judge.matches = judge.actual.as_ref().is_some_and(|a| *a == judge.recorded);
+                    } else {
+                        replay.diagnostic = None;
+                    }
+                }
+            }
         }
         let primary: Vec<_> = executions
             .iter()
@@ -2689,7 +2767,7 @@ impl<'probe> Engine<'probe> {
             let report = FinalizedReport {
                 data: Arc::new(ReportData {
                     details,
-                    schema: 1,
+                    schema: 2,
                     document: "job_report",
                     platform: if cfg!(windows) { "windows" } else { "unix" },
                     outcome: "finished",
@@ -3070,6 +3148,16 @@ impl Context<'_> {
             interrupted: false,
             scratch: None,
         });
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(i) = self
+            .playback
+            .and_then(|p| p.source.interactor.as_ref())
+            .filter(|_| matches!(plan.role, Role::Interactor { .. }))
+        {
+            if let Some(stage) = &mut stage {
+                playback::configure_interactor(stage, &directory, i);
+            }
+        }
         if let Some(os_error) = self.external_setup_failed.take() {
             failure = Some(StartFailure {
                 reason: NotStartedReason::Setup,
@@ -3290,7 +3378,8 @@ impl Context<'_> {
         }
         let spec = stage.zip(command).map(|(resolved, command)| {
             let mut spec = ExecutionSpec {
-                playback: !self.playback_is_absent() && matches!(plan.role, Role::Raw),
+                playback: !self.playback_is_absent()
+                    && matches!(plan.role, Role::Raw | Role::Interactor { .. }),
                 connected_peer: None,
                 run: run.clone(),
                 execution: execution_index,
@@ -3419,7 +3508,9 @@ impl Context<'_> {
                         output: self.output_events,
                     };
                     #[cfg(any(target_os = "linux", target_os = "macos"))]
-                    if let Some(playback) = self.playback.filter(|_| matches!(plan.role, Role::Raw))
+                    if let Some(playback) = self
+                        .playback
+                        .filter(|_| matches!(plan.role, Role::Raw | Role::Interactor { .. }))
                     {
                         let (record, observation) = executor
                             .execute_playback(
@@ -3509,7 +3600,10 @@ impl Context<'_> {
         // Extract judge evidence before removing staged scratch and measuring cwd.
         let judge = if matches!(
             plan.role,
-            Role::Checker { .. } | Role::Validator { .. } | Role::Bridge { .. }
+            Role::Checker { .. }
+                | Role::Validator { .. }
+                | Role::Bridge { .. }
+                | Role::Interactor { .. }
         ) || scratch.is_some()
         {
             judge_files::finish(

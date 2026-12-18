@@ -1,4 +1,4 @@
-//! Canonical schema-1 JSON. These pure encoders return compact UTF-8 bytes,
+//! Canonical versioned JSON (job reports use schema 2). These pure encoders return compact UTF-8 bytes,
 //! without a trailing newline. Transport and publication belong to callers.
 //!
 //! The engine owns all finalized evidence; encoding requires no supplemental metadata.
@@ -325,8 +325,8 @@ fn report_value(v: &e::ReportData, persist: Option<&ReportPersistence>) -> Resul
     {
         return Err(Error("pass_fail report has a score"));
     }
-    if v.schema != 1 || v.document != "job_report" || v.outcome != "finished" {
-        return Err(Error("expected finalized schema-1 job report"));
+    if v.schema != 2 || v.document != "job_report" || v.outcome != "finished" {
+        return Err(Error("expected finalized schema-2 job report"));
     }
     if v.cpf_version.len() > 32 || !v.cpf_version.is_ascii() {
         return Err(Error("invalid cpf version"));

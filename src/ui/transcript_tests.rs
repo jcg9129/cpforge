@@ -858,3 +858,25 @@ fn timeline_and_summary_fit_both_sizes_with_escaped_bytes_and_monochrome_marks()
         }
     }
 }
+
+#[test]
+fn schema_two_interactor_playback_is_labelled_in_history_and_job_summary() {
+    let reports: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../report/wire/fixtures/playback_reports.json"
+    ))
+    .unwrap();
+    let value = reports
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["replay"]["side"] == "interactor")
+        .unwrap();
+    let report = super::documents::Report::parse(value).unwrap();
+    assert!(report.summary.contains("interactor playback"));
+    assert!(report.playback.unwrap().summary.contains("judge matched"));
+    let legacy: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../report/wire/fixtures/schema1_passing.json"
+    ))
+    .unwrap();
+    super::documents::Report::parse(&legacy).unwrap();
+}

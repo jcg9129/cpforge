@@ -33,4 +33,7 @@ declare the default exit-code profile; custom remaps are not detected.
 Checkers receive input, output, answer, report, and `-appes`; validators
 receive input on stdin with no appended arguments. The protocol and its
 validation order are specified in `design-checkers.md` §2.1 and
-`contracts/execution.md` §2.1. Interactors are not enabled.
+`contracts/execution.md` §2.1. Interactors receive input, fresh `tout`,
+answer, report and `-appes`, followed by an argv seed when configured;
+they support ordinary sessions and diagnostic transcript playback
+(`contracts/execution.md` §§9a–9b).

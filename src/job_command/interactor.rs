@@ -269,3 +269,63 @@ pub(crate) fn run(
     };
     Ok(signals.map_or(status, |signals| signals.finish(status)))
 }
+
+struct PlaybackCommand {
+    test: TestRunCommand,
+    playback: crate::cli::TranscriptPlayback,
+}
+impl JobCommand for PlaybackCommand {
+    fn kind(&self) -> JobKind {
+        JobKind::Test
+    }
+    fn operation(&self) -> Operation {
+        Operation::Inspect
+    }
+    fn playback_interactor(&self) -> bool {
+        true
+    }
+    fn transcript_playback(&self) -> Option<&crate::cli::TranscriptPlayback> {
+        Some(&self.playback)
+    }
+    fn publishes_run_fact(&self) -> bool {
+        false
+    }
+    fn deadline_ms(&self) -> Result<Option<u64>, Error> {
+        self.test.deadline_ms()
+    }
+    fn select_tests(
+        &self,
+        _selected: &Selected,
+        _config: &LoadedConfig,
+        _target: &TargetPlan,
+    ) -> Result<Vec<Identifier>, Error> {
+        Ok(Vec::new())
+    }
+    fn request(&self, target: &TargetPlan) -> JobRequest {
+        self.test.request(target)
+    }
+    fn summary(&self, report: &FinalizedReport) -> Vec<String> {
+        self.test.summary(report)
+    }
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn playback(
+    selector: String,
+    eager: bool,
+    deadline: Option<String>,
+    problem: Option<&str>,
+    profile: Option<String>,
+    config: Option<PathBuf>,
+    cache: crate::cli::CacheArgs,
+    machine: MachineArgs,
+) -> Result<ExitCode, Error> {
+    let command = PlaybackCommand {
+        test: TestRunCommand::new(Vec::new(), deadline)?,
+        playback: crate::cli::TranscriptPlayback {
+            selector,
+            preserved: false,
+            eager,
+        },
+    };
+    run_with_cache_config(&command, problem, profile, machine, config, cache)
+}

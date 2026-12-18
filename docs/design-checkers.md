@@ -789,12 +789,18 @@ changes the stored result.
   forwarded input as fast as backpressure permits. Outcomes are `matched`,
   `diverged`, `premature_eof`, `extra_output`, `stalled`, with ordinary S
   termination reported independently. No I/checker runs; byte matching
-  gives no acceptance, defect-identity or timing claim. Interactor-side
-  replay remains refused. Test sources accept `<job>/<test-id>` only with
+  gives no acceptance, defect-identity or timing claim. Test sources accept `<job>/<test-id>` only with
   exactly one candidate session for that test before eligibility filtering;
   repeated occurrences refuse with 7 and list S run ids.
   `<job>/<run-id>` selects one S occurrence.
   The report records its run id (C §9.6, report §4.16).
+- **Interactor-side transcript playback** (`cpf interactor-test
+  --replay-transcript SOURCE [--eager]`, E §9b.3) builds current I alone,
+  feeds recorded S→I forwards gated by preceding I-output reads, and
+  compares I stdout, termination and its exit/APPES own judge result.
+  Frozen recorded input/answer are required (answer may be absent for none).
+  It uses schema-2 job reports (§4.17), empty tests, and the same diagnostic
+  heuristic claim. Exit 0 requires all three comparisons to match.
 - **Adaptive correctness** is the author's contract, documented in the
   problem's `interactor.md` template: the adversary stays within the allowed
   response space, and the acceptance rule is stated (including "the dialogue
@@ -869,7 +875,7 @@ changes the stored result.
 | Multi-party (manager + several S) | | | ✓ until designed |
 | Grader-linked, extra sources | ✓ as `batch` with file roles (`support_files`, `solution_files`, problem `entry`; configuration contract §6.2) when the local grader is one ordinary program | callbacks per language, interface-aware stubs | |
 | Solution-side byte-stream playback (`--eager` optional) | ✓ diagnostic heuristic (E §9b) | protocol-aware tooling | |
-| Interactor-side replay | | | ✓ |
+| Interactor-side transcript playback | ✓ diagnostic heuristic (E §9b.3; report schema 2) | protocol-aware tooling | |
 | Kattis validators, DMOJ checkers | | adapters (§2.4) | |
 
 Refused shapes are rejected when the problem is loaded (design §4.1);
@@ -982,8 +988,8 @@ Subtasks with dependencies, per-test batch checker overrides, pids and CPU
 limits are in this release (C §§7, 9.1.5; report §§2.12–2.13). Output-only,
 two-pass run-twice with bridge, solution-side transcript playback and bounded
 stress shrinking have schema-1 contracts (C §§9.3–9.7, E §§2.2–2.3, 9b,
-report §§2.16–2.17, 4.16, stress §§8.1–8.2). Persistent multi-case sessions
-and interactor-side replay remain refused. Stress of file-based I/O
+report §§2.16–2.17, 4.16, stress §§8.1–8.2). Interactor-side playback uses
+job-report schema 2 (report §4.17). Persistent multi-case sessions remain refused. Stress of file-based I/O
 problems is not in this release and is refused.
 
 ## 13. Design caveats and rationale

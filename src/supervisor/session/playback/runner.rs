@@ -1,4 +1,4 @@
-//! One managed solution root, using the session root lifecycle and writer.
+//! One managed playback root, using the session root lifecycle and writer.
 use super::*;
 use crate::storage::{
     budget::{JobBudget, Reservation},
@@ -64,6 +64,7 @@ struct Transport {
     playback: Playback,
     destination: Option<Arc<Sender>>,
     directions: [transcript::Direction; 2],
+    output: usize,
     loaded: Option<usize>,
     last_progress: Instant,
     error: Option<c::BoundedText>,
@@ -73,9 +74,9 @@ impl Transport {
         if self.destination.is_none() {
             return;
         }
-        self.directions[1].observed(&[]);
+        self.directions[1 - self.output].observed(&[]);
         let destination = self.destination.take();
-        self.directions[1].close(reason, || drop(destination));
+        self.directions[1 - self.output].close(reason, || drop(destination));
         self.playback.close();
     }
     fn feed(&mut self) {
@@ -86,10 +87,10 @@ impl Transport {
             return;
         };
         if self.loaded != Some(self.playback.prefix) {
-            self.directions[1].observed(bytes);
+            self.directions[1 - self.output].observed(bytes);
             self.loaded = Some(self.playback.prefix);
         }
-        let result = self.directions[1].write(|| destination.try_write(bytes));
+        let result = self.directions[1 - self.output].write(|| destination.try_write(bytes));
         match result {
             Ok(bytes) if bytes > 0 => {
                 self.playback
@@ -116,7 +117,7 @@ impl Transport {
 
 /// Reservation refusal precedes admission. The reservation and lease follow
 /// both the physical root and the disk writer, including transferred cleanup.
-/// No interactor, checker, judge decision or run fact is constructed here.
+/// Judging and report decisions belong to the engine after reliable execution.
 pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
     let PlaybackSpec {
         creator,
@@ -189,13 +190,24 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
         }
         Err(reason) => return failed(c::StartFailure::from_reason(&reason)),
     };
+    let side = source.side();
+    let output_side = side.output();
+    let root_role = if side == Side::Solution {
+        c::Role::S
+    } else {
+        c::Role::I
+    };
     let idle = source.idle();
     let origin = Instant::now();
     let (writer, directions) = transcript::Writer::start(
         files,
         origin,
         Some(idle),
-        c::TranscriptMode::Playback,
+        if side == Side::Solution {
+            c::TranscriptMode::Playback
+        } else {
+            c::TranscriptMode::PlaybackInteractor
+        },
         &transcript_test,
     );
     let [solution, input_direction] = directions;
@@ -206,6 +218,7 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
             solution.expect("solution observations"),
             input_direction.expect("feed observations"),
         ],
+        output: output_side,
         loaded: None,
         last_progress: origin,
         error: None,
@@ -223,7 +236,7 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
             return;
         }
         let mut state = observed.lock().unwrap();
-        state.directions[0].observed(bytes);
+        state.directions[output_side].observed(bytes);
         if !bytes.is_empty() {
             state.playback.observe(bytes);
             state.last_progress = Instant::now();
@@ -282,7 +295,7 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
     loop {
         match root.session_observe(wall_deadline).await {
             Ok(Some(status)) => {
-                writer.root_exit(c::Role::S, status);
+                writer.root_exit(root_role, status);
                 break;
             }
             Ok(None) => {}
@@ -321,7 +334,11 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
                 };
                 state.close(reason);
             }
-            let idle_deadline = state.last_progress.checked_add(idle).unwrap_or(deadline);
+            let idle_deadline = if side == Side::Interactor && state.playback.feed() != Feed::Wait {
+                deadline
+            } else {
+                state.last_progress.checked_add(idle).unwrap_or(deadline)
+            };
             if Instant::now() >= idle_deadline {
                 state.playback.idle_stop();
                 state.close("teardown");
@@ -349,7 +366,7 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
                     Ok(()) => transport.lock().unwrap().feed(),
                     Err(error) => {
                         let mut state = transport.lock().unwrap();
-                        state.directions[1].write_failed(&error);
+                        state.directions[1 - output_side].write_failed(&error);
                         if error.kind() != io::ErrorKind::BrokenPipe {
                             state.error = Some(c::BoundedText::new(&error.to_string()));
                         }
@@ -369,8 +386,8 @@ pub async fn run_playback(spec: Box<PlaybackSpec>) -> Box<PlaybackOutcome> {
     transport.lock().unwrap().close("teardown");
     let mut execution =
         Box::new(s::root::unix::session_finish(root, wall_deadline, cancel.clone()).await);
-    writer.root_exit(c::Role::S, execution.status);
-    transport.lock().unwrap().directions[0].close("teardown", || {});
+    writer.root_exit(root_role, execution.status);
+    transport.lock().unwrap().directions[output_side].close("teardown", || {});
     let transcript = writer.finish(Instant::now() + c::TRANSCRIPT_FINALIZE).await;
     let state = transport.lock().unwrap();
     let reliable = !cancel.is_cancelled()

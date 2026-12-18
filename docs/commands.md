@@ -595,7 +595,7 @@ If a historical report was opened while the job ran, it stays visible with its
 historical marker; the footer still announces the completed job.
 The footer shows the job id, verdict summary and elapsed time. Sequence gaps,
 drops and cut streams are marked; after a cut stream the UI tries the job's
-persisted `report.json`. Newer streams use only a schema-1 final report.
+persisted `report.json`. Newer streams use only a supported schema-1 or schema-2 final report.
 Schema-1 events do not carry a test plan: queued test ids are available for
 explicit case selections; all-test jobs discover rows as runs start.
 
@@ -1544,7 +1544,8 @@ execution and a new trace, no judged tests or run fact. `--eager` without
 playback, multiple selectors, `--rerun`, `--case`, seed/search/shrink options
 with playback are usage errors (2). Commands run on Linux/macOS; Windows
 refuses before admission (10, after phases 1–2/early refusals).
-Interactor-side replay remains refused.
+Interactor-side playback is supported through `cpf interactor-test
+--replay-transcript SOURCE [--eager]`; see Interactor test below.
 
 # Stress testing
 
@@ -1710,9 +1711,42 @@ cpf test add --from-stress f-0123456789abcdef0123456789abcdef-12-417
 ```
 cpf [--problem <ref>] interactor-test [--case <id>]... [--profile <p>] [--deadline <d>]
                                     [--cache] [--no-cache]
+cpf [--problem <ref>] interactor-test --replay-transcript <SOURCE> [--eager]
+                                    [--profile <p>] [--deadline <d>]
+                                    [--cache] [--no-cache] [--json | --events[=output]]
 ```
 
-`cpf interactor-test` checks an interactive problem's interactor against
+With `--replay-transcript`, SOURCE is `<job>/<test-id>`, `<job>/<I-run-id>`
+or a saved stress failure id. The current interactor is built and run alone;
+no `[check.interactor_test]` declaration is needed. A test-id selector must
+identify exactly one session before eligibility filtering (ambiguity refuses
+7 and lists I run ids). The same verified, complete format-2 failed relay
+transcript rules apply as solution playback. Original frozen input and answer
+must be retained in the source job/failure bundle; missing required data
+refuses 7 with `interactor playback needs the recorded test input`. Answer
+may be absent when current answer mode is none. Current test files are not
+substituted. Each replay has fresh run, `tout` and report paths; recorded I
+seed is retained for current argv/env seed policy.
+
+Paced playback feeds recorded S→I forwards after the preceding recorded
+I-output byte count has been observed; `--eager` removes these gates. I stdin
+closes at its recorded close. Outcomes are `matched`, `diverged` (first
+offset and expected/actual byte), `extra_output`, `premature_eof`, `stalled`.
+The idle gate bound is the source's nonzero `idle_us`, else 1 s. The ordinary
+judge table compares I's exit/APPES own judge result with its recorded result;
+termination is compared separately. Reports use schema 2 and the diagnostic
+verdict with empty tests. Human output labels `interactor` playback and adds
+termination and judge matched/differed/unknown lines; History calls it
+`interactor playback`.
+
+Exit 0 requires matched bytes, termination and judge result; other reliable
+diagnostics exit 1. Build 3, config/source eligibility 7, workspace/corruption
+8, infrastructure 10, delivery 11 and cancellation keep ordinary precedence.
+Windows refuses before admission (10). `--case`, `--rerun`, `--jobs`,
+`--watch`, multiple sources and `--replay-binaries` are usage conflicts/errors
+(2); `--eager` requires playback. JSON/events are available for playback only.
+
+Without playback, `cpf interactor-test` checks an interactive problem's interactor against
 the known solutions declared in `[check.interactor_test]` of
 `problem.toml`: `good` solutions it must accept and `bad` solutions it must
 reject (configuration contract §9.1.7). Passing it does not prove that an
@@ -1740,8 +1774,8 @@ A job that cannot judge (a build failure, a checker or interactor failure,
 a configuration, workspace or infrastructure error, cancellation) stops the
 command: later solutions are listed as not run. On stderr each solution
 gets one line: role and index, job id, verdict and whether the expectation
-was met; then a summary. There is no `--json` or `--events` in this version
-(2); the per-job reports carry the details.
+was met; then a summary. Without playback, `--json` and `--events` are
+usage errors (2); the per-job reports carry the details.
 
 The command requires the problem kind `interactive` with
 `[check.interactor_test]`, and at least one declared solution (7
@@ -2335,7 +2369,7 @@ judging, solution failure, not verified, success.
 | Status | Name | Meaning | Returned by |
 |---|---|---|---|
 | 0 | success | the command did what was asked | every implemented command |
-| 1 | failed | playback bytes/termination differed, termination was unknown or playback stalled, submitted output rejected, or the solution or a program failed (wrong answer, presentation error, wall/CPU time limit, output limit, memory limit, runtime error, a score below the full scale) | `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
+| 1 | failed | playback bytes/termination/judge differed, termination was unknown or playback stalled, submitted output rejected, or the solution or a program failed (wrong answer, presentation error, wall/CPU time limit, output limit, memory limit, runtime error, a score below the full scale) | `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 2 | usage | invalid arguments or a rejected combination; nothing was started (except a refused `cpf fetch` contest or section selection, refused after its one listing request) | every command |
 | 3 | build_failed | a build failed, or the submission tool failed | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage) |
 | 4 | not_verified | nothing failed, but not everything was checked (no answer, a judge's cleanup not verified, no tests, no iteration) | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |

@@ -1,4 +1,4 @@
-//! Verified solution-side transport playback. Only successful recorded prefixes
+//! Verified transport playback for either side. Only successful recorded prefixes
 //! become input; observations, delivery and process termination remain separate.
 mod source;
 pub use source::{Evidence, SourceError, VerifiedTranscript};
@@ -12,6 +12,24 @@ pub use runner::{PlaybackOutcome, PlaybackSpec, run_playback};
 use crate::supervisor::Termination;
 use std::sync::Arc;
 use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    #[default]
+    Solution,
+    Interactor,
+}
+impl Side {
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Solution => "solution",
+            Self::Interactor => "interactor",
+        }
+    }
+    pub fn output(self) -> usize {
+        if self == Self::Solution { 0 } else { 1 }
+    }
+}
 
 /// E §5.4, including the separately reserved meta file.
 pub const TRANSCRIPT_RESERVATION: u64 = 69_273_600;
@@ -104,7 +122,11 @@ impl Playback {
     /// Physical observations remain useful when infrastructure or cancellation
     /// prevents a reliable diagnostic outcome.
     pub fn counts(&self) -> [u64; 2] {
-        [self.observed, self.delivered]
+        if self.source.side() == Side::Solution {
+            [self.observed, self.delivered]
+        } else {
+            [self.delivered, self.observed]
+        }
     }
     pub fn feed(&self) -> Feed<'_> {
         if self.closed {
@@ -201,8 +223,8 @@ impl Playback {
             offset,
             expected_byte,
             actual_byte,
-            s_bytes: self.observed,
-            i_bytes: self.delivered,
+            s_bytes: self.counts()[0],
+            i_bytes: self.counts()[1],
             termination_matches: if matches!(termination, Termination::Unknown)
                 || matches!(self.source.termination, Termination::Unknown)
             {

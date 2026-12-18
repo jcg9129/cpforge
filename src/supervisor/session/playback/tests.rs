@@ -50,6 +50,45 @@ fn read(files: &[Vec<u8>; 4], evidence: &Evidence) -> Result<VerifiedTranscript,
 fn verified() -> Arc<VerifiedTranscript> {
     Arc::new(read(&files(&mut fixture()), &Evidence::default()).unwrap())
 }
+
+#[test]
+fn interactor_mirrors_forward_prefixes_and_gates_on_preceding_interactor_reads() {
+    let solution = verified();
+    let mirrored = Arc::new(solution.for_interactor().unwrap());
+    assert_eq!(mirrored.side(), Side::Interactor);
+    assert_eq!(mirrored.digest(), solution.digest());
+    assert_eq!(mirrored.lengths(), solution.lengths());
+    assert_eq!(
+        mirrored.recorded_termination(),
+        Termination::Exited { code: 0 }
+    );
+    let mut paced = Playback::new(mirrored.clone(), false);
+    assert_eq!(paced.feed(), Feed::Wait);
+    paced.observe(b"UVW");
+    assert_eq!(paced.feed(), Feed::Wait);
+    paced.observe(b"X");
+    assert_eq!(paced.feed(), Feed::Bytes(b"ab"));
+    paced.advance(1).unwrap();
+    assert_eq!(paced.feed(), Feed::Bytes(b"b"));
+    paced.advance(1).unwrap();
+    assert_eq!(paced.feed(), Feed::Bytes(b"c"));
+    paced.advance(1).unwrap();
+    assert_eq!(paced.feed(), Feed::Close);
+    paced.close();
+    assert_eq!(paced.counts(), [3, 4]);
+    let diagnostic = paced.finish(Termination::Exited { code: 0 });
+    assert!(diagnostic.successful());
+    assert_eq!((diagnostic.s_bytes, diagnostic.i_bytes), (3, 4));
+    let mut eager = Playback::new(mirrored, true);
+    assert_eq!(eager.feed(), Feed::Bytes(b"ab"));
+    eager.observe(b"UV!X");
+    let diagnostic = eager.finish(Termination::Exited { code: 1 });
+    assert_eq!(diagnostic.outcome, Outcome::Diverged);
+    assert_eq!(diagnostic.offset, Some(2));
+    assert_eq!(diagnostic.expected_byte, Some(b'W'));
+    assert_eq!(diagnostic.actual_byte, Some(b'!'));
+    assert_eq!(diagnostic.termination_matches, Some(false));
+}
 fn status() -> Termination {
     Termination::Signalled {
         signal: 15,

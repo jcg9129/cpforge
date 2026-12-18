@@ -1,5 +1,14 @@
-//! Diagnostic playback evidence, independent of judging and acceptance.
-use super::SessionTranscript;
+//! Diagnostic playback evidence; judge comparisons do not grant acceptance.
+use super::{JudgeResult, SessionTranscript};
+pub use crate::supervisor::session::playback::Side as ReplaySide;
+
+#[derive(Clone, Debug)]
+pub struct ReplayJudge {
+    pub recorded: JudgeResult,
+    pub actual: Option<JudgeResult>,
+    pub matches: bool,
+}
+
 use crate::storage::transcripts::{Origin, Source};
 use crate::supervisor::{Termination, session::playback::Diagnostic};
 
@@ -33,6 +42,8 @@ impl From<&Origin> for TranscriptReplaySource {
 
 #[derive(Clone, Debug)]
 pub struct TranscriptReplay {
+    pub side: ReplaySide,
+    pub judge: Option<ReplayJudge>,
     pub source: TranscriptReplaySource,
     pub transcript_sha256: [u8; 32],
     pub eager: bool,
@@ -45,10 +56,16 @@ pub struct TranscriptReplay {
     pub transcript: SessionTranscript,
 }
 impl TranscriptReplay {
-    /// Construct before building S, retaining source identity even if that
+    /// Construct before building the replayed role, retaining source identity even if that
     /// build fails or the planned diagnostic execution is skipped.
     pub fn pending(source: &Source, eager: bool, execution: u32) -> Self {
         Self {
+            side: source.transcript.side(),
+            judge: source.interactor.as_ref().map(|i| ReplayJudge {
+                recorded: i.judge.clone(),
+                actual: None,
+                matches: false,
+            }),
             source: (&source.origin).into(),
             transcript_sha256: source.transcript.digest(),
             eager,
@@ -63,6 +80,7 @@ impl TranscriptReplay {
     }
     pub fn successful(&self) -> bool {
         self.diagnostic.is_some_and(Diagnostic::successful)
+            && self.judge.as_ref().is_none_or(|j| j.matches)
     }
     pub fn human_lines(&self) -> Vec<String> {
         let pacing = if self.eager { "eager" } else { "paced" };
@@ -76,9 +94,29 @@ impl TranscriptReplay {
             Some(false) => "termination differed",
             None => "termination unknown",
         };
-        vec![
-            format!("transcript playback (diagnostic heuristic): {pacing}; {outcome}{offset}"),
+        let side = if self.side == ReplaySide::Interactor {
+            "interactor, "
+        } else {
+            ""
+        };
+        let mut lines = vec![
+            format!(
+                "transcript playback ({side}diagnostic heuristic): {pacing}; {outcome}{offset}"
+            ),
             termination.into(),
-        ]
+        ];
+        if let Some(judge) = &self.judge {
+            lines.push(
+                if judge.actual.is_none() {
+                    "judge unknown"
+                } else if judge.matches {
+                    "judge matched"
+                } else {
+                    "judge differed"
+                }
+                .into(),
+            );
+        }
+        lines
     }
 }

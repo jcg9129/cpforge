@@ -20,10 +20,16 @@ fn independent_replay_vectors_round_trip_in_contract_order_within_two_kib() {
         assert!(line.len() <= 2048);
         assert_eq!(
             replay.successful(),
-            value["outcome"] == "matched" && value["termination_matches"] == true
+            value["outcome"] == "matched"
+                && value["termination_matches"] == true
+                && (value["judge"].is_null() || value["judge"]["matches"] == true)
         );
         let lines = replay.human_lines().join("\n");
-        assert!(lines.contains("transcript playback (diagnostic heuristic)"));
+        assert!(lines.contains(if replay.side == ReplaySide::Interactor {
+            "transcript playback (interactor, diagnostic heuristic)"
+        } else {
+            "transcript playback (diagnostic heuristic)"
+        }));
         assert!(lines.contains(if replay.eager { "eager" } else { "paced" }));
         assert!(!lines.contains("accepted"));
         assert!(!lines.contains("reproduced"));
@@ -97,6 +103,10 @@ fn replay_reader_rejects_invalid_outcomes_bytes_status_sources_and_nullability()
 fn maximum_replay_sources_counters_and_transcript_error_fit_section_budget() {
     for mut replay in vectors().iter().map(|v| read_transcript_replay(v).unwrap()) {
         replay.diagnostic = None;
+        if let Some(judge) = &mut replay.judge {
+            judge.actual = None;
+            judge.matches = false;
+        }
         replay.s_bytes = u64::MAX;
         replay.i_bytes = u64::MAX;
         replay.idle_us = u64::MAX;
@@ -112,6 +122,82 @@ fn maximum_replay_sources_counters_and_transcript_error_fit_section_budget() {
         let bytes = encode_transcript_replay(&replay).unwrap();
         assert!(bytes.len() <= 2048);
         assert!(read_transcript_replay(&super::super::read::read_json(&bytes).unwrap()).is_ok());
+    }
+}
+
+#[test]
+fn versioned_replay_members_are_required_only_in_schema_two() {
+    let reports =
+        super::super::read::read_json(include_bytes!("../fixtures/playback_reports.json")).unwrap();
+    for report in reports.as_array().unwrap() {
+        assert_eq!(report["schema"], 2);
+        for key in ["side", "judge"] {
+            let mut missing = report.clone();
+            missing["replay"].as_object_mut().unwrap().remove(key);
+            assert!(
+                super::super::read::validate_job_source(
+                    &missing,
+                    serde_json::to_vec(&missing).unwrap().len()
+                )
+                .is_err()
+            );
+            let mut legacy = report.clone();
+            legacy["schema"] = 1.into();
+            assert!(envelope(&legacy).is_err());
+        }
+    }
+    let mut legacy = reports[0].clone();
+    legacy["schema"] = 1.into();
+    legacy["replay"].as_object_mut().unwrap().remove("side");
+    legacy["replay"].as_object_mut().unwrap().remove("judge");
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    super::super::read::validate_job_source(&legacy, bytes.len()).unwrap();
+    assert_eq!(
+        read_version(&legacy["replay"], 1).unwrap().side,
+        ReplaySide::Solution
+    );
+    for (key, value) in [
+        ("side", Json::from("solution")),
+        ("side", Json::from("interactor")),
+        ("judge", Json::Null),
+    ] {
+        let mut invalid = legacy.clone();
+        invalid["replay"][key] = value;
+        assert!(envelope(&invalid).is_err());
+    }
+}
+
+#[test]
+fn retained_schema_one_golden_still_reads() {
+    let bytes = include_bytes!("../fixtures/schema1_passing.json");
+    let value = super::super::read::read_json(bytes).unwrap();
+    assert_eq!(value["schema"], 1);
+    super::super::read::validate_job_source(&value, bytes.len()).unwrap();
+}
+
+#[test]
+fn interactor_judge_and_output_fields_are_validated_independently() {
+    let original = vectors()
+        .into_iter()
+        .find(|v| v["side"] == "interactor" && v["outcome"] == "diverged")
+        .unwrap();
+    for (pointer, replacement) in [
+        ("/side", Json::from("checker")),
+        ("/side", Json::from("solution")),
+        ("/judge", Json::Null),
+        ("/judge/matches", Json::from(false)),
+        ("/judge/actual/kind", Json::from("unknown")),
+        ("/judge/recorded/kind", Json::from("unknown")),
+        ("/i_bytes", Json::from("0")),
+    ] {
+        let mut invalid = original.clone();
+        *invalid.pointer_mut(pointer).unwrap() = replacement;
+        assert!(read_transcript_replay(&invalid).is_err(), "{pointer}");
+    }
+    for key in ["recorded", "actual", "matches"] {
+        let mut invalid = original.clone();
+        invalid["judge"].as_object_mut().unwrap().remove(key);
+        assert!(read_transcript_replay(&invalid).is_err());
     }
 }
 
@@ -151,4 +237,38 @@ fn complete_test_and_stress_playback_reports_pass_the_retained_report_reader() {
         super::super::read::validate_job_source(report, bytes.len()).unwrap();
         envelope(report).unwrap();
     }
+}
+
+#[test]
+fn maximal_two_scored_judge_results_fit_the_existing_replay_bound() {
+    let value = vectors()
+        .into_iter()
+        .find(|v| v["side"] == "interactor" && v["outcome"] == "matched")
+        .unwrap();
+    let mut replay = read_transcript_replay(&value).unwrap();
+    let max = crate::report::Score::new(crate::report::Score::MAX).unwrap();
+    let result = crate::report::JudgeResult::Scored {
+        raw: max,
+        scale: max,
+    };
+    replay.judge = Some(ReplayJudge {
+        recorded: result.clone(),
+        actual: Some(result),
+        matches: true,
+    });
+    replay.transcript = SessionTranscript::Failed {
+        format: Some(2),
+        error: "\"".repeat(128),
+        at_offset: u64::MAX,
+    };
+    replay.s_bytes = u64::MAX;
+    replay.i_bytes = u64::MAX;
+    let d = replay.diagnostic.as_mut().unwrap();
+    d.s_bytes = u64::MAX;
+    d.i_bytes = u64::MAX;
+    replay.idle_us = u64::MAX;
+    replay.execution = u32::MAX;
+    let bytes = encode_transcript_replay(&replay).unwrap();
+    assert!(bytes.len() <= 2048);
+    read_transcript_replay(&super::super::read::read_json(&bytes).unwrap()).unwrap();
 }

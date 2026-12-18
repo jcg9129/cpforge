@@ -93,7 +93,7 @@ impl Reader {
             {
                 return Err("invalid report envelope".into());
             }
-            if schema == 1 && !self.newer {
+            if matches!(schema, 1 | 2) && !self.newer {
                 match doc::text(doc::member(report, "outcome")?)? {
                     "finished" if !self.finished => {
                         return Err("final report before job_finished".into());
@@ -102,7 +102,7 @@ impl Reader {
                     _ => {}
                 }
             }
-            let parsed = if schema == 1 {
+            let parsed = if matches!(schema, 1 | 2) {
                 Event::Report(Box::new(Report::parse(report)?))
             } else {
                 Event::NewerReport
@@ -282,7 +282,7 @@ mod tests {
         newer.line(HEADER).unwrap();
         assert!(matches!(
             newer
-                .line(br#"{"event":"report","report":{"schema":2,"document":"job_report","platform":"unix"}}"#)
+                .line(br#"{"event":"report","report":{"schema":3,"document":"job_report","platform":"unix"}}"#)
                 .unwrap(),
             Event::NewerReport
         ));

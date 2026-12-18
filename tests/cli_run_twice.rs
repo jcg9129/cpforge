@@ -1294,7 +1294,7 @@ fn concurrent_two_pass_groups_keep_report_ranges_and_stderr_order() {
     f.write("problems/p/tests.toml", catalog);
     let output = f.run(&["test", "--jobs", "4", "--json"], 0);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["schema"], 1);
+    assert_eq!(report["schema"], 2);
     assert!(report.get("jobs").is_none());
     assert_eq!(report["executions"].as_array().unwrap().len(), 12);
     let mut rids = std::collections::BTreeSet::new();

@@ -301,3 +301,32 @@ fn playback_completes_with_one_solution_exit_and_no_invented_interactor() {
     s.shared.lock().unwrap().mode = TranscriptMode::Session;
     assert!(!s.shared.lock().unwrap().complete());
 }
+
+#[test]
+fn interactor_playback_completes_with_only_the_interactor_exit() {
+    let ([s, i], receiver) = transport(16);
+    s.shared.lock().unwrap().mode = TranscriptMode::PlaybackInteractor;
+    i.observed(b"question");
+    s.observed(b"response");
+    s.write(|| Ok(8)).unwrap();
+    s.observed(&[]);
+    s.close("eof", || {});
+    i.observed(&[]);
+    i.close("teardown", || {});
+    assert!(!s.shared.lock().unwrap().complete());
+    root(
+        &i,
+        Role::I,
+        crate::supervisor::Termination::Exited { code: 1 },
+    );
+    assert!(s.shared.lock().unwrap().complete());
+    let exits: Vec<_> = receiver
+        .try_iter()
+        .map(event)
+        .filter(|e| e["kind"] == "root_exit")
+        .collect();
+    assert_eq!(exits.len(), 1);
+    assert_eq!(exits[0]["side"], "interactor");
+    s.shared.lock().unwrap().mode = TranscriptMode::Session;
+    assert!(!s.shared.lock().unwrap().complete());
+}

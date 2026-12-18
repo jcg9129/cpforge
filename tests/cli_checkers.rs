@@ -217,9 +217,9 @@ impl Drop for Fixture {
 fn document(output: &Output) -> Value {
     assert_eq!(output.stdout.last(), Some(&b'\n'), "{output:?}");
     assert_eq!(output.stdout.iter().filter(|b| **b == b'\n').count(), 1);
-    assert_eq!(wire::read::report_schema_prefix(&output.stdout).unwrap(), 1);
+    assert_eq!(wire::read::report_schema_prefix(&output.stdout).unwrap(), 2);
     let doc = wire::read::read_json(&output.stdout).unwrap();
-    assert_eq!(doc["schema"], 1);
+    assert_eq!(doc["schema"], 2);
     assert_eq!(doc["document"], "job_report");
     doc
 }

@@ -1477,9 +1477,9 @@ const REPORT: Schema = Object(&[
     (
         "schema",
         Read(|v| {
-            (v.as_u64() == Some(1))
+            matches!(v.as_u64(), Some(1 | 2))
                 .then_some(())
-                .ok_or(Error("expected schema-1 job report"))
+                .ok_or(Error("expected schema-1 or schema-2 job report"))
         }),
     ),
     ("document", Enum(&["job_report"])),
@@ -1574,14 +1574,14 @@ const REPORT: Schema = Object(&[
     ("timing", TIMING),
     ("refusal", NULL),
     ("stress", Nullable(&STRESS)),
-    (
-        "replay",
-        Nullable(&Read(|v| wire::read_transcript_replay(v).map(|_| ()))),
-    ),
+    ("replay", Read(|_| Ok(()))),
 ]);
 
 pub(super) fn validate(v: &Json) -> Result<()> {
     REPORT.validate(v)?;
+    if !v["replay"].is_null() {
+        wire::playback::read_version(&v["replay"], super::read_u32(&v["schema"])?)?;
+    }
     wire::playback::envelope(v)?;
     if let Some(persistence) = v.get("persistence") {
         Object(&[

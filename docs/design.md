@@ -60,7 +60,7 @@ sandbox), redistributing statements, judge-equivalent timing.
    draft pre-release comes first, once fetching and batch checkers work on
    Linux and macOS; its report schema already holds every variant of the
    release, including opt-in build cache, output-only file sets, bounded
-   size-guided stress shrinking, diagnostic solution-side transcript playback
+   size-guided stress shrinking, diagnostic solution/interactor transcript playback
    and two-pass run-twice. Their combined schema-1 contracts are configuration
    §§9.3–9.7 and report §4.16. Persistent multi-case sessions remain refused. `cpf test --jobs N`
    opts into up to four concurrent test groups without changing schema 1.
@@ -448,8 +448,14 @@ teardown bounds. Format 2 records the actual close in order; playback
 reproduces it. `<job>/<test-id>` requires exactly one candidate session for
 that test, counting occurrences before eligibility checks; otherwise refuse
 with 7 and list S run ids. `<job>/<run-id>` selects one occurrence by its
-S run id, which the report source records (C §9.6). Interactor-side replay
-remains refused.
+S run id, which the report source records (C §9.6).
+`cpf interactor-test --replay-transcript SOURCE [--eager]` mirrors playback
+against current I alone, selecting a test/I run or saved failure. It requires
+frozen recorded input/answer, gates S forwards on preceding I reads and
+compares I stdout, termination and its normal exit/APPES own judge result.
+Schema-2 job reports carry side and judge comparison (§4.17); schema-1 jobs
+remain readable with implicit solution playback. All three comparisons must
+match for exit 0. Each replay uses fresh run paths (E §9b.3).
 
 ### 6.7 Submission artifacts
 
@@ -817,7 +823,8 @@ the proposal left mechanics open:
   Brute bridge rejection is oracle
   failure; bridge crash/protocol failure is judge failure. Limits are per
   stage, and persistent sessions and file I/O stay refused.
-- Reports retain schema 1 before its freeze, with independent build ids,
+- Job reports now use schema 2 (2026-12-18, report §4.17), retaining
+  schema-1 readers, with independent build ids,
   explicit optional execution relationships and bounded summaries. Ordinary
   report bounds add 32 KiB plus 512 bytes per test; stress uses 2 MiB, and
   format-2 transcripts reserve 69 273 600 bytes per session. These are
@@ -827,7 +834,8 @@ The former schema-freeze wording, run-id/build-id identity, shared-build
 prohibition and deferred-feature refusals conflicted with the approved
 scope; this amendment replaces them. No contract choice remains open for
 these five features. Implementation and review remain separate work;
-persistent-session protocol and interactor-side replay remain deferred.
+persistent-session protocol remains deferred. Interactor-side playback is
+supported by the later schema-2 amendment (report §4.17).
 
 Additional decisions: name **cpforge**, command `cpf`; default
 cleanup mode `trash`; float comparison methods configurable, integer answers

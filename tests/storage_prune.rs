@@ -243,7 +243,7 @@ fn newer_metadata_is_protected_at_job_and_run_depths() {
     fs::write(fixture.job(1).join("job.toml"), "schema = 2\n").unwrap();
     fs::write(
         fixture.job(2).join("report.json"),
-        r#"{"schema":2,"unknown":[]}"#,
+        r#"{"schema":3,"unknown":[]}"#,
     )
     .unwrap();
     fs::create_dir(fixture.job(3).join("run-a")).unwrap();
@@ -270,7 +270,7 @@ fn newer_metadata_is_protected_at_job_and_run_depths() {
     assert_eq!(selection.report.protected.len(), 4);
     for (n, protected) in (1..=4).zip(&selection.report.protected) {
         assert_eq!(protected.job, id(n));
-        assert_eq!(protected.schema, 2);
+        assert_eq!(protected.schema, if n == 2 { 3 } else { 2 });
         assert!(fixture.job(n).is_dir());
     }
     assert_reclaimed(&reclaim(&selection.runs_dir));
@@ -345,7 +345,7 @@ fn unreadable_metadata_and_lease_are_left_with_errors() {
     for n in 1..=3 {
         drop(fixture.add(n, 0));
     }
-    fs::write(fixture.job(3).join("report.json"), r#"{"schema":2}"#).unwrap();
+    fs::write(fixture.job(3).join("report.json"), r#"{"schema":3}"#).unwrap();
     let paths = [
         fixture.job(1).join("job.toml"),
         fixture.job(2).join("lease"),
@@ -904,4 +904,23 @@ fn unlistable_run_directory_keeps_its_job() {
     assert_eq!(selection.renamed, vec![id(2)]);
     assert!(fixture.job(1).is_dir());
     assert!(!selection.report.unreadable_metadata.is_empty());
+}
+
+#[test]
+fn schema_two_job_reports_are_prunable_while_schema_three_reports_are_protected() {
+    let fixture = Fixture::new();
+    for n in 1..=3 {
+        drop(fixture.add(n, 0));
+    }
+    for schema in 1..=3 {
+        fs::write(
+            fixture.job(schema).join("report.json"),
+            format!("{{\"schema\":{schema},\"document\":\"job_report\",\"platform\":\"unix\"}}"),
+        )
+        .unwrap();
+    }
+    let selection = fixture.select(PrunePolicy::zero());
+    assert_eq!(selection.renamed, vec![id(1), id(2)]);
+    assert_eq!(selection.report.protected.len(), 1);
+    assert_eq!(selection.report.protected[0].schema, 3);
 }

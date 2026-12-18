@@ -1591,3 +1591,6 @@ mod transcript_source;
 
 #[path = "cli_interactive/playback.rs"]
 mod playback;
+
+#[path = "cli_interactive/interactor_playback.rs"]
+mod interactor_playback;

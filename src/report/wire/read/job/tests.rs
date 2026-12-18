@@ -205,7 +205,7 @@ fn complete_report_validation_rejects_null_required_values_and_new_schemas() {
             assert!(validate_source(&invalid).is_err(), "null {path}");
         }
         let mut newer = original;
-        newer["schema"] = serde_json::json!(2);
+        newer["schema"] = serde_json::json!(3);
         assert!(validate_source(&newer).is_err());
     }
 }

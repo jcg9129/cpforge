@@ -78,6 +78,7 @@ pub(super) struct SavingIteration {
     pub candidate_verdict: Option<&'static str>,
     pub seed: u64,
     pub seeds: Option<crate::report::SessionSeeds>,
+    pub interactor_result: Option<crate::report::JudgeResult>,
     pub start: u64,
     pub answer: bool,
     pub evidence: Vec<BatchRunEvidence>,
@@ -530,6 +531,10 @@ impl FailureSaver {
                     .to_string(),
             );
             doc["shrink"] = Item::Table(summary);
+        }
+        if let Some(result) = &iteration.interactor_result {
+            doc["interactor_result"] =
+                value(serde_json::to_string(result).map_err(|_| NotSavedReason::Io)?);
         }
         if let Some(judge) = self.judge {
             doc["judge"] = value(hex(&judge));

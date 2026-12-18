@@ -180,7 +180,7 @@ pub(super) fn passing() -> e::ReportData {
             },
             internal_message: String::new(),
         },
-        schema: 1,
+        schema: 2,
         document: "job_report",
         platform: "unix",
         outcome: "finished",
@@ -453,7 +453,7 @@ fn report_refusal_error_golden_bytes() {
     let report = passing();
     let actual = encode_report_data(&report).unwrap();
     assert_eq!(actual, include_bytes!("fixtures/passing.json"));
-    assert!(actual.starts_with(b"{\"schema\":1,\"document\":\"job_report\",\"platform\":"));
+    assert!(actual.starts_with(b"{\"schema\":2,\"document\":\"job_report\",\"platform\":"));
     let stdout = encode_stdout_report_data(
         &report,
         &ReportPersistence::Failed {
@@ -797,7 +797,7 @@ fn diagnostics_are_embedded_verbatim_and_event_chunks_preserve_bytes() {
 #[test]
 fn missing_evidence_and_out_of_domain_values_fail_encoding() {
     let mut report = passing();
-    report.schema = 2;
+    report.schema = 3;
     assert!(encode_report_data(&report).is_err());
     let event = e::Event {
         seq: 0,

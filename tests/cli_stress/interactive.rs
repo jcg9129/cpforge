@@ -790,3 +790,38 @@ fn transcript_playback_of_saved_candidate_survives_source_job_pruning() {
         assert!(serde_json::to_vec(&report["replay"]).unwrap().len() <= 2048);
     }
 }
+
+#[test]
+fn saved_failure_replays_current_interactor_after_source_job_pruning() {
+    let f = Fixture::new();
+    configure(&f, false, false);
+    f.program("main.py", "input()\ninput()\nprint(-1,flush=True)\n");
+    let Some(source) = f.search(&["--seed", "0", "--iterations", "1"], 1) else {
+        return;
+    };
+    let failure = failure_id(&source).to_owned();
+    fs::remove_dir_all(
+        f.path(".cpforge/runs")
+            .join(source["job"]["id"].as_str().unwrap()),
+    )
+    .unwrap();
+    fs::remove_file(f.path("problems/A/main.py")).unwrap();
+    for eager in [false, true] {
+        let mut args = vec!["interactor-test", "--replay-transcript", &failure, "--json"];
+        if eager {
+            args.push("--eager");
+        }
+        let output = f.run(&args, 0);
+        let report = wire::read::read_json(&output.stdout).unwrap();
+        assert_eq!(report["schema"], 2);
+        assert_eq!(report["replay"]["side"], "interactor");
+        assert_eq!(report["replay"]["source"]["kind"], "failure");
+        assert_eq!(report["replay"]["source"]["failure"], failure);
+        assert_eq!(report["replay"]["source"]["run"], "0.candidate_interactor");
+        assert_eq!(report["replay"]["outcome"], "matched");
+        assert_eq!(report["replay"]["judge"]["matches"], true);
+        assert_eq!(report["replay"]["termination_matches"], true);
+        assert_eq!(report["tests"], serde_json::json!([]));
+        assert!(report["stress"].is_null());
+    }
+}

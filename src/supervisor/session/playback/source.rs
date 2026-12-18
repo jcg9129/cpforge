@@ -1,6 +1,6 @@
 //! Bounded, strict format-2 reader. A verified value owns the exact source
 //! bytes, so subsequent freezing never reopens a prunable source job.
-use super::Prefix;
+use super::{Prefix, Side};
 use crate::report::wire::read::{read_json, read_u64};
 use crate::supervisor::Termination;
 use serde_json::Value;
@@ -57,8 +57,10 @@ pub struct Evidence {
     pub forwarded: [Option<u64>; 2],
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct VerifiedTranscript {
+    side: Side,
+    other_termination: Termination,
     meta: Box<[u8]>,
     events: Box<[u8]>,
     pub(super) expected: Box<[u8]>,
@@ -111,23 +113,27 @@ impl VerifiedTranscript {
                 "playback requires transcript format 2",
             ));
         }
-        keys(
-            &value,
-            &[
-                "schema",
-                "mode",
-                "idle_us",
-                "complete",
-                "events",
-                "s_read",
-                "i_read",
-                "s_forwarded",
-                "i_forwarded",
-                "events_sha256",
-                "s_sha256",
-                "i_sha256",
-            ],
-        )?;
+        let mut fields = vec![
+            "schema",
+            "mode",
+            "idle_us",
+            "complete",
+            "events",
+            "s_read",
+            "i_read",
+            "s_forwarded",
+            "i_forwarded",
+            "events_sha256",
+            "s_sha256",
+            "i_sha256",
+        ];
+        if value.get("side").is_some() {
+            if value["mode"] != "playback" || value["side"] != "interactor" {
+                return Err(invalid("invalid transcript side"));
+            }
+            fields.push("side");
+        }
+        keys(&value, &fields)?;
         let mode = text(&value, "mode")?;
         if !matches!(mode, "session" | "playback") {
             return Err(invalid("invalid transcript mode"));
@@ -187,6 +193,7 @@ impl VerifiedTranscript {
             let event = json(line)?;
             transport.event(
                 &event,
+                0,
                 &mut prefixes,
                 &mut close_observed,
                 &mut close_reason,
@@ -212,6 +219,8 @@ impl VerifiedTranscript {
         }
         let digest = Sha256::digest(&meta).into();
         Ok(Self {
+            side: Side::Solution,
+            other_termination: transport.termination[1].expect("validated interactor root exit"),
             meta,
             events,
             expected,
@@ -223,6 +232,28 @@ impl VerifiedTranscript {
             idle_us,
             digest,
         })
+    }
+    pub fn side(&self) -> Side {
+        self.side
+    }
+    /// Mirror already verified ordered events; original file bytes and digest
+    /// remain intact when this source is frozen into the new job.
+    pub fn for_interactor(&self) -> Result<Self, SourceError> {
+        let mut mirrored = self.clone();
+        mirrored.side = Side::Interactor;
+        std::mem::swap(&mut mirrored.expected, &mut mirrored.input);
+        std::mem::swap(&mut mirrored.termination, &mut mirrored.other_termination);
+        let mut transport = Transport::default();
+        let mut prefixes = Vec::new();
+        let mut close = None;
+        let mut reason = None;
+        for line in self.events.split_inclusive(|&b| b == b'\n') {
+            transport.event(&json(line)?, 1, &mut prefixes, &mut close, &mut reason)?;
+        }
+        mirrored.prefixes = prefixes;
+        mirrored.close_observed = close.ok_or_else(|| invalid("missing interactor input close"))?;
+        mirrored.close_reason = reason.expect("verified close reason");
+        Ok(mirrored)
     }
     pub fn digest(&self) -> [u8; 32] {
         self.digest
@@ -240,8 +271,22 @@ impl VerifiedTranscript {
         [
             (NAMES[0], &self.meta),
             (NAMES[1], &self.events),
-            (NAMES[2], &self.expected),
-            (NAMES[3], &self.input),
+            (
+                NAMES[2],
+                if self.side == Side::Solution {
+                    &self.expected
+                } else {
+                    &self.input
+                },
+            ),
+            (
+                NAMES[3],
+                if self.side == Side::Solution {
+                    &self.input
+                } else {
+                    &self.expected
+                },
+            ),
         ]
     }
     /// All bytes have already been verified and are owned here. The exact
@@ -287,6 +332,7 @@ impl Transport {
     fn event(
         &mut self,
         event: &Value,
+        output: usize,
         prefixes: &mut Vec<Prefix>,
         close_observed: &mut Option<u64>,
         close_reason: &mut Option<&'static str>,
@@ -369,11 +415,11 @@ impl Transport {
                     ));
                 }
                 self.forwarded[index] = end;
-                if index == 1 {
+                if index != output {
                     prefixes.push(Prefix {
                         offset: offset as usize,
                         bytes: bytes as usize,
-                        observed: self.read[0],
+                        observed: self.read[output],
                     });
                 }
             }
@@ -393,8 +439,8 @@ impl Transport {
                     return Err(invalid("invalid destination close"));
                 }
                 self.closed[index] = true;
-                if index == 1 {
-                    *close_observed = Some(self.read[0]);
+                if index != output {
+                    *close_observed = Some(self.read[output]);
                     *close_reason = Some(match reason {
                         "eof" => "eof",
                         "peer_exit" => "peer_exit",
