@@ -88,7 +88,9 @@ fn solution(args: &[String]) -> io::Result<()> {
         "persistent"
         | "persistent-extra"
         | "persistent-crash-between"
-        | "persistent-final-nonzero" => {
+        | "persistent-final-nonzero"
+        | "persistent-crash-validator"
+        | "persistent-cancel" => {
             let mut input = io::stdin().lock();
             let mut line = Vec::new();
             let mut position = 0;
@@ -101,6 +103,15 @@ fn solution(args: &[String]) -> io::Result<()> {
                 eprintln!("persistent pid={} case={position}", std::process::id());
                 io::stdout().write_all(&line)?;
                 io::stdout().flush()?;
+                #[cfg(unix)]
+                if mode == "persistent-cancel" && position == 2 {
+                    // SAFETY: target the supervising parent, as in cancel-parent-int.
+                    let parent = unsafe { libc::getppid() };
+                    if parent <= 1 || unsafe { libc::kill(parent, libc::SIGINT) } != 0 {
+                        return Err(io::Error::other("persistent cancellation failed"));
+                    }
+                    std::thread::sleep(Duration::from_secs(30));
+                }
                 if mode == "persistent" && position == 2 {
                     if let Some(marker) = args.get(1) {
                         // Seeing I2's bytes proves the relay committed its
@@ -108,7 +119,13 @@ fn solution(args: &[String]) -> io::Result<()> {
                         fs::write(marker, "second case admitted")?;
                     }
                 }
-                if position == 1 && matches!(mode, "persistent-extra" | "persistent-crash-between")
+                if position == 1
+                    && matches!(
+                        mode,
+                        "persistent-extra"
+                            | "persistent-crash-between"
+                            | "persistent-crash-validator"
+                    )
                 {
                     // The marker is I's APPES report, written after it read
                     // the reply. A sleep alone could let buffered stdin
@@ -128,7 +145,12 @@ fn solution(args: &[String]) -> io::Result<()> {
                     io::stdout().write_all(b"tail")?;
                     io::stdout().flush()?;
                 }
-                if position == 1 && mode == "persistent-crash-between" {
+                if position == 1
+                    && matches!(
+                        mode,
+                        "persistent-crash-between" | "persistent-crash-validator"
+                    )
+                {
                     return Err(io::Error::other("persistent boundary failure"));
                 }
             }

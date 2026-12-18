@@ -64,7 +64,7 @@ sandbox), redistributing statements, judge-equivalent timing.
    and two-pass run-twice. Their combined schema-1 contracts are configuration
    §§9.3–9.7 and report §4.16. Persistent multi-case configuration and checked
    budget planning are accepted; the shared driver, judge adapter and schema-2
-   membership codec exist, with execution gated pending engine publication (configuration §9.1.1). `cpf test --jobs N`
+   membership codec, CLI admission and recorded-seed reruns are implemented; native verification, format-3 transcripts and human/UI remain pending (configuration §9.1.1). `cpf test --jobs N`
    opts into up to four concurrent test groups without changing schema 1.
 3. **TUI** over the same job API: problem navigation, tests, bounded logs,
    diff, cancellation, stress status.
@@ -836,12 +836,14 @@ The former schema-freeze wording, run-id/build-id identity, shared-build
 prohibition and deferred-feature refusals conflicted with the approved
 scope; this amendment replaces them. No contract choice remains open for
 these five features. Implementation and review remain separate work;
-persistent CLI admission remains gated: its Unix supervisor driver, supervised
-APPES adapter, per-case S deltas, schema-2 membership codec and main-engine
-spec/record publication are present. Native Rust and end-to-end CLI checks,
-recorded reruns, format-3 recording/playback and human/UI work remain pending
-(execution §9a.1). Interactor-side playback is
-supported by the later schema-2 amendment (report §4.17).
+persistent CLI admission and recorded-membership/seed reruns are implemented.
+Interrupted validators settle their admitted records under shared-S
+supervision. Engine and end-to-end CLI/fsck regression tests are present but
+have not been compiled or executed locally. Format-3 recording/playback and
+human/UI integration remain pending (execution §9a.1). Persistent case
+reports explicitly mark recording failed without creating artifacts until
+that work is complete. Ordinary format-2 interactor-side playback is
+supported by the schema-2 amendment (report §4.17).
 
 Additional decisions: name **cpforge**, command `cpf`; default
 cleanup mode `trash`; float comparison methods configurable, integer answers

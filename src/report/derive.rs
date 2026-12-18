@@ -730,7 +730,13 @@ fn primary_verdict(input: &JobInput<'_>) -> JobVerdict {
             )
         })
         || relevant("cancelled")
-        || input.primary.iter().any(|e| e.coverage.is_cancelled())
+        // A normally ended persistent session may cancel an admitted next
+        // validator during preparation. That physical cancellation is cleanup,
+        // not job intent. Its active case retains S's failure; actual global
+        // interruption is already represented by the affected test above.
+        || (!input.tests.iter().any(|test| matches!(test,
+            TestVerdict::NotRun { reason: SkipReason::SessionEnded }))
+            && input.primary.iter().any(|e| e.coverage.is_cancelled()))
     {
         return JobVerdict::Cancelled;
     }

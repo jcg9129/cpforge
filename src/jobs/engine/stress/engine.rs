@@ -643,6 +643,7 @@ impl e::Context<'_> {
                     report_refused,
                     &mut refused,
                     &mut iteration,
+                    None,
                 ))
                 .await;
                 let state = iteration.take().expect("iteration state");

@@ -310,7 +310,7 @@ pub(super) async fn run(
                     let suffix = seeded
                         .get(tests.len())
                         .map_or_else(String::new, |original| {
-                            rerun_suffix(&test, &original.verdict)
+                            rerun_suffix(&test, original.verdict.as_ref())
                         });
                     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                     let suffix = String::new();
@@ -549,7 +549,10 @@ async fn run_group(
     if let Some(test) = &mut test {
         if let Some(original) = original {
             let mut rerun = original.rerun.clone();
-            rerun.reproduced = test.session.as_ref().map(|s| s.verdict == original.verdict);
+            rerun.reproduced = test
+                .session
+                .as_ref()
+                .map(|s| original.verdict.as_ref() == Some(&s.verdict));
             test.rerun = Some(rerun);
         }
         if let Some(report::TestVerdict::InternalError { invariant }) = test.verdict {

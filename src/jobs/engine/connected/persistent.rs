@@ -63,6 +63,7 @@ pub(in crate::jobs::engine) trait PersistentObserver {
         position: usize,
         case: &'a mut p::SessionCase,
         judging: &'a mut SessionJudging,
+        cancel: s::CancelToken,
     ) -> super::super::JobFuture<'a, Result<(), p::PreparationError>>;
 
     fn finalized<'a>(
@@ -118,10 +119,10 @@ pub(in crate::jobs::engine) async fn run_observed_persistent_session(
         let creator_ref = &*creator;
         let cancel_ref = &cancel;
         let scratch = driver
-            .prepare_next_judged(|mut case| async move {
+            .prepare_next_judged_settled(|mut case, preparation_cancel| async move {
                 if let Some(observer) = observer_ref {
                     observer
-                        .prepare_case(position, &mut case, config_ref)
+                        .prepare_case(position, &mut case, config_ref, preparation_cancel)
                         .await?;
                 }
                 let directory = case

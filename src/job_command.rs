@@ -385,6 +385,14 @@ impl JobCommand for TestRunCommand {
             return rerun::select(self, selected, config, job);
         }
         let judging = config.judging().map_err(|e| Error::Config(e.to_string()))?;
+        if judging.is_some_and(|c| c.persistent()) {
+            let mut seen = std::collections::BTreeSet::new();
+            if self.cases.iter().any(|id| !seen.insert(id)) {
+                return Err(Error::Config(
+                    "persistent session membership cannot repeat test ids".into(),
+                ));
+            }
+        }
         if judging.is_some_and(|c| c.interactive.is_some() && c.grouped()) {
             let mut seen = std::collections::BTreeSet::new();
             if self.cases.iter().any(|id| !seen.insert(id)) {

@@ -286,16 +286,14 @@ fn persistent_cross_field_errors_name_the_key_and_conflicting_setting() {
 }
 
 #[test]
-fn persistent_cli_admission_stays_gated_while_internal_planning_uses_one_solution() {
+fn persistent_cli_admission_and_internal_planning_use_one_solution() {
     use crate::jobs::plan::{self, PlanError};
     for platform in platforms() {
         let config = checked(&format!("{INTERACTIVE}persistent = true\n"), platform);
         let target = TargetPlan::for_role(&config.interactive.as_ref().unwrap().interactor);
         for tests in [0, 1, 3] {
-            assert_eq!(
-                plan::validate_test_plan(&target, Some(&config), tests, 0, false).unwrap_err(),
-                PlanError::PersistentUnsupported,
-            );
+            let bounds = plan::validate_test_plan(&target, Some(&config), tests, 0, false).unwrap();
+            assert_eq!(bounds.planned, tests + usize::from(tests != 0));
         }
         for tests in [0, 1, 3] {
             let planned = plan::plan_test_job(

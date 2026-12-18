@@ -92,7 +92,6 @@ pub struct TestJobPlan {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanError {
-    PersistentUnsupported,
     PersistentLimitOverflow,
     ExecutionCap,
     JudgedTestCap,
@@ -106,7 +105,6 @@ impl PlanError {
 impl fmt::Display for PlanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::PersistentUnsupported => "persistent session execution is not implemented yet",
             Self::PersistentLimitOverflow => "persistent session limits overflow; select fewer cases or lower the limits",
             Self::ExecutionCap => "planned runs exceed the 10 000 execution cap",
             Self::JudgedTestCap => "at most 1 000 tests per job on a problem with a checker, validator or interactor; select fewer with --case",
@@ -158,13 +156,7 @@ pub fn validate_test_plan(
     hooks: usize,
     output_file: bool,
 ) -> Result<PlanBounds, PlanError> {
-    let bounds = test_plan_bounds(target, check, tests, hooks, output_file)?;
-    // Keep CLI admission gated until persistent publication has passed native
-    // end-to-end verification and per-case transcripts are available.
-    if check.is_some_and(CheckConfig::persistent) {
-        return Err(PlanError::PersistentUnsupported);
-    }
-    Ok(bounds)
+    test_plan_bounds(target, check, tests, hooks, output_file)
 }
 
 fn test_plan_bounds(

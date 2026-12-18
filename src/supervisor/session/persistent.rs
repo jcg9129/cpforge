@@ -3,7 +3,6 @@
 //! Budget planning is portable and read-only. The Unix transport retains S's
 //! endpoints across case boundaries. The Unix driver owns the shared root and
 //! per-case roots; the engine supplies judge results before further admission.
-//! CLI admission stays gated pending native verification and per-case transcripts.
 use std::fmt;
 
 mod lifecycle;

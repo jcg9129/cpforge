@@ -509,7 +509,8 @@ pub(crate) fn wire_fixture_run(index: u32) -> RunId {
 pub struct SeededTest {
     pub rerun: report::TestRerun,
     pub seeds: report::SessionSeeds,
-    pub verdict: report::SessionVerdict,
+    /// None for an unstarted member of a recorded persistent session.
+    pub verdict: Option<report::SessionVerdict>,
 }
 
 /// Reliable comparison is absent when cancellation or observation fails.

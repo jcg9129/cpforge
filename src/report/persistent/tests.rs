@@ -304,3 +304,53 @@ fn rejection_preserves_attributed_stderr_output_limit_as_informative_class() {
     assert_eq!(outcome.verdict, TestVerdict::WrongAnswer);
     assert_eq!(outcome.class, Some(shared));
 }
+
+#[test]
+fn cancelling_subordinate_preparation_after_session_end_is_not_job_cancellation() {
+    for coverage in [
+        crate::report::Coverage::Transferred,
+        crate::report::Coverage::NotStarted {
+            reason: crate::report::NotStartedReason::CancelledBeforeStart,
+        },
+    ] {
+        let primary = [crate::report::ExecutionResult {
+            coverage,
+            class: Some(crate::report::RunClass::Cancelled),
+            invariant: None,
+        }];
+        for (active, expected) in [
+            (
+                crate::report::TestVerdict::NonzeroExit,
+                crate::report::JobVerdict::NonzeroExit,
+            ),
+            (
+                crate::report::TestVerdict::Cancelled,
+                crate::report::JobVerdict::Cancelled,
+            ),
+            (
+                crate::report::TestVerdict::Infrastructure,
+                crate::report::JobVerdict::Infrastructure,
+            ),
+        ] {
+            let tests = [
+                active,
+                crate::report::TestVerdict::NotRun {
+                    reason: crate::report::SkipReason::SessionEnded,
+                },
+            ];
+            let result = crate::report::job_verdict(&crate::report::JobInput {
+                playback: false,
+                roles: &[],
+                scoring: crate::report::Scoring::PassFail,
+                kind: crate::report::JobKind::Test,
+                build: None,
+                primary: &primary,
+                tests: &tests,
+                selected_tests: 2,
+                internal_before_freeze: None,
+                internal_after_freeze: None,
+            });
+            assert_eq!(result.verdict, expected);
+        }
+    }
+}

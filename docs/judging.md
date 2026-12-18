@@ -398,17 +398,21 @@ only the known-good and known-bad solutions declared in
 `[check.interactor_test]`.
 
 The `persistent` boolean in `[check.interactive]` defaults to `false`.
-`true` requires `mode = "relay"` and `checking = "interactor"`; file I/O
-and run-twice remain incompatible. Configuration and aggregate limit planning
-are available, but persistent test execution still refuses before creating a
-job directory. The supervisor's lifecycle state machine, boundary transport
-and Unix process driver, supervised APPES adapter, S deltas and schema-2
-membership codec, main engine planning/admission and spec/record publication
-are implemented. Internal engine regression tests have been added but not
-compiled or run locally. Native verification and CLI gate removal remain
-pending, followed by persistent reruns,
-format-3 recording/playback and human/UI integration. Ordinary
-fresh sessions and interactor-side playback remain available. See
+`true` requires `mode = "relay"` and `checking = "interactor"`; file I/O and
+run-twice are incompatible. Test jobs and declared interactor-test solutions
+share one solution process across selected cases. The first failure ends the
+session; later members are `not_run{session_ended}`. Persistent reruns retain
+recorded membership order, accepted prefixes and available seeds; a selector
+builds a shorter session. Previously unstarted interactors draw seeds only
+if newly admitted. Changes to persistence or seed declarations refuse.
+
+Implementation checkpoint (continuation 6): interrupted validator records
+settle before teardown, CLI admission is enabled, and engine/CLI/fsck/rerun
+regressions are added. Native compilation and execution remain unverified
+under the no-build constraint. Format-3 recording and playback of persistent
+cases, plus human/UI integration, remain pending. Persistent case reports
+currently mark recording failed without a transcript artifact. Ordinary fresh
+sessions and format-2 interactor playback remain available. See
 [configuration §9.1.1](contracts/config.md#911-keys).
 
 Adaptive correctness is the problem author's contract. Document it in the

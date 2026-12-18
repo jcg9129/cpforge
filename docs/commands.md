@@ -1490,19 +1490,28 @@ is no `{run}` placeholder or persistent process shared between passes.
 
 # Transcript playback
 
-`[check.interactive] persistent` now accepts a boolean, default `false`.
-`true` requires relay mode and interactor-only judging. Persistent test
-execution remains gated before a job directory is created pending native
-verification and per-case transcript recording. The Unix driver, supervised
-judge extraction, main-engine planning/admission, spec/record publication,
-per-case resource deltas and schema-2 membership readers/writers are in
-place. Internal engine regression tests have been added but not run locally
-([execution §9a.1](contracts/execution.md#9a1-persistent-session-lifecycle)).
-Stress, `cmd` with `for_each_test`, and
-solution-side playback refuse persistent sessions (7); `test --jobs N`
-with `N > 1` is a usage error (2). Interactor-side playback remains eligible.
-See [configuration §9.1.1](contracts/config.md#911-keys) for implementation
-status and the remaining CLI verification, rerun, format-3 and UI work.
+`[check.interactive] persistent` accepts a boolean, default `false`. `true`
+requires relay mode and interactor-only judging. `cpf test` and declared
+solutions in `cpf interactor-test` run one S process across the selected
+ordered cases. The first failure ends the session and later members are
+`not_run{session_ended}`. Repeated ids in one persistent selection refuse (7).
+Stress, `cmd` with `for_each_test`, run-twice, file I/O and solution-side
+playback refuse persistent sessions (7); `test --jobs N` with `N > 1` is a
+usage error (2).
+
+`cpf test --rerun <job>` preserves persistent membership and its order,
+including accepted prefixes and unstarted members, and reuses recorded S/I
+seeds. Add `--case` to build a shorter session in that recorded order. A
+previously unstarted I draws a fresh seed only if it starts. Persistence and
+seed declaration changes refuse before job creation; an unavailable required
+S seed refuses (8). Reruns publish neither facts nor after-test hooks.
+
+Implementation checkpoint: native engine/CLI/fsck regression tests are added
+but have not been compiled or executed locally. Format-3 recording and
+interactor-side playback of persistent cases, human output and UI integration
+remain pending. Persistent case reports currently mark transcript recording
+failed without creating artifacts. Ordinary format-2 sessions/playback remain
+available. See [configuration §9.1.1](contracts/config.md#911-keys).
 
 ```
 cpf test --replay-transcript <job>/<test-id-or-run-id> [--replay-binaries] [--eager]

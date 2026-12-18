@@ -1,4 +1,4 @@
-//! Main-engine integration, deliberately below the pre-job CLI gate.
+//! Main-engine integration for shared-root publication and admission.
 use super::*;
 use crate::jobs::persist::JobPersistence;
 use serde_json::Value as Json;
@@ -37,6 +37,8 @@ fn engine_with_validation(
             .join(
                 if matches!(solution, "persistent-extra" | "persistent-crash-between") {
                     "r00001/cwd/report"
+                } else if solution == "persistent-crash-validator" {
+                    "r00003/cwd/argv.txt"
                 } else {
                     "second-case"
                 },
@@ -433,6 +435,253 @@ fn validator_rejection_ends_the_session_without_admitting_that_interactor() {
                     drop(report);
                     released_budget(&budget).await;
                 }
+            });
+        },
+    );
+}
+
+#[test]
+fn interrupted_validators_settle_their_admitted_records_without_admitting_the_interactor() {
+    isolated(
+        "persistent_engine_tests::interrupted_validators_settle_their_admitted_records_without_admitting_the_interactor",
+        || {
+            run_test(move || async move {
+                for (position, crash) in [(0, false), (1, false), (1, true)] {
+                    let f = Fixture::new();
+                    let mut engine = engine_with_validation(
+                        &f,
+                        if crash {
+                            "persistent-crash-validator"
+                        } else {
+                            "persistent"
+                        },
+                        &["accepted"; 3],
+                        5000,
+                        true,
+                    );
+                    let directory = engine.ready.dir.clone();
+                    let budget = engine.ready.budget.clone();
+                    let validator_index = position * 2 + 1;
+                    let marker = directory.join(format!("r{validator_index:05}/cwd/argv.txt"));
+                    for execution in &mut engine.plan {
+                        let Recipe::Resolved(stage) = &mut execution.recipe else {
+                            continue;
+                        };
+                        let crate::exec::ResolvedCommand::Argv { args, .. } = &mut stage.command
+                        else {
+                            panic!("fixture argv")
+                        };
+                        if execution.index as usize == validator_index {
+                            args[2] = "hold".into();
+                        }
+                    }
+                    let cancel = engine.cancellation();
+                    let cancellation = (!crash).then(|| {
+                        tokio::spawn(async move {
+                            tokio::time::timeout(Duration::from_secs(10), async {
+                                while !marker.is_file() {
+                                    tokio::time::sleep(Duration::from_millis(1)).await;
+                                }
+                            })
+                            .await
+                            .expect("validator was not admitted");
+                            cancel.request_cancel(CancelSource::Api);
+                        })
+                    });
+                    let report = execute(engine).await;
+                    if let Some(task) = cancellation {
+                        task.await.unwrap();
+                    }
+                    let value = wire(&report);
+                    assert_eq!(
+                        value["result"]["verdict"],
+                        if crash { "nonzero_exit" } else { "cancelled" }
+                    );
+                    let validator = &value["executions"][validator_index];
+                    assert_eq!(validator["run"], format!("r{validator_index:05}"));
+                    assert_eq!(validator["coverage"]["kind"], "started");
+                    assert_eq!(validator["class"]["kind"], "cancelled");
+                    for name in ["spec", "record"] {
+                        assert!(validator[name]["error"].is_null(), "{value}");
+                        assert!(
+                            directory
+                                .join(validator[name]["path"].as_str().unwrap())
+                                .is_file()
+                        );
+                    }
+                    assert!(
+                        !directory
+                            .join(format!("r{:05}", validator_index + 1))
+                            .exists()
+                    );
+                    let active = position.saturating_sub(1);
+                    assert_eq!(
+                        value["tests"][active]["verdict"]["kind"],
+                        if crash { "nonzero_exit" } else { "cancelled" }
+                    );
+                    for test in &value["tests"].as_array().unwrap()[active + 1..] {
+                        assert_eq!(
+                            test["verdict"]["reason"],
+                            if crash {
+                                "session_ended"
+                            } else {
+                                "admission_closed"
+                            }
+                        );
+                    }
+                    drop(report);
+                    released_budget(&budget).await;
+                }
+            });
+        },
+    );
+}
+
+#[test]
+fn cancellation_at_validator_admission_does_not_allocate_a_run() {
+    isolated(
+        "persistent_engine_tests::cancellation_at_validator_admission_does_not_allocate_a_run",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let engine = engine_with_validation(&f, "persistent", &["accepted"; 3], 2000, true);
+                let directory = engine.ready.dir.clone();
+                let budget = engine.ready.budget.clone();
+                let cancel = engine.cancellation();
+                let engine = engine.observe(move |point| {
+                    if point == Point::BeforeAdmission(3) {
+                        cancel.request_cancel(CancelSource::Api);
+                    }
+                });
+                let report = execute(engine).await;
+                let value = wire(&report);
+                assert_eq!(value["tests"][0]["verdict"]["kind"], "cancelled");
+                assert_eq!(value["tests"][1]["verdict"]["reason"], "admission_closed");
+                assert!(value["executions"][3]["run"].is_null());
+                assert!(!directory.join("r00003").exists());
+                drop(report);
+                released_budget(&budget).await;
+            });
+        },
+    );
+}
+
+#[test]
+fn quota_refusal_at_the_next_interactor_keeps_the_run_and_closes_admission() {
+    isolated(
+        "persistent_engine_tests::quota_refusal_at_the_next_interactor_keeps_the_run_and_closes_admission",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let engine = engine(&f, "persistent", &["accepted"; 3], 2000);
+                let budget = engine.ready.budget.clone();
+                let held = Arc::new(std::sync::Mutex::new(None));
+                let held_at_admission = held.clone();
+                let constrained = budget.clone();
+                let engine = engine.observe(move |point| {
+                    if point == Point::BeforeAdmission(2) {
+                        let usage = constrained.usage();
+                        *held_at_admission.lock().unwrap() = Some(
+                            constrained
+                                .reserve(constrained.limit() - usage.reserved - usage.retained)
+                                .unwrap(),
+                        );
+                    }
+                });
+                let report = execute(engine).await;
+                let value = wire(&report);
+                assert_eq!(value["tests"][0]["verdict"]["kind"], "infrastructure");
+                assert_eq!(value["tests"][1]["verdict"]["reason"], "admission_closed");
+                assert_eq!(value["tests"][2]["verdict"]["reason"], "admission_closed");
+                assert_eq!(value["executions"][2]["run"], "r00002");
+                assert_eq!(value["executions"][2]["coverage"]["kind"], "not_started");
+                assert!(value["executions"][3]["run"].is_null());
+                drop(report);
+                held.lock().unwrap().take();
+                released_budget(&budget).await;
+            });
+        },
+    );
+}
+
+struct ValidatorCreditWait {
+    inner: JobPersistence,
+    cancel: crate::supervisor::CancelToken,
+    entered: crate::supervisor::CancelToken,
+    finalized: bool,
+}
+impl Persistence for ValidatorCreditWait {
+    fn configure(&mut self, planned: u32, cancel: crate::supervisor::CancelToken) {
+        self.cancel = cancel.clone();
+        self.inner.configure(planned, cancel);
+    }
+    fn enqueue(&mut self, artifact: PendingArtifacts) -> JobFuture<'_, ()> {
+        Box::pin(async move {
+            if artifact.execution == 1 {
+                if artifact.finalized {
+                    self.finalized = true;
+                } else {
+                    self.entered.cancel();
+                    self.cancel.cancelled().await;
+                }
+            }
+            self.inner.enqueue(artifact).await;
+        })
+    }
+    fn settle<'a>(
+        &'a mut self,
+        executions: &'a mut [ExecutionReport],
+    ) -> JobFuture<'a, Vec<Warning>> {
+        self.inner.settle(executions)
+    }
+    fn publish_report(
+        &mut self,
+        report: Arc<ReportData>,
+        reservation: Option<Reservation>,
+    ) -> JobFuture<'_, ReportPersistence> {
+        self.inner.publish_report(report, reservation)
+    }
+}
+
+#[test]
+fn cancelled_validator_metadata_credit_wait_still_finalizes_its_record() {
+    isolated(
+        "persistent_engine_tests::cancelled_validator_metadata_credit_wait_still_finalizes_its_record",
+        || {
+            run_test(move || async move {
+                let f = Fixture::new();
+                let engine = engine_with_validation(&f, "persistent", &["accepted"; 3], 2000, true);
+                let budget = engine.ready.budget.clone();
+                let cancel = engine.cancellation();
+                let entered = crate::supervisor::CancelToken::new();
+                let mut persistence = ValidatorCreditWait {
+                    inner: JobPersistence::for_execution(&engine.ready, None).unwrap(),
+                    cancel: crate::supervisor::CancelToken::new(),
+                    entered: entered.clone(),
+                    finalized: false,
+                };
+                let mut executor = SupervisorExecutor::start().unwrap();
+                let cancellation = tokio::spawn(async move {
+                    entered.cancelled().await;
+                    cancel.request_cancel(CancelSource::Api);
+                });
+                let report = engine
+                    .run(&mut executor, &mut persistence, &mut NoHooks)
+                    .await;
+                cancellation.await.unwrap();
+                let value = wire(&report);
+                assert!(persistence.finalized);
+                assert_eq!(value["executions"][1]["run"], "r00001");
+                assert_eq!(value["executions"][1]["coverage"]["kind"], "not_started");
+                assert_eq!(
+                    value["executions"][1]["coverage"]["reason"]["kind"],
+                    "cancelled_before_start"
+                );
+                assert_eq!(value["tests"][0]["verdict"]["kind"], "cancelled");
+                assert_eq!(value["tests"][1]["verdict"]["reason"], "admission_closed");
+                drop(report);
+                drop(persistence);
+                released_budget(&budget).await;
             });
         },
     );

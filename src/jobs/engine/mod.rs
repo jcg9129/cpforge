@@ -1422,6 +1422,7 @@ impl<'probe> Engine<'probe> {
                     &mut admission_closed,
                     skip,
                     report_refused,
+                    &_seeded_tests,
                 ))
                 .await;
                 details.sessions.push(session);
@@ -1540,7 +1541,7 @@ impl<'probe> Engine<'probe> {
                     rerun.reproduced = test_report
                         .session
                         .as_ref()
-                        .map(|session| session.verdict == original.verdict);
+                        .map(|session| original.verdict.as_ref() == Some(&session.verdict));
                     test_report.rerun = Some(rerun);
                 }
                 if let Some(report::TestVerdict::InternalError { invariant }) = test_report.verdict
@@ -1565,8 +1566,10 @@ impl<'probe> Engine<'probe> {
                             &config.report_config(),
                             None
                         )),
-                        original
-                            .map_or_else(String::new, |v| rerun_suffix(&test_report, &v.verdict))
+                        original.map_or_else(String::new, |v| rerun_suffix(
+                            &test_report,
+                            v.verdict.as_ref()
+                        ))
                     ));
                 }
                 tests.push(test_report);
@@ -3027,6 +3030,7 @@ impl Context<'_> {
             report_refused,
             admission_closed,
             &mut None,
+            None,
         ))
         .await
     }
@@ -3043,7 +3047,9 @@ impl Context<'_> {
         report_refused: bool,
         admission_closed: &mut bool,
         iteration: &mut Option<stress::IterationExecution>,
+        execution_cancel: Option<crate::supervisor::CancelToken>,
     ) -> ExecutionReport {
+        let execution_cancel = execution_cancel.unwrap_or_else(|| self.cancel.token());
         let execution_index = if iteration.is_some() {
             plan.index
         } else {
@@ -3183,8 +3189,12 @@ impl Context<'_> {
             #[cfg(feature = "storage-test-hooks")]
             execution: plan.index,
         };
-        let prepared =
-            caught(async { executor.prepare_run(preparation, self.cancel.token()).await }).await;
+        let prepared = caught(async {
+            executor
+                .prepare_run(preparation, execution_cancel.clone())
+                .await
+        })
+        .await;
         let PreparedRun {
             mut stage,
             mut failure,
@@ -3528,7 +3538,7 @@ impl Context<'_> {
             Some(Arc::new(ExecutionRecord::NotStarted(failure)))
         } else if let (Some(spec), Some(resources)) = (&spec, resources) {
             // Cancellation after admission is a record, not skipped coverage.
-            if self.cancel.lock().intent.is_some() {
+            if self.cancel.lock().intent.is_some() || execution_cancel.is_cancelled() {
                 Some(Arc::new(ExecutionRecord::NotStarted(StartFailure {
                     reason: NotStartedReason::CancelledBeforeStart,
                     api: None,
@@ -3565,7 +3575,7 @@ impl Context<'_> {
                         let (record, observation) = executor
                             .execute_playback(
                                 spec.clone(),
-                                self.cancel.token(),
+                                execution_cancel.clone(),
                                 events,
                                 resources,
                                 playback.source.transcript.clone(),
@@ -3577,7 +3587,7 @@ impl Context<'_> {
                         return record;
                     }
                     executor
-                        .execute(spec.clone(), self.cancel.token(), events, resources)
+                        .execute(spec.clone(), execution_cancel.clone(), events, resources)
                         .await
                 })
                 .await
@@ -3713,7 +3723,7 @@ impl Context<'_> {
                     directory.join("cwd"),
                     limit,
                     judge.kept_bytes,
-                    self.cancel.token(),
+                    execution_cancel.clone(),
                     &self.cwd_walker,
                     iteration.as_ref().map(|_| {
                         let release = stress::RunRelease::default();
@@ -4333,26 +4343,29 @@ fn configured_limits(limits: &crate::config::Limits) -> Vec<crate::supervisor::I
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn rerun_suffix(test: &TestReport, original: &report::SessionVerdict) -> String {
+fn rerun_suffix(test: &TestReport, original: Option<&report::SessionVerdict>) -> String {
     match test.rerun.as_ref().and_then(|v| v.reproduced) {
         Some(true) => " | reproduced".into(),
         Some(false) => {
             let verdict = match original {
-                report::SessionVerdict::Passed => "passed",
-                report::SessionVerdict::Rejected { .. } => "rejected",
-                report::SessionVerdict::Scored { .. } => "scored",
-                report::SessionVerdict::WallDeadline => "wall_deadline",
-                report::SessionVerdict::OutputBudget => "output_budget",
-                report::SessionVerdict::MemoryLimit => "memory_limit",
-                report::SessionVerdict::CpuTimeLimit => "cpu_time_limit",
-                report::SessionVerdict::RuntimeError => "runtime_error",
-                report::SessionVerdict::SessionLimit => "session_limit",
-                report::SessionVerdict::Idle => "idle",
-                report::SessionVerdict::CheckerFailed { .. } => "checker_failed",
-                report::SessionVerdict::Unchecked { .. } => "unchecked",
-                report::SessionVerdict::Cancelled => "cancelled",
-                report::SessionVerdict::Infrastructure => "infrastructure",
-                report::SessionVerdict::InternalPolicyError => "internal_policy_error",
+                None => "not_run",
+                Some(original) => match original {
+                    report::SessionVerdict::Passed => "passed",
+                    report::SessionVerdict::Rejected { .. } => "rejected",
+                    report::SessionVerdict::Scored { .. } => "scored",
+                    report::SessionVerdict::WallDeadline => "wall_deadline",
+                    report::SessionVerdict::OutputBudget => "output_budget",
+                    report::SessionVerdict::MemoryLimit => "memory_limit",
+                    report::SessionVerdict::CpuTimeLimit => "cpu_time_limit",
+                    report::SessionVerdict::RuntimeError => "runtime_error",
+                    report::SessionVerdict::SessionLimit => "session_limit",
+                    report::SessionVerdict::Idle => "idle",
+                    report::SessionVerdict::CheckerFailed { .. } => "checker_failed",
+                    report::SessionVerdict::Unchecked { .. } => "unchecked",
+                    report::SessionVerdict::Cancelled => "cancelled",
+                    report::SessionVerdict::Infrastructure => "infrastructure",
+                    report::SessionVerdict::InternalPolicyError => "internal_policy_error",
+                },
             };
             format!(" | not reproduced (was {verdict})")
         }

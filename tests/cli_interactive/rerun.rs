@@ -27,7 +27,7 @@ fn rerun(f: &Fixture, original: &Value, code: i32, extra: &[&str]) -> (Value, Ou
     );
     (report, output)
 }
-fn refuse(f: &Fixture, args: &[&str], code: i32) {
+pub(super) fn refuse(f: &Fixture, args: &[&str], code: i32) {
     let sequence = fs::read(f.path(".cpforge/job-seq")).unwrap();
     let jobs = fs::read_dir(f.path(".cpforge/runs")).map_or(0, |e| e.count());
     let output = f.run(args, &[]);

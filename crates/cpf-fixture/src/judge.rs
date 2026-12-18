@@ -14,9 +14,10 @@ pub(crate) fn run(args: &[String]) -> i32 {
 }
 fn judge(args: &[String]) -> io::Result<i32> {
     fs::write("argv.txt", format!("{args:?}"))?;
-    let argv_seed = args
-        .get(1)
-        .is_some_and(|s| matches!(s.as_str(), "seed-argv" | "seed-odd-argv" | "wa-argv"));
+    let argv_seed = args.get(1).is_some_and(|s| {
+        matches!(s.as_str(), "seed-argv" | "seed-odd-argv" | "wa-argv")
+            || (s == "persistent" && args.len() == 8)
+    });
     if argv_seed {
         let seed = args
             .last()
@@ -52,6 +53,10 @@ fn judge(args: &[String]) -> io::Result<i32> {
         return match args[1].as_str() {
             "accepted" => Ok(0),
             "invalid" => Ok(1),
+            "hold" => {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                Ok(0)
+            }
             _ => Err(io::Error::other("validator scenario")),
         };
     }
@@ -60,12 +65,22 @@ fn judge(args: &[String]) -> io::Result<i32> {
         return Err(io::Error::other("profile arguments"));
     }
     let role = &args[0];
-    let scenario = &args[1];
+    let persistent = args[1] == "persistent";
+    let case_input = persistent
+        .then(|| fs::read_to_string(&args[2]))
+        .transpose()?;
+    let mut case_lines = case_input.as_deref().unwrap_or("").lines();
+    let scenario = if persistent {
+        case_lines.next().unwrap_or("accepted").to_owned()
+    } else {
+        args[1].clone()
+    };
+    let completion_marker = case_lines.next();
     eprintln!("judge fixture: {role} {scenario}");
     let input = Path::new(&args[2]);
     let output = Path::new(&args[3]);
     let answer = Path::new(&args[4]);
-    if fs::read(input)? != b"input\n" || fs::read(answer)? != b"answer\n" {
+    if (!persistent && fs::read(input)? != b"input\n") || fs::read(answer)? != b"answer\n" {
         return Err(io::Error::other("private input or answer"));
     }
     let interactor = role == "interactor";
@@ -189,6 +204,9 @@ fn judge(args: &[String]) -> io::Result<i32> {
             format!("<result outcome='{outcome}'/>")
         };
         fs::write(&args[5], report)?;
+    }
+    if let Some(marker) = completion_marker {
+        fs::write(marker, "interactor report written")?;
     }
     Ok(code)
 }

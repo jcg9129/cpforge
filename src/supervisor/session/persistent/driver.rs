@@ -356,6 +356,51 @@ impl Driver {
         }
     }
 
+    /// Preparation that admits ordinary executions must settle them even when
+    /// S closes admission. Cancel the subordinate work, then keep polling it
+    /// under S supervision until its records and resources are published.
+    /// The interrupted result cannot reopen admission or reject another case.
+    pub async fn prepare_next_judged_settled<T, F, W>(&mut self, prepare: F) -> Option<T>
+    where
+        F: FnOnce(SessionCase, s::CancelToken) -> W,
+        W: Future<Output = Result<(SessionCase, T), PreparationError>>,
+    {
+        self.reconcile().await;
+        self.lifecycle.next_position()?;
+        let case = self.remaining.pop_front()?;
+        let cancel = s::CancelToken::new();
+        let work = prepare(case, cancel.clone());
+        tokio::pin!(work);
+        match self.wait(&mut work, true).await {
+            Some(Ok((case, value))) => {
+                self.remaining.push_front(case);
+                Some(value)
+            }
+            Some(Err(PreparationError::NotStarted(reason))) => {
+                self.interactor_failed(reason);
+                None
+            }
+            Some(Err(PreparationError::Rejected)) => {
+                self.lifecycle
+                    .reject_next()
+                    .expect("open validation admission");
+                None
+            }
+            None => {
+                cancel.cancel();
+                loop {
+                    self.reconcile().await;
+                    tokio::select! { biased;
+                        _ = &mut work => break,
+                        _ = ready(&mut self.solution), if self.solution_exit.is_none() => {},
+                        _ = tokio::time::sleep(TICK) => {},
+                    }
+                }
+                None
+            }
+        }
+    }
+
     async fn wait<F: Future>(&mut self, work: F, admission: bool) -> Option<F::Output> {
         tokio::pin!(work);
         loop {

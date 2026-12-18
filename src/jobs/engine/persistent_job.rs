@@ -1,5 +1,4 @@
 //! Main-engine publication for one shared S and lazily admitted interactors.
-//! CLI admission remains gated until native end-to-end verification.
 use super::*;
 use crate::supervisor::session::persistent as p;
 
@@ -15,6 +14,7 @@ struct CaseMember {
     seed: r::SessionSeed,
     record: Option<Arc<ExecutionRecord>>,
     admitted: bool,
+    original: Option<SeededTest>,
 }
 
 struct PersistentPublication<'a, 'ctx, 'target> {
@@ -34,26 +34,28 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
         position: usize,
         case: &'a mut p::SessionCase,
         judging: &'a mut SessionJudging,
+        cancel: s::CancelToken,
     ) -> JobFuture<'a, Result<(), p::PreparationError>> {
         Box::pin(async move {
             let item = &mut self.cases[position];
             // Validator work also stays under shared-S supervision. Its run
             // belongs to this test's range, before that test's interactor.
             if let Some(plan) = &item.plan.validator {
-                // Gate-removal follow-up: execute can be dropped by shared-S
-                // supervision after allocating its run. Preserve that admitted
-                // validator's final execution evidence on this path too.
+                // The driver cancels and settles this work if S fails or the
+                // job is interrupted; an admitted validator is never dropped.
                 #[cfg(any(test, feature = "storage-test-hooks"))]
                 self.context.phase_point(Point::BeforeAdmission(plan.index));
                 let validation = self
                     .context
-                    .execute(
+                    .execute_inner(
                         plan.clone(),
                         self.target,
                         self.executor,
                         self.persistence,
                         false,
                         self.admission_closed,
+                        &mut None,
+                        Some(cancel.clone()),
                     )
                     .await;
                 let valid = validation.result.class == Some(RunClass::ExitedZero);
@@ -78,24 +80,36 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
                     );
                 }
             }
-            item.seed = seed(
-                self.config
-                    .interactive
-                    .as_ref()
-                    .expect("interactive")
-                    .interactor
-                    .seed
-                    .as_ref()
-                    .map_or(r::SeedMode::None, |v| v.value),
-            )
-            .map_err(|error| s::NotStarted::Setup(std::io::Error::other(error.to_string())))?;
+            if cancel.is_cancelled() {
+                return Err(s::NotStarted::CancelledBeforeStart.into());
+            }
+            item.seed = item
+                .original
+                .as_ref()
+                .filter(|o| o.verdict.is_some())
+                .map_or_else(
+                    || {
+                        seed(
+                            self.config
+                                .interactive
+                                .as_ref()
+                                .expect("interactive")
+                                .interactor
+                                .seed
+                                .as_ref()
+                                .map_or(r::SeedMode::None, |v| v.value),
+                        )
+                    },
+                    |o| Ok(o.seeds.interactor),
+                )
+                .map_err(|error| s::NotStarted::Setup(std::io::Error::other(error.to_string())))?;
             #[cfg(any(test, feature = "storage-test-hooks"))]
             self.context
                 .phase_point(Point::BeforeAdmission(item.plan.interactor.index));
             let number = allocate(self.context, &item.plan.interactor)
                 .ok_or(s::NotStarted::CancelledBeforeStart)?;
-            // Preserve the committed identity even if supervision drops the
-            // preparation future before its worker returns.
+            // Preserve the committed identity throughout asynchronous setup,
+            // including cancellation before its worker returns.
             item.member = Some(placeholder(item.plan.interactor.clone(), number));
             let member = self
                 .context
@@ -342,6 +356,7 @@ impl Context<'_> {
         admission_closed: &mut bool,
         skip: Option<SkipReason>,
         report_refused: bool,
+        originals: &[SeededTest],
     ) -> (
         Vec<ExecutionReport>,
         Vec<TestReport>,
@@ -378,7 +393,9 @@ impl Context<'_> {
                     executions.push(skipped(validator, reason));
                 }
                 executions.push(skipped(plan.interactor, reason));
-                tests.push(unstarted(test, first, count, reason));
+                let mut test = unstarted(test, first, count, reason);
+                attach_rerun(&mut test, originals.get(tests.len()));
+                tests.push(test);
             }
             return (executions, tests, session, Vec::new());
         }
@@ -405,7 +422,10 @@ impl Context<'_> {
                 .expect("planned allowance"),
         )
         .expect("checked persistent plan");
-        let solution_seed = seed(settings.solution_seed.value);
+        let solution_seed = originals.first().map_or_else(
+            || seed(settings.solution_seed.value),
+            |o| Ok(o.seeds.solution),
+        );
         let number = number.expect("admitted S identity");
         let first_i = number + 1 + u32::from(plans[0].validator.is_some());
         let mut member = self
@@ -489,13 +509,15 @@ impl Context<'_> {
             solution: member.run.clone(),
             cases: plans
                 .into_iter()
-                .map(|plan| CaseMember {
+                .enumerate()
+                .map(|(position, plan)| CaseMember {
                     plan,
                     validator: None,
                     member: None,
                     seed: r::SessionSeed::None,
                     record: None,
                     admitted: false,
+                    original: originals.get(position).cloned(),
                 })
                 .collect(),
             admission_closed,
@@ -621,12 +643,14 @@ impl Context<'_> {
             }
             let Some(mut member) = item.member.take() else {
                 let reason = not_run_reason(&judged, position);
-                let validator_failed = executions.last().is_some_and(|v| {
-                    matches!(v.plan.role, Role::Validator { .. })
-                        && v.plan.test.as_ref().is_some_and(|t| t.id == test.id)
-                        && v.result.coverage == Coverage::Started
-                        && v.result.class.as_ref().is_some_and(RunClass::diagnostic)
-                });
+                let validator_failed = judged.execution.lifecycle.ended_by() == Some(position)
+                    && judged.execution.lifecycle.end_reason() == Some(p::EndReason::SessionEnded)
+                    && executions.last().is_some_and(|v| {
+                        matches!(v.plan.role, Role::Validator { .. })
+                            && v.plan.test.as_ref().is_some_and(|t| t.id == test.id)
+                            && v.result.coverage == Coverage::Started
+                            && v.result.class.as_ref().is_some_and(RunClass::diagnostic)
+                    });
                 executions.push(skipped(
                     item.plan.interactor,
                     if validator_failed {
@@ -858,6 +882,9 @@ impl Context<'_> {
                 rerun: None,
             });
         }
+        for (test, original) in tests.iter_mut().zip(originals) {
+            attach_rerun(test, Some(original));
+        }
         (executions, tests, session, warnings)
     }
 }
@@ -917,5 +944,16 @@ fn persistent_direction(
         } else {
             r::SessionDirectionEnd::Teardown
         },
+    }
+}
+
+fn attach_rerun(test: &mut TestReport, original: Option<&SeededTest>) {
+    if let Some(original) = original {
+        let mut rerun = original.rerun.clone();
+        rerun.reproduced = test
+            .session
+            .as_ref()
+            .map(|s| original.verdict.as_ref() == Some(&s.verdict));
+        test.rerun = Some(rerun);
     }
 }

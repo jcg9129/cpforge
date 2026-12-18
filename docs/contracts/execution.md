@@ -2567,23 +2567,40 @@ its I is `skipped{input_not_validated}`, and later members are
 finalization. Setup/cancellation before the first I produces a failure on
 the first affected test without inventing participation facts.
 
-The pre-job CLI planning gate remains until native compilation/runtime
-verification and format-3 recording are complete. Internal engine fixtures
-cover one PID across three cases, spec/record publication, normal case
-failure and skipped members, boundary bytes, late S failure, per-case wall,
-cancellation, validator rejection and failed S preparation. These Rust tests
-have been added but not compiled or run locally; no local build was performed
-in continuations 3–5. The offline wire/size oracle and process-ownership audit
-run without compilation. The internal adapter reports a failed transcript
-status explicitly until format-3 recording exists; it creates no transcript
-artifact. Before enabling admission, finish publication of a validator whose
-execution future is interrupted by S failure/cancellation during preparation:
-its committed run must survive as execution evidence rather than a skipped
-marker. Native tests must also cover cancelled metadata-credit waits and quota
-refusals. Next: those admission edges, native verification and end-to-end
-CLI/fsck tests, remove the admission gate, recorded membership/seeds for
-reruns, format-3 recording and
-interactor playback, then UI/human output. Ordinary format-2 sessions remain
+The CLI planning gate is removed (continuation 6). Engine preparation uses
+`Driver::prepare_next_judged_settled`: shared-S supervision signals a local
+cancellation token and continues polling interrupted preparation until its
+admitted validator's spec/record publication settles. The interrupted result
+cannot reopen admission or reject the next case. S failure during this work
+still belongs to the preceding boundary; the unstarted member remains
+`not_run{session_ended}`. A validator stopped as subordinate cleanup does not
+turn that ordinary session failure into job cancellation. Global cancellation
+and infrastructure continue to replace the active provisional verdict.
+
+Persistent reruns retain recorded membership order, including accepted and
+unstarted members. A selector builds a shorter session in that order. They
+reuse the shared S seed and each previously started I's seed. An unstarted I
+has no original seed and draws one only if newly started. If no I started,
+recover S's seed from its bounded, digest-verified retained spec; a required
+missing seed refuses before admission. Persistence and seed declaration
+changes also refuse. Every selected occurrence gets ordinary rerun metadata;
+`reproduced` is null when the new occurrence has no session, false if a newly
+started I had no original participation, and otherwise compares session
+verdicts. Reruns publish no run fact or after-test hooks.
+
+Engine fixtures cover interrupted validators, cancellation at admission,
+cancelled metadata-credit acquisition and retention refusal. CLI fixtures
+cover one PID across three cases, case-2 rejection, boundary bytes, S crash
+between cases, final nonzero S exit, per-case wall deadlines, SIGINT, declared
+solutions, pre-admission refusals, fsck and recorded-seed reruns. These Rust
+tests have been added but not compiled or executed locally; no local build
+was performed. The offline wire/size oracle and process-ownership audit pass.
+
+The current adapter explicitly reports failed transcript status without a
+transcript artifact. Next: format-3 recording and interactor-side playback of
+persistent cases (including their CLI acceptance test), then human output and
+UI integration. Native compilation and Linux/macOS runtime verification of
+all engine and CLI cases remain required. Ordinary format-2 sessions remain
 available.
 
 ## 9b. Transcript format and playback

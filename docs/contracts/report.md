@@ -426,7 +426,10 @@ only**, first matching value:
 3. `cancelled`: the build result (or any role build result), any test
    verdict, any such class, or any
    primary coverage is cancelled (`skipped{cancelled}`,
-   `not_started{cancelled_before_start}`).
+   `not_started{cancelled_before_start}`). For a normally ended persistent
+   session, cancelled subordinate preparation is teardown: when membership
+   includes `not_run{session_ended}`, such coverage alone does not decide job
+   cancellation (§4.17.1). An affected test verdict still decides cancellation.
    3a. `submit_version_mismatch`: a `submit` job's
    version probe mismatched (submission contract §3.3). 3b.
    `submit_failed`: a `submit` job's probe or submit stage has class
@@ -2492,20 +2495,25 @@ terminal `boundary{unconsumed}` instead of S→I EOF (E §9b.1). Interactor-side
 playback starts a fresh I and closes its stdin at the boundary. Solution-side
 playback is refused because the case depends on earlier cases.
 
-**Implementation checkpoint (continuation 5):** the model, writer members,
-reader/fsck membership checks, configuration fingerprint and size accounting
-are implemented. The main engine now plans the shared execution, admits
-interactors lazily, publishes their specs/records with ordinary retention,
-and constructs per-case reports from finalized attribution. Validator
-rejection and first-case preparation failures retain their own verdicts
-without fabricated I participation. Build-cache compaction rebases the
-session's solution index. The pre-job CLI gate remains pending native Rust
-compilation/runtime checks and per-case transcripts; internal engine and
-policy regression tests have been added but not run locally. The offline
-wire/size oracle passes. Interrupted validator publication and admission/
-retention edge checks must finish before gate removal. Full CLI/fsck jobs,
-rerun membership/seeds,
-format-3 recording/playback and human/UI integration remain pending.
+**Implementation checkpoint (continuation 6):** CLI admission, shared
+execution publication and interrupted validator settlement are implemented.
+A validator cancelled during subordinate teardown keeps its physical record
+without replacing S's attributed failure with a job cancellation. Engine
+regressions cover admission cancellation, retention refusal and metadata
+credit waits. CLI acceptance tests cover the lifecycle/refusals, declared
+solutions and fsck. Persistent reruns retain original membership order and
+recorded seeds, including accepted prefixes and unstarted members; ordinary
+`tests[].rerun` describes each selected occurrence. An originally unstarted
+I generates its seed only if newly admitted. If every I was prevented, S's
+verified retained spec supplies its recorded seed. These changes add no wire
+members or sizing rows.
+
+Rust compilation and native engine/CLI verification have not been run locally
+because builds are prohibited. The offline wire/size oracle and ownership
+audit pass. Format-3 recording and interactor playback of persistent cases,
+including their CLI regression, plus human/UI integration remain pending.
+Persistent reports explicitly mark the transcript failed and retain no
+transcript artifact until recording is implemented.
 
 ## 5. Exit statuses
 
@@ -4073,7 +4081,7 @@ as applicable, plus unchanged user inputs and no out-of-tree writes.
 | N6-U01 | eager alone, multiple selectors, profile+preserved, search/shrink/case/rerun flags | usage2; correct valueless replay-binaries parsing in playback, ordinary stress syntax preserved |
 | N6-R01 | test and stress diagnostic reports/events, longest source run ids | tests empty/fact null, ordinary S execution, top replay source includes rid/irid, stress zero counters; diagnostic labels and exit semantics; replay section remains≤2KiB |
 | N6-R02 | S's build fails or S is otherwise skipped before playback admission | replay source retained; outcome, offset, expected_byte, actual_byte and termination_matches null; ordinary job status, build_failed/exit3 for build failure |
-| N7-C01 | optional bridge, checker_run1; catalog main/named checker used by enabled test vs all compare; stress main checker with no catalog tests/all compare overrides, main compare with named catalog checker; io/interactive/seed/{run}/persistent declarations | checker_run1 true catalog validation accepts used checker, rejects all compare; stress accepts main checker regardless of catalog and rejects main compare regardless of named catalog checker; supported keys validated, invalid cross-field/placeholder7; persistent presence still refused |
+| N7-C01 | optional bridge, checker_run1; catalog main/named checker used by enabled test vs all compare; stress main checker with no catalog tests/all compare overrides, main compare with named catalog checker; io/interactive/seed/{run}/persistent declarations | checker_run1 true catalog validation accepts used checker, rejects all compare; stress accepts main checker regardless of catalog and rejects main compare regardless of named catalog checker; supported keys validated, invalid cross-field/placeholder7; persistent boolean and cross-field rules validated (§4.17.1) |
 | N7-E01 | pass1 records CPF_RUN and writes scratch; pass2 checks env/cwd/stdin | 1/2 injected last, fresh process/workspace, copied immutable pass1 stdout input |
 | N7-E02 | bridge transforms data and accepts; final judge declared run1 or compare override | pass2 sees bridge stdout; checker gets original input/answer/pass2 and optional run1 only when declared |
 | N7-E03 | pass1 RE/TLE/MLE/CPU/OLE; bridge would reject; pass2 would fail | pass1 decides, later stages skipped, correct label1; separate per-pass limits |
@@ -4082,7 +4090,7 @@ as applicable, plus unchanged user inputs and no out-of-tree writes.
 | N7-ST01 | generator/validator, brute/candidate full two-pass shapes, with/without bridge/checker | ≤10 run tokens/records in exact order; CPF_RUN on passes only; brute_run2 answer, independent usage |
 | N7-ST02 | brute bridge rejects; brute bridge crashes; candidate bridge rejects | oracle_failure, judge_failure, candidate_failure respectively; no candidate after oracle failure |
 | N7-R01 | test report, stress saved pair and preserved bridge replay | passes/bridge refs/judges/stage tokens consistent, optional pass, bin/bridge; missing binary7, full pipeline replay |
-| N7-U01 | raw run/interactor-test/file-io stress/persistent session/interactor-side replay | persistent/file-I/O/raw refusals7; interactor playback supported under schema 2 (§4.17); two-pass/playback never fall back to batch/seeded rerun |
+| N7-U01 | raw run/interactor-test/file-io stress/persistent session/interactor-side replay | file-I/O/raw refusals7; persistent test sessions admitted (§4.17.1); interactor playback supported under schema 2 (§4.17); two-pass/playback never fall back to batch/seeded rerun |
 | N7-B01 | worst-shaped two-pass/output-only/playback/stress reports, maximum summaries/strings/ids | amended §3.7.2a bounds; 2×B checked before lookup/run even on hits; B_S2MiB independent of attempts |
 
 ## 10. Amendments to other documents

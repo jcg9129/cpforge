@@ -210,6 +210,9 @@ impl Fixture {
                 assert_eq!(session.verdict, r::SessionVerdict::Cancelled);
                 continue;
             }
+            if session.persistent.is_some() {
+                continue; // Persistent attribution is validated by the schema-2 reader.
+            }
             let reduced = r::interactive::reduce(
                 &session.facts,
                 r::interactive::InteractiveAuthority {
@@ -288,7 +291,7 @@ fn persistent_configuration_is_inspectable_without_admitting_a_job() {
 }
 
 #[test]
-fn persistent_command_restrictions_and_execution_guard_precede_admission() {
+fn persistent_command_restrictions_precede_admission() {
     for (args, code, message) in [
         (vec!["test", "--jobs", "2", "--json"], 2, "--jobs"),
         (
@@ -297,19 +300,21 @@ fn persistent_command_restrictions_and_execution_guard_precede_admission() {
             "solution playback is unavailable for persistent sessions: a case depends on earlier cases",
         ),
         (vec!["cmd", "each", "--json"], 7, "for_each_test"),
-        (
-            vec!["test", "--json"],
-            7,
-            "persistent session execution is not implemented yet",
-        ),
-        (
-            vec!["interactor-test"],
-            7,
-            "persistent session execution is not implemented yet",
-        ),
+        (vec!["stress", "--json"], 7, "persistent"),
     ] {
         let f = Fixture::new();
-        f.problem("interactor", "", "persistent = true");
+        f.problem(
+            "interactor",
+            if args[0] == "stress" {
+                "answer = 'none'"
+            } else {
+                ""
+            },
+            "persistent = true",
+        );
+        if args[0] == "stress" {
+            f.append("problems/A/problem.toml", "\n[stress]\ngenerator = { program = 'interactor.int' }\nbrute = { program = 'main.sol' }\n");
+        }
         f.declare(&["sol"], &[]);
         f.append(
             "cpforge.toml",
@@ -1666,3 +1671,6 @@ mod playback;
 
 #[path = "cli_interactive/interactor_playback.rs"]
 mod interactor_playback;
+
+#[path = "cli_interactive/persistent.rs"]
+mod persistent;

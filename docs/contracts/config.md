@@ -1329,17 +1329,29 @@ sessions: a case depends on earlier cases". `--jobs N` with `N > 1` is a
 usage error (2). Interactor-side playback remains eligible because each
 interactor starts fresh. `[problem] kind = "multi-case"` remains unsupported.
 
-**S2b implementation checkpoint (continuation 5):** configuration,
-restrictions, checked budgets, the Unix shared-root driver, supervised engine
-judge extraction, per-case S deltas, and schema-2 membership encoding/reading
-are implemented (execution §9a.1; report §4.17). The ordinary test engine now
-plans a shared solution, lazily admits interactors and publishes specs/records
-with retention accounting and per-case reports. Internal engine tests cover
-these paths, including validation rejection and failed preparation; they
-have not been compiled or run locally. Execution remains gated before job creation (7, "persistent session execution
-is not implemented yet"). Rust compilation/runtime verification, recorded
-membership/seeds for reruns, format-3 transcripts/playback, UI/human output
-and end-to-end CLI coverage remain pending. `false` retains fresh sessions.
+**S2b implementation checkpoint (continuation 6):** persistent test and
+interactor-test CLI admission is enabled. Shared-root execution, supervised
+APPES extraction, per-case S deltas, schema-2 membership readers/writers and
+spec/record publication are implemented. Interrupted validator preparation
+is cancelled and settled without losing its admitted run. Repeated test ids
+in one persistent membership refuse before job creation (7).
+
+Persistent `--rerun` selects the original membership in recorded order,
+including its accepted prefix and unstarted members. `--case` selects a new
+shorter session in that order. S and previously started I seeds are reused;
+an originally unstarted I generates a seed only if it starts in the new
+session. Changes to persistence or seed declarations refuse before admission.
+If validation prevented every I, the bounded, digest-verified shared S spec
+supplies S's recorded seed. A required seed whose spec is unavailable refuses
+as a workspace error (8).
+
+Engine and CLI regression tests, including fsck, are present but have not
+been compiled or executed locally; local builds remain prohibited. The offline
+wire/size oracle and process-ownership audit pass. Format-3 recording and
+interactor playback of persistent cases, human output and UI integration
+remain pending. Persistent case reports explicitly carry a failed transcript
+status and create no transcript artifacts at this checkpoint. `false`
+retains ordinary fresh sessions and format-2 playback.
 
 #### 9.1.2 Role specs and their stages
 
