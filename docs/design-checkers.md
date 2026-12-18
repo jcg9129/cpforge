@@ -870,7 +870,7 @@ changes the stored result.
 | File-based I/O, batch S (declared names in the run's own directory; `cpf test` only, not stress) | ✓ | stress | |
 | File-based I/O for S in an interactive problem | | | ✓ |
 | Output-only (captured file set, compare/checker, scoring) | ✓ (C §9.4) | | |
-| Multi-case persistent session | | configuration/refusals and budget planning implemented; shared-process coordinator pending | ✓ |
+| Multi-case persistent session | | configuration/refusals, budget planning, lifecycle state machine and boundary transport implemented (E §9a.1); OS process driver and engine integration pending | ✓ |
 | Two-pass run-twice (`CPF_RUN`, optional bridge) | ✓ test and submission artifact testing (C §9.7) | stress | raw run, interactor-test, stress until implemented |
 | Multi-party (manager + several S) | | | ✓ until designed |
 | Grader-linked, extra sources | ✓ as `batch` with file roles (`support_files`, `solution_files`, problem `entry`; configuration contract §6.2) when the local grader is one ordinary program | callbacks per language, interface-aware stubs | |

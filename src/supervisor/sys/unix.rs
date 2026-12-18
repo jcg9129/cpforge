@@ -117,6 +117,70 @@ pub(in crate::supervisor) fn input_pipe() -> io::Result<(InputEnd, tokio::net::u
     ))
 }
 
+/// A persistent case retains a second read end until I's containment is gone.
+/// Duplicating it preserves the child's blocking file status flags. Registering
+/// this duplicate with Tokio would set O_NONBLOCK on the child's read end too.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(in crate::supervisor) fn retained_input_pipe()
+-> io::Result<(InputEnd, InputEnd, tokio::net::unix::pipe::Sender)> {
+    let (input, output) = input_pipe()?;
+    let retained = input.try_clone()?;
+    Ok((input, retained, output))
+}
+
+/// Called only after I's containment has been confirmed gone. The sole parent
+/// writer is consumed here. Only now may the shared read end become nonblocking:
+/// I is gone, so this cannot change its stdin behavior. Expect EOF and at most
+/// `forwarded` bytes; a retained unexpected writer must never block the reactor
+/// or turn this bounded drain into an unlimited stream.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(in crate::supervisor) fn drain_retained_input(
+    input: InputEnd,
+    output: Option<tokio::net::unix::pipe::Sender>,
+    forwarded: u64,
+) -> io::Result<u64> {
+    drop(output);
+    // SAFETY: input is a live owned read end; no process in I's containment
+    // remains to observe this change to its shared file status flags.
+    let flags = unsafe { libc::fcntl(input.as_raw_fd(), libc::F_GETFL) };
+    if flags == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the live descriptor is owned here; preserve all other flags.
+    if unsafe { libc::fcntl(input.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut bytes = 0_u64;
+    loop {
+        let length = forwarded
+            .saturating_sub(bytes)
+            .saturating_add(1)
+            .min(buffer.len() as u64) as usize;
+        // SAFETY: input is a live, nonblocking owned read end; buffer is
+        // writable for length bytes. The parent writer was just closed.
+        let count = unsafe { libc::read(input.as_raw_fd(), buffer.as_mut_ptr().cast(), length) };
+        if count == 0 {
+            return Ok(bytes);
+        }
+        if count < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        bytes = bytes
+            .checked_add(count as u64)
+            .ok_or_else(|| io::Error::other("persistent unread byte count overflow"))?;
+        if bytes > forwarded {
+            return Err(io::Error::other(
+                "persistent unread pipe exceeds forwarded bytes",
+            ));
+        }
+    }
+}
+
 /// Both dialogue ends belong to children; neither end is nonblocking.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(in crate::supervisor) fn direct_pipe() -> io::Result<(InputEnd, Writer)> {
@@ -199,5 +263,50 @@ mod tests {
             assert_ne!(descriptor_flags & libc::FD_CLOEXEC, 0);
             assert_eq!(status_flags & libc::O_NONBLOCK, 0);
         }
+    }
+
+    #[test]
+    fn retained_input_keeps_the_child_blocking_and_counts_unread_bytes() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (input, retained, output) = retained_input_pipe().unwrap();
+                for fd in [&input, &retained] {
+                    // SAFETY: both descriptors remain owned during the checks.
+                    let descriptor_flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+                    // SAFETY: F_GETFL only reads live descriptor status flags.
+                    let status_flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+                    assert_ne!(descriptor_flags, -1);
+                    assert_ne!(status_flags, -1);
+                    assert_ne!(descriptor_flags & libc::FD_CLOEXEC, 0);
+                    assert_eq!(status_flags & libc::O_NONBLOCK, 0);
+                }
+                output.writable().await.unwrap();
+                assert_eq!(output.try_write(b"unread").unwrap(), 6);
+                drop(input);
+                assert_eq!(drain_retained_input(retained, Some(output), 6).unwrap(), 6);
+            });
+    }
+
+    #[test]
+    fn retained_input_drain_refuses_a_lingering_writer_without_blocking() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (input, retained, output) = retained_input_pipe().unwrap();
+                // SAFETY: output is live; fcntl returns a new CLOEXEC descriptor.
+                let duplicate =
+                    unsafe { libc::fcntl(output.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+                assert!(duplicate >= 0);
+                // SAFETY: the successful duplication is a new uniquely owned fd.
+                let _lingering = unsafe { OwnedFd::from_raw_fd(duplicate) };
+                drop(input);
+                let error = drain_retained_input(retained, Some(output), 0).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+            });
     }
 }

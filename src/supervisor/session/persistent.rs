@@ -1,9 +1,23 @@
-//! Read-only budget planning for a solution shared by several interactors.
+//! Supervisor support for a solution shared by several interactors.
 //!
-//! This does not start processes. The coordinator must still enforce each
-//! case's wall deadline while its interactor runs, and retain the configured
-//! memory limit over the solution's whole-session peak.
+//! Budget planning is portable and read-only. The Unix transport retains S's
+//! endpoints across case boundaries; process ownership and judging remain the
+//! responsibility of the coordinator. Persistent job admission stays gated
+//! until that coordinator and the engine's publication protocol are connected.
 use std::fmt;
+
+mod lifecycle;
+pub use lifecycle::{CaseDisposition, CaseState, Coordinator, EndReason, State, TransitionError};
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "S2b process coordinator integration is still gated"
+    )
+)]
+mod transport;
 
 const DIALOGUE_CAP: u64 = 64 * 1024 * 1024;
 

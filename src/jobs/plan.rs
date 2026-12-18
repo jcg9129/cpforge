@@ -157,8 +157,9 @@ pub fn validate_test_plan(
     hooks: usize,
     output_file: bool,
 ) -> Result<PlanBounds, PlanError> {
-    // S2b declarations are accepted independently of the supervisor/engine work.
-    // Never let a persistent declaration silently launch one solution per test.
+    // S2b lifecycle/transport components exist, but the shared-root process
+    // driver and engine publication are not connected. Keep admission closed:
+    // a persistent declaration must never launch one solution per test.
     if check.is_some_and(CheckConfig::persistent) {
         let settings = check
             .and_then(|c| c.interactive.as_ref())

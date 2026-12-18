@@ -75,6 +75,8 @@ pub(super) struct Relay {
     cap: u64,
     bytes: usize,
     records: usize,
+    keep_destination_at_eof: bool,
+    discard: bool,
     pub stats: RelayStatistics,
     pub exceeded: bool,
     pub error: Option<String>,
@@ -106,6 +108,8 @@ impl Relay {
             cap,
             bytes,
             records,
+            keep_destination_at_eof: false,
+            discard: false,
             stats: RelayStatistics {
                 transitions: vec![RelayState::Open],
                 ..RelayStatistics::default()
@@ -113,6 +117,29 @@ impl Relay {
             exceeded: false,
             error: None,
         }
+    }
+    /// Persistent I→S EOF ends a case, but must not end S's input stream.
+    pub fn keep_destination_at_eof(&mut self) {
+        self.keep_destination_at_eof = true;
+    }
+
+    /// Stop delivery immediately at I's root exit. Keep reading S throughout
+    /// containment cleanup and the boundary window, counting every read byte.
+    /// The caller retains the writer until the unread input pipe can be drained.
+    pub fn begin_boundary(&mut self) -> Option<Sender> {
+        self.discard = true;
+        self.queue.clear();
+        self.prefix = 0;
+        self.stats.bytes_queued_at_end = 0;
+        self.destination.take()
+    }
+
+    /// Move persistent endpoints into the next case without closing them or
+    /// carrying offsets, queues, counters or timestamps across the boundary.
+    pub fn into_parts(mut self) -> (Option<ParentReader>, Option<Sender>, RelayStatistics) {
+        let source = self.source.take();
+        let destination = self.destination.take();
+        (source, destination, self.finish())
     }
     /// This future stays alive while the coordinator waits on unrelated events.
     /// The session owns an abort-on-drop task guard for these endpoints.
@@ -178,15 +205,25 @@ impl Relay {
         self.stats
     }
     pub async fn step(&mut self) {
+        self.step_inner(None).await;
+    }
+    /// Persistent boundary reads stop at the cutoff even if readiness and the
+    /// timer become observable together, or a coarse timer tick arrives late.
+    pub async fn step_before(&mut self, deadline: Instant) {
+        self.step_inner(Some(deadline)).await;
+    }
+    async fn step_inner(&mut self, deadline: Option<Instant>) {
         if self.done() {
             std::future::pending::<()>().await;
         }
         if self.source.is_none() && self.queue.is_empty() {
-            self.close_destination(if self.stats.source_eof {
-                "eof"
-            } else {
-                "teardown"
-            });
+            if !self.keep_destination_at_eof || !self.stats.source_eof {
+                self.close_destination(if self.stats.source_eof {
+                    "eof"
+                } else {
+                    "teardown"
+                });
+            }
             self.transition(if self.stats.source_eof {
                 RelayState::HalfClosed
             } else {
@@ -198,7 +235,9 @@ impl Relay {
         // Beyond the cap no queue space is needed: keep consuming through EOF.
         let remaining = self.cap.saturating_sub(self.stats.bytes_read);
         let can_read = self.source.is_some()
-            && (remaining == 0 || (available > 0 && self.queue.len() < self.records));
+            && (self.discard
+                || remaining == 0
+                || (available > 0 && self.queue.len() < self.records));
         let length = if remaining == 0 && !self.exceeded {
             1
         } else if remaining == 0 {
@@ -220,6 +259,9 @@ impl Relay {
             result = async { self.source.as_ref().expect("read enabled").readable().await }, if can_read => Progress::Readable(result),
             else => { std::future::pending::<()>().await; unreachable!() }
         };
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return;
+        }
         let result = match progress {
             Progress::Writable(Ok(())) => {
                 self.try_forward();
@@ -260,7 +302,7 @@ impl Relay {
                 let forwarded = n.min(remaining.min(n as u64) as usize);
                 self.stats.bytes_read += n as u64;
                 self.stats.discarded_over_cap += (n - forwarded) as u64;
-                if forwarded > 0 {
+                if forwarded > 0 && !self.discard {
                     self.stats.bytes_queued_at_end += forwarded as u64;
                     self.queue.push_back(self.buffer[..forwarded].into());
                 }

@@ -2456,6 +2456,88 @@ provisional items of earlier versions:
   without claiming causality or an exact exit order; verdicts are derived
   only by the reducer of report contract §2.12.
 
+### 9a.1 Persistent session lifecycle
+
+With `[check.interactive] persistent = true`, the selected ordered membership
+is one session: S starts once, in its own run directory with one immutable
+specification. Each case k starts a fresh interactor Ik in a separate run
+directory, with Tk's arguments `<input> <tout> <answer> [<report> -appes]`.
+S stdout goes to Ik stdin; Ik stdout goes to S stdin. S stdin is the
+concatenation of the interactors' output. Ik output EOF never closes S stdin.
+An empty membership starts no solution. Persistence requires relay mode and
+interactor-only checking; the configuration and command restrictions are C
+§9.1.1 and §9.7.
+
+The session moves through **starting → case(k) → boundary(k) → … →
+finalizing**. At Ik root exit the coordinator stops S→Ik delivery immediately.
+It retains a read end of Ik's stdin, waits for Ik's process group/containment
+to be confirmed gone, killing descendants under the interactor allowance,
+and delivers Ik's remaining output queue to S. S is untouched by this cleanup.
+Cleanup and flushing are bounded by the interactor allowance, while S keeps
+running and its output is read and counted. Unconfirmed cleanup or failed
+delivery follows the existing infrastructure/solution-evidence rules and
+cannot admit the next case.
+
+After containment and queued I→S delivery are complete, drain S→I for 50 ms.
+Read S output without delivering it to the old interactor. **Unconsumed** is
+all S bytes read but not delivered during the case/boundary, including the
+queued suffix discarded at root exit and bytes over the output cap, plus
+delivered bytes left unread in Ik's stdin pipe after containment cleanup.
+Count each byte once. A positive count makes Tk `wrong_answer`, with message
+`solution wrote N bytes after the case ended`, even if Ik accepted. Existing
+cancellation and infrastructure precedence still applies. Readiness at or
+after the drain cutoff must leave the bytes in S's pipe for the next case;
+timer granularity must not extend the window. The next case gets new queues,
+offsets, counters and timestamps while retaining S's endpoints.
+
+Tk's ordinary verdict uses Ik's exit and APPES through `interactive_v7`.
+S crash, limit or idle evidence observed in case(k), boundary(k), or the last
+case's finalization belongs to Tk and replaces accepted Ik authority.
+Rejected authority survives S teardown. A verdict is provisional until the
+next interactor starts or the session finishes, including while preparing
+the next interactor. Reconcile S readiness, cancellation and infrastructure
+before committing that next start. Finalized earlier cases never acquire
+later failures. At the first non-accepted case, close S stdin, stop S through
+the existing peer-allowance teardown, and leave later members
+`not_run{session_ended}`. Cancellation or infrastructure changes the active
+case and leaves unstarted members `not_run{admission_closed}`. After a clean
+last accepted boundary, close S stdin; S must exit 0 within the peer allowance
+or the last case acquires S's failure.
+
+S wall time is charged separately for each case, from Ik start to Ik root
+exit. Boundary and finalization time are not charged to the next case.
+The whole-session wall cap is the sum of those per-case deadlines plus
+n times the interactor allowance plus 1 s. The S CPU budget is the sum of
+per-case CPU limits (unlimited if any is unlimited). S's memory limit applies
+to its whole-session peak. Its stdout/stderr caps sum the per-case caps and
+are clamped to the 64 MiB dialogue cap. Every intermediate sum/product is
+checked before clamping; overflow refuses planning (7). The interactor
+allowance and idle watchdog restart for each case. S keeps one session seed;
+each interactor gets its own seed. Reruns preserve recorded membership order
+and seeds; a selector creates a new shorter session.
+
+**Implementation checkpoint (S2b continuation 2):** budget planning,
+the portable `persistent::Coordinator` state machine, and the Unix
+case-boundary transport are implemented. The transport owns endpoints and
+bounded relay queues without background tasks. It exposes separate root-exit,
+confirmed-containment, flushing and drain transitions; the process driver
+must continue polling it during cleanup and enforce the allowance.
+The retained child read end stays blocking while I runs, and close-on-exec.
+Only after confirmed containment and closing its sole parent writer does it
+become nonblocking for the final bounded drain. A lingering writer or more
+unread bytes than were forwarded is an error, never a blocking reactor read.
+
+The OS process driver, per-case supervision and engine publication are not
+connected yet, and persistent execution still refuses before job creation.
+The lifecycle unit tests cover attribution/admission, and transport unit
+tests cover endpoint reuse, unread/queued bytes, cutoff ordering, aggregate
+stdout caps and cancellation-safe polling. These are component tests, not
+end-to-end persistent job tests. Shared execution/report/fsck members,
+seed/rerun integration, format-3 transcripts/playback, UI/human output and
+their remaining contracts and end-to-end coverage are still pending. The
+planning gate must remain until those execution/report paths can publish a
+consistent job. Ordinary format-2 pair sessions are unchanged.
+
 ## 9b. Transcript format and playback
 
 ### 9b.1 Ordered transport records

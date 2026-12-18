@@ -23,6 +23,8 @@ pub(super) use linux::{
 pub(super) use unix::direct_pipe;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) use unix::{InputEnd, console_write, input_pipe};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(in crate::supervisor) use unix::{drain_retained_input, retained_input_pipe};
 
 mod capture_file;
 pub(super) use capture_file::CaptureFile;
