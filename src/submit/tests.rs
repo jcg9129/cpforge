@@ -317,3 +317,16 @@ fn timus_submit_urls_validate_archive_numbers() {
         assert!(submit_url(identity, None).is_none());
     }
 }
+
+#[test]
+fn qoj_submit_uses_the_canonical_problem_page() {
+    for n in ["1", "9999999"] {
+        assert_eq!(
+            submit_url(&format!("qoj:{n}"), None),
+            Some(format!("https://qoj.ac/problem/{n}"))
+        );
+    }
+    for n in ["0", "01", "12345678", ""] {
+        assert_eq!(submit_url(&format!("qoj:{n}"), None), None);
+    }
+}

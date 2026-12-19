@@ -93,38 +93,38 @@ fn redirects_validate_authority_identity_and_hop_bound() {
         ("//u@cses.fi/a", "redirect_userinfo"),
     ] {
         assert_eq!(
-            redirect_url(&url, &location(&[value]), 0, &Identity)
+            redirect_url(&url, 302, &location(&[value]), 0, &Identity)
                 .unwrap_err()
                 .reason,
             reason
         );
     }
     assert_eq!(
-        redirect_url(&url, &location(&["/login"]), 0, &Identity)
+        redirect_url(&url, 302, &location(&["/login"]), 0, &Identity)
             .unwrap_err()
             .class,
         "auth_required"
     );
     assert_eq!(
-        redirect_url(&url, &location(&["/other-task"]), 0, &Identity)
+        redirect_url(&url, 302, &location(&["/other-task"]), 0, &Identity)
             .unwrap_err()
             .reason,
         "redirect"
     );
     for values in [vec![], vec![""], vec!["/a", "/b"]] {
         assert_eq!(
-            redirect_url(&url, &location(&values), 0, &Identity)
+            redirect_url(&url, 302, &location(&values), 0, &Identity)
                 .unwrap_err()
                 .reason,
             "protocol"
         );
     }
     assert_eq!(
-        redirect_url(&url, &location(&["../task/1"]), 4, &Identity).unwrap(),
+        redirect_url(&url, 302, &location(&["../task/1"]), 4, &Identity).unwrap(),
         url
     );
     assert_eq!(
-        redirect_url(&url, &location(&["/task/1"]), 5, &Identity)
+        redirect_url(&url, 302, &location(&["/task/1"]), 5, &Identity)
             .unwrap_err()
             .reason,
         "too_many_redirects"
@@ -232,6 +232,10 @@ async fn replay_receives_and_decodes_after_the_attempt_deadline() {
             &cancel,
             &timing,
             &mut wire_bytes,
+            (
+                super::super::body::WIRE_CAP,
+                super::super::body::DECODED_CAP,
+            ),
         )
         .await
         .unwrap();
@@ -251,6 +255,10 @@ async fn replay_receives_and_decodes_after_the_attempt_deadline() {
                 &cancel,
                 &timing,
                 &mut wire_bytes,
+                (
+                    super::super::body::WIRE_CAP,
+                    super::super::body::DECODED_CAP
+                ),
             )
             .await
             .unwrap_err()
@@ -267,6 +275,10 @@ async fn replay_receives_and_decodes_after_the_attempt_deadline() {
                 &cancel,
                 &timing,
                 &mut wire_bytes,
+                (
+                    super::super::body::WIRE_CAP,
+                    super::super::body::DECODED_CAP
+                ),
             )
             .await
             .unwrap_err()

@@ -77,13 +77,14 @@ pub struct BodyDecoder {
     decoded: Vec<u8>,
     failed: bool,
     decoded_limit: usize,
+    wire_limit: usize,
     prefix: bool,
 }
 
 impl BodyDecoder {
     /// Reject an oversized Content-Length before accepting body bytes.
     pub fn new(encoding: Encoding, content_length: Option<u64>) -> Result<Self, BodyError> {
-        Self::bounded(encoding, content_length, DECODED_CAP, false)
+        Self::with_limits(encoding, content_length, WIRE_CAP, DECODED_CAP)
     }
 
     /// Decode a non-200 response only up to its classification prefix. A full
@@ -92,16 +93,26 @@ impl BodyDecoder {
         encoding: Encoding,
         content_length: Option<u64>,
     ) -> Result<Self, BodyError> {
-        Self::bounded(encoding, content_length, ERROR_BODY_CAP, true)
+        Self::bounded(encoding, content_length, WIRE_CAP, ERROR_BODY_CAP, true)
+    }
+
+    pub fn with_limits(
+        encoding: Encoding,
+        content_length: Option<u64>,
+        wire_limit: usize,
+        decoded_limit: usize,
+    ) -> Result<Self, BodyError> {
+        Self::bounded(encoding, content_length, wire_limit, decoded_limit, false)
     }
 
     fn bounded(
         encoding: Encoding,
         content_length: Option<u64>,
+        wire_limit: usize,
         decoded_limit: usize,
         prefix: bool,
     ) -> Result<Self, BodyError> {
-        if content_length.is_some_and(|length| length > WIRE_CAP as u64) {
+        if content_length.is_some_and(|length| length > wire_limit as u64) {
             return Err(BodyError::TooLargeWire);
         }
         Ok(Self {
@@ -110,6 +121,7 @@ impl BodyDecoder {
             decoded: Vec::new(),
             failed: false,
             decoded_limit,
+            wire_limit,
             prefix,
         })
     }
@@ -140,7 +152,7 @@ impl BodyDecoder {
 
     /// Maximum next transport read, including the single overflow probe byte.
     pub fn read_limit(&self) -> usize {
-        WIRE_STEP.min(WIRE_CAP.saturating_sub(self.wire_bytes) + 1)
+        WIRE_STEP.min(self.wire_limit.saturating_sub(self.wire_bytes) + 1)
     }
 
     fn push_inner(
@@ -154,8 +166,8 @@ impl BodyDecoder {
         let mut output = [0; OUTPUT_STEP];
         for mut input in input.chunks(WIRE_STEP) {
             check_deadline()?;
-            if input.len() > WIRE_CAP - self.wire_bytes {
-                self.wire_bytes = WIRE_CAP + 1;
+            if input.len() > self.wire_limit - self.wire_bytes {
+                self.wire_bytes = self.wire_limit + 1;
                 return Err(BodyError::TooLargeWire);
             }
             self.wire_bytes += input.len();

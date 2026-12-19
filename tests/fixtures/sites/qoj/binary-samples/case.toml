@@ -1,0 +1,28 @@
+adapter = "qoj"
+input = "https://qoj.ac/problem/1"
+selection = "problem"
+expect = {identity = "qoj:1", url = "https://qoj.ac/problem/1", title = "Archive Sum", kind = "batch", limits = {time_ms = 1000, memory_bytes = 268435456}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input_len = 4, input_sha256 = "6375a1044d294c4efc761ce86b9c48d451d11bcf9ef4b586f56d833edb18f6da", answer_len = 1, answer_sha256 = "aa687b58b0e73e2e383f8c500d75b591e188efe0168b3ffbcd3771caaa6dd4c7"}]}
+
+[[exchange]]
+url = "https://qoj.ac/problem/1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://qoj.ac/download.php?type=problem&id=1"
+conditional = false
+status = 302
+headers = [["Location", "https://qoj.ac/cached-downloads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]]
+body = "body-1.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://qoj.ac/cached-downloads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/zip"]]
+body = "body-2.bin"
+body_encoding = "identity"

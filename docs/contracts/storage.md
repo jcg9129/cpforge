@@ -173,7 +173,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `qoj`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -188,6 +188,9 @@ native error, never treated as success.
   `dmoj:ccc24s1` has key `dmoj-ccc24s1` and site location
   `problems/dmoj/ccc24s1` (flat `problems/dmoj-ccc24s1`). DMOJ has no
   contest identities.
+  QOJ problem natives match `[1-9][0-9]{0,6}`; `qoj:1` has key `qoj-1`,
+  site location `problems/qoj/1` and flat location `problems/qoj-1`. No
+  contest identity or bulk selection (sites §8.13).
   Timus problem natives match `[1-9][0-9]{3}` (1000–9999); `timus:1000`
   has key `timus-1000`, site location `problems/timus/1000` and flat location
   `problems/timus-1000`. Timus has no contest identity or bulk selection.

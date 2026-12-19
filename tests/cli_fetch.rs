@@ -2,6 +2,8 @@
 #![cfg(feature = "http-test-hooks")]
 #[path = "cli_fetch/librarychecker.rs"]
 mod librarychecker;
+#[path = "cli_fetch/qoj.rs"]
+mod qoj;
 #[allow(dead_code)]
 mod storage_support;
 use serde_json::{Value, json};

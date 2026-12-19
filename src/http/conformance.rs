@@ -303,6 +303,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Yukicoder,
         Host::Dmoj,
         Host::Timus,
+        Host::Qoj,
     ] {
         let server = Server::start(vec![Reply::new(302).header("Location", "/other-task")]).await;
         let mut fixture = Fixture::new(server.address);

@@ -33,6 +33,7 @@ Early development. The following commands are implemented:
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
+  QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),
   Library Checker (official REST API and public bucket),
   safe refetching, offline HTTP cache, JSON
   output and history. Library Checker also downloads `checker.cpp` and
@@ -80,7 +81,7 @@ submission artifacts are tested in sessions with the interactor.
 CSES collections and login-only contests are not supported. Codeforces is
 best effort: public HTML only, no cookies or API. For blocked pages or gym
 statements available only as attachments, add samples with `cpf test add`;
-attachments are never downloaded or parsed.
+Codeforces attachments are never downloaded or parsed.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own
 programs; it is not a security sandbox. See the [roadmap](ROADMAP.md) for
@@ -105,7 +106,7 @@ for workflow validation.
 
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
-and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus and Library Checker (eight wire hosts)
+and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, QOJ and Library Checker (nine wire hosts)
 into a temporary workspace with fresh permits. It requires recognized pages, parsed
 sample pairs, at least one live request per host and at most 20 wire requests
 in the transport log, including redirects and retries. Its single `live-smoke`

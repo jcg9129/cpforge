@@ -1,0 +1,12 @@
+adapter = "qoj"
+input = "https://qoj.ac/problem/1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "kind"}
+
+[[exchange]]
+url = "https://qoj.ac/problem/1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.bin"
+body_encoding = "identity"

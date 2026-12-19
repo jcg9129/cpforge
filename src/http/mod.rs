@@ -63,6 +63,16 @@ impl Failure {
                 "; the statement is only an attachment; add the tests manually (cpf test add)",
             );
         }
+        if self.class == "unsupported" && self.reason == "attachment_too_large" {
+            message.push_str(
+                "; the samples archive is too large; add the tests manually (cpf test add)",
+            );
+        }
+        if self.class == "unsupported" && self.reason == "sample_too_large" {
+            message.push_str(
+                "; a sample in the archive is too large; add the tests manually (cpf test add)",
+            );
+        }
         if self.class == "cancelled" {
             crate::error::Error::Cancelled(message)
         } else {

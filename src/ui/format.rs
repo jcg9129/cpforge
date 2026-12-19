@@ -140,6 +140,7 @@ pub fn name(name: &str) -> String {
         "dmoj:",
         "timus:",
         "librarychecker:",
+        "qoj:",
     ]
     .into_iter()
     .find_map(|prefix| name.strip_prefix(prefix))

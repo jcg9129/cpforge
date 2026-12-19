@@ -222,6 +222,8 @@ async fn case(path: &Path, scratch: &Path) {
                     } else {
                         assert!(got.parsed.checker.is_none());
                     }
+                } else if p.identity.site().as_str() == "qoj" {
+                    envelope(expected, &got, &p.url, &first_response);
                 } else {
                     envelope(expected, &got, &p.url, &final_response);
                 }
@@ -339,6 +341,7 @@ async fn case(path: &Path, scratch: &Path) {
             "yukicoder" => Host::Yukicoder,
             "dmoj" => Host::Dmoj,
             "timus" => Host::Timus,
+            "qoj" => Host::Qoj,
             "librarychecker" => {
                 if final_response
                     .as_ref()
@@ -442,6 +445,7 @@ fn sites_private() {
         "dmoj",
         "timus",
         "librarychecker",
+        "qoj",
     ] {
         let directory = root.join(adapter);
         if !directory.exists() {
@@ -496,6 +500,7 @@ async fn synthetic_replay_cases() {
         "dmoj",
         "timus",
         "librarychecker",
+        "qoj",
     ] {
         for entry in fs::read_dir(root.join(adapter)).unwrap() {
             cases.push(entry.unwrap().path());
@@ -530,6 +535,7 @@ fn private_harness_with_synthetic_cases() {
         ("dmoj", "ordinary"),
         ("timus", "ordinary"),
         ("librarychecker", "ordinary"),
+        ("qoj", "ordinary"),
     ] {
         let target = root.join(adapter).join(name);
         fs::create_dir_all(&target).unwrap();
@@ -566,7 +572,7 @@ fn private_harness_with_synthetic_cases() {
     assert!(!count.exists());
     let success = run(true);
     assert!(success.status.success(), "synthetic private corpus failed");
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 8\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 9\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

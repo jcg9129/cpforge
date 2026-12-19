@@ -56,6 +56,7 @@ Also implemented:
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
+  QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),
   and Library Checker (official REST API and public bucket),
   with offline HTTP caching, JSON
   output, history and status. Per-host request spacing and cooldowns are shared across `cpf`
@@ -99,7 +100,8 @@ No release date is set.
 
 ## After that
 
-- More site adapters as parser fixtures allow: Szkopuł, UOJ, QOJ,
+- QOJ contests, bulk selection and multi-file submissions remain future work.
+- More site adapters as parser fixtures allow: Szkopuł, UOJ,
   Project Euler.
 - DMOJ real-page fixtures (current coverage follows the open-source templates;
   real pages returned a Cloudflare challenge).

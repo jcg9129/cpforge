@@ -452,6 +452,24 @@ class BuilderTests(TemporaryTest):
                              (public / body).read_bytes())
         self.assertEqual(files["librarychecker/ordinary/body-3.bin"], b"3")
 
+    def test_qoj_zip_and_page_round_trip_without_byte_changes(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "qoj" / "ordinary"
+        case = source / "qoj" / "ordinary"
+        shutil.copytree(public, case)
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES.replace(
+            b"https://atcoder.jp/contests/abc400/tasks/abc400_a",
+            b"https://qoj.ac/problem/1"))
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        record = fixtures.parse_toml(files["qoj/ordinary/case.toml"])
+        self.assertEqual(len(record["exchange"]), 3)
+        for exchange in record["exchange"]:
+            body = exchange["body"]
+            self.assertEqual(files[f"qoj/ordinary/{body}"], (public / body).read_bytes())
+        self.assertTrue(files["qoj/ordinary/body-2.bin"].startswith(b"PK\x03\x04"))
+
     def test_deterministic_ustar_manifest_and_skipped_notes(self):
         source, case = self.source()
         (source / "tools").mkdir()

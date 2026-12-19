@@ -1,0 +1,20 @@
+adapter = "qoj"
+input = "https://qoj.ac/problem/1"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "redirect"}
+
+[[exchange]]
+url = "https://qoj.ac/problem/1"
+conditional = false
+status = 200
+headers = []
+body = "body-0.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://qoj.ac/download.php?type=problem&id=1"
+conditional = false
+status = 302
+headers = [["Location", "https://elsewhere.invalid/asset"]]
+body = "body-1.bin"
+body_encoding = "identity"

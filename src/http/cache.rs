@@ -4,7 +4,6 @@
 //! example `unrecognized` in the adapter parser). Cache I/O never fails a fetch.
 use super::{
     Failure,
-    body::DECODED_CAP,
     dispatcher::{Conditional, Dispatcher, Policy, Response, initial_url},
     permit::Host,
 };
@@ -98,7 +97,7 @@ impl CachedDispatcher {
         if cancel.is_cancelled() {
             return Err(Failure::cancelled());
         }
-        let cached = self.read(url).filter(|(meta, _)| {
+        let cached = self.read(url, policy.body_limits().1).filter(|(meta, _)| {
             initial_url(host, &meta.final_url)
                 .and_then(|target| policy.redirect(&target))
                 .is_ok()
@@ -195,7 +194,7 @@ impl CachedDispatcher {
         self.last_provenance = crate::sites::provenance(url, &response).ok();
         Ok(response)
     }
-    fn read(&self, url: &str) -> Option<(Metadata, Vec<u8>)> {
+    fn read(&self, url: &str, decoded_cap: usize) -> Option<(Metadata, Vec<u8>)> {
         let mut file = disk::read(&self.workspace, &self.entry_path(url)).ok()?;
         let mut length = [0; 4];
         file.read_exact(&mut length).ok()?;
@@ -206,7 +205,7 @@ impl CachedDispatcher {
         let mut header = vec![0; length];
         file.read_exact(&mut header).ok()?;
         let meta = Metadata::parse(std::str::from_utf8(&header).ok()?)?;
-        if meta.url != url || meta.body_len > DECODED_CAP {
+        if meta.url != url || meta.body_len > decoded_cap {
             return None;
         }
         let mut body = vec![0; meta.body_len];
