@@ -1,7 +1,7 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, projecteuler,
-    timus, yukicoder,
+    qoj, timus, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
@@ -85,6 +85,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         return yukicoder::resolve(&parts);
     }
     match (url.host_str(), parts.as_slice()) {
+        (Some("qoj.ac"), ["", "problem", n]) => {
+            problem("qoj", n, format!("https://qoj.ac/problem/{n}"), None)
+        }
         (Some("dmoj.ca"), ["", "problem", code]) => problem(
             "dmoj",
             code,
@@ -325,6 +328,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "dmoj" => Host::Dmoj,
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
             Self::Problem(p) if p.identity.site().as_str() == "projecteuler" => Host::ProjectEuler,
+            Self::Problem(p) if p.identity.site().as_str() == "qoj" => Host::Qoj,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -351,6 +355,9 @@ impl Page<'_> {
             if self.host() == Host::ProjectEuler {
                 return projecteuler::recognize(doc, p.identity.native());
             }
+        }
+        if self.host() == Host::Qoj {
+            return qoj::recognize(doc);
         }
         if self.host() == Host::Timus {
             return timus::recognize(doc);
@@ -437,7 +444,7 @@ pub(crate) fn provenance(url: &str, response: &Response) -> Result<Provenance, F
         from_cache: response.from_cache,
     })
 }
-async fn page(
+pub(crate) async fn page(
     http: &mut CachedDispatcher,
     page: &Page<'_>,
     cancel: &CancelToken,
@@ -455,6 +462,9 @@ pub async fn fetch_problem(
     language: atcoder::Language,
     cancel: &CancelToken,
 ) -> Result<Fetched<Box<ParsedProblem>>, Failure> {
+    if reference.identity.site().as_str() == "qoj" {
+        return qoj::fetch(http, reference, cancel).await;
+    }
     if reference.identity.site().as_str() == "librarychecker" {
         return super::librarychecker::fetch(http, reference, cancel).await;
     }

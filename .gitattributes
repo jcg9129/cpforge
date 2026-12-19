@@ -12,3 +12,5 @@ src/report/wire/fixtures/playback_vectors.jsonl -text
 tests/fixtures/sites/librarychecker/** -text
 # Timus sample normalization fixture contains literal CR bytes.
 tests/fixtures/sites/timus/canonical-bytes/body-0.html -text
+# QOJ archive and replay bodies preserve exact bytes, including CR.
+tests/fixtures/sites/qoj/** -text

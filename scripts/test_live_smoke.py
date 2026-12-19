@@ -82,13 +82,13 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses, kattis, yukicoder, dmoj, timus, librarychecker, projecteuler = smoke.PROBLEMS
+        atcoder, cses, kattis, yukicoder, dmoj, timus, qoj, librarychecker, projecteuler = smoke.PROBLEMS
         counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
-                            record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(dmoj), record(timus), record(librarychecker),
+                            record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(dmoj), record(timus), record(qoj), record(qoj, status=302), record(qoj, hop=1), record(librarychecker),
                             record(librarychecker, host="storage.googleapis.com"), record(projecteuler)])
-        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1, dmoj.host: 1, timus.host: 1,
+        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1, dmoj.host: 1, timus.host: 1, qoj.host: 3,
                                   librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 9)
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 10)
 
     def test_budget_boundary_is_20_including_failed_wire_requests(self):
         lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 20

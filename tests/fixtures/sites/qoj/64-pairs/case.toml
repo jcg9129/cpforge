@@ -1,0 +1,28 @@
+adapter = "qoj"
+input = "https://qoj.ac/problem/1"
+selection = "problem"
+expect = {identity = "qoj:1", url = "https://qoj.ac/problem/1", title = "Archive Sum", kind = "batch", limits = {time_ms = 1000, memory_bytes = 268435456}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "0", answer = "0"}, {input = "1", answer = "2"}, {input = "2", answer = "4"}, {input = "3", answer = "6"}, {input = "4", answer = "8"}, {input = "5", answer = "10"}, {input = "6", answer = "12"}, {input = "7", answer = "14"}, {input = "8", answer = "16"}, {input = "9", answer = "18"}, {input = "10", answer = "20"}, {input = "11", answer = "22"}, {input = "12", answer = "24"}, {input = "13", answer = "26"}, {input = "14", answer = "28"}, {input = "15", answer = "30"}, {input = "16", answer = "32"}, {input = "17", answer = "34"}, {input = "18", answer = "36"}, {input = "19", answer = "38"}, {input = "20", answer = "40"}, {input = "21", answer = "42"}, {input = "22", answer = "44"}, {input = "23", answer = "46"}, {input = "24", answer = "48"}, {input = "25", answer = "50"}, {input = "26", answer = "52"}, {input = "27", answer = "54"}, {input = "28", answer = "56"}, {input = "29", answer = "58"}, {input = "30", answer = "60"}, {input = "31", answer = "62"}, {input = "32", answer = "64"}, {input = "33", answer = "66"}, {input = "34", answer = "68"}, {input = "35", answer = "70"}, {input = "36", answer = "72"}, {input = "37", answer = "74"}, {input = "38", answer = "76"}, {input = "39", answer = "78"}, {input = "40", answer = "80"}, {input = "41", answer = "82"}, {input = "42", answer = "84"}, {input = "43", answer = "86"}, {input = "44", answer = "88"}, {input = "45", answer = "90"}, {input = "46", answer = "92"}, {input = "47", answer = "94"}, {input = "48", answer = "96"}, {input = "49", answer = "98"}, {input = "50", answer = "100"}, {input = "51", answer = "102"}, {input = "52", answer = "104"}, {input = "53", answer = "106"}, {input = "54", answer = "108"}, {input = "55", answer = "110"}, {input = "56", answer = "112"}, {input = "57", answer = "114"}, {input = "58", answer = "116"}, {input = "59", answer = "118"}, {input = "60", answer = "120"}, {input = "61", answer = "122"}, {input = "62", answer = "124"}, {input = "63", answer = "126"}]}
+
+[[exchange]]
+url = "https://qoj.ac/problem/1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://qoj.ac/download.php?type=problem&id=1"
+conditional = false
+status = 302
+headers = [["Location", "https://qoj.ac/cached-downloads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]]
+body = "body-1.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://qoj.ac/cached-downloads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/zip"]]
+body = "body-2.bin"
+body_encoding = "identity"

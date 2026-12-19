@@ -21,6 +21,16 @@ use tokio::time::Instant;
 pub trait Policy {
     fn redirect(&self, target: &Url) -> Result<(), Failure>;
     fn body(&self, status: u16, headers: &HeaderMap, body: &[u8]) -> Result<(), Failure>;
+    /// Adapt transport refusals before cache eviction and adapter reporting.
+    fn failure(&self, error: Failure) -> Failure {
+        error
+    }
+    fn body_limits(&self) -> (usize, usize) {
+        (super::body::WIRE_CAP, super::body::DECODED_CAP)
+    }
+    fn redirect_response(&self, _: u16, _: u32, target: &Url) -> Result<(), Failure> {
+        self.redirect(target)
+    }
     fn follows_redirects(&self) -> bool {
         true
     }
@@ -110,7 +120,10 @@ impl Dispatcher {
         if self.exhausted {
             return Err(Failure::network("budget"));
         }
-        let result = self.dispatch(host, url, policy, conditional, cancel).await;
+        let result = self
+            .dispatch(host, url, policy, conditional, cancel)
+            .await
+            .map_err(|error| policy.failure(error));
         if result.as_ref().is_err_and(|error| error.reason == "budget") {
             self.exhausted = true;
         }
@@ -267,6 +280,7 @@ impl Dispatcher {
                                     cancel,
                                     &self.permits.timing,
                                     &mut wire_bytes,
+                                    policy.body_limits(),
                                 )
                                 .await
                             }
@@ -280,6 +294,7 @@ impl Dispatcher {
                                     cancel,
                                     &self.permits.timing,
                                     &mut wire_bytes,
+                                    policy.body_limits(),
                                 )
                                 .await
                             }
@@ -336,7 +351,7 @@ impl Dispatcher {
                     } else if !persisted {
                         Err(Failure::network("permit"))
                     } else if matches!(status, 301..=303 | 307 | 308) {
-                        match redirect_url(&url, &headers, hops, policy) {
+                        match redirect_url(&url, status, &headers, hops, policy) {
                             Ok(target) => {
                                 redirect = Some(target);
                                 Err(Failure::network("redirect"))
@@ -347,7 +362,7 @@ impl Dispatcher {
                         if is_conditional {
                             self.counts.revalidated += 1;
                             let cached = cached.expect("conditional cache entry");
-                            if cached.body.len() > super::body::DECODED_CAP {
+                            if cached.body.len() > policy.body_limits().1 {
                                 Err(Failure::network("too_large_decoded"))
                             } else {
                                 let merged_type =
@@ -545,6 +560,7 @@ fn userinfo(value: &str) -> bool {
 }
 fn redirect_url(
     url: &Url,
+    status: u16,
     headers: &HeaderMap,
     hops: u32,
     policy: &impl Policy,
@@ -579,7 +595,7 @@ fn redirect_url(
     if hops >= 5 {
         return Err(Failure::network("too_many_redirects"));
     }
-    policy.redirect(&target)?;
+    policy.redirect_response(status, hops, &target)?;
     Ok(target)
 }
 fn client_failure(error: ClientError) -> Failure {
@@ -700,6 +716,8 @@ impl WireResponse {
         }
     }
 }
+// Body receipt keeps timing, accounting and adapter limits together.
+#[allow(clippy::too_many_arguments)]
 async fn read_body(
     wire: &mut impl BodySource,
     status: u16,
@@ -708,6 +726,7 @@ async fn read_body(
     cancel: &CancelToken,
     timing: &permit::Timing,
     wire_bytes: &mut u64,
+    limits: (usize, usize),
 ) -> Result<Vec<u8>, Failure> {
     let encoding = Encoding::parse(
         wire.headers()
@@ -718,7 +737,7 @@ async fn read_body(
     .map_err(body_failure)?;
     let length = wire.content_length();
     let mut decoder = if status == 200 {
-        BodyDecoder::new(encoding, length)
+        BodyDecoder::with_limits(encoding, length, limits.0, limits.1)
     } else {
         BodyDecoder::classification_prefix(encoding, length)
     }

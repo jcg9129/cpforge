@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, Library Checker and Project Euler adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, Library Checker and Project Euler adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -36,7 +36,10 @@ configurable) unless this contract names a configuration key.
   the statement language and the kind are decided for each response, never
   assumed for a site.
 - **Assets**: Library Checker alone downloads its versioned public `checker.cpp`
-  (§8.10). Other attachments, interactors, images and archives are never downloaded.
+  (§8.10). QOJ (§8.14) reads its attachments ZIP for sample files only; PDFs
+  and all other attachment contents are never parsed or written. The PDF
+  statement is never requested. Other attachments, interactors and images
+  are never downloaded.
   A checker source is only a file; fetch never configures a judging role.
 
 ## 2. Client and dependencies
@@ -163,6 +166,9 @@ feature (§10.1).
 - Adapters may classify specific redirect targets before the generic identity
   rule: Codeforces redirects to `/` are `not_found`; gym statement redirects
   to their attachments path are `unsupported{statement_attachment}` (§8.7).
+  QOJ attachments follow only the one-hop cached-download rule (§8.14),
+  replacing the page identity rule; all rejected attachment redirects,
+  including offsite or malformed targets, are `unrecognized{redirect}`.
   These targets are never requested. Classification belongs to the adapter's
   resolve/policy layer, not to the dispatcher.
 - At most **5** hops are followed. A redirect received after 5 followed
@@ -178,6 +184,10 @@ feature (§10.1).
 - **Wire bytes** are the bytes of the message body as received (after
   chunked transfer decoding, before content decoding). The dispatcher reads
   them from the body stream and counts them before any decoder sees them.
+- QOJ attachments (§8.14) use adapter-specific wire and decoded caps of
+  **32 MiB** (33 554 432 bytes), including cache reads and revalidation.
+  Every other request retains the caps below. For this request the body
+  memory bound is 32 MiB + 256 KiB; ZIP sample memory is bounded separately.
 - **Wire cap 8 MiB** (8 388 608 bytes): a `Content-Length` above the cap is
   refused before the body is read; a stream that delivers byte 8 388 609 is
   stopped there. Both → `network{too_large_wire}`; the connection is
@@ -245,7 +255,7 @@ feature (§10.1).
 ### 3.5 Response to the adapter
 
 A successful logical request yields: `final_url` (after hops), `status`
-(`200`, or `304` revalidated from the cache), the decoded body (≤ 8 MiB),
+(`200`, or `304` revalidated from the cache), the decoded body (≤ 8 MiB; QOJ archive ≤ 32 MiB),
 `Content-Type`, `from_cache` (bool), `fetched_at` (UTC wall clock at the
 last body byte, or at the `304`), `body_sha256` (of the decoded body), and
 the counts of wire requests, hops and retries it used.
@@ -291,7 +301,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`,
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `qoj.ac`,
   `v3.api.judge.yosupo.jp` and `storage.googleapis.com` 2 s, `cses.fi` 1 s, `projecteuler.net` 5 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
   per host across every cpf process of the user that resolves the same
@@ -435,7 +445,7 @@ most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus and both Library Checker wire hosts 4, 8, 16 s; Project Euler 10, 20, 40 s), counted from that attempt's `t_end`: the retry delay
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ and both Library Checker wire hosts 4, 8, 16 s; Project Euler 10, 20, 40 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
@@ -547,7 +557,8 @@ is never a CLI problem reference (storage §5.7).
 ## 7. Canonical sample bytes
 
 Library Checker (§8.10) uses exact response bytes with SHA-256 integrity
-checks; the HTML transformations below apply to the HTML adapters only.
+checks. QOJ (§8.14) uses exact inflated ZIP entry bytes with CRC-32 and size
+checks. Neither applies the HTML transformations below.
 
 The bytes the adapter hands to storage §5.8.1 for each sample input and
 answer, published unchanged by fetch and read unchanged by comparators
@@ -591,7 +602,7 @@ answer, published unchanged by fetch and read unchanged by comparators
   final line a complete line for `exact`.
 - Each canonical sample is ≤ the decoded cap; at most 64 pairs per page
   (storage §5.8.1; more → `parser_failure{too_many_samples}`, except
-  Codeforces, Kattis, yukicoder, DMOJ and Timus use `parser_failure{pairing}`).
+  Codeforces, Kattis, yukicoder, DMOJ, Timus and QOJ use `parser_failure{pairing}`).
 
 ## 8. Adapters
 
@@ -616,7 +627,11 @@ answer, published unchanged by fetch and read unchanged by comparators
   a warning. A `title` over 1024 bytes is
   unavailable.
 - `fetch_problem` issues exactly one logical request (the task page), except
-  Library Checker (§8.10), which uses 3 + 2N logical requests. An enumeration
+  Library Checker (§8.10), which uses 3 + 2N logical requests, and QOJ
+  (§8.14), which uses a page and, when linked, an attachments request
+  (three wire requests including the single download redirect). QOJ
+  provenance describes the problem page; page and archive have separate
+  cache entries. An enumeration
   issues exactly one (the list page). Library Checker provenance describes
   the metadata API response; every asset has its own cache entry.
   Its API/bucket identity checks replace page resolution and HTML markers.
@@ -1229,6 +1244,78 @@ answer, published unchanged by fetch and read unchanged by comparators
   page layout. Real pages, including robots.txt, returned `401` with a
   Security Verification bot check; no real-page corpus is claimed.
 
+### 8.14 QOJ
+
+- **Access and identity:** token `qoj`, exact host `qoj.ac` only. Courtesy
+  spacing 2 s, concurrency 1, login path prefix `/login`. Never request
+  `/games/`, `/submission/` or `/hack/` (robots.txt disallows them).
+  Only `/problem/<n>` is supported, where `<n>` matches `[1-9][0-9]{0,6}`.
+  All other paths, including contests, statistics, statement subpaths,
+  `/download.php` and submissions, are `unsupported{url}` with zero requests.
+  Identity `qoj:<n>`, key `qoj-<n>`, site location `problems/qoj/<n>`, flat
+  location `problems/qoj-<n>`. Canonical and submit URL both
+  `https://qoj.ac/problem/<n>`; QOJ submits on the problem page.
+- **Page request:** GET the canonical URL; 404 gives `not_found`.
+  Require exactly one each of `h1.page-header`, `div.uoj-content` and
+  `div#tab-statement`; missing or duplicate markers give
+  `unrecognized{markers}`. Collapse title whitespace; strip a leading
+  `#<n>. ` only when the number matches. In `div.uoj-content`, collapsed
+  `span.badge` texts `Time Limit: <num> s` and `Memory Limit: <num> MB`
+  provide limits. Decimal arithmetic must yield whole milliseconds and
+  bytes (MB = 2^20); otherwise warn `limits_unparsed{time_ms}` or
+  `limits_unparsed{memory_bytes}`. Ignore other badges, including total points.
+- **Submission kind:** deduplicate the suffixes `<x>` of the
+  `div.form-group` placeholders with id `form-group-answer_<x>` inside the
+  form in `#tab-submit-answer` (the page builds the file inputs with
+  scripts; real pages carry only these placeholders). Exactly one distinct nonempty
+  suffix means `batch`; none or more than one means `unsupported{kind}`
+  (including multi-file `config`, `input_test`, `output_test` submissions).
+  QOJ exposes no reliable interactive marker in HTML: interactive detection
+  is not attempted. The PDF iframe `#statements-pdf` is neither requested
+  nor parsed.
+- **Attachments:** require exactly one
+  `a[href="/download.php?type=problem&id=<n>"]`. Otherwise return the parsed
+  problem with `no_samples` and stop. GET that URL; follow exactly one
+  `302` to `https://qoj.ac/cached-downloads/<64 hex>/<64 hex>`, with no
+  query or fragment. Any other redirect status, target or additional hop
+  gives `unrecognized{redirect}` before following it. The final response
+  must be 200 with bytes starting `PK\x03\x04`, otherwise
+  `parser_failure{attachment}`. Apply a 32 MiB wire and decoded body cap
+  through the shared caps machinery, without changing other requests.
+  Overflow gives `unsupported{attachment_too_large}` and the message
+  “the samples archive is too large; add the tests manually (cpf test add)”.
+  Online, conditional and offline requests use the same identity and caps.
+- **ZIP structure (pure, bounded):** find the end-of-central-directory
+  record within the last 64 KiB + 22 bytes, validate its comment length,
+  then parse the central directory. Reject ZIP64, multi-disk, flag bit 0
+  encryption, methods other than stored (0) and raw deflate (8), and more
+  than 10 000 entries. Reject local/central disagreements in name, method
+  or flags; when bit 3 is clear also require matching sizes and CRC.
+  Data-descriptor entries are accepted, with or without descriptor signature,
+  and their descriptor CRC and sizes must agree. Reject overlapping local
+  entry ranges, out-of-bounds records, and CRC/size mismatches after reading.
+  Structural failures are `parser_failure{attachment}`. Use the existing
+  pinned `flate2` raw inflater and `flate2::Crc`; no ZIP dependency.
+- **Names and selection:** bit 11 names must be valid UTF-8; without it
+  accept only the ASCII subset of CP437. Names are compared as strings,
+  never interpreted or used as paths. Skip names ending `/`. Consider only
+  basenames matching `^(?P<stem>.*?)(?P<k>[0-9]{1,4})\.in$` after the last `/`.
+  Require exactly one `<stem><k>.ans` or `<stem><k>.out` in the same
+  directory for each input. All pairs must share one `(directory, stem)`
+  group. Multiple groups, absent or multiple partners, duplicate numeric
+  `k`, or more than 64 pairs give `parser_failure{pairing}`. Sort by numeric
+  `k`; zero pairs gives `no_samples`.
+- **Inflation bounds and bytes:** before inflating anything, each selected
+  entry must declare an uncompressed size ≤ shared `DECODED_CAP` (8 MiB),
+  and selected sizes total ≤ 64 MiB. Overflow gives
+  `unsupported{sample_too_large}` and “a sample in the archive is too large;
+  add the tests manually (cpf test add)”. Unselected entries are never
+  inflated; no non-sample contents are parsed or written. Inflate with a
+  hard output bound, stopping at declared size + 1; verify final size and
+  CRC-32. Pass the exact inflated bytes to storage without §7 transforms.
+- **Fixtures:** synthetic `tests/fixtures/sites/qoj/`, reproducibly built
+  by `scripts/qoj_fixtures.py`; archive and CR-bearing bodies are `-text`.
+
 ## 9. Fixtures
 
 ### 9.1 Tiers
@@ -1811,7 +1898,7 @@ exactly 1 request. The problem-level and selection-level assertions of
 
 - `SI-10.01` Workflow `live-smoke.yml`: weekly schedule and manual dispatch,
   concurrency group `live-smoke` (no parallel runs), never a required check.
-- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, Library Checker and Project Euler (nine wire hosts; Project Euler is answer-only with zero samples, the others have ≥ 1 sample)
+- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, QOJ, Library Checker and Project Euler (ten wire hosts; Project Euler is answer-only with zero samples, the others have ≥ 1 sample)
   into a fresh workspace and permit directory, with the transport log
   (`CPF_HTTP_LOG`, one JSON line per wire request: time, host, path,
   status, wire bytes, connection attempts, hop or retry; never bodies).
@@ -1969,7 +2056,28 @@ Every successful replay also verifies offline parsing without wire requests.
 | SI-17.07 | archives, minimal, resources, project/resources, news, recent, invalid numbers, extra paths, other host | unsupported; zero requests |
 | SI-17.08 | names grammar, layout mapping/inverse, both migrations, status/fsck and canonical submit URL | stable identity/key/location and existing output-only model |
 | SI-17.09 | CLI replay with linked assets, offline by key, durable challenge deadline | one online/zero offline requests; no publication for challenge; persisted cooldown |
-| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; nine smoke wire hosts; answer-only smoke accepts zero samples |
+| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; ten smoke wire hosts; answer-only smoke accepts zero samples |
+
+### 10.18 QOJ
+
+The synthetic corpus is `tests/fixtures/sites/qoj/`, written from scratch.
+
+| Id | Fixture / action | Required result |
+|---|---|---|
+| SI-18.01 | ordinary PDF iframe page, repeated one answer name, attachment redirect | batch metadata, exact raw samples, 3 wire requests; PDF never requested |
+| SI-18.02 | matching/mismatched/no title prefix, decimal time, fractional ms, unparsed memory, unrelated badges | exact title rule and limits or field-specific warnings |
+| SI-18.03 | missing/duplicate page markers, 404, login, challenge | unrecognized, not_found, auth_required, challenge |
+| SI-18.04 | multiple/no answer suffixes; missing/duplicate attachment link | unsupported{kind}; no_samples and one request |
+| SI-18.05 | numeric 1/2/10 order, .ans/.out, subdirectories, unrelated PDF/cpp/txt, directories | exact selected bytes only, numeric order |
+| SI-18.06 | both partners, missing partner, two stems/directories, duplicate entry/number, 64/65 pairs | pairing failures; 64 accepted |
+| SI-18.07 | stored, deflate, descriptor with/without signature; UTF-8/ASCII names | byte-identical samples including CR and absent final LF |
+| SI-18.08 | CRC/size mismatch, local/central mismatch, overlap, encryption, ZIP64, multi-disk, bad method, invalid name, truncation, >10 000 entries | parser_failure{attachment} |
+| SI-18.09 | oversized selected entry/total (invalid compressed data), huge unselected file | sample_too_large before inflation; unselected contents never inflated |
+| SI-18.10 | archive body >32 MiB by length or stream; body >8 MiB online/cache/revalidation | attachment_too_large with manual-test message; larger permitted archives work |
+| SI-18.11 | wrong redirect shape/host/status, second redirect; final non-ZIP or non-200 | unrecognized{redirect}; parser_failure{attachment} |
+| SI-18.12 | offline both logical requests, missing either cache entry, 3-request remaining budget / exhaustion after redirect | exact cached samples; offline_miss; shared budget and no partial publication |
+| SI-18.13 | unsupported paths/hosts/native ids, names grammar, layout and inverse, both migrations, submit, status/fsck | stable identity, canonical problem-page submit URL; unsupported has 0 requests |
+| SI-18.14 | CLI end-to-end replay in both layouts; TLS and smoke host lists | samples published exactly, offline refetch unchanged, shared host policy |
 
 ## 11. Amendments to other documents
 

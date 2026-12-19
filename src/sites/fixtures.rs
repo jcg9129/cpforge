@@ -222,6 +222,8 @@ async fn case(path: &Path, scratch: &Path) {
                     } else {
                         assert!(got.parsed.checker.is_none());
                     }
+                } else if p.identity.site().as_str() == "qoj" {
+                    envelope(expected, &got, &p.url, &first_response);
                 } else {
                     envelope(expected, &got, &p.url, &final_response);
                 }
@@ -340,6 +342,7 @@ async fn case(path: &Path, scratch: &Path) {
             "dmoj" => Host::Dmoj,
             "timus" => Host::Timus,
             "projecteuler" => Host::ProjectEuler,
+            "qoj" => Host::Qoj,
             "librarychecker" => {
                 if final_response
                     .as_ref()
@@ -444,6 +447,7 @@ fn sites_private() {
         "timus",
         "librarychecker",
         "projecteuler",
+        "qoj",
     ] {
         let directory = root.join(adapter);
         if !directory.exists() {
@@ -499,6 +503,7 @@ async fn synthetic_replay_cases() {
         "timus",
         "librarychecker",
         "projecteuler",
+        "qoj",
     ] {
         for entry in fs::read_dir(root.join(adapter)).unwrap() {
             cases.push(entry.unwrap().path());
@@ -534,6 +539,7 @@ fn private_harness_with_synthetic_cases() {
         ("timus", "ordinary"),
         ("librarychecker", "ordinary"),
         ("projecteuler", "ordinary"),
+        ("qoj", "ordinary"),
     ] {
         let target = root.join(adapter).join(name);
         fs::create_dir_all(&target).unwrap();

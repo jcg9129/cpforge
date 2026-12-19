@@ -1,0 +1,12 @@
+adapter = "qoj"
+input = "https://qoj.ac/problem/1"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+
+[[exchange]]
+url = "https://qoj.ac/problem/1"
+conditional = false
+status = 302
+headers = [["Location", "/login?next=problem"]]
+body = "body-0.bin"
+body_encoding = "identity"
