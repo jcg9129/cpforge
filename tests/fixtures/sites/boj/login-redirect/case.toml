@@ -1,0 +1,12 @@
+adapter = "boj"
+input = "https://acmicpc.net/problem/1000"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+
+[[exchange]]
+url = "https://acmicpc.net/problem/1000"
+conditional = false
+status = 302
+headers = [["Location", "/login"]]
+body = "body-0.html"
+body_encoding = "identity"

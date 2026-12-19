@@ -430,3 +430,14 @@ fn ucup_submit_uses_the_stored_contest_problem_url() {
         assert_eq!(submit_url("ucup:28900", Some(url)), None);
     }
 }
+
+#[test]
+fn boj_submit_url_validates_identity() {
+    assert_eq!(
+        submit_url("boj:1000", None).as_deref(),
+        Some("https://acmicpc.net/submit/1000")
+    );
+    for identity in ["boj:0", "boj:01", "boj:1000000"] {
+        assert_eq!(submit_url(identity, None), None);
+    }
+}

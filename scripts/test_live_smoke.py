@@ -82,28 +82,42 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses, kattis, yukicoder, dmoj, timus, ucup, qoj, uoj, librarychecker, projecteuler, loj, usaco, aoj, luogu, szkopul = smoke.PROBLEMS
-        counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
-                            record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(dmoj), record(timus), record(ucup), record(ucup), record(qoj), record(qoj, status=302), record(qoj, hop=1), record(uoj), record(uoj), record(librarychecker),
-                            record(librarychecker, host="storage.googleapis.com"), record(projecteuler), record(loj, status=201), record(usaco), record(aoj), record(aoj, host="judgedat.u-aizu.ac.jp"), record(luogu), record(szkopul)])
-        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1, dmoj.host: 1, timus.host: 1, ucup.host: 2, qoj.host: 3, uoj.host: 2,
-                                  librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1, loj.host: 1, usaco.host: 1, aoj.host: 1, "judgedat.u-aizu.ac.jp": 1, luogu.host: 1, szkopul.host: 1})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 18)
+        problem = smoke.PROBLEMS[0]
+        counts = self.read([record(problem, status=302), record(problem, hop=1, status=503),
+                            record(problem, hop=1, retry=1), record(problem, status=304)])
+        self.assertEqual(counts, {problem.host: 4})
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 19)
+        self.assertIn("acmicpc.net", {p.host for p in smoke.PROBLEMS})
 
-    def test_full_corpus_accounts_for_luogu_and_both_archive_redirects(self):
-        for examples, total in [(1, 26), (2, 28)]:
+    def test_full_corpus_exceeds_bound_and_rotation_counts_all_assets(self):
+        for examples, total in [(1, 29), (2, 31)]:
             lines = []
             for problem in smoke.PROBLEMS:
-                count = {"ucup:28900": 2, "qoj:1": 3, "uoj:1": 3, "librarychecker:aplusb": 3 + 2 * examples,
-                         "aoj:ITP1_2_A": 2}.get(problem.identity, 1)
+                count = 3 + 2 * examples if problem.adapter == "librarychecker" else problem.max_requests
                 lines.extend(record(problem) for _ in range(count))
             self.assertEqual(len(lines), total)
-            if total <= smoke.REQUEST_BUDGET:
-                self.assertEqual(self.read(lines).total(), total)
-            else:
-                with self.assertRaises(smoke.SmokeFailure) as error:
-                    self.read(lines)
-                self.assertEqual(error.exception.classification, "request_budget")
+            with self.assertRaises(smoke.SmokeFailure) as error:
+                self.read(lines)
+            self.assertEqual(error.exception.classification, "request_budget")
+        for week in range(1, 54):
+            selected = smoke.select_problems(week=week)
+            self.assertTrue(selected)
+            self.assertLess(len(selected), len(smoke.PROBLEMS))
+            self.assertLessEqual(sum(p.max_requests for p in selected), 24)
+            self.assertEqual(selected, smoke.select_problems(week=week))
+        self.assertEqual(set(smoke.select_problems(week=1)) | set(smoke.select_problems(week=2)), set(smoke.PROBLEMS))
+
+    def test_rotation_uses_utc_iso_week_and_manual_override_is_validated(self):
+        with patch.object(smoke, "datetime") as clock:
+            clock.now.return_value.isocalendar.return_value.week = 53
+            self.assertEqual(smoke.select_problems(), smoke.select_problems(week=53))
+            clock.now.assert_called_once_with(smoke.timezone.utc)
+        selected = smoke.select_problems("boj,librarychecker,qoj,uoj,ucup,aoj,szkopul")
+        self.assertEqual(sum(p.max_requests for p in selected), 21)
+        self.assertEqual([p.adapter for p in selected], ["boj", "librarychecker", "qoj", "uoj", "ucup", "aoj", "szkopul"])
+        for invalid in ["", "unknown", "boj,boj", "boj,", ",boj", ",".join(p.adapter for p in smoke.PROBLEMS)]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                smoke.select_problems(invalid)
 
     def test_budget_boundary_is_24_including_failed_wire_requests(self):
         lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 24
@@ -215,6 +229,7 @@ class RunTests(unittest.TestCase):
         self.assertNotIn("CPF_HTTP_REPLAY", env)
         self.assertNotIn("CPF_STORAGE_CRASH_AT", env)
         self.assertNotIn("--offline", command)
+        self.assertTrue(1 <= int(env["CPF_HTTP_SMOKE_BUDGET"]) <= 24)
         self.assertTrue(Path(env["CPF_CACHE_DIR"]).is_absolute())
         problem = next(problem for problem in smoke.PROBLEMS if problem.url == command[4])
         write_samples(cwd, problem)
@@ -226,24 +241,82 @@ class RunTests(unittest.TestCase):
     def test_whole_run_is_fresh_counts_all_hosts_and_cleans_up(self):
         self.workspaces = []
         with patch.dict("os.environ", {"CPF_HTTP_REPLAY": "forbidden", "CPF_STORAGE_CRASH_AT": "forbidden"}):
-            result = smoke.run_smoke(Path("/unused/cpf"), runner=self.runner)
+            result = smoke.run_smoke(Path("/unused/cpf"), runner=self.runner, week=1)
         self.assertEqual(result["classes"], [])
-        self.assertEqual(result["wire_requests"], len(smoke.PROBLEMS))
-        self.assertEqual(len(result["problems"]), len(smoke.PROBLEMS))
+        self.assertEqual(result["wire_requests"], len(smoke.select_problems(week=1)))
+        self.assertEqual(len(result["problems"]), len(smoke.select_problems(week=1)))
         self.assertTrue(all(not path.exists() for path in self.workspaces))
+
+    def test_rotation_with_all_asset_downloads_stays_within_bound(self):
+        def assets(command, *, cwd, env, **kwargs):
+            problem = next(p for p in smoke.PROBLEMS if p.url == command[4])
+            count = problem.max_requests
+            self.assertGreaterEqual(int(env["CPF_HTTP_SMOKE_BUDGET"]), count)
+            write_samples(cwd, problem)
+            with Path(env["CPF_HTTP_LOG"]).open("a", encoding="utf-8") as log:
+                for index in range(count):
+                    host = problem.host if index == 0 else problem.wire_hosts[-1]
+                    log.write(json.dumps(record(problem, host=host, status=problem.success_status)) + "\n")
+            return completed(document(problem, count))
+
+        for week in [1, 2]:
+            with self.subTest(week=week):
+                result = smoke.run_smoke(Path("/unused/cpf"), runner=assets, week=week)
+                selected = smoke.select_problems(week=week)
+                self.assertEqual(result["classes"], [])
+                self.assertEqual(result["wire_requests"], sum(p.max_requests for p in selected))
+                self.assertLessEqual(result["wire_requests"], 24)
+                self.assertEqual([p["identity"] for p in result["problems"]], [p.identity for p in selected])
 
     def test_all_adapters_are_attempted_after_site_failure(self):
         attempted = []
 
         def fail(command, **kwargs):
-            problem = smoke.PROBLEMS[len(attempted)]
+            problem = next(p for p in smoke.PROBLEMS if p.url == command[4])
             attempted.append(problem)
             doc = failed_document(problem, "network", "dns", wire_count=0)
             return completed(doc, 12)
 
-        result = smoke.run_smoke(Path("/unused/cpf"), runner=fail)
-        self.assertEqual(attempted, list(smoke.PROBLEMS))
+        result = smoke.run_smoke(Path("/unused/cpf"), runner=fail, week=1)
+        self.assertEqual(attempted, list(smoke.select_problems(week=1)))
         self.assertEqual(result["classes"], ["site_unreachable"])
+
+    def test_manual_override_runs_only_requested_adapters(self):
+        self.workspaces = []
+        result = smoke.run_smoke(Path("/unused/cpf"), runner=self.runner, adapters="boj,aoj")
+        self.assertEqual(result["classes"], [])
+        self.assertEqual([p["identity"] for p in result["problems"]], ["boj:1000", "aoj:ITP1_2_A"])
+
+    def test_retries_consume_reservation_and_stop_before_next_adapter(self):
+        attempts = []
+
+        def retries(command, *, env, **kwargs):
+            problem = next(p for p in smoke.PROBLEMS if p.url == command[4])
+            attempts.append(problem.adapter)
+            count = int(env["CPF_HTTP_SMOKE_BUDGET"])
+            with Path(env["CPF_HTTP_LOG"]).open("a", encoding="utf-8") as log:
+                log.write((json.dumps(record(problem, status=503, retry=1)) + "\n") * count)
+            return completed(failed_document(problem, "network", "budget", wire_count=count), 12)
+
+        result = smoke.run_smoke(Path("/unused/cpf"), runner=retries, adapters="boj,aoj")
+        self.assertEqual(attempts, ["boj"])
+        self.assertEqual(result["classes"], ["request_budget"])
+        self.assertEqual(result["wire_requests"], 24)
+
+    def test_untrusted_accounting_stops_before_another_adapter(self):
+        for reason in ["http_log", "invalid_json"]:
+            attempts = []
+
+            def fail(command, **kwargs):
+                attempts.append(command[4])
+                if reason == "invalid_json":
+                    return subprocess.CompletedProcess([], 12, "invalid", "")
+                problem = next(p for p in smoke.PROBLEMS if p.url == command[4])
+                return completed(failed_document(problem, "network", reason, wire_count=0), 12)
+
+            result = smoke.run_smoke(Path("/unused/cpf"), runner=fail, adapters="boj,aoj")
+            self.assertEqual(len(attempts), 1)
+            self.assertEqual(result["classes"], ["workflow_failure"])
 
     def test_over_budget_log_stops_before_second_adapter(self):
         def over_budget(command, *, env, **kwargs):

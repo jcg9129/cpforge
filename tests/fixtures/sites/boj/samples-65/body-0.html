@@ -1,0 +1,261 @@
+<!doctype html><meta charset="utf-8"><span id="problem_title"> Synthetic   Sum </span>
+<table id="problem-info"><thead><tr><th>시간 제한</th><th>메모리 제한</th></tr></thead><tbody><tr><td>2 초 </td><td>128 MB</td></tr></tbody></table><pre class="sampledata" id="sample-input-1">0 3
+</pre>
+<pre class="sampledata" id="sample-output-1">3
+</pre>
+<pre class="sampledata" id="sample-input-2">1 3
+</pre>
+<pre class="sampledata" id="sample-output-2">4
+</pre>
+<pre class="sampledata" id="sample-input-3">2 3
+</pre>
+<pre class="sampledata" id="sample-output-3">5
+</pre>
+<pre class="sampledata" id="sample-input-4">3 3
+</pre>
+<pre class="sampledata" id="sample-output-4">6
+</pre>
+<pre class="sampledata" id="sample-input-5">4 3
+</pre>
+<pre class="sampledata" id="sample-output-5">7
+</pre>
+<pre class="sampledata" id="sample-input-6">5 3
+</pre>
+<pre class="sampledata" id="sample-output-6">8
+</pre>
+<pre class="sampledata" id="sample-input-7">6 3
+</pre>
+<pre class="sampledata" id="sample-output-7">9
+</pre>
+<pre class="sampledata" id="sample-input-8">7 3
+</pre>
+<pre class="sampledata" id="sample-output-8">10
+</pre>
+<pre class="sampledata" id="sample-input-9">8 3
+</pre>
+<pre class="sampledata" id="sample-output-9">11
+</pre>
+<pre class="sampledata" id="sample-input-10">9 3
+</pre>
+<pre class="sampledata" id="sample-output-10">12
+</pre>
+<pre class="sampledata" id="sample-input-11">10 3
+</pre>
+<pre class="sampledata" id="sample-output-11">13
+</pre>
+<pre class="sampledata" id="sample-input-12">11 3
+</pre>
+<pre class="sampledata" id="sample-output-12">14
+</pre>
+<pre class="sampledata" id="sample-input-13">12 3
+</pre>
+<pre class="sampledata" id="sample-output-13">15
+</pre>
+<pre class="sampledata" id="sample-input-14">13 3
+</pre>
+<pre class="sampledata" id="sample-output-14">16
+</pre>
+<pre class="sampledata" id="sample-input-15">14 3
+</pre>
+<pre class="sampledata" id="sample-output-15">17
+</pre>
+<pre class="sampledata" id="sample-input-16">15 3
+</pre>
+<pre class="sampledata" id="sample-output-16">18
+</pre>
+<pre class="sampledata" id="sample-input-17">16 3
+</pre>
+<pre class="sampledata" id="sample-output-17">19
+</pre>
+<pre class="sampledata" id="sample-input-18">17 3
+</pre>
+<pre class="sampledata" id="sample-output-18">20
+</pre>
+<pre class="sampledata" id="sample-input-19">18 3
+</pre>
+<pre class="sampledata" id="sample-output-19">21
+</pre>
+<pre class="sampledata" id="sample-input-20">19 3
+</pre>
+<pre class="sampledata" id="sample-output-20">22
+</pre>
+<pre class="sampledata" id="sample-input-21">20 3
+</pre>
+<pre class="sampledata" id="sample-output-21">23
+</pre>
+<pre class="sampledata" id="sample-input-22">21 3
+</pre>
+<pre class="sampledata" id="sample-output-22">24
+</pre>
+<pre class="sampledata" id="sample-input-23">22 3
+</pre>
+<pre class="sampledata" id="sample-output-23">25
+</pre>
+<pre class="sampledata" id="sample-input-24">23 3
+</pre>
+<pre class="sampledata" id="sample-output-24">26
+</pre>
+<pre class="sampledata" id="sample-input-25">24 3
+</pre>
+<pre class="sampledata" id="sample-output-25">27
+</pre>
+<pre class="sampledata" id="sample-input-26">25 3
+</pre>
+<pre class="sampledata" id="sample-output-26">28
+</pre>
+<pre class="sampledata" id="sample-input-27">26 3
+</pre>
+<pre class="sampledata" id="sample-output-27">29
+</pre>
+<pre class="sampledata" id="sample-input-28">27 3
+</pre>
+<pre class="sampledata" id="sample-output-28">30
+</pre>
+<pre class="sampledata" id="sample-input-29">28 3
+</pre>
+<pre class="sampledata" id="sample-output-29">31
+</pre>
+<pre class="sampledata" id="sample-input-30">29 3
+</pre>
+<pre class="sampledata" id="sample-output-30">32
+</pre>
+<pre class="sampledata" id="sample-input-31">30 3
+</pre>
+<pre class="sampledata" id="sample-output-31">33
+</pre>
+<pre class="sampledata" id="sample-input-32">31 3
+</pre>
+<pre class="sampledata" id="sample-output-32">34
+</pre>
+<pre class="sampledata" id="sample-input-33">32 3
+</pre>
+<pre class="sampledata" id="sample-output-33">35
+</pre>
+<pre class="sampledata" id="sample-input-34">33 3
+</pre>
+<pre class="sampledata" id="sample-output-34">36
+</pre>
+<pre class="sampledata" id="sample-input-35">34 3
+</pre>
+<pre class="sampledata" id="sample-output-35">37
+</pre>
+<pre class="sampledata" id="sample-input-36">35 3
+</pre>
+<pre class="sampledata" id="sample-output-36">38
+</pre>
+<pre class="sampledata" id="sample-input-37">36 3
+</pre>
+<pre class="sampledata" id="sample-output-37">39
+</pre>
+<pre class="sampledata" id="sample-input-38">37 3
+</pre>
+<pre class="sampledata" id="sample-output-38">40
+</pre>
+<pre class="sampledata" id="sample-input-39">38 3
+</pre>
+<pre class="sampledata" id="sample-output-39">41
+</pre>
+<pre class="sampledata" id="sample-input-40">39 3
+</pre>
+<pre class="sampledata" id="sample-output-40">42
+</pre>
+<pre class="sampledata" id="sample-input-41">40 3
+</pre>
+<pre class="sampledata" id="sample-output-41">43
+</pre>
+<pre class="sampledata" id="sample-input-42">41 3
+</pre>
+<pre class="sampledata" id="sample-output-42">44
+</pre>
+<pre class="sampledata" id="sample-input-43">42 3
+</pre>
+<pre class="sampledata" id="sample-output-43">45
+</pre>
+<pre class="sampledata" id="sample-input-44">43 3
+</pre>
+<pre class="sampledata" id="sample-output-44">46
+</pre>
+<pre class="sampledata" id="sample-input-45">44 3
+</pre>
+<pre class="sampledata" id="sample-output-45">47
+</pre>
+<pre class="sampledata" id="sample-input-46">45 3
+</pre>
+<pre class="sampledata" id="sample-output-46">48
+</pre>
+<pre class="sampledata" id="sample-input-47">46 3
+</pre>
+<pre class="sampledata" id="sample-output-47">49
+</pre>
+<pre class="sampledata" id="sample-input-48">47 3
+</pre>
+<pre class="sampledata" id="sample-output-48">50
+</pre>
+<pre class="sampledata" id="sample-input-49">48 3
+</pre>
+<pre class="sampledata" id="sample-output-49">51
+</pre>
+<pre class="sampledata" id="sample-input-50">49 3
+</pre>
+<pre class="sampledata" id="sample-output-50">52
+</pre>
+<pre class="sampledata" id="sample-input-51">50 3
+</pre>
+<pre class="sampledata" id="sample-output-51">53
+</pre>
+<pre class="sampledata" id="sample-input-52">51 3
+</pre>
+<pre class="sampledata" id="sample-output-52">54
+</pre>
+<pre class="sampledata" id="sample-input-53">52 3
+</pre>
+<pre class="sampledata" id="sample-output-53">55
+</pre>
+<pre class="sampledata" id="sample-input-54">53 3
+</pre>
+<pre class="sampledata" id="sample-output-54">56
+</pre>
+<pre class="sampledata" id="sample-input-55">54 3
+</pre>
+<pre class="sampledata" id="sample-output-55">57
+</pre>
+<pre class="sampledata" id="sample-input-56">55 3
+</pre>
+<pre class="sampledata" id="sample-output-56">58
+</pre>
+<pre class="sampledata" id="sample-input-57">56 3
+</pre>
+<pre class="sampledata" id="sample-output-57">59
+</pre>
+<pre class="sampledata" id="sample-input-58">57 3
+</pre>
+<pre class="sampledata" id="sample-output-58">60
+</pre>
+<pre class="sampledata" id="sample-input-59">58 3
+</pre>
+<pre class="sampledata" id="sample-output-59">61
+</pre>
+<pre class="sampledata" id="sample-input-60">59 3
+</pre>
+<pre class="sampledata" id="sample-output-60">62
+</pre>
+<pre class="sampledata" id="sample-input-61">60 3
+</pre>
+<pre class="sampledata" id="sample-output-61">63
+</pre>
+<pre class="sampledata" id="sample-input-62">61 3
+</pre>
+<pre class="sampledata" id="sample-output-62">64
+</pre>
+<pre class="sampledata" id="sample-input-63">62 3
+</pre>
+<pre class="sampledata" id="sample-output-63">65
+</pre>
+<pre class="sampledata" id="sample-input-64">63 3
+</pre>
+<pre class="sampledata" id="sample-output-64">66
+</pre>
+<pre class="sampledata" id="sample-input-65">64 3
+</pre>
+<pre class="sampledata" id="sample-output-65">67
+</pre>

@@ -391,6 +391,19 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(body, (public / "body-0.html").read_bytes())
         self.assertIn(b"\r\n", body)
 
+    def test_boj_uses_the_shared_builder_and_validator(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "boj" / "canonical-bytes"
+        case = source / "boj" / "canonical-bytes"
+        case.mkdir(parents=True)
+        for path in public.iterdir():
+            (case / path.name).write_bytes(path.read_bytes())
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES)
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        self.assertIn(b"\r\n", files["boj/canonical-bytes/body-0.html"])
+
     def test_luogu_uses_the_shared_builder_and_validator(self):
         source, _ = self.source()
         public = ROOT / "tests" / "fixtures" / "sites" / "luogu" / "final-lf"

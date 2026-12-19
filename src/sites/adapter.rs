@@ -1,6 +1,6 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
-    Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, luogu,
+    Document, ParseFailure, atcoder, boj, codeforces, cses, dmoj, dom::Element, kattis, luogu,
     projecteuler, qoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
@@ -75,6 +75,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
     if url.host_str() == Some("szkopul.edu.pl") {
         return szkopul::resolve(&url);
+    }
+    if matches!(url.host_str(), Some("acmicpc.net" | "www.acmicpc.net")) {
+        return boj::resolve(&url);
     }
     let path = url.path().strip_suffix('/').unwrap_or(url.path());
     let parts: Vec<_> = path.split('/').collect();
@@ -362,6 +365,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "usaco" => Host::Usaco,
             Self::Problem(p) if p.identity.site().as_str() == "luogu" => Host::Luogu,
             Self::Problem(p) if p.identity.site().as_str() == "szkopul" => Host::Szkopul,
+            Self::Problem(p) if p.identity.site().as_str() == "boj" => Host::Boj,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -407,6 +411,9 @@ impl Page<'_> {
         }
         if self.host() == Host::Qoj {
             return qoj::recognize(doc);
+        }
+        if self.host() == Host::Boj {
+            return boj::recognize(doc);
         }
         if self.host() == Host::Usaco {
             return usaco::recognize(doc);
@@ -552,6 +559,8 @@ pub async fn fetch_problem(
         usaco::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {
         timus::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "boj" {
+        boj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "luogu" {
         luogu::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "kattis" {

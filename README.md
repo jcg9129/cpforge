@@ -33,6 +33,7 @@ Early development. The following commands are implemented:
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
+  Baekjoon (`acmicpc.net/problem/<n>`, numbered problems and HTML samples),
   Szkopuł (`szkopul.edu.pl` problemset; Polish HTML preferred, English fallback
   for PDFs; PDF-only problems recorded without samples, PDFs never fetched),
   Luogu (`www.luogu.com.cn/problem/<pid>`, embedded JSON samples),
@@ -115,13 +116,16 @@ for workflow validation.
 
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
-and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, Library Checker, Project Euler, AOJ, LibreOJ, Luogu and Szkopuł Narciarze (eighteen wire hosts; Project Euler has no samples)
-into a temporary workspace with fresh permits. It requires recognized pages, parsed
-sample pairs (zero pairs for Project Euler), at least one live request per host and at most 24 wire requests
-in the transport log, including redirects and retries. With both QOJ/UOJ
-archive redirects, direct Universal Cup samples and one Library Checker example,
-the full set needs 26 requests and is classified `request_budget`; the bound stays 24. Its single `live-smoke`
-concurrency group serializes runs across branches without cancelling a run.
+and fetches a deterministic subset of fixed, old problems selected by the UTC
+ISO week number. The corpus covers nineteen wire hosts, including Baekjoon;
+all adapters run within two ordinary weeks (at most three over a 53-week year
+boundary). `--adapters boj,aoj` or the workflow's `adapters` input selects a
+manual subset. Each run uses a temporary workspace with fresh permits and
+requires recognized pages and valid samples (Project Euler has zero pairs).
+Reservations count all metadata and sample requests: Library Checker `3+2N`,
+QOJ/UOJ/Universal Cup up to 3, AOJ 2 and Szkopuł up to 2. The dispatcher enforces
+the remaining budget, so redirects and retries cannot exceed 24 wire requests.
+Its single `live-smoke` concurrency group serializes runs across branches.
 This workflow is advisory and must never be a required check in branch
 protection or a ruleset. Failures open or comment on one `live-smoke` issue
 per failure class; only the issue-reporting job can write issues.
@@ -247,6 +251,7 @@ cpf fetch https://yukicoder.me/problems/no/1
 cpf fetch https://dmoj.ca/problem/aplusb
 cpf fetch "https://acm.timus.ru/problem.aspx?space=1&num=1000"
 cpf fetch "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
+cpf fetch https://acmicpc.net/problem/1000
 cpf fetch https://www.luogu.com.cn/problem/P1001
 cpf fetch "https://contest.ucup.ac/contest/4937" --only A
 cpf fetch "https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement"
@@ -320,7 +325,7 @@ New workspaces use per-site folders, recorded in tool-owned
 `.cpforge/layout.toml`. Remote problems live in
 `problems/atcoder/abc086_a`, `problems/cses/1068`,
 `problems/codeforces/1950-a`, `problems/kattis/hello`,
-`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/timus/1000`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/luogu/P1001`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
+`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/timus/1000`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/boj/1000`, `problems/luogu/P1001`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,

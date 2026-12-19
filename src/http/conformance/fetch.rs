@@ -22,6 +22,7 @@ use toml_edit::{DocumentMut, Item};
 const TIME: &str = "2026-11-23T10:15:00Z";
 
 mod aoj;
+mod boj;
 mod connections;
 mod librarychecker;
 mod loj;
@@ -307,6 +308,14 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("cses", "several-examples"),
                 ("cses", "zero-samples"),
                 ("timus", "ordinary"),
+                ("boj", "ordinary"),
+                ("boj", "two-samples-spj"),
+                ("boj", "interactive"),
+                ("boj", "decimal-note"),
+                ("boj", "swapped-headers"),
+                ("boj", "missing-limits"),
+                ("boj", "canonical-bytes"),
+                ("boj", "no-samples"),
                 ("szkopul", "ordinary"),
                 ("szkopul", "label-variants"),
                 ("szkopul", "canonical-bytes"),

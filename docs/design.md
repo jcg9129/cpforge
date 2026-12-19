@@ -44,9 +44,9 @@ sandbox), redistributing statements, judge-equivalent timing.
 1. **CLI foundation.** Manual problems and tests, C++ build and run, reliable
    cancellation and timeouts, output caps, comparators, structured reports,
    safe file updates, `cpf` config and custom commands (`cpf cmd <name>`).
-2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, Library Checker and Project Euler adapters (public
+2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Baekjoon, QOJ, Universal Cup, UOJ, Library Checker and Project Euler adapters (public
    problems; AtCoder/CSES/Codeforces/yukicoder/Universal Cup contests; CSES problemset sections;
-   Codeforces HTML gyms; Kattis, DMOJ and Timus statement HTML; QOJ, Universal Cup and UOJ metadata and sample ZIPs; Library Checker REST and bucket;
+   Codeforces HTML gyms; Kattis, DMOJ, Timus and Baekjoon statement HTML; QOJ, Universal Cup and UOJ metadata and sample ZIPs; Library Checker REST and bucket;
    Project Euler answer-only metadata), simple
    and testlib checkers and validators, scores, **interactive problems with
    adaptive interactors** (protocol in `design-checkers.md`), file-based
@@ -528,7 +528,7 @@ contents are never parsed or written.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, QOJ, Universal Cup, UOJ, LibreOJ, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
+all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, Baekjoon, QOJ, Universal Cup, UOJ, LibreOJ, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -574,6 +574,13 @@ Initial feature release adapters:
   multiple data rows. No contests or bulk selection. Timus pages are UTF-8;
   the older Windows-1251 design note is obsolete. The shared UTF-8-only rule
   applies: any other declared charset is `unsupported{charset}`.
+- **Baekjoon:** `acmicpc.net/problem/<n>` only, with 1–6 decimal digits
+  and no leading zero; `www.` normalizes to the bare host. One request gives
+  title, Korean header-based limits (seconds and MB) and numbered HTML sample
+  pairs using the shared canonical bytes. SPJ warns; interactive skips samples;
+  function/output-only labels are unsupported. All other paths, including
+  robots-disallowed status/submit/search, are refused before requests. Identity
+  `boj:<n>`, submit URL `https://acmicpc.net/submit/<n>`, 2 s spacing.
 - **Szkopuł:** `szkopul.edu.pl/problemset/problem/<key>/site/` only;
   keys preserve case. Request Polish first and English only after a PDF
   statement. Prefer the first inline HTML, extracting label-based samples
@@ -872,10 +879,10 @@ start processes are tested as refusals until the Windows supervisor exists.
 
 Design decisions:
 
-- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, Library Checker and Project Euler** (public
+- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Baekjoon, QOJ, Universal Cup, UOJ, Library Checker and Project Euler** (public
   HTML; CSES problemset and public numbered contests; Codeforces problems,
   contests and HTML gyms, best effort with manual fallback and no cookies
-  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Timus archive HTML; QOJ, Universal Cup and UOJ metadata and sample ZIPs; Library Checker REST and public bucket; Project Euler answer-only metadata). CSES collections and login-only contests are not supported.
+  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Timus archive HTML; Baekjoon numbered problem HTML; QOJ, Universal Cup and UOJ metadata and sample ZIPs; Library Checker REST and public bucket; Project Euler answer-only metadata). CSES collections and login-only contests are not supported.
 - Test publication: **catalog commit with a fetch journal** (§4.3), not
   generation directories, because downloaded tests are editable files.
 - Retained originals of downloaded tests (a content-addressed store) are

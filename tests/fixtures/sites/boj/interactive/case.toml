@@ -1,0 +1,12 @@
+adapter = "boj"
+input = "https://acmicpc.net/problem/1000"
+selection = "problem"
+expect = {identity = "boj:1000", url = "https://acmicpc.net/problem/1000", kind = "interactive", limits = {time_ms = 2000, memory_bytes = 134217728}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = ["interactive_samples_skipped"], samples = [], title = "Synthetic Sum"}
+
+[[exchange]]
+url = "https://acmicpc.net/problem/1000"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

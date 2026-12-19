@@ -173,7 +173,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -211,6 +211,9 @@ native error, never treated as success.
   and preserving leading zeroes. `aoj:<id>` has key `aoj-<id>`, site location
   `problems/aoj/<id>` and flat location `problems/aoj-<id>`. Existing key
   case-collision rules apply. No contest identity or bulk selection (sites §8.15).
+  Baekjoon problem natives match `[1-9][0-9]{0,5}`; `boj:<n>` has key
+  `boj-<n>`, site location `problems/boj/<n>` and flat location
+  `problems/boj-<n>`. No contest identity or bulk selection (sites §8.22).
   Szkopuł problem natives match `[A-Za-z0-9_-]{1,32}`, case-sensitive.
   `szkopul:<key>` has key `szkopul-<key>`, site location
   `problems/szkopul/<key>` and flat location `problems/szkopul-<key>`.

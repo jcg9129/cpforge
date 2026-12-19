@@ -119,6 +119,7 @@ fn worker() {
         "usaco.org" => Host::Usaco,
         "www.luogu.com.cn" => Host::Luogu,
         "szkopul.edu.pl" => Host::Szkopul,
+        "acmicpc.net" => Host::Boj,
         "api.loj.ac" => Host::Loj,
         "judgeapi.u-aizu.ac.jp" => Host::AojDescriptions,
         "judgedat.u-aizu.ac.jp" => Host::AojSamples,
@@ -198,6 +199,7 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
         (Host::Usaco, 10, 10),
         (Host::Loj, 10, 10),
         (Host::Luogu, 10, 10),
+        (Host::Boj, 10, 10),
         (Host::Szkopul, 10, 10),
         (Host::AojDescriptions, 10, 10),
         (Host::AojSamples, 10, 10),
@@ -215,6 +217,7 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
         (Host::Loj, 2, 1),
         (Host::Luogu, 2, 1),
         (Host::Szkopul, 2, 1),
+        (Host::Boj, 2, 1),
         (Host::AojDescriptions, 2, 1),
         (Host::AojSamples, 2, 1),
     ] {

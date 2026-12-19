@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: '41 5 * * 1'
   workflow_dispatch:
+    inputs:
+      adapters:
+        description: 'Optional comma-separated adapters (default: UTC ISO week rotation)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -34,7 +39,14 @@ jobs:
         run: cargo build --release --bin cpf --locked
       - name: Fetch fixed live problems
         id: fetch
-        run: python -B scripts/live_smoke.py run --cpf target/release/cpf
+        env:
+          SMOKE_ADAPTERS: ${{ inputs.adapters }}
+        run: |
+          args=()
+          if [ -n "$SMOKE_ADAPTERS" ]; then
+            args+=(--adapters "$SMOKE_ADAPTERS")
+          fi
+          python -B scripts/live_smoke.py run --cpf target/release/cpf "${args[@]}"
 
   report:
     needs: smoke

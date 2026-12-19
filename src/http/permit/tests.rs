@@ -20,6 +20,8 @@ fn constants_and_host_spacing_are_unscaled() {
     assert_eq!(Host::Uoj.spacing_ms(), 2000);
     assert_eq!(Host::Loj.name(), "api.loj.ac");
     assert_eq!(Host::Loj.spacing_ms(), 2000);
+    assert_eq!(Host::Boj.name(), "acmicpc.net");
+    assert_eq!(Host::Boj.spacing_ms(), 2000);
     assert_eq!(Host::Szkopul.name(), "szkopul.edu.pl");
     assert_eq!(Host::Szkopul.spacing_ms(), 2000);
     assert_eq!(Host::Luogu.name(), "www.luogu.com.cn");

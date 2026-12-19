@@ -38,7 +38,7 @@ pub enum Command {
         #[arg(long)]
         ascii: bool,
     },
-    /// Fetch AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, Universal Cup (public contests and problems), UOJ, AOJ, Luogu (embedded JSON samples), Szkopuł (PDF statements recorded without samples; Polish HTML preferred), LibreOJ (public POST API), Library Checker samples or Project Euler answer-only metadata (QOJ, Universal Cup and UOJ read sample ZIPs and never request PDFs; Library Checker also downloads checker.cpp and prints a [check] snippet), or inspect fetch history
+    /// Fetch AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, Universal Cup (public contests and problems), UOJ, AOJ, Baekjoon (numbered acmicpc.net problems), Luogu (embedded JSON samples), Szkopuł (PDF statements recorded without samples; Polish HTML preferred), LibreOJ (public POST API), Library Checker samples or Project Euler answer-only metadata (QOJ, Universal Cup and UOJ read sample ZIPs and never request PDFs; Library Checker also downloads checker.cpp and prints a [check] snippet), or inspect fetch history
     Fetch(FetchArgs),
     /// Add tags to a problem or contest.
     Tag(TagArgs),
@@ -405,7 +405,7 @@ pub enum ConfigCommand {
 
 #[derive(Debug, Args)]
 pub struct FetchArgs {
-    /// AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, Universal Cup (public contests and problems), UOJ, AOJ, Luogu (embedded JSON samples), Szkopuł (PDF statements recorded without samples; Polish HTML preferred), LibreOJ (public POST API), Library Checker or Project Euler URL, or existing problem / contest reference.
+    /// AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, Universal Cup (public contests and problems), UOJ, AOJ, Baekjoon (numbered acmicpc.net problems), Luogu (embedded JSON samples), Szkopuł (PDF statements recorded without samples; Polish HTML preferred), LibreOJ (public POST API), Library Checker or Project Euler URL, or existing problem / contest reference.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     /// Show fetch history without locking or networking
@@ -1213,6 +1213,7 @@ mod tests {
                 (false, false),
             ),
             ("https://loj.ac/p/1", (false, false)),
+            ("https://acmicpc.net/problem/1000", (false, false)),
             ("https://www.luogu.com.cn/problem/CF1A", (false, false)),
             (
                 "https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement",
@@ -1253,6 +1254,7 @@ mod tests {
             "loj",
             "luogu",
             "szkopul",
+            "boj",
             "a-1",
         ] {
             assert!(site_name(value).is_ok(), "{value}");

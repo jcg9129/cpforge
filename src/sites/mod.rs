@@ -7,6 +7,7 @@
 mod adapter;
 pub mod aoj;
 pub mod atcoder;
+pub mod boj;
 pub mod codeforces;
 pub mod cses;
 pub mod dmoj;

@@ -383,7 +383,7 @@ impl RemoteIdentity {
             "yukicoder" | "qoj" | "uoj" | "loj" | "ucup" => {
                 ("[1-9][0-9]{0,6}", cses_contest_native(native))
             }
-            "usaco" => (
+            "usaco" | "boj" => (
                 "[1-9][0-9]{0,5}",
                 native.len() <= 6 && cses_contest_native(native),
             ),
@@ -1191,6 +1191,8 @@ mod tests {
             ("qoj:1".to_owned(), "qoj-1".to_owned()),
             ("ucup:1".to_owned(), "ucup-1".to_owned()),
             ("uoj:1".to_owned(), "uoj-1".to_owned()),
+            ("boj:1".to_owned(), "boj-1".to_owned()),
+            ("boj:999999".to_owned(), "boj-999999".to_owned()),
             ("szkopul:18l".to_owned(), "szkopul-18l".to_owned()),
             (
                 "szkopul:kzUlU--NjB0KKAGvz2es62f8".to_owned(),
@@ -1277,6 +1279,11 @@ mod tests {
             "qoj:".to_owned(),
             "ucup:".to_owned(),
             "uoj:".to_owned(),
+            "boj:".to_owned(),
+            "boj:0".to_owned(),
+            "boj:01".to_owned(),
+            "boj:1000000".to_owned(),
+            "boj:1-a".to_owned(),
             "szkopul:".to_owned(),
             "szkopul:a.b".to_owned(),
             "szkopul:é".to_owned(),
@@ -1421,6 +1428,7 @@ mod tests {
             "usaco:1444",
             "loj:1",
             "luogu:P1001",
+            "boj:1000",
             "szkopul:kzUlU--NjB0KKAGvz2es62f8",
             "aoj:ITP1_2_A",
             "dmoj:sum1",

@@ -15,6 +15,18 @@ use sha2::{Digest, Sha256};
 use std::future::Future;
 use tokio::time::Instant;
 
+// The advisory smoke can lower, never increase, the production ceiling.
+// Invalid values fail closed before a permit or wire request.
+fn smoke_request_limit(value: Option<&std::ffi::OsStr>) -> u32 {
+    value.map_or(REQUESTS, |value| {
+        value
+            .to_str()
+            .and_then(|text| text.parse::<u32>().ok())
+            .filter(|&limit| (1..=24).contains(&limit))
+            .unwrap_or(0)
+    })
+}
+
 /// Adapters implement identity/login checks and their ordered body marker table.
 /// Callbacks must do no I/O or blocking work. Online body classification runs
 /// before the outcome write; parsing follows a successful response.
@@ -146,6 +158,7 @@ pub struct Dispatcher {
     pub permits: PermitStore,
     deadline: Option<Instant>,
     exhausted: bool,
+    request_limit: u32,
     pub counts: Counts,
     pub(crate) last_provenance: Option<crate::sites::Provenance>,
     #[cfg(feature = "http-test-hooks")]
@@ -157,6 +170,9 @@ impl Dispatcher {
             permits,
             deadline: None,
             exhausted: false,
+            request_limit: smoke_request_limit(
+                std::env::var_os("CPF_HTTP_SMOKE_BUDGET").as_deref(),
+            ),
             counts: Counts::default(),
             last_provenance: None,
             #[cfg(feature = "http-test-hooks")]
@@ -195,7 +211,8 @@ impl Dispatcher {
         cancel: &CancelToken,
     ) -> Result<Response, Failure> {
         self.last_provenance = None;
-        if self.exhausted {
+        if self.exhausted || self.counts.wire_requests >= self.request_limit {
+            self.exhausted = true;
             return Err(Failure::network("budget"));
         }
         let result = self
@@ -236,7 +253,7 @@ impl Dispatcher {
                 .deadline
                 .get_or_insert_with(|| Instant::now() + self.permits.timing.duration(BUDGET_TIME));
             permit::check(deadline, cancel)?;
-            if self.counts.wire_requests >= REQUESTS {
+            if self.counts.wire_requests >= self.request_limit {
                 return Err(Failure::network("budget"));
             }
             let mut request = client.get(url.as_str()).map_err(client_failure)?;

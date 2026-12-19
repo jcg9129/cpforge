@@ -1,0 +1,4 @@
+adapter = "boj"
+input = "https://acmicpc.net/status"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

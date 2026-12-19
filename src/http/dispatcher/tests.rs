@@ -292,3 +292,41 @@ async fn replay_receives_and_decodes_after_the_attempt_deadline() {
     .await
     .expect("replay deadline watchdog");
 }
+
+#[test]
+fn smoke_budget_only_reduces_the_request_ceiling() {
+    use std::ffi::OsStr;
+    assert_eq!(smoke_request_limit(None), REQUESTS);
+    for (value, expected) in [
+        ("1", 1),
+        ("24", 24),
+        ("0", 0),
+        ("25", 0),
+        ("200", 0),
+        ("invalid", 0),
+    ] {
+        assert_eq!(smoke_request_limit(Some(OsStr::new(value))), expected);
+    }
+}
+
+#[tokio::test]
+async fn smoke_budget_refuses_before_another_request() {
+    let mut dispatcher = Dispatcher::new(PermitStore::new(
+        std::path::PathBuf::new(),
+        Default::default(),
+    ));
+    dispatcher.request_limit = 1;
+    dispatcher.counts.wire_requests = 1;
+    let cancel = CancelToken::new();
+    for url in ["https://cses.fi/task/1", "https://cses.fi/task/2"] {
+        assert_eq!(
+            dispatcher
+                .get(Host::Cses, url, &Identity, None, &cancel)
+                .await
+                .unwrap_err()
+                .reason,
+            "budget"
+        );
+    }
+    assert_eq!(dispatcher.wire_requests(), 1);
+}

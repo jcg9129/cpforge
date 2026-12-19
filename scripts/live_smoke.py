@@ -4,6 +4,7 @@
 import argparse
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -18,6 +19,18 @@ class Problem:
     identity: str
     url: str
     host: str
+
+    @property
+    def adapter(self):
+        return self.identity.split(":", 1)[0]
+
+    @property
+    def max_requests(self):
+        # Fixed aplusb currently has two example pairs: metadata + info +
+        # checker + two raw assets per pair. The dispatcher also enforces
+        # the remaining global ceiling if live metadata or retries add work.
+        return {"librarychecker": 3 + 2 * 2, "qoj": 3, "uoj": 3,
+                "ucup": 3, "aoj": 2, "szkopul": 2}.get(self.adapter, 1)
 
     @property
     def wire_hosts(self):
@@ -48,7 +61,8 @@ class Problem:
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
-# Luogu P1001 (embedded JSON samples), and Szkopuł Narciarze (inline HTML).
+# Luogu P1001 (embedded JSON samples), Szkopuł Narciarze (inline HTML),
+# and Baekjoon A+B. Rotate over two UTC ISO weeks (nineteen wire hosts).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -66,13 +80,14 @@ PROBLEMS = (
     Problem("aoj:ITP1_2_A", "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", "judgeapi.u-aizu.ac.jp"),
     Problem("luogu:P1001", "https://www.luogu.com.cn/problem/P1001", "www.luogu.com.cn"),
     Problem("szkopul:Yb04CMWb5dkJbro4Hhmexx_E", "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement", "szkopul.edu.pl"),
+    Problem("boj:1000", "https://acmicpc.net/problem/1000", "acmicpc.net"),
 )
 REQUEST_BUDGET = 24
 CLASSES = {
     "site_unreachable": "site unavailable, blocked, or network failure",
     "unrecognized_page": "page identity or markup no longer recognized",
     "parser_failure": "recognized problem has missing or inconsistent samples",
-    "request_budget": "more than 24 wire requests",
+    "request_budget": "24-request budget exhausted",
     "workflow_failure": "workflow or diagnostic validation failed",
 }
 
@@ -112,6 +127,8 @@ def check_budget(counts):
 
 def classify(failure):
     site_class = failure.get("class")
+    if site_class == "network" and failure.get("reason") == "budget":
+        return "request_budget"
     if site_class == "network" and failure.get("reason") == "http_log":
         return "workflow_failure"
     if site_class == "parser_failure":
@@ -191,7 +208,26 @@ def verify_fetch(problem, completed, workspace, wire_count):
     return len(samples)
 
 
-def run_smoke(binary, runner=subprocess.run):
+def select_problems(adapters=None, week=None):
+    if adapters is not None:
+        names = adapters.split(",")
+        available = {problem.adapter: problem for problem in PROBLEMS}
+        if not names or len(names) != len(set(names)) or any(name not in available for name in names):
+            raise ValueError("--adapters must be distinct known adapter tokens separated by commas")
+        selected = tuple(available[name] for name in names)
+    else:
+        if week is None:
+            week = datetime.now(timezone.utc).isocalendar().week
+        if type(week) is not int or not 1 <= week <= 53:
+            raise ValueError("invalid ISO week")
+        selected = tuple(problem for index, problem in enumerate(PROBLEMS) if index % 2 == week % 2)
+    if sum(problem.max_requests for problem in selected) > REQUEST_BUDGET:
+        raise ValueError("selected adapters exceed the 24-request reservation")
+    return selected
+
+
+def run_smoke(binary, runner=subprocess.run, *, adapters=None, week=None):
+    selected = select_problems(adapters, week)
     failures = {}
     results = []
     wire_requests = 0
@@ -209,10 +245,14 @@ def run_smoke(binary, runner=subprocess.run):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("CPF_HTTP_", "CPF_STORAGE_"))}
         env.update(CPF_CACHE_DIR=str(root / "permits"), CPF_HTTP_LOG=str(log))
-        for problem in PROBLEMS:
+        for problem in selected:
             try:
                 before = read_log(log)
                 check_budget(before)
+                remaining = REQUEST_BUDGET - before.total()
+                if remaining < problem.max_requests:
+                    raise SmokeFailure("request_budget", "not enough requests remain for the next adapter")
+                env["CPF_HTTP_SMOKE_BUDGET"] = str(remaining)
                 completed = runner(
                     [str(binary), "--config", str(user_config), "fetch", problem.url, "--json"],
                     cwd=workspace, env=env, capture_output=True, text=True, timeout=920,
@@ -225,10 +265,11 @@ def run_smoke(binary, runner=subprocess.run):
                 results.append({"identity": problem.identity, "wire_requests": count, "samples": samples})
             except SmokeFailure as error:
                 failures.setdefault(error.classification, []).append(f"{problem.identity}: {error}")
-                if error.classification == "request_budget":
+                if error.classification in {"request_budget", "workflow_failure"}:
                     break
             except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
                 failures.setdefault("workflow_failure", []).append(f"{problem.identity}: smoke invocation failed")
+                break
         # Always account for the log, including on a failed invocation or timeout.
         try:
             counts = read_log(log)
@@ -273,6 +314,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
     run.add_argument("--cpf", type=Path, required=True)
+    run.add_argument("--adapters", help="comma-separated adapter tokens; default rotates by UTC ISO week")
     report = commands.add_parser("report")
     report.add_argument("--classes", required=True, help="JSON array of failure classes")
     report.add_argument("--run-url", required=True)
@@ -280,7 +322,10 @@ def main():
     if args.command == "report":
         report_issues(json.loads(args.classes), args.run_url)
         return 0
-    result = run_smoke(args.cpf.resolve())
+    try:
+        result = run_smoke(args.cpf.resolve(), adapters=args.adapters)
+    except ValueError as error:
+        parser.error(str(error))
     print(json.dumps(result, indent=2))
     if "GITHUB_OUTPUT" in os.environ:
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:

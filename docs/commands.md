@@ -994,7 +994,7 @@ cpf fetch --history [<problem>]
 ```
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
 login or cookies and uses HTTPS `GET`, except LibreOJ’s read-only public
@@ -1109,6 +1109,14 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   ZIP selection and size caps are the same as QOJ. PDF statements and the
   separate attachment button are never requested. Multi-file submissions,
   contests and bulk selection are unsupported; submit prints the problem URL;
+- a Baekjoon problem (`https://acmicpc.net/problem/<n>`; `www.acmicpc.net`
+  normalizes to the bare host): identity `boj:<n>`, key `boj-<n>`, site path
+  `problems/boj/<n>`. Numbers match `[1-9][0-9]{0,5}`. One HTML page supplies
+  title, limits by Korean header text, and contiguous numbered sample pairs.
+  SPJ warns `multiple_answers_hint`; interactive skips samples with a warning;
+  function and output-only labels are unsupported. All other paths, including
+  status, submit, search and contests, make zero requests. No bulk selection;
+  2 s courtesy spacing. Submit prints `https://acmicpc.net/submit/<n>`;
 - a Szkopuł problem (`https://szkopul.edu.pl/problemset/problem/<key>/site/`,
   optionally `?key=statement`): identity `szkopul:<key>`, key `szkopul-<key>`,
   site path `problems/szkopul/<key>`. Keys match `[A-Za-z0-9_-]{1,32}` and
@@ -1258,7 +1266,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, LibreOJ, QOJ, Universal Cup, UOJ, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, Baekjoon, LibreOJ, QOJ, Universal Cup, UOJ, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1346,6 +1354,7 @@ cpf fetch "https://qoj.ac/problem/1"
 cpf fetch "https://contest.ucup.ac/contest/4937" --only A
 cpf fetch "https://uoj.ac/problem/1"
 cpf fetch "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
+cpf fetch https://acmicpc.net/problem/1000
 cpf fetch https://www.luogu.com.cn/problem/P1001
 cpf fetch "https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement"
 cpf fetch "https://loj.ac/p/1"
@@ -1560,7 +1569,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |
