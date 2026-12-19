@@ -9,6 +9,7 @@ pub mod atcoder;
 pub mod codeforces;
 pub mod cses;
 pub mod dom;
+pub mod kattis;
 mod sample;
 
 pub(crate) use adapter::provenance;

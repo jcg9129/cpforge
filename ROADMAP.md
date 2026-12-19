@@ -52,6 +52,7 @@ Also implemented:
 - Fetching from AtCoder (problems and contests) and CSES (problemset tasks,
   sections and public numbered contests), and Codeforces (best-effort public
   HTML problems, contests and gyms; no cookies or API; manual fallback),
+  and Kattis (`open.kattis.com` problems from statement HTML),
   with offline HTTP caching, JSON
   output, history and status. Per-host request spacing and cooldowns are shared across `cpf`
   processes. Refetching never modifies or deletes a test file: an edited

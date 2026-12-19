@@ -75,10 +75,10 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses = smoke.PROBLEMS
+        atcoder, cses, kattis = smoke.PROBLEMS
         counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
-                            record(atcoder, hop=1, retry=1), record(cses, status=304)])
-        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1})
+                            record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis)])
+        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1})
 
     def test_budget_boundary_is_20_including_failed_wire_requests(self):
         lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 20
@@ -178,16 +178,16 @@ class RunTests(unittest.TestCase):
         self.workspaces.append(cwd)
         return completed(document(problem, 2))
 
-    def test_whole_run_is_fresh_counts_both_hosts_and_cleans_up(self):
+    def test_whole_run_is_fresh_counts_all_hosts_and_cleans_up(self):
         self.workspaces = []
         with patch.dict("os.environ", {"CPF_HTTP_REPLAY": "forbidden", "CPF_STORAGE_CRASH_AT": "forbidden"}):
             result = smoke.run_smoke(Path("/unused/cpf"), runner=self.runner)
         self.assertEqual(result["classes"], [])
-        self.assertEqual(result["wire_requests"], 4)
-        self.assertEqual(len(result["problems"]), 2)
+        self.assertEqual(result["wire_requests"], 2 * len(smoke.PROBLEMS))
+        self.assertEqual(len(result["problems"]), len(smoke.PROBLEMS))
         self.assertTrue(all(not path.exists() for path in self.workspaces))
 
-    def test_both_adapters_are_attempted_after_site_failure(self):
+    def test_all_adapters_are_attempted_after_site_failure(self):
         attempted = []
 
         def fail(command, **kwargs):

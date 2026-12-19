@@ -1,0 +1,4 @@
+adapter = "kattis"
+input = "https://open.kattis.com/submissions"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

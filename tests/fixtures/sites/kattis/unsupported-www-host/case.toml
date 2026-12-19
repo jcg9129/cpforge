@@ -1,0 +1,4 @@
+adapter = "kattis"
+input = "https://www.open.kattis.com/problems/pebbles"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

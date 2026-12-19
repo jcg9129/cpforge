@@ -1,5 +1,5 @@
 //! Adapter results and the single-request seam into the cached dispatcher.
-use super::{Document, ParseFailure, atcoder, codeforces, cses, dom::Element};
+use super::{Document, ParseFailure, atcoder, codeforces, cses, dom::Element, kattis};
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
     http::{
@@ -67,6 +67,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     };
     if url.host_str() == Some("codeforces.com") {
         return codeforces::resolve(&parts);
+    }
+    if url.host_str() == Some("open.kattis.com") {
+        return kattis::resolve(&parts);
     }
     match (url.host_str(), parts.as_slice()) {
         (Some("atcoder.jp"), ["", "contests", c, "tasks", t]) => {
@@ -291,6 +294,7 @@ impl Page<'_> {
             Self::Contest(c) if c.identity.starts_with("cses:") => Host::Cses,
             Self::Problem(p) if p.identity.site().as_str() == "codeforces" => Host::Codeforces,
             Self::Contest(c) if c.identity.starts_with("codeforces:") => Host::Codeforces,
+            Self::Problem(p) if p.identity.site().as_str() == "kattis" => Host::Kattis,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -305,6 +309,9 @@ impl Page<'_> {
     fn recognize(&self, doc: &Document) -> Result<(), Failure> {
         if self.host() == Host::Codeforces {
             return codeforces::recognize(doc, matches!(self, Self::Contest(_)));
+        }
+        if self.host() == Host::Kattis {
+            return kattis::recognize(doc);
         }
         match self {
             Self::Problem(_) if self.host() == Host::AtCoder => atcoder::recognize(doc, false),
@@ -394,6 +401,8 @@ pub async fn fetch_problem(
         atcoder::parse(&doc, reference, language)?
     } else if reference.identity.site().as_str() == "codeforces" {
         codeforces::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "kattis" {
+        kattis::parse(&doc, reference)?
     } else {
         cses::parse(&doc, reference)?
     };

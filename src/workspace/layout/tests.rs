@@ -58,6 +58,7 @@ fn mapping_and_inverse_preserve_keys() {
             ["atcoder", "abc086_a"],
         ),
         ("cses:1068", "cses-1068", ["cses", "1068"]),
+        ("kattis:pebbles", "kattis-pebbles", ["kattis", "pebbles"]),
         ("cses:510-a", "cses-510-a", ["cses", "510-a"]),
         ("cses:510", "cses-510", ["cses", "510"]),
         (
@@ -115,6 +116,8 @@ fn mapping_and_inverse_preserve_keys() {
         &["cses", "510-abcde"][..],
         &["codeforces", "1950-A"][..],
         &["codeforces", "gym1-a"][..],
+        &["kattis", "Pebbles"][..],
+        &["kattis", "two-sum"][..],
         &["local", "p", "nested"][..],
         &["..", "p"][..],
     ] {
@@ -137,6 +140,7 @@ fn binding_and_cwd_use_the_whole_location() {
             "local:p",
             "atcoder:abc086_a",
             "cses:1068",
+            "kattis:pebbles",
             "codeforces:1950-a",
             "codeforces:gym100001-a",
         ] {
@@ -351,6 +355,7 @@ fn fetch_creation_refetch_and_temp_recovery_follow_layout() {
             let attempt = storage::fetch::engine::Attempt::prepare(
                 &lock,
                 "cses:1068",
+                "kattis:pebbles",
                 "2026-11-23T10:15:00Z",
             )
             .unwrap();

@@ -130,7 +130,7 @@ pub fn short_id(id: &str) -> String {
         .collect()
 }
 pub fn name(name: &str) -> String {
-    let name = ["local:", "atcoder:", "codeforces:", "cses:"]
+    let name = ["local:", "atcoder:", "codeforces:", "cses:", "kattis:"]
         .into_iter()
         .find_map(|prefix| name.strip_prefix(prefix))
         .unwrap_or(name);

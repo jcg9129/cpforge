@@ -237,3 +237,14 @@ fn codeforces_submit_urls_use_validated_identity_and_uppercase_label() {
         assert!(submit_url(identity, None).is_none());
     }
 }
+
+#[test]
+fn kattis_submit_stage_has_no_url() {
+    assert_eq!(
+        submit_url(
+            "kattis:pebbles",
+            Some("https://open.kattis.com/problems/pebbles")
+        ),
+        None
+    );
+}

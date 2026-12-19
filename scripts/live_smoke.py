@@ -21,10 +21,11 @@ class Problem:
 
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
-# Weird Algorithm (the first CSES introductory task).
+# Weird Algorithm (the first CSES introductory task), and Hello World.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
+    Problem("kattis:hello", "https://open.kattis.com/problems/hello", "open.kattis.com"),
 )
 REQUEST_BUDGET = 20
 CLASSES = {

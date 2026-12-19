@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES and Codeforces adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces and Kattis adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -288,7 +288,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp` and `codeforces.com` 2 s, `cses.fi` 1 s, measured from the
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com` and `open.kattis.com` 2 s, `cses.fi` 1 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
   per host across every cpf process of the user that resolves the same
   permit directory.
@@ -431,7 +431,7 @@ most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder and Codeforces 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
+AtCoder, Codeforces and Kattis 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
@@ -582,7 +582,7 @@ answer, published unchanged by fetch and read unchanged by comparators
   final line a complete line for `exact`.
 - Each canonical sample is ≤ the decoded cap; at most 64 pairs per page
   (storage §5.8.1; more → `parser_failure{too_many_samples}`, except
-  Codeforces uses `parser_failure{pairing}`).
+  Codeforces and Kattis use `parser_failure{pairing}`).
 
 ## 8. Adapters
 
@@ -891,6 +891,55 @@ answer, published unchanged by fetch and read unchanged by comparators
   title gives `title_unparsed`. Use the shared `Contest` selection,
   membership, `--only`, 50-member bound (§8.6), budgets, refetch,
   offline/cache, status, fsck and layout machinery.
+
+### 8.8 Kattis
+
+- **Access and host**: site token `kattis`, exact host `open.kattis.com`
+  only. `kattis.com` and every other Kattis instance are `unsupported`.
+  Public HTML only, login path prefix `/login`, courtesy spacing 2 s and
+  concurrency 1 through the shared dispatcher, permit, cache and budgets.
+  Challenge classification uses the shared Cloudflare table of §8.7 and
+  shared `403` / `cf-mitigated: challenge` rules. Apply §8.2 classification
+  order; `404` is `not_found`, login redirects are `auth_required`, and
+  redirects to another problem are `unrecognized{redirect}` before following.
+- **URLs and identity**: only `/problems/<id>`, where `<id>` matches
+  `[a-z0-9]{1,56}` exactly as written (longer ids exceed the key bound; real ids are short); uppercase is unsupported. Normalize
+  HTTP to HTTPS, drop trailing slash, query and fragment. Canonical URL
+  `https://open.kattis.com/problems/<id>`, identity `kattis:<id>`, key
+  `kattis-<id>`, site location `problems/kattis/<id>` (flat `problems/<key>`).
+  All other paths, including `/contests/...`, `/problems/<id>/file/...`,
+  statistics, problem lists, submissions and users, are `unsupported` with
+  zero requests. There are no Kattis contests, sections or bulk selection;
+  `ContestIdentity` refuses `kattis`. The submit stage prints no URL.
+- **Recognition and title**: require exactly one each of
+  `h1.book-page-heading`, `div.problembody` and `div.problem-summary`.
+  Missing or repeated markers are `unrecognized{markers}`. Title is the
+  heading text with whitespace collapsed; empty or over-1024-byte titles
+  give `title_unparsed`.
+- **Limits**: only `span.problem-summary-item` entries within the summary
+  count. The entry whose `title` attribute starts with `CPU time limit:`
+  supplies seconds (`s` = 1000 ms), including decimal `0.5 s` / `2.5 s`.
+  The entry with `title` starting `Memory limit:` supplies `MB` (2^20 bytes)
+  or `GB` (2^30). Require one matching entry per field and a positive whole
+  result; missing, repeated or unparsed entries give an unavailable field
+  and `limits_unparsed{time_ms}` / `limits_unparsed{memory_bytes}`.
+  Ignore metadata cards (`span.info_label` CPU Time limit / Memory limit).
+- **Kind and hints**: an `h2` in the statement whose collapsed text equals
+  `Interaction` means interactive: empty samples and
+  `interactive_samples_skipped`, skipping batch pairing validation.
+  Otherwise batch. Apply the shared CSES tolerance and multiple-answer
+  phrase tables to the statement text, including “absolute or relative
+  error” → `tolerance_hint`.
+- **Samples**: read only `table.sample` inside `div.problembody`, in document
+  order. Each table has exactly two rows: two `th` with collapsed texts
+  `Sample Input <n>` and `Sample Output <n>` with the same number, then two
+  `td`, each containing exactly one `pre` (input, answer). Numbers start at
+  1 with no gap or repeat. Any other shape, missing or extra pre, numbering
+  error or more than 64 tables is `parser_failure{pairing}`. Canonical bytes
+  follow §7 unchanged (HTML5 drops the single LF after pre; ensure final LF).
+  No tables and no `Sample Input` text anywhere means zero pairs and
+  `no_samples`; a `Sample Input` header outside a well-formed table is a pairing
+  failure. Samples ZIPs and other attachments are never requested.
 
 ## 9. Fixtures
 
@@ -1474,7 +1523,7 @@ exactly 1 request. The problem-level and selection-level assertions of
 
 - `SI-10.01` Workflow `live-smoke.yml`: weekly schedule and manual dispatch,
   concurrency group `live-smoke` (no parallel runs), never a required check.
-- `SI-10.02` It fetches one AtCoder task and one CSES task (each with ≥ 1 sample)
+- `SI-10.02` It fetches one task each from AtCoder, CSES and Kattis (each with ≥ 1 sample)
   into a fresh workspace and permit directory, with the transport log
   (`CPF_HTTP_LOG`, one JSON line per wire request: time, host, path,
   status, wire bytes, connection attempts, hop or retry; never bodies).
@@ -1512,6 +1561,27 @@ request is made. Successful fixtures also parse again from the offline cache.
 | SI-11.18 | shared replay/CLI fetch, refetch/offline, --only, 50-member and 200-request bounds, status/fsck in both layouts, gym | shared paths accept keys; exact stored samples; no offline requests |
 | SI-11.19 | submit URL from validated contest/gym identity, G1 | canonical uppercase label; invalid identities refused |
 
+### 10.12 Kattis
+
+The synthetic corpus is `tests/fixtures/sites/kattis/`, written from scratch.
+Replay uses the production dispatcher, permit and cache, checks exact request
+counts, and replays every success from the offline cache.
+
+| Row | Fixture / check | Expected |
+|---|---|---|
+| SI-12.01 | ordinary, HTTP/slash/query/fragment; three samples; canonical bytes | canonical identity/URL, ordered exact pairs, 1 request; ZIP link ignored |
+| SI-12.02 | zero samples; Interaction heading with malformed samples; prose/h3 | no_samples; interactive_samples_skipped; batch |
+| SI-12.03 | tolerance and multiple-answer phrases | shared hints |
+| SI-12.04 | 0.5/1/2.5/5 s; nonintegral ms; MB/GB; missing CPU or memory | exact limits or field-specific limits_unparsed; metadata cards ignored |
+| SI-12.05 | each required marker missing or repeated | unrecognized{markers} |
+| SI-12.06 | one td, missing/two/extra pre, mismatched/repeated/gapped/zero numbers, extra row, header outside table | parser_failure{pairing} |
+| SI-12.07 | 64 and 65 tables | 64 accepted; pairing failure at 65 |
+| SI-12.08 | 404; login redirect; challenge title, every shared marker, 403/header; another problem redirect | not_found; auth_required; challenge with cooldown; unrecognized{redirect}; 1 request |
+| SI-12.09 | contests, files, statistics, lists, submissions/users, other hosts, uppercase and invalid ids | unsupported; 0 requests |
+| SI-12.10 | names grammar, ContestIdentity refusal, layout mapping/inverse | stable keys, exact native grammar, no contests |
+| SI-12.11 | CLI replay fetch/cache, status/fsck, both layouts and migrations | exact published input/answer, 1 wire request, 0 offline requests |
+| SI-12.12 | submit stage | no URL |
+
 ## 11. Amendments to other documents
 
 Applied in the configuration contract (§11.1 rows, config §1.1), the
@@ -1545,7 +1615,7 @@ latter belong to the design ratification).
 
 - Storage §3: `.cpforge/cache/http/` is the disposable HTTP cache of §6
   (within the reserved `cache/` tree).
-- Storage §2.1: the native-id grammars of §8.4, §8.5 and §8.7.
+- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7 and §8.8.
 - Storage §5.8.10 (optional, proposed): a `page_sha256` field in
   `[history]` would make the raw-response hash durable (design §6.3
   "raw response provenance kept separately"); without it the hash is in

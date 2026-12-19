@@ -380,6 +380,13 @@ impl RemoteIdentity {
                     },
                 ),
             ),
+            "kattis" => (
+                "[a-z0-9]{1,56}",
+                (1..=56).contains(&native.len())
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            ),
             "local" => return Err(IdentityError::LocalNotRemote),
             // No native-id grammar is defined for another site. Do not infer
             // one from the directory grammar or accept an unvalidated identity.
@@ -1113,6 +1120,11 @@ mod tests {
                 "codeforces:gym100001-a".to_owned(),
                 "codeforces-gym100001-a".to_owned(),
             ),
+            ("kattis:a0".to_owned(), "kattis-a0".to_owned()),
+            (
+                format!("kattis:{}", "z".repeat(56)),
+                format!("kattis-{}", "z".repeat(56)),
+            ),
             ("cses:1".to_owned(), "cses-1".to_owned()),
             ("cses:1068".to_owned(), "cses-1068".to_owned()),
             ("cses:510-a".to_owned(), "cses-510-a".to_owned()),
@@ -1133,6 +1145,12 @@ mod tests {
             );
         }
         for text in [
+            "kattis:".to_owned(),
+            "kattis:Upper".to_owned(),
+            "kattis:two-sum".to_owned(),
+            "kattis:two_sum".to_owned(),
+            "kattis:é".to_owned(),
+            format!("kattis:{}", "a".repeat(57)),
             "atcoder:".to_owned(),
             "atcoder:ABC400_A".to_owned(),
             "atcoder:_a".to_owned(),
@@ -1189,6 +1207,7 @@ mod tests {
             assert_eq!(contest.directory().as_str(), format!("codeforces-{native}"));
         }
         for text in [
+            "kattis:pebbles",
             "codeforces:1950-a",
             "codeforces:gym1",
             "codeforces:0",

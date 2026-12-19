@@ -2374,3 +2374,59 @@ fn codeforces_problemset_alias_uses_the_canonical_request_and_gym_attachments_st
     );
     assert!(!f.path("problems/codeforces-gym100001-a").exists());
 }
+
+#[test]
+fn kattis_statement_fetch_uses_cache_status_fsck_and_both_layouts() {
+    let html = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("sites")
+            .join("kattis")
+            .join("ordinary")
+            .join("body-0.html"),
+    )
+    .unwrap();
+    let url = "https://open.kattis.com/problems/pebbles";
+    for layout in ["flat", "site"] {
+        let f = Fixture::new();
+        f.write(
+            ".cpforge/layout.toml",
+            format!("schema=1\nlayout='{layout}'\n"),
+        );
+        f.replay(&[exchange(url, 200, &html)]);
+        let fetched = f.json(&["fetch", url, "--json"], 0);
+        assert_eq!(fetched["selection"]["identity"], "kattis:pebbles");
+        assert_eq!(fetched["network"]["wire_requests"], 1);
+        assert_eq!(fetched["problems"][0]["outcome"], "committed");
+        let problem = if layout == "flat" {
+            "problems/kattis-pebbles"
+        } else {
+            "problems/kattis/pebbles"
+        };
+        let tests = f.path(problem).join("tests");
+        assert_eq!(fs::read(tests.join("sample-1.in")).unwrap(), b"1 2\n");
+        assert_eq!(fs::read(tests.join("sample-1.ans")).unwrap(), b"3\n");
+        let metadata = fs::read_to_string(f.path(problem).join("problem.toml")).unwrap();
+        assert!(metadata.contains("Pebble Paths"));
+        let status = f.json(&["status", "kattis-pebbles", "--json"], 0);
+        assert_eq!(status["problems"][0]["problem"], "kattis:pebbles");
+        f.run(&["fsck"], 0);
+        f.replay(&[]);
+        let cached = f.json(&["fetch", "kattis-pebbles", "--offline", "--json"], 0);
+        assert_eq!(cached["network"]["wire_requests"], 0);
+        assert_eq!(cached["problems"][0]["outcome"], "unchanged");
+        let other = if layout == "flat" { "site" } else { "flat" };
+        f.run(&["layout", other, "--apply"], 0);
+        let cached = f.json(&["fetch", "kattis:pebbles", "--offline", "--json"], 0);
+        assert_eq!(cached["network"]["wire_requests"], 0);
+        assert_eq!(cached["problems"][0]["outcome"], "unchanged");
+        f.run(&["fsck"], 0);
+        for args in [
+            vec!["fetch", url, "--only", "A", "--json"],
+            vec!["fetch", url, "--all-in-section", "--json"],
+        ] {
+            f.run(&args, 2);
+        }
+    }
+}

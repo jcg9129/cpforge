@@ -1,0 +1,4 @@
+adapter = "kattis"
+input = "https://open.kattis.com/problems/two-sum"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

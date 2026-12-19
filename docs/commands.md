@@ -991,7 +991,7 @@ cpf fetch contest:<name> [--only <label>]... [--disable-removed] [--offline] [--
 cpf fetch --history [<problem>]
 ```
 
-`cpf fetch` creates or updates problems from AtCoder, CSES and Codeforces: their
+`cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces and Kattis: their
 metadata (title, limits, kind, URL) and their sample tests. It sends no
 login, no cookies and only HTTPS `GET` requests, and runs no program, so it
 works the same on Linux, macOS and Windows. The rules are in the sites
@@ -1032,6 +1032,9 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   identity `codeforces:<c>` or `codeforces:gym<g>`, key
   `codeforces-<native>`, mapped `contests/<key>` or
   `contests/codeforces/<native>`;
+- a Kattis problem (`https://open.kattis.com/problems/<id>`): identity
+  `kattis:<id>`, key `kattis-<id>`, stored as `problems/<key>` (flat) or
+  `problems/kattis/<id>` (site);
 - a CSES problemset task URL with `--all-in-section`: every task of its problemset
   section, without a contest record.
 
@@ -1044,6 +1047,13 @@ unsupported with zero requests. Login-only contests are not supported
 (`auth_required`); a not-started document without known markers is
 `unrecognized`. A problemset list URL without a section task is unsupported
 (12). CSES statements are taken as served; there is no language setting.
+
+Kattis supports only `https://open.kattis.com/problems/<id>` with a lowercase
+alphanumeric id of 1–64 characters. Identity `kattis:<id>`, key `kattis-<id>`,
+site location `problems/kattis/<id>`; limits and samples come from statement
+HTML. Other Kattis instances, contests, bulk selections, statistics, lists
+and file URLs are unsupported. Samples ZIPs are never requested. The submit
+stage prints no URL for Kattis.
 
 Codeforces is best-effort public HTML only, with no cookies or API. Its host
 is exactly `codeforces.com`; www/mobile/mirror hosts are unsupported.
@@ -1111,7 +1121,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder and Codeforces and 1 s for CSES, `Retry-After` and cooldowns persisted before the
+AtCoder, Codeforces and Kattis and 1 s for CSES, `Retry-After` and cooldowns persisted before the
 next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1189,6 +1199,7 @@ cpf fetch . --disable-removed        # fetch the selected problem again
 cpf fetch --offline cses:1068
 cpf fetch https://codeforces.com/contest/1950 --only A
 cpf fetch https://codeforces.com/gym/100001/problem/A
+cpf fetch https://open.kattis.com/problems/hello
 ```
 
 # Workspace status
@@ -1388,7 +1399,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

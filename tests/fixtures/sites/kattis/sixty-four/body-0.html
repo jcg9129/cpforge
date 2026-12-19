@@ -1,0 +1,258 @@
+<!doctype html><html><head><title>Pebble Paths</title></head><body><h1 class="book-page-heading">  Pebble
+ Paths </h1><div class="problem-summary"><span class="problem-summary-item" title="CPU time limit: seconds">5 s</span><span class="problem-summary-item" title="Memory limit: bytes">1024 MB</span></div><span class="info_label">CPU Time limit</span><span>99 s</span><span class="info_label">Memory limit</span><span>99 GB</span><div class="problembody"><p>Count pebbles on a path.</p><table class="sample"><tr><th>Sample Input 1</th><th>Sample Output 1</th></tr><tr><td><pre>
+1 2
+</pre></td><td><pre>
+3
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 2</th><th>Sample Output 2</th></tr><tr><td><pre>
+2 2
+</pre></td><td><pre>
+4
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 3</th><th>Sample Output 3</th></tr><tr><td><pre>
+3 2
+</pre></td><td><pre>
+5
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 4</th><th>Sample Output 4</th></tr><tr><td><pre>
+4 2
+</pre></td><td><pre>
+6
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 5</th><th>Sample Output 5</th></tr><tr><td><pre>
+5 2
+</pre></td><td><pre>
+7
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 6</th><th>Sample Output 6</th></tr><tr><td><pre>
+6 2
+</pre></td><td><pre>
+8
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 7</th><th>Sample Output 7</th></tr><tr><td><pre>
+7 2
+</pre></td><td><pre>
+9
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 8</th><th>Sample Output 8</th></tr><tr><td><pre>
+8 2
+</pre></td><td><pre>
+10
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 9</th><th>Sample Output 9</th></tr><tr><td><pre>
+9 2
+</pre></td><td><pre>
+11
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 10</th><th>Sample Output 10</th></tr><tr><td><pre>
+10 2
+</pre></td><td><pre>
+12
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 11</th><th>Sample Output 11</th></tr><tr><td><pre>
+11 2
+</pre></td><td><pre>
+13
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 12</th><th>Sample Output 12</th></tr><tr><td><pre>
+12 2
+</pre></td><td><pre>
+14
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 13</th><th>Sample Output 13</th></tr><tr><td><pre>
+13 2
+</pre></td><td><pre>
+15
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 14</th><th>Sample Output 14</th></tr><tr><td><pre>
+14 2
+</pre></td><td><pre>
+16
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 15</th><th>Sample Output 15</th></tr><tr><td><pre>
+15 2
+</pre></td><td><pre>
+17
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 16</th><th>Sample Output 16</th></tr><tr><td><pre>
+16 2
+</pre></td><td><pre>
+18
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 17</th><th>Sample Output 17</th></tr><tr><td><pre>
+17 2
+</pre></td><td><pre>
+19
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 18</th><th>Sample Output 18</th></tr><tr><td><pre>
+18 2
+</pre></td><td><pre>
+20
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 19</th><th>Sample Output 19</th></tr><tr><td><pre>
+19 2
+</pre></td><td><pre>
+21
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 20</th><th>Sample Output 20</th></tr><tr><td><pre>
+20 2
+</pre></td><td><pre>
+22
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 21</th><th>Sample Output 21</th></tr><tr><td><pre>
+21 2
+</pre></td><td><pre>
+23
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 22</th><th>Sample Output 22</th></tr><tr><td><pre>
+22 2
+</pre></td><td><pre>
+24
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 23</th><th>Sample Output 23</th></tr><tr><td><pre>
+23 2
+</pre></td><td><pre>
+25
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 24</th><th>Sample Output 24</th></tr><tr><td><pre>
+24 2
+</pre></td><td><pre>
+26
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 25</th><th>Sample Output 25</th></tr><tr><td><pre>
+25 2
+</pre></td><td><pre>
+27
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 26</th><th>Sample Output 26</th></tr><tr><td><pre>
+26 2
+</pre></td><td><pre>
+28
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 27</th><th>Sample Output 27</th></tr><tr><td><pre>
+27 2
+</pre></td><td><pre>
+29
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 28</th><th>Sample Output 28</th></tr><tr><td><pre>
+28 2
+</pre></td><td><pre>
+30
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 29</th><th>Sample Output 29</th></tr><tr><td><pre>
+29 2
+</pre></td><td><pre>
+31
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 30</th><th>Sample Output 30</th></tr><tr><td><pre>
+30 2
+</pre></td><td><pre>
+32
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 31</th><th>Sample Output 31</th></tr><tr><td><pre>
+31 2
+</pre></td><td><pre>
+33
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 32</th><th>Sample Output 32</th></tr><tr><td><pre>
+32 2
+</pre></td><td><pre>
+34
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 33</th><th>Sample Output 33</th></tr><tr><td><pre>
+33 2
+</pre></td><td><pre>
+35
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 34</th><th>Sample Output 34</th></tr><tr><td><pre>
+34 2
+</pre></td><td><pre>
+36
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 35</th><th>Sample Output 35</th></tr><tr><td><pre>
+35 2
+</pre></td><td><pre>
+37
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 36</th><th>Sample Output 36</th></tr><tr><td><pre>
+36 2
+</pre></td><td><pre>
+38
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 37</th><th>Sample Output 37</th></tr><tr><td><pre>
+37 2
+</pre></td><td><pre>
+39
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 38</th><th>Sample Output 38</th></tr><tr><td><pre>
+38 2
+</pre></td><td><pre>
+40
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 39</th><th>Sample Output 39</th></tr><tr><td><pre>
+39 2
+</pre></td><td><pre>
+41
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 40</th><th>Sample Output 40</th></tr><tr><td><pre>
+40 2
+</pre></td><td><pre>
+42
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 41</th><th>Sample Output 41</th></tr><tr><td><pre>
+41 2
+</pre></td><td><pre>
+43
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 42</th><th>Sample Output 42</th></tr><tr><td><pre>
+42 2
+</pre></td><td><pre>
+44
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 43</th><th>Sample Output 43</th></tr><tr><td><pre>
+43 2
+</pre></td><td><pre>
+45
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 44</th><th>Sample Output 44</th></tr><tr><td><pre>
+44 2
+</pre></td><td><pre>
+46
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 45</th><th>Sample Output 45</th></tr><tr><td><pre>
+45 2
+</pre></td><td><pre>
+47
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 46</th><th>Sample Output 46</th></tr><tr><td><pre>
+46 2
+</pre></td><td><pre>
+48
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 47</th><th>Sample Output 47</th></tr><tr><td><pre>
+47 2
+</pre></td><td><pre>
+49
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 48</th><th>Sample Output 48</th></tr><tr><td><pre>
+48 2
+</pre></td><td><pre>
+50
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 49</th><th>Sample Output 49</th></tr><tr><td><pre>
+49 2
+</pre></td><td><pre>
+51
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 50</th><th>Sample Output 50</th></tr><tr><td><pre>
+50 2
+</pre></td><td><pre>
+52
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 51</th><th>Sample Output 51</th></tr><tr><td><pre>
+51 2
+</pre></td><td><pre>
+53
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 52</th><th>Sample Output 52</th></tr><tr><td><pre>
+52 2
+</pre></td><td><pre>
+54
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 53</th><th>Sample Output 53</th></tr><tr><td><pre>
+53 2
+</pre></td><td><pre>
+55
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 54</th><th>Sample Output 54</th></tr><tr><td><pre>
+54 2
+</pre></td><td><pre>
+56
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 55</th><th>Sample Output 55</th></tr><tr><td><pre>
+55 2
+</pre></td><td><pre>
+57
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 56</th><th>Sample Output 56</th></tr><tr><td><pre>
+56 2
+</pre></td><td><pre>
+58
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 57</th><th>Sample Output 57</th></tr><tr><td><pre>
+57 2
+</pre></td><td><pre>
+59
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 58</th><th>Sample Output 58</th></tr><tr><td><pre>
+58 2
+</pre></td><td><pre>
+60
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 59</th><th>Sample Output 59</th></tr><tr><td><pre>
+59 2
+</pre></td><td><pre>
+61
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 60</th><th>Sample Output 60</th></tr><tr><td><pre>
+60 2
+</pre></td><td><pre>
+62
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 61</th><th>Sample Output 61</th></tr><tr><td><pre>
+61 2
+</pre></td><td><pre>
+63
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 62</th><th>Sample Output 62</th></tr><tr><td><pre>
+62 2
+</pre></td><td><pre>
+64
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 63</th><th>Sample Output 63</th></tr><tr><td><pre>
+63 2
+</pre></td><td><pre>
+65
+</pre></td></tr></table><table class="sample"><tr><th>Sample Input 64</th><th>Sample Output 64</th></tr><tr><td><pre>
+64 2
+</pre></td><td><pre>
+66
+</pre></td></tr></table></div><a href="/problems/pebbles/file/statement/samples.zip">Download samples</a></body></html>

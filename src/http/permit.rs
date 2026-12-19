@@ -22,6 +22,7 @@ pub const REQUESTS: u32 = 200;
 pub enum Host {
     AtCoder,
     Codeforces,
+    Kattis,
     Cses,
 }
 impl Host {
@@ -29,12 +30,13 @@ impl Host {
         match self {
             Self::AtCoder => "atcoder.jp",
             Self::Codeforces => "codeforces.com",
+            Self::Kattis => "open.kattis.com",
             Self::Cses => "cses.fi",
         }
     }
     pub fn spacing_ms(self) -> u64 {
         match self {
-            Self::AtCoder | Self::Codeforces => 2000,
+            Self::AtCoder | Self::Codeforces | Self::Kattis => 2000,
             Self::Cses => 1000,
         }
     }
