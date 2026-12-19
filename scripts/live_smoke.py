@@ -34,13 +34,14 @@ class Problem:
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
 # Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
-# DMOJ A + B, and Library Checker A + B. Its requests span the API and public bucket.
+# DMOJ A + B, Timus A + B, and Library Checker A + B. Its requests span the API and public bucket.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
     Problem("kattis:hello", "https://open.kattis.com/problems/hello", "open.kattis.com"),
     Problem("yukicoder:1", "https://yukicoder.me/problems/no/1", "yukicoder.me"),
     Problem("dmoj:aplusb", "https://dmoj.ca/problem/aplusb", "dmoj.ca"),
+    Problem("timus:1000", "https://acm.timus.ru/problem.aspx?space=1&num=1000", "acm.timus.ru"),
     Problem("librarychecker:aplusb", "https://judge.yosupo.jp/problem/aplusb", "v3.api.judge.yosupo.jp"),
 )
 REQUEST_BUDGET = 20

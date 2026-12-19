@@ -25,6 +25,7 @@ pub enum Host {
     Kattis,
     Yukicoder,
     Dmoj,
+    Timus,
     LibraryCheckerApi,
     LibraryCheckerBucket,
     Cses,
@@ -37,6 +38,7 @@ impl Host {
             Self::Kattis => "open.kattis.com",
             Self::Yukicoder => "yukicoder.me",
             Self::Dmoj => "dmoj.ca",
+            Self::Timus => "acm.timus.ru",
             Self::LibraryCheckerApi => "v3.api.judge.yosupo.jp",
             Self::LibraryCheckerBucket => "storage.googleapis.com",
             Self::Cses => "cses.fi",
@@ -48,6 +50,7 @@ impl Host {
             | Self::Codeforces
             | Self::Kattis
             | Self::Dmoj
+            | Self::Timus
             | Self::Yukicoder
             | Self::LibraryCheckerApi
             | Self::LibraryCheckerBucket => 2000,

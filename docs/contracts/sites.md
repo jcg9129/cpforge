@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ and Library Checker adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus and Library Checker adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -147,7 +147,7 @@ feature (§10.1).
   userinfo. Otherwise the response is `network{redirect_offsite}` (another
   scheme, host or port) or `network{redirect_userinfo}`, and is not
   followed.
-- The adapter's **login paths** (§8.4, §8.5, §8.7) are checked before following:
+- The adapter's **login paths** (§8, including Timus §8.12) are checked before following:
   a target on a login path is `auth_required`, not followed.
 - **Identity-preserving targets only.** Before a hop is followed, the
   adapter resolves the target with `resolve` (§8.1). A task request may be
@@ -157,7 +157,9 @@ feature (§10.1).
   A target resolving to another identity, to another kind of reference or
   to nothing is not followed: the adapter's not-available rule (§8.4) or
   `unrecognized{redirect}`. So a page of another task never reaches the
-  parser under the requested identity (storage §5.8.1).
+  parser under the requested identity (storage §5.8.1). Timus (§8.12) is
+  the query-identity exception: keep and validate its query when resolving
+  redirect targets; `/problem.aspx` alone does not identify a problem.
 - Adapters may classify specific redirect targets before the generic identity
   rule: Codeforces redirects to `/` are `not_found`; gym statement redirects
   to their attachments path are `unsupported{statement_attachment}` (§8.7).
@@ -289,7 +291,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`,
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`,
   `v3.api.judge.yosupo.jp` and `storage.googleapis.com` 2 s, `cses.fi` 1 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
   per host across every cpf process of the user that resolves the same
@@ -433,7 +435,7 @@ most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ and both Library Checker wire hosts 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus and both Library Checker wire hosts 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
@@ -493,7 +495,9 @@ after attempts 1 and 2, and the persisted expiry term after attempt 3.
   storage §3; `cpf clean` removes it). One file per entry, named by the
   key: `<64 hex>.entry`.
 - **Key**: SHA-256 of `GET <absolute URL>` of the **logical request** (the
-  URL the adapter asked for, normalized by §8.4, §8.5, §8.7).
+  URL the adapter asked for, normalized by its §8 adapter rules). Timus
+  (§8.12) retains `?space=1&num=<n>` in this key and in entry `url`/`final_url`;
+  different archive numbers have different entries.
 - **Entry**: a header block (TOML, `schema = 1`: `url`, `final_url`,
   `stored_at`, `etag`, `last_modified`, `content_type`, the `Vary` field
   names with the request values cpf sent for them, `body_sha256`,
@@ -587,7 +591,7 @@ answer, published unchanged by fetch and read unchanged by comparators
   final line a complete line for `exact`.
 - Each canonical sample is ≤ the decoded cap; at most 64 pairs per page
   (storage §5.8.1; more → `parser_failure{too_many_samples}`, except
-  Codeforces, Kattis, yukicoder and DMOJ use `parser_failure{pairing}`).
+  Codeforces, Kattis, yukicoder, DMOJ and Timus use `parser_failure{pairing}`).
 
 ## 8. Adapters
 
@@ -595,7 +599,9 @@ answer, published unchanged by fetch and read unchanged by comparators
 
 - `resolve(url) → ProblemRef | ContestRef | SectionRef | unsupported`:
   pure, no request; it normalizes the URL and derives the identity
-  (storage §2.1) from the URL only, never from page text.
+  (storage §2.1) from the URL only, never from page text. Most adapters drop
+  the query; Timus (§8.12) validates its query before normalization and keeps
+  the canonical identity query in requests, cache keys and provenance.
 - `fetch_problem(ProblemRef) → Problem(parsed problem) | failure`;
   `fetch_contest(ContestRef) → Contest{identity, url, title?, members} |
   failure` (AtCoder, CSES, Codeforces and yukicoder); `fetch_section(SectionRef) → ProblemSet{site,
@@ -617,6 +623,8 @@ answer, published unchanged by fetch and read unchanged by comparators
 - **Identity of the page**: the response's `final_url` must resolve to the
   requested identity (task) or the requested contest or list (enumeration),
   online and from the cache; redirects are limited accordingly (§3.2).
+  Timus resolution includes `space` and `num` from the query (§8.12); a
+  different number or an invalid query fails this check even on the same path.
   Otherwise the result is `unrecognized{redirect}` and no parsed problem
   exists.
 
@@ -641,8 +649,10 @@ answer, published unchanged by fetch and read unchanged by comparators
 - **Zero samples** are a result only when the page is recognized **and** no
   element of the document matches a sample heading pattern of either
   statement language. A recognized page with sample headings that do not
-  pair (§8.4, §8.5, §8.7, §8.11) is `parser_failure`, never zero samples. A zero-sample
-  result carries the warning `no_samples` (storage §5.8.4 creation).
+  pair (§8.4, §8.5, §8.7, §8.11, §8.12) is `parser_failure`, never zero samples. A zero-sample
+  result carries the warning `no_samples` (storage §5.8.4 creation). Timus
+  (§8.12) uses statement `table.sample` elements instead of sample headings;
+  no such table gives `no_samples`, and a malformed one is a pairing failure.
 - **Hints**, reported as warnings and never applied: `tolerance_hint`
   (absolute/relative error statement), `multiple_answers_hint`,
   `language_fallback` (§8.4), `limits_unparsed{field}`, `title_unparsed`.
@@ -1127,6 +1137,60 @@ answer, published unchanged by fetch and read unchanged by comparators
   `templates/common-content.html`, plus `judge/jinja2/filesize.py` and
   `judge/models/problem.py`. Fixtures are written from scratch. Real-page cases
   are pending: `dmoj.ca` served the collection VM a Cloudflare challenge.
+
+### 8.12 Timus
+
+- **Access and identity:** token `timus`, exact host `acm.timus.ru` only;
+  `timus.online` and all other hosts are `unsupported`. Spacing is 2 s,
+  concurrency 1 through the shared permit, dispatcher, cache and budgets.
+  Login redirects have path prefix `/auth.aspx`; use the shared Cloudflare
+  challenge table. No contests, enumeration or bulk selection.
+- **Query identity:** only `/problem.aspx` resolves. Read the query before
+  normalizing: `num=<n>` is required and `<n>` matches `[1-9][0-9]{3}`
+  (1000–9999); optional `space` must equal `1`. Parameter order is free;
+  `locale` is ignored. Any other parameter, any repeated parameter (including
+  `locale`), missing `num` or another `space` gives `unsupported` with zero
+  requests. Every other path, including `/problemset.aspx`, `/submit.aspx`,
+  `/status.aspx`, `/print.aspx`, `/forum/...` and contests, is unsupported.
+  HTTP becomes HTTPS; fragments are dropped. A trailing slash on the path
+  is unsupported.
+- **Canonical URLs:** identity `timus:<n>`, key `timus-<n>`, site location
+  `problems/timus/<n>` (flat `problems/timus-<n>`). Send the request exactly to
+  `https://acm.timus.ru/problem.aspx?space=1&num=<n>` without `locale`, for
+  English statements. This canonical URL **keeps its query** in cache keys,
+  provenance `url`/`final_url` and page identity checks (§8.1). A redirect to
+  another number gives `unrecognized{redirect}` without following it.
+  Submit URL: `https://acm.timus.ru/submit.aspx?space=1&num=<n>`.
+- **Charset and recognition:** real pages declare UTF-8 in both header and
+  meta. The shared §7 step 1 rule stays UTF-8 only, otherwise
+  `unsupported{charset}`; Windows-1251 is obsolete. Require exactly one
+  `div.problem_content`, containing exactly one each of `h2.problem_title`,
+  `div.problem_limits` and `div#problem_text`. Required markers must also be
+  unique in the document. HTML tag names are lowercased by the parser, so
+  uppercase served tags work; class matching is exact. Missing/duplicate
+  required markers give `unrecognized{markers}`. A 200 with no
+  `div.problem_content` and a `div` whose collapsed text is exactly
+  `Problem not found` is `not_found`.
+- **Metadata:** collapse title text and remove a leading `<n>. ` only for
+  the requested number. Limits use text with `<br>` as a separator:
+  `Time limit: <number> second` or `seconds`, decimal seconds converted to
+  whole ms, and `Memory limit: <number> MB` (MB = 2^20). An invalid value or
+  fractional ms gives the corresponding `limits_unparsed{time_ms}` or
+  `limits_unparsed{memory_bytes}` warning. Statement text containing
+  `interactive problem` case-insensitively gives interactive kind, zero
+  samples and `interactive_samples_skipped`; otherwise batch. Use the shared
+  English tolerance/multiple-answer hint tables on statement text.
+- **Samples:** every `table.sample` in `div#problem_text`, in document order.
+  Each table starts with exactly two `th`, collapsed texts `input`, `output`,
+  followed by one or more rows of exactly two `td`, each containing exactly
+  one `pre`. Pair rows in order across tables, ordinals from 1; canonical
+  bytes follow §7, including a final LF when needed. Bare rows and HTML5
+  row groups are accepted. Other shapes (including missing/extra cells or
+  pre elements, wrong headers or header-only tables), or more than 64 pairs,
+  give `parser_failure{pairing}`. No sample table gives zero pairs and
+  `no_samples`. Samples outside the statement do not participate.
+- **Fixtures:** `tests/fixtures/sites/timus/` is written from scratch;
+  binary-sensitive bodies containing CR are protected by `.gitattributes`.
 
 ## 9. Fixtures
 
@@ -1710,7 +1774,7 @@ exactly 1 request. The problem-level and selection-level assertions of
 
 - `SI-10.01` Workflow `live-smoke.yml`: weekly schedule and manual dispatch,
   concurrency group `live-smoke` (no parallel runs), never a required check.
-- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ and Library Checker (seven wire hosts, each problem with ≥ 1 sample)
+- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus and Library Checker (eight wire hosts, each problem with ≥ 1 sample)
   into a fresh workspace and permit directory, with the transport log
   (`CPF_HTTP_LOG`, one JSON line per wire request: time, host, path,
   status, wire bytes, connection attempts, hop or retry; never bodies).
@@ -1833,6 +1897,24 @@ Every successful replay also verifies an offline fetch without wire requests.
 | SI-15.09 | names grammar bounds, flat/site mapping and inverse, both migrations, status/fsck, submit URL | stable identity/key, canonical submit URL |
 | SI-15.10 | CLI end-to-end replay fetch, refetch and offline after both layout migrations | exact published input and answer, one online/zero offline requests |
 
+### 10.16 Timus
+
+The synthetic corpus is `tests/fixtures/sites/timus/`, written from scratch.
+Every successful replay also verifies offline parsing without wire requests.
+
+| Row | Cases | Expected |
+|---|---|---|
+| SI-16.01 | ordinary row, two rows with/without LF, two tables, uppercase served tags, CR/CRLF/entities | ordered exact §7 pairs; one canonical request |
+| SI-16.02 | 1.0 second, 0.5 second, 2 seconds, 2.5 seconds, fractional ms, unparsed memory | exact limits or field-specific limits_unparsed |
+| SI-16.03 | interactive, tolerance, multiple answers, zero tables | interactive skip, hint warnings, no_samples |
+| SI-16.04 | matching/mismatched/no title prefix; missing or duplicate content/title/limits/statement; marker outside content | prefix removed only on match; required markers enforced |
+| SI-16.05 | one/three cells, zero/two pre, wrong header, header-only/empty table, 64/65 pairs | 64 accepted; malformed shapes parser_failure{pairing} |
+| SI-16.06 | 200 unknown number, unknown text substring, 404, login redirect, challenge title/header, redirect to another number or missing num | not_found, unrecognized, auth_required, challenge, unrecognized{redirect} |
+| SI-16.07 | query order, locale ignored, omitted space; space=2, extra/repeated parameters, missing num, invalid number, other paths/hosts | canonical query retained; unsupported uses zero requests |
+| SI-16.08 | online/cache/offline query URL; distinct numbers share path; non-UTF-8 charset | query in cache keys/provenance/page identity; offline_miss for another number; unsupported{charset} |
+| SI-16.09 | names grammar, layout mapping/inverse, both migrations, status/fsck, submit URL | stable identity/key and canonical submit URL |
+| SI-16.10 | CLI fetch replay, offline by key/identity after either migration; permit/TLS/smoke host lists | exact published input/answer; one online/zero offline requests; shared host policy |
+
 ## 11. Amendments to other documents
 
 Applied in the configuration contract (§11.1 rows, config §1.1), the
@@ -1867,7 +1949,7 @@ latter belong to the design ratification).
 
 - Storage §3: `.cpforge/cache/http/` is the disposable HTTP cache of §6
   (within the reserved `cache/` tree).
-- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8, §8.9 and §8.10.
+- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8, §8.9, §8.10, §8.11 and §8.12.
 - Storage §5.8.10 (optional, proposed): a `page_sha256` field in
   `[history]` would make the raw-response hash durable (design §6.3
   "raw response provenance kept separately"); without it the hash is in

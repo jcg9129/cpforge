@@ -138,6 +138,7 @@ pub fn name(name: &str) -> String {
         "kattis:",
         "yukicoder:",
         "dmoj:",
+        "timus:",
         "librarychecker:",
     ]
     .into_iter()
@@ -363,6 +364,7 @@ mod tests {
         assert_eq!(name("atcoder:abc312_d"), "abc312_d");
         assert_eq!(name("yukicoder:123"), "123");
         assert_eq!(name("dmoj:sum1"), "sum1");
+        assert_eq!(name("timus:1000"), "1000");
         assert_eq!(name("Graph: Paths"), "Graph: Paths");
         assert_eq!(short_id("20260101000000000-0123456789abcdef"), "abcdef");
         assert_eq!(short_id("abc"), "abc");

@@ -282,6 +282,13 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("cses", "ordinary"),
                 ("cses", "several-examples"),
                 ("cses", "zero-samples"),
+                ("timus", "ordinary"),
+                ("timus", "two-rows"),
+                ("timus", "two-tables"),
+                ("timus", "zero-samples"),
+                ("timus", "half-second"),
+                ("timus", "memory-unparsed"),
+                ("timus", "canonical-bytes"),
                 ("dmoj", "ordinary"),
                 ("dmoj", "three-samples"),
                 ("dmoj", "pdf-only"),
@@ -315,6 +322,8 @@ fn replay_first_fetch_and_offline_refetch() {
                 let provenance = out.provenance.as_ref().unwrap();
                 assert!(!provenance.from_cache);
                 assert_eq!(provenance.body_sha256, body_hash);
+                assert_eq!(provenance.url, reference.url);
+                assert_eq!(provenance.final_url, reference.url);
                 http.offline = true;
                 let cached = fetch::problem(
                     &lock,
@@ -328,6 +337,8 @@ fn replay_first_fetch_and_offline_refetch() {
                 assert_eq!(cached.storage.outcome, "unchanged", "{cached:?}");
                 assert!(cached.storage.txn.is_none());
                 assert!(cached.provenance.as_ref().unwrap().from_cache);
+                assert_eq!(cached.provenance.as_ref().unwrap().url, reference.url);
+                assert_eq!(cached.provenance.as_ref().unwrap().final_url, reference.url);
                 assert_eq!(cached.availability, out.availability);
                 replay.assert_finished(http.dispatcher.wire_requests());
                 clean(&root);
@@ -619,5 +630,41 @@ fn first_download_into_bound_problem_preserves_unregistered_planned_names() {
         );
         replay.assert_finished(http.dispatcher.wire_requests());
         clean(&root);
+    });
+}
+
+#[test]
+fn timus_cache_keys_include_the_problem_query() {
+    run_test(move || async move {
+        let root = Directory::new();
+        let (doc, exchange) = fixture("timus", "ordinary");
+        let reference = reference(&doc);
+        let Resolved::Problem(other) =
+            sites::resolve("https://acm.timus.ru/problem.aspx?num=1001").unwrap()
+        else {
+            panic!("expected problem");
+        };
+        let replay = Replay::new(vec![exchange]);
+        let mut http = client(&root, Transport::replay(replay.clone()).unwrap());
+        assert_ne!(http.entry_path(&reference.url), http.entry_path(&other.url));
+        let cancel = CancelToken::new();
+        let fresh = sites::fetch_problem(&mut http, &reference, Language::English, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(fresh.provenance.url, reference.url);
+        assert_eq!(fresh.provenance.final_url, reference.url);
+        http.offline = true;
+        let cached = sites::fetch_problem(&mut http, &reference, Language::English, &cancel)
+            .await
+            .unwrap();
+        assert!(cached.provenance.from_cache);
+        assert_eq!(cached.provenance.url, reference.url);
+        assert_eq!(cached.provenance.final_url, reference.url);
+        assert_eq!(cached.parsed.samples, fresh.parsed.samples);
+        let missing = sites::fetch_problem(&mut http, &other, Language::English, &cancel)
+            .await
+            .unwrap_err();
+        assert_eq!(missing.class, "offline_miss");
+        replay.assert_finished(http.dispatcher.wire_requests());
     });
 }

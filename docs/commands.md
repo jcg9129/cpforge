@@ -992,7 +992,7 @@ cpf fetch --history [<problem>]
 ```
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ and Library Checker: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, Timus and Library Checker: their metadata (title, limits, kind, URL) and their
 sample tests. It sends no
 login, no cookies and only HTTPS `GET` requests, and runs no program, so it
 works the same on Linux, macOS and Windows. The rules are in the sites
@@ -1044,6 +1044,16 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   refused before requests. Submit prints `https://dmoj.ca/problem/<code>/submit`.
   Coverage uses synthetic markup following DMOJ’s open-source templates; real-page
   cases are pending after Cloudflare challenges;
+- a Timus archive problem (`https://acm.timus.ru/problem.aspx?space=1&num=<n>`):
+  identity `timus:<n>`, key `timus-<n>`, site path `problems/timus/<n>`
+  (flat `problems/<key>`), where `<n>` matches `[1-9][0-9]{3}`.
+  Identity comes from the query: parameter order is free, `space=1` may be
+  omitted, and `locale` is ignored. Other or repeated parameters, other paths
+  and hosts (including `timus.online`) are unsupported with zero requests.
+  The canonical request retains `?space=1&num=<n>` without `locale`, so statements
+  are English; cache keys and provenance keep this query. No contests or bulk.
+  Samples come from statement tables; interactive samples are skipped.
+  Submit prints `https://acm.timus.ru/submit.aspx?space=1&num=<n>`;
 - a Library Checker problem (`https://judge.yosupo.jp/problem/<name>`):
   identity `librarychecker:<name>`, key `librarychecker-<name>`, site path
   `problems/librarychecker/<name>`. Names are lowercase letters, digits and
@@ -1070,7 +1080,8 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   section, without a contest record.
 
 `http` URLs are normalized to HTTPS; trailing `/`, query and fragment are
-dropped. CSES `/problemset/view/<n>` URLs also select a task. Collections
+dropped, except Timus: its identity query is validated first and the canonical
+URL keeps `?space=1&num=<n>` (§8.12 of the sites contract). CSES `/problemset/view/<n>` URLs also select a task. Collections
 (`/boi/...`, `/ceoi/...`, `/dt/...`, `/contests`, `/courses`) are unsupported
 (12): open one of their numbered contests instead, e.g.
 `https://cses.fi/<c>/list/`. Text, scores, messages and stats pages are
@@ -1152,7 +1163,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ and each Library Checker wire host, and 1 s for CSES. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus and each Library Checker wire host, and 1 s for CSES. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1233,6 +1244,7 @@ cpf fetch https://codeforces.com/gym/100001/problem/A
 cpf fetch https://open.kattis.com/problems/hello
 cpf fetch https://yukicoder.me/problems/no/1
 cpf fetch https://dmoj.ca/problem/aplusb
+cpf fetch "https://acm.timus.ru/problem.aspx?space=1&num=1000"
 cpf fetch https://judge.yosupo.jp/problem/aplusb
 cpf fetch https://yukicoder.me/contests/456 --only A
 ```
@@ -1444,7 +1456,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `librarychecker`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

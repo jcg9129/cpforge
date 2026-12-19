@@ -501,6 +501,12 @@ fn problem_url(problem: &Path) -> Option<String> {
 
 fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
     let (site, task) = identity.split_once(':')?;
+    if site == "timus" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!(
+            "https://acm.timus.ru/submit.aspx?space=1&num={task}"
+        ));
+    }
     if site == "dmoj" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://dmoj.ca/problem/{task}/submit"));

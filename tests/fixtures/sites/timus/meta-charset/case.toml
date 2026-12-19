@@ -1,0 +1,11 @@
+adapter = "timus"
+input = "https://acm.timus.ru/problem.aspx?space=1&num=1000"
+selection = "problem"
+expect = {failure = "unsupported", reason = "charset"}
+[[exchange]]
+url = "https://acm.timus.ru/problem.aspx?space=1&num=1000"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html"]]
+body = "body-0.html"
+body_encoding = "identity"

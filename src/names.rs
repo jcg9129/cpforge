@@ -381,6 +381,10 @@ impl RemoteIdentity {
                 ),
             ),
             "yukicoder" => ("[1-9][0-9]{0,6}", cses_contest_native(native)),
+            "timus" => (
+                "[1-9][0-9]{3}",
+                native.len() == 4 && cses_contest_native(native),
+            ),
             "dmoj" => (
                 "[a-z0-9]{1,20}",
                 (1..=20).contains(&native.len())
@@ -1146,6 +1150,8 @@ mod tests {
                 "codeforces-gym100001-a".to_owned(),
             ),
             ("kattis:a0".to_owned(), "kattis-a0".to_owned()),
+            ("timus:1000".to_owned(), "timus-1000".to_owned()),
+            ("timus:9999".to_owned(), "timus-9999".to_owned()),
             ("dmoj:a0".to_owned(), "dmoj-a0".to_owned()),
             ("dmoj:0".to_owned(), "dmoj-0".to_owned()),
             (
@@ -1194,6 +1200,12 @@ mod tests {
             "librarychecker:Upper".to_owned(),
             "librarychecker:a-b".to_owned(),
             format!("librarychecker:{}", "a".repeat(49)),
+            "timus:".to_owned(),
+            "timus:999".to_owned(),
+            "timus:10000".to_owned(),
+            "timus:0999".to_owned(),
+            "timus:+1000".to_owned(),
+            "timus:1a00".to_owned(),
             "dmoj:".to_owned(),
             "dmoj:Upper".to_owned(),
             "dmoj:a-b".to_owned(),
@@ -1280,6 +1292,7 @@ mod tests {
             "kattis:pebbles",
             "librarychecker:a_plus_b",
             "dmoj:sum1",
+            "timus:1000",
             "codeforces:1950-a",
             "codeforces:gym1",
             "codeforces:0",
