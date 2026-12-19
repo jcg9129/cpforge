@@ -144,8 +144,8 @@ fn checker_refetch_configuration_reports_cache_status_and_layouts() {
         assert_eq!(status["problems"][0]["problem"], "librarychecker:a_plus_b");
         f.run(&["fsck"], 0);
         let target = if layout == "flat" { "site" } else { "flat" };
-        f.run(&["layout", "set", target], 0);
-        f.run(&["layout", "set", layout], 0);
+        f.run(&["layout", target, "--apply"], 0);
+        f.run(&["layout", layout, "--apply"], 0);
         assert_eq!(
             fs::read_to_string(dir.join("checker.cpp")).unwrap(),
             checker

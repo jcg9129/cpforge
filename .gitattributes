@@ -8,3 +8,5 @@ tests/fixtures/timezones/** -text
 src/archive/fixtures/** -text
 # Playback vectors are split on LF and compared byte for byte on every OS.
 src/report/wire/fixtures/playback_vectors.jsonl -text
+# Library Checker replay bodies are hashed and compared byte for byte on every OS.
+tests/fixtures/sites/librarychecker/** -text
