@@ -179,21 +179,13 @@ pub(crate) fn parse(
     recognize(doc, false)?;
     let statement = unique(markers::STATEMENT, doc)?;
     let header = child(statement, markers::HEADER)?;
-    // Old problems spell standard I/O `stdin`/`stdout`; both carry the
-    // `input-standard`/`output-standard` class.
-    let standard = |marker: Marker, class: &str, names: &[&str]| -> Result<bool, Failure> {
-        let element = child(header, marker)?;
-        Ok(element.has_class(class) || names.contains(&property(element)?.as_str()))
+    // The value decides; old problems spell standard I/O `stdin`/`stdout`.
+    let standard = |marker: Marker, names: &[&str]| -> Result<bool, Failure> {
+        Ok(names.contains(&property(child(header, marker)?)?.as_str()))
     };
-    if !standard(
-        markers::INPUT_FILE,
-        "input-standard",
-        markers::STANDARD_INPUT,
-    )? || !standard(
-        markers::OUTPUT_FILE,
-        "output-standard",
-        markers::STANDARD_OUTPUT,
-    )? {
+    if !standard(markers::INPUT_FILE, markers::STANDARD_INPUT)?
+        || !standard(markers::OUTPUT_FILE, markers::STANDARD_OUTPUT)?
+    {
         return Err(fail("unsupported", "file_io"));
     }
     let mut warnings = Vec::new();

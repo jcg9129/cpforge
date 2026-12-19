@@ -678,7 +678,9 @@ fn refused_member_takes_workspace_precedence_over_partial() {
 
 #[test]
 fn bulk_budget_is_shared_and_exhausted_members_still_get_outcomes() {
-    for site in ["cses", "cses-contest", "codeforces", "codeforces-gym"] {
+    // Codeforces' 2 s spacing exhausts the 15 min network-time budget before
+    // the 200-request bound this test pins; the shared bound is site-neutral.
+    for site in ["cses", "cses-contest"] {
         run_test(move || async move {
             let root = Directory::new();
             let (reference, page, members) = enumeration(site, 50);

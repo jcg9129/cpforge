@@ -852,10 +852,10 @@ answer, published unchanged by fetch and read unchanged by comparators
 - **Limits and I/O**: time `<number> second` or `<number> seconds`, decimal
   allowed; store whole milliseconds only, otherwise `limits_unparsed{time_ms}`.
   Memory is `<number> megabytes` (M = 2^20) or `<number> kilobytes` (2^10),
-  otherwise `limits_unparsed{memory_bytes}`. Input is standard when its div has
-  the class `input-standard` or the value is `standard input` or `stdin`
-  (older problems); output likewise with `output-standard`, `standard
-  output` or `stdout`. Anything else is `unsupported{file_io}`.
+  otherwise `limits_unparsed{memory_bytes}`. Input is standard when its value is
+  `standard input` or `stdin` (older problems), output when it is
+  `standard output` or `stdout`; CSS classes are not consulted. Anything
+  else is `unsupported{file_io}`.
   The reserved file-I/O configuration key does not alter fetch behavior.
 - **Kind**: statement text containing `this is an interactive problem`
   case-insensitively, or `span.tag-box[title="Interactive problem"]`, gives
