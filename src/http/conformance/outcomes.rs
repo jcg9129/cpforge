@@ -318,5 +318,12 @@ async fn diagnostics_preserve_timeout_before_transport_retry() {
         assert!(attempts.iter().all(|attempt| attempt.body_received == 0));
     }
     let requests = server.finish(3).await;
-    assert!(requests.iter().all(|request| request.body_written == 0));
+    // The timed-out reply's handler still writes after its delay, into a
+    // socket the client has closed; macOS can accept that write. The client
+    // side already asserts that no attempt received body bytes.
+    assert!(
+        requests[1..]
+            .iter()
+            .all(|request| request.body_written == 0)
+    );
 }
