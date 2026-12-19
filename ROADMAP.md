@@ -56,6 +56,8 @@ Also implemented:
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
+  Szkopuł (`szkopul.edu.pl` problemset; Polish HTML preferred, English fallback
+  for PDFs; PDF-only problems recorded without samples, PDFs never fetched),
   Luogu (`www.luogu.com.cn/problem/<pid>`, embedded JSON samples),
   LibreOJ (`loj.ac/p/<n>`, read-only public POST API and sample bytes),
   AOJ (public JSON metadata and exact samples, synthetic description fixtures),
@@ -107,7 +109,7 @@ No release date is set.
 ## After that
 
 - QOJ and UOJ contests, bulk selection and multi-file submissions remain future work.
-- More site adapters as parser fixtures allow: Szkopuł.
+- More site adapters as parser fixtures allow.
 - Project Euler real-page fixtures (synthetic coverage only; the site returned
   a Security Verification challenge even for robots.txt).
 - DMOJ real-page fixtures (current coverage follows the open-source templates;

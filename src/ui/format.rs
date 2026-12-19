@@ -147,6 +147,7 @@ pub fn name(name: &str) -> String {
         "aoj:",
         "loj:",
         "luogu:",
+        "szkopul:",
     ]
     .into_iter()
     .find_map(|prefix| name.strip_prefix(prefix))
@@ -374,6 +375,10 @@ mod tests {
         assert_eq!(name("timus:1000"), "1000");
         assert_eq!(name("usaco:1444"), "1444");
         assert_eq!(name("luogu:CF1A"), "CF1A");
+        assert_eq!(
+            name("szkopul:kzUlU--NjB0KKAGvz2es62f8"),
+            "kzUlU--NjB0KKAGvz2es62f8"
+        );
         assert_eq!(name("projecteuler:1"), "1");
         assert_eq!(name("aoj:ITP1_2_A"), "ITP1_2_A");
         assert_eq!(name("Graph: Paths"), "Graph: Paths");

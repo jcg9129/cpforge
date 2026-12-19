@@ -24,3 +24,6 @@ tests/fixtures/sites/uoj/** -text
 tests/fixtures/sites/usaco/** -text
 # Luogu replay bodies and raw JSON samples preserve exact bytes.
 tests/fixtures/sites/luogu/** -text
+
+# Szkopuł HTML samples preserve literal CR/CRLF bytes in replay bodies.
+tests/fixtures/sites/szkopul/** -text

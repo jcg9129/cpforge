@@ -69,6 +69,7 @@ impl Diagnostics {
 pub struct Exchange {
     pub method: reqwest::Method,
     pub request_body: Vec<u8>,
+    pub request_language: Option<String>,
     pub url: String,
     pub conditional: bool,
     pub status: u16,
@@ -138,6 +139,10 @@ impl Replay {
         }
         let conditional = request.headers().contains_key(header::IF_NONE_MATCH)
             || request.headers().contains_key(header::IF_MODIFIED_SINCE);
+        let language_values = request.headers().get_all(header::ACCEPT_LANGUAGE);
+        let mut languages = language_values.iter();
+        let language = languages.next().map(|v| v.as_bytes());
+        let multiple_languages = languages.next().is_some();
         let mismatch = match state.exchanges.front() {
             None => Some(format!(
                 "unexpected replay request after {} exchanges: {} {} (conditional={conditional})",
@@ -163,6 +168,10 @@ impl Replay {
                         != Some(b"application/json".as_slice())
                 {
                     Some("replay content type")
+                } else if multiple_languages
+                    || language != exchange.request_language.as_deref().map(str::as_bytes)
+                {
+                    Some("replay request language")
                 } else if request.url().as_str() != exchange.url {
                     Some("replay URL/order")
                 } else if conditional != exchange.conditional {
@@ -246,6 +255,7 @@ impl Transport {
                     ("uoj.ac", address),
                     ("usaco.org", address),
                     ("www.luogu.com.cn", address),
+                    ("szkopul.edu.pl", address),
                     ("api.loj.ac", address),
                     ("judgeapi.u-aizu.ac.jp", address),
                     ("judgedat.u-aizu.ac.jp", address),
@@ -322,6 +332,7 @@ impl Transport {
                         | "uoj.ac"
                         | "usaco.org"
                         | "www.luogu.com.cn"
+                        | "szkopul.edu.pl"
                         | "api.loj.ac"
                         | "judgeapi.u-aizu.ac.jp"
                         | "judgedat.u-aizu.ac.jp"
@@ -393,6 +404,7 @@ pub(crate) fn invocation(
     struct WireExchange {
         method: Option<String>,
         request_body: Option<String>,
+        request_language: Option<String>,
         url: String,
         conditional: bool,
         status: u16,
@@ -423,6 +435,7 @@ pub(crate) fn invocation(
             method: reqwest::Method::from_bytes(e.method.as_deref().unwrap_or("GET").as_bytes())
                 .map_err(|_| invalid("invalid request method".into()))?,
             request_body: e.request_body.unwrap_or_default().into_bytes(),
+            request_language: e.request_language,
             url: e.url,
             conditional: e.conditional,
             status: e.status,
@@ -498,6 +511,7 @@ mod tests {
         Exchange {
             method: reqwest::Method::GET,
             request_body: Vec::new(),
+            request_language: None,
             url: "https://cses.fi/task/1".into(),
             conditional: false,
             status: 200,
@@ -591,6 +605,43 @@ mod tests {
                 .insert(header::CONTENT_TYPE, content_type.parse().unwrap());
             assert!(replay.execute(request).is_err());
             assert!(replay.finish(1).unwrap_err().contains(reason));
+        }
+    }
+    #[test]
+    fn replay_requires_the_exact_fixed_language() {
+        for (sent, duplicate) in [
+            (None, false),
+            (Some("en"), false),
+            (Some("pl,en"), false),
+            (Some("pl"), true),
+            (Some("pl"), false),
+        ] {
+            let mut exchange = exchange();
+            exchange.request_language = Some("pl".into());
+            let replay = Replay::new(vec![exchange]);
+            let mut request = request("https://cses.fi/task/1");
+            if let Some(language) = sent {
+                request
+                    .headers_mut()
+                    .insert(header::ACCEPT_LANGUAGE, language.parse().unwrap());
+            }
+            if duplicate {
+                request
+                    .headers_mut()
+                    .append(header::ACCEPT_LANGUAGE, "en".parse().unwrap());
+            }
+            if sent == Some("pl") && !duplicate {
+                replay.execute(request).unwrap();
+                replay.assert_finished(1);
+            } else {
+                assert!(replay.execute(request).is_err());
+                assert!(
+                    replay
+                        .finish(1)
+                        .unwrap_err()
+                        .contains("replay request language")
+                );
+            }
         }
     }
     #[test]

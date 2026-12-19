@@ -378,6 +378,19 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(files["codeforces/ordinary/body-0.html"],
                          (public / "body-0.html").read_bytes())
 
+    def test_szkopul_uses_the_shared_builder_and_validator(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "szkopul" / "canonical-bytes"
+        case = source / "szkopul" / "canonical-bytes"
+        shutil.copytree(public, case)
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES)
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        body = files["szkopul/canonical-bytes/body-0.html"]
+        self.assertEqual(body, (public / "body-0.html").read_bytes())
+        self.assertIn(b"\r\n", body)
+
     def test_luogu_uses_the_shared_builder_and_validator(self):
         source, _ = self.source()
         public = ROOT / "tests" / "fixtures" / "sites" / "luogu" / "final-lf"

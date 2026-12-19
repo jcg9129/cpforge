@@ -1,0 +1,4 @@
+adapter = "szkopul"
+input = "https://szkopul.edu.pl/problemset/problem/%C3%A9/site/"
+selection = "problem"
+expect = {failure = "unsupported"}

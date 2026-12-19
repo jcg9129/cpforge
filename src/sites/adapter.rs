@@ -1,7 +1,7 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, luogu,
-    projecteuler, qoj, timus, uoj, usaco, yukicoder,
+    projecteuler, qoj, szkopul, timus, uoj, usaco, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
@@ -72,6 +72,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
     if url.host_str() == Some("usaco.org") {
         return usaco::resolve(&url);
+    }
+    if url.host_str() == Some("szkopul.edu.pl") {
+        return szkopul::resolve(&url);
     }
     let path = url.path().strip_suffix('/').unwrap_or(url.path());
     let parts: Vec<_> = path.split('/').collect();
@@ -353,6 +356,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "uoj" => Host::Uoj,
             Self::Problem(p) if p.identity.site().as_str() == "usaco" => Host::Usaco,
             Self::Problem(p) if p.identity.site().as_str() == "luogu" => Host::Luogu,
+            Self::Problem(p) if p.identity.site().as_str() == "szkopul" => Host::Szkopul,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -376,6 +380,9 @@ impl Page<'_> {
             return yukicoder::recognize(doc, number);
         }
         if let Self::Problem(p) = self {
+            if self.host() == Host::Szkopul {
+                return szkopul::recognize(doc, p);
+            }
             if self.host() == Host::Luogu {
                 return luogu::recognize(doc, p.identity.native());
             }
@@ -497,6 +504,9 @@ pub async fn fetch_problem(
     language: atcoder::Language,
     cancel: &CancelToken,
 ) -> Result<Fetched<Box<ParsedProblem>>, Failure> {
+    if reference.identity.site().as_str() == "szkopul" {
+        return szkopul::fetch(http, reference, cancel).await;
+    }
     if reference.identity.site().as_str() == "loj" {
         return super::loj::fetch(http, reference, cancel).await;
     }

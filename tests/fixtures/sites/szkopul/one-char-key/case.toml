@@ -1,0 +1,13 @@
+adapter = "szkopul"
+input = "https://szkopul.edu.pl/problemset/problem/_/site/?key=statement"
+selection = "problem"
+expect = {identity = "szkopul:_", url = "https://szkopul.edu.pl/problemset/problem/_/site/?key=statement", kind = "batch", limits = {memory_bytes = 67108864}, availability = {title = true, kind = true, time_ms = false, memory_bytes = true}, warnings = [], samples = [{input = "31 4\n", answer = "35\n"}], title = "Syntetyczni narciarze"}
+
+[[exchange]]
+url = "https://szkopul.edu.pl/problemset/problem/_/site/?key=statement"
+request_language = "pl"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Vary", "Accept-Language"]]
+body = "body-0.html"
+body_encoding = "identity"

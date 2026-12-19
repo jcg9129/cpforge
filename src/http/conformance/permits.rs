@@ -450,6 +450,7 @@ fn si_2_24_every_redirect_and_retry_consumes_request_budget() {
         let exchange = |path: &str, status, headers| Exchange {
             method: reqwest::Method::GET,
             request_body: Vec::new(),
+            request_language: None,
             url: format!("https://cses.fi{path}"),
             conditional: false,
             status,

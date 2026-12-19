@@ -308,6 +308,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Usaco,
         Host::Loj,
         Host::Luogu,
+        Host::Szkopul,
         Host::AojDescriptions,
         Host::AojSamples,
     ] {
@@ -581,6 +582,7 @@ async fn replay_uses_permits_redirects_conditionals_and_decoding() {
         Exchange {
             method: reqwest::Method::GET,
             request_body: Vec::new(),
+            request_language: None,
             url: "https://cses.fi/task/1".into(),
             conditional: false,
             status: 302,
@@ -590,6 +592,7 @@ async fn replay_uses_permits_redirects_conditionals_and_decoding() {
         Exchange {
             method: reqwest::Method::GET,
             request_body: Vec::new(),
+            request_language: None,
             url: "https://cses.fi/final".into(),
             conditional: true,
             status: 200,

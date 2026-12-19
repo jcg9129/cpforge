@@ -36,12 +36,13 @@ pub trait Policy {
     }
 }
 
-/// Only LibreOJ can issue a read-only POST; its bytes come solely from identity.
+/// Fixed adapter request bytes: LibreOJ POST body and Szkopuł language header.
 #[derive(Debug)]
 pub(crate) struct ReadRequest {
     pub host: Host,
     pub url: String,
     body: Option<Vec<u8>>,
+    pub language: Option<&'static str>,
 }
 impl ReadRequest {
     pub fn get(host: Host, url: &str) -> Self {
@@ -49,6 +50,15 @@ impl ReadRequest {
             host,
             url: url.into(),
             body: None,
+            language: None,
+        }
+    }
+    pub fn szkopul(url: &str, english: bool) -> Self {
+        Self {
+            host: Host::Szkopul,
+            url: url.into(),
+            body: None,
+            language: Some(if english { "en" } else { "pl" }),
         }
     }
     pub fn loj(identity: &crate::names::RemoteIdentity) -> Result<Self, Failure> {
@@ -70,6 +80,7 @@ impl ReadRequest {
             host: Host::Loj,
             url: crate::sites::loj::API.into(),
             body: Some(body.into_bytes()),
+            language: None,
         })
     }
     pub fn body_len(&self) -> Option<usize> {
@@ -84,6 +95,10 @@ impl ReadRequest {
         let key = match self.body_sha256() {
             Some(hash) => format!("POST {} {hash}", self.url),
             None => format!("GET {}", self.url),
+        };
+        let key = match self.language {
+            Some(language) => format!("{key} accept-language:{language}"),
+            None => key,
         };
         format!("{:x}", Sha256::digest(key.as_bytes()))
     }
@@ -202,6 +217,7 @@ impl Dispatcher {
         let host = request.host;
         let url = request.url.as_str();
         let post_body = request.body.as_ref();
+        let language = request.language;
         let mut connection_attempts = 0_u32;
         let original_url = url;
         let mut url = initial_url(host, url)?;
@@ -224,6 +240,9 @@ impl Dispatcher {
                 return Err(Failure::network("budget"));
             }
             let mut request = client.get(url.as_str()).map_err(client_failure)?;
+            if let Some(language) = language {
+                request = request.header(header::ACCEPT_LANGUAGE, language);
+            }
             let cached = conditional.filter(|cached| cached.final_url == url.as_str());
             let mut is_conditional = false;
             if let Some(cached) = cached {

@@ -28,6 +28,7 @@ pub(super) fn archive_fixture(site: &str, name: &str) -> Vec<Exchange> {
             Exchange {
                 method: reqwest::Method::GET,
                 request_body: Vec::new(),
+                request_language: None,
                 url: e["url"].as_str().unwrap().into(),
                 conditional: false,
                 status: e["status"].as_integer().unwrap() as u16,

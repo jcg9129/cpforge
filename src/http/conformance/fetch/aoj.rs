@@ -21,6 +21,7 @@ fn ordinary() -> Vec<Exchange> {
     .map(|(url, body)| Exchange {
         method: reqwest::Method::GET,
         request_body: Vec::new(),
+        request_language: None,
         url: url.into(),
         conditional: false,
         status: 200,

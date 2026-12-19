@@ -14,6 +14,8 @@ mod projecteuler;
 mod qoj;
 #[allow(dead_code)]
 mod storage_support;
+#[path = "cli_fetch/szkopul.rs"]
+mod szkopul;
 #[path = "cli_fetch/uoj.rs"]
 mod uoj;
 #[path = "cli_fetch/usaco.rs"]

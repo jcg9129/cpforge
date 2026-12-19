@@ -65,6 +65,10 @@ fn mapping_and_inverse_preserve_keys() {
         ("usaco:1", "usaco-1", ["usaco", "1"]),
         ("usaco:999999", "usaco-999999", ["usaco", "999999"]),
         ("loj:1", "loj-1", ["loj", "1"]),
+        ("szkopul:18l", "szkopul-18l", ["szkopul", "18l"]),
+        ("szkopul:_", "szkopul-_", ["szkopul", "_"]),
+        ("szkopul:-", "szkopul--", ["szkopul", "-"]),
+        ("szkopul:Ab_-", "szkopul-Ab_-", ["szkopul", "Ab_-"]),
         ("luogu:P1001", "luogu-P1001", ["luogu", "P1001"]),
         ("luogu:CF1A", "luogu-CF1A", ["luogu", "CF1A"]),
         (
@@ -203,6 +207,7 @@ fn binding_and_cwd_use_the_whole_location() {
             "usaco:1444",
             "loj:1",
             "luogu:P1001",
+            "szkopul:Ab_-",
             "luogu:CF1A",
             "aoj:ITP1_2_A",
             "librarychecker:a_plus_b",

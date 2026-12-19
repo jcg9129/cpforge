@@ -32,6 +32,7 @@ pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
                 "usaco",
                 "aoj",
                 "luogu",
+                "szkopul",
             ]
             .iter()
             .find_map(|site| {

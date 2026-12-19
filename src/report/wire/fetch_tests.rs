@@ -187,6 +187,15 @@ fn notes_keep_structured_fields_and_arbitrary_diagnostics() {
             Some("title"),
         ),
         ("no_samples", "no_samples", None, None, None),
+        ("statement_pdf", "statement_pdf", None, None, None),
+        ("samples_unparsed", "samples_unparsed", None, None, None),
+        (
+            "statement_language{en}",
+            "statement_language",
+            None,
+            None,
+            Some("en"),
+        ),
         (
             "cannot open file",
             "storage_error",

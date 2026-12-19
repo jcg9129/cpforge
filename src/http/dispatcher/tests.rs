@@ -193,6 +193,7 @@ async fn replay_receives_and_decodes_after_the_attempt_deadline() {
         let replay = Replay::new(vec![Exchange {
             method: reqwest::Method::GET,
             request_body: Vec::new(),
+            request_language: None,
             url: "https://cses.fi/task/1".into(),
             conditional: false,
             status: 200,

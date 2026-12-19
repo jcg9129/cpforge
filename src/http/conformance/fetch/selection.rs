@@ -92,6 +92,7 @@ fn exchange(url: &str, body: Vec<u8>, status: u16) -> Exchange {
     Exchange {
         method: reqwest::Method::GET,
         request_body: Vec::new(),
+        request_language: None,
         url: url.into(),
         conditional: false,
         status,

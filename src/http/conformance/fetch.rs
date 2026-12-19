@@ -29,6 +29,7 @@ mod luogu;
 mod qoj;
 mod refetch;
 mod selection;
+mod szkopul;
 mod uoj;
 
 fn run_test<F: Future<Output = ()>>(future: impl FnOnce() -> F + Send) {
@@ -111,6 +112,10 @@ fn fixture(site: &str, name: &str) -> (DocumentMut, Exchange) {
             .unwrap_or("")
             .as_bytes()
             .to_vec(),
+        request_language: e
+            .get("request_language")
+            .and_then(Item::as_str)
+            .map(str::to_owned),
         url: e["url"].as_str().unwrap().into(),
         conditional: e["conditional"].as_bool().unwrap(),
         status: e["status"].as_integer().unwrap() as u16,
@@ -301,6 +306,11 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("cses", "several-examples"),
                 ("cses", "zero-samples"),
                 ("timus", "ordinary"),
+                ("szkopul", "ordinary"),
+                ("szkopul", "label-variants"),
+                ("szkopul", "canonical-bytes"),
+                ("szkopul", "missing-input-pre"),
+                ("szkopul", "no-samples"),
                 ("luogu", "ordinary"),
                 ("luogu", "several-samples"),
                 ("luogu", "mirrored-cf"),

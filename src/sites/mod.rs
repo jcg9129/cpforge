@@ -18,6 +18,7 @@ pub mod luogu;
 pub mod projecteuler;
 pub mod qoj;
 mod sample;
+pub mod szkopul;
 pub mod timus;
 pub mod uoj;
 mod uoj_common;
@@ -25,6 +26,8 @@ pub mod usaco;
 pub mod yukicoder;
 mod zip;
 
+#[cfg(all(test, feature = "http-test-hooks"))]
+pub(crate) use adapter::Page;
 pub(crate) use adapter::provenance;
 pub use adapter::{
     Availability, ContestRef, Fetched, Member, ParsedContest, Problem, ProblemRef, ProblemSet,

@@ -415,6 +415,13 @@ impl RemoteIdentity {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
             ),
+            "szkopul" => (
+                "[A-Za-z0-9_-]{1,32}",
+                (1..=32).contains(&native.len())
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),
+            ),
             "luogu" => (
                 "[A-Z][A-Za-z0-9_]{1,31}",
                 (2..=32).contains(&native.len())
@@ -1181,6 +1188,16 @@ mod tests {
             ),
             ("qoj:1".to_owned(), "qoj-1".to_owned()),
             ("uoj:1".to_owned(), "uoj-1".to_owned()),
+            ("szkopul:18l".to_owned(), "szkopul-18l".to_owned()),
+            (
+                "szkopul:kzUlU--NjB0KKAGvz2es62f8".to_owned(),
+                "szkopul-kzUlU--NjB0KKAGvz2es62f8".to_owned(),
+            ),
+            ("szkopul:_".to_owned(), "szkopul-_".to_owned()),
+            (
+                format!("szkopul:{}", "A".repeat(32)),
+                format!("szkopul-{}", "A".repeat(32)),
+            ),
             ("luogu:P1001".to_owned(), "luogu-P1001".to_owned()),
             ("luogu:CF1A".to_owned(), "luogu-CF1A".to_owned()),
             (
@@ -1255,6 +1272,10 @@ mod tests {
             format!("librarychecker:{}", "a".repeat(49)),
             "qoj:".to_owned(),
             "uoj:".to_owned(),
+            "szkopul:".to_owned(),
+            "szkopul:a.b".to_owned(),
+            "szkopul:é".to_owned(),
+            format!("szkopul:{}", "a".repeat(33)),
             "luogu:".to_owned(),
             "luogu:P".to_owned(),
             "luogu:p1001".to_owned(),
@@ -1381,6 +1402,7 @@ mod tests {
             "usaco:1444",
             "loj:1",
             "luogu:P1001",
+            "szkopul:kzUlU--NjB0KKAGvz2es62f8",
             "aoj:ITP1_2_A",
             "dmoj:sum1",
             "timus:1000",

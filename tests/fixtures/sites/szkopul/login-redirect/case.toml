@@ -1,0 +1,13 @@
+adapter = "szkopul"
+input = "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+
+[[exchange]]
+url = "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement"
+request_language = "pl"
+conditional = false
+status = 302
+headers = [["Location", "/login"]]
+body = "body-0.html"
+body_encoding = "identity"

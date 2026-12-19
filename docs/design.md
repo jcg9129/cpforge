@@ -74,7 +74,8 @@ sandbox), redistributing statements, judge-equivalent timing.
 3. **TUI** over the same job API: problem navigation, tests, bounded logs,
    diff, cancellation, stress status.
 4. **Incremental adapters**, each when its access and parser coverage are
-   demonstrated with fixtures: Szkopuł (HTML statements; PDFs manual).
+   demonstrated with fixtures. Szkopuł records PDF statements without samples
+   and extracts samples from inline HTML.
    QOJ and UOJ contests, bulk and multi-file/scored submissions remain later work.
 5. **Separate later projects:** full test generation,
    editor RPC and clients, hardened isolation, automatic submission.
@@ -525,7 +526,7 @@ contents are never parsed or written.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, QOJ, UOJ, LibreOJ, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
+all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, QOJ, UOJ, LibreOJ, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -571,6 +572,13 @@ Initial feature release adapters:
   multiple data rows. No contests or bulk selection. Timus pages are UTF-8;
   the older Windows-1251 design note is obsolete. The shared UTF-8-only rule
   applies: any other declared charset is `unsupported{charset}`.
+- **Szkopuł:** `szkopul.edu.pl/problemset/problem/<key>/site/` only;
+  keys preserve case. Request Polish first and English only after a PDF
+  statement. Prefer the first inline HTML, extracting label-based samples
+  and published memory; fixed language headers have separate cache keys.
+  PDF statements and attachments are never requested or parsed. When both
+  versions are PDF, record the batch problem without samples and warn
+  `statement_pdf` and `no_samples`. No submit URL or bulk fetch.
 - **Luogu:** only `www.luogu.com.cn/problem/<pid>` (bare host normalizes
   to `www.`), with case-sensitive `[A-Z][A-Za-z0-9_]{1,31}` ids. One HTML
   request supplies the `lentille-context` JSON: validate template and pid,
@@ -637,8 +645,9 @@ Notes for later adapters: the shared decoder accepts UTF-8 only.
 DMOJ samples come from HTML, its API
 is metadata-only and rate-limited (90/min, CAPTCHA risk); Codeforces public HTML may be blocked, so its initial adapter
 uses manual fallback with no cookies or API. UOJ and QOJ share ZIP and
-submission utilities; Universal Cup remains a separate future adapter;
-Szkopuł has HTML statements (PDF statements are manual entry).
+submission utilities; Universal Cup remains a separate future adapter.
+Szkopuł uses Polish/English inline HTML when available and records PDF-only
+problems without samples; PDF content remains manual entry.
 
 Legal: local caching only. Fixtures in the public repository are synthetic:
 minimal markup written from scratch with each site's marker structure and

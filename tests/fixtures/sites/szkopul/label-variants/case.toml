@@ -1,0 +1,13 @@
+adapter = "szkopul"
+input = "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement"
+selection = "problem"
+expect = {identity = "szkopul:Yb04CMWb5dkJbro4Hhmexx_E", url = "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement", kind = "batch", limits = {memory_bytes = 67108864}, availability = {title = true, kind = true, time_ms = false, memory_bytes = true}, warnings = [], samples = [{input = "20 5\n", answer = "25\n"}, {input = "21 5\n", answer = "26\n"}, {input = "22 5\n", answer = "27\n"}, {input = "23 5\n", answer = "28\n"}, {input = "24 5\n", answer = "29\n"}, {input = "25 5\n", answer = "30\n"}, {input = "26 5\n", answer = "31\n"}], title = "Syntetyczni narciarze"}
+
+[[exchange]]
+url = "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement"
+request_language = "pl"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"], ["Vary", "Accept-Language"]]
+body = "body-0.html"
+body_encoding = "identity"

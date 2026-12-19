@@ -38,6 +38,7 @@ async fn fetch_page(
     let replay = Replay::new(vec![Exchange {
         method: reqwest::Method::GET,
         request_body: Vec::new(),
+        request_language: None,
         url: URL.into(),
         conditional: false,
         status: 200,

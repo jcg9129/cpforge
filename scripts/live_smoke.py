@@ -48,7 +48,7 @@ class Problem:
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
-# and Luogu P1001 (embedded JSON samples).
+# Luogu P1001 (embedded JSON samples), and Szkopuł Narciarze (inline HTML).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -64,6 +64,7 @@ PROBLEMS = (
     Problem("usaco:1444", "https://usaco.org/index.php?page=viewproblem2&cpid=1444", "usaco.org"),
     Problem("aoj:ITP1_2_A", "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", "judgeapi.u-aizu.ac.jp"),
     Problem("luogu:P1001", "https://www.luogu.com.cn/problem/P1001", "www.luogu.com.cn"),
+    Problem("szkopul:Yb04CMWb5dkJbro4Hhmexx_E", "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement", "szkopul.edu.pl"),
 )
 REQUEST_BUDGET = 24
 CLASSES = {

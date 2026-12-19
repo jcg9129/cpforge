@@ -111,7 +111,7 @@ impl CachedDispatcher {
         self.request(&ReadRequest::loj(identity)?, policy, cancel)
             .await
     }
-    async fn request(
+    pub(crate) async fn request(
         &mut self,
         request: &ReadRequest,
         policy: &impl Policy,
@@ -189,6 +189,7 @@ impl CachedDispatcher {
             Metadata {
                 url: url.to_owned(),
                 request_body_sha256: request.body_sha256(),
+                request_language: request.language.map(str::to_owned),
                 final_url: response.final_url.to_string(),
                 stored_at: response.fetched_at_ms,
                 etag: None,
@@ -237,6 +238,7 @@ impl CachedDispatcher {
         let meta = Metadata::parse(std::str::from_utf8(&header).ok()?)?;
         if meta.url != request.url
             || meta.request_body_sha256 != request.body_sha256()
+            || meta.request_language.as_deref() != request.language
             || meta.body_len > decoded_cap
         {
             return None;
@@ -257,6 +259,7 @@ impl CachedDispatcher {
 struct Metadata {
     url: String,
     request_body_sha256: Option<String>,
+    request_language: Option<String>,
     final_url: String,
     stored_at: u64,
     etag: Option<String>,
@@ -302,6 +305,7 @@ impl Metadata {
         Some(Self {
             url: text("url")?,
             request_body_sha256: optional("request_body_sha256")?,
+            request_language: optional("request_language")?,
             final_url: text("final_url")?,
             stored_at: number("stored_at")?,
             etag: optional("etag")?,
@@ -324,6 +328,9 @@ impl Metadata {
         }
         if let Some(hash) = &self.request_body_sha256 {
             doc["request_body_sha256"] = value(hash.as_str());
+        }
+        if let Some(language) = &self.request_language {
+            doc["request_language"] = value(language.as_str());
         }
         doc["stored_at"] = value(i64::try_from(self.stored_at).ok()?);
         doc["body_len"] = value(i64::try_from(self.body_len).ok()?);
@@ -357,6 +364,7 @@ impl Metadata {
                     self.etag.as_deref(),
                     self.last_modified.as_deref(),
                     post_body_len,
+                    self.request_language.as_deref(),
                 )
         })
     }
@@ -418,6 +426,7 @@ impl Metadata {
                 conditional.and_then(|c| c.etag.as_deref()),
                 conditional.and_then(|c| c.last_modified.as_deref()),
                 post_body_len,
+                self.request_language.as_deref(),
             );
         }
         !headers.get_all("cache-control").iter().any(|field| {
@@ -441,12 +450,14 @@ fn request_value(
     etag: Option<&str>,
     last_modified: Option<&str>,
     post_body_len: Option<usize>,
+    language: Option<&str>,
 ) -> Option<String> {
     match name {
         "host" => Url::parse(final_url).ok()?.host_str().map(str::to_owned),
         "user-agent" => Some(concat!("cpforge/", env!("CARGO_PKG_VERSION")).to_owned()),
         "content-type" if post_body_len.is_some() => Some("application/json".into()),
         "content-length" => post_body_len.map(|length| length.to_string()),
+        "accept-language" => language.map(str::to_owned),
         "accept" => Some("text/html".to_owned()),
         "accept-encoding" => Some("gzip".to_owned()),
         "if-none-match" => etag.map(str::to_owned),

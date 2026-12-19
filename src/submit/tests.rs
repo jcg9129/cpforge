@@ -403,3 +403,15 @@ fn luogu_submit_preserves_case_and_mirrored_identity() {
         assert_eq!(submit_url(&format!("luogu:{pid}"), None), None);
     }
 }
+
+#[test]
+fn szkopul_has_no_submit_url() {
+    assert_eq!(submit_url("szkopul:18l", None), None);
+    assert_eq!(
+        submit_url(
+            "szkopul:18l",
+            Some("https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement")
+        ),
+        None
+    );
+}

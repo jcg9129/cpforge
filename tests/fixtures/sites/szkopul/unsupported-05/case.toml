@@ -1,0 +1,4 @@
+adapter = "szkopul"
+input = "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=submit"
+selection = "problem"
+expect = {failure = "unsupported"}

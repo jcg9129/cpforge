@@ -8,6 +8,7 @@ pub(crate) fn note(message: &str) -> Value {
     let (kind, payload) = match message {
         "limits_unparsed{time_ms}" => ("limits_unparsed", "time_ms"),
         "limits_unparsed{memory_bytes}" => ("limits_unparsed", "memory_bytes"),
+        "statement_language{en}" => ("statement_language", "en"),
         _ => message.split_once(':').unwrap_or((message, "")),
     };
     let (kind, payload) = if token(kind).is_ok() {
