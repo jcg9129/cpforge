@@ -301,6 +301,7 @@ async fn case(path: &Path, scratch: &Path) {
             "atcoder" => Host::AtCoder,
             "codeforces" => Host::Codeforces,
             "kattis" => Host::Kattis,
+            "yukicoder" => Host::Yukicoder,
             _ => Host::Cses,
         };
         let state: DocumentMut = fs::read_to_string(
@@ -383,7 +384,7 @@ fn sites_private() {
     }
     std::panic::set_hook(Box::new(|_| eprintln!("private fixture case failed")));
     let mut cases = Vec::new();
-    for adapter in ["atcoder", "cses", "codeforces", "kattis"] {
+    for adapter in ["atcoder", "cses", "codeforces", "kattis", "yukicoder"] {
         let directory = root.join(adapter);
         if !directory.exists() {
             continue;
@@ -428,7 +429,7 @@ async fn synthetic_replay_cases() {
         .join("fixtures")
         .join("sites");
     let mut cases = Vec::new();
-    for adapter in ["atcoder", "cses", "codeforces", "kattis"] {
+    for adapter in ["atcoder", "cses", "codeforces", "kattis", "yukicoder"] {
         for entry in fs::read_dir(root.join(adapter)).unwrap() {
             cases.push(entry.unwrap().path());
         }
@@ -458,6 +459,7 @@ fn private_harness_with_synthetic_cases() {
         ("cses", "ordinary"),
         ("codeforces", "ordinary"),
         ("kattis", "ordinary"),
+        ("yukicoder", "ordinary"),
     ] {
         let target = root.join(adapter).join(name);
         fs::create_dir_all(&target).unwrap();
@@ -494,7 +496,7 @@ fn private_harness_with_synthetic_cases() {
     assert!(!count.exists());
     let success = run(true);
     assert!(success.status.success(), "synthetic private corpus failed");
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 4\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 5\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

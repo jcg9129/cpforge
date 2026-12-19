@@ -38,7 +38,7 @@ pub enum Command {
         #[arg(long)]
         ascii: bool,
     },
-    /// Fetch AtCoder, CSES, Codeforces or Kattis samples, or inspect fetch history
+    /// Fetch AtCoder, CSES, Codeforces, Kattis or yukicoder samples, or inspect fetch history
     Fetch(FetchArgs),
     /// Add tags to a problem or contest.
     Tag(TagArgs),
@@ -405,7 +405,7 @@ pub enum ConfigCommand {
 
 #[derive(Debug, Args)]
 pub struct FetchArgs {
-    /// AtCoder, CSES, Codeforces or Kattis URL, or existing problem / contest reference.
+    /// AtCoder, CSES, Codeforces, Kattis or yukicoder URL, or existing problem / contest reference.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     /// Show fetch history without locking or networking
@@ -1196,6 +1196,8 @@ mod tests {
             ("https://cses.fi/510", (true, false)),
             ("https://cses.fi/510/task/A", (false, false)),
             ("https://open.kattis.com/problems/pebbles", (false, false)),
+            ("https://yukicoder.me/problems/no/123", (false, false)),
+            ("https://yukicoder.me/contests/456", (true, false)),
             ("https://codeforces.com/contest/1950", (true, false)),
             ("https://codeforces.com/gym/100001", (true, false)),
             (
@@ -1207,7 +1209,15 @@ mod tests {
         ] {
             assert_eq!(fetch_selection(value), expected, "{value}");
         }
-        for value in ["local", "atcoder", "cses", "codeforces", "kattis", "a-1"] {
+        for value in [
+            "local",
+            "atcoder",
+            "cses",
+            "codeforces",
+            "kattis",
+            "yukicoder",
+            "a-1",
+        ] {
             assert!(site_name(value).is_ok(), "{value}");
         }
         for value in ["", "AtCoder", "1a", "a_b"] {

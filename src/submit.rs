@@ -501,6 +501,10 @@ fn problem_url(problem: &Path) -> Option<String> {
 
 fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
     let (site, task) = identity.split_once(':')?;
+    if site == "yukicoder" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!("https://yukicoder.me/problems/no/{task}/submit"));
+    }
     if site == "codeforces" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         let (contest, label) = task.split_once('-')?;

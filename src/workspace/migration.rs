@@ -514,7 +514,14 @@ fn complete(guard: &WorkspaceGuard<'_>, journal: &Path, plan: &Plan) -> Result<(
     }
     if plan.to == Layout::Flat {
         for tree in ["problems", "contests"] {
-            for name in ["local", "atcoder", "cses", "codeforces", "kattis"] {
+            for name in [
+                "local",
+                "atcoder",
+                "cses",
+                "codeforces",
+                "kattis",
+                "yukicoder",
+            ] {
                 let path = guard.check_path(Path::new(tree).join(name))?;
                 if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !storage::is_link(&m))
                     && list(root, &path)?.is_empty()

@@ -248,3 +248,21 @@ fn kattis_submit_stage_has_no_url() {
         None
     );
 }
+
+#[test]
+fn yukicoder_submit_urls_use_validated_problem_numbers() {
+    for number in ["1", "123", "9999999"] {
+        assert_eq!(
+            submit_url(&format!("yukicoder:{number}"), None),
+            Some(format!("https://yukicoder.me/problems/no/{number}/submit"))
+        );
+    }
+    for identity in [
+        "yukicoder:0",
+        "yukicoder:01",
+        "yukicoder:10000000",
+        "yukicoder:1-a",
+    ] {
+        assert!(submit_url(identity, None).is_none());
+    }
+}

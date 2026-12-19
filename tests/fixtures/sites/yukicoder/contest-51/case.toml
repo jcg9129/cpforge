@@ -1,0 +1,11 @@
+adapter = "yukicoder"
+input = "https://yukicoder.me/contests/456"
+selection = "contest"
+expect = {identity = "yukicoder:456", url = "https://yukicoder.me/contests/456", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["A1", "yukicoder:1"], ["A2", "yukicoder:2"], ["A3", "yukicoder:3"], ["A4", "yukicoder:4"], ["A5", "yukicoder:5"], ["A6", "yukicoder:6"], ["A7", "yukicoder:7"], ["A8", "yukicoder:8"], ["A9", "yukicoder:9"], ["A10", "yukicoder:10"], ["A11", "yukicoder:11"], ["A12", "yukicoder:12"], ["A13", "yukicoder:13"], ["A14", "yukicoder:14"], ["A15", "yukicoder:15"], ["A16", "yukicoder:16"], ["A17", "yukicoder:17"], ["A18", "yukicoder:18"], ["A19", "yukicoder:19"], ["A20", "yukicoder:20"], ["A21", "yukicoder:21"], ["A22", "yukicoder:22"], ["A23", "yukicoder:23"], ["A24", "yukicoder:24"], ["A25", "yukicoder:25"], ["A26", "yukicoder:26"], ["A27", "yukicoder:27"], ["A28", "yukicoder:28"], ["A29", "yukicoder:29"], ["A30", "yukicoder:30"], ["A31", "yukicoder:31"], ["A32", "yukicoder:32"], ["A33", "yukicoder:33"], ["A34", "yukicoder:34"], ["A35", "yukicoder:35"], ["A36", "yukicoder:36"], ["A37", "yukicoder:37"], ["A38", "yukicoder:38"], ["A39", "yukicoder:39"], ["A40", "yukicoder:40"], ["A41", "yukicoder:41"], ["A42", "yukicoder:42"], ["A43", "yukicoder:43"], ["A44", "yukicoder:44"], ["A45", "yukicoder:45"], ["A46", "yukicoder:46"], ["A47", "yukicoder:47"], ["A48", "yukicoder:48"], ["A49", "yukicoder:49"], ["A50", "yukicoder:50"], ["A51", "yukicoder:51"]], title = "冬の 大会"}
+[[exchange]]
+url = "https://yukicoder.me/contests/456"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

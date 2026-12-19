@@ -1,0 +1,11 @@
+adapter = "yukicoder"
+input = "https://yukicoder.me/problems/no/123"
+selection = "problem"
+expect = {identity = "yukicoder:123", url = "https://yukicoder.me/problems/no/123", title = "石の 道", kind = "interactive", limits = {time_ms = 5000, memory_bytes = 536870912}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = ["interactive_samples_skipped"], samples = []}
+[[exchange]]
+url = "https://yukicoder.me/problems/no/123"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

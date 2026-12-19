@@ -33,6 +33,17 @@ fn enumeration(site: &str, count: usize) -> (Resolved, Exchange, Vec<(String, St
             sites::resolve("https://cses.fi/510").unwrap(),
             "https://cses.fi/510/list/",
         )
+    } else if site == "yukicoder" {
+        body.push_str("<title>Synthetic Contest - yukicoder</title><table class='contest-problems-table'><tbody>");
+        for i in 1..=count {
+            let label = format!("T{i}");
+            let url = format!("https://yukicoder.me/problems/no/{i}");
+            write!(body, "<tr><td class='col-index'>{label}</td><td class='col-no'>{i}</td><td class='col-title'><a href='/problems/no/{i}'>Title</a></td></tr>").unwrap();
+            members.push((label, url));
+        }
+        body.push_str("</tbody></table>");
+        let url = "https://yukicoder.me/contests/456";
+        (sites::resolve(url).unwrap(), url)
     } else if matches!(site, "codeforces" | "codeforces-gym") {
         let (path, url) = if site == "codeforces-gym" {
             ("/gym/100001", "https://codeforces.com/gym/100001")
@@ -89,6 +100,8 @@ fn exchange(url: &str, body: Vec<u8>, status: u16) -> Exchange {
 fn member(url: &str, status: u16) -> Exchange {
     let site = if url.contains("atcoder.jp") {
         "atcoder"
+    } else if url.contains("yukicoder.me") {
+        "yukicoder"
     } else if url.contains("codeforces.com") {
         "codeforces"
     } else {
@@ -99,7 +112,17 @@ fn member(url: &str, status: u16) -> Exchange {
     } else {
         "ordinary"
     };
-    exchange(url, fixture(site, name).1.body, status)
+    let mut body = fixture(site, name).1.body;
+    if site == "yukicoder" {
+        let Resolved::Problem(reference) = sites::resolve(url).unwrap() else {
+            unreachable!()
+        };
+        body = String::from_utf8(body)
+            .unwrap()
+            .replace("No.123", &format!("No.{}", reference.identity.native()))
+            .into_bytes();
+    }
+    exchange(url, body, status)
 }
 async fn fetch(
     root: &Directory,
@@ -157,6 +180,7 @@ fn replay_contest_and_section_fetch_members_in_enumeration_order() {
                 "cses-contest",
                 "codeforces",
                 "codeforces-gym",
+                "yukicoder",
             ] {
                 let root = Directory::new();
                 write(
@@ -220,6 +244,13 @@ fn replay_contest_and_section_fetch_members_in_enumeration_order() {
                         Some(format!("codeforces:{native}").as_str())
                     );
                     assert_eq!(doc["contest"]["title"].as_str(), Some("Synthetic Contest"));
+                } else if site == "yukicoder" {
+                    let contest = "contests/yukicoder-456/contest.toml";
+                    assert_eq!(ids(&root, contest), expected);
+                    assert_members_committed(&root, contest);
+                    let doc = document(&root, contest);
+                    assert_eq!(doc["contest"]["id"].as_str(), Some("yukicoder:456"));
+                    assert_eq!(doc["contest"]["title"].as_str(), Some("Synthetic Contest"));
                 } else {
                     assert_eq!(out.kind, "problem_set");
                     assert_eq!(out.section.as_deref(), Some("Synthetic Section"));
@@ -256,6 +287,7 @@ fn recognized_empty_contests_share_the_membership_rule() {
             ("atcoder", CONTEST),
             ("cses-contest", "contests/cses-510/contest.toml"),
             ("codeforces", "contests/codeforces-1950/contest.toml"),
+            ("yukicoder", "contests/yukicoder-456/contest.toml"),
             (
                 "codeforces-gym",
                 "contests/codeforces-gym100001/contest.toml",
@@ -313,6 +345,7 @@ fn bulk_refusals_send_exactly_one_enumeration_and_no_member_requests_or_records(
             "cses-contest",
             "codeforces",
             "codeforces-gym",
+            "yukicoder",
         ] {
             for unknown in [false, true] {
                 let root = Directory::new();
@@ -355,6 +388,7 @@ fn labels_filter_before_cap_deduplicate_and_keep_enumeration_order() {
             "cses-contest",
             "codeforces",
             "codeforces-gym",
+            "yukicoder",
         ] {
             let root = Directory::new();
             let (reference, page, members) = enumeration(site, 51);
@@ -393,6 +427,11 @@ fn labels_filter_before_cap_deduplicate_and_keep_enumeration_order() {
                         format!("codeforces:{native}-t51")
                     ]
                 );
+            } else if site == "yukicoder" {
+                assert_eq!(
+                    ids(&root, "contests/yukicoder-456/contest.toml"),
+                    ["yukicoder:1", "yukicoder:51"]
+                );
             } else {
                 assert!(!path(&root, "contests").exists());
             }
@@ -408,6 +447,7 @@ fn exactly_fifty_members_are_accepted() {
         "cses-contest",
         "codeforces",
         "codeforces-gym",
+        "yukicoder",
     ] {
         run_test(move || async move {
             let root = Directory::new();
@@ -842,6 +882,48 @@ fn cancellation_omits_unstarted_members_and_rerun_completes() {
         assert_eq!(out.exit_code(), 0, "{out:?}");
         assert_eq!(ids(&root, CONTEST).len(), 4);
         assert_members_committed(&root, CONTEST);
+    });
+}
+
+#[test]
+fn yukicoder_contest_members_share_the_invocation_deadline() {
+    run_test(move || async move {
+        let root = Directory::new();
+        let (reference, page, members) = enumeration("yukicoder", 3);
+        let replay = Replay::new(vec![page, member(&members[0].1, 200)]);
+        let mut http = client(&root, Transport::replay(replay.clone()).unwrap());
+        let lock = WorkspaceLock::new(&root.0).unwrap();
+        // Keep a full second for parsing and storage between the two-second
+        // courtesy intervals; run_test bounds the complete real-clock test.
+        http.dispatcher.permits.timing.test.divisor = 1;
+        let spacing = http.dispatcher.permits.timing.duration(2000);
+        http.dispatcher
+            .set_test_deadline(tokio::time::Instant::now() + spacing + spacing / 2);
+        let out = fetch::selection(
+            &lock,
+            &mut http,
+            &reference,
+            Language::English,
+            TIME,
+            &CancelToken::new(),
+            &SelectionOptions::default(),
+        )
+        .await
+        .unwrap();
+        replay.assert_finished(2);
+        assert_eq!(http.dispatcher.wire_requests(), 2);
+        assert_eq!(out.exit_code(), 9, "{out:?}");
+        assert_eq!(out.problems.len(), 3);
+        assert_eq!(out.problems[0].storage.outcome, "committed");
+        for problem in out.problems.iter().skip(1) {
+            let error = problem.failure.as_ref().unwrap();
+            assert_eq!((error.class, error.reason), ("network", "budget"));
+        }
+        assert_eq!(
+            ids(&root, "contests/yukicoder-456/contest.toml"),
+            ["yukicoder:1"]
+        );
+        clean(&root);
     });
 }
 

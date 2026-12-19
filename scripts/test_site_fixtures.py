@@ -391,6 +391,20 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(files["kattis/ordinary/body-0.html"],
                          (public / "body-0.html").read_bytes())
 
+    def test_yukicoder_uses_the_shared_builder_and_validator(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "yukicoder" / "ordinary"
+        case = source / "yukicoder" / "ordinary"
+        shutil.copytree(public, case)
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES.replace(
+            b"https://atcoder.jp/contests/abc400/tasks/abc400_a",
+            b"https://yukicoder.me/problems/no/123"))
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        self.assertEqual(files["yukicoder/ordinary/body-0.html"],
+                         (public / "body-0.html").read_bytes())
+
     def test_deterministic_ustar_manifest_and_skipped_notes(self):
         source, case = self.source()
         (source / "tools").mkdir()

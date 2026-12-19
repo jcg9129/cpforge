@@ -75,10 +75,10 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses, kattis = smoke.PROBLEMS
+        atcoder, cses, kattis, yukicoder = smoke.PROBLEMS
         counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
-                            record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis)])
-        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1})
+                            record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder)])
+        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1})
 
     def test_budget_boundary_is_20_including_failed_wire_requests(self):
         lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 20

@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces and Kattis adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis and yukicoder adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -288,7 +288,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com` and `open.kattis.com` 2 s, `cses.fi` 1 s, measured from the
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com` and `yukicoder.me` 2 s, `cses.fi` 1 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
   per host across every cpf process of the user that resolves the same
   permit directory.
@@ -431,7 +431,7 @@ most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder, Codeforces and Kattis 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
+AtCoder, Codeforces, Kattis and yukicoder 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
@@ -582,7 +582,7 @@ answer, published unchanged by fetch and read unchanged by comparators
   final line a complete line for `exact`.
 - Each canonical sample is ≤ the decoded cap; at most 64 pairs per page
   (storage §5.8.1; more → `parser_failure{too_many_samples}`, except
-  Codeforces and Kattis use `parser_failure{pairing}`).
+  Codeforces, Kattis and yukicoder use `parser_failure{pairing}`).
 
 ## 8. Adapters
 
@@ -593,7 +593,7 @@ answer, published unchanged by fetch and read unchanged by comparators
   (storage §2.1) from the URL only, never from page text.
 - `fetch_problem(ProblemRef) → Problem(parsed problem) | failure`;
   `fetch_contest(ContestRef) → Contest{identity, url, title?, members} |
-  failure` (AtCoder, CSES and Codeforces); `fetch_section(SectionRef) → ProblemSet{site,
+  failure` (AtCoder, CSES, Codeforces and yukicoder); `fetch_section(SectionRef) → ProblemSet{site,
   section, members} | failure` (CSES). The shapes are those of storage
   §5.8.1.
 - Every result carries **provenance** (`url`, `final_url`, `fetched_at`,
@@ -940,6 +940,73 @@ answer, published unchanged by fetch and read unchanged by comparators
   No tables and no `Sample Input` text anywhere means zero pairs and
   `no_samples`; a `Sample Input` header outside a well-formed table is a pairing
   failure. Samples ZIPs and other attachments are never requested.
+
+### 8.9 yukicoder
+
+- **Access and host**: token `yukicoder`, exact host `yukicoder.me` only.
+  Public HTML, login path prefix `/auth`, courtesy spacing 2 s, concurrency
+  1 through the shared dispatcher, permit, cache and invocation budgets.
+  Use the shared Cloudflare marker table and challenge status/header rules.
+  `404` is `not_found`; login redirects are `auth_required`; redirects to
+  another problem are `unrecognized{redirect}` before following.
+- **URLs and identity**: `/problems/no/<n>` selects a problem, where `<n>`
+  matches `[1-9][0-9]{0,6}`. `/contests/<c>` selects a contest, where `<c>`
+  matches `[1-9][0-9]{0,5}`. Normalize HTTP to HTTPS and drop trailing slash,
+  query and fragment. Canonical URLs are
+  `https://yukicoder.me/problems/no/<n>` and `https://yukicoder.me/contests/<c>`.
+  Identities are `yukicoder:<n>` / `yukicoder:<c>`, keys `yukicoder-<native>`;
+  site locations `problems/yukicoder/<n>` / `contests/yukicoder/<c>`
+  (flat `problems/<key>` / `contests/<key>`).
+  Submit URL: `https://yukicoder.me/problems/no/<n>/submit`.
+  Every other path, including `/problems/<internal id>`, submit paths,
+  problem/contest lists, submissions, users, wiki and `/api/...`, is
+  `unsupported` with zero requests. No language setting applies.
+- **Problem recognition**: inside exactly one `div#content`, require exactly
+  one `h3` and one `div.problem-header-main`. The h3 contains `No.<n> `
+  followed by a span with the title; its number must match the request.
+  Missing, repeated or mismatched markers give `unrecognized{markers}`.
+  The unknown-number response is a `200` problem list: `table.problems-table`
+  inside the content with no problem h3 means `not_found`.
+  Title is the span text with whitespace collapsed; empty or over-1024-byte
+  titles give `title_unparsed`.
+- **Limits and kind**: use only the header's first direct div child,
+  whitespace collapsed. `実行時間制限 : 1ケース <number>秒` supplies decimal
+  seconds, requiring whole milliseconds; `メモリ制限 : <number> MB` supplies
+  bytes with MB = 2^20. Missing or unparsed values give the respective
+  `limits_unparsed{time_ms}` / `limits_unparsed{memory_bytes}`.
+  `標準ジャッジ問題` means batch; `スペシャルジャッジ問題` means batch plus
+  `multiple_answers_hint`; `リアクティブ問題` means interactive, empty samples
+  and `interactive_samples_skipped`. The label is the first word of its
+  `/`-separated item; a note after it (real pages: `スペシャルジャッジ問題
+  （複数の解が存在する可能性があります）`, `リアクティブ問題 （詳しくはこちら）`)
+  is ignored. Any other judge label (including `コミュニケーション`) or no
+  label is `unsupported{kind}`.
+  Apply AtCoder's tolerance and multiple-answer phrase tables to statement
+  text too, including `絶対誤差` / `相対誤差` → `tolerance_hint`.
+- **Samples**: every `div.sample` inside the content, in document order,
+  contains one `h5` `サンプル<k>` (1, 2, … without gaps or repeats) and one
+  `div.paragraph`. Its direct children contain, in order, `h6` `入力`,
+  immediately followed by a pre, then `h6` `出力`, immediately followed by a
+  pre (next element siblings). Ignore explanation children and `data-file`.
+  Any other shape, missing/extra pre, numbering error or more than 64 pairs
+  gives `parser_failure{pairing}`. Canonical bytes follow §7 unchanged.
+  Input-format pre blocks outside samples are ignored. No sample blocks and
+  no sample heading gives zero pairs and `no_samples`; `h4` `サンプル` without
+  blocks is a pairing failure. Reactive `h4` `応答サンプル` is never parsed.
+- **Contests**: require exactly one `table.contest-problems-table`. Each
+  `tbody tr` with `td.col-index` supplies its collapsed label, matching
+  `[A-Z][A-Z0-9]{0,3}`, else `parser_failure{label}`. Require one `td.col-no`
+  and one `td.col-title` containing exactly one link with exact href
+  `/problems/no/<n>` whose number equals the collapsed col-no text; malformed
+  membership is `parser_failure{member}`. Preserve document order and use
+  problem identity `yukicoder:<n>`. Duplicate labels or members give
+  `parser_failure{duplicate}`; zero rows is a recognized empty contest;
+  more than 10 000 rows gives `parser_failure{too_many}`.
+  Title is the document title, whitespace collapsed, with a trailing
+  ` - yukicoder` removed; missing or invalid title gives `title_unparsed`.
+  Use the shared `Contest` membership, refetch, offline, status, fsck and
+  selection machinery. The 50-member selection bound is unchanged;
+  `--only` can reduce a larger contest before any member request.
 
 ## 9. Fixtures
 
@@ -1523,7 +1590,7 @@ exactly 1 request. The problem-level and selection-level assertions of
 
 - `SI-10.01` Workflow `live-smoke.yml`: weekly schedule and manual dispatch,
   concurrency group `live-smoke` (no parallel runs), never a required check.
-- `SI-10.02` It fetches one task each from AtCoder, CSES and Kattis (each with ≥ 1 sample)
+- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis and yukicoder (four hosts, each with ≥ 1 sample)
   into a fresh workspace and permit directory, with the transport log
   (`CPF_HTTP_LOG`, one JSON line per wire request: time, host, path,
   status, wire bytes, connection attempts, hop or retry; never bodies).
@@ -1582,6 +1649,30 @@ counts, and replays every success from the offline cache.
 | SI-12.11 | CLI replay fetch/cache, status/fsck, both layouts and migrations | exact published input/answer, 1 wire request, 0 offline requests |
 | SI-12.12 | submit stage | no URL |
 
+### 10.13 yukicoder
+
+The synthetic corpus is `tests/fixtures/sites/yukicoder/`, written from
+scratch. Replay uses the production dispatcher, permit and cache, asserts
+exact wire counts and repeats every successful parse offline.
+
+| Row | Fixture / check | Expected |
+|---|---|---|
+| SI-13.01 | ordinary two samples; HTTP/slash/query/fragment; canonical bytes; data-file and input-format pre | canonical identity/URL, ordered exact pairs, 1 request |
+| SI-13.02 | standard, special, reactive and unknown/missing judge labels | batch; multiple_answers_hint; interactive_samples_skipped with no pairs; unsupported{kind} |
+| SI-13.03 | decimal 1.500 s, fractional ms, missing memory | 1500 ms or field-specific limits_unparsed |
+| SI-13.04 | Japanese tolerance and multiple-answer phrases | shared hints, no repeated special-judge hint |
+| SI-13.05 | number mismatch; each required marker missing or repeated | unrecognized{markers} |
+| SI-13.06 | missing pre, output before input, numbering gap/repeat, missing blocks, extra pre, interposed element, 65 samples | parser_failure{pairing} |
+| SI-13.07 | zero samples; 64 samples; reactive response samples | no_samples; 64 accepted; reactive samples ignored |
+| SI-13.08 | unknown-number list (200), 404, /auth redirect, shared challenge markers/status/header, another problem redirect | not_found; auth_required; challenge; unrecognized{redirect}; 1 request |
+| SI-13.09 | internal ids, submit paths, lists, submissions/users/wiki/API, other hosts and invalid numbers | unsupported; 0 requests |
+| SI-13.10 | contest labels, members and title; malformed label/link/number; duplicate label/member; empty/missing title | ordered membership; label/member/duplicate failures; empty contest; title_unparsed |
+| SI-13.11 | 51-member contest; --only including duplicates and reversed order; 50 members | refuse after 1 request with no records; filter before cap and preserve enumeration order; accept 50 |
+| SI-13.12 | names grammar, layout mapping and inverse, both migrations | exact problem/contest bounds; stable keys |
+| SI-13.13 | CLI replay problem/contest, refetch/cache, offline selection, status/fsck | exact published samples and memberships; 0 offline requests |
+| SI-13.14 | contest 10 000 / 10 001; shared invocation budget | accept bound / too_many; exhausted members get budget outcomes |
+| SI-13.15 | submit URL | canonical `/problems/no/<n>/submit` from validated identity |
+
 ## 11. Amendments to other documents
 
 Applied in the configuration contract (§11.1 rows, config §1.1), the
@@ -1615,7 +1706,7 @@ latter belong to the design ratification).
 
 - Storage §3: `.cpforge/cache/http/` is the disposable HTTP cache of §6
   (within the reserved `cache/` tree).
-- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7 and §8.8.
+- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8 and §8.9.
 - Storage §5.8.10 (optional, proposed): a `page_sha256` field in
   `[history]` would make the raw-response hash durable (design §6.3
   "raw response provenance kept separately"); without it the hash is in

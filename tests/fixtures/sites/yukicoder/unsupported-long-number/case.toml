@@ -1,0 +1,4 @@
+adapter = "yukicoder"
+input = "https://yukicoder.me/problems/no/10000000"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

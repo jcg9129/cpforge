@@ -11,6 +11,7 @@ pub mod cses;
 pub mod dom;
 pub mod kattis;
 mod sample;
+pub mod yukicoder;
 
 pub(crate) use adapter::provenance;
 pub use adapter::{

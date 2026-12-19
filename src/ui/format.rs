@@ -130,10 +130,17 @@ pub fn short_id(id: &str) -> String {
         .collect()
 }
 pub fn name(name: &str) -> String {
-    let name = ["local:", "atcoder:", "codeforces:", "cses:", "kattis:"]
-        .into_iter()
-        .find_map(|prefix| name.strip_prefix(prefix))
-        .unwrap_or(name);
+    let name = [
+        "local:",
+        "atcoder:",
+        "codeforces:",
+        "cses:",
+        "kattis:",
+        "yukicoder:",
+    ]
+    .into_iter()
+    .find_map(|prefix| name.strip_prefix(prefix))
+    .unwrap_or(name);
     super::documents::clean(name)
 }
 pub fn relative(timestamp: &str, now: i64) -> String {
@@ -352,6 +359,7 @@ mod tests {
         assert_eq!(human("not_run"), "not run");
         assert_eq!(name("local:p"), "p");
         assert_eq!(name("atcoder:abc312_d"), "abc312_d");
+        assert_eq!(name("yukicoder:123"), "123");
         assert_eq!(name("Graph: Paths"), "Graph: Paths");
         assert_eq!(short_id("20260101000000000-0123456789abcdef"), "abcdef");
         assert_eq!(short_id("abc"), "abc");

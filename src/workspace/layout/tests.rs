@@ -59,6 +59,12 @@ fn mapping_and_inverse_preserve_keys() {
         ),
         ("cses:1068", "cses-1068", ["cses", "1068"]),
         ("kattis:pebbles", "kattis-pebbles", ["kattis", "pebbles"]),
+        ("yukicoder:123", "yukicoder-123", ["yukicoder", "123"]),
+        (
+            "yukicoder:9999999",
+            "yukicoder-9999999",
+            ["yukicoder", "9999999"],
+        ),
         ("cses:510-a", "cses-510-a", ["cses", "510-a"]),
         ("cses:510", "cses-510", ["cses", "510"]),
         (
@@ -116,6 +122,9 @@ fn mapping_and_inverse_preserve_keys() {
         &["cses", "510-abcde"][..],
         &["codeforces", "1950-A"][..],
         &["codeforces", "gym1-a"][..],
+        &["yukicoder", "0"][..],
+        &["yukicoder", "01"][..],
+        &["yukicoder", "10000000"][..],
         &["kattis", "Pebbles"][..],
         &["kattis", "two-sum"][..],
         &["local", "p", "nested"][..],
@@ -141,6 +150,7 @@ fn binding_and_cwd_use_the_whole_location() {
             "atcoder:abc086_a",
             "cses:1068",
             "kattis:pebbles",
+            "yukicoder:123",
             "codeforces:1950-a",
             "codeforces:gym100001-a",
         ] {

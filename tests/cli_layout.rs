@@ -217,7 +217,14 @@ fn dry_run_and_apply_both_directions_preserve_keys_bytes_and_selection() {
         }
         if to == "flat" {
             for tree in ["problems", "contests"] {
-                for group in ["local", "atcoder", "cses", "codeforces", "kattis"] {
+                for group in [
+                    "local",
+                    "atcoder",
+                    "cses",
+                    "codeforces",
+                    "kattis",
+                    "yukicoder",
+                ] {
                     assert!(!f.raw(&format!("{tree}/{group}")).exists());
                 }
             }

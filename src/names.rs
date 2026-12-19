@@ -380,6 +380,7 @@ impl RemoteIdentity {
                     },
                 ),
             ),
+            "yukicoder" => ("[1-9][0-9]{0,6}", cses_contest_native(native)),
             "kattis" => (
                 "[a-z0-9]{1,56}",
                 (1..=56).contains(&native.len())
@@ -451,7 +452,7 @@ pub(crate) fn codeforces_contest_native(native: &str) -> bool {
         && number.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// A remote AtCoder, CSES or Codeforces contest identity.
+/// A remote AtCoder, CSES, Codeforces or yukicoder contest identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ContestIdentity(RemoteIdentity);
 
@@ -470,7 +471,16 @@ impl ContestIdentity {
                 grammar: "[1-9][0-9]{0,5}|gym[1-9][0-9]{5,6}",
             });
         }
-        if !matches!(remote.site().as_str(), "atcoder" | "cses" | "codeforces") {
+        if remote.site().as_str() == "yukicoder" && remote.native().len() > 6 {
+            return Err(IdentityError::InvalidRemoteNative {
+                site: "yukicoder".into(),
+                grammar: "[1-9][0-9]{0,5}",
+            });
+        }
+        if !matches!(
+            remote.site().as_str(),
+            "atcoder" | "cses" | "codeforces" | "yukicoder"
+        ) {
             return Err(IdentityError::UnsupportedContestSite(
                 remote.site().to_string(),
             ));
@@ -1121,6 +1131,11 @@ mod tests {
                 "codeforces-gym100001-a".to_owned(),
             ),
             ("kattis:a0".to_owned(), "kattis-a0".to_owned()),
+            ("yukicoder:1".to_owned(), "yukicoder-1".to_owned()),
+            (
+                "yukicoder:9999999".to_owned(),
+                "yukicoder-9999999".to_owned(),
+            ),
             (
                 format!("kattis:{}", "z".repeat(56)),
                 format!("kattis-{}", "z".repeat(56)),
@@ -1145,6 +1160,12 @@ mod tests {
             );
         }
         for text in [
+            "yukicoder:".to_owned(),
+            "yukicoder:0".to_owned(),
+            "yukicoder:01".to_owned(),
+            "yukicoder:10000000".to_owned(),
+            "yukicoder:1-a".to_owned(),
+            "yukicoder:+1".to_owned(),
             "kattis:".to_owned(),
             "kattis:Upper".to_owned(),
             "kattis:two-sum".to_owned(),
@@ -1200,6 +1221,12 @@ mod tests {
         let cses: ContestIdentity = "cses:510".parse().unwrap();
         assert_eq!(cses.directory().as_str(), "cses-510");
         assert_eq!(cses.to_string(), "cses:510");
+        for native in ["1", "999999"] {
+            let text = format!("yukicoder:{native}");
+            let contest = ContestIdentity::parse(&text).unwrap();
+            assert_eq!(contest.to_string(), text);
+            assert_eq!(contest.directory().as_str(), format!("yukicoder-{native}"));
+        }
         for native in ["1950", "999999", "gym100001", "gym9999999"] {
             let text = format!("codeforces:{native}");
             let contest = ContestIdentity::parse(&text).unwrap();
@@ -1207,6 +1234,9 @@ mod tests {
             assert_eq!(contest.directory().as_str(), format!("codeforces-{native}"));
         }
         for text in [
+            "yukicoder:1000000",
+            "yukicoder:0",
+            "yukicoder:01",
             "kattis:pebbles",
             "codeforces:1950-a",
             "codeforces:gym1",

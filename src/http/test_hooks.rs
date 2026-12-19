@@ -219,6 +219,7 @@ impl Transport {
                     ("atcoder.jp", address),
                     ("codeforces.com", address),
                     ("open.kattis.com", address),
+                    ("yukicoder.me", address),
                 ],
                 timing.duration(10_000),
             )?),
@@ -277,7 +278,13 @@ impl Transport {
         assert!(
             matches!(
                 request.url().host_str(),
-                Some("cses.fi" | "atcoder.jp" | "codeforces.com" | "open.kattis.com")
+                Some(
+                    "cses.fi"
+                        | "atcoder.jp"
+                        | "codeforces.com"
+                        | "open.kattis.com"
+                        | "yukicoder.me"
+                )
             ),
             "unexpected fixture host"
         );

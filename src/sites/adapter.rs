@@ -1,5 +1,5 @@
 //! Adapter results and the single-request seam into the cached dispatcher.
-use super::{Document, ParseFailure, atcoder, codeforces, cses, dom::Element, kattis};
+use super::{Document, ParseFailure, atcoder, codeforces, cses, dom::Element, kattis, yukicoder};
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
     http::{
@@ -70,6 +70,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
     if url.host_str() == Some("open.kattis.com") {
         return kattis::resolve(&parts);
+    }
+    if url.host_str() == Some("yukicoder.me") {
+        return yukicoder::resolve(&parts);
     }
     match (url.host_str(), parts.as_slice()) {
         (Some("atcoder.jp"), ["", "contests", c, "tasks", t]) => {
@@ -295,6 +298,8 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "codeforces" => Host::Codeforces,
             Self::Contest(c) if c.identity.starts_with("codeforces:") => Host::Codeforces,
             Self::Problem(p) if p.identity.site().as_str() == "kattis" => Host::Kattis,
+            Self::Problem(p) if p.identity.site().as_str() == "yukicoder" => Host::Yukicoder,
+            Self::Contest(c) if c.identity.starts_with("yukicoder:") => Host::Yukicoder,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -310,6 +315,13 @@ impl Page<'_> {
         if self.host() == Host::Codeforces {
             return codeforces::recognize(doc, matches!(self, Self::Contest(_)));
         }
+        if self.host() == Host::Yukicoder {
+            let number = match self {
+                Self::Problem(p) => Some(p.identity.native()),
+                _ => None,
+            };
+            return yukicoder::recognize(doc, number);
+        }
         if self.host() == Host::Kattis {
             return kattis::recognize(doc);
         }
@@ -324,9 +336,14 @@ impl Page<'_> {
 }
 impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
+        let login_path = if self.host() == Host::Yukicoder {
+            yukicoder::markers::LOGIN_PATH
+        } else {
+            "/login"
+        };
         if self.host() == Host::Codeforces {
             codeforces::redirect(self, target)?;
-        } else if target.path().starts_with("/login") {
+        } else if target.path().starts_with(login_path) {
             return Err(fail("auth_required", ""));
         }
         let resolved = resolve(target.as_str());
@@ -401,6 +418,8 @@ pub async fn fetch_problem(
         atcoder::parse(&doc, reference, language)?
     } else if reference.identity.site().as_str() == "codeforces" {
         codeforces::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "yukicoder" {
+        yukicoder::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "kattis" {
         kattis::parse(&doc, reference)?
     } else {
@@ -430,6 +449,8 @@ pub async fn fetch_contest(
         cses::contest(&doc, reference)?
     } else if reference.identity.starts_with("codeforces:") {
         codeforces::contest(&doc, reference)?
+    } else if reference.identity.starts_with("yukicoder:") {
+        yukicoder::contest(&doc, reference)?
     } else {
         atcoder::contest(&doc, reference)?
     };

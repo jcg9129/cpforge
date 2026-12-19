@@ -30,6 +30,7 @@ Early development. The following commands are implemented:
 - Fetching: AtCoder problems and contests, CSES problemset tasks, sections
   and public numbered contests, Codeforces public HTML problems, contests
   and gyms, Kattis (`open.kattis.com` problems from statement HTML),
+  yukicoder (`yukicoder.me` numbered problems and contests),
   safe refetching, offline HTTP cache, JSON
   output and history.
   Request spacing and cooldowns are shared across `cpf` processes.
@@ -100,8 +101,8 @@ for workflow validation.
 
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
-and fetches one fixed, old problem from each of AtCoder, CSES and Kattis into a
-temporary workspace with fresh permits. It requires recognized pages, parsed
+and fetches one fixed, old problem from each of AtCoder, CSES, Kattis and yukicoder
+into a temporary workspace with fresh permits. It requires recognized pages, parsed
 sample pairs, at least one live request per host and at most 20 wire requests
 in the transport log, including redirects and retries. Its single `live-smoke`
 concurrency group serializes runs across branches without cancelling a run.
@@ -226,6 +227,8 @@ cpf fetch https://atcoder.jp/contests/abc086/tasks/abc086_a
 cpf fetch atcoder:abc086_a
 cpf fetch https://codeforces.com/contest/1950 --only A
 cpf fetch https://open.kattis.com/problems/hello
+cpf fetch https://yukicoder.me/problems/no/1
+cpf fetch https://yukicoder.me/contests/456 --only A
 ```
 
 Snapshot the local problem `sum` into an archive root without removing it
@@ -290,8 +293,9 @@ make discovery deterministic even on filesystems that distinguish case.
 
 New workspaces use per-site folders, recorded in tool-owned
 `.cpforge/layout.toml`. Remote problems live in
-`problems/atcoder/abc086_a`, `problems/cses/1068` or
-`problems/codeforces/1950-a` and `problems/kattis/hello`; local problems live in
+`problems/atcoder/abc086_a`, `problems/cses/1068`,
+`problems/codeforces/1950-a`, `problems/kattis/hello` and
+`problems/yukicoder/1`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,

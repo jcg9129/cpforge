@@ -17,7 +17,7 @@ pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
     if site && matches!(tree.as_os_str().to_str(), Some("problems" | "contests")) {
         if let Some(key) = parts.next() {
             let key = key.as_os_str().to_str().expect("fixture key");
-            let remote = ["atcoder", "cses", "codeforces", "kattis"]
+            let remote = ["atcoder", "cses", "codeforces", "kattis", "yukicoder"]
                 .iter()
                 .find_map(|site| {
                     let native = key.strip_prefix(site)?.strip_prefix('-')?;

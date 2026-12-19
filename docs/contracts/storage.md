@@ -173,7 +173,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -184,6 +184,10 @@ native error, never treated as success.
   Kattis problem native ids match `[a-z0-9]{1,56}` (key and report path bounds, as AtCoder); no Kattis contests
   are supported. `kattis:pebbles` has key `kattis-pebbles` and site
   location `problems/kattis/pebbles`.
+  yukicoder problem native ids match `[1-9][0-9]{0,6}`; contest natives
+  match `[1-9][0-9]{0,5}`. `yukicoder:123` has key `yukicoder-123`,
+  problem site location `problems/yukicoder/123` and contest site location
+  `contests/yukicoder/123` when used as a contest identity.
   For example `codeforces:1950-a` has key `codeforces-1950-a` and
   site location `problems/codeforces/1950-a`; `codeforces:gym100001`
   has key `codeforces-gym100001` and site location

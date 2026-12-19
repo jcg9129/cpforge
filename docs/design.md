@@ -44,8 +44,8 @@ sandbox), redistributing statements, judge-equivalent timing.
 1. **CLI foundation.** Manual problems and tests, C++ build and run, reliable
    cancellation and timeouts, output caps, comparators, structured reports,
    safe file updates, `cpf` config and custom commands (`cpf cmd <name>`).
-2. **First useful release.** AtCoder, CSES, Codeforces and Kattis adapters (public
-   problems; AtCoder/CSES/Codeforces contests; CSES problemset sections;
+2. **First useful release.** AtCoder, CSES, Codeforces, Kattis and yukicoder adapters (public
+   problems; AtCoder/CSES/Codeforces/yukicoder contests; CSES problemset sections;
    Codeforces HTML gyms; Kattis statement HTML), simple
    and testlib checkers and validators, scores, **interactive problems with
    adaptive interactors** (protocol in `design-checkers.md`), file-based
@@ -520,7 +520,7 @@ Attachments are not fetched in this version.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder, Codeforces and Kattis 2 s, CSES 1 s, one request at a time
+all `cpf` processes (spacing AtCoder, Codeforces, Kattis and yukicoder 2 s, CSES 1 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -547,6 +547,11 @@ Initial feature release adapters:
 - **Kattis:** `open.kattis.com` problems from the statement HTML, including
   numbered sample tables and limits. Other instances, contests and bulk
   selections are unsupported; samples ZIPs are never fetched.
+
+- **yukicoder:** `yukicoder.me` numbered public problems and contests from
+  statement HTML. Japanese judge labels distinguish batch, special and
+  reactive problems. Contests use shared membership and `--only`; lists,
+  internal problem ids and API paths are unsupported. No language setting.
 
 Notes for later adapters: decode by declared charset with tested fallbacks
 (not hard-coded Windows-1251 for Timus); DMOJ samples come from HTML, its API
@@ -770,10 +775,10 @@ start processes are tested as refusals until the Windows supervisor exists.
 
 Design decisions:
 
-- Initial feature release sites: **AtCoder, CSES, Codeforces and Kattis** (public
+- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis and yukicoder** (public
   HTML; CSES problemset and public numbered contests; Codeforces problems,
   contests and HTML gyms, best effort with manual fallback and no cookies
-  or API; Kattis open.kattis.com problems from statement HTML). CSES collections and login-only contests are not supported.
+  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests). CSES collections and login-only contests are not supported.
 - Test publication: **catalog commit with a fetch journal** (§4.3), not
   generation directories, because downloaded tests are editable files.
 - Retained originals of downloaded tests (a content-addressed store) are

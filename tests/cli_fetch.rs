@@ -2430,3 +2430,135 @@ fn kattis_statement_fetch_uses_cache_status_fsck_and_both_layouts() {
         }
     }
 }
+
+fn yukicoder_fixture(name: &str) -> String {
+    fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("sites")
+            .join("yukicoder")
+            .join(name)
+            .join("body-0.html"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn yukicoder_problem_and_contest_share_cache_status_fsck_and_layout_migration() {
+    let task = "https://yukicoder.me/problems/no/123";
+    let contest = "https://yukicoder.me/contests/456";
+    for layout in ["flat", "site"] {
+        let f = Fixture::new();
+        f.write(
+            ".cpforge/layout.toml",
+            format!("schema=1\nlayout='{layout}'\n"),
+        );
+        let html = yukicoder_fixture("ordinary");
+        f.replay(&[exchange(task, 200, &html)]);
+        let fetched = f.json(&["fetch", task, "--json"], 0);
+        assert_eq!(fetched["selection"]["identity"], "yukicoder:123");
+        assert_eq!(fetched["network"]["wire_requests"], 1);
+        assert_eq!(fetched["problems"][0]["outcome"], "committed");
+        let problem = if layout == "flat" {
+            "problems/yukicoder-123"
+        } else {
+            "problems/yukicoder/123"
+        };
+        let tests = f.path(problem).join("tests");
+        for (name, expected) in [
+            ("sample-1.in", b"1 2\n".as_slice()),
+            ("sample-1.ans", b"3\n".as_slice()),
+            ("sample-2.in", b"4\n5\n".as_slice()),
+            ("sample-2.ans", b"9\n".as_slice()),
+        ] {
+            assert_eq!(fs::read(tests.join(name)).unwrap(), expected);
+        }
+        f.replay(&[
+            exchange(contest, 200, &yukicoder_fixture("contest")),
+            exchange(task, 200, &html),
+            exchange(
+                "https://yukicoder.me/problems/no/124",
+                200,
+                &html.replace("No.123", "No.124"),
+            ),
+        ]);
+        let fetched = f.json(
+            &[
+                "fetch", contest, "--only", "B2", "--only", "A", "--only", "B2", "--json",
+            ],
+            0,
+        );
+        assert_eq!(fetched["selection"]["identity"], "yukicoder:456");
+        assert_eq!(fetched["network"]["wire_requests"], 3);
+        assert_eq!(fetched["problems"][0]["identity"], "yukicoder:123");
+        assert_eq!(fetched["problems"][1]["identity"], "yukicoder:124");
+        let status = f.json(&["status", "yukicoder-123", "--json"], 0);
+        assert_eq!(status["problems"][0]["problem"], "yukicoder:123");
+        f.run(&["fsck"], 0);
+        f.replay(&[]);
+        let cached = f.json(
+            &[
+                "fetch",
+                "contest:yukicoder-456",
+                "--only",
+                "B2",
+                "--offline",
+                "--json",
+            ],
+            0,
+        );
+        assert_eq!(cached["network"]["wire_requests"], 0);
+        assert_eq!(cached["selection"]["members"], 1);
+        assert_eq!(cached["problems"][0]["identity"], "yukicoder:124");
+        assert_eq!(cached["problems"][0]["outcome"], "unchanged");
+        let other = if layout == "flat" { "site" } else { "flat" };
+        f.run(&["layout", other, "--apply"], 0);
+        let cached = f.json(&["fetch", "yukicoder-123", "--offline", "--json"], 0);
+        assert_eq!(cached["network"]["wire_requests"], 0);
+        assert_eq!(cached["problems"][0]["outcome"], "unchanged");
+        let cached = f.json(
+            &["fetch", "contest:yukicoder-456", "--offline", "--json"],
+            0,
+        );
+        assert_eq!(cached["selection"]["members"], 2);
+        assert_eq!(cached["network"]["wire_requests"], 0);
+        f.run(&["fsck"], 0);
+    }
+}
+
+#[test]
+fn yukicoder_selection_bound_refuses_after_one_request_and_only_reduces_it() {
+    let f = Fixture::new();
+    let contest = "https://yukicoder.me/contests/456";
+    let listing = yukicoder_fixture("contest-51");
+    f.replay(&[exchange(contest, 200, &listing)]);
+    let args = ["fetch", contest, "--json"];
+    let mut command = f.command(&args);
+    command.env("CPF_HTTP_LOG", f.path("http.jsonl"));
+    let out = f.run_command(command, &args, 2);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["class"], "usage");
+    assert_eq!(
+        fs::read_to_string(f.path("http.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    for directory in ["problems", "contests", ".cpforge/fetch"] {
+        assert!(!f.path(directory).exists());
+    }
+    f.replay(&[
+        exchange(contest, 200, &listing),
+        exchange(
+            "https://yukicoder.me/problems/no/3",
+            200,
+            &yukicoder_fixture("ordinary").replace("No.123", "No.3"),
+        ),
+    ]);
+    let selected = f.json(&["fetch", contest, "--only", "A3", "--json"], 0);
+    assert_eq!(selected["network"]["wire_requests"], 2);
+    assert_eq!(selected["selection"]["members"], 1);
+    assert_eq!(selected["problems"][0]["identity"], "yukicoder:3");
+}

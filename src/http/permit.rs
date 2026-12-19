@@ -23,6 +23,7 @@ pub enum Host {
     AtCoder,
     Codeforces,
     Kattis,
+    Yukicoder,
     Cses,
 }
 impl Host {
@@ -31,12 +32,13 @@ impl Host {
             Self::AtCoder => "atcoder.jp",
             Self::Codeforces => "codeforces.com",
             Self::Kattis => "open.kattis.com",
+            Self::Yukicoder => "yukicoder.me",
             Self::Cses => "cses.fi",
         }
     }
     pub fn spacing_ms(self) -> u64 {
         match self {
-            Self::AtCoder | Self::Codeforces | Self::Kattis => 2000,
+            Self::AtCoder | Self::Codeforces | Self::Kattis | Self::Yukicoder => 2000,
             Self::Cses => 1000,
         }
     }

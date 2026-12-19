@@ -991,15 +991,16 @@ cpf fetch contest:<name> [--only <label>]... [--disable-removed] [--offline] [--
 cpf fetch --history [<problem>]
 ```
 
-`cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces and Kattis: their
-metadata (title, limits, kind, URL) and their sample tests. It sends no
+`cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
+Kattis and yukicoder: their metadata (title, limits, kind, URL) and their
+sample tests. It sends no
 login, no cookies and only HTTPS `GET` requests, and runs no program, so it
 works the same on Linux, macOS and Windows. The rules are in the sites
 contract (requests, permit, cache, adapters) and storage contract §5.8
 (what is written).
 
 **What is fetched.** `<url>` is resolved without a request (sites contract
-§8.4, §8.5, §8.7):
+§8.4, §8.5, §8.7–§8.9):
 
 - an AtCoder task URL (`https://atcoder.jp/contests/<c>/tasks/<t>`) or a
   CSES task URL (`https://cses.fi/problemset/task/<n>`): that problem,
@@ -1035,6 +1036,16 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 - a Kattis problem (`https://open.kattis.com/problems/<id>`): identity
   `kattis:<id>`, key `kattis-<id>`, stored as `problems/<key>` (flat) or
   `problems/kattis/<id>` (site);
+- a yukicoder problem (`https://yukicoder.me/problems/no/<n>`) or contest
+  (`https://yukicoder.me/contests/<c>`): identity `yukicoder:<native>`, key
+  `yukicoder-<native>`, mapped `problems/yukicoder/<n>` or
+  `contests/yukicoder/<c>` in site layout, `problems/<key>` or
+  `contests/<key>` in flat layout. Problem numbers match `[1-9][0-9]{0,6}`,
+  contest numbers `[1-9][0-9]{0,5}`. Contests use shared selection and
+  `--only` with the unchanged 50-member bound. Statements are mostly
+  Japanese, with no language setting. Internal problem ids, submit paths,
+  lists, submissions, users, wiki and API URLs are unsupported (0 requests).
+  The submit stage prints `https://yukicoder.me/problems/no/<n>/submit`;
 - a CSES problemset task URL with `--all-in-section`: every task of its problemset
   section, without a contest record.
 
@@ -1121,8 +1132,8 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces and Kattis and 1 s for CSES, `Retry-After` and cooldowns persisted before the
-next request (sites contract §4, §5). One invocation sends at most 200
+AtCoder, Codeforces, Kattis and yukicoder, and 1 s for CSES. `Retry-After`
+and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
 configuration, else the OS cache directory); a network filesystem there is
@@ -1200,6 +1211,8 @@ cpf fetch --offline cses:1068
 cpf fetch https://codeforces.com/contest/1950 --only A
 cpf fetch https://codeforces.com/gym/100001/problem/A
 cpf fetch https://open.kattis.com/problems/hello
+cpf fetch https://yukicoder.me/problems/no/1
+cpf fetch https://yukicoder.me/contests/456 --only A
 ```
 
 # Workspace status
@@ -1399,7 +1412,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |
