@@ -1,0 +1,11 @@
+adapter = "usaco"
+input = "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
+selection = "problem"
+expect = {identity = "usaco:1444", url = "https://usaco.org/index.php?page=viewproblem2&cpid=1444", kind = "batch", limits = {}, availability = {title = true, kind = true, time_ms = false, memory_bytes = false}, warnings = ["no_samples"], samples = [], title = "Round Paths"}
+[[exchange]]
+url = "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

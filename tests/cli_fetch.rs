@@ -14,6 +14,8 @@ mod qoj;
 mod storage_support;
 #[path = "cli_fetch/uoj.rs"]
 mod uoj;
+#[path = "cli_fetch/usaco.rs"]
+mod usaco;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,

@@ -501,6 +501,9 @@ fn problem_url(problem: &Path) -> Option<String> {
 
 fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
     let (site, task) = identity.split_once(':')?;
+    if site == "usaco" {
+        return None;
+    }
     if site == "projecteuler" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://projecteuler.net/problem={task}"));

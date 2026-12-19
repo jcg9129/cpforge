@@ -38,7 +38,7 @@ pub enum Command {
         #[arg(long)]
         ascii: bool,
     },
-    /// Fetch AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ, AOJ, LibreOJ (public POST API), Library Checker samples or Project Euler answer-only metadata (QOJ and UOJ read sample ZIPs and never request PDFs; Library Checker also downloads checker.cpp and prints a [check] snippet), or inspect fetch history
+    /// Fetch AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, UOJ, AOJ, LibreOJ (public POST API), Library Checker samples or Project Euler answer-only metadata (QOJ and UOJ read sample ZIPs and never request PDFs; Library Checker also downloads checker.cpp and prints a [check] snippet), or inspect fetch history
     Fetch(FetchArgs),
     /// Add tags to a problem or contest.
     Tag(TagArgs),
@@ -405,7 +405,7 @@ pub enum ConfigCommand {
 
 #[derive(Debug, Args)]
 pub struct FetchArgs {
-    /// AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ, AOJ, LibreOJ (public POST API), Library Checker or Project Euler URL, or existing problem / contest reference.
+    /// AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, UOJ, AOJ, LibreOJ (public POST API), Library Checker or Project Euler URL, or existing problem / contest reference.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     /// Show fetch history without locking or networking
@@ -846,7 +846,7 @@ fn failure_id(value: &str) -> Result<String, String> {
 }
 /// Classifies a fetch operand for the `--only` / `--all-in-section` usage
 /// rules: (contest selection, CSES problemset task URL). URLs are normalized as in sites
-/// contract §8: HTTP becomes HTTPS; Timus retains its identity query (§8.12).
+/// contract §8: HTTP becomes HTTPS; Timus and USACO retain identity queries (§8.12, §8.18).
 fn fetch_selection(reference: &str) -> (bool, bool) {
     if reference.starts_with("contest:") {
         return (true, false);
@@ -1203,6 +1203,10 @@ mod tests {
             ("https://projecteuler.net/problem=1", (false, false)),
             ("https://qoj.ac/problem/1", (false, false)),
             ("https://uoj.ac/problem/1", (false, false)),
+            (
+                "https://usaco.org/index.php?page=viewproblem2&cpid=1444",
+                (false, false),
+            ),
             ("https://loj.ac/p/1", (false, false)),
             (
                 "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A",
@@ -1233,6 +1237,7 @@ mod tests {
             "projecteuler",
             "qoj",
             "uoj",
+            "usaco",
             "aoj",
             "loj",
             "a-1",

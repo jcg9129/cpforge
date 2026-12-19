@@ -1,7 +1,7 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, projecteuler,
-    qoj, timus, uoj, yukicoder,
+    qoj, timus, uoj, usaco, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
@@ -69,6 +69,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
     if url.host_str() == Some("projecteuler.net") {
         return projecteuler::resolve(&url);
+    }
+    if url.host_str() == Some("usaco.org") {
+        return usaco::resolve(&url);
     }
     let path = url.path().strip_suffix('/').unwrap_or(url.path());
     let parts: Vec<_> = path.split('/').collect();
@@ -342,6 +345,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "projecteuler" => Host::ProjectEuler,
             Self::Problem(p) if p.identity.site().as_str() == "qoj" => Host::Qoj,
             Self::Problem(p) if p.identity.site().as_str() == "uoj" => Host::Uoj,
+            Self::Problem(p) if p.identity.site().as_str() == "usaco" => Host::Usaco,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -374,6 +378,9 @@ impl Page<'_> {
         }
         if self.host() == Host::Qoj {
             return qoj::recognize(doc);
+        }
+        if self.host() == Host::Usaco {
+            return usaco::recognize(doc);
         }
         if self.host() == Host::Timus {
             return timus::recognize(doc);
@@ -504,6 +511,8 @@ pub async fn fetch_problem(
         dmoj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "projecteuler" {
         projecteuler::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "usaco" {
+        usaco::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {
         timus::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "kattis" {

@@ -61,6 +61,7 @@ Also implemented:
   Project Euler (`projecteuler.net` answer-only metadata, using `output_only`),
   QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),
   UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
+  USACO (`usaco.org` stdin/stdout contest problems; file I/O is unsupported),
   and Library Checker (official REST API and public bucket),
   with offline HTTP caching, JSON
   output, history and status. Per-host request spacing and cooldowns are shared across `cpf`

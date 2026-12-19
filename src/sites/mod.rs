@@ -20,6 +20,7 @@ mod sample;
 pub mod timus;
 pub mod uoj;
 mod uoj_common;
+pub mod usaco;
 pub mod yukicoder;
 mod zip;
 

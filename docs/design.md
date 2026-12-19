@@ -44,7 +44,7 @@ sandbox), redistributing statements, judge-equivalent timing.
 1. **CLI foundation.** Manual problems and tests, C++ build and run, reliable
    cancellation and timeouts, output caps, comparators, structured reports,
    safe file updates, `cpf` config and custom commands (`cpf cmd <name>`).
-2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ, Library Checker and Project Euler adapters (public
+2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, Library Checker and Project Euler adapters (public
    problems; AtCoder/CSES/Codeforces/yukicoder contests; CSES problemset sections;
    Codeforces HTML gyms; Kattis, DMOJ and Timus statement HTML; QOJ and UOJ metadata and sample ZIPs; Library Checker REST and bucket;
    Project Euler answer-only metadata), simple
@@ -571,6 +571,16 @@ Initial feature release adapters:
   multiple data rows. No contests or bulk selection. Timus pages are UTF-8;
   the older Windows-1251 design note is obsolete. The shared UTF-8-only rule
   applies: any other declared charset is `unsupported{charset}`.
+- **USACO:** only `usaco.org/index.php?page=viewproblem2&cpid=<n>`, with
+  1–6 decimal digits and no leading zero. Validate both query parameters,
+  in either order, and refuse all extras before requests. Preserve the
+  canonical HTTPS query in cache/provenance and identity checks. One page
+  supplies panel headings, statement and alternating sample headers with
+  immediate `pre.in`/`pre.out` siblings. Use shared HTML canonical bytes.
+  Modern stdin/stdout is batch; input or output file specs are unsupported.
+  Unpublished limits are unavailable without warnings; an explicit time
+  sentence supplies time only. The logo/navbar-only page means unknown cpid.
+  Shared 2 s permit, no contests, bulk selection or submit URL.
 - **Project Euler:** only `projecteuler.net/problem=<n>`, with `<n>` matching
   `[1-9][0-9]{0,3}`. Identity `projecteuler:<n>`, canonical and submit URL
   `https://projecteuler.net/problem=<n>`. Required content title, statement
@@ -833,7 +843,7 @@ start processes are tested as refusals until the Windows supervisor exists.
 
 Design decisions:
 
-- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ, Library Checker and Project Euler** (public
+- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, Library Checker and Project Euler** (public
   HTML; CSES problemset and public numbered contests; Codeforces problems,
   contests and HTML gyms, best effort with manual fallback and no cookies
   or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Timus archive HTML; QOJ and UOJ metadata and sample ZIPs; Library Checker REST and public bucket; Project Euler answer-only metadata). CSES collections and login-only contests are not supported.

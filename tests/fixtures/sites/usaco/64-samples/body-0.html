@@ -1,0 +1,257 @@
+<!doctype html><html><body><div class="content"><div class="panel"><h2>USACO Synthetic Contest, Bronze</h2><h2>Problem 1. Round Paths</h2><div class="problem-text"><p></p><div class="prob-in-spec"><h4>INPUT FORMAT (input arrives from the terminal / stdin):</h4></div><div class="prob-out-spec"><h4>OUTPUT FORMAT (print output to the terminal / stdout):</h4></div><h4>SAMPLE INPUT:</h4><pre class="in">
+1
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+2
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+5
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+3
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+10
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+4
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+17
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+5
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+26
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+6
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+37
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+7
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+50
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+8
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+65
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+9
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+82
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+10
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+101
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+11
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+122
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+12
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+145
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+13
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+170
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+14
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+197
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+15
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+226
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+16
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+257
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+17
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+290
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+18
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+325
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+19
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+362
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+20
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+401
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+21
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+442
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+22
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+485
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+23
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+530
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+24
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+577
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+25
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+626
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+26
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+677
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+27
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+730
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+28
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+785
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+29
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+842
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+30
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+901
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+31
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+962
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+32
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1025
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+33
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1090
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+34
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1157
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+35
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1226
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+36
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1297
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+37
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1370
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+38
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1445
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+39
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1522
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+40
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1601
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+41
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1682
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+42
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1765
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+43
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1850
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+44
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+1937
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+45
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2026
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+46
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2117
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+47
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2210
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+48
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2305
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+49
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2402
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+50
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2501
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+51
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2602
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+52
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2705
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+53
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2810
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+54
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+2917
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+55
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+3026
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+56
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+3137
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+57
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+3250
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+58
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+3365
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+59
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+3482
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+60
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+3601
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+61
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+3722
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+62
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+3845
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+63
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+3970
+</pre><h4>SAMPLE INPUT:</h4><pre class="in">
+64
+</pre><h4>SAMPLE OUTPUT:</h4><pre class="out">
+4097
+</pre></div></div></div></body></html>

@@ -1,0 +1,4 @@
+adapter = "usaco"
+input = "https://usaco.org/index.php?page=viewproblem2&cpid=1444&"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

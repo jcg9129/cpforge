@@ -369,3 +369,24 @@ fn loj_submit_uses_the_submit_page() {
         assert_eq!(submit_url(&format!("loj:{n}"), None), None);
     }
 }
+
+#[test]
+fn usaco_has_no_submit_url() {
+    for identity in ["usaco:1", "usaco:1444", "usaco:999999", "usaco:0"] {
+        assert_eq!(submit_url(identity, None), None);
+        assert_eq!(
+            submit_url(
+                identity,
+                Some("https://usaco.org/index.php?page=viewproblem2&cpid=1444")
+            ),
+            None
+        );
+        assert_eq!(
+            submit_url(
+                identity,
+                Some("https://atcoder.jp/contests/abc001/tasks/1444")
+            ),
+            None
+        );
+    }
+}

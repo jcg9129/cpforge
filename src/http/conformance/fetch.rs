@@ -300,6 +300,10 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("cses", "several-examples"),
                 ("cses", "zero-samples"),
                 ("timus", "ordinary"),
+                ("usaco", "ordinary"),
+                ("usaco", "canonical-bytes"),
+                ("usaco", "explicit-time"),
+                ("usaco", "no-samples"),
                 ("timus", "two-rows"),
                 ("timus", "two-tables"),
                 ("timus", "zero-samples"),
@@ -658,6 +662,42 @@ fn timus_cache_keys_include_the_problem_query() {
         let reference = reference(&doc);
         let Resolved::Problem(other) =
             sites::resolve("https://acm.timus.ru/problem.aspx?num=1001").unwrap()
+        else {
+            panic!("expected problem");
+        };
+        let replay = Replay::new(vec![exchange]);
+        let mut http = client(&root, Transport::replay(replay.clone()).unwrap());
+        assert_ne!(http.entry_path(&reference.url), http.entry_path(&other.url));
+        let cancel = CancelToken::new();
+        let fresh = sites::fetch_problem(&mut http, &reference, Language::English, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(fresh.provenance.url, reference.url);
+        assert_eq!(fresh.provenance.final_url, reference.url);
+        http.offline = true;
+        let cached = sites::fetch_problem(&mut http, &reference, Language::English, &cancel)
+            .await
+            .unwrap();
+        assert!(cached.provenance.from_cache);
+        assert_eq!(cached.provenance.url, reference.url);
+        assert_eq!(cached.provenance.final_url, reference.url);
+        assert_eq!(cached.parsed.samples, fresh.parsed.samples);
+        let missing = sites::fetch_problem(&mut http, &other, Language::English, &cancel)
+            .await
+            .unwrap_err();
+        assert_eq!(missing.class, "offline_miss");
+        replay.assert_finished(http.dispatcher.wire_requests());
+    });
+}
+
+#[test]
+fn usaco_cache_keys_include_the_problem_query() {
+    run_test(move || async move {
+        let root = Directory::new();
+        let (doc, exchange) = fixture("usaco", "ordinary");
+        let reference = reference(&doc);
+        let Resolved::Problem(other) =
+            sites::resolve("https://usaco.org/index.php?page=viewproblem2&cpid=1445").unwrap()
         else {
             panic!("expected problem");
         };

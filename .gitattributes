@@ -20,3 +20,5 @@ tests/fixtures/sites/loj/** -text
 
 # UOJ sample archives and CR-bearing replay bodies preserve exact bytes.
 tests/fixtures/sites/uoj/** -text
+# USACO HTML samples exercise literal CR/CRLF normalization.
+tests/fixtures/sites/usaco/** -text

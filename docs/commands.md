@@ -994,7 +994,7 @@ cpf fetch --history [<problem>]
 ```
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ, AOJ, LibreOJ, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, AOJ, LibreOJ, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
 login or cookies and uses HTTPS `GET`, except LibreOJ’s read-only public
@@ -1003,7 +1003,7 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 (what is written).
 
 **What is fetched.** `<url>` is resolved without a request (sites contract
-§8.4, §8.5, §8.7–§8.14):
+§8.4, §8.5, §8.7–§8.18):
 
 - an AtCoder task URL (`https://atcoder.jp/contests/<c>/tasks/<t>`) or a
   CSES task URL (`https://cses.fi/problemset/task/<n>`): that problem,
@@ -1077,6 +1077,15 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   Archives are capped at 32 MiB, each sample file at 8 MiB and all selected
   files at 64 MiB; size refusals direct you to `cpf test add`. Submit prints
   the canonical problem URL;
+- a USACO contest problem
+  (`https://usaco.org/index.php?page=viewproblem2&cpid=<n>`): identity
+  `usaco:<n>`, key `usaco-<n>`, site path `problems/usaco/<n>`, where
+  `<n>` is 1–6 decimal digits without a leading zero. Both query parameters
+  are required in either order; extras, results and training URLs are refused
+  before requests. One page supplies stdin/stdout samples. File-based input
+  or output is `unsupported{file_io}`. Limits are unavailable without warnings
+  unless the statement explicitly gives a time limit. No contests, bulk
+  selection or submit URL; 2 s courtesy spacing.
 - a UOJ problem (`https://uoj.ac/problem/<n>`): identity `uoj:<n>`, key
   `uoj-<n>`, site path `problems/uoj/<n>`, where `<n>` is 1–7 decimal digits
   without a leading zero. Metadata comes from the title and statement's exact
@@ -1125,8 +1134,9 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   section, without a contest record.
 
 `http` URLs are normalized to HTTPS; trailing `/`, query and fragment are
-dropped, except Timus: its identity query is validated first and the canonical
-URL keeps `?space=1&num=<n>` (§8.12 of the sites contract). CSES `/problemset/view/<n>` URLs also select a task. Collections
+dropped, except for the identity queries of Timus and USACO: validate them first
+and keep canonical `?space=1&num=<n>` or `?page=viewproblem2&cpid=<n>`
+(§8.12 and §8.18 of the sites contract). USACO requires the exact `/index.php` path. CSES `/problemset/view/<n>` URLs also select a task. Collections
 (`/boi/...`, `/ceoi/...`, `/dt/...`, `/contests`, `/courses`) are unsupported
 (12): open one of their numbered contests instead, e.g.
 `https://cses.fi/<c>/list/`. Text, scores, messages and stats pages are
@@ -1208,7 +1218,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1294,6 +1304,7 @@ cpf fetch "https://projecteuler.net/problem=1"
 cpf fetch "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A"
 cpf fetch "https://qoj.ac/problem/1"
 cpf fetch "https://uoj.ac/problem/1"
+cpf fetch "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
 cpf fetch "https://loj.ac/p/1"
 cpf fetch https://judge.yosupo.jp/problem/aplusb
 cpf fetch https://yukicoder.me/contests/456 --only A
@@ -1506,7 +1517,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `uoj`, `aoj`, `loj`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `uoj`, `usaco`, `aoj`, `loj`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

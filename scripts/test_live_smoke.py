@@ -82,13 +82,13 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses, kattis, yukicoder, dmoj, timus, qoj, uoj, librarychecker, projecteuler, loj, aoj = smoke.PROBLEMS
+        atcoder, cses, kattis, yukicoder, dmoj, timus, qoj, uoj, librarychecker, projecteuler, loj, usaco, aoj = smoke.PROBLEMS
         counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
                             record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(dmoj), record(timus), record(qoj), record(qoj, status=302), record(qoj, hop=1), record(uoj), record(uoj), record(librarychecker),
-                            record(librarychecker, host="storage.googleapis.com"), record(projecteuler), record(loj, status=201), record(aoj), record(aoj, host="judgedat.u-aizu.ac.jp")])
+                            record(librarychecker, host="storage.googleapis.com"), record(projecteuler), record(loj, status=201), record(usaco), record(aoj), record(aoj, host="judgedat.u-aizu.ac.jp")])
         self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1, dmoj.host: 1, timus.host: 1, qoj.host: 3, uoj.host: 2,
-                                  librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1, loj.host: 1, aoj.host: 1, "judgedat.u-aizu.ac.jp": 1})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 14)
+                                  librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1, loj.host: 1, usaco.host: 1, aoj.host: 1, "judgedat.u-aizu.ac.jp": 1})
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 15)
 
     def test_full_corpus_with_two_librarychecker_examples_and_uoj_redirect_fits_budget(self):
         # Include both archive redirects, two AOJ API calls, and 3 + 2N
@@ -98,11 +98,11 @@ class CountingTests(unittest.TestCase):
             count = {"qoj:1": 3, "uoj:1": 3, "librarychecker:aplusb": 7,
                      "aoj:ITP1_2_A": 2}.get(problem.identity, 1)
             lines.extend(record(problem) for _ in range(count))
-        self.assertEqual(self.read(lines).total(), 23)
+        self.assertEqual(self.read(lines).total(), 24)
 
-    def test_budget_boundary_is_23_including_failed_wire_requests(self):
-        lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 23
-        self.assertEqual(self.read(lines).total(), 23)
+    def test_budget_boundary_is_24_including_failed_wire_requests(self):
+        lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 24
+        self.assertEqual(self.read(lines).total(), 24)
         with self.assertRaises(smoke.SmokeFailure) as error:
             self.read(lines + [record(smoke.PROBLEMS[1])])
         self.assertEqual(error.exception.classification, "request_budget")
@@ -243,12 +243,12 @@ class RunTests(unittest.TestCase):
     def test_over_budget_log_stops_before_second_adapter(self):
         def over_budget(command, *, env, **kwargs):
             with Path(env["CPF_HTTP_LOG"]).open("a", encoding="utf-8") as log:
-                log.write((json.dumps(record(smoke.PROBLEMS[0])) + "\n") * 24)
-            return completed(document(smoke.PROBLEMS[0], 24))
+                log.write((json.dumps(record(smoke.PROBLEMS[0])) + "\n") * 25)
+            return completed(document(smoke.PROBLEMS[0], 25))
 
         result = smoke.run_smoke(Path("/unused/cpf"), runner=over_budget)
         self.assertEqual(result["classes"], ["request_budget"])
-        self.assertEqual(result["wire_requests"], 24)
+        self.assertEqual(result["wire_requests"], 25)
 
 
 class IssueTests(unittest.TestCase):

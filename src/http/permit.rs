@@ -26,6 +26,7 @@ pub enum Host {
     Yukicoder,
     Dmoj,
     Timus,
+    Usaco,
     ProjectEuler,
     Qoj,
     Uoj,
@@ -45,6 +46,7 @@ impl Host {
             Self::Yukicoder => "yukicoder.me",
             Self::Dmoj => "dmoj.ca",
             Self::Timus => "acm.timus.ru",
+            Self::Usaco => "usaco.org",
             Self::ProjectEuler => "projecteuler.net",
             Self::Qoj => "qoj.ac",
             Self::Uoj => "uoj.ac",
@@ -65,6 +67,7 @@ impl Host {
             | Self::Uoj
             | Self::Qoj
             | Self::Loj
+            | Self::Usaco
             | Self::Timus
             | Self::Yukicoder
             | Self::AojDescriptions

@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ, AOJ, LibreOJ, Library Checker and Project Euler adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, AOJ, LibreOJ, Library Checker and Project Euler adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -166,9 +166,9 @@ feature (§10.1).
   A target resolving to another identity, to another kind of reference or
   to nothing is not followed: the adapter's not-available rule (§8.4) or
   `unrecognized{redirect}`. So a page of another task never reaches the
-  parser under the requested identity (storage §5.8.1). Timus (§8.12) is
-  the query-identity exception: keep and validate its query when resolving
-  redirect targets; `/problem.aspx` alone does not identify a problem.
+  parser under the requested identity (storage §5.8.1). Timus (§8.12) and USACO (§8.18)
+  have query identities: keep and validate their queries when resolving
+  redirect targets; a path alone does not identify a problem.
 - Adapters may classify specific redirect targets before the generic identity
   rule: Codeforces redirects to `/` are `not_found`; gym statement redirects
   to their attachments path are `unsupported{statement_attachment}` (§8.7).
@@ -307,7 +307,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `qoj.ac`, `uoj.ac`, `api.loj.ac`,
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `qoj.ac`, `uoj.ac`, `usaco.org`, `api.loj.ac`,
   `v3.api.judge.yosupo.jp`, `storage.googleapis.com`,
   `judgeapi.u-aizu.ac.jp` and `judgedat.u-aizu.ac.jp` 2 s, `cses.fi` 1 s, `projecteuler.net` 5 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
@@ -452,7 +452,7 @@ most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ, both AOJ wire hosts and both Library Checker wire hosts 4, 8, 16 s; Project Euler 10, 20, 40 s), counted from that attempt's `t_end`: the retry delay
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, both AOJ wire hosts and both Library Checker wire hosts 4, 8, 16 s; Project Euler 10, 20, 40 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
@@ -514,7 +514,8 @@ after attempts 1 and 2, and the persisted expiry term after attempt 3.
 - **Key**: SHA-256 of `GET <absolute URL>` of the **logical request** (the
   URL the adapter asked for, normalized by its §8 adapter rules). Timus
   (§8.12) retains `?space=1&num=<n>` in this key and in entry `url`/`final_url`;
-  different archive numbers have different entries. LibreOJ uses SHA-256 of
+  USACO (§8.18) retains `?page=viewproblem2&cpid=<n>` likewise.
+  Different problem numbers have different entries. LibreOJ uses SHA-256 of
   `POST <absolute URL> <body SHA-256 lowercase hex>`; the digest is of the
   exact request bytes, so different problem numbers never share an entry.
 - **Entry**: a header block (TOML, `schema = 1`: `url`, `final_url`,
@@ -616,7 +617,7 @@ answer, published unchanged by fetch and read unchanged by comparators
   final line a complete line for `exact`.
 - Each canonical sample is ≤ the decoded cap; at most 64 pairs per page
   (storage §5.8.1; more → `parser_failure{too_many_samples}`, except
-  Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ and UOJ use `parser_failure{pairing}`).
+  Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ and UOJ use `parser_failure{pairing}`).
 
 ## 8. Adapters
 
@@ -625,7 +626,7 @@ answer, published unchanged by fetch and read unchanged by comparators
 - `resolve(url) → ProblemRef | ContestRef | SectionRef | unsupported`:
   pure, no request; it normalizes the URL and derives the identity
   (storage §2.1) from the URL only, never from page text. Most adapters drop
-  the query; Timus (§8.12) validates its query before normalization and keeps
+  the query; Timus (§8.12) and USACO (§8.18) validate their queries before normalization and keep
   the canonical identity query in requests, cache keys and provenance.
 - `fetch_problem(ProblemRef) → Problem(parsed problem) | failure`;
   `fetch_contest(ContestRef) → Contest{identity, url, title?, members} |
@@ -657,7 +658,7 @@ answer, published unchanged by fetch and read unchanged by comparators
 - **Identity of the page**: the response's `final_url` must resolve to the
   requested identity (task) or the requested contest or list (enumeration),
   online and from the cache; redirects are limited accordingly (§3.2).
-  Timus resolution includes `space` and `num` from the query (§8.12); a
+  Timus resolution includes `space` and `num` from the query (§8.12); USACO includes `page` and `cpid` (§8.18). A
   different number or an invalid query fails this check even on the same path.
   Otherwise the result is `unrecognized{redirect}` and no parsed problem
   exists.
@@ -683,7 +684,7 @@ answer, published unchanged by fetch and read unchanged by comparators
 - **Zero samples** are a result only when the page is recognized **and** no
   element of the document matches a sample heading pattern of either
   statement language. A recognized page with sample headings that do not
-  pair (§8.4, §8.5, §8.7, §8.11, §8.12) is `parser_failure`, never zero samples. A zero-sample
+  pair (§8.4, §8.5, §8.7, §8.11, §8.12, §8.18) is `parser_failure`, never zero samples. A zero-sample
   result carries the warning `no_samples` (storage §5.8.4 creation). Timus
   (§8.12) uses statement `table.sample` elements instead of sample headings;
   no such table gives `no_samples`, and a malformed one is a pairing failure.
@@ -1488,6 +1489,55 @@ answer, published unchanged by fetch and read unchanged by comparators
   `scripts/uoj_fixtures.py`, based on page shapes collected 2026-12-19.
   Bodies and archives use `-text` to preserve CR and raw ZIP bytes.
 
+### 8.18 USACO
+
+- **Access and identity:** token `usaco`, exact host `usaco.org`, courtesy
+  spacing 2 s and concurrency 1. Accept HTTP and normalize to HTTPS.
+  Only `/index.php?page=viewproblem2&cpid=<n>` identifies a problem, where
+  `<n>` matches `[1-9][0-9]{0,5}`. Both query parameters are required,
+  in either order, with no extra or repeated parameters. Drop fragments.
+  All other paths/pages, including results, training and `page=viewproblem`
+  without the `2`, are `unsupported{url}` before any request. No contests
+  or bulk selection. Identity `usaco:<n>`, key `usaco-<n>`, site location
+  `problems/usaco/<n>`, flat location `problems/usaco-<n>`. Canonical URL
+  `https://usaco.org/index.php?page=viewproblem2&cpid=<n>`. Preserve that
+  query in requests, cache keys, provenance and redirect identity checks.
+  No submit URL.
+- **Recognition:** one logical GET. Require exactly one `div.panel`,
+  containing exactly two `h2` descendants and exactly one `div.problem-text`.
+  The unknown-cpid HTTP 200 shape has neither panel nor problem text:
+  exactly one `div.content` contains only a logo link (one `img` child)
+  followed by `div.navbar`, with no extra text. This shape is `not_found`;
+  other missing/duplicate required markers are `unrecognized{markers}`.
+  Use the shared English challenge marker table before recognition.
+- **Title and limits:** collapse the second panel `h2`; remove a leading
+  `Problem <k>. ` only when `<k>` consists of decimal digits. Apply the
+  shared empty/1024-byte title rule. Neither limit is normally published:
+  both are unavailable without warnings. In statement text only, a
+  case-insensitive `time limit (for this problem )?is <num>s` supplies time,
+  with `<num>` an unsigned integer or decimal. Convert exactly to positive
+  integral milliseconds within the shared numeric bound; invalid values
+  or repeated matching sentences leave time unavailable and warn
+  `limits_unparsed{time_ms}`. Memory remains unavailable without warnings.
+- **I/O:** modern `div.prob-in-spec h4` uses
+  `INPUT FORMAT (input arrives from the terminal / stdin):`; output uses
+  the corresponding terminal/stdout format. Kind is `batch`. An input or
+  output spec heading beginning `INPUT FORMAT (file ` or
+  `OUTPUT FORMAT (file ` (case-insensitive), such as `paint.in`/`paint.out`,
+  is `unsupported{file_io}` before sample parsing or publication.
+- **Samples:** inside problem text, each collapsed `h4` `SAMPLE INPUT:`
+  must have `pre.in` as its next element sibling, followed in DOM order by
+  `h4` `SAMPLE OUTPUT:` with next element sibling `pre.out`. Alternate
+  input/output pairs in order; comments and whitespace between siblings
+  are harmless. Missing/wrong/interposed elements, output before input,
+  repeated inputs, unpaired inputs, unclaimed `pre.in`/`pre.out`, reused
+  blocks and more than 64 pairs are `parser_failure{pairing}`. Apply §7
+  HTML canonical bytes (including HTML5's single initial newline removal).
+  Existing empty sides are valid. No samples gives `no_samples`.
+  Apply the shared English tolerance and multiple-answer hint tables.
+- **Fixtures:** synthetic `tests/fixtures/sites/usaco/`, based on page
+  shapes collected 2026-12-19; no live requests in conformance tests.
+
 ## 9. Fixtures
 
 ### 9.1 Tiers
@@ -2073,14 +2123,14 @@ exactly 1 request. The problem-level and selection-level assertions of
 
 - `SI-10.01` Workflow `live-smoke.yml`: weekly schedule and manual dispatch,
   concurrency group `live-smoke` (no parallel runs), never a required check.
-- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ, Library Checker, Project Euler, AOJ and LibreOJ (fourteen wire hosts; Project Euler is answer-only with zero samples, the others have ≥ 1 sample)
+- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, Library Checker, Project Euler, AOJ and LibreOJ (fifteen wire hosts; Project Euler is answer-only with zero samples, the others have ≥ 1 sample)
   into a fresh workspace and permit directory, with the transport log
   (`CPF_HTTP_LOG`, one JSON line per wire request: time, host, path,
   status, wire bytes, connection attempts, hop or retry; never bodies).
 - `SI-10.03` Pass: ≥ 1 wire request per adapter host, each page positively recognized
   and its samples parsed (≥ 1 pair each, except Project Euler: `output_only`,
   zero pairs and `no_samples`), and the log's line count (hops
-  and retries included) ≤ 23 (including both archive redirects and two
+  and retries included) ≤ 24 (including both archive redirects and two
   Library Checker example pairs).
 - `SI-10.04` A classified failure opens one issue labelled `live-smoke`, or comments
   on the open one (deduplicated by title).
@@ -2232,7 +2282,7 @@ Every successful replay also verifies offline parsing without wire requests.
 | SI-17.07 | archives, minimal, resources, project/resources, news, recent, invalid numbers, extra paths, other host | unsupported; zero requests |
 | SI-17.08 | names grammar, layout mapping/inverse, both migrations, status/fsck and canonical submit URL | stable identity/key/location and existing output-only model |
 | SI-17.09 | CLI replay with linked assets, offline by key, durable challenge deadline | one online/zero offline requests; no publication for challenge; persisted cooldown |
-| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; fourteen smoke wire hosts; answer-only smoke accepts zero samples |
+| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; fifteen smoke wire hosts; answer-only smoke accepts zero samples |
 
 ### 10.18 QOJ
 
@@ -2271,7 +2321,7 @@ also parses offline without additional wire requests.
 | SI-19.07 | courses, challenges sources/search, legacy query, HTTP, slash/query/fragment; unsupported paths/hosts | same case-sensitive identity; unsupported costs zero requests |
 | SI-19.08 | numeric/uppercase/underscore ids, leading zeroes, grammar bounds; mapping/inverse, both migrations | case preserved in identities and keys; no contests |
 | SI-19.09 | two-host cache/offline, missing either entry, invocation budget exhausted between hosts; TLS transport | zero offline requests, offline_miss; no partial publication; shared host policy |
-| SI-19.10 | CLI replay fetch, offline by key/identity, status/fsck in both layouts, fixture delivery and smoke hosts | exact input/answer publication; two online requests; fourteen smoke hosts |
+| SI-19.10 | CLI replay fetch, offline by key/identity, status/fsck in both layouts, fixture delivery and smoke hosts | exact input/answer publication; two online requests; fifteen smoke hosts |
 
 ### 10.20 LibreOJ
 
@@ -2289,7 +2339,7 @@ and CLI replay tests cover cache, transport and publication behavior.
 | SI-20.07 | exact POST/body/Content-Type, wrong method, changed/missing body, changed id/flags/whitespace | replay rejects every mismatch; every other adapter stays GET |
 | SI-20.08 | same URL with two identities, copied cache entry, offline missing entry, parser failure/not_found eviction, request budget | body-dependent cache keys, zero offline requests, offline_miss, shared budget |
 | SI-20.09 | challenge body/header, 403, 429, redirects, unsupported paths/hosts/numbers | shared cooldown/failures, no redirects followed; unsupported has zero requests |
-| SI-20.10 | names grammar, layout/inverse, both migrations, submit URL, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke hosts | stable identity/key, exact input/answer publication, 2 s permit; fourteen smoke wire hosts |
+| SI-20.10 | names grammar, layout/inverse, both migrations, submit URL, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke hosts | stable identity/key, exact input/answer publication, 2 s permit; fifteen smoke wire hosts |
 
 ### 10.21 UOJ
 
@@ -2309,7 +2359,25 @@ add the direct-response and prose-limit cases below.
 | SI-21.08 | real-shaped 404, login redirect, challenge header/title; unsupported paths/hosts/native numbers | shared failures/cooldowns; unsupported URLs cost zero requests |
 | SI-21.09 | empty sides, missing/both partners, CRC mismatch, invalid ZIP, archive/entry size refusal | raw bytes unchanged; shared QOJ pairing, integrity and size failures |
 | SI-21.10 | direct/redirected cache and offline, missing entry, budget exhaustion before archive, >8 MiB archive revalidation | shared invocation budget/caps; zero offline requests; no partial publication |
-| SI-21.11 | names, layout/inverse and both migrations, submit, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke | stable identity/key; exact sample publication; 2 s permit; fourteen smoke wire hosts within 23 requests |
+| SI-21.11 | names, layout/inverse and both migrations, submit, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke | stable identity/key; exact sample publication; 2 s permit; fifteen smoke wire hosts within 24 requests |
+
+### 10.22 USACO
+
+The synthetic corpus is `tests/fixtures/sites/usaco/`; the CLI replay and
+real-engine cache/publication checks share those exact bodies.
+
+| Row | Fixture / check | Required result |
+|---|---|---|
+| SI-22.01 | modern stdin/stdout, two samples, query order, HTTP, minimum/maximum cpid | one canonical HTTPS request; batch, collapsed title, ordered pairs |
+| SI-22.02 | input or output file spec | unsupported{file_io}; no publication |
+| SI-22.03 | absent limits, explicit/mixed-case/decimal time, zero/fractional/overflow/duplicate time, shared hints | unavailable without warnings unless explicit invalid time; exact milliseconds or field warning; hints |
+| SI-22.04 | unknown-cpid logo/navbar shape, extra content/text, 404, challenge body/header | not_found only for unknown shape/404; unrecognized otherwise; shared challenge cooldown |
+| SI-22.05 | absent/duplicate panel or statement, missing/extra h2, outside statement; empty/long/unprefixed title | unrecognized{markers}; shared title rules |
+| SI-22.06 | empty/no samples, CR/CRLF/entities/NBSP/br/Unicode/extra LF, 64/65 distinct pairs | §7 exact bytes, valid empty sides, no_samples; 64 accepted, 65 pairing failure |
+| SI-22.07 | missing/wrong/interposed pre, output first, repeated/unpaired input, extra pre, missing sample heading | parser_failure{pairing}; no partial publication |
+| SI-22.08 | wrong/extra/repeated/missing query parameters, wrong page/path/host, training/results/contest, invalid cpid/userinfo/port | unsupported; zero requests |
+| SI-22.09 | names bounds, mapping/inverse, both migrations, no submit URL, CLI fetch/offline/status/fsck, cpid cache separation | stable identity/key, exact input/answer publication, unchanged offline with zero requests; other cpid offline_miss |
+| SI-22.10 | fixture delivery, TLS generator/routing, permits, smoke hosts and budget | shared 2 s host policy; fifteen smoke wire hosts within 24 requests |
 
 ## 11. Amendments to other documents
 
@@ -2345,7 +2413,7 @@ latter belong to the design ratification).
 
 - Storage §3: `.cpforge/cache/http/` is the disposable HTTP cache of §6
   (within the reserved `cache/` tree).
-- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8, §8.9, §8.10, §8.11, §8.12, §8.13, §8.14, §8.15, §8.16 and §8.17.
+- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8, §8.9, §8.10, §8.11, §8.12, §8.13, §8.14, §8.15, §8.16, §8.17 and §8.18.
 - Storage §5.8.10 (optional, proposed): a `page_sha256` field in
   `[history]` would make the raw-response hash durable (design §6.3
   "raw response provenance kept separately"); without it the hash is in

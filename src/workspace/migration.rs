@@ -527,6 +527,7 @@ fn complete(guard: &WorkspaceGuard<'_>, journal: &Path, plan: &Plan) -> Result<(
                 "projecteuler",
                 "qoj",
                 "uoj",
+                "usaco",
                 "aoj",
                 "loj",
             ] {

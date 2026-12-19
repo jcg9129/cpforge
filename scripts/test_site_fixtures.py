@@ -1,6 +1,7 @@
 """Synthetic, offline delivery checks. No age key, downloads, or Rust builds."""
 
 from contextlib import redirect_stderr, redirect_stdout
+import html
 import io
 import json
 import os
@@ -433,6 +434,20 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(files["timus/ordinary/body-0.html"],
                          (public / "body-0.html").read_bytes())
 
+    def test_usaco_uses_the_shared_builder_and_validator(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "usaco" / "canonical-bytes"
+        case = source / "usaco" / "canonical-bytes"
+        shutil.copytree(public, case)
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES.replace(
+            b"https://atcoder.jp/contests/abc400/tasks/abc400_a",
+            b"https://usaco.org/index.php?page=viewproblem2&cpid=1444"))
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        self.assertEqual(files["usaco/canonical-bytes/body-0.html"],
+                         (public / "body-0.html").read_bytes())
+
     def test_projecteuler_uses_the_shared_builder_and_validator(self):
         source, _ = self.source()
         public = ROOT / "tests" / "fixtures" / "sites" / "projecteuler" / "ordinary"
@@ -598,6 +613,49 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(lock["plaintext_sha256"], fixtures.digest(archive.read_bytes()))
         self.assertEqual(lock["bundle_sha256"], fixtures.digest(bundle.read_bytes()))
         self.assertEqual(set(lock), {"schema", "version", "bundle_sha256", "plaintext_sha256", "cases"})
+
+
+class UsacoFixtures(unittest.TestCase):
+    def test_records_and_exact_sample_bytes(self):
+        root = ROOT / "tests" / "fixtures" / "sites" / "usaco"
+        cases = sorted(root.glob("*/case.toml"))
+        self.assertGreaterEqual(len(cases), 65)
+        for path in cases:
+            with self.subTest(case=path.parent.name):
+                record = fixtures.parse_toml(path.read_bytes())
+                self.assertEqual(record["adapter"], "usaco")
+                self.assertEqual(record["selection"], "problem")
+                exchanges = record.get("exchange", [])
+                if path.parent.name.startswith("unsupported-"):
+                    self.assertEqual(exchanges, [])
+                    self.assertEqual(record["expect"]["failure"], "unsupported")
+                    continue
+                self.assertEqual(len(exchanges), 1)
+                exchange = exchanges[0]
+                self.assertEqual(exchange.get("method", "GET"), "GET")
+                self.assertRegex(exchange["url"],
+                                 r"^https://usaco\.org/index\.php\?page=viewproblem2&cpid=[1-9][0-9]{0,5}$")
+                self.assertFalse(exchange["conditional"])
+                body = (path.parent / exchange["body"]).read_bytes()
+                if "failure" in record["expect"]:
+                    continue
+                pairs = [(p["input"], p["answer"]) for p in record["expect"]["samples"]]
+                self.assertLessEqual(len(pairs), 64)
+                self.assertEqual(len(pairs), len(set(pairs)))
+                # These minimal synthetic bodies need no HTML error recovery.
+                # Independently verify the golden bytes after the §7 rules.
+                source = body.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+                blocks = re.findall(r'<pre class="(in|out)">(.*?)</pre>', source, re.DOTALL)
+                self.assertEqual([kind for kind, _ in blocks], ["in", "out"] * len(pairs))
+                actual = []
+                for _, text in blocks:
+                    text = text.removeprefix("\n")
+                    text = html.unescape(text.replace("<br>", "\n"))
+                    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ")
+                    actual.append(text + "\n" if text and not text.endswith("\n") else text)
+                self.assertEqual(actual, [side for pair in pairs for side in pair])
+        raw = (root / "canonical-bytes" / "body-0.html").read_bytes()
+        self.assertIn(b"\r\n", raw)
 
 
 class PublishLogicTests(TemporaryTest):

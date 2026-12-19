@@ -27,7 +27,7 @@ authorityKeyIdentifier = keyid:always
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature,keyEncipherment
 extendedKeyUsage = serverAuth
-subjectAltName = DNS:cpf.test,DNS:cses.fi,DNS:atcoder.jp,DNS:codeforces.com,DNS:open.kattis.com,DNS:yukicoder.me,DNS:dmoj.ca,DNS:acm.timus.ru,DNS:projecteuler.net,DNS:qoj.ac,DNS:uoj.ac,DNS:api.loj.ac,DNS:judgeapi.u-aizu.ac.jp,DNS:judgedat.u-aizu.ac.jp,DNS:v3.api.judge.yosupo.jp,DNS:storage.googleapis.com
+subjectAltName = DNS:cpf.test,DNS:cses.fi,DNS:atcoder.jp,DNS:codeforces.com,DNS:open.kattis.com,DNS:yukicoder.me,DNS:dmoj.ca,DNS:acm.timus.ru,DNS:projecteuler.net,DNS:qoj.ac,DNS:uoj.ac,DNS:usaco.org,DNS:api.loj.ac,DNS:judgeapi.u-aizu.ac.jp,DNS:judgedat.u-aizu.ac.jp,DNS:v3.api.judge.yosupo.jp,DNS:storage.googleapis.com
 subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid:always
 """
@@ -95,7 +95,7 @@ def verify(work, fixtures):
     args = ("verify", "-CAfile", "root.pem", "-no-CApath", "-x509_strict",
             "-purpose", "sslserver")
     openssl(work, *args, "-verify_hostname", "cpf.test", "server.pem")
-    for host in ("cses.fi", "atcoder.jp", "codeforces.com", "open.kattis.com", "yukicoder.me", "dmoj.ca", "acm.timus.ru", "projecteuler.net", "qoj.ac", "uoj.ac", "api.loj.ac", "judgeapi.u-aizu.ac.jp", "judgedat.u-aizu.ac.jp", "v3.api.judge.yosupo.jp", "storage.googleapis.com"):
+    for host in ("cses.fi", "atcoder.jp", "codeforces.com", "open.kattis.com", "yukicoder.me", "dmoj.ca", "acm.timus.ru", "projecteuler.net", "qoj.ac", "uoj.ac", "usaco.org", "api.loj.ac", "judgeapi.u-aizu.ac.jp", "judgedat.u-aizu.ac.jp", "v3.api.judge.yosupo.jp", "storage.googleapis.com"):
         openssl(work, *args, "-verify_hostname", host, "server.pem")
     assert openssl(work, *args, "-verify_hostname", "other.test", "server.pem",
                    check=False).returncode, "wrong hostname accepted"

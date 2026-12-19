@@ -47,7 +47,7 @@ class Problem:
 # DMOJ A + B, Timus A + B, QOJ and UOJ No.1 (sample archives),
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
-# and AOJ Comparison (description and samples APIs).
+# USACO stdin/stdout contest problem 1444, and AOJ Comparison (description and samples APIs).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -60,14 +60,15 @@ PROBLEMS = (
     Problem("librarychecker:aplusb", "https://judge.yosupo.jp/problem/aplusb", "v3.api.judge.yosupo.jp"),
     Problem("projecteuler:1", "https://projecteuler.net/problem=1", "projecteuler.net"),
     Problem("loj:1", "https://loj.ac/p/1", "api.loj.ac"),
+    Problem("usaco:1444", "https://usaco.org/index.php?page=viewproblem2&cpid=1444", "usaco.org"),
     Problem("aoj:ITP1_2_A", "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", "judgeapi.u-aizu.ac.jp"),
 )
-REQUEST_BUDGET = 23
+REQUEST_BUDGET = 24
 CLASSES = {
     "site_unreachable": "site unavailable, blocked, or network failure",
     "unrecognized_page": "page identity or markup no longer recognized",
     "parser_failure": "recognized problem has missing or inconsistent samples",
-    "request_budget": "more than 23 wire requests",
+    "request_budget": "more than 24 wire requests",
     "workflow_failure": "workflow or diagnostic validation failed",
 }
 

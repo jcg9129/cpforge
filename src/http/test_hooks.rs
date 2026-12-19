@@ -244,6 +244,7 @@ impl Transport {
                     ("projecteuler.net", address),
                     ("qoj.ac", address),
                     ("uoj.ac", address),
+                    ("usaco.org", address),
                     ("api.loj.ac", address),
                     ("judgeapi.u-aizu.ac.jp", address),
                     ("judgedat.u-aizu.ac.jp", address),
@@ -318,6 +319,7 @@ impl Transport {
                         | "projecteuler.net"
                         | "qoj.ac"
                         | "uoj.ac"
+                        | "usaco.org"
                         | "api.loj.ac"
                         | "judgeapi.u-aizu.ac.jp"
                         | "judgedat.u-aizu.ac.jp"
