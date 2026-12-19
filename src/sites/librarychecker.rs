@@ -153,8 +153,13 @@ fn examples(bytes: &[u8]) -> Result<Vec<Example>, Failure> {
         if digits.len() < 2 || !digits.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        let hash = value.as_str().filter(|v| hex(v)).ok_or_else(bad)?;
-        pairs.entry(digits.into()).or_default()[side] = Some(hash.into());
+        // Digests may use either case; compare them lowercased.
+        let hash = value
+            .as_str()
+            .map(str::to_ascii_lowercase)
+            .filter(|v| hex(v))
+            .ok_or_else(bad)?;
+        pairs.entry(digits.into()).or_default()[side] = Some(hash);
         if pairs.len() > 64 {
             return Err(bad());
         }

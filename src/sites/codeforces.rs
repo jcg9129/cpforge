@@ -232,6 +232,7 @@ pub(crate) fn parse(
         time_ms,
         memory_bytes,
         samples: Vec::new(),
+        checker: None,
         fetched_at: String::new(),
     });
     if interactive {

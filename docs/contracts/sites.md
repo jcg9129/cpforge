@@ -1045,7 +1045,8 @@ answer, published unchanged by fetch and read unchanged by comparators
   Memory is unpublished and unavailable without warning. Kind is `batch`.
 - Let B = `https://storage.googleapis.com/v2-prod-library-checker-data-public`.
   Next GET `B/v4/files/<name>/<overall_version>/<name>/hash.json`, a JSON
-  object mapping file names to SHA-256 hex digests. Select
+  object mapping file names to SHA-256 hex digests (64 hex digits, either
+  case, compared lowercased). Select
   `example_<NN>.in` and `example_<NN>.out` (two or more decimal digits),
   paired by the exact digits, ordered numerically by NN (spelling breaks
   numeric ties), ordinals from 1. Ignore other keys. Missing partners,
