@@ -1,0 +1,4 @@
+adapter = "ucup"
+input = "https://contest.ucup.ac/contest/4937/problem/12345678"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

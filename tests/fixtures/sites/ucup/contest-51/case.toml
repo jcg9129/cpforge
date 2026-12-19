@@ -1,0 +1,12 @@
+adapter = "ucup"
+input = "https://contest.ucup.ac/contest/4937"
+selection = "contest"
+expect = {identity = "ucup:4937", url = "https://contest.ucup.ac/contest/4937", title = "Synthetic Universal Cup. Stage 10: Nowy Sącz", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["A1", "ucup:1"], ["A2", "ucup:2"], ["A3", "ucup:3"], ["A4", "ucup:4"], ["A5", "ucup:5"], ["A6", "ucup:6"], ["A7", "ucup:7"], ["A8", "ucup:8"], ["A9", "ucup:9"], ["A10", "ucup:10"], ["A11", "ucup:11"], ["A12", "ucup:12"], ["A13", "ucup:13"], ["A14", "ucup:14"], ["A15", "ucup:15"], ["A16", "ucup:16"], ["A17", "ucup:17"], ["A18", "ucup:18"], ["A19", "ucup:19"], ["A20", "ucup:20"], ["A21", "ucup:21"], ["A22", "ucup:22"], ["A23", "ucup:23"], ["A24", "ucup:24"], ["A25", "ucup:25"], ["A26", "ucup:26"], ["A27", "ucup:27"], ["A28", "ucup:28"], ["A29", "ucup:29"], ["A30", "ucup:30"], ["A31", "ucup:31"], ["A32", "ucup:32"], ["A33", "ucup:33"], ["A34", "ucup:34"], ["A35", "ucup:35"], ["A36", "ucup:36"], ["A37", "ucup:37"], ["A38", "ucup:38"], ["A39", "ucup:39"], ["A40", "ucup:40"], ["A41", "ucup:41"], ["A42", "ucup:42"], ["A43", "ucup:43"], ["A44", "ucup:44"], ["A45", "ucup:45"], ["A46", "ucup:46"], ["A47", "ucup:47"], ["A48", "ucup:48"], ["A49", "ucup:49"], ["A50", "ucup:50"], ["A51", "ucup:51"]]}
+
+[[exchange]]
+url = "https://contest.ucup.ac/contest/4937"
+conditional = false
+status = 200
+headers = []
+body = "body-0.bin"
+body_encoding = "identity"

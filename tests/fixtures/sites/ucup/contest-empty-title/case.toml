@@ -1,0 +1,12 @@
+adapter = "ucup"
+input = "https://contest.ucup.ac/contest/4937"
+selection = "contest"
+expect = {identity = "ucup:4937", url = "https://contest.ucup.ac/contest/4937", availability = {title = false, kind = false, time_ms = false, memory_bytes = false}, warnings = ["title_unparsed"], members = [["A", "ucup:28900"], ["B", "ucup:28901"], ["C", "ucup:28902"], ["D", "ucup:28903"], ["E", "ucup:28904"], ["F", "ucup:28905"], ["G", "ucup:28906"], ["H", "ucup:28907"], ["I", "ucup:28908"], ["J", "ucup:28909"], ["K", "ucup:28910"], ["L", "ucup:28911"], ["M", "ucup:28912"], ["N", "ucup:28913"]]}
+
+[[exchange]]
+url = "https://contest.ucup.ac/contest/4937"
+conditional = false
+status = 200
+headers = []
+body = "body-0.bin"
+body_encoding = "identity"

@@ -1,0 +1,12 @@
+adapter = "ucup"
+input = "https://contest.ucup.ac/contest/4937/problem/28900"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+
+[[exchange]]
+url = "https://contest.ucup.ac/contest/4937/problem/28900"
+conditional = false
+status = 302
+headers = [["Location", "//contest.ucup.ac/login"]]
+body = "body-0.bin"
+body_encoding = "identity"

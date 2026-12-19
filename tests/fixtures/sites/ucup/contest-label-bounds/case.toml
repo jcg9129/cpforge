@@ -1,0 +1,12 @@
+adapter = "ucup"
+input = "https://contest.ucup.ac/contest/4937"
+selection = "contest"
+expect = {identity = "ucup:4937", url = "https://contest.ucup.ac/contest/4937", title = "Synthetic Universal Cup. Stage 10: Nowy Sącz", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["A", "ucup:1"], ["Z999", "ucup:9999999"]]}
+
+[[exchange]]
+url = "https://contest.ucup.ac/contest/4937"
+conditional = false
+status = 200
+headers = []
+body = "body-0.bin"
+body_encoding = "identity"

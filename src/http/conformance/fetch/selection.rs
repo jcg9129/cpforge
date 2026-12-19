@@ -33,6 +33,21 @@ fn enumeration(site: &str, count: usize) -> (Resolved, Exchange, Vec<(String, St
             sites::resolve("https://cses.fi/510").unwrap(),
             "https://cses.fi/510/list/",
         )
+    } else if site == "ucup" {
+        body.push_str("<title>Synthetic Contest - Dashboard - Contest</title><table><tbody>");
+        for i in 1..=count {
+            let label = format!("T{i}");
+            let href = format!("/contest/4937/problem/{i}");
+            write!(
+                body,
+                "<tr><td>{label}</td><td><a href='{href}'>Title</a></td></tr>"
+            )
+            .unwrap();
+            members.push((label, format!("https://contest.ucup.ac{href}")));
+        }
+        body.push_str("</tbody></table>");
+        let url = "https://contest.ucup.ac/contest/4937";
+        (sites::resolve(url).unwrap(), url)
     } else if site == "yukicoder" {
         body.push_str("<title>Synthetic Contest - yukicoder</title><table class='contest-problems-table'><tbody>");
         for i in 1..=count {
@@ -103,6 +118,8 @@ fn exchange(url: &str, body: Vec<u8>, status: u16) -> Exchange {
 fn member(url: &str, status: u16) -> Exchange {
     let site = if url.contains("atcoder.jp") {
         "atcoder"
+    } else if url.contains("contest.ucup.ac") {
+        "ucup"
     } else if url.contains("yukicoder.me") {
         "yukicoder"
     } else if url.contains("codeforces.com") {
@@ -110,7 +127,9 @@ fn member(url: &str, status: u16) -> Exchange {
     } else {
         "cses"
     };
-    let name = if site == "atcoder" {
+    let name = if site == "ucup" {
+        "no-attachment"
+    } else if site == "atcoder" {
         "modern-english"
     } else {
         "ordinary"
@@ -184,6 +203,7 @@ fn replay_contest_and_section_fetch_members_in_enumeration_order() {
                 "codeforces",
                 "codeforces-gym",
                 "yukicoder",
+                "ucup",
             ] {
                 let root = Directory::new();
                 write(
@@ -247,6 +267,13 @@ fn replay_contest_and_section_fetch_members_in_enumeration_order() {
                         Some(format!("codeforces:{native}").as_str())
                     );
                     assert_eq!(doc["contest"]["title"].as_str(), Some("Synthetic Contest"));
+                } else if site == "ucup" {
+                    let contest = "contests/ucup-4937/contest.toml";
+                    assert_eq!(ids(&root, contest), expected);
+                    assert_members_committed(&root, contest);
+                    let doc = document(&root, contest);
+                    assert_eq!(doc["contest"]["id"].as_str(), Some("ucup:4937"));
+                    assert_eq!(doc["contest"]["title"].as_str(), Some("Synthetic Contest"));
                 } else if site == "yukicoder" {
                     let contest = "contests/yukicoder-456/contest.toml";
                     assert_eq!(ids(&root, contest), expected);
@@ -266,6 +293,16 @@ fn replay_contest_and_section_fetch_members_in_enumeration_order() {
                     } else {
                         (b"1 2\n", b"3\n")
                     };
+                if site == "ucup" {
+                    assert!(
+                        out.problems.iter().all(|p| p
+                            .storage
+                            .warnings
+                            .iter()
+                            .any(|w| w == "no_samples"))
+                    );
+                    continue;
+                }
                 for p in &out.problems {
                     let remote = crate::names::RemoteIdentity::parse(&p.identity).unwrap();
                     let base = format!("problems/{}", remote.directory());
@@ -291,6 +328,7 @@ fn recognized_empty_contests_share_the_membership_rule() {
             ("cses-contest", "contests/cses-510/contest.toml"),
             ("codeforces", "contests/codeforces-1950/contest.toml"),
             ("yukicoder", "contests/yukicoder-456/contest.toml"),
+            ("ucup", "contests/ucup-4937/contest.toml"),
             (
                 "codeforces-gym",
                 "contests/codeforces-gym100001/contest.toml",
@@ -349,6 +387,7 @@ fn bulk_refusals_send_exactly_one_enumeration_and_no_member_requests_or_records(
             "codeforces",
             "codeforces-gym",
             "yukicoder",
+            "ucup",
         ] {
             for unknown in [false, true] {
                 let root = Directory::new();
@@ -392,6 +431,7 @@ fn labels_filter_before_cap_deduplicate_and_keep_enumeration_order() {
             "codeforces",
             "codeforces-gym",
             "yukicoder",
+            "ucup",
         ] {
             let root = Directory::new();
             let (reference, page, members) = enumeration(site, 51);
@@ -430,6 +470,11 @@ fn labels_filter_before_cap_deduplicate_and_keep_enumeration_order() {
                         format!("codeforces:{native}-t51")
                     ]
                 );
+            } else if site == "ucup" {
+                assert_eq!(
+                    ids(&root, "contests/ucup-4937/contest.toml"),
+                    ["ucup:1", "ucup:51"]
+                );
             } else if site == "yukicoder" {
                 assert_eq!(
                     ids(&root, "contests/yukicoder-456/contest.toml"),
@@ -451,6 +496,7 @@ fn exactly_fifty_members_are_accepted() {
         "codeforces",
         "codeforces-gym",
         "yukicoder",
+        "ucup",
     ] {
         run_test(move || async move {
             let root = Directory::new();

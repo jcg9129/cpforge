@@ -44,9 +44,9 @@ sandbox), redistributing statements, judge-equivalent timing.
 1. **CLI foundation.** Manual problems and tests, C++ build and run, reliable
    cancellation and timeouts, output caps, comparators, structured reports,
    safe file updates, `cpf` config and custom commands (`cpf cmd <name>`).
-2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, Library Checker and Project Euler adapters (public
-   problems; AtCoder/CSES/Codeforces/yukicoder contests; CSES problemset sections;
-   Codeforces HTML gyms; Kattis, DMOJ and Timus statement HTML; QOJ and UOJ metadata and sample ZIPs; Library Checker REST and bucket;
+2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, Library Checker and Project Euler adapters (public
+   problems; AtCoder/CSES/Codeforces/yukicoder/Universal Cup contests; CSES problemset sections;
+   Codeforces HTML gyms; Kattis, DMOJ and Timus statement HTML; QOJ, Universal Cup and UOJ metadata and sample ZIPs; Library Checker REST and bucket;
    Project Euler answer-only metadata), simple
    and testlib checkers and validators, scores, **interactive problems with
    adaptive interactors** (protocol in `design-checkers.md`), file-based
@@ -76,7 +76,9 @@ sandbox), redistributing statements, judge-equivalent timing.
 4. **Incremental adapters**, each when its access and parser coverage are
    demonstrated with fixtures. Szkopuł records PDF statements without samples
    and extracts samples from inline HTML.
-   QOJ and UOJ contests, bulk and multi-file/scored submissions remain later work.
+   QOJ contests require login and stay unsupported. Universal Cup uses public
+   dashboards and shared contest selection. UOJ contests and multi-file/scored
+   submissions remain later work.
 5. **Separate later projects:** full test generation,
    editor RPC and clients, hardened isolation, automatic submission.
 
@@ -520,13 +522,13 @@ adapter is fixed. Scraped data never becomes an executable command, a
 trusted checker or interactor path, a comparator or any other judging
 setting: a tolerance statement on a page is reported as a hint only.
 Library Checker alone downloads its checker.cpp source as a file and prints
-a [check] snippet to paste. QOJ and UOJ read only sample files from their bounded
+a [check] snippet to paste. QOJ, Universal Cup and UOJ read only sample files from their bounded
 sample ZIPs; PDFs are never requested or parsed. Other attachment
 contents are never parsed or written.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, QOJ, UOJ, LibreOJ, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
+all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, QOJ, Universal Cup, UOJ, LibreOJ, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -611,6 +613,14 @@ Initial feature release adapters:
   validation, bounded inflation of selected entries only; no PDF requests,
   contests or bulk. One answer suffix means batch; HTML exposes no reliable
   interactive marker, so interactive detection is not attempted.
+- **Universal Cup:** `contest.ucup.ac/contest/<c>/problem/<p>` identifies
+  `ucup:<p>`; `/contest/<c>` identifies `ucup:<c>`. Both numbers use the QOJ
+  grammar. Reuse QOJ page parsing, submission placeholders, ZIP reader and
+  caps with the host parameter; attachments include `contest_id=<c>` and
+  can return a ZIP directly or via the same restricted cached-download redirect.
+  Dashboard tbody rows supply uppercase labels and same-contest problem links;
+  use shared membership, --only, 50-member bound, budgets, refetch and offline rules.
+  Another contest changes the stored problem URL while retaining identity.
 - **UOJ:** only `uoj.ac/problem/<n>`, with the same number grammar and
   submission placeholders as QOJ. Parse exact Chinese prose limit forms in
   the statement article; PDF-only statements leave limits unavailable.
@@ -644,8 +654,8 @@ Initial feature release adapters:
 Notes for later adapters: the shared decoder accepts UTF-8 only.
 DMOJ samples come from HTML, its API
 is metadata-only and rate-limited (90/min, CAPTCHA risk); Codeforces public HTML may be blocked, so its initial adapter
-uses manual fallback with no cookies or API. UOJ and QOJ share ZIP and
-submission utilities; Universal Cup remains a separate future adapter.
+uses manual fallback with no cookies or API. Universal Cup, UOJ and QOJ share ZIP and
+submission utilities; Universal Cup also enumerates public dashboards.
 Szkopuł uses Polish/English inline HTML when available and records PDF-only
 problems without samples; PDF content remains manual entry.
 
@@ -862,10 +872,10 @@ start processes are tested as refusals until the Windows supervisor exists.
 
 Design decisions:
 
-- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, Library Checker and Project Euler** (public
+- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, Library Checker and Project Euler** (public
   HTML; CSES problemset and public numbered contests; Codeforces problems,
   contests and HTML gyms, best effort with manual fallback and no cookies
-  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Timus archive HTML; QOJ and UOJ metadata and sample ZIPs; Library Checker REST and public bucket; Project Euler answer-only metadata). CSES collections and login-only contests are not supported.
+  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Timus archive HTML; QOJ, Universal Cup and UOJ metadata and sample ZIPs; Library Checker REST and public bucket; Project Euler answer-only metadata). CSES collections and login-only contests are not supported.
 - Test publication: **catalog commit with a fetch journal** (§4.3), not
   generation directories, because downloaded tests are editable files.
 - Retained originals of downloaded tests (a content-addressed store) are

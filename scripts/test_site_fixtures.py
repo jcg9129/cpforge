@@ -565,6 +565,25 @@ class BuilderTests(TemporaryTest):
             self.assertEqual(files[f"qoj/ordinary/{body}"], (public / body).read_bytes())
         self.assertTrue(files["qoj/ordinary/body-2.bin"].startswith(b"PK\x03\x04"))
 
+    def test_ucup_dashboard_and_archive_round_trip_without_byte_changes(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "ucup"
+        for name in ("ordinary", "contest"):
+            case = source / "ucup" / name
+            shutil.copytree(public / name, case)
+            (case / "provenance.toml").write_bytes(PROVENANCE_BYTES.replace(
+                b"https://atcoder.jp/contests/abc400/tasks/abc400_a",
+                b"https://contest.ucup.ac/contest/4937"))
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 3)
+        files = fixtures.validate(archive, lock)
+        for name in ("ordinary", "contest"):
+            record = fixtures.parse_toml(files[f"ucup/{name}/case.toml"])
+            for exchange in record["exchange"]:
+                body = exchange["body"]
+                self.assertEqual(files[f"ucup/{name}/{body}"], (public / name / body).read_bytes())
+        self.assertTrue(files["ucup/ordinary/body-1.bin"].startswith(b"PK\x03\x04"))
+
     def test_uoj_zip_and_page_round_trip_without_byte_changes(self):
         source, _ = self.source()
         public = ROOT / "tests" / "fixtures" / "sites" / "uoj" / "ordinary"

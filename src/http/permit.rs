@@ -29,6 +29,7 @@ pub enum Host {
     Usaco,
     ProjectEuler,
     Qoj,
+    Ucup,
     Uoj,
     Loj,
     Luogu,
@@ -51,6 +52,7 @@ impl Host {
             Self::Usaco => "usaco.org",
             Self::ProjectEuler => "projecteuler.net",
             Self::Qoj => "qoj.ac",
+            Self::Ucup => "contest.ucup.ac",
             Self::Uoj => "uoj.ac",
             Self::Loj => "api.loj.ac",
             Self::Szkopul => "szkopul.edu.pl",
@@ -70,6 +72,7 @@ impl Host {
             | Self::Dmoj
             | Self::Uoj
             | Self::Qoj
+            | Self::Ucup
             | Self::Loj
             | Self::Szkopul
             | Self::Luogu

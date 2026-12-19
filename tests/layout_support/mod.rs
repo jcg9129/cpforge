@@ -28,6 +28,7 @@ pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
                 "librarychecker",
                 "projecteuler",
                 "qoj",
+                "ucup",
                 "uoj",
                 "usaco",
                 "aoj",

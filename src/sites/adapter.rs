@@ -1,7 +1,7 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, luogu,
-    projecteuler, qoj, szkopul, timus, uoj, usaco, yukicoder,
+    projecteuler, qoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
@@ -95,6 +95,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     }
     if url.host_str() == Some("yukicoder.me") {
         return yukicoder::resolve(&parts);
+    }
+    if url.host_str() == Some("contest.ucup.ac") {
+        return ucup::resolve(&parts);
     }
     match (url.host_str(), parts.as_slice()) {
         (Some("www.luogu.com.cn" | "luogu.com.cn"), ["", "problem", pid]) => problem(
@@ -353,6 +356,8 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
             Self::Problem(p) if p.identity.site().as_str() == "projecteuler" => Host::ProjectEuler,
             Self::Problem(p) if p.identity.site().as_str() == "qoj" => Host::Qoj,
+            Self::Problem(p) if p.identity.site().as_str() == "ucup" => Host::Ucup,
+            Self::Contest(c) if c.identity.starts_with("ucup:") => Host::Ucup,
             Self::Problem(p) if p.identity.site().as_str() == "uoj" => Host::Uoj,
             Self::Problem(p) if p.identity.site().as_str() == "usaco" => Host::Usaco,
             Self::Problem(p) if p.identity.site().as_str() == "luogu" => Host::Luogu,
@@ -392,6 +397,13 @@ impl Page<'_> {
         }
         if self.host() == Host::Uoj {
             return uoj::recognize(doc);
+        }
+        if self.host() == Host::Ucup {
+            return if matches!(self, Self::Contest(_)) {
+                ucup::recognize_contest(doc)
+            } else {
+                qoj::recognize(doc)
+            };
         }
         if self.host() == Host::Qoj {
             return qoj::recognize(doc);
@@ -517,7 +529,10 @@ pub async fn fetch_problem(
         return uoj::fetch(http, reference, cancel).await;
     }
     if reference.identity.site().as_str() == "qoj" {
-        return qoj::fetch(http, reference, cancel).await;
+        return qoj::fetch(http, reference, cancel, Host::Qoj).await;
+    }
+    if reference.identity.site().as_str() == "ucup" {
+        return qoj::fetch(http, reference, cancel, Host::Ucup).await;
     }
     if reference.identity.site().as_str() == "librarychecker" {
         return super::librarychecker::fetch(http, reference, cancel).await;
@@ -568,6 +583,8 @@ pub async fn fetch_contest(
         cses::contest(&doc, reference)?
     } else if reference.identity.starts_with("codeforces:") {
         codeforces::contest(&doc, reference)?
+    } else if reference.identity.starts_with("ucup:") {
+        ucup::contest(&doc, reference)?
     } else if reference.identity.starts_with("yukicoder:") {
         yukicoder::contest(&doc, reference)?
     } else {

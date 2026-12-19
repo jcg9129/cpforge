@@ -252,6 +252,7 @@ impl Transport {
                     ("acm.timus.ru", address),
                     ("projecteuler.net", address),
                     ("qoj.ac", address),
+                    ("contest.ucup.ac", address),
                     ("uoj.ac", address),
                     ("usaco.org", address),
                     ("www.luogu.com.cn", address),
@@ -329,6 +330,7 @@ impl Transport {
                         | "acm.timus.ru"
                         | "projecteuler.net"
                         | "qoj.ac"
+                        | "contest.ucup.ac"
                         | "uoj.ac"
                         | "usaco.org"
                         | "www.luogu.com.cn"

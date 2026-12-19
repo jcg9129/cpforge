@@ -1,0 +1,70 @@
+"""Validate the Universal Cup replay corpus independently of the Rust adapter."""
+import hashlib
+import io
+from pathlib import Path
+import tempfile
+import tomllib
+import unittest
+import zipfile
+
+import ucup_fixtures as fixtures
+
+
+class UcupFixtures(unittest.TestCase):
+    def records(self):
+        for path in sorted(fixtures.ROOT.glob("*/case.toml")):
+            yield path.parent, tomllib.loads(path.read_text(encoding="utf-8"))
+
+    def test_records_requests_and_distinct_samples(self):
+        count = 0
+        for directory, record in self.records():
+            self.assertEqual(record["adapter"], "ucup")
+            exchanges = record.get("exchange", [])
+            if directory.name.startswith("unsupported-"):
+                self.assertEqual(exchanges, [])
+            if exchanges:
+                self.assertEqual(exchanges[0]["url"], record["input"])
+            for item in exchanges:
+                self.assertIn(item["url"], (fixtures.URL, fixtures.CONTEST, fixtures.DOWNLOAD, fixtures.CACHED))
+                self.assertTrue((directory / item["body"]).is_file())
+                self.assertEqual(item["body_encoding"], "identity")
+            pairs = [(p["input"], p["answer"]) for p in record["expect"].get("samples", [])]
+            self.assertEqual(len(pairs), len(set(pairs)))
+            count += 1
+        self.assertGreaterEqual(count, 60)
+
+    def test_direct_and_redirect_mixed_archives_preserve_raw_bytes(self):
+        for name, index in [("ordinary", 1), ("redirect", 2)]:
+            data = (fixtures.ROOT / name / f"body-{index}.bin").read_bytes()
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                self.assertEqual([info.compress_type for info in archive.infolist()], [0, 8, 8, 0])
+                for number, pair in enumerate(fixtures.PAIRS, 1):
+                    for ext, expected in zip(("in", "ans"), pair):
+                        self.assertEqual(archive.read(f"ex_{number}.{ext}"), expected.encode())
+
+    def test_contest_rows_and_bound(self):
+        records = {directory.name: record for directory, record in self.records()}
+        for name, size in [("contest", 14), ("contest-empty", 0), ("contest-51", 51)]:
+            members = records[name]["expect"]["members"]
+            self.assertEqual(len(members), size)
+            self.assertEqual(len(records[name]["exchange"]), 1)
+            self.assertEqual(len({identity for _, identity in members}), size)
+
+    def test_checked_in_corpus_is_reproducible(self):
+        original = fixtures.ROOT
+        def digest_tree(root):
+            return {p.relative_to(root): hashlib.sha256(p.read_bytes()).digest()
+                    for p in root.rglob("*") if p.is_file()}
+        expected = digest_tree(original)
+        with tempfile.TemporaryDirectory(prefix="cpf-ucup-fixtures-") as temporary:
+            try:
+                fixtures.ROOT = Path(temporary)
+                fixtures.main()
+                actual = digest_tree(fixtures.ROOT)
+            finally:
+                fixtures.ROOT = original
+        self.assertEqual(actual, expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

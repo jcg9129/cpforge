@@ -55,10 +55,7 @@ pub(crate) fn metadata(
     if answers.len() != 1 {
         return Err(fail("unsupported", "kind"));
     }
-    let href = format!(
-        "/download.php?type=problem&id={}",
-        reference.identity.native()
-    );
+    let href = attachment_path(reference);
     let attachment = doc
         .elements()
         .filter(|e| e.is_tag("a") && e.attr("href").as_deref() == Some(href.as_str()))
@@ -67,7 +64,7 @@ pub(crate) fn metadata(
     if !attachment {
         warnings.push("no_samples".into());
     }
-    // Neither site has a reliable interactive HTML marker.
+    // The UOJ family has no reliable interactive HTML marker.
     Ok((
         Box::new(Problem {
             identity: reference.identity.to_string(),
@@ -83,6 +80,19 @@ pub(crate) fn metadata(
         warnings,
         attachment,
     ))
+}
+
+fn attachment_path(reference: &ProblemRef) -> String {
+    let mut path = format!(
+        "/download.php?type=problem&id={}",
+        reference.identity.native()
+    );
+    if reference.identity.site().as_str() == "ucup"
+        && let Some(contest) = &reference.contest
+    {
+        path.push_str(&format!("&contest_id={contest}"));
+    }
+    path
 }
 
 fn cached_target(target: &Url, host: Host) -> bool {
@@ -163,14 +173,10 @@ pub(crate) async fn fetch(
         (parsed, warnings, attachment, provenance)
     };
     if attachment {
-        let url = format!(
-            "https://{}/download.php?type=problem&id={}",
-            host.name(),
-            reference.identity.native()
-        );
+        let url = format!("https://{}{}", host.name(), attachment_path(reference));
         let response = http.get(host, &url, &Attachment { host }, cancel).await?;
         if !(cached_target(&response.final_url, host)
-            || (host == Host::Uoj && response.final_url.as_str() == url))
+            || (matches!(host, Host::Uoj | Host::Ucup) && response.final_url.as_str() == url))
         {
             let error = fail("unrecognized", "redirect");
             http.invalidate(&url, &error);
@@ -201,7 +207,7 @@ mod tests {
     use super::*;
     #[test]
     fn cached_download_redirect_is_exact_and_one_hop() {
-        for host in [Host::Qoj, Host::Uoj] {
+        for host in [Host::Qoj, Host::Uoj, Host::Ucup] {
             let attachment = Attachment { host };
             let valid = format!(
                 "https://{}/cached-downloads/{}/{}",

@@ -304,6 +304,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Dmoj,
         Host::Timus,
         Host::Qoj,
+        Host::Ucup,
         Host::Uoj,
         Host::Usaco,
         Host::Loj,

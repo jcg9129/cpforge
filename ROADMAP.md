@@ -63,6 +63,7 @@ Also implemented:
   AOJ (public JSON metadata and exact samples, synthetic description fixtures),
   Project Euler (`projecteuler.net` answer-only metadata, using `output_only`),
   QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),
+  Universal Cup (`contest.ucup.ac` public contests and problems; shared QOJ parser and sample ZIPs),
   UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
   USACO (`usaco.org` stdin/stdout contest problems; file I/O is unsupported),
   and Library Checker (official REST API and public bucket),
@@ -108,7 +109,9 @@ No release date is set.
 
 ## After that
 
-- QOJ and UOJ contests, bulk selection and multi-file submissions remain future work.
+- QOJ contests require login and remain unsupported; Universal Cup public
+  dashboards use the shared contest selection path. UOJ contests and multi-file
+  submissions remain future work.
 - More site adapters as parser fixtures allow.
 - Project Euler real-page fixtures (synthetic coverage only; the site returned
   a Security Verification challenge even for robots.txt).

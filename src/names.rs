@@ -380,7 +380,9 @@ impl RemoteIdentity {
                     },
                 ),
             ),
-            "yukicoder" | "qoj" | "uoj" | "loj" => ("[1-9][0-9]{0,6}", cses_contest_native(native)),
+            "yukicoder" | "qoj" | "uoj" | "loj" | "ucup" => {
+                ("[1-9][0-9]{0,6}", cses_contest_native(native))
+            }
             "usaco" => (
                 "[1-9][0-9]{0,5}",
                 native.len() <= 6 && cses_contest_native(native),
@@ -502,7 +504,7 @@ pub(crate) fn codeforces_contest_native(native: &str) -> bool {
         && number.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// A remote AtCoder, CSES, Codeforces or yukicoder contest identity.
+/// A remote AtCoder, CSES, Codeforces, yukicoder or Universal Cup contest identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ContestIdentity(RemoteIdentity);
 
@@ -529,7 +531,7 @@ impl ContestIdentity {
         }
         if !matches!(
             remote.site().as_str(),
-            "atcoder" | "cses" | "codeforces" | "yukicoder"
+            "atcoder" | "cses" | "codeforces" | "yukicoder" | "ucup"
         ) {
             return Err(IdentityError::UnsupportedContestSite(
                 remote.site().to_string(),
@@ -1187,6 +1189,7 @@ mod tests {
                 "projecteuler-9999".to_owned(),
             ),
             ("qoj:1".to_owned(), "qoj-1".to_owned()),
+            ("ucup:1".to_owned(), "ucup-1".to_owned()),
             ("uoj:1".to_owned(), "uoj-1".to_owned()),
             ("szkopul:18l".to_owned(), "szkopul-18l".to_owned()),
             (
@@ -1212,6 +1215,7 @@ mod tests {
             ("usaco:999999".to_owned(), "usaco-999999".to_owned()),
             ("loj:1".to_owned(), "loj-1".to_owned()),
             ("qoj:9999999".to_owned(), "qoj-9999999".to_owned()),
+            ("ucup:9999999".to_owned(), "ucup-9999999".to_owned()),
             ("uoj:9999999".to_owned(), "uoj-9999999".to_owned()),
             ("loj:9999999".to_owned(), "loj-9999999".to_owned()),
             ("timus:1000".to_owned(), "timus-1000".to_owned()),
@@ -1271,6 +1275,7 @@ mod tests {
             "librarychecker:a-b".to_owned(),
             format!("librarychecker:{}", "a".repeat(49)),
             "qoj:".to_owned(),
+            "ucup:".to_owned(),
             "uoj:".to_owned(),
             "szkopul:".to_owned(),
             "szkopul:a.b".to_owned(),
@@ -1291,18 +1296,23 @@ mod tests {
             "usaco:1a".to_owned(),
             "loj:".to_owned(),
             "qoj:0".to_owned(),
+            "ucup:0".to_owned(),
             "uoj:0".to_owned(),
             "loj:0".to_owned(),
             "qoj:01".to_owned(),
+            "ucup:01".to_owned(),
             "uoj:01".to_owned(),
             "loj:01".to_owned(),
             "qoj:12345678".to_owned(),
+            "ucup:12345678".to_owned(),
             "uoj:12345678".to_owned(),
             "loj:12345678".to_owned(),
             "qoj:+1".to_owned(),
+            "ucup:+1".to_owned(),
             "uoj:+1".to_owned(),
             "loj:+1".to_owned(),
             "qoj:1a".to_owned(),
+            "ucup:1a".to_owned(),
             "uoj:1a".to_owned(),
             "loj:1a".to_owned(),
             "timus:".to_owned(),
@@ -1384,6 +1394,12 @@ mod tests {
             assert_eq!(contest.to_string(), text);
             assert_eq!(contest.directory().as_str(), format!("yukicoder-{native}"));
         }
+        for native in ["1", "4937", "9999999"] {
+            let text = format!("ucup:{native}");
+            let contest = ContestIdentity::parse(&text).unwrap();
+            assert_eq!(contest.to_string(), text);
+            assert_eq!(contest.directory().as_str(), format!("ucup-{native}"));
+        }
         for native in ["1950", "999999", "gym100001", "gym9999999"] {
             let text = format!("codeforces:{native}");
             let contest = ContestIdentity::parse(&text).unwrap();
@@ -1391,6 +1407,9 @@ mod tests {
             assert_eq!(contest.directory().as_str(), format!("codeforces-{native}"));
         }
         for text in [
+            "ucup:0",
+            "ucup:01",
+            "ucup:10000000",
             "yukicoder:1000000",
             "yukicoder:0",
             "yukicoder:01",

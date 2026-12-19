@@ -44,7 +44,7 @@ class Problem:
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
 # Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
-# DMOJ A + B, Timus A + B, QOJ and UOJ No.1 (sample archives),
+# DMOJ A + B, Timus A + B, Universal Cup Acrobats, QOJ and UOJ No.1 (sample archives),
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
@@ -56,6 +56,7 @@ PROBLEMS = (
     Problem("yukicoder:1", "https://yukicoder.me/problems/no/1", "yukicoder.me"),
     Problem("dmoj:aplusb", "https://dmoj.ca/problem/aplusb", "dmoj.ca"),
     Problem("timus:1000", "https://acm.timus.ru/problem.aspx?space=1&num=1000", "acm.timus.ru"),
+    Problem("ucup:28900", "https://contest.ucup.ac/contest/4937/problem/28900", "contest.ucup.ac"),
     Problem("qoj:1", "https://qoj.ac/problem/1", "qoj.ac"),
     Problem("uoj:1", "https://uoj.ac/problem/1", "uoj.ac"),
     Problem("librarychecker:aplusb", "https://judge.yosupo.jp/problem/aplusb", "v3.api.judge.yosupo.jp"),

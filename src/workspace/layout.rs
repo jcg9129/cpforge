@@ -136,6 +136,7 @@ pub(crate) fn group(name: &str) -> bool {
             | "librarychecker"
             | "projecteuler"
             | "qoj"
+            | "ucup"
             | "uoj"
             | "usaco"
             | "aoj"
@@ -159,6 +160,7 @@ pub(crate) fn key_identity(key: &str) -> Result<ProblemIdentity, String> {
         "librarychecker",
         "projecteuler",
         "qoj",
+        "ucup",
         "uoj",
         "usaco",
         "aoj",

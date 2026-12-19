@@ -56,8 +56,9 @@ pub(crate) async fn fetch(
     http: &mut CachedDispatcher,
     reference: &ProblemRef,
     cancel: &CancelToken,
+    host: Host,
 ) -> Result<Fetched<Box<Problem>>, Failure> {
-    uoj_common::fetch(http, reference, cancel, Host::Qoj, parse).await
+    uoj_common::fetch(http, reference, cancel, host, parse).await
 }
 
 #[cfg(test)]

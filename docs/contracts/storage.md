@@ -173,7 +173,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -194,6 +194,13 @@ native error, never treated as success.
   QOJ problem natives match `[1-9][0-9]{0,6}`; `qoj:1` has key `qoj-1`,
   site location `problems/qoj/1` and flat location `problems/qoj-1`. No
   contest identity or bulk selection (sites §8.14).
+  Universal Cup problem and contest natives match `[1-9][0-9]{0,6}`.
+  Problem `ucup:<p>` has key `ucup-<p>`, site location `problems/ucup/<p>`
+  and flat location `problems/ucup-<p>`; contest `ucup:<c>` has key
+  `ucup-<c>`, site location `contests/ucup/<c>` and flat location
+  `contests/ucup-<c>`. The contest in a problem URL is request context,
+  not problem identity; fetching through another contest updates `url`
+  while preserving the problem key (sites §8.21).
   UOJ problem natives match `[1-9][0-9]{0,6}`; `uoj:<n>` has key `uoj-<n>`,
   site location `problems/uoj/<n>` and flat location `problems/uoj-<n>`.
   No contest identity or bulk selection (sites §8.17).

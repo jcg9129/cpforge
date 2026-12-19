@@ -1,0 +1,12 @@
+adapter = "ucup"
+input = "https://contest.ucup.ac/contest/4937"
+selection = "contest"
+expect = {failure = "not_found", reason = ""}
+
+[[exchange]]
+url = "https://contest.ucup.ac/contest/4937"
+conditional = false
+status = 404
+headers = []
+body = "body-0.bin"
+body_encoding = "identity"

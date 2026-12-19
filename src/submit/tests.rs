@@ -415,3 +415,18 @@ fn szkopul_has_no_submit_url() {
         None
     );
 }
+
+#[test]
+fn ucup_submit_uses_the_stored_contest_problem_url() {
+    let url = "https://contest.ucup.ac/contest/4937/problem/28900";
+    assert_eq!(submit_url("ucup:28900", Some(url)), Some(url.into()));
+    assert_eq!(submit_url("ucup:28900", None), None);
+    for url in [
+        "https://contest.ucup.ac/contest/4937/problem/28901",
+        "https://qoj.ac/problem/28900",
+        "https://contest.ucup.ac/contest/4937",
+        "https://contest.ucup.ac/contest/0/problem/28900",
+    ] {
+        assert_eq!(submit_url("ucup:28900", Some(url)), None);
+    }
+}

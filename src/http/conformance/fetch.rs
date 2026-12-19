@@ -30,6 +30,7 @@ mod qoj;
 mod refetch;
 mod selection;
 mod szkopul;
+mod ucup;
 mod uoj;
 
 fn run_test<F: Future<Output = ()>>(future: impl FnOnce() -> F + Send) {

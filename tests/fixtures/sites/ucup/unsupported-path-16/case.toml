@@ -1,0 +1,4 @@
+adapter = "ucup"
+input = "https://contest.ucup.ac/download.php"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

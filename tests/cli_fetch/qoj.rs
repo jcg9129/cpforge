@@ -1,12 +1,12 @@
 //! Binary replay publishes only sample bytes and supports both workspace layouts.
 use super::*;
 
-fn corpus(name: &str) -> Vec<Value> {
+pub(super) fn corpus(site: &str, name: &str) -> Vec<Value> {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
         .join("sites")
-        .join("qoj")
+        .join(site)
         .join(name);
     let doc: toml_edit::DocumentMut = fs::read_to_string(base.join("case.toml"))
         .unwrap()
@@ -45,7 +45,7 @@ fn samples_cache_status_fsck_and_migration() {
             ".cpforge/layout.toml",
             format!("schema=1\nlayout='{layout}'\n"),
         );
-        f.replay(&corpus("ordinary"));
+        f.replay(&corpus("qoj", "ordinary"));
         let fetched = f.json(&["fetch", url, "--json"], 0);
         assert_eq!(fetched["selection"]["identity"], "qoj:1");
         assert_eq!(fetched["network"]["wire_requests"], 3);
@@ -110,10 +110,10 @@ fn archive_size_refusals_print_the_manual_test_guidance() {
         ),
     ] {
         let f = Fixture::new();
-        f.replay(&corpus(case));
+        f.replay(&corpus("qoj", case));
         let output = f.run(&["fetch", "https://qoj.ac/problem/1"], 12);
         assert!(String::from_utf8(output.stderr).unwrap().contains(message));
-        f.replay(&corpus(case));
+        f.replay(&corpus("qoj", case));
         let report = f.json(&["fetch", "https://qoj.ac/problem/1", "--json"], 12);
         assert_eq!(report["problems"][0]["failure"]["class"], "unsupported");
         assert_eq!(report["problems"][0]["failure"]["reason"], reason);

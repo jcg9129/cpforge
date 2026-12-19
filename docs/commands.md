@@ -994,7 +994,7 @@ cpf fetch --history [<problem>]
 ```
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
 login or cookies and uses HTTPS `GET`, except LibreOJ’s read-only public
@@ -1003,7 +1003,7 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 (what is written).
 
 **What is fetched.** `<url>` is resolved without a request (sites contract
-§8.4, §8.5, §8.7–§8.18):
+§8.4, §8.5, §8.7–§8.21):
 
 - an AtCoder task URL (`https://atcoder.jp/contests/<c>/tasks/<t>`) or a
   CSES task URL (`https://cses.fi/problemset/task/<n>`): that problem,
@@ -1073,10 +1073,25 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   attachments ZIP and preserve their exact bytes. PDF statements are never
   requested or parsed, and no other attachment contents are used or written.
   One answer field suffix means batch; interactive detection is not attempted.
-  Multi-file submissions, contests and bulk selection are unsupported.
+  Multi-file submissions, contests and bulk selection are unsupported. QOJ
+  contest dashboards require login; use Universal Cup URLs for public dashboards.
   Archives are capped at 32 MiB, each sample file at 8 MiB and all selected
   files at 64 MiB; size refusals direct you to `cpf test add`. Submit prints
   the canonical problem URL;
+- a Universal Cup problem
+  (`https://contest.ucup.ac/contest/<c>/problem/<p>`) or public contest
+  (`https://contest.ucup.ac/contest/<c>`): problem identity `ucup:<p>`, key
+  `ucup-<p>`, site path `problems/ucup/<p>`; contest identity `ucup:<c>`, key
+  `ucup-<c>`, site path `contests/ucup/<c>`. Both numbers match
+  `[1-9][0-9]{0,6}`. Problem metadata, submission fields, raw ZIP samples
+  and size caps follow QOJ. The attachment request retains `contest_id=<c>`
+  and accepts a direct ZIP or one restricted cached-download redirect.
+  Public dashboards supply labels and same-contest problem links; shared
+  contest membership, `--only`, 50-member bound, budgets, refetch and offline
+  rules apply. Fetching the same problem through another contest updates its
+  URL without changing its identity. Submit prints that stored problem URL.
+  Login redirects require authentication; contests not started are unavailable.
+  All other paths are unsupported with zero requests;
 - a USACO contest problem
   (`https://usaco.org/index.php?page=viewproblem2&cpid=<n>`): identity
   `usaco:<n>`, key `usaco-<n>`, site path `problems/usaco/<n>`, where
@@ -1243,7 +1258,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, LibreOJ, QOJ, UOJ, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, LibreOJ, QOJ, Universal Cup, UOJ, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1328,6 +1343,7 @@ cpf fetch "https://acm.timus.ru/problem.aspx?space=1&num=1000"
 cpf fetch "https://projecteuler.net/problem=1"
 cpf fetch "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A"
 cpf fetch "https://qoj.ac/problem/1"
+cpf fetch "https://contest.ucup.ac/contest/4937" --only A
 cpf fetch "https://uoj.ac/problem/1"
 cpf fetch "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
 cpf fetch https://www.luogu.com.cn/problem/P1001
@@ -1544,7 +1560,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

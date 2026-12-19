@@ -40,6 +40,7 @@ Early development. The following commands are implemented:
   AOJ (public JSON metadata and exact samples, synthetic description fixtures),
   Project Euler (`projecteuler.net` answer-only metadata, synthetic fixtures),
   QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),
+  Universal Cup (`contest.ucup.ac` public contests and problems; shared QOJ parser and sample ZIPs),
   UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
   USACO (`usaco.org` stdin/stdout contest problems; file I/O is unsupported),
   Library Checker (official REST API and public bucket),
@@ -114,10 +115,12 @@ for workflow validation.
 
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
-and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, Library Checker, Project Euler, AOJ, LibreOJ, Luogu and Szkopuł Narciarze (seventeen wire hosts; Project Euler has no samples)
+and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, Library Checker, Project Euler, AOJ, LibreOJ, Luogu and Szkopuł Narciarze (eighteen wire hosts; Project Euler has no samples)
 into a temporary workspace with fresh permits. It requires recognized pages, parsed
 sample pairs (zero pairs for Project Euler), at least one live request per host and at most 24 wire requests
-in the transport log, including redirects and retries. Its single `live-smoke`
+in the transport log, including redirects and retries. With both QOJ/UOJ
+archive redirects, direct Universal Cup samples and one Library Checker example,
+the full set needs 26 requests and is classified `request_budget`; the bound stays 24. Its single `live-smoke`
 concurrency group serializes runs across branches without cancelling a run.
 This workflow is advisory and must never be a required check in branch
 protection or a ruleset. Failures open or comment on one `live-smoke` issue
@@ -245,6 +248,7 @@ cpf fetch https://dmoj.ca/problem/aplusb
 cpf fetch "https://acm.timus.ru/problem.aspx?space=1&num=1000"
 cpf fetch "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
 cpf fetch https://www.luogu.com.cn/problem/P1001
+cpf fetch "https://contest.ucup.ac/contest/4937" --only A
 cpf fetch "https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement"
 cpf fetch "https://projecteuler.net/problem=1"
 cpf fetch "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A"
@@ -316,7 +320,7 @@ New workspaces use per-site folders, recorded in tool-owned
 `.cpforge/layout.toml`. Remote problems live in
 `problems/atcoder/abc086_a`, `problems/cses/1068`,
 `problems/codeforces/1950-a`, `problems/kattis/hello`,
-`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/timus/1000`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/luogu/P1001`, `problems/loj/1`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
+`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/timus/1000`, `problems/usaco/1444`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/luogu/P1001`, `problems/loj/1`, `problems/ucup/28900`, `problems/szkopul/18l` and `problems/aoj/ITP1_2_A`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,

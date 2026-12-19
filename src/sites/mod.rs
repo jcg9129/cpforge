@@ -20,6 +20,7 @@ pub mod qoj;
 mod sample;
 pub mod szkopul;
 pub mod timus;
+pub mod ucup;
 pub mod uoj;
 mod uoj_common;
 pub mod usaco;

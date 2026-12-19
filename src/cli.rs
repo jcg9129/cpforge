@@ -38,7 +38,7 @@ pub enum Command {
         #[arg(long)]
         ascii: bool,
     },
-    /// Fetch AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, UOJ, AOJ, Luogu (embedded JSON samples), Szkopuł (PDF statements recorded without samples; Polish HTML preferred), LibreOJ (public POST API), Library Checker samples or Project Euler answer-only metadata (QOJ and UOJ read sample ZIPs and never request PDFs; Library Checker also downloads checker.cpp and prints a [check] snippet), or inspect fetch history
+    /// Fetch AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, Universal Cup (public contests and problems), UOJ, AOJ, Luogu (embedded JSON samples), Szkopuł (PDF statements recorded without samples; Polish HTML preferred), LibreOJ (public POST API), Library Checker samples or Project Euler answer-only metadata (QOJ, Universal Cup and UOJ read sample ZIPs and never request PDFs; Library Checker also downloads checker.cpp and prints a [check] snippet), or inspect fetch history
     Fetch(FetchArgs),
     /// Add tags to a problem or contest.
     Tag(TagArgs),
@@ -405,7 +405,7 @@ pub enum ConfigCommand {
 
 #[derive(Debug, Args)]
 pub struct FetchArgs {
-    /// AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, UOJ, AOJ, Luogu (embedded JSON samples), Szkopuł (PDF statements recorded without samples; Polish HTML preferred), LibreOJ (public POST API), Library Checker or Project Euler URL, or existing problem / contest reference.
+    /// AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, Universal Cup (public contests and problems), UOJ, AOJ, Luogu (embedded JSON samples), Szkopuł (PDF statements recorded without samples; Polish HTML preferred), LibreOJ (public POST API), Library Checker or Project Euler URL, or existing problem / contest reference.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     /// Show fetch history without locking or networking
@@ -1201,6 +1201,11 @@ mod tests {
             ("https://acm.timus.ru/problem.aspx?num=1000", (false, false)),
             ("https://judge.yosupo.jp/problem/aplusb", (false, false)),
             ("https://projecteuler.net/problem=1", (false, false)),
+            ("https://contest.ucup.ac/contest/4937", (true, false)),
+            (
+                "https://contest.ucup.ac/contest/4937/problem/28900",
+                (false, false),
+            ),
             ("https://qoj.ac/problem/1", (false, false)),
             ("https://uoj.ac/problem/1", (false, false)),
             (
@@ -1241,6 +1246,7 @@ mod tests {
             "librarychecker",
             "projecteuler",
             "qoj",
+            "ucup",
             "uoj",
             "usaco",
             "aoj",

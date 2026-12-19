@@ -27,3 +27,6 @@ tests/fixtures/sites/luogu/** -text
 
 # Szkopuł HTML samples preserve literal CR/CRLF bytes in replay bodies.
 tests/fixtures/sites/szkopul/** -text
+
+# Universal Cup archives and replay bodies preserve exact bytes, including CR.
+tests/fixtures/sites/ucup/** -text

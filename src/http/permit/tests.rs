@@ -12,6 +12,8 @@ fn constants_and_host_spacing_are_unscaled() {
     assert_eq!(Host::Kattis.spacing_ms(), 2000);
     assert_eq!(Host::ProjectEuler.name(), "projecteuler.net");
     assert_eq!(Host::ProjectEuler.spacing_ms(), 5000);
+    assert_eq!(Host::Ucup.name(), "contest.ucup.ac");
+    assert_eq!(Host::Ucup.spacing_ms(), 2000);
     assert_eq!(Host::Qoj.name(), "qoj.ac");
     assert_eq!(Host::Qoj.spacing_ms(), 2000);
     assert_eq!(Host::Uoj.name(), "uoj.ac");

@@ -82,19 +82,19 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses, kattis, yukicoder, dmoj, timus, qoj, uoj, librarychecker, projecteuler, loj, usaco, aoj, luogu, szkopul = smoke.PROBLEMS
+        atcoder, cses, kattis, yukicoder, dmoj, timus, ucup, qoj, uoj, librarychecker, projecteuler, loj, usaco, aoj, luogu, szkopul = smoke.PROBLEMS
         counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
-                            record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(dmoj), record(timus), record(qoj), record(qoj, status=302), record(qoj, hop=1), record(uoj), record(uoj), record(librarychecker),
+                            record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(dmoj), record(timus), record(ucup), record(ucup), record(qoj), record(qoj, status=302), record(qoj, hop=1), record(uoj), record(uoj), record(librarychecker),
                             record(librarychecker, host="storage.googleapis.com"), record(projecteuler), record(loj, status=201), record(usaco), record(aoj), record(aoj, host="judgedat.u-aizu.ac.jp"), record(luogu), record(szkopul)])
-        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1, dmoj.host: 1, timus.host: 1, qoj.host: 3, uoj.host: 2,
+        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1, dmoj.host: 1, timus.host: 1, ucup.host: 2, qoj.host: 3, uoj.host: 2,
                                   librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1, loj.host: 1, usaco.host: 1, aoj.host: 1, "judgedat.u-aizu.ac.jp": 1, luogu.host: 1, szkopul.host: 1})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 17)
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 18)
 
     def test_full_corpus_accounts_for_luogu_and_both_archive_redirects(self):
-        for examples, total in [(1, 24), (2, 26)]:
+        for examples, total in [(1, 26), (2, 28)]:
             lines = []
             for problem in smoke.PROBLEMS:
-                count = {"qoj:1": 3, "uoj:1": 3, "librarychecker:aplusb": 3 + 2 * examples,
+                count = {"ucup:28900": 2, "qoj:1": 3, "uoj:1": 3, "librarychecker:aplusb": 3 + 2 * examples,
                          "aoj:ITP1_2_A": 2}.get(problem.identity, 1)
                 lines.extend(record(problem) for _ in range(count))
             self.assertEqual(len(lines), total)

@@ -1,0 +1,12 @@
+adapter = "ucup"
+input = "https://contest.ucup.ac/contest/4937/problem/28900"
+selection = "problem"
+expect = {identity = "ucup:28900", url = "https://contest.ucup.ac/contest/4937/problem/28900", title = "Acrobats", kind = "batch", limits = {time_ms = 4000, memory_bytes = 1073741824}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = ["no_samples"], samples = []}
+
+[[exchange]]
+url = "https://contest.ucup.ac/contest/4937/problem/28900"
+conditional = false
+status = 200
+headers = []
+body = "body-0.bin"
+body_encoding = "identity"
