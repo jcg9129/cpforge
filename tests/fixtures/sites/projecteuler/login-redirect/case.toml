@@ -1,0 +1,11 @@
+adapter = "projecteuler"
+input = "https://projecteuler.net/problem=1"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+[[exchange]]
+url = "https://projecteuler.net/problem=1"
+conditional = false
+status = 302
+headers = [["Location", "/sign_in?return=problem%3D1"]]
+body = "body-0.html"
+body_encoding = "identity"

@@ -433,6 +433,20 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(files["timus/ordinary/body-0.html"],
                          (public / "body-0.html").read_bytes())
 
+    def test_projecteuler_uses_the_shared_builder_and_validator(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "projecteuler" / "ordinary"
+        case = source / "projecteuler" / "ordinary"
+        shutil.copytree(public, case)
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES.replace(
+            b"https://atcoder.jp/contests/abc400/tasks/abc400_a",
+            b"https://projecteuler.net/problem=1"))
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        self.assertEqual(files["projecteuler/ordinary/body-0.html"],
+                         (public / "body-0.html").read_bytes())
+
     def test_librarychecker_multi_host_case_round_trips_every_body(self):
         source, _ = self.source()
         public = ROOT / "tests" / "fixtures" / "sites" / "librarychecker" / "ordinary"

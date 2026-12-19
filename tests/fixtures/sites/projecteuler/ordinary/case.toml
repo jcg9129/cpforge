@@ -1,0 +1,11 @@
+adapter = "projecteuler"
+input = "https://projecteuler.net/problem=1"
+selection = "problem"
+expect = {identity = "projecteuler:1", url = "https://projecteuler.net/problem=1", title = "Value Steps", kind = "output_only", limits = {}, availability = {title = true, kind = true, time_ms = false, memory_bytes = false}, warnings = ["no_samples"], samples = []}
+[[exchange]]
+url = "https://projecteuler.net/problem=1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

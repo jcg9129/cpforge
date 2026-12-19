@@ -1,6 +1,7 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
-    Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, timus, yukicoder,
+    Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, projecteuler,
+    timus, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
@@ -59,6 +60,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     // Timus identity lives in the query; resolve it before path normalization.
     if url.host_str() == Some("acm.timus.ru") {
         return timus::resolve(&url);
+    }
+    if url.host_str() == Some("projecteuler.net") {
+        return projecteuler::resolve(&url);
     }
     let path = url.path().strip_suffix('/').unwrap_or(url.path());
     let parts: Vec<_> = path.split('/').collect();
@@ -320,6 +324,7 @@ impl Page<'_> {
             Self::Contest(c) if c.identity.starts_with("yukicoder:") => Host::Yukicoder,
             Self::Problem(p) if p.identity.site().as_str() == "dmoj" => Host::Dmoj,
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
+            Self::Problem(p) if p.identity.site().as_str() == "projecteuler" => Host::ProjectEuler,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -341,6 +346,11 @@ impl Page<'_> {
                 _ => None,
             };
             return yukicoder::recognize(doc, number);
+        }
+        if let Self::Problem(p) = self {
+            if self.host() == Host::ProjectEuler {
+                return projecteuler::recognize(doc, p.identity.native());
+            }
         }
         if self.host() == Host::Timus {
             return timus::recognize(doc);
@@ -364,6 +374,8 @@ impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
         let login_path = if self.host() == Host::Yukicoder {
             yukicoder::markers::LOGIN_PATH
+        } else if self.host() == Host::ProjectEuler {
+            projecteuler::markers::LOGIN_PATH
         } else if self.host() == Host::Timus {
             timus::markers::LOGIN_PATH
         } else if self.host() == Host::Dmoj {
@@ -455,6 +467,8 @@ pub async fn fetch_problem(
         yukicoder::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "dmoj" {
         dmoj::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "projecteuler" {
+        projecteuler::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {
         timus::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "kattis" {

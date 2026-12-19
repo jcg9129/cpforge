@@ -44,9 +44,10 @@ sandbox), redistributing statements, judge-equivalent timing.
 1. **CLI foundation.** Manual problems and tests, C++ build and run, reliable
    cancellation and timeouts, output caps, comparators, structured reports,
    safe file updates, `cpf` config and custom commands (`cpf cmd <name>`).
-2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus and Library Checker adapters (public
+2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, Library Checker and Project Euler adapters (public
    problems; AtCoder/CSES/Codeforces/yukicoder contests; CSES problemset sections;
-   Codeforces HTML gyms; Kattis, DMOJ and Timus statement HTML; Library Checker REST and bucket), simple
+   Codeforces HTML gyms; Kattis, DMOJ and Timus statement HTML; Library Checker REST and bucket;
+   Project Euler answer-only metadata), simple
    and testlib checkers and validators, scores, **interactive problems with
    adaptive interactors** (protocol in `design-checkers.md`), file-based
    I/O for batch problems, subtask scoring with dependencies, per-test batch
@@ -74,8 +75,7 @@ sandbox), redistributing statements, judge-equivalent timing.
    diff, cancellation, stress status.
 4. **Incremental adapters**, each when its access and parser coverage are
    demonstrated with fixtures: Szkopuł (HTML statements; PDFs manual),
-   UOJ, QOJ (needs multi-file and scored problems),
-   Project Euler (answer problems, §5.4).
+   UOJ, QOJ (needs multi-file and scored problems).
 5. **Separate later projects:** full test generation,
    editor RPC and clients, hardened isolation, automatic submission.
 
@@ -239,10 +239,13 @@ workspace config is executable code.
 
 ### 5.4 Answer-only problems (Project Euler)
 
-An answer artifact (text, exact string as entered by the user) plus optional
-downloaded data files. No public expected answers; `cpf check` compares
-against a user-recorded answer only if one exists, otherwise reports
-unchecked.
+Project Euler is supported as answer-only metadata through the existing
+`output_only` problem kind. A result is a single value; no program is judged.
+Fetching creates no sample tests and warns `no_samples`; time and memory
+limits are unavailable without warnings. Add local tests and answer artifacts
+manually to use the output-only workflow. Images and linked data files are
+never downloaded. Coverage is synthetic: the site returned a Security
+Verification challenge, including for robots.txt.
 
 ## 6. Running and checking
 
@@ -520,7 +523,7 @@ a [check] snippet to paste. Other attachments are not fetched.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus and each Library Checker wire host 2 s, CSES 1 s, one request at a time
+all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -566,6 +569,12 @@ Initial feature release adapters:
   multiple data rows. No contests or bulk selection. Timus pages are UTF-8;
   the older Windows-1251 design note is obsolete. The shared UTF-8-only rule
   applies: any other declared charset is `unsupported{charset}`.
+- **Project Euler:** only `projecteuler.net/problem=<n>`, with `<n>` matching
+  `[1-9][0-9]{0,3}`. Identity `projecteuler:<n>`, canonical and submit URL
+  `https://projecteuler.net/problem=<n>`. Required content title, statement
+  and matching problem-number heading; answer-only `output_only` metadata,
+  zero samples. `401`, `403` and Security Verification/Cloudflare pages are
+  challenges with durable cooldowns. Other paths are refused before requests.
 - **Library Checker:** `judge.yosupo.jp/problem/<name>` identifies a problem.
   Fetch uses the official REST API and versioned public Google storage bucket,
   verifying exact sample bytes against hash.json. It downloads checker.cpp in
@@ -793,10 +802,10 @@ start processes are tested as refusals until the Windows supervisor exists.
 
 Design decisions:
 
-- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus and Library Checker** (public
+- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, Library Checker and Project Euler** (public
   HTML; CSES problemset and public numbered contests; Codeforces problems,
   contests and HTML gyms, best effort with manual fallback and no cookies
-  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Timus archive HTML; Library Checker REST and public bucket). CSES collections and login-only contests are not supported.
+  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Timus archive HTML; Library Checker REST and public bucket; Project Euler answer-only metadata). CSES collections and login-only contests are not supported.
 - Test publication: **catalog commit with a fetch journal** (§4.3), not
   generation directories, because downloaded tests are editable files.
 - Retained originals of downloaded tests (a content-addressed store) are

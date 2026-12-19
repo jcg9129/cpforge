@@ -381,6 +381,10 @@ impl RemoteIdentity {
                 ),
             ),
             "yukicoder" => ("[1-9][0-9]{0,6}", cses_contest_native(native)),
+            "projecteuler" => (
+                "[1-9][0-9]{0,3}",
+                native.len() <= 4 && cses_contest_native(native),
+            ),
             "timus" => (
                 "[1-9][0-9]{3}",
                 native.len() == 4 && cses_contest_native(native),
@@ -1150,6 +1154,11 @@ mod tests {
                 "codeforces-gym100001-a".to_owned(),
             ),
             ("kattis:a0".to_owned(), "kattis-a0".to_owned()),
+            ("projecteuler:1".to_owned(), "projecteuler-1".to_owned()),
+            (
+                "projecteuler:9999".to_owned(),
+                "projecteuler-9999".to_owned(),
+            ),
             ("timus:1000".to_owned(), "timus-1000".to_owned()),
             ("timus:9999".to_owned(), "timus-9999".to_owned()),
             ("dmoj:a0".to_owned(), "dmoj-a0".to_owned()),
@@ -1195,6 +1204,12 @@ mod tests {
             );
         }
         for text in [
+            "projecteuler:".to_owned(),
+            "projecteuler:0".to_owned(),
+            "projecteuler:01".to_owned(),
+            "projecteuler:10000".to_owned(),
+            "projecteuler:+1".to_owned(),
+            "projecteuler:1-a".to_owned(),
             "librarychecker:".to_owned(),
             "librarychecker:_a".to_owned(),
             "librarychecker:Upper".to_owned(),
@@ -1291,6 +1306,7 @@ mod tests {
             "yukicoder:01",
             "kattis:pebbles",
             "librarychecker:a_plus_b",
+            "projecteuler:1",
             "dmoj:sum1",
             "timus:1000",
             "codeforces:1950-a",

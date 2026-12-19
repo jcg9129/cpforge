@@ -27,7 +27,8 @@ def document(problem, wire_count=1):
                         "redirects": max(wire_count - 1, 0), "retries": 0, "revalidated": 0,
                         "offline": False, "elapsed_ms": "0", "budget_requests": 200, "budget_seconds": 900},
             "problems": [{"identity": problem.identity, "outcome": "committed", "failure": None,
-                          "warnings": [], "findings": [], "txn": TXN,
+                          "warnings": [{"kind": "no_samples", "ordinal": None, "test": None, "detail": None}]
+                          if problem.identity.startswith("projecteuler:") else [], "findings": [], "txn": TXN,
                           "provenance": {"url": problem.metadata_url, "final_url": problem.metadata_url,
                                          "status": 200, "fetched_at": TIME,
                                          "body_sha256": hashlib.sha256(b"synthetic page\n").hexdigest(),
@@ -47,6 +48,12 @@ def failed_document(problem, site_class, reason=None, wire_count=1):
 def write_samples(workspace, problem):
     directory = workspace / "problems" / problem.identity.replace(":", "-")
     (directory / "tests").mkdir(parents=True)
+    if problem.identity.startswith("projecteuler:"):
+        (directory / "problem.toml").write_text(
+            f'schema=1\n[problem]\nid="{problem.identity}"\nkind="output_only"\n', encoding="utf-8")
+        (directory / "tests.toml").write_text(
+            f'schema=1\n[fetch]\ntxn="{TXN}"\nupstream_samples=0\nmax_ordinal=0\n', encoding="utf-8")
+        return directory
     input_hash = hashlib.sha256(b"1\n").hexdigest()
     answer_hash = hashlib.sha256(b"2\n").hexdigest()
     (directory / "tests.toml").write_text(
@@ -75,12 +82,13 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses, kattis, yukicoder, dmoj, timus, librarychecker = smoke.PROBLEMS
+        atcoder, cses, kattis, yukicoder, dmoj, timus, librarychecker, projecteuler = smoke.PROBLEMS
         counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
                             record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(dmoj), record(timus), record(librarychecker),
-                            record(librarychecker, host="storage.googleapis.com")])
+                            record(librarychecker, host="storage.googleapis.com"), record(projecteuler)])
         self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1, dmoj.host: 1, timus.host: 1,
-                                  librarychecker.host: 1, "storage.googleapis.com": 1})
+                                  librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1})
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 9)
 
     def test_budget_boundary_is_20_including_failed_wire_requests(self):
         lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 20
@@ -118,6 +126,16 @@ class FetchTests(unittest.TestCase):
 
     def test_recognized_page_with_readable_pairs_passes(self):
         self.assertEqual(self.verify(document(self.problem)), 1)
+
+    def test_projecteuler_requires_answer_only_metadata_and_zero_samples(self):
+        self.problem = smoke.PROBLEMS[-1]
+        directory = write_samples(self.workspace, self.problem)
+        self.assertEqual(self.verify(document(self.problem)), 0)
+        doc = document(self.problem)
+        doc["problems"][0]["warnings"] = []
+        self.expect_class(doc, "parser_failure")
+        (directory / "problem.toml").write_text('schema=1\n[problem]\nkind="batch"\n', encoding="utf-8")
+        self.expect_class(document(self.problem), "parser_failure")
 
     def test_site_failure_classes(self):
         expected = {"network": "site_unreachable", "challenge": "site_unreachable",

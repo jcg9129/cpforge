@@ -59,6 +59,7 @@ fn mapping_and_inverse_preserve_keys() {
         ),
         ("cses:1068", "cses-1068", ["cses", "1068"]),
         ("kattis:pebbles", "kattis-pebbles", ["kattis", "pebbles"]),
+        ("projecteuler:1", "projecteuler-1", ["projecteuler", "1"]),
         ("timus:1000", "timus-1000", ["timus", "1000"]),
         ("dmoj:sum1", "dmoj-sum1", ["dmoj", "sum1"]),
         ("yukicoder:123", "yukicoder-123", ["yukicoder", "123"]),
@@ -166,6 +167,7 @@ fn binding_and_cwd_use_the_whole_location() {
             "dmoj:sum1",
             "timus:1000",
             "librarychecker:a_plus_b",
+            "projecteuler:1",
             "codeforces:1950-a",
             "codeforces:gym100001-a",
         ] {
