@@ -137,6 +137,7 @@ pub(crate) fn group(name: &str) -> bool {
             | "projecteuler"
             | "qoj"
             | "aoj"
+            | "loj"
     )
 }
 
@@ -155,6 +156,7 @@ pub(crate) fn key_identity(key: &str) -> Result<ProblemIdentity, String> {
         "projecteuler",
         "qoj",
         "aoj",
+        "loj",
     ] {
         if let Some(native) = key.strip_prefix(site).and_then(|s| s.strip_prefix('-')) {
             if let Ok(identity) = ProblemIdentity::parse(&format!("{site}:{native}")) {

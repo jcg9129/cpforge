@@ -1,0 +1,4 @@
+adapter = "loj"
+input = "https://loj.ac/p/a"
+selection = "problem"
+expect = {failure = "unsupported"}

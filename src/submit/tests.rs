@@ -343,3 +343,16 @@ fn qoj_submit_uses_the_canonical_problem_page() {
         assert_eq!(submit_url(&format!("qoj:{n}"), None), None);
     }
 }
+
+#[test]
+fn loj_submit_uses_the_submit_page() {
+    for n in ["1", "9999999"] {
+        assert_eq!(
+            submit_url(&format!("loj:{n}"), None),
+            Some(format!("https://loj.ac/p/{n}/submit"))
+        );
+    }
+    for n in ["0", "01", "12345678", "1a"] {
+        assert_eq!(submit_url(&format!("loj:{n}"), None), None);
+    }
+}

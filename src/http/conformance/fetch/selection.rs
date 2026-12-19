@@ -90,6 +90,8 @@ fn exchange(url: &str, body: Vec<u8>, status: u16) -> Exchange {
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
     Exchange {
+        method: reqwest::Method::GET,
+        request_body: Vec::new(),
         url: url.into(),
         conditional: false,
         status,

@@ -1077,6 +1077,13 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   Archives are capped at 32 MiB, each sample file at 8 MiB and all selected
   files at 64 MiB; size refusals direct you to `cpf test add`. Submit prints
   the canonical problem URL;
+- a LibreOJ problem (`https://loj.ac/p/<n>` or `/problem/<n>`): identity
+  `loj:<n>`, key `loj-<n>`, site path `problems/loj/<n>`. Numbers are 1–7
+  decimal digits without a leading zero. One read-only public JSON POST to
+  `api.loj.ac` supplies metadata and ordered samples; sample strings retain
+  their bytes with only the final-LF rule. Interactive samples are skipped;
+  submit-answer kinds, contests and bulk fetch are unsupported. Submit prints
+  `https://loj.ac/p/<n>/submit`. The request body is part of the offline cache key;
 - an AOJ problem (`https://onlinejudge.u-aizu.ac.jp/problems/<id>`): identity
   `aoj:<id>`, key `aoj-<id>`, site path `problems/aoj/<id>`. IDs match
   `[0-9A-Za-z][0-9A-Za-z_]{0,31}`, retaining case and leading zeroes.
@@ -1278,6 +1285,7 @@ cpf fetch "https://acm.timus.ru/problem.aspx?space=1&num=1000"
 cpf fetch "https://projecteuler.net/problem=1"
 cpf fetch "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A"
 cpf fetch "https://qoj.ac/problem/1"
+cpf fetch "https://loj.ac/p/1"
 cpf fetch https://judge.yosupo.jp/problem/aplusb
 cpf fetch https://yukicoder.me/contests/456 --only A
 ```
@@ -1489,7 +1497,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `aoj`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `aoj`, `loj`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

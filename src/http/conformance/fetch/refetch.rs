@@ -36,6 +36,8 @@ async fn fetch_page(
         panic!("problem reference");
     };
     let replay = Replay::new(vec![Exchange {
+        method: reqwest::Method::GET,
+        request_body: Vec::new(),
         url: URL.into(),
         conditional: false,
         status: 200,

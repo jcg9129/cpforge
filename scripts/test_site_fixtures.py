@@ -468,6 +468,23 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(samples[1]["in"], " 1 2\r\n")
         self.assertEqual(samples[1]["out"], "a < b")
 
+    def test_loj_post_and_cr_body_round_trip(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "loj" / "final-lf"
+        case = source / "loj" / "final-lf"
+        shutil.copytree(public, case)
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES.replace(
+            b"https://atcoder.jp/contests/abc400/tasks/abc400_a", b"https://loj.ac/p/1"))
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        record = fixtures.parse_toml(files["loj/final-lf/case.toml"])
+        exchange, = record["exchange"]
+        self.assertEqual(exchange["method"], "POST")
+        self.assertEqual(json.loads(exchange["request_body"])["displayId"], 1)
+        self.assertEqual(files["loj/final-lf/body-0.json"], (public / "body-0.json").read_bytes())
+        self.assertIn(b"\r\n", files["loj/final-lf/body-0.json"])
+
     def test_librarychecker_multi_host_case_round_trips_every_body(self):
         source, _ = self.source()
         public = ROOT / "tests" / "fixtures" / "sites" / "librarychecker" / "ordinary"

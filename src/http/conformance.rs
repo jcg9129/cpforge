@@ -304,6 +304,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Dmoj,
         Host::Timus,
         Host::Qoj,
+        Host::Loj,
         Host::AojDescriptions,
         Host::AojSamples,
     ] {
@@ -575,6 +576,8 @@ async fn replay_uses_permits_redirects_conditionals_and_decoding() {
     compressed.insert("content-encoding", "gzip".parse().unwrap());
     let replay = Replay::new(vec![
         Exchange {
+            method: reqwest::Method::GET,
+            request_body: Vec::new(),
             url: "https://cses.fi/task/1".into(),
             conditional: false,
             status: 302,
@@ -582,6 +585,8 @@ async fn replay_uses_permits_redirects_conditionals_and_decoding() {
             body: b"unread".to_vec(),
         },
         Exchange {
+            method: reqwest::Method::GET,
+            request_body: Vec::new(),
             url: "https://cses.fi/final".into(),
             conditional: true,
             status: 200,

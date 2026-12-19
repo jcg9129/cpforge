@@ -173,7 +173,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `aoj`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `aoj`, `loj`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -194,6 +194,9 @@ native error, never treated as success.
   QOJ problem natives match `[1-9][0-9]{0,6}`; `qoj:1` has key `qoj-1`,
   site location `problems/qoj/1` and flat location `problems/qoj-1`. No
   contest identity or bulk selection (sites §8.14).
+  LibreOJ problem natives match `[1-9][0-9]{0,6}`; `loj:<n>` has key
+  `loj-<n>`, site location `problems/loj/<n>` and flat location
+  `problems/loj-<n>`. No contest identity or bulk selection (sites §8.16).
   AOJ problem natives match `[0-9A-Za-z][0-9A-Za-z_]{0,31}`, case-sensitive
   and preserving leading zeroes. `aoj:<id>` has key `aoj-<id>`, site location
   `problems/aoj/<id>` and flat location `problems/aoj-<id>`. Existing key

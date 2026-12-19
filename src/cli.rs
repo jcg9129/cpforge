@@ -38,7 +38,7 @@ pub enum Command {
         #[arg(long)]
         ascii: bool,
     },
-    /// Fetch AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, AOJ, Library Checker samples or Project Euler answer-only metadata (QOJ reads attachments ZIPs and never requests PDFs; Library Checker also downloads checker.cpp and prints a [check] snippet), or inspect fetch history
+    /// Fetch AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, AOJ, LibreOJ (public POST API), Library Checker samples or Project Euler answer-only metadata (QOJ reads attachments ZIPs and never requests PDFs; Library Checker also downloads checker.cpp and prints a [check] snippet), or inspect fetch history
     Fetch(FetchArgs),
     /// Add tags to a problem or contest.
     Tag(TagArgs),
@@ -405,7 +405,7 @@ pub enum ConfigCommand {
 
 #[derive(Debug, Args)]
 pub struct FetchArgs {
-    /// AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, AOJ, Library Checker or Project Euler URL, or existing problem / contest reference.
+    /// AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, AOJ, LibreOJ (public POST API), Library Checker or Project Euler URL, or existing problem / contest reference.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     /// Show fetch history without locking or networking
@@ -1202,6 +1202,7 @@ mod tests {
             ("https://judge.yosupo.jp/problem/aplusb", (false, false)),
             ("https://projecteuler.net/problem=1", (false, false)),
             ("https://qoj.ac/problem/1", (false, false)),
+            ("https://loj.ac/p/1", (false, false)),
             (
                 "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A",
                 (false, false),
@@ -1231,6 +1232,7 @@ mod tests {
             "projecteuler",
             "qoj",
             "aoj",
+            "loj",
             "a-1",
         ] {
             assert!(site_name(value).is_ok(), "{value}");

@@ -33,6 +33,7 @@ Early development. The following commands are implemented:
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
+  LibreOJ (`loj.ac/p/<n>`, read-only public POST API and sample bytes),
   AOJ (public JSON metadata and exact samples, synthetic description fixtures),
   Project Euler (`projecteuler.net` answer-only metadata, synthetic fixtures),
   QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),
@@ -108,7 +109,7 @@ for workflow validation.
 
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
-and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, QOJ, Library Checker, Project Euler and AOJ (twelve wire hosts; Project Euler has no samples)
+and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, QOJ, Library Checker, Project Euler, AOJ and LibreOJ (thirteen wire hosts; Project Euler has no samples)
 into a temporary workspace with fresh permits. It requires recognized pages, parsed
 sample pairs (zero pairs for Project Euler), at least one live request per host and at most 20 wire requests
 in the transport log, including redirects and retries. Its single `live-smoke`
@@ -307,7 +308,7 @@ New workspaces use per-site folders, recorded in tool-owned
 `.cpforge/layout.toml`. Remote problems live in
 `problems/atcoder/abc086_a`, `problems/cses/1068`,
 `problems/codeforces/1950-a`, `problems/kattis/hello`,
-`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/timus/1000`, `problems/projecteuler/1`, `problems/librarychecker/aplusb` and `problems/aoj/ITP1_2_A`; local problems live in
+`problems/yukicoder/1`, `problems/dmoj/aplusb`, `problems/timus/1000`, `problems/projecteuler/1`, `problems/librarychecker/aplusb`, `problems/loj/1` and `problems/aoj/ITP1_2_A`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,

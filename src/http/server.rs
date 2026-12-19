@@ -29,6 +29,7 @@ pub(super) struct Reply {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub path: Option<String>,
+    pub method: &'static str,
     pub declared_length: Option<usize>,
     pub chunked: bool,
     pub headers_delay: Duration,
@@ -43,6 +44,7 @@ impl Reply {
             headers: Vec::new(),
             body: b"page".to_vec(),
             path: None,
+            method: "GET",
             declared_length: None,
             chunked: false,
             headers_delay: Duration::ZERO,
@@ -59,6 +61,10 @@ impl Reply {
         self.body = body;
         self
     }
+    pub fn post(mut self) -> Self {
+        self.method = "POST";
+        self
+    }
     pub fn path(mut self, path: &str) -> Self {
         self.path = Some(path.to_owned());
         self
@@ -69,6 +75,7 @@ impl Reply {
 pub(super) struct Request {
     pub connection: usize,
     pub text: String,
+    pub body: Vec<u8>,
     pub arrival: u64,
     pub end: u64,
     /// Body plaintext accepted by rustls; a later flush can still fail.
@@ -243,12 +250,28 @@ fn serve(
         bytes.push(byte[0]);
     }
     let text = String::from_utf8(bytes).unwrap();
+    let length = text
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().unwrap())
+        })
+        .unwrap_or(0);
+    if length > 8192 || Instant::now() >= read_deadline {
+        return;
+    }
+    let mut body = vec![0; length];
+    if stream.read_exact(&mut body).is_err() {
+        return;
+    }
     let index = {
         let mut trace = trace.lock().unwrap();
         let index = trace.requests.len();
         trace.requests.push(Request {
             connection,
             text: text.clone(),
+            body,
             arrival: now(),
             end: 0,
             body_written: 0,
@@ -270,7 +293,7 @@ fn serve(
     };
     if let Some(reply) = reply {
         if let Some(path) = &reply.path {
-            if !text.starts_with(&format!("GET {path} HTTP/1.1\r\n")) {
+            if !text.starts_with(&format!("{} {path} HTTP/1.1\r\n", reply.method)) {
                 trace
                     .lock()
                     .unwrap()

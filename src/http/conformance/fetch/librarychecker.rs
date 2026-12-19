@@ -26,6 +26,8 @@ fn ordinary() -> Vec<Exchange> {
                 );
             }
             Exchange {
+                method: reqwest::Method::GET,
+                request_body: Vec::new(),
                 url: e["url"].as_str().unwrap().into(),
                 conditional: false,
                 status: e["status"].as_integer().unwrap() as u16,

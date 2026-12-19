@@ -583,6 +583,14 @@ Initial feature release adapters:
   validation, bounded inflation of selected entries only; no PDF requests,
   contests or bulk. One answer suffix means batch; HTML exposes no reliable
   interactive marker, so interactive detection is not attempted.
+- **LibreOJ:** `loj.ac/p/<n>` and `/problem/<n>` identify `loj:<n>`,
+  with 1–7 decimal digits and no leading zero. One read-only POST to
+  `api.loj.ac/api/problem/getProblem` uses a fixed JSON body derived from
+  identity; never request the frontend or follow redirects. Accept HTTP 201,
+  validate displayId, parse returned title/limits/kind and preserve sample
+  string bytes with only the final-LF rule. Interactive samples are skipped;
+  submit-answer kinds are unsupported. Body digests separate cache keys and
+  replay matches both method and body. Shared 2 s permit, no contests or bulk.
 - **AOJ:** frontend problem, course and challenge URLs and legacy query URLs
   resolve to case-sensitive `aoj:<id>` identities. The public description and
   samples JSON APIs use separate 2 s host permits, with no redirects or frontend

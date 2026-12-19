@@ -16,3 +16,4 @@ tests/fixtures/sites/timus/canonical-bytes/body-0.html -text
 tests/fixtures/sites/qoj/** -text
 # AOJ replay bodies and exact UTF-8 samples preserve CR and absent final LF.
 tests/fixtures/sites/aoj/** -text
+tests/fixtures/sites/loj/** -text

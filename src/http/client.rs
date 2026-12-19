@@ -42,7 +42,7 @@ impl fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
-/// The dispatcher can prepare GETs without exposing other request methods.
+/// The dispatcher prepares GETs here and constructs LibreOJ's fixed POST itself.
 #[derive(Debug)]
 pub struct HttpClient {
     client: Client,

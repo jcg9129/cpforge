@@ -13,6 +13,7 @@ pub mod dmoj;
 pub mod dom;
 pub mod kattis;
 pub mod librarychecker;
+pub mod loj;
 pub mod projecteuler;
 pub mod qoj;
 mod sample;

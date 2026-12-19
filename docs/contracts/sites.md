@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, AOJ, Library Checker and Project Euler adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, AOJ, LibreOJ, Library Checker and Project Euler adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -24,7 +24,8 @@ configurable) unless this contract names a configuration key.
   with userinfo, refuses proxies configured with credentials (§2.2, §3.1),
   and runs no script from a page. A page that
   needs a login is classified `auth_required` (§8.3).
-- **HTTPS only**, `GET` only, to the hosts of an adapter (§8.4, §8.5, §8.7).
+- **HTTPS only**, `GET` except the read-only LibreOJ POST (§3.1, §8.16),
+  to the hosts of an adapter.
 - **Self-contained.** No external process, browser, helper or daemon takes
   part in fetching (design §2).
 - **Untrusted input.** Every response byte is untrusted. Scraped data never
@@ -127,13 +128,18 @@ feature (§10.1).
 - Every wire request is made by the dispatcher, never by an adapter.
   Adapters ask for a URL and receive a response (§3.5) or a classified
   failure.
+- `GET` is the only method for every adapter except LibreOJ (§8.16).
+  Its one read-only `POST` has a fixed API URL and JSON body derived only
+  from the validated identity, never from response data or user-supplied JSON.
+  It follows no redirects and uses the same permit, courtesy and budget rules.
 - A **wire request** is one HTTP request written to a connection; the
   permit, spacing and budget count wire requests. **Connection attempts**
   (connector calls, §2.2; through a proxy, the connect to the proxy) are counted in the transport
   log and the `fetch` document but never spaced or budgeted separately.
 - Headers sent, exactly: `Host`; `User-Agent: cpforge/<version>`;
   `Accept: text/html`; `Accept-Encoding: gzip`; on a conditional request
-  `If-None-Match` and/or `If-Modified-Since` (§6). Nothing else; never
+  `If-None-Match` and/or `If-Modified-Since` (§6). LibreOJ POST also sends
+  `Content-Type: application/json` and the body's `Content-Length`. Nothing else; never
   `Authorization`, `Proxy-Authorization` or `Cookie`.
 - **No userinfo.** A URL with userinfo is never requested: from `resolve`
   → `unsupported{userinfo}`; as a redirect target → §3.2.
@@ -255,7 +261,7 @@ feature (§10.1).
 ### 3.5 Response to the adapter
 
 A successful logical request yields: `final_url` (after hops), `status`
-(`200`, or `304` revalidated from the cache), the decoded body (≤ 8 MiB; QOJ archive ≤ 32 MiB),
+(`200`, LibreOJ POST `201`, or `304` revalidated from the cache), the decoded body (≤ 8 MiB; QOJ archive ≤ 32 MiB),
 `Content-Type`, `from_cache` (bool), `fetched_at` (UTC wall clock at the
 last body byte, or at the `304`), `body_sha256` (of the decoded body), and
 the counts of wire requests, hops and retries it used.
@@ -301,7 +307,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `qoj.ac`,
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `qoj.ac`, `api.loj.ac`,
   `v3.api.judge.yosupo.jp`, `storage.googleapis.com`,
   `judgeapi.u-aizu.ac.jp` and `judgedat.u-aizu.ac.jp` 2 s, `cses.fi` 1 s, `projecteuler.net` 5 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
@@ -487,8 +493,8 @@ after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 | Wire result | Retry | Expiry terms of the outcome write (besides `t_wo + s`) | Class when final |
 |---|---|---|---|
-| `200`, body a task page or other document | — | — | success / adapter result |
-| `200`, body with challenge or login markers | no | `E_b = t_end + 60 s` | `challenge` / `auth_required` |
+| `200` (or LibreOJ POST `201`), body a task page or other document | — | — | success / adapter result |
+| `200` (or LibreOJ POST `201`), body with challenge or login markers | no | `E_b = t_end + 60 s` | `challenge` / `auth_required` |
 | connect error, reset, closed, timeout | yes | `t_end + backoff` | `network{transport}` / `network{timeout}` |
 | `502`, `504`, `503` without usable `Retry-After` | yes | `t_end + backoff` | `network{status}` |
 | `429`/`503` usable `v` ≤ 60 s | yes | `E_h = t_headers + v` | `rate_limited` |
@@ -508,11 +514,15 @@ after attempts 1 and 2, and the persisted expiry term after attempt 3.
 - **Key**: SHA-256 of `GET <absolute URL>` of the **logical request** (the
   URL the adapter asked for, normalized by its §8 adapter rules). Timus
   (§8.12) retains `?space=1&num=<n>` in this key and in entry `url`/`final_url`;
-  different archive numbers have different entries.
+  different archive numbers have different entries. LibreOJ uses SHA-256 of
+  `POST <absolute URL> <body SHA-256 lowercase hex>`; the digest is of the
+  exact request bytes, so different problem numbers never share an entry.
 - **Entry**: a header block (TOML, `schema = 1`: `url`, `final_url`,
   `stored_at`, `etag`, `last_modified`, `content_type`, the `Vary` field
   names with the request values cpf sent for them, `body_sha256`,
-  `body_len`) followed by the decoded body of the final `200`. Written by
+  `body_len`; LibreOJ also has `request_body_sha256`) followed by the decoded
+  body of the final `200` or LibreOJ `201`. The optional request digest is
+  absent for GET and must match the current POST body before reuse. Written by
   temporary file and rename without sync; two writers race harmlessly (last
   rename wins, each complete). Redirect responses themselves are never
   stored.
@@ -526,8 +536,8 @@ after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
   | Final response | Entry |
   |---|---|
-  | `200`, storable | replaced (new `final_url`, validators, body) |
-  | `200` with `Cache-Control: no-store` or `Vary: *` | **removed** (the body is used for this request only) |
+  | `200` or LibreOJ `201`, storable | replaced (new `final_url`, validators, body) |
+  | `200` or LibreOJ `201` with `Cache-Control: no-store` or `Vary: *` | **removed** (the body is used for this request only) |
   | `304` | kept, its metadata **merged** (RFC 9111 §4.3.4): each of `etag`, `last_modified`, `content_type` and `Vary` present in the `304` replaces the stored one; the stored `Vary` request values are re-recorded from the validating request for the (possibly new) `Vary` names. The body is then parsed with the merged `content_type` (its charset included). With `no-store` or `Vary: *` on the `304`: body used, entry **removed** |
   | `404`, `410`, or a classified page (§8.3 `auth_required`, `challenge`, `not_found`, `not_available`, `unrecognized`) | **removed** |
   | any other failure (network, rate limit, budget) | unchanged |
@@ -560,7 +570,9 @@ is never a CLI problem reference (storage §5.7).
 Library Checker (§8.10) uses exact response bytes with SHA-256 integrity
 checks. QOJ (§8.14) uses exact inflated ZIP entry bytes with CRC-32 and size
 checks. AOJ (§8.15) uses exact UTF-8 JSON sample string bytes. These
-adapters do not apply the HTML transformations below.
+adapters do not apply the HTML transformations below. LibreOJ (§8.16)
+uses UTF-8 JSON string bytes and applies only the final-LF rule below;
+it preserves CR, NBSP, leading whitespace and existing extra LFs.
 
 The bytes the adapter hands to storage §5.8.1 for each sample input and
 answer, published unchanged by fetch and read unchanged by comparators
@@ -1366,6 +1378,56 @@ answer, published unchanged by fetch and read unchanged by comparators
   from the development network; the description host refused its TLS handshake,
   so no real description fixture is claimed. CR-bearing bodies are `-text`.
 
+### 8.16 LibreOJ
+
+- Token `loj`. Exact frontend host `loj.ac`, paths `/p/<n>` and
+  `/problem/<n>` only. The shared HTTP-to-HTTPS, trailing slash, query and
+  fragment normalization applies. `<n>` matches `[1-9][0-9]{0,6}`.
+  Everything else gives `unsupported` with zero requests; no contests or bulk.
+  Identity `loj:<n>`, key `loj-<n>`, site location `problems/loj/<n>`
+  (flat `problems/loj-<n>`), canonical `https://loj.ac/p/<n>` and submit URL
+  `https://loj.ac/p/<n>/submit`.
+- Wire host `api.loj.ac` only; never request the frontend. Courtesy 2 s,
+  concurrency 1. Its robots.txt has no rules (observed 2026-12-19).
+  One logical, read-only POST to
+  `https://api.loj.ac/api/problem/getProblem`, with
+  `Content-Type: application/json`. Body, exactly, keys in this order,
+  `<n>` a JSON number, no whitespace or final LF:
+
+  ```json
+  {"displayId":<n>,"localizedContentsOfLocale":"en_US","tagsOfLocale":"en_US","samples":true,"judgeInfo":true,"judgeInfoToBePreprocessed":true,"statistics":false,"discussionCount":false,"permissionOfCurrentUser":false,"lastSubmissionAndLastAcceptedSubmission":false}
+  ```
+
+  No redirects followed. Shared caps, retries, challenge/403/429 handling,
+  cooldowns, budget, cache and offline rules apply. Success and API errors
+  arrive as HTTP `201`; preserve that status in online provenance.
+- Require a JSON object. Malformed JSON or a non-object gives
+  `parser_failure{metadata}`. An `error` member equal to `"NO_SUCH_PROBLEM"`
+  gives `not_found`; every other error value gives `parser_failure{metadata}`.
+  `meta.displayId` must be an integer equal to `<n>`; otherwise
+  `unrecognized{redirect}`. Classify these before cache publication so
+  `not_found` and identity mismatches evict only the current body's key.
+- `meta.type` `Traditional` means `batch`; `Interaction` means `interactive`,
+  samples `[]` and `interactive_samples_skipped`, ignoring sample fields.
+  `SubmitAnswer`, unknown or missing types give `unsupported{kind}`.
+- Collapse `localizedContentsOfLocale.title`, accepting whatever locale is
+  returned. Missing, non-string, empty or overlong titles give `title_unparsed`.
+  `judgeInfo.timeLimit` is integer milliseconds; `memoryLimit` is integer MB
+  times 2^20. Apply shared positive exact-integer bounds; missing or invalid
+  values warn `limits_unparsed{time_ms}` / `limits_unparsed{memory_bytes}`.
+  `judgeInfo.checker.type` `custom` warns `multiple_answers_hint`; `floats`
+  warns `tolerance_hint`; other values add no hint. No checker is downloaded
+  or configured.
+- Batch `samples` must be an array of at most 64 objects, each containing
+  string `inputData` and `outputData`; missing/mistyped members or a missing,
+  non-array or oversized array give `parser_failure{pairing}`. Preserve array
+  order, with ordinals from 1. `[]` warns `no_samples`. Use each string's exact
+  UTF-8 bytes and only §7's final-LF rule: empty stays empty, otherwise append
+  LF only when the last byte is not LF. No HTML or newline normalization.
+- Synthetic fixtures in `tests/fixtures/sites/loj/` follow real responses
+  collected 2026-12-19; rebuild with `scripts/loj_fixtures.py`. CR-bearing
+  bodies are `-text`. Replay matches the exact method and request body.
+
 ## 9. Fixtures
 
 ### 9.1 Tiers
@@ -1384,6 +1446,8 @@ answer, published unchanged by fetch and read unchanged by comparators
   - `[[exchange]]` in expected order: `url`, `conditional` (bool),
     `status`, `headers` (array of `[name, value]`), `body` (file name),
     `body_encoding` (`identity` | `gzip` | `br`, applied by the harness);
+    LibreOJ exchanges additionally carry `method = "POST"` and `request_body`
+    (the exact UTF-8 request string); absent fields mean GET and no body;
   - `[expect]`: either `failure = "<class>"` with optional `reason`, or the
     parsed result (`identity`, `url`, `title`, `kind`, `limits`, the
     availability of each, `warnings`, and per pair `input_sha256`,
@@ -1393,7 +1457,8 @@ answer, published unchanged by fetch and read unchanged by comparators
   client call of §2.2: the dispatcher, permit (in a temporary permit
   directory with the test time scale), caps and decoders run as in
   production. A request that is not the next expected exchange fails the
-  test; at the end the number of wire requests equals the number of
+  test, including any method or request-body mismatch; POST also requires
+  the exact JSON Content-Type. At the end the number of wire requests equals the number of
   exchanges.
 
 ### 9.3 Private bundle
@@ -1948,7 +2013,7 @@ exactly 1 request. The problem-level and selection-level assertions of
 
 - `SI-10.01` Workflow `live-smoke.yml`: weekly schedule and manual dispatch,
   concurrency group `live-smoke` (no parallel runs), never a required check.
-- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, QOJ, Library Checker, Project Euler and AOJ (twelve wire hosts; Project Euler is answer-only with zero samples, the others have ≥ 1 sample)
+- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, QOJ, Library Checker, Project Euler, AOJ and LibreOJ (thirteen wire hosts; Project Euler is answer-only with zero samples, the others have ≥ 1 sample)
   into a fresh workspace and permit directory, with the transport log
   (`CPF_HTTP_LOG`, one JSON line per wire request: time, host, path,
   status, wire bytes, connection attempts, hop or retry; never bodies).
@@ -2106,7 +2171,7 @@ Every successful replay also verifies offline parsing without wire requests.
 | SI-17.07 | archives, minimal, resources, project/resources, news, recent, invalid numbers, extra paths, other host | unsupported; zero requests |
 | SI-17.08 | names grammar, layout mapping/inverse, both migrations, status/fsck and canonical submit URL | stable identity/key/location and existing output-only model |
 | SI-17.09 | CLI replay with linked assets, offline by key, durable challenge deadline | one online/zero offline requests; no publication for challenge; persisted cooldown |
-| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; twelve smoke wire hosts; answer-only smoke accepts zero samples |
+| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; thirteen smoke wire hosts; answer-only smoke accepts zero samples |
 
 ### 10.18 QOJ
 
@@ -2145,7 +2210,25 @@ also parses offline without additional wire requests.
 | SI-19.07 | courses, challenges sources/search, legacy query, HTTP, slash/query/fragment; unsupported paths/hosts | same case-sensitive identity; unsupported costs zero requests |
 | SI-19.08 | numeric/uppercase/underscore ids, leading zeroes, grammar bounds; mapping/inverse, both migrations | case preserved in identities and keys; no contests |
 | SI-19.09 | two-host cache/offline, missing either entry, invocation budget exhausted between hosts; TLS transport | zero offline requests, offline_miss; no partial publication; shared host policy |
-| SI-19.10 | CLI replay fetch, offline by key/identity, status/fsck in both layouts, fixture delivery and smoke hosts | exact input/answer publication; two online requests; twelve smoke hosts |
+| SI-19.10 | CLI replay fetch, offline by key/identity, status/fsck in both layouts, fixture delivery and smoke hosts | exact input/answer publication; two online requests; thirteen smoke hosts |
+
+### 10.20 LibreOJ
+
+The synthetic corpus is `tests/fixtures/sites/loj/`. Dispatcher integration
+and CLI replay tests cover cache, transport and publication behavior.
+
+| Row | Cases | Expected |
+|---|---|---|
+| SI-20.01 | ordinary, two custom-checker samples, floats checker, locale fallback, >64 KiB 201 identity/gzip bodies | collapsed returned title, exact integer limits, ordered samples and checker hints; one POST |
+| SI-20.02 | Interaction with present/missing samples; SubmitAnswer and unknown type | interactive samples skipped; unsupported{kind} |
+| SI-20.03 | NO_SUCH_PROBLEM, other error values, malformed/non-object JSON, missing metadata, empty title, invalid limits | not_found; parser_failure{metadata}; field-specific warnings; one request |
+| SI-20.04 | displayId mismatch, string or missing | unrecognized{redirect}; body-key eviction |
+| SI-20.05 | missing/non-array samples, missing/mistyped partners, 0/64/65 samples | pairing failure; no_samples; accept 64; reject 65 |
+| SI-20.06 | empty strings, CR/CRLF, Unicode/NBSP/entities, missing/existing/extra LF | exact UTF-8 bytes with final-LF rule only |
+| SI-20.07 | exact POST/body/Content-Type, wrong method, changed/missing body, changed id/flags/whitespace | replay rejects every mismatch; every other adapter stays GET |
+| SI-20.08 | same URL with two identities, copied cache entry, offline missing entry, parser failure/not_found eviction, request budget | body-dependent cache keys, zero offline requests, offline_miss, shared budget |
+| SI-20.09 | challenge body/header, 403, 429, redirects, unsupported paths/hosts/numbers | shared cooldown/failures, no redirects followed; unsupported has zero requests |
+| SI-20.10 | names grammar, layout/inverse, both migrations, submit URL, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke hosts | stable identity/key, exact input/answer publication, 2 s permit; thirteen smoke wire hosts |
 
 ## 11. Amendments to other documents
 
@@ -2181,7 +2264,7 @@ latter belong to the design ratification).
 
 - Storage §3: `.cpforge/cache/http/` is the disposable HTTP cache of §6
   (within the reserved `cache/` tree).
-- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8, §8.9, §8.10, §8.11, §8.12, §8.13, §8.14 and §8.15.
+- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8, §8.9, §8.10, §8.11, §8.12, §8.13, §8.14, §8.15 and §8.16.
 - Storage §5.8.10 (optional, proposed): a `page_sha256` field in
   `[history]` would make the raw-response hash durable (design §6.3
   "raw response provenance kept separately"); without it the hash is in

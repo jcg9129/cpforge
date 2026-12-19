@@ -28,9 +28,15 @@ class Problem:
         return (self.host,)
 
     @property
+    def success_status(self):
+        return 201 if self.identity.startswith("loj:") else 200
+
+    @property
     def metadata_url(self):
         if self.identity.startswith("librarychecker:"):
             return "https://v3.api.judge.yosupo.jp/problems/" + self.identity.split(":")[1]
+        if self.identity.startswith("loj:"):
+            return "https://api.loj.ac/api/problem/getProblem"
         if self.identity.startswith("aoj:"):
             return "https://judgeapi.u-aizu.ac.jp/resources/descriptions/en/" + self.identity.split(":")[1]
         return self.url
@@ -40,7 +46,8 @@ class Problem:
 # Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
 # DMOJ A + B, Timus A + B, QOJ No.1 (sample archive),
 # Library Checker A + B (API and bucket), Project Euler problem 1
-# (answer-only, no samples), and AOJ Comparison (description and samples APIs).
+# (answer-only, no samples), LibreOJ A + B (read-only POST),
+# and AOJ Comparison (description and samples APIs).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -51,6 +58,7 @@ PROBLEMS = (
     Problem("qoj:1", "https://qoj.ac/problem/1", "qoj.ac"),
     Problem("librarychecker:aplusb", "https://judge.yosupo.jp/problem/aplusb", "v3.api.judge.yosupo.jp"),
     Problem("projecteuler:1", "https://projecteuler.net/problem=1", "projecteuler.net"),
+    Problem("loj:1", "https://loj.ac/p/1", "api.loj.ac"),
     Problem("aoj:ITP1_2_A", "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", "judgeapi.u-aizu.ac.jp"),
 )
 REQUEST_BUDGET = 20
@@ -137,7 +145,7 @@ def verify_fetch(problem, completed, workspace, wire_count):
     item = problems[0]
     provenance = item.get("provenance") or {}
     if (item.get("identity") != problem.identity or item.get("outcome") != "committed"
-            or provenance.get("status") != 200 or provenance.get("from_cache") is not False
+            or provenance.get("status") != problem.success_status or provenance.get("from_cache") is not False
             or provenance.get("url") != problem.metadata_url):
         raise SmokeFailure("unrecognized_page", "no recognized, freshly fetched problem")
     answer_only = problem.identity.startswith("projecteuler:")

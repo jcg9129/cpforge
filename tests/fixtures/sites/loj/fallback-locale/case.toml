@@ -1,0 +1,14 @@
+adapter = "loj"
+input = "https://loj.ac/p/1"
+selection = "problem"
+expect = {identity = "loj:1", url = "https://loj.ac/p/1", kind = "batch", limits = {time_ms = 2000, memory_bytes = 536870912}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "1 2\n", answer = "3\n"}], title = "合成 求和"}
+
+[[exchange]]
+method = "POST"
+request_body = "{\"displayId\":1,\"localizedContentsOfLocale\":\"en_US\",\"tagsOfLocale\":\"en_US\",\"samples\":true,\"judgeInfo\":true,\"judgeInfoToBePreprocessed\":true,\"statistics\":false,\"discussionCount\":false,\"permissionOfCurrentUser\":false,\"lastSubmissionAndLastAcceptedSubmission\":false}"
+url = "https://api.loj.ac/api/problem/getProblem"
+conditional = false
+status = 201
+headers = [["Content-Type", "application/json"]]
+body = "body-0.json"
+body_encoding = "identity"

@@ -56,6 +56,7 @@ Also implemented:
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
+  LibreOJ (`loj.ac/p/<n>`, read-only public POST API and sample bytes),
   AOJ (public JSON metadata and exact samples, synthetic description fixtures),
   Project Euler (`projecteuler.net` answer-only metadata, using `output_only`),
   QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),

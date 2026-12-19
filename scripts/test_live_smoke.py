@@ -30,7 +30,7 @@ def document(problem, wire_count=1):
                           "warnings": [{"kind": "no_samples", "ordinal": None, "test": None, "detail": None}]
                           if problem.identity.startswith("projecteuler:") else [], "findings": [], "txn": TXN,
                           "provenance": {"url": problem.metadata_url, "final_url": problem.metadata_url,
-                                         "status": 200, "fetched_at": TIME,
+                                         "status": problem.success_status, "fetched_at": TIME,
                                          "body_sha256": hashlib.sha256(b"synthetic page\n").hexdigest(),
                                          "from_cache": False}}]}
 
@@ -82,13 +82,13 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses, kattis, yukicoder, dmoj, timus, qoj, librarychecker, projecteuler, aoj = smoke.PROBLEMS
+        atcoder, cses, kattis, yukicoder, dmoj, timus, qoj, librarychecker, projecteuler, loj, aoj = smoke.PROBLEMS
         counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
                             record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(dmoj), record(timus), record(qoj), record(qoj, status=302), record(qoj, hop=1), record(librarychecker),
-                            record(librarychecker, host="storage.googleapis.com"), record(projecteuler), record(aoj), record(aoj, host="judgedat.u-aizu.ac.jp")])
+                            record(librarychecker, host="storage.googleapis.com"), record(projecteuler), record(loj, status=201), record(aoj), record(aoj, host="judgedat.u-aizu.ac.jp")])
         self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1, dmoj.host: 1, timus.host: 1, qoj.host: 3,
-                                  librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1, aoj.host: 1, "judgedat.u-aizu.ac.jp": 1})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 12)
+                                  librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1, loj.host: 1, aoj.host: 1, "judgedat.u-aizu.ac.jp": 1})
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 13)
 
     def test_budget_boundary_is_20_including_failed_wire_requests(self):
         lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 20
@@ -126,6 +126,17 @@ class FetchTests(unittest.TestCase):
 
     def test_recognized_page_with_readable_pairs_passes(self):
         self.assertEqual(self.verify(document(self.problem)), 1)
+
+    def test_loj_requires_post_success_status_and_api_provenance(self):
+        self.problem = next(p for p in smoke.PROBLEMS if p.identity.startswith("loj:"))
+        write_samples(self.workspace, self.problem)
+        self.assertEqual(self.verify(document(self.problem)), 1)
+        doc = document(self.problem)
+        doc["problems"][0]["provenance"]["status"] = 200
+        self.expect_class(doc, "unrecognized_page")
+        doc = document(self.problem)
+        doc["problems"][0]["provenance"]["url"] = self.problem.url
+        self.expect_class(doc, "unrecognized_page")
 
     def test_projecteuler_requires_answer_only_metadata_and_zero_samples(self):
         self.problem = next(p for p in smoke.PROBLEMS if p.identity.startswith("projecteuler:"))
@@ -193,17 +204,16 @@ class RunTests(unittest.TestCase):
         problem = next(problem for problem in smoke.PROBLEMS if problem.url == command[4])
         write_samples(cwd, problem)
         with Path(env["CPF_HTTP_LOG"]).open("a", encoding="utf-8") as log:
-            for entry in (record(problem, status=302), record(problem, hop=1)):
-                log.write(json.dumps(entry) + "\n")
+            log.write(json.dumps(record(problem, status=problem.success_status)) + "\n")
         self.workspaces.append(cwd)
-        return completed(document(problem, 2))
+        return completed(document(problem, 1))
 
     def test_whole_run_is_fresh_counts_all_hosts_and_cleans_up(self):
         self.workspaces = []
         with patch.dict("os.environ", {"CPF_HTTP_REPLAY": "forbidden", "CPF_STORAGE_CRASH_AT": "forbidden"}):
             result = smoke.run_smoke(Path("/unused/cpf"), runner=self.runner)
         self.assertEqual(result["classes"], [])
-        self.assertEqual(result["wire_requests"], 2 * len(smoke.PROBLEMS))
+        self.assertEqual(result["wire_requests"], len(smoke.PROBLEMS))
         self.assertEqual(len(result["problems"]), len(smoke.PROBLEMS))
         self.assertTrue(all(not path.exists() for path in self.workspaces))
 

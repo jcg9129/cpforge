@@ -91,6 +91,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         return yukicoder::resolve(&parts);
     }
     match (url.host_str(), parts.as_slice()) {
+        (Some("loj.ac"), ["", "p" | "problem", n]) => {
+            problem("loj", n, format!("https://loj.ac/p/{n}"), None)
+        }
         (Some("qoj.ac"), ["", "problem", n]) => {
             problem("qoj", n, format!("https://qoj.ac/problem/{n}"), None)
         }
@@ -468,6 +471,9 @@ pub async fn fetch_problem(
     language: atcoder::Language,
     cancel: &CancelToken,
 ) -> Result<Fetched<Box<ParsedProblem>>, Failure> {
+    if reference.identity.site().as_str() == "loj" {
+        return super::loj::fetch(http, reference, cancel).await;
+    }
     if reference.identity.site().as_str() == "aoj" {
         return super::aoj::fetch(http, reference, cancel).await;
     }

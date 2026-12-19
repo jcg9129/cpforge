@@ -36,6 +36,59 @@ pub trait Policy {
     }
 }
 
+/// Only LibreOJ can issue a read-only POST; its bytes come solely from identity.
+#[derive(Debug)]
+pub(crate) struct ReadRequest {
+    pub host: Host,
+    pub url: String,
+    body: Option<Vec<u8>>,
+}
+impl ReadRequest {
+    pub fn get(host: Host, url: &str) -> Self {
+        Self {
+            host,
+            url: url.into(),
+            body: None,
+        }
+    }
+    pub fn loj(identity: &crate::names::RemoteIdentity) -> Result<Self, Failure> {
+        if identity.site().as_str() != "loj" {
+            return Err(Failure::network("url"));
+        }
+        let n = identity.native();
+        let body = format!(
+            concat!(
+                "{{\"displayId\":{},\"localizedContentsOfLocale\":\"en_US\",",
+                "\"tagsOfLocale\":\"en_US\",\"samples\":true,\"judgeInfo\":true,",
+                "\"judgeInfoToBePreprocessed\":true,\"statistics\":false,",
+                "\"discussionCount\":false,\"permissionOfCurrentUser\":false,",
+                "\"lastSubmissionAndLastAcceptedSubmission\":false}}"
+            ),
+            n
+        );
+        Ok(Self {
+            host: Host::Loj,
+            url: crate::sites::loj::API.into(),
+            body: Some(body.into_bytes()),
+        })
+    }
+    pub fn body_len(&self) -> Option<usize> {
+        self.body.as_ref().map(Vec::len)
+    }
+    pub fn body_sha256(&self) -> Option<String> {
+        self.body
+            .as_ref()
+            .map(|body| format!("{:x}", Sha256::digest(body)))
+    }
+    pub fn cache_key(&self) -> String {
+        let key = match self.body_sha256() {
+            Some(hash) => format!("POST {} {hash}", self.url),
+            None => format!("GET {}", self.url),
+        };
+        format!("{:x}", Sha256::digest(key.as_bytes()))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Conditional {
     /// Validators apply only to this exact final URL from the cache entry.
@@ -116,12 +169,22 @@ impl Dispatcher {
         conditional: Option<&Conditional>,
         cancel: &CancelToken,
     ) -> Result<Response, Failure> {
+        self.request(&ReadRequest::get(host, url), policy, conditional, cancel)
+            .await
+    }
+    pub(crate) async fn request(
+        &mut self,
+        request: &ReadRequest,
+        policy: &impl Policy,
+        conditional: Option<&Conditional>,
+        cancel: &CancelToken,
+    ) -> Result<Response, Failure> {
         self.last_provenance = None;
         if self.exhausted {
             return Err(Failure::network("budget"));
         }
         let result = self
-            .dispatch(host, url, policy, conditional, cancel)
+            .dispatch(request, policy, conditional, cancel)
             .await
             .map_err(|error| policy.failure(error));
         if result.as_ref().is_err_and(|error| error.reason == "budget") {
@@ -131,12 +194,14 @@ impl Dispatcher {
     }
     async fn dispatch(
         &mut self,
-        host: Host,
-        url: &str,
+        request: &ReadRequest,
         policy: &impl Policy,
         conditional: Option<&Conditional>,
         cancel: &CancelToken,
     ) -> Result<Response, Failure> {
+        let host = request.host;
+        let url = request.url.as_str();
+        let post_body = request.body.as_ref();
         let mut connection_attempts = 0_u32;
         let original_url = url;
         let mut url = initial_url(host, url)?;
@@ -179,7 +244,22 @@ impl Dispatcher {
                 }
             }
             // Invalid validators fail before a reservation or a connection.
-            let request = request.build().map_err(|_| Failure::network("protocol"))?;
+            let mut request = request.build().map_err(|_| Failure::network("protocol"))?;
+            if let Some(body) = post_body {
+                *request.method_mut() = reqwest::Method::POST;
+                request.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    header::HeaderValue::from_static("application/json"),
+                );
+                request.headers_mut().insert(
+                    header::CONTENT_LENGTH,
+                    body.len()
+                        .to_string()
+                        .parse()
+                        .expect("decimal request body length"),
+                );
+                *request.body_mut() = Some(body.clone().into());
+            }
             let mut permit = self.permits.acquire(host, deadline, cancel).await?;
             let attempt_deadline = permit.deadline(deadline);
             #[cfg(feature = "http-test-hooks")]
@@ -251,9 +331,12 @@ impl Dispatcher {
                     let headers = wire.headers().clone();
                     // Project Euler uses 401 for its security verification gate.
                     // Classify it at headers so the challenge cooldown is durable
-                    // even if reading the body fails. Keep the wire status intact.
+                    // even if reading the body fails. LibreOJ POST 201 uses the
+                    // success body decoder and classification. Keep wire status intact.
                     let outcome_status = if host == Host::ProjectEuler && status == 401 {
                         403
+                    } else if host == Host::Loj && post_body.is_some() && status == 201 {
+                        200
                     } else {
                         status
                     };
@@ -274,7 +357,7 @@ impl Dispatcher {
                             WireResponse::Network(wire) => {
                                 read_body(
                                     wire.as_mut(),
-                                    status,
+                                    outcome_status,
                                     deadline,
                                     attempt_deadline,
                                     cancel,
@@ -288,7 +371,7 @@ impl Dispatcher {
                             WireResponse::Replay(wire) => {
                                 read_body(
                                     wire.as_mut(),
-                                    status,
+                                    outcome_status,
                                     deadline,
                                     attempt_deadline,
                                     cancel,
@@ -350,6 +433,8 @@ impl Dispatcher {
                         Err(failure)
                     } else if !persisted {
                         Err(Failure::network("permit"))
+                    } else if post_body.is_some() && matches!(status, 301..=303 | 307 | 308) {
+                        Err(Failure::network("redirect"))
                     } else if matches!(status, 301..=303 | 307 | 308) {
                         match redirect_url(&url, status, &headers, hops, policy) {
                             Ok(target) => {

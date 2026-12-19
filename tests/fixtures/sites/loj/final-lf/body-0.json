@@ -1,0 +1,35 @@
+{
+  "meta": {
+    "displayId": 1,
+    "type": "Traditional"
+  },
+  "localizedContentsOfLocale": {
+    "title": " Synthetic   Sum ",
+    "contentSections": []
+  },
+  "judgeInfo": {
+    "timeLimit": 2000,
+    "memoryLimit": 512,
+    "checker": {
+      "type": "lines"
+    }
+  },
+  "samples": [
+    {
+      "inputData": "",
+      "outputData": ""
+    },
+    {
+      "inputData": "\r\n4\r5\r",
+      "outputData": "x\n\n"
+    },
+    {
+      "inputData": " é <&>\n",
+      "outputData": "\t9 "
+    },
+    {
+      "inputData": "10\n",
+      "outputData": "11\n"
+    }
+  ]
+}

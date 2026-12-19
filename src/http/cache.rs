@@ -4,7 +4,7 @@
 //! example `unrecognized` in the adapter parser). Cache I/O never fails a fetch.
 use super::{
     Failure,
-    dispatcher::{Conditional, Dispatcher, Policy, Response, initial_url},
+    dispatcher::{Conditional, Dispatcher, Policy, ReadRequest, Response, initial_url},
     permit::Host,
 };
 use crate::{storage::http_cache as disk, supervisor::CancelToken};
@@ -48,7 +48,10 @@ impl CachedDispatcher {
         }
     }
     pub fn entry_path(&self, url: &str) -> PathBuf {
-        let key = format!("{:x}", Sha256::digest(format!("GET {url}").as_bytes()));
+        self.request_entry_path(&ReadRequest::get(Host::Cses, url))
+    }
+    pub(crate) fn request_entry_path(&self, request: &ReadRequest) -> PathBuf {
+        let key = request.cache_key();
         self.workspace
             .join(".cpforge")
             .join("cache")
@@ -58,32 +61,35 @@ impl CachedDispatcher {
     pub fn take_warnings(&mut self) -> Vec<Warning> {
         std::mem::take(&mut self.warnings)
     }
-    fn warn(&mut self, url: &str, operation: &'static str) {
+    fn warn(&mut self, request: &ReadRequest, operation: &'static str) {
         self.warnings.push(Warning {
-            entry: self.entry_path(url),
+            entry: self.request_entry_path(request),
             operation,
         });
     }
-    fn remove(&mut self, url: &str) {
+    fn remove(&mut self, request: &ReadRequest) {
         #[cfg(feature = "http-test-hooks")]
         if self.fail_eviction {
-            self.warn(url, "remove");
+            self.warn(request, "remove");
             return;
         }
-        if disk::remove(&self.workspace, &self.entry_path(url)).is_err() {
-            self.warn(url, "remove");
+        if disk::remove(&self.workspace, &self.request_entry_path(request)).is_err() {
+            self.warn(request, "remove");
         }
     }
     /// Apply the same eviction table to classifications made by an adapter
     /// after parsing. Network, rate limit, budget and parser failures preserve it.
     pub fn invalidate(&mut self, url: &str, failure: &Failure) {
+        self.invalidate_request(&ReadRequest::get(Host::Cses, url), failure);
+    }
+    fn invalidate_request(&mut self, request: &ReadRequest, failure: &Failure) {
         if !self.offline
             && matches!(
                 failure.class,
                 "auth_required" | "challenge" | "not_found" | "not_available" | "unrecognized"
             )
         {
-            self.remove(url);
+            self.remove(request);
         }
     }
     pub async fn get(
@@ -93,16 +99,38 @@ impl CachedDispatcher {
         policy: &impl Policy,
         cancel: &CancelToken,
     ) -> Result<Response, Failure> {
+        self.request(&ReadRequest::get(host, url), policy, cancel)
+            .await
+    }
+    pub(crate) async fn post_loj(
+        &mut self,
+        identity: &crate::names::RemoteIdentity,
+        policy: &impl Policy,
+        cancel: &CancelToken,
+    ) -> Result<Response, Failure> {
+        self.request(&ReadRequest::loj(identity)?, policy, cancel)
+            .await
+    }
+    async fn request(
+        &mut self,
+        request: &ReadRequest,
+        policy: &impl Policy,
+        cancel: &CancelToken,
+    ) -> Result<Response, Failure> {
+        let host = request.host;
+        let url = request.url.as_str();
         self.last_provenance = None;
         if cancel.is_cancelled() {
             return Err(Failure::cancelled());
         }
-        let cached = self.read(url, policy.body_limits().1).filter(|(meta, _)| {
-            initial_url(host, &meta.final_url)
-                .and_then(|target| policy.redirect(&target))
-                .is_ok()
-                && meta.matches_request()
-        });
+        let cached = self
+            .read(request, policy.body_limits().1)
+            .filter(|(meta, _)| {
+                initial_url(host, &meta.final_url)
+                    .and_then(|target| policy.redirect(&target))
+                    .is_ok()
+                    && meta.matches_request(request.body_len())
+            });
         if self.offline {
             let (meta, body) = cached.ok_or_else(|| Failure::classified("offline_miss"))?;
             let final_url =
@@ -141,13 +169,13 @@ impl CachedDispatcher {
         };
         let result = self
             .dispatcher
-            .get(host, url, policy, conditional.as_ref(), cancel)
+            .request(request, policy, conditional.as_ref(), cancel)
             .await;
         let mut response = match result {
             Ok(response) => response,
             Err(error) => {
                 self.last_provenance = self.dispatcher.last_provenance.clone();
-                self.invalidate(url, &error);
+                self.invalidate_request(request, &error);
                 return Err(error);
             }
         };
@@ -159,6 +187,7 @@ impl CachedDispatcher {
         } else {
             Metadata {
                 url: url.to_owned(),
+                request_body_sha256: request.body_sha256(),
                 final_url: response.final_url.to_string(),
                 stored_at: response.fetched_at_ms,
                 etag: None,
@@ -169,33 +198,33 @@ impl CachedDispatcher {
                 body_len: response.body.len(),
             }
         };
-        let storable = meta.merge(&response.headers, validating);
+        let storable = meta.merge(&response.headers, validating, request.body_len());
         response.stored_at_ms = Some(meta.stored_at);
         if storable {
             if let Some(header) = meta.render() {
                 if disk::replace(
                     &self.workspace,
-                    &self.entry_path(url),
+                    &self.request_entry_path(request),
                     header.as_bytes(),
                     &response.body,
                 )
                 .is_err()
                 {
-                    self.warn(url, "write");
+                    self.warn(request, "write");
                 }
             } else {
                 // A successful response with unrepresentable metadata must not
                 // leave an earlier body available as if it were still current.
-                self.remove(url);
+                self.remove(request);
             }
         } else {
-            self.remove(url);
+            self.remove(request);
         }
         self.last_provenance = crate::sites::provenance(url, &response).ok();
         Ok(response)
     }
-    fn read(&self, url: &str, decoded_cap: usize) -> Option<(Metadata, Vec<u8>)> {
-        let mut file = disk::read(&self.workspace, &self.entry_path(url)).ok()?;
+    fn read(&self, request: &ReadRequest, decoded_cap: usize) -> Option<(Metadata, Vec<u8>)> {
+        let mut file = disk::read(&self.workspace, &self.request_entry_path(request)).ok()?;
         let mut length = [0; 4];
         file.read_exact(&mut length).ok()?;
         let length = u32::from_le_bytes(length) as usize;
@@ -205,7 +234,10 @@ impl CachedDispatcher {
         let mut header = vec![0; length];
         file.read_exact(&mut header).ok()?;
         let meta = Metadata::parse(std::str::from_utf8(&header).ok()?)?;
-        if meta.url != url || meta.body_len > decoded_cap {
+        if meta.url != request.url
+            || meta.request_body_sha256 != request.body_sha256()
+            || meta.body_len > decoded_cap
+        {
             return None;
         }
         let mut body = vec![0; meta.body_len];
@@ -223,6 +255,7 @@ impl CachedDispatcher {
 #[derive(Debug)]
 struct Metadata {
     url: String,
+    request_body_sha256: Option<String>,
     final_url: String,
     stored_at: u64,
     etag: Option<String>,
@@ -267,6 +300,7 @@ impl Metadata {
         }
         Some(Self {
             url: text("url")?,
+            request_body_sha256: optional("request_body_sha256")?,
             final_url: text("final_url")?,
             stored_at: number("stored_at")?,
             etag: optional("etag")?,
@@ -286,6 +320,9 @@ impl Metadata {
             ("body_sha256", self.body_sha256.as_str()),
         ] {
             doc[name] = value(text);
+        }
+        if let Some(hash) = &self.request_body_sha256 {
+            doc["request_body_sha256"] = value(hash.as_str());
         }
         doc["stored_at"] = value(i64::try_from(self.stored_at).ok()?);
         doc["body_len"] = value(i64::try_from(self.body_len).ok()?);
@@ -310,7 +347,7 @@ impl Metadata {
         let rendered = doc.to_string();
         (rendered.len() <= HEADER_CAP).then_some(rendered)
     }
-    fn matches_request(&self) -> bool {
+    fn matches_request(&self, post_body_len: Option<usize>) -> bool {
         self.vary.iter().all(|(name, expected)| {
             *expected
                 == request_value(
@@ -318,6 +355,7 @@ impl Metadata {
                     &self.final_url,
                     self.etag.as_deref(),
                     self.last_modified.as_deref(),
+                    post_body_len,
                 )
         })
     }
@@ -334,7 +372,12 @@ impl Metadata {
         }
         headers
     }
-    fn merge(&mut self, headers: &HeaderMap, conditional: Option<&Conditional>) -> bool {
+    fn merge(
+        &mut self,
+        headers: &HeaderMap,
+        conditional: Option<&Conditional>,
+        post_body_len: Option<usize>,
+    ) -> bool {
         for (name, target) in [
             ("etag", &mut self.etag),
             ("last-modified", &mut self.last_modified),
@@ -373,6 +416,7 @@ impl Metadata {
                 &self.final_url,
                 conditional.and_then(|c| c.etag.as_deref()),
                 conditional.and_then(|c| c.last_modified.as_deref()),
+                post_body_len,
             );
         }
         !headers.get_all("cache-control").iter().any(|field| {
@@ -395,10 +439,13 @@ fn request_value(
     final_url: &str,
     etag: Option<&str>,
     last_modified: Option<&str>,
+    post_body_len: Option<usize>,
 ) -> Option<String> {
     match name {
         "host" => Url::parse(final_url).ok()?.host_str().map(str::to_owned),
         "user-agent" => Some(concat!("cpforge/", env!("CARGO_PKG_VERSION")).to_owned()),
+        "content-type" if post_body_len.is_some() => Some("application/json".into()),
+        "content-length" => post_body_len.map(|length| length.to_string()),
         "accept" => Some("text/html".to_owned()),
         "accept-encoding" => Some("gzip".to_owned()),
         "if-none-match" => etag.map(str::to_owned),

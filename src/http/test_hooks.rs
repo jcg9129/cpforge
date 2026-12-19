@@ -67,6 +67,8 @@ impl Diagnostics {
 /// intentionally corrupt gzip passes through the production content decoder.
 #[derive(Clone, Debug)]
 pub struct Exchange {
+    pub method: reqwest::Method,
+    pub request_body: Vec<u8>,
     pub url: String,
     pub conditional: bool,
     pub status: u16,
@@ -101,9 +103,10 @@ impl Replay {
         }
         if let Some(next) = state.exchanges.front() {
             return Err(format!(
-                "unconsumed replay exchanges: exchange {} of {}: GET {} (conditional={}, status={}); {} remaining, dispatcher wire_requests={wire_requests}",
+                "unconsumed replay exchanges: exchange {} of {}: {} {} (conditional={}, status={}); {} remaining, dispatcher wire_requests={wire_requests}",
                 state.consumed + 1,
                 state.expected,
+                next.method,
                 next.url,
                 next.conditional,
                 next.status,
@@ -143,8 +146,23 @@ impl Replay {
                 request.url(),
             )),
             Some(exchange) => {
-                let reason = if request.method() != reqwest::Method::GET {
+                let reason = if request.method() != exchange.method {
                     Some("replay method")
+                } else if request
+                    .body()
+                    .and_then(reqwest::Body::as_bytes)
+                    .unwrap_or_default()
+                    != exchange.request_body
+                {
+                    Some("replay request body")
+                } else if exchange.method == reqwest::Method::POST
+                    && request
+                        .headers()
+                        .get(header::CONTENT_TYPE)
+                        .map(|v| v.as_bytes())
+                        != Some(b"application/json".as_slice())
+                {
+                    Some("replay content type")
                 } else if request.url().as_str() != exchange.url {
                     Some("replay URL/order")
                 } else if conditional != exchange.conditional {
@@ -154,9 +172,10 @@ impl Replay {
                 };
                 reason.map(|reason| {
                     format!(
-                        "{reason} at exchange {} of {}: expected GET {} (conditional={}, status={}), got {} {} (conditional={conditional})",
+                        "{reason} at exchange {} of {}: expected {} {} (conditional={}, status={}), got {} {} (conditional={conditional})",
                         state.consumed + 1,
                         state.expected,
+                        exchange.method,
                         exchange.url,
                         exchange.conditional,
                         exchange.status,
@@ -224,6 +243,7 @@ impl Transport {
                     ("acm.timus.ru", address),
                     ("projecteuler.net", address),
                     ("qoj.ac", address),
+                    ("api.loj.ac", address),
                     ("judgeapi.u-aizu.ac.jp", address),
                     ("judgedat.u-aizu.ac.jp", address),
                     ("v3.api.judge.yosupo.jp", address),
@@ -296,6 +316,7 @@ impl Transport {
                         | "acm.timus.ru"
                         | "projecteuler.net"
                         | "qoj.ac"
+                        | "api.loj.ac"
                         | "judgeapi.u-aizu.ac.jp"
                         | "judgedat.u-aizu.ac.jp"
                         | "v3.api.judge.yosupo.jp"
@@ -364,6 +385,8 @@ pub(crate) fn invocation(
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct WireExchange {
+        method: Option<String>,
+        request_body: Option<String>,
         url: String,
         conditional: bool,
         status: u16,
@@ -391,6 +414,9 @@ pub(crate) fn invocation(
             );
         }
         exchanges.push(Exchange {
+            method: reqwest::Method::from_bytes(e.method.as_deref().unwrap_or("GET").as_bytes())
+                .map_err(|_| invalid("invalid request method".into()))?,
+            request_body: e.request_body.unwrap_or_default().into_bytes(),
             url: e.url,
             conditional: e.conditional,
             status: e.status,
@@ -464,6 +490,8 @@ mod tests {
 
     fn exchange() -> Exchange {
         Exchange {
+            method: reqwest::Method::GET,
+            request_body: Vec::new(),
             url: "https://cses.fi/task/1".into(),
             conditional: false,
             status: 200,
@@ -493,6 +521,71 @@ mod tests {
         // Retrying cannot replace the evidence for the first mismatch.
         assert!(replay.execute(request("https://cses.fi/task/1")).is_err());
         assert_eq!(replay.finish(2).unwrap_err(), error);
+    }
+    #[test]
+    fn post_replay_requires_exact_method_body_and_content_type() {
+        let doc: toml_edit::DocumentMut =
+            include_str!("../../tests/fixtures/sites/loj/ordinary/case.toml")
+                .parse()
+                .unwrap();
+        let expected = doc["exchange"]
+            .as_array_of_tables()
+            .unwrap()
+            .get(0)
+            .unwrap();
+        let body = expected["request_body"].as_str().unwrap();
+        let url = expected["url"].as_str().unwrap();
+        for (method, sent, content_type, reason) in [
+            (
+                reqwest::Method::GET,
+                body.to_owned(),
+                "application/json",
+                "replay method",
+            ),
+            (
+                reqwest::Method::POST,
+                String::new(),
+                "application/json",
+                "replay request body",
+            ),
+            (
+                reqwest::Method::POST,
+                body.replace("true", "false"),
+                "application/json",
+                "replay request body",
+            ),
+            (
+                reqwest::Method::POST,
+                body.replace("1,", "2,"),
+                "application/json",
+                "replay request body",
+            ),
+            (
+                reqwest::Method::POST,
+                format!("{body} "),
+                "application/json",
+                "replay request body",
+            ),
+            (
+                reqwest::Method::POST,
+                body.to_owned(),
+                "text/plain",
+                "replay content type",
+            ),
+        ] {
+            let mut exchange = exchange();
+            exchange.method = reqwest::Method::POST;
+            exchange.url = url.into();
+            exchange.request_body = body.as_bytes().to_vec();
+            let replay = Replay::new(vec![exchange]);
+            let mut request = Request::new(method, reqwest::Url::parse(url).unwrap());
+            *request.body_mut() = Some(sent.into());
+            request
+                .headers_mut()
+                .insert(header::CONTENT_TYPE, content_type.parse().unwrap());
+            assert!(replay.execute(request).is_err());
+            assert!(replay.finish(1).unwrap_err().contains(reason));
+        }
     }
     #[test]
     fn wrong_conditionals_fail() {

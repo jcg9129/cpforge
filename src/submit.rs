@@ -505,6 +505,10 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://projecteuler.net/problem={task}"));
     }
+    if site == "loj" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!("https://loj.ac/p/{task}/submit"));
+    }
     if site == "qoj" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://qoj.ac/problem/{task}"));

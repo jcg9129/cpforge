@@ -24,6 +24,7 @@ const TIME: &str = "2026-11-23T10:15:00Z";
 mod aoj;
 mod connections;
 mod librarychecker;
+mod loj;
 mod qoj;
 mod refetch;
 mod selection;
@@ -95,6 +96,19 @@ fn fixture(site: &str, name: &str) -> (DocumentMut, Exchange) {
         );
     }
     let exchange = Exchange {
+        method: reqwest::Method::from_bytes(
+            e.get("method")
+                .and_then(Item::as_str)
+                .unwrap_or("GET")
+                .as_bytes(),
+        )
+        .unwrap(),
+        request_body: e
+            .get("request_body")
+            .and_then(Item::as_str)
+            .unwrap_or("")
+            .as_bytes()
+            .to_vec(),
         url: e["url"].as_str().unwrap().into(),
         conditional: e["conditional"].as_bool().unwrap(),
         status: e["status"].as_integer().unwrap() as u16,

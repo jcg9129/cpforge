@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "displayId": 1,
+    "type": "Traditional"
+  },
+  "samples": [
+    {
+      "inputData": "1 2",
+      "outputData": "3"
+    }
+  ]
+}

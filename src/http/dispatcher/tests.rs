@@ -191,6 +191,8 @@ async fn replay_receives_and_decodes_after_the_attempt_deadline() {
         // several chunks so both receive and incremental decoding are covered.
         let body = vec![b'x'; super::super::body::WIRE_STEP * 2 + 1];
         let replay = Replay::new(vec![Exchange {
+            method: reqwest::Method::GET,
+            request_body: Vec::new(),
             url: "https://cses.fi/task/1".into(),
             conditional: false,
             status: 200,

@@ -1,0 +1,279 @@
+{
+  "meta": {
+    "displayId": 1,
+    "type": "Traditional"
+  },
+  "localizedContentsOfLocale": {
+    "title": " Synthetic   Sum ",
+    "contentSections": []
+  },
+  "judgeInfo": {
+    "timeLimit": 2000,
+    "memoryLimit": 512,
+    "checker": {
+      "type": "lines"
+    }
+  },
+  "samples": [
+    {
+      "inputData": "0",
+      "outputData": "10"
+    },
+    {
+      "inputData": "1",
+      "outputData": "11"
+    },
+    {
+      "inputData": "2",
+      "outputData": "12"
+    },
+    {
+      "inputData": "3",
+      "outputData": "13"
+    },
+    {
+      "inputData": "4",
+      "outputData": "14"
+    },
+    {
+      "inputData": "5",
+      "outputData": "15"
+    },
+    {
+      "inputData": "6",
+      "outputData": "16"
+    },
+    {
+      "inputData": "7",
+      "outputData": "17"
+    },
+    {
+      "inputData": "8",
+      "outputData": "18"
+    },
+    {
+      "inputData": "9",
+      "outputData": "19"
+    },
+    {
+      "inputData": "10",
+      "outputData": "20"
+    },
+    {
+      "inputData": "11",
+      "outputData": "21"
+    },
+    {
+      "inputData": "12",
+      "outputData": "22"
+    },
+    {
+      "inputData": "13",
+      "outputData": "23"
+    },
+    {
+      "inputData": "14",
+      "outputData": "24"
+    },
+    {
+      "inputData": "15",
+      "outputData": "25"
+    },
+    {
+      "inputData": "16",
+      "outputData": "26"
+    },
+    {
+      "inputData": "17",
+      "outputData": "27"
+    },
+    {
+      "inputData": "18",
+      "outputData": "28"
+    },
+    {
+      "inputData": "19",
+      "outputData": "29"
+    },
+    {
+      "inputData": "20",
+      "outputData": "30"
+    },
+    {
+      "inputData": "21",
+      "outputData": "31"
+    },
+    {
+      "inputData": "22",
+      "outputData": "32"
+    },
+    {
+      "inputData": "23",
+      "outputData": "33"
+    },
+    {
+      "inputData": "24",
+      "outputData": "34"
+    },
+    {
+      "inputData": "25",
+      "outputData": "35"
+    },
+    {
+      "inputData": "26",
+      "outputData": "36"
+    },
+    {
+      "inputData": "27",
+      "outputData": "37"
+    },
+    {
+      "inputData": "28",
+      "outputData": "38"
+    },
+    {
+      "inputData": "29",
+      "outputData": "39"
+    },
+    {
+      "inputData": "30",
+      "outputData": "40"
+    },
+    {
+      "inputData": "31",
+      "outputData": "41"
+    },
+    {
+      "inputData": "32",
+      "outputData": "42"
+    },
+    {
+      "inputData": "33",
+      "outputData": "43"
+    },
+    {
+      "inputData": "34",
+      "outputData": "44"
+    },
+    {
+      "inputData": "35",
+      "outputData": "45"
+    },
+    {
+      "inputData": "36",
+      "outputData": "46"
+    },
+    {
+      "inputData": "37",
+      "outputData": "47"
+    },
+    {
+      "inputData": "38",
+      "outputData": "48"
+    },
+    {
+      "inputData": "39",
+      "outputData": "49"
+    },
+    {
+      "inputData": "40",
+      "outputData": "50"
+    },
+    {
+      "inputData": "41",
+      "outputData": "51"
+    },
+    {
+      "inputData": "42",
+      "outputData": "52"
+    },
+    {
+      "inputData": "43",
+      "outputData": "53"
+    },
+    {
+      "inputData": "44",
+      "outputData": "54"
+    },
+    {
+      "inputData": "45",
+      "outputData": "55"
+    },
+    {
+      "inputData": "46",
+      "outputData": "56"
+    },
+    {
+      "inputData": "47",
+      "outputData": "57"
+    },
+    {
+      "inputData": "48",
+      "outputData": "58"
+    },
+    {
+      "inputData": "49",
+      "outputData": "59"
+    },
+    {
+      "inputData": "50",
+      "outputData": "60"
+    },
+    {
+      "inputData": "51",
+      "outputData": "61"
+    },
+    {
+      "inputData": "52",
+      "outputData": "62"
+    },
+    {
+      "inputData": "53",
+      "outputData": "63"
+    },
+    {
+      "inputData": "54",
+      "outputData": "64"
+    },
+    {
+      "inputData": "55",
+      "outputData": "65"
+    },
+    {
+      "inputData": "56",
+      "outputData": "66"
+    },
+    {
+      "inputData": "57",
+      "outputData": "67"
+    },
+    {
+      "inputData": "58",
+      "outputData": "68"
+    },
+    {
+      "inputData": "59",
+      "outputData": "69"
+    },
+    {
+      "inputData": "60",
+      "outputData": "70"
+    },
+    {
+      "inputData": "61",
+      "outputData": "71"
+    },
+    {
+      "inputData": "62",
+      "outputData": "72"
+    },
+    {
+      "inputData": "63",
+      "outputData": "73"
+    },
+    {
+      "inputData": "64",
+      "outputData": "74"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "displayId": 1,
+    "type": "Traditional"
+  },
+  "localizedContentsOfLocale": {
+    "title": " Synthetic   Sum ",
+    "contentSections": []
+  },
+  "judgeInfo": {
+    "timeLimit": 2000,
+    "memoryLimit": 512,
+    "checker": {
+      "type": "lines"
+    }
+  },
+  "samples": null
+}
