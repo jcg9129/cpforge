@@ -53,7 +53,8 @@ Also implemented:
   sections and public numbered contests), and Codeforces (best-effort public
   HTML problems, contests and gyms; no cookies or API; manual fallback),
   Kattis (`open.kattis.com` problems from statement HTML),
-  and yukicoder (`yukicoder.me` numbered problems and contests),
+  yukicoder (`yukicoder.me` numbered problems and contests),
+  and Library Checker (official REST API and public bucket),
   with offline HTTP caching, JSON
   output, history and status. Per-host request spacing and cooldowns are shared across `cpf`
   processes. Refetching never modifies or deletes a test file: an edited

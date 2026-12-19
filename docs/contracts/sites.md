@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis and yukicoder adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder and Library Checker adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -35,8 +35,9 @@ configurable) unless this contract names a configuration key.
 - **Capabilities per response** (design §7). Availability of each field,
   the statement language and the kind are decided for each response, never
   assumed for a site.
-- **No attachments** in this version: an adapter result carries none, and no
-  interactor, checker, image or archive is downloaded.
+- **Assets**: Library Checker alone downloads its versioned public `checker.cpp`
+  (§8.10). Other attachments, interactors, images and archives are never downloaded.
+  A checker source is only a file; fetch never configures a judging role.
 
 ## 2. Client and dependencies
 
@@ -288,7 +289,8 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com` and `yukicoder.me` 2 s, `cses.fi` 1 s, measured from the
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`,
+  `v3.api.judge.yosupo.jp` and `storage.googleapis.com` 2 s, `cses.fi` 1 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
   per host across every cpf process of the user that resolves the same
   permit directory.
@@ -431,7 +433,7 @@ most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder, Codeforces, Kattis and yukicoder 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
+AtCoder, Codeforces, Kattis, yukicoder and both Library Checker wire hosts 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
@@ -540,6 +542,9 @@ is never a CLI problem reference (storage §5.7).
 
 ## 7. Canonical sample bytes
 
+Library Checker (§8.10) uses exact response bytes with SHA-256 integrity
+checks; the HTML transformations below apply to the HTML adapters only.
+
 The bytes the adapter hands to storage §5.8.1 for each sample input and
 answer, published unchanged by fetch and read unchanged by comparators
 (compare spec §1.2). Applied in this order:
@@ -600,10 +605,15 @@ answer, published unchanged by fetch and read unchanged by comparators
   `status`, `body_sha256`, `from_cache`), **warnings** (§8.2) and
   **availability** of `title`, `kind`, `limits.time_ms`,
   `limits.memory_bytes`. A field that cannot be parsed is unavailable and
-  gives a warning; it never fails the fetch. A `title` over 1024 bytes is
+  gives a warning; it never fails the fetch, except required REST metadata
+  members (§8.10). A field the site does not publish is unavailable without
+  a warning. A `title` over 1024 bytes is
   unavailable.
-- `fetch_problem` issues exactly one logical request (the task page); an
-  enumeration exactly one (the list page).
+- `fetch_problem` issues exactly one logical request (the task page), except
+  Library Checker (§8.10), which uses 3 + 2N logical requests. An enumeration
+  issues exactly one (the list page). Library Checker provenance describes
+  the metadata API response; every asset has its own cache entry.
+  Its API/bucket identity checks replace page resolution and HTML markers.
 - **Identity of the page**: the response's `final_url` must resolve to the
   requested identity (task) or the requested contest or list (enumeration),
   online and from the cache; redirects are limited accordingly (§3.2).
@@ -1007,6 +1017,66 @@ answer, published unchanged by fetch and read unchanged by comparators
   Use the shared `Contest` membership, refetch, offline, status, fsck and
   selection machinery. The 50-member selection bound is unchanged;
   `--only` can reduce a larger contest before any member request.
+
+### 8.10 Library Checker
+
+- Token `librarychecker`. Only `https://judge.yosupo.jp/problem/<name>`
+  resolves, normalizing HTTP to HTTPS and dropping a trailing slash, query
+  and fragment. Names match `[a-z0-9][a-z0-9_]{0,47}` without changing spelling.
+  Identity `librarychecker:<name>`, key `librarychecker-<name>`, site layout
+  `problems/librarychecker/<name>`. Every other path is `unsupported`
+  before requests. No contests, bulk selection or submit URL.
+- The frontend host is never requested. Wire hosts are exactly
+  `v3.api.judge.yosupo.jp` and `storage.googleapis.com`; the latter is
+  restricted to `/v2-prod-library-checker-data-public/`. Each has its own
+  permit/cooldown, spacing 2 s, concurrency 1. Redirects are never followed:
+  3xx fails with `network{redirect}` or the shared protocol/status rule;
+  conditional 304 uses the shared cache rule. A 403 is shared `challenge`.
+- First GET `https://v3.api.judge.yosupo.jp/problems/<name>`. A 404
+  (including plain `problem not found` without Content-Type) is `not_found`.
+  A 200 must contain a UTF-8 JSON object: string `title`, numeric
+  `time_limit` in seconds, and `overall_version` / `testcases_version`,
+  each 64 lowercase hexadecimal digits. Ignore other members. Invalid JSON,
+  missing/mistyped required members or invalid versions gives
+  `parser_failure{metadata}`. Content-Type may be absent; if present,
+  it must be JSON or text. Collapse title whitespace; empty or over 1024
+  bytes gives `title_unparsed`. Convert seconds to positive whole ms
+  (2 → 2000, 0.5 → 500); otherwise `limits_unparsed{time_ms}`.
+  Memory is unpublished and unavailable without warning. Kind is `batch`.
+- Let B = `https://storage.googleapis.com/v2-prod-library-checker-data-public`.
+  Next GET `B/v4/files/<name>/<overall_version>/<name>/hash.json`, a JSON
+  object mapping file names to SHA-256 hex digests. Select
+  `example_<NN>.in` and `example_<NN>.out` (two or more decimal digits),
+  paired by the exact digits, ordered numerically by NN (spelling breaks
+  numeric ties), ordinals from 1. Ignore other keys. Missing partners,
+  invalid example digests, non-object/invalid JSON or more than 64 examples
+  gives `parser_failure{pairing}`. Zero examples gives `no_samples`.
+- For each pair, GET
+  `B/v4/examples/<name>/<testcases_version>/in/example_<NN>.in`, then
+  `.../out/example_<NN>.out`. Use bodies exactly, including absent final
+  LF, CR and empty bytes; ignore Content-Type. Verify each SHA-256 against
+  hash.json. Mismatch or example 404 gives `parser_failure{integrity}`.
+  No samples or checker are published on any such failure.
+- Finally GET `B/v4/files/<name>/<overall_version>/<name>/checker.cpp`.
+  A 404, body over 1 MiB (within the shared transport cap), or invalid UTF-8
+  gives warning `checker_unavailable` and still permits committing samples.
+  Shared transport-cap failures remain network failures. Any request's
+  `network`, `rate_limited` or `challenge` fails the whole problem.
+  Every request uses the shared dispatcher, 200-wire-request budget,
+  response cache and offline rules; offline needs every logical response
+  cached, including the checker request. Negative 404 responses are not cached.
+- Checker publication/refetch is storage §5.8.14, in the sample transaction.
+  Never write `[check]`. Successful publication or keeping a checker reports
+  `checker = "checker.cpp"` in the problem's JSON object and prints this
+  exact human text (also on an unchanged refetch with a checker):
+
+  ```text
+  checker.cpp downloaded (testlib). To use it, add to problem.toml:
+  [check]
+  kind = "checker"
+  checker = { sources = ["checker.cpp"], support_files = ["testlib.h"], language = "cpp", profile = "testlib" }
+  and put your testlib.h next to it.
+  ```
 
 ## 9. Fixtures
 
@@ -1590,7 +1660,7 @@ exactly 1 request. The problem-level and selection-level assertions of
 
 - `SI-10.01` Workflow `live-smoke.yml`: weekly schedule and manual dispatch,
   concurrency group `live-smoke` (no parallel runs), never a required check.
-- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis and yukicoder (four hosts, each with ≥ 1 sample)
+- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder and Library Checker (six wire hosts, each problem with ≥ 1 sample)
   into a fresh workspace and permit directory, with the transport log
   (`CPF_HTTP_LOG`, one JSON line per wire request: time, host, path,
   status, wire bytes, connection attempts, hop or retry; never bodies).
@@ -1673,6 +1743,27 @@ exact wire counts and repeats every successful parse offline.
 | SI-13.14 | contest 10 000 / 10 001; shared invocation budget | accept bound / too_many; exhausted members get budget outcomes |
 | SI-13.15 | submit URL | canonical `/problems/no/<n>/submit` from validated identity |
 
+### 10.14 Library Checker
+
+The synthetic corpus is `tests/fixtures/sites/librarychecker/`, written from scratch.
+
+- `SI-14.01`: ordinary two-example fetch, 7 ordered requests on two hosts,
+  exact bytes including CR, extra LF and a body without final LF; decimal
+  time, missing Content-Type, unavailable memory without warning.
+- `SI-14.02`: zero and 65 examples, either missing partner, invalid hashes,
+  integrity mismatch and example 404; failures publish nothing.
+- `SI-14.03`: API 404 costs one request; malformed JSON, missing member
+  and bad version give metadata failures; bucket 403/429/503 use shared rows.
+- `SI-14.04`: checker 404, over 1 MiB and invalid UTF-8 warn and commit;
+  no checker is configured. Redirects are never followed.
+- `SI-14.05`: offline all cached succeeds without requests; one missing
+  cache entry gives offline_miss; invocation budget counts 3 + 2N.
+- `SI-14.06`: unsupported URLs cost zero requests; name and key bounds,
+  both layout directions, status/fsck and the CLI replay path.
+- `SI-14.07`: identical checker unchanged, changed upstream replaces
+  owned bytes, user edits are kept with checker_kept_edited, and existing
+  [check] bytes remain unchanged. Human snippet and JSON checker path match.
+
 ## 11. Amendments to other documents
 
 Applied in the configuration contract (§11.1 rows, config §1.1), the
@@ -1697,7 +1788,8 @@ latter belong to the design ratification).
   `document = "fetch"`, `selection` (`kind`, `identity`, `url`, member count),
   `problems[]` (`identity`, storage status `outcome`, `failure` with
   `class`, `reason`, `http_status`, `retry_at` when present, `provenance`
-  of §8.1, `warnings`, the storage findings, `txn`), `network`
+  of §8.1, `warnings`, the storage findings, `txn`, and optional
+  `checker = "checker.cpp"` for Library Checker), `network`
   (`wire_requests`, `connection_attempts`, `redirects`, `retries`,
   `revalidated`, `offline`,
   `elapsed_ms`, `budget_requests = 200`, `budget_seconds = 900`).
@@ -1706,7 +1798,7 @@ latter belong to the design ratification).
 
 - Storage §3: `.cpforge/cache/http/` is the disposable HTTP cache of §6
   (within the reserved `cache/` tree).
-- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8 and §8.9.
+- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8, §8.9 and §8.10.
 - Storage §5.8.10 (optional, proposed): a `page_sha256` field in
   `[history]` would make the raw-response hash durable (design §6.3
   "raw response provenance kept separately"); without it the hash is in

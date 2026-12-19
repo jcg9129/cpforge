@@ -31,6 +31,7 @@ pub struct ParsedProblem {
     pub time_ms: Option<i64>,
     pub memory_bytes: Option<i64>,
     pub samples: Vec<[Vec<u8>; 2]>,
+    pub checker: Option<Vec<u8>>,
     pub fetched_at: String,
 }
 
@@ -41,6 +42,8 @@ pub struct Outcome {
     pub txn: Option<String>,
     pub findings: Vec<String>,
     pub warnings: Vec<String>,
+    /// A successful attempt published or kept the fixed checker.cpp path.
+    pub checker: bool,
     status_attempted: bool,
 }
 
@@ -118,9 +121,25 @@ fn file_state(path: &Path) -> String {
     }
 }
 fn test_path(problem: &Path, path: &str) -> PathBuf {
+    if path == "checker.cpp" {
+        return problem.join("checker.cpp");
+    }
     problem
         .join("tests")
         .join(path.strip_prefix("tests/").expect("checked test path"))
+}
+fn checker_state(path: &Path) -> String {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => "missing".into(),
+        _ => {
+            let state = file_state(path);
+            if state == "missing" {
+                "occupied".into()
+            } else {
+                state
+            }
+        }
+    }
 }
 fn doc(bytes: &[u8]) -> Result<DocumentMut> {
     std::str::from_utf8(bytes)
@@ -155,6 +174,7 @@ struct Bases {
     problem: String,
     catalog: String,
     entries: BTreeMap<String, [String; 2]>,
+    checker: Option<String>,
 }
 impl Bases {
     fn read(guard: &WorkspaceGuard<'_>, name: &Identifier, identity: &str) -> Result<Self> {
@@ -202,12 +222,18 @@ impl Bases {
             problem: problem.as_deref().map_or_else(|| "absent".into(), digest),
             catalog: bytes.as_deref().map_or_else(|| "absent".into(), digest),
             entries,
+            checker: identity
+                .starts_with("librarychecker:")
+                .then(|| checker_state(&directory.join("checker.cpp"))),
         })
     }
     fn table(&self) -> Table {
         let mut base = Table::new();
         base["problem"] = value(&self.problem);
         base["catalog"] = value(&self.catalog);
+        if let Some(checker) = &self.checker {
+            base["checker"] = value(checker);
+        }
         let mut entries = ArrayOfTables::new();
         for (id, [input, answer]) in &self.entries {
             let mut entry = Table::new();
@@ -337,6 +363,11 @@ impl Attempt {
                         .map_err(|e| e.to_string())?,
                 );
             }
+            if let Some(checker) = &parsed.checker {
+                self.area
+                    .write_checker(checker)
+                    .map_err(|e| e.to_string())?;
+            }
             storage::crash::point("fetch.downloaded");
             storage::crash::barrier("fetch.downloaded");
             Ok((parsed, hashes))
@@ -389,6 +420,9 @@ impl Attempt {
             status(&guard, &self.name, attempted_at, None, false, &mut outcome);
         }
         let released = self.area.release(&guard);
+        if !matches!(outcome.outcome.as_str(), "committed" | "unchanged") {
+            outcome.checker = false;
+        }
         drop(guard);
         match released {
             Ok(area) => match area.remove() {
@@ -414,6 +448,11 @@ impl Attempt {
     fn validate(&self, parsed: &ParsedProblem) -> Result<()> {
         if parsed.identity != self.identity
             || parsed.samples.len() > 64
+            || parsed.checker.as_ref().is_some_and(|bytes| {
+                !parsed.identity.starts_with("librarychecker:")
+                    || bytes.len() > 1 << 20
+                    || std::str::from_utf8(bytes).is_err()
+            })
             || parsed.url.is_empty()
             || parsed.url.len() > 2048
             || !super::time(&parsed.fetched_at)
@@ -535,6 +574,13 @@ impl Attempt {
         out: &mut Outcome,
     ) -> Result<()> {
         let planned = &journal.planned[index];
+        if planned.path == "checker.cpp" {
+            #[cfg(feature = "storage-test-hooks")]
+            let test_guard = guard.fetch_test_step(&format!("publish#{}", index + 1));
+            #[cfg(feature = "storage-test-hooks")]
+            let guard = &test_guard;
+            return self.publish_checker(guard, journal, index, out);
+        }
         let table = journal.document["planned"]
             .as_array_of_tables()
             .expect("checked plan")
@@ -618,6 +664,65 @@ impl Attempt {
             }
         })?;
         out.publication(published);
+        Ok(())
+    }
+
+    fn publish_checker(
+        &self,
+        guard: &WorkspaceGuard<'_>,
+        journal: &Journal,
+        index: usize,
+        out: &mut Outcome,
+    ) -> Result<()> {
+        let target =
+            crate::workspace::layout::by_key(guard.root(), "problems", self.name.as_str())?
+                .join("checker.cpp");
+        let bytes = fs::read(self.area.path().join("checker.cpp")).map_err(|e| e.to_string())?;
+        let checker = &journal.document["checker"];
+        if digest(&bytes) != checker["sha256"].as_str().expect("checked checker digest") {
+            return Err("hash mismatch".to_owned().into());
+        }
+        let base = checker["base"].as_str().expect("checker base");
+        let result = if base == "missing" {
+            storage::publish::publish_reader_checked(
+                guard,
+                &target,
+                &mut bytes.as_slice(),
+                false,
+                None,
+                || {
+                    storage::crash::barrier(&format!("fetch.before_publish#{}", index + 1));
+                    storage::crash::point("fetch.before_publish");
+                    // Like sample publication, check collision keys after the
+                    // temporary file is written, immediately before rename.
+                    let parent = target.parent().expect("problem directory");
+                    for entry in
+                        fs::read_dir(parent).map_err(|e| storage::StorageError::io(parent, e))?
+                    {
+                        let entry = entry.map_err(|e| storage::StorageError::io(parent, e))?;
+                        if crate::names::collides_with_native("checker.cpp", &entry.file_name()) {
+                            return Err(storage::StorageError::new(ErrorKind::Exists {
+                                path: target.clone(),
+                            }));
+                        }
+                    }
+                    Ok(())
+                },
+            )?
+        } else {
+            storage::atomic_replace(guard, &target, &bytes, || {
+                storage::crash::barrier(&format!("fetch.before_publish#{}", index + 1));
+                storage::crash::point("fetch.before_publish");
+                if file_state(&target) == base {
+                    Ok(())
+                } else {
+                    Err(Conflict {
+                        path: target.clone(),
+                    })
+                }
+            })?
+        };
+        out.publication(result);
         Ok(())
     }
 }
@@ -735,6 +840,17 @@ fn publish_creation(
             write(&path, bytes)?;
         }
         guard.create_dir_all(stage.join("tests"))?;
+        if journal.document.get("checker").is_some() {
+            let bytes = fs::read(area.path().join("checker.cpp")).map_err(|e| e.to_string())?;
+            if digest(&bytes)
+                != journal.document["checker"]["sha256"]
+                    .as_str()
+                    .expect("checker digest")
+            {
+                return Err("hash mismatch".to_owned().into());
+            }
+            write(&stage.join("checker.cpp"), &bytes)?;
+        }
         for planned in journal
             .document
             .get("planned")
@@ -970,7 +1086,7 @@ fn commit_catalog(
                 }
             }
             for file in &journal.planned {
-                if file.role == "registered"
+                if matches!(file.role.as_str(), "registered" | "checker")
                     && file_state(&test_path(&directory, &file.path)) != file.sha256
                 {
                     return Err(fail());

@@ -1,4 +1,4 @@
-//! Pure HTML and sample extraction shared by site adapters.
+//! Site adapters for statement HTML and versioned public REST assets.
 //!
 //! Parse the entire response with [`Document::parse`] before recognizing a page
 //! or selecting samples. A missing sample is an adapter pairing decision; an
@@ -10,6 +10,7 @@ pub mod codeforces;
 pub mod cses;
 pub mod dom;
 pub mod kattis;
+pub mod librarychecker;
 mod sample;
 pub mod yukicoder;
 

@@ -1,0 +1,12 @@
+adapter = "librarychecker"
+input = "https://judge.yosupo.jp/problem/a_plus_b"
+selection = "problem"
+expect = {failure = "parser_failure", reason = "metadata"}
+
+[[exchange]]
+url = "https://v3.api.judge.yosupo.jp/problems/a_plus_b"
+conditional = false
+status = 200
+headers = []
+body = "body-0.bin"
+body_encoding = "identity"

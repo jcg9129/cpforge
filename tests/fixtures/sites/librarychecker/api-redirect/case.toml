@@ -1,0 +1,12 @@
+adapter = "librarychecker"
+input = "https://judge.yosupo.jp/problem/a_plus_b"
+selection = "problem"
+expect = {failure = "network", reason = "redirect"}
+
+[[exchange]]
+url = "https://v3.api.judge.yosupo.jp/problems/a_plus_b"
+conditional = false
+status = 302
+headers = [["Location", "https://v3.api.judge.yosupo.jp/problems/a_plus_b"]]
+body = "body-0.bin"
+body_encoding = "identity"

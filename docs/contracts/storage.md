@@ -173,7 +173,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `librarychecker`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -188,6 +188,10 @@ native error, never treated as success.
   match `[1-9][0-9]{0,5}`. `yukicoder:123` has key `yukicoder-123`,
   problem site location `problems/yukicoder/123` and contest site location
   `contests/yukicoder/123` when used as a contest identity.
+  Library Checker problem natives match `[a-z0-9][a-z0-9_]{0,47}`;
+  `librarychecker:<name>` has key `librarychecker-<name>` (at most 63 bytes)
+  and site location `problems/librarychecker/<name>`. No contest grammar.
+
   For example `codeforces:1950-a` has key `codeforces-1950-a` and
   site location `problems/codeforces/1950-a`; `codeforces:gym100001`
   has key `codeforces-gym100001` and site location
@@ -1063,7 +1067,7 @@ There are no generation directories.
   ≤ 2^53), each either **available** or **unavailable** in this response;
   `samples`: an ordered list of 0–64 pairs `(input, answer)` of canonical
   bytes, both always present (either may be empty); `fetched_at` (response
-  time). The **ordinal** of a pair is its position, from 1.
+  time); optional Library Checker `checker` bytes (UTF-8, ≤ 1 MiB). The **ordinal** of a pair is its position, from 1.
 - Zero samples are a result only for a page the adapter positively
   recognized; more than 64 pairs, or an identity other than the requested
   one, is an adapter failure. An adapter failure produces no parsed problem;
@@ -1085,7 +1089,7 @@ There are no generation directories.
   → refused, `selection_too_large{count}`. Both refusals happen before the
   first member transaction: no download area, no fetch record and no contest
   file is created. That the enumeration costs exactly one request and each
-  member one more, and the per-invocation budget (200 requests, 15 min), are
+  member one more (except Library Checker, sites §8.10), and the per-invocation budget (200 requests, 15 min), are
   sites-contract properties verified by the adapter tests (C4, C8); the
   parsed-result harness of §10 cannot observe requests.
 
@@ -1136,6 +1140,8 @@ There are no generation directories.
   - `[[planned]]`: `path`, `sha256`, `side` (`input` | `answer`),
     `ordinal`, `role` (`registered` | `unregistered-upstream`), in
     publication order;
+  - Library Checker also has the optional checker base and `[checker]`
+    publication intent of §5.8.14;
   - `[catalog]`: the new `upstream_samples` and `max_ordinal`, and
     `[[catalog.op]]` in application order, each naming an entry by its
     stable `id`: `add` (`input`, `answer`, `download`), `replace` (new
@@ -1167,7 +1173,8 @@ There are no generation directories.
   before the lock is released. A lease is created only there, so a lease
   found free is never taken again.
 - The owner writes the canonical sample bytes as `<k>.in` and `<k>.ans`
-  (`k` = ordinal), computing SHA-256 while writing. Nothing else writes in
+  (`k` = ordinal), computing SHA-256 while writing. Library Checker also
+  writes `checker.cpp` here (§5.8.14). Nothing else writes in
   the area. Nothing in it is synced: a crash discards it.
 - **Reclamation** is part of leftover recovery (§4.5): an entry named by a
   txn id is probed with an independently opened handle (§6.2 outcomes).
@@ -1493,7 +1500,8 @@ command; nothing else depends on it.
 - `txn-<txn>.toml`: `schema = 1`, `txn`, `identity`, `outcome` (`committed`,
   `rolled_back`, `conflict`, `failed`), `fetched_at`, `url`, `[[pair]]`
   (`ordinal`, `outcome` of §5.8.5) and `[[file]]` (`path`, `sha256`, `side`
-  `input` | `answer`, `ordinal`, `role`, optional `test`). It lists every
+  `input` | `answer`, `ordinal`, `role`, optional `test`), plus the
+  checker file shape and optional `checker_previous_txn` of §5.8.14. It lists every
   file the txn published (`registered`, `unregistered-upstream`,
   `unreferenced`) and every file whose entry it replaced (`superseded`,
   with the hash of the replaced `download`). Derived from the journal
@@ -1583,6 +1591,46 @@ catalog; nothing they select depends on a journal.
   record keys are user keys, §5.2); an upstream limit change edits only
   `problem.toml`.
 - A `ProblemSet` selection writes no membership and no contest directory.
+
+#### 5.8.14 Library Checker source publication
+
+Only the `librarychecker` adapter may return a downloaded `checker.cpp`.
+It is a problem-root file, never a test, never registered in `tests.toml`.
+It joins the sample transaction and uses its leased download area, durable
+journal, creation staging, commit marker, history, abort and recovery rules.
+Fetch never writes `[check]` or other user configuration.
+
+- Preparation snapshots the checker hash alongside sample bases. A missing
+  checker is `"missing"`. An existing non-regular entry is `"occupied"`
+  and is kept. A change between preparation and commit refuses the plan.
+- For a checker publication, journal `[base] checker` records that snapshot
+  and `[checker]` contains `base` (hash or `"missing"`) and `sha256`.
+  The checker is published after the planned sample pairs, before the catalog
+  marker; it counts as a planned file in recovery's present set. Creation
+  stages it beside `problem.toml` and publishes the directory no-clobber.
+- Initial publication is no-clobber with a collision-key check of the problem
+  root. Refetch with identical owned bytes writes nothing. Changed upstream
+  replaces the existing file atomically only when its current bytes equal
+  the recorded hash, rechecking that hash before replacement (§4.3).
+  All writes use the planned SHA-256; catalog commit rehashes the checker.
+- Ownership comes from checker history records linked by
+  `checker_previous_txn` (optional transaction id, never self), independent
+  of timestamps and directory enumeration order. Each checker publication
+  links to the preceding checker publication, including a recorded aborted
+  publication. The unique unreferenced tip supplies the current recorded
+  hash. Ambiguous history never establishes ownership. An edit back to
+  previously published bytes still differs from the current recorded hash.
+- A user file whose bytes differ from the current recorded hash, or with
+  no ownership record, is kept with `checker_kept_edited`; upstream bytes
+  are not written. The same applies to a non-regular occupied name.
+- History `[[file]]` for this asset has exactly `path = "checker.cpp"`,
+  `sha256`, `side = "checker"`, and `role = "checker"` on commit or
+  `"unreferenced"` on abort; no ordinal or test id. There is at most one
+  checker file in a history record, in addition to the existing test files
+  (total bound 257). Journal `[history]` carries this file and, when
+  applicable, `checker_previous_txn`. An abort records only actual matching
+  published bytes and drops the predecessor when no checker was published.
+  Status and fsck use this provenance as they do downloaded test files.
 
 ### 5.9 Organisation: tags, workflow status, notes, listing, search
 

@@ -1,4 +1,4 @@
-//! Adapter results and the single-request seam into the cached dispatcher.
+//! Adapter results and the shared cached-dispatcher entry points.
 use super::{Document, ParseFailure, atcoder, codeforces, cses, dom::Element, kattis, yukicoder};
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
@@ -75,6 +75,12 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         return yukicoder::resolve(&parts);
     }
     match (url.host_str(), parts.as_slice()) {
+        (Some("judge.yosupo.jp"), ["", "problem", name]) => problem(
+            "librarychecker",
+            name,
+            format!("https://judge.yosupo.jp/problem/{name}"),
+            None,
+        ),
         (Some("atcoder.jp"), ["", "contests", c, "tasks", t]) => {
             RemoteIdentity::parse(&format!("atcoder:{c}"))
                 .map_err(|_| fail("unsupported", "url"))?;
@@ -413,6 +419,9 @@ pub async fn fetch_problem(
     language: atcoder::Language,
     cancel: &CancelToken,
 ) -> Result<Fetched<Box<ParsedProblem>>, Failure> {
+    if reference.identity.site().as_str() == "librarychecker" {
+        return super::librarychecker::fetch(http, reference, cancel).await;
+    }
     let (doc, provenance) = page(http, &Page::Problem(reference), cancel).await?;
     let (mut parsed, warnings) = if reference.identity.site().as_str() == "atcoder" {
         atcoder::parse(&doc, reference, language)?
@@ -540,6 +549,7 @@ pub(crate) fn metadata(
         time_ms,
         memory_bytes,
         samples: Vec::new(),
+        checker: None,
         fetched_at: String::new(),
     })
 }

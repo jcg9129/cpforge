@@ -1,5 +1,7 @@
 //! Real binary, production dispatcher and transactions; every HTTP call is replayed.
 #![cfg(feature = "http-test-hooks")]
+#[path = "cli_fetch/librarychecker.rs"]
+mod librarychecker;
 #[allow(dead_code)]
 mod storage_support;
 use serde_json::{Value, json};

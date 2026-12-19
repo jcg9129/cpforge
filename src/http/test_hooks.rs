@@ -220,6 +220,8 @@ impl Transport {
                     ("codeforces.com", address),
                     ("open.kattis.com", address),
                     ("yukicoder.me", address),
+                    ("v3.api.judge.yosupo.jp", address),
+                    ("storage.googleapis.com", address),
                 ],
                 timing.duration(10_000),
             )?),
@@ -284,6 +286,8 @@ impl Transport {
                         | "codeforces.com"
                         | "open.kattis.com"
                         | "yukicoder.me"
+                        | "v3.api.judge.yosupo.jp"
+                        | "storage.googleapis.com"
                 )
             ),
             "unexpected fixture host"

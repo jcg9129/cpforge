@@ -22,6 +22,7 @@ use toml_edit::{DocumentMut, Item};
 const TIME: &str = "2026-11-23T10:15:00Z";
 
 mod connections;
+mod librarychecker;
 mod refetch;
 mod selection;
 

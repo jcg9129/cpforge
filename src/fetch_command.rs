@@ -279,6 +279,9 @@ fn human(outcome: &fetch::SelectionOutcome) {
             crate::stderrln!("cpf: warning: {}: {warning}", problem.identity);
         }
         http_warnings(&problem.cache_warnings, &problem.http_warnings);
+        if problem.storage.checker {
+            crate::stderrln!("{}", sites::librarychecker::CHECKER_HINT);
+        }
     }
     for finding in &outcome.findings {
         crate::stderrln!("cpf: {finding}");

@@ -992,7 +992,7 @@ cpf fetch --history [<problem>]
 ```
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis and yukicoder: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder and Library Checker: their metadata (title, limits, kind, URL) and their
 sample tests. It sends no
 login, no cookies and only HTTPS `GET` requests, and runs no program, so it
 works the same on Linux, macOS and Windows. The rules are in the sites
@@ -1000,7 +1000,7 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 (what is written).
 
 **What is fetched.** `<url>` is resolved without a request (sites contract
-§8.4, §8.5, §8.7–§8.9):
+§8.4, §8.5, §8.7–§8.10):
 
 - an AtCoder task URL (`https://atcoder.jp/contests/<c>/tasks/<t>`) or a
   CSES task URL (`https://cses.fi/problemset/task/<n>`): that problem,
@@ -1036,6 +1036,18 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 - a Kattis problem (`https://open.kattis.com/problems/<id>`): identity
   `kattis:<id>`, key `kattis-<id>`, stored as `problems/<key>` (flat) or
   `problems/kattis/<id>` (site);
+- a Library Checker problem (`https://judge.yosupo.jp/problem/<name>`):
+  identity `librarychecker:<name>`, key `librarychecker-<name>`, site path
+  `problems/librarychecker/<name>`. Names are lowercase letters, digits and
+  underscores, start with a letter or digit, and contain at most 48 bytes.
+  No contests, bulk fetch or submit URL. The official REST API and public
+  bucket supply metadata, exact integrity-checked samples and `checker.cpp`.
+  The checker shares the sample transaction; refetch replaces owned bytes
+  and keeps user edits with `checker_kept_edited`. Missing or invalid checker
+  sources warn `checker_unavailable` and still commit samples.
+  Fetch never writes `[check]`: it prints the snippet below to paste and
+  reports `checker = "checker.cpp"` in JSON. Supply `testlib.h` yourself;
+
 - a yukicoder problem (`https://yukicoder.me/problems/no/<n>`) or contest
   (`https://yukicoder.me/contests/<c>`): identity `yukicoder:<native>`, key
   `yukicoder-<native>`, mapped `problems/yukicoder/<n>` or
@@ -1132,7 +1144,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis and yukicoder, and 1 s for CSES. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder and each Library Checker wire host, and 1 s for CSES. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1212,7 +1224,18 @@ cpf fetch https://codeforces.com/contest/1950 --only A
 cpf fetch https://codeforces.com/gym/100001/problem/A
 cpf fetch https://open.kattis.com/problems/hello
 cpf fetch https://yukicoder.me/problems/no/1
+cpf fetch https://judge.yosupo.jp/problem/aplusb
 cpf fetch https://yukicoder.me/contests/456 --only A
+```
+
+Library Checker prints this after downloading or keeping a checker:
+
+```text
+checker.cpp downloaded (testlib). To use it, add to problem.toml:
+[check]
+kind = "checker"
+checker = { sources = ["checker.cpp"], support_files = ["testlib.h"], language = "cpp", profile = "testlib" }
+and put your testlib.h next to it.
 ```
 
 # Workspace status
@@ -1412,7 +1435,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `librarychecker`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

@@ -405,6 +405,25 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(files["yukicoder/ordinary/body-0.html"],
                          (public / "body-0.html").read_bytes())
 
+    def test_librarychecker_multi_host_case_round_trips_every_body(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "librarychecker" / "ordinary"
+        case = source / "librarychecker" / "ordinary"
+        shutil.copytree(public, case)
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES.replace(
+            b"https://atcoder.jp/contests/abc400/tasks/abc400_a",
+            b"https://judge.yosupo.jp/problem/a_plus_b"))
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        record = fixtures.parse_toml(files["librarychecker/ordinary/case.toml"])
+        self.assertEqual(len(record["exchange"]), 7)
+        for exchange in record["exchange"]:
+            body = exchange["body"]
+            self.assertEqual(files[f"librarychecker/ordinary/{body}"],
+                             (public / body).read_bytes())
+        self.assertEqual(files["librarychecker/ordinary/body-3.bin"], b"3")
+
     def test_deterministic_ustar_manifest_and_skipped_notes(self):
         source, case = self.source()
         (source / "tools").mkdir()

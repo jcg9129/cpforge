@@ -28,7 +28,7 @@ def document(problem, wire_count=1):
                         "offline": False, "elapsed_ms": "0", "budget_requests": 200, "budget_seconds": 900},
             "problems": [{"identity": problem.identity, "outcome": "committed", "failure": None,
                           "warnings": [], "findings": [], "txn": TXN,
-                          "provenance": {"url": problem.url, "final_url": problem.url,
+                          "provenance": {"url": problem.metadata_url, "final_url": problem.metadata_url,
                                          "status": 200, "fetched_at": TIME,
                                          "body_sha256": hashlib.sha256(b"synthetic page\n").hexdigest(),
                                          "from_cache": False}}]}
@@ -75,10 +75,12 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses, kattis, yukicoder = smoke.PROBLEMS
+        atcoder, cses, kattis, yukicoder, librarychecker = smoke.PROBLEMS
         counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
-                            record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder)])
-        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1})
+                            record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(librarychecker),
+                            record(librarychecker, host="storage.googleapis.com")])
+        self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1,
+                                  librarychecker.host: 1, "storage.googleapis.com": 1})
 
     def test_budget_boundary_is_20_including_failed_wire_requests(self):
         lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 20

@@ -24,6 +24,8 @@ pub enum Host {
     Codeforces,
     Kattis,
     Yukicoder,
+    LibraryCheckerApi,
+    LibraryCheckerBucket,
     Cses,
 }
 impl Host {
@@ -33,12 +35,19 @@ impl Host {
             Self::Codeforces => "codeforces.com",
             Self::Kattis => "open.kattis.com",
             Self::Yukicoder => "yukicoder.me",
+            Self::LibraryCheckerApi => "v3.api.judge.yosupo.jp",
+            Self::LibraryCheckerBucket => "storage.googleapis.com",
             Self::Cses => "cses.fi",
         }
     }
     pub fn spacing_ms(self) -> u64 {
         match self {
-            Self::AtCoder | Self::Codeforces | Self::Kattis | Self::Yukicoder => 2000,
+            Self::AtCoder
+            | Self::Codeforces
+            | Self::Kattis
+            | Self::Yukicoder
+            | Self::LibraryCheckerApi
+            | Self::LibraryCheckerBucket => 2000,
             Self::Cses => 1000,
         }
     }

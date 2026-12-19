@@ -250,6 +250,17 @@ fn kattis_submit_stage_has_no_url() {
 }
 
 #[test]
+fn librarychecker_submit_stage_has_no_url() {
+    assert_eq!(
+        submit_url(
+            "librarychecker:aplusb",
+            Some("https://judge.yosupo.jp/problem/aplusb")
+        ),
+        None
+    );
+}
+
+#[test]
 fn yukicoder_submit_urls_use_validated_problem_numbers() {
     for number in ["1", "123", "9999999"] {
         assert_eq!(

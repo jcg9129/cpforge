@@ -212,6 +212,7 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
             "phase",
             "base",
             "planned",
+            "checker",
             "catalog",
             "metadata",
             "metadata_step",
@@ -244,7 +245,15 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
         _ => return Err("invalid journal phase".into()),
     }
     let base = table(root, "base")?;
-    keys(base, &["problem", "catalog", "entry"])?;
+    keys(base, &["problem", "catalog", "entry", "checker"])?;
+    if base.get("checker").is_some() {
+        if !identity.starts_with("librarychecker:") {
+            return Err("unexpected checker base".into());
+        }
+        if string(base, "checker")? != "occupied" {
+            digest_or(base, "checker", "missing")?;
+        }
+    }
     digest_or(base, "problem", "absent")?;
     digest_or(base, "catalog", "absent")?;
     if create && (string(base, "problem")? != "absent" || string(base, "catalog")? != "absent") {
@@ -268,7 +277,10 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
     catalog(root)?;
     metadata(root)?;
     let history = table(root, "history")?;
-    keys(history, &["fetched_at", "url", "pair", "file"])?;
+    keys(
+        history,
+        &["fetched_at", "url", "pair", "file", "checker_previous_txn"],
+    )?;
     let mut body = DocumentMut::new();
     body["schema"] = value(1);
     body["txn"] = value(transaction);
@@ -329,6 +341,7 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
     if previous.1 != 1
         || committed.files.iter().any(|file| {
             file.role != "superseded"
+                && file.role != "checker"
                 && !planned
                     .iter()
                     .any(|p| p.path == file.path && p.sha256 == file.sha256 && p.role == file.role)
@@ -379,6 +392,31 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
             }
         }
     }
+    if let Some(checker) = root.get("checker") {
+        let checker = checker.as_table_like().ok_or("invalid checker plan")?;
+        keys(checker, &["base", "sha256"])?;
+        digest_or(checker, "base", "missing")?;
+        let sha256 = string(checker, "sha256")?;
+        if !identity.starts_with("librarychecker:")
+            || !hash(sha256)
+            || base.get("checker").and_then(Item::as_str) != Some(string(checker, "base")?)
+            || (create && string(checker, "base")? != "missing")
+            || string(checker, "base")? == sha256
+            || !committed
+                .files
+                .iter()
+                .any(|f| f.path == "checker.cpp" && f.sha256 == sha256 && f.role == "checker")
+        {
+            return Err("invalid checker plan or history mismatch".into());
+        }
+        planned.push(PublishedFile {
+            path: "checker.cpp".into(),
+            sha256: sha256.into(),
+            role: "checker".into(),
+        });
+    } else if committed.files.iter().any(|f| f.role == "checker") {
+        return Err("checker history without plan".into());
+    }
     Ok(Journal {
         txn: transaction.into(),
         identity: identity.into(),
@@ -407,8 +445,13 @@ impl Journal {
         self.planned
             .iter()
             .filter(|planned| {
-                let name = planned.path.strip_prefix("tests/").expect("validated path");
-                let path = problem_dir.join("tests").join(name);
+                let path = if planned.path == "checker.cpp" {
+                    problem_dir.join("checker.cpp")
+                } else {
+                    problem_dir
+                        .join("tests")
+                        .join(planned.path.strip_prefix("tests/").expect("validated path"))
+                };
                 let Ok(mut file) = crate::tests_store::open_regular(&path) else {
                     return false;
                 };
@@ -463,6 +506,16 @@ impl Journal {
                     file["role"] = value("unreferenced");
                     files.push(file);
                 }
+            }
+            if present.iter().any(|f| f.path == "checker.cpp") {
+                let mut file = toml_edit::Table::new();
+                file["path"] = value("checker.cpp");
+                file["sha256"] = self.document["checker"]["sha256"].clone();
+                file["side"] = value("checker");
+                file["role"] = value("unreferenced");
+                files.push(file);
+            } else {
+                doc.remove("checker_previous_txn");
             }
             if !files.is_empty() {
                 doc["file"] = Item::ArrayOfTables(files);

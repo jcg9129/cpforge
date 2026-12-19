@@ -1255,7 +1255,7 @@ diagnostic (§3.2), never a `malformed` problem record, so the problem stays
 listable and selectable. Every command that loads the selected problem's
 configuration validates it (phases 1–2; `cpf config check` included);
 `cpf config show` prints it as the member `check`, with defaults, in the
-§10 mapping. Fetch never writes `[check]`, and no role spec, path or
+§10 mapping. Fetch never writes `[check]` (a downloaded checker source is only a file; see sites §8.10), and no role spec, path or
 argument is ever taken from fetched data (design §7).
 
 Batch problem with a checker and a validator:

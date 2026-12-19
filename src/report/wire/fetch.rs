@@ -83,7 +83,7 @@ pub(crate) fn encode_fetch(
                 ("from_cache", b(p.from_cache)),
             ])
         });
-        problems.push(obj([
+        let mut encoded = obj([
             ("identity", s(&problem.identity)),
             ("outcome", token(&problem.storage.outcome)?),
             ("failure", failure),
@@ -108,7 +108,13 @@ pub(crate) fn encode_fetch(
                     None => Value::Null,
                 },
             ),
-        ]));
+        ]);
+        if problem.storage.checker {
+            if let Value::Object(fields) = &mut encoded {
+                fields.push(("checker", s("checker.cpp")));
+            }
+        }
+        problems.push(encoded);
     }
     let counts = http.dispatcher.counts;
     Ok(encode(&document(

@@ -373,6 +373,66 @@ pub(super) fn build(
     if !files.is_empty() {
         history["file"] = Item::ArrayOfTables(files);
     }
+    if let Some(bytes) = &parsed.checker {
+        let upstream = digest(bytes);
+        let current = attempt
+            .bases
+            .checker
+            .as_deref()
+            .expect("Library Checker base");
+        // Follow explicit history links: transaction timestamps are not an
+        // ordering guarantee, and an edit back to an older source is an edit.
+        let checker_histories: Vec<_> = histories
+            .iter()
+            .filter(|h| h.files.iter().any(|f| f.path == "checker.cpp"))
+            .collect();
+        let parents: BTreeSet<_> = checker_histories
+            .iter()
+            .filter_map(|h| {
+                h.document
+                    .get("checker_previous_txn")
+                    .and_then(Item::as_str)
+            })
+            .collect();
+        let tips: Vec<_> = checker_histories
+            .iter()
+            .filter(|h| !parents.contains(h.txn.as_str()))
+            .collect();
+        let previous = if tips.len() == 1 {
+            Some(*tips[0])
+        } else {
+            None
+        };
+        let owned = previous.is_some_and(|h| {
+            h.files
+                .iter()
+                .any(|f| f.path == "checker.cpp" && f.sha256 == current)
+        });
+        out.checker = true;
+        if current != "missing" && !owned {
+            out.warnings.push("checker_kept_edited".into());
+        } else if current != upstream {
+            if let Some(previous) = previous {
+                history["checker_previous_txn"] = value(&previous.txn);
+            }
+            let mut checker = Table::new();
+            checker["base"] = value(current);
+            checker["sha256"] = value(&upstream);
+            journal["checker"] = Item::Table(checker);
+            let mut file = Table::new();
+            file["path"] = value("checker.cpp");
+            file["sha256"] = value(&upstream);
+            file["side"] = value("checker");
+            file["role"] = value("checker");
+            if history.get("file").is_none() {
+                history["file"] = Item::ArrayOfTables(ArrayOfTables::new());
+            }
+            history["file"]
+                .as_array_of_tables_mut()
+                .expect("history files")
+                .push(file);
+        }
+    }
     journal["history"] = Item::Table(history);
     let no_ops = journal["catalog"].get("op").is_none();
     let same_counts = ["upstream_samples", "max_ordinal"].iter().all(|key| {
@@ -382,6 +442,7 @@ pub(super) fn build(
             == journal["catalog"][*key].as_integer()
     });
     if journal.get("planned").is_none()
+        && journal.get("checker").is_none()
         && no_ops
         && same_counts
         && journal.get("metadata").is_none()

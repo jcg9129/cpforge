@@ -92,6 +92,12 @@ impl DownloadArea {
         Ok(format!("{:x}", hash.finalize()))
     }
 
+    pub(crate) fn write_checker(&self, bytes: &[u8]) -> io::Result<()> {
+        self.directory
+            .create_file(OsStr::new("checker.cpp"))?
+            .write_all(bytes)
+    }
+
     /// Close every handle (including pinned Windows directories) before rename.
     /// The returned token is deleted after the caller releases its workspace lock.
     pub(crate) fn release(self, guard: &WorkspaceGuard<'_>) -> Result<ReleasedArea, StorageError> {

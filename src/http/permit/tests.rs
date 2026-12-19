@@ -12,6 +12,10 @@ fn constants_and_host_spacing_are_unscaled() {
     assert_eq!(Host::Kattis.spacing_ms(), 2000);
     assert_eq!(Host::Yukicoder.name(), "yukicoder.me");
     assert_eq!(Host::Yukicoder.spacing_ms(), 2000);
+    assert_eq!(Host::LibraryCheckerApi.name(), "v3.api.judge.yosupo.jp");
+    assert_eq!(Host::LibraryCheckerApi.spacing_ms(), 2000);
+    assert_eq!(Host::LibraryCheckerBucket.name(), "storage.googleapis.com");
+    assert_eq!(Host::LibraryCheckerBucket.spacing_ms(), 2000);
     assert_eq!(
         (Host::Cses.spacing_ms(), Host::AtCoder.spacing_ms()),
         (1000, 2000)

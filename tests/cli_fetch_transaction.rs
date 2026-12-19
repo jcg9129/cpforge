@@ -40,6 +40,7 @@ fn parsed() -> Box<ParsedProblem> {
         kind: None,
         time_ms: None,
         memory_bytes: None,
+        checker: None,
         fetched_at: TIME.into(),
         samples: (1..=3)
             .map(|k| {

@@ -82,6 +82,7 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
             "url",
             "pair",
             "file",
+            "checker_previous_txn",
         ],
     )?;
     let transaction = string(table, "txn")?;
@@ -126,12 +127,36 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
     let mut counts = std::collections::BTreeMap::<i64, usize>::new();
     if let Some(items) = table.get("file") {
         let items = items.as_array_of_tables().ok_or("invalid file list")?;
-        if items.len() > 256 {
+        if items.len() > 257 {
             return Err("too many files".into());
         }
         for file in items {
             keys(file, &["path", "sha256", "side", "ordinal", "role", "test"])?;
             let path = string(file, "path")?;
+            if path == "checker.cpp" {
+                keys(file, &["path", "sha256", "side", "role"])?;
+                let sha256 = string(file, "sha256")?;
+                let role = string(file, "role")?;
+                if !identity.starts_with("librarychecker:")
+                    || !hash(sha256)
+                    || string(file, "side")? != "checker"
+                    || role
+                        != if outcome == "committed" {
+                            "checker"
+                        } else {
+                            "unreferenced"
+                        }
+                    || !paths.insert(crate::names::collision_key(path))
+                {
+                    return Err("invalid checker provenance".into());
+                }
+                files.push(PublishedFile {
+                    path: path.into(),
+                    sha256: sha256.into(),
+                    role: role.into(),
+                });
+                continue;
+            }
             let component = path.strip_prefix("tests/").ok_or("invalid file path")?;
             crate::names::PortableComponent::new(component).map_err(|e| e.to_string())?;
             if path.len() > 255 || !paths.insert(crate::names::collision_key(path)) {
@@ -173,6 +198,15 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
     }
     if outcome != "committed" && files.is_empty() {
         return Err("a non-committed history requires published files".into());
+    }
+    if let Some(previous) = table.get("checker_previous_txn") {
+        if !previous
+            .as_str()
+            .is_some_and(|p| txn(p) && p != transaction)
+            || !files.iter().any(|f| f.path == "checker.cpp")
+        {
+            return Err("invalid checker predecessor".into());
+        }
     }
     Ok(History {
         txn: transaction.into(),

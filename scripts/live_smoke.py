@@ -19,14 +19,28 @@ class Problem:
     url: str
     host: str
 
+    @property
+    def wire_hosts(self):
+        if self.identity.startswith("librarychecker:"):
+            return (self.host, "storage.googleapis.com")
+        return (self.host,)
+
+    @property
+    def metadata_url(self):
+        if self.identity.startswith("librarychecker:"):
+            return "https://v3.api.judge.yosupo.jp/problems/" + self.identity.split(":")[1]
+        return self.url
+
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
-# Weird Algorithm (the first CSES introductory task), Hello World, and yukicoder No.1.
+# Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
+# and Library Checker A + B. Its requests span the API and public bucket.
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
     Problem("kattis:hello", "https://open.kattis.com/problems/hello", "open.kattis.com"),
     Problem("yukicoder:1", "https://yukicoder.me/problems/no/1", "yukicoder.me"),
+    Problem("librarychecker:aplusb", "https://judge.yosupo.jp/problem/aplusb", "v3.api.judge.yosupo.jp"),
 )
 REQUEST_BUDGET = 20
 CLASSES = {
@@ -52,7 +66,7 @@ def read_log(path):
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
             record = json.loads(line)
-            assert record["host"] in {problem.host for problem in PROBLEMS}
+            assert record["host"] in {host for problem in PROBLEMS for host in problem.wire_hosts}
             assert isinstance(record["path"], str) and record["path"].startswith("/")
             assert record["status"] is None or (
                 type(record["status"]) is int and 100 <= record["status"] <= 599
@@ -113,7 +127,7 @@ def verify_fetch(problem, completed, workspace, wire_count):
     provenance = item.get("provenance") or {}
     if (item.get("identity") != problem.identity or item.get("outcome") != "committed"
             or provenance.get("status") != 200 or provenance.get("from_cache") is not False
-            or provenance.get("url") != problem.url):
+            or provenance.get("url") != problem.metadata_url):
         raise SmokeFailure("unrecognized_page", "no recognized, freshly fetched problem")
     if any(note.get("kind") in {"no_samples", "zero_samples"} for note in item.get("warnings", [])):
         raise SmokeFailure("parser_failure", "recognized page has no samples")
@@ -172,7 +186,7 @@ def run_smoke(binary, runner=subprocess.run):
                 after = read_log(log)
                 wire_requests = after.total()
                 check_budget(after)
-                count = after[problem.host] - before[problem.host]
+                count = sum(after[host] - before[host] for host in problem.wire_hosts)
                 samples = verify_fetch(problem, completed, workspace, count)
                 results.append({"identity": problem.identity, "wire_requests": count, "samples": samples})
             except SmokeFailure as error:

@@ -1,0 +1,28 @@
+adapter = "librarychecker"
+input = "https://judge.yosupo.jp/problem/a_plus_b"
+selection = "problem"
+expect = {failure = "parser_failure", reason = "integrity"}
+
+[[exchange]]
+url = "https://v3.api.judge.yosupo.jp/problems/a_plus_b"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json"]]
+body = "body-0.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://storage.googleapis.com/v2-prod-library-checker-data-public/v4/files/a_plus_b/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a_plus_b/hash.json"
+conditional = false
+status = 200
+headers = []
+body = "body-1.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://storage.googleapis.com/v2-prod-library-checker-data-public/v4/examples/a_plus_b/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/in/example_00.in"
+conditional = false
+status = 404
+headers = [["Content-Type", "application/octet-stream"]]
+body = "body-2.bin"
+body_encoding = "identity"

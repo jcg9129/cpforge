@@ -116,6 +116,7 @@ async fn case(path: &Path, scratch: &Path) {
     let directory = Directory::new(scratch);
     let mut exchanges = Vec::new();
     let mut final_response = None;
+    let mut first_response = None;
     for exchange in document
         .get("exchange")
         .and_then(Item::as_array_of_tables)
@@ -147,6 +148,9 @@ async fn case(path: &Path, scratch: &Path) {
             exchange["status"].as_integer().unwrap() as u16,
             format!("{:x}", Sha256::digest(&body)),
         ));
+        if first_response.is_none() {
+            first_response = final_response.clone();
+        }
         let body = match exchange["body_encoding"].as_str().unwrap() {
             "identity" => body,
             "gzip" => {
@@ -203,7 +207,24 @@ async fn case(path: &Path, scratch: &Path) {
                 expected,
                 fetch_problem(&mut http, &p, language, &cancel).await,
             ) {
-                envelope(expected, &got, &p.url, &final_response);
+                if p.identity.site().as_str() == "librarychecker" {
+                    envelope(
+                        expected,
+                        &got,
+                        &format!(
+                            "https://v3.api.judge.yosupo.jp/problems/{}",
+                            p.identity.native()
+                        ),
+                        &first_response,
+                    );
+                    if let Some(checker) = expected.get("checker").and_then(Item::as_str) {
+                        assert_eq!(got.parsed.checker.as_deref(), Some(checker.as_bytes()));
+                    } else {
+                        assert!(got.parsed.checker.is_none());
+                    }
+                } else {
+                    envelope(expected, &got, &p.url, &final_response);
+                }
                 assert_eq!(got.parsed.identity, string(expected, "identity"));
                 assert_eq!(got.parsed.url, string(expected, "url"));
                 assert_eq!(
@@ -233,6 +254,17 @@ async fn case(path: &Path, scratch: &Path) {
                 }
                 assert_eq!(got.parsed.fetched_at, got.provenance.fetched_at);
                 http.offline = true;
+                if expected.get("offline_miss").and_then(Item::as_bool) == Some(true) {
+                    assert_eq!(
+                        fetch_problem(&mut http, &p, language, &cancel)
+                            .await
+                            .unwrap_err()
+                            .class,
+                        "offline_miss"
+                    );
+                    replay.assert_finished(http.dispatcher.wire_requests());
+                    return;
+                }
                 let cached = fetch_problem(&mut http, &p, language, &cancel)
                     .await
                     .unwrap();
@@ -249,6 +281,7 @@ async fn case(path: &Path, scratch: &Path) {
                         );
                     }
                 }
+                assert_eq!(cached.parsed.checker, got.parsed.checker);
                 assert_eq!(cached.availability, got.availability);
                 assert_eq!(cached.warnings, got.warnings);
             }
@@ -302,6 +335,18 @@ async fn case(path: &Path, scratch: &Path) {
             "codeforces" => Host::Codeforces,
             "kattis" => Host::Kattis,
             "yukicoder" => Host::Yukicoder,
+            "librarychecker" => {
+                if final_response
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .contains("storage.googleapis.com")
+                {
+                    Host::LibraryCheckerBucket
+                } else {
+                    Host::LibraryCheckerApi
+                }
+            }
             _ => Host::Cses,
         };
         let state: DocumentMut = fs::read_to_string(
@@ -384,7 +429,14 @@ fn sites_private() {
     }
     std::panic::set_hook(Box::new(|_| eprintln!("private fixture case failed")));
     let mut cases = Vec::new();
-    for adapter in ["atcoder", "cses", "codeforces", "kattis", "yukicoder"] {
+    for adapter in [
+        "atcoder",
+        "cses",
+        "codeforces",
+        "kattis",
+        "yukicoder",
+        "librarychecker",
+    ] {
         let directory = root.join(adapter);
         if !directory.exists() {
             continue;
@@ -429,7 +481,14 @@ async fn synthetic_replay_cases() {
         .join("fixtures")
         .join("sites");
     let mut cases = Vec::new();
-    for adapter in ["atcoder", "cses", "codeforces", "kattis", "yukicoder"] {
+    for adapter in [
+        "atcoder",
+        "cses",
+        "codeforces",
+        "kattis",
+        "yukicoder",
+        "librarychecker",
+    ] {
         for entry in fs::read_dir(root.join(adapter)).unwrap() {
             cases.push(entry.unwrap().path());
         }
@@ -460,6 +519,7 @@ fn private_harness_with_synthetic_cases() {
         ("codeforces", "ordinary"),
         ("kattis", "ordinary"),
         ("yukicoder", "ordinary"),
+        ("librarychecker", "ordinary"),
     ] {
         let target = root.join(adapter).join(name);
         fs::create_dir_all(&target).unwrap();
@@ -496,7 +556,7 @@ fn private_harness_with_synthetic_cases() {
     assert!(!count.exists());
     let success = run(true);
     assert!(success.status.success(), "synthetic private corpus failed");
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 5\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 6\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

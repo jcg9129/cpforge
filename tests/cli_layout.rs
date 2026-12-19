@@ -224,6 +224,7 @@ fn dry_run_and_apply_both_directions_preserve_keys_bytes_and_selection() {
                     "codeforces",
                     "kattis",
                     "yukicoder",
+                    "librarychecker",
                 ] {
                     assert!(!f.raw(&format!("{tree}/{group}")).exists());
                 }

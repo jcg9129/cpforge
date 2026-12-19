@@ -61,6 +61,11 @@ fn mapping_and_inverse_preserve_keys() {
         ("kattis:pebbles", "kattis-pebbles", ["kattis", "pebbles"]),
         ("yukicoder:123", "yukicoder-123", ["yukicoder", "123"]),
         (
+            "librarychecker:a_plus_b",
+            "librarychecker-a_plus_b",
+            ["librarychecker", "a_plus_b"],
+        ),
+        (
             "yukicoder:9999999",
             "yukicoder-9999999",
             ["yukicoder", "9999999"],
@@ -151,6 +156,7 @@ fn binding_and_cwd_use_the_whole_location() {
             "cses:1068",
             "kattis:pebbles",
             "yukicoder:123",
+            "librarychecker:a_plus_b",
             "codeforces:1950-a",
             "codeforces:gym100001-a",
         ] {
@@ -378,6 +384,7 @@ fn fetch_creation_refetch_and_temp_recovery_follow_layout() {
                     time_ms: Some(1000),
                     memory_bytes: Some(512 << 20),
                     samples: vec![[b"3\n".to_vec(), b"3 10 5 16 8 4 2 1\n".to_vec()]],
+                    checker: None,
                     fetched_at: "2026-11-23T10:15:00Z".into(),
                 })),
                 "2026-11-23T10:15:00Z",

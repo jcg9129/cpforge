@@ -43,6 +43,7 @@ pub(crate) fn downloads(
         }
     };
     let mut files: Vec<(String, PublishedFile)> = Vec::new();
+    let mut checker_parents = BTreeSet::new();
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
@@ -89,6 +90,13 @@ pub(crate) fn downloads(
             if history.identity != problem.to_string() {
                 diagnostics.push(format!("fetch {name}: identity mismatch"));
                 continue;
+            }
+            if let Some(parent) = history
+                .document
+                .get("checker_previous_txn")
+                .and_then(toml_edit::Item::as_str)
+            {
+                checker_parents.insert(parent.to_owned());
             }
             for file in history.files {
                 files.push((history.txn.clone(), file));
@@ -143,6 +151,15 @@ pub(crate) fn downloads(
                     Some(format!("{:x}", hash.finalize()))
                 });
             slot.insert(hash);
+        }
+    }
+    let checker_tips: Vec<_> = files
+        .iter()
+        .filter(|(txn, f)| f.path == "checker.cpp" && !checker_parents.contains(txn))
+        .collect();
+    if let [(_, checker)] = checker_tips.as_slice() {
+        if hashes.get("checker.cpp").and_then(Option::as_ref) != Some(&checker.sha256) {
+            diagnostics.push("downloaded checker edited or missing: checker.cpp".into());
         }
     }
     for (txn, file) in files {

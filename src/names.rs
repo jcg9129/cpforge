@@ -388,6 +388,14 @@ impl RemoteIdentity {
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
             ),
+            "librarychecker" => (
+                "[a-z0-9][a-z0-9_]{0,47}",
+                (1..=48).contains(&native.len())
+                    && native.as_bytes()[0].is_ascii_alphanumeric()
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+            ),
             "local" => return Err(IdentityError::LocalNotRemote),
             // No native-id grammar is defined for another site. Do not infer
             // one from the directory grammar or accept an unvalidated identity.
@@ -1133,6 +1141,14 @@ mod tests {
             ("kattis:a0".to_owned(), "kattis-a0".to_owned()),
             ("yukicoder:1".to_owned(), "yukicoder-1".to_owned()),
             (
+                "librarychecker:a_plus_b".to_owned(),
+                "librarychecker-a_plus_b".to_owned(),
+            ),
+            (
+                format!("librarychecker:{}", "a".repeat(48)),
+                format!("librarychecker-{}", "a".repeat(48)),
+            ),
+            (
                 "yukicoder:9999999".to_owned(),
                 "yukicoder-9999999".to_owned(),
             ),
@@ -1160,6 +1176,11 @@ mod tests {
             );
         }
         for text in [
+            "librarychecker:".to_owned(),
+            "librarychecker:_a".to_owned(),
+            "librarychecker:Upper".to_owned(),
+            "librarychecker:a-b".to_owned(),
+            format!("librarychecker:{}", "a".repeat(49)),
             "yukicoder:".to_owned(),
             "yukicoder:0".to_owned(),
             "yukicoder:01".to_owned(),
@@ -1238,6 +1259,7 @@ mod tests {
             "yukicoder:0",
             "yukicoder:01",
             "kattis:pebbles",
+            "librarychecker:a_plus_b",
             "codeforces:1950-a",
             "codeforces:gym1",
             "codeforces:0",

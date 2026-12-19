@@ -1,0 +1,60 @@
+adapter = "librarychecker"
+input = "https://judge.yosupo.jp/problem/a_plus_b"
+selection = "problem"
+expect = {identity = "librarychecker:a_plus_b", url = "https://judge.yosupo.jp/problem/a_plus_b", title = "A + B", kind = "batch", limits = {time_ms = 2000}, availability = {title = true, kind = true, time_ms = true, memory_bytes = false}, warnings = [], samples = [{input = "1 2\n", answer = "3"}, {input = "\r\n4 5\r\n", answer = "9\n\n"}], checker = "// synthetic testlib checker\nint main() { return 0; }\n"}
+
+[[exchange]]
+url = "https://v3.api.judge.yosupo.jp/problems/a_plus_b"
+conditional = false
+status = 200
+headers = []
+body = "body-0.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://storage.googleapis.com/v2-prod-library-checker-data-public/v4/files/a_plus_b/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a_plus_b/hash.json"
+conditional = false
+status = 200
+headers = []
+body = "body-1.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://storage.googleapis.com/v2-prod-library-checker-data-public/v4/examples/a_plus_b/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/in/example_00.in"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/octet-stream"]]
+body = "body-2.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://storage.googleapis.com/v2-prod-library-checker-data-public/v4/examples/a_plus_b/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/out/example_00.out"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/octet-stream"]]
+body = "body-3.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://storage.googleapis.com/v2-prod-library-checker-data-public/v4/examples/a_plus_b/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/in/example_01.in"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/octet-stream"]]
+body = "body-4.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://storage.googleapis.com/v2-prod-library-checker-data-public/v4/examples/a_plus_b/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/out/example_01.out"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/octet-stream"]]
+body = "body-5.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://storage.googleapis.com/v2-prod-library-checker-data-public/v4/files/a_plus_b/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a_plus_b/checker.cpp"
+conditional = false
+status = 200
+headers = []
+body = "body-6.bin"
+body_encoding = "identity"

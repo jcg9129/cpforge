@@ -28,6 +28,7 @@ fn fetched(f: &Fixture, input: &str, answer: &str) -> DocumentMut {
             kind: Some("batch".into()),
             time_ms: Some(2000),
             memory_bytes: Some(1_073_741_824),
+            checker: None,
             fetched_at: TIME.into(),
             samples: vec![[input.as_bytes().to_vec(), answer.as_bytes().to_vec()]],
         })),

@@ -21,6 +21,9 @@ use tokio::time::Instant;
 pub trait Policy {
     fn redirect(&self, target: &Url) -> Result<(), Failure>;
     fn body(&self, status: u16, headers: &HeaderMap, body: &[u8]) -> Result<(), Failure>;
+    fn follows_redirects(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -502,6 +505,10 @@ pub(crate) fn initial_url(host: Host, input: &str) -> Result<Url, Failure> {
     if url.scheme() != "https"
         || url.host_str() != Some(host.name())
         || url.port_or_known_default() != Some(443)
+        || (host == Host::LibraryCheckerBucket
+            && !url
+                .path()
+                .starts_with("/v2-prod-library-checker-data-public/"))
     {
         return Err(Failure::network("url"));
     }
@@ -533,6 +540,9 @@ fn redirect_url(
     hops: u32,
     policy: &impl Policy,
 ) -> Result<Url, Failure> {
+    if !policy.follows_redirects() {
+        return Err(Failure::network("redirect"));
+    }
     let mut locations = headers.get_all(header::LOCATION).iter();
     let location = locations
         .next()
