@@ -112,6 +112,7 @@ fn worker() {
         "yukicoder.me" => Host::Yukicoder,
         "dmoj.ca" => Host::Dmoj,
         "acm.timus.ru" => Host::Timus,
+        "projecteuler.net" => Host::ProjectEuler,
         _ => panic!("worker host"),
     };
     let count: usize = std::env::var("CPF_HTTP_PROCESS_COUNT")

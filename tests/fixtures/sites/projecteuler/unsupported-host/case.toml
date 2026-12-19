@@ -1,0 +1,4 @@
+adapter = "projecteuler"
+input = "https://www.projecteuler.net/problem=1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

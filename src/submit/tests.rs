@@ -317,3 +317,16 @@ fn timus_submit_urls_validate_archive_numbers() {
         assert!(submit_url(identity, None).is_none());
     }
 }
+
+#[test]
+fn projecteuler_submit_url_is_the_canonical_problem() {
+    for number in ["1", "9999"] {
+        assert_eq!(
+            submit_url(&format!("projecteuler:{number}"), None),
+            Some(format!("https://projecteuler.net/problem={number}"))
+        );
+    }
+    for number in ["", "0", "01", "10000", "+1"] {
+        assert_eq!(submit_url(&format!("projecteuler:{number}"), None), None);
+    }
+}

@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus and Library Checker adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, Library Checker and Project Euler adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -292,7 +292,7 @@ the counts of wire requests, hops and retries it used.
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
 - **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`,
-  `v3.api.judge.yosupo.jp` and `storage.googleapis.com` 2 s, `cses.fi` 1 s, measured from the
+  `v3.api.judge.yosupo.jp` and `storage.googleapis.com` 2 s, `cses.fi` 1 s, `projecteuler.net` 5 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
   per host across every cpf process of the user that resolves the same
   permit directory.
@@ -428,21 +428,21 @@ of at most 60 s are spent in-process and count against the budget.
 written at §4.2 step 7 whatever happens to the body): the header cooldown
 `d_h` is `min(v, 1 h)` for `429` or `503` with usable `Retry-After` `v`;
 60 s for `429` without; `max(d_h, 60 s)` when the response has
-`cf-mitigated: challenge` or status `403`; otherwise none.
+`cf-mitigated: challenge` or status `403` (also `401` on `projecteuler.net`, §8.13); otherwise none.
 
 Then each wire result is classified by the **first** step that applies. At
 most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus and both Library Checker wire hosts 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus and both Library Checker wire hosts 4, 8, 16 s; Project Euler 10, 20, 40 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
    `network{tls}` / `network{dns}`, no retry. Connect error, connection
    reset or closed, connect or attempt timeout → retryable
    (`network{transport}` / `network{timeout}`), backoff.
-2. **Challenge**: `cf-mitigated: challenge`, or `403` → `challenge` (or
+2. **Challenge**: `cf-mitigated: challenge`, or `403` (also Project Euler `401`) → `challenge` (or
    `auth_required` when the bounded body shows login markers), no retry.
 3. **Rate**: `429` or `503` with usable `v` ≤ 60 s → retry, the retry
    waits for `next` (which holds `E_h`); `429` or `503` with usable `v` >
@@ -450,7 +450,7 @@ after attempts 1 and 2, and the persisted expiry term after attempt 3.
    needed; a body error does not change the class.
 4. **Retryable status**: `502`, `504`, and `503` without usable
    `Retry-After` → retry after the backoff; exhausted → `network{status}`.
-5. **Final statuses**: `401` → `auth_required`; `404`, `410` →
+5. **Final statuses**: `401` (except Project Euler, step 2) → `auth_required`; `404`, `410` →
    `not_found`; `407` → `network{proxy}`; redirects → §3.2; `304` to a
    conditional request → success from the cache (§6); any other status
    except `200` (`500`, `501`, other `1xx`–`5xx`) → `network{status}`. No
@@ -483,8 +483,8 @@ after attempts 1 and 2, and the persisted expiry term after attempt 3.
 | `429`/`503` usable `v` ≤ 60 s | yes | `E_h = t_headers + v` | `rate_limited` |
 | `429` without usable `Retry-After` | no | `E_h = t_headers + 60 s` | `rate_limited` |
 | `429`/`503` usable `v` > 60 s | no | `E_h = t_headers + min(v, 1 h)` | `rate_limited` |
-| `403`, or `cf-mitigated: challenge` (any status) | no | `E_h = t_headers + max(60 s, d_h)` | `challenge` / `auth_required` |
-| `401`; `404`, `410`; `407` | no | — | `auth_required`; `not_found`; `network{proxy}` |
+| `403`, Project Euler `401`, or `cf-mitigated: challenge` (any status) | no | `E_h = t_headers + max(60 s, d_h)` | `challenge` / `auth_required` |
+| `401` except Project Euler; `404`, `410`; `407` | no | — | `auth_required`; `not_found`; `network{proxy}` |
 | TLS, DNS failure | no | — | `network{tls}` / `network{dns}` |
 | cap, encoding, redirect, protocol errors (§3.2, §3.3) | no | `E_h` if any | as named there |
 | any other status | no | — | `network{status}` |
@@ -653,6 +653,8 @@ answer, published unchanged by fetch and read unchanged by comparators
   result carries the warning `no_samples` (storage §5.8.4 creation). Timus
   (§8.12) uses statement `table.sample` elements instead of sample headings;
   no such table gives `no_samples`, and a malformed one is a pairing failure.
+  Project Euler (§8.13) always returns zero samples with `no_samples`; statement
+  examples are prose, never input/answer pairs.
 - **Hints**, reported as warnings and never applied: `tolerance_hint`
   (absolute/relative error statement), `multiple_answers_hint`,
   `language_fallback` (§8.4), `limits_unparsed{field}`, `title_unparsed`.
@@ -664,8 +666,8 @@ answer, published unchanged by fetch and read unchanged by comparators
 
 | Class | Meaning | Retried |
 |---|---|---|
-| `auth_required` | login page (login markers), redirect to a login path, `401` | no |
-| `challenge` | `403`, `cf-mitigated: challenge`, or challenge markers; persists a cooldown of at least 60 s (§5) | no |
+| `auth_required` | login page (login markers), redirect to a login path, `401` except Project Euler | no |
+| `challenge` | `403`, Project Euler `401`, `cf-mitigated: challenge`, or challenge markers; persists a cooldown of at least 60 s (§5) | no |
 | `rate_limited` | §5 rows, or a persisted cooldown over 60 s (§4.3); carries `retry_at` | §5 |
 | `not_found` | `404`, `410`, the adapter's unknown-task document, or Codeforces redirect to `/` | no |
 | `not_available` | recognized not-available markers (contest not started, task not public) | no |
@@ -1191,6 +1193,41 @@ answer, published unchanged by fetch and read unchanged by comparators
   `no_samples`. Samples outside the statement do not participate.
 - **Fixtures:** `tests/fixtures/sites/timus/` is written from scratch;
   binary-sensitive bodies containing CR are protected by `.gitattributes`.
+
+### 8.13 Project Euler
+
+- Token `projecteuler`, exact host `projecteuler.net`; only `/problem=<n>`
+  resolves to a problem, where `<n>` matches `[1-9][0-9]{0,3}`. Query and
+  fragment are dropped. No trailing slash or extra path components.
+  Identity `projecteuler:<n>`, key `projecteuler-<n>`, site location
+  `problems/projecteuler/<n>`, canonical and submit URL
+  `https://projecteuler.net/problem=<n>`. All other hosts and paths,
+  including `/archives`, `/minimal=<n>`, `/resources/...`,
+  `/project/resources/...`, `/news` and `/recent`, are `unsupported{url}`
+  before any request. No contest or bulk selection.
+- Spacing 5 s, concurrency 1. Login redirect prefix `/sign_in` gives
+  `auth_required` without following. `401` and `403`, a `title` containing
+  `security verification` case-insensitively, or the shared Cloudflare
+  markers (CSES §8.5) give `challenge` and persist the usual cooldown.
+  The `401` exception is applied at headers, before reading the body.
+- Unknown task: `404`, or a `div#content` whose collapsed text contains
+  `problem not accessible` case-insensitively, gives `not_found`.
+  Challenge classification has priority over unknown-task markers.
+- Required markers: one `div#content` containing exactly one `h2`, exactly
+  one `div.problem_content`, and exactly one `h3` whose collapsed text
+  starts with `Problem ` and a decimal number. That complete leading number
+  must equal the request; mismatches, missing or duplicate markers give
+  `unrecognized{markers}`. Other `h3` headings are ignored.
+- Title is the collapsed content `h2` text, with the shared empty/1024-byte
+  availability rule. No published time or memory limits: both unavailable,
+  without warnings (§8.1).
+- Problems are **answer-only**: the result is a single value, no program is
+  judged. Use the existing `output_only` kind; no new `answer` kind is
+  introduced. Samples are always `[]` with `no_samples`, including pages
+  with illustrative examples. Never fetch images or linked data files.
+- Fixtures are synthetic and written from scratch using the public problem
+  page layout. Real pages, including robots.txt, returned `401` with a
+  Security Verification bot check; no real-page corpus is claimed.
 
 ## 9. Fixtures
 
@@ -1774,12 +1811,13 @@ exactly 1 request. The problem-level and selection-level assertions of
 
 - `SI-10.01` Workflow `live-smoke.yml`: weekly schedule and manual dispatch,
   concurrency group `live-smoke` (no parallel runs), never a required check.
-- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus and Library Checker (eight wire hosts, each problem with ≥ 1 sample)
+- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, Library Checker and Project Euler (nine wire hosts; Project Euler is answer-only with zero samples, the others have ≥ 1 sample)
   into a fresh workspace and permit directory, with the transport log
   (`CPF_HTTP_LOG`, one JSON line per wire request: time, host, path,
   status, wire bytes, connection attempts, hop or retry; never bodies).
 - `SI-10.03` Pass: ≥ 1 wire request per adapter host, each page positively recognized
-  and its samples parsed (≥ 1 pair each), and the log's line count (hops
+  and its samples parsed (≥ 1 pair each, except Project Euler: `output_only`,
+  zero pairs and `no_samples`), and the log's line count (hops
   and retries included) ≤ 20.
 - `SI-10.04` A classified failure opens one issue labelled `live-smoke`, or comments
   on the open one (deduplicated by title).
@@ -1914,6 +1952,24 @@ Every successful replay also verifies offline parsing without wire requests.
 | SI-16.08 | online/cache/offline query URL; distinct numbers share path; non-UTF-8 charset | query in cache keys/provenance/page identity; offline_miss for another number; unsupported{charset} |
 | SI-16.09 | names grammar, layout mapping/inverse, both migrations, status/fsck, submit URL | stable identity/key and canonical submit URL |
 | SI-16.10 | CLI fetch replay, offline by key/identity after either migration; permit/TLS/smoke host lists | exact published input/answer; one online/zero offline requests; shared host policy |
+
+### 10.17 Project Euler
+
+The synthetic corpus is `tests/fixtures/sites/projecteuler/`, written from scratch.
+Every successful replay also verifies offline parsing without wire requests.
+
+| Row | Cases | Expected |
+|---|---|---|
+| SI-17.01 | ordinary, collapsed title, image/data links and illustrative pre | output_only; zero samples; no_samples; one request only; no asset requests |
+| SI-17.02 | unpublished limits, empty title | unavailable limits without warnings; title_unparsed only for empty title |
+| SI-17.03 | number mismatch/prefix, missing/duplicate content/title/statement/number, title outside content | unrecognized{markers} |
+| SI-17.04 | unknown number page, 404 | not_found |
+| SI-17.05 | 401 verification/plain gate, 403, mixed-case verification title, shared Cloudflare markers/header | challenge; persisted cooldown; no retry |
+| SI-17.06 | login redirect, other problem redirect | auth_required without following; unrecognized{redirect} |
+| SI-17.07 | archives, minimal, resources, project/resources, news, recent, invalid numbers, extra paths, other host | unsupported; zero requests |
+| SI-17.08 | names grammar, layout mapping/inverse, both migrations, status/fsck and canonical submit URL | stable identity/key/location and existing output-only model |
+| SI-17.09 | CLI replay with linked assets, offline by key, durable challenge deadline | one online/zero offline requests; no publication for challenge; persisted cooldown |
+| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; nine smoke wire hosts; answer-only smoke accepts zero samples |
 
 ## 11. Amendments to other documents
 

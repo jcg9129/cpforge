@@ -34,7 +34,8 @@ class Problem:
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
 # Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
-# DMOJ A + B, Timus A + B, and Library Checker A + B. Its requests span the API and public bucket.
+# DMOJ A + B, Timus A + B, Library Checker A + B (API and bucket),
+# and Project Euler problem 1 (answer-only, no samples).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -43,6 +44,7 @@ PROBLEMS = (
     Problem("dmoj:aplusb", "https://dmoj.ca/problem/aplusb", "dmoj.ca"),
     Problem("timus:1000", "https://acm.timus.ru/problem.aspx?space=1&num=1000", "acm.timus.ru"),
     Problem("librarychecker:aplusb", "https://judge.yosupo.jp/problem/aplusb", "v3.api.judge.yosupo.jp"),
+    Problem("projecteuler:1", "https://projecteuler.net/problem=1", "projecteuler.net"),
 )
 REQUEST_BUDGET = 20
 CLASSES = {
@@ -131,7 +133,8 @@ def verify_fetch(problem, completed, workspace, wire_count):
             or provenance.get("status") != 200 or provenance.get("from_cache") is not False
             or provenance.get("url") != problem.metadata_url):
         raise SmokeFailure("unrecognized_page", "no recognized, freshly fetched problem")
-    if any(note.get("kind") in {"no_samples", "zero_samples"} for note in item.get("warnings", [])):
+    answer_only = problem.identity.startswith("projecteuler:")
+    if not answer_only and any(note.get("kind") in {"no_samples", "zero_samples"} for note in item.get("warnings", [])):
         raise SmokeFailure("parser_failure", "recognized page has no samples")
     # A committed fetch implies adapter recognition. Inspect the published pairs
     # as well, since schema-1 fetch JSON does not contain a sample count.
@@ -140,7 +143,15 @@ def verify_fetch(problem, completed, workspace, wire_count):
         with (directory / "tests.toml").open("rb") as catalog_file:
             catalog = tomllib.load(catalog_file)
         samples = [entry for entry in catalog.get("test", []) if entry.get("origin") == "sample"]
-        assert catalog["schema"] == 1 and samples
+        assert catalog["schema"] == 1
+        if answer_only:
+            with (directory / "problem.toml").open("rb") as problem_file:
+                metadata = tomllib.load(problem_file)["problem"]
+            assert metadata["kind"] == "output_only"
+            assert not samples and not catalog.get("test", [])
+            assert any(note.get("kind") == "no_samples" for note in item.get("warnings", []))
+        else:
+            assert samples
         assert catalog["fetch"]["upstream_samples"] == len(samples)
         assert catalog["fetch"]["txn"] == item["txn"]
         paths = set()

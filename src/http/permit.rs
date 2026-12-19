@@ -26,6 +26,7 @@ pub enum Host {
     Yukicoder,
     Dmoj,
     Timus,
+    ProjectEuler,
     LibraryCheckerApi,
     LibraryCheckerBucket,
     Cses,
@@ -39,6 +40,7 @@ impl Host {
             Self::Yukicoder => "yukicoder.me",
             Self::Dmoj => "dmoj.ca",
             Self::Timus => "acm.timus.ru",
+            Self::ProjectEuler => "projecteuler.net",
             Self::LibraryCheckerApi => "v3.api.judge.yosupo.jp",
             Self::LibraryCheckerBucket => "storage.googleapis.com",
             Self::Cses => "cses.fi",
@@ -55,6 +57,7 @@ impl Host {
             | Self::LibraryCheckerApi
             | Self::LibraryCheckerBucket => 2000,
             Self::Cses => 1000,
+            Self::ProjectEuler => 5000,
         }
     }
 }

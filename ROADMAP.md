@@ -56,6 +56,7 @@ Also implemented:
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
+  Project Euler (`projecteuler.net` answer-only metadata, using `output_only`),
   and Library Checker (official REST API and public bucket),
   with offline HTTP caching, JSON
   output, history and status. Per-host request spacing and cooldowns are shared across `cpf`
@@ -99,8 +100,9 @@ No release date is set.
 
 ## After that
 
-- More site adapters as parser fixtures allow: Szkopuł, UOJ, QOJ,
-  Project Euler.
+- More site adapters as parser fixtures allow: Szkopuł, UOJ, QOJ.
+- Project Euler real-page fixtures (synthetic coverage only; the site returned
+  a Security Verification challenge even for robots.txt).
 - DMOJ real-page fixtures (current coverage follows the open-source templates;
   real pages returned a Cloudflare challenge).
 

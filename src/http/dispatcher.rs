@@ -236,11 +236,20 @@ impl Dispatcher {
                     let status = wire.status();
                     http_status = Some(status);
                     let headers = wire.headers().clone();
-                    let info = Headers::new(status, &headers, headers_at, &self.permits.timing);
+                    // Project Euler uses 401 for its security verification gate.
+                    // Classify it at headers so the challenge cooldown is durable
+                    // even if reading the body fails. Keep the wire status intact.
+                    let outcome_status = if host == Host::ProjectEuler && status == 401 {
+                        403
+                    } else {
+                        status
+                    };
+                    let info =
+                        Headers::new(outcome_status, &headers, headers_at, &self.permits.timing);
                     header_expiry = info.expiry;
                     // No await or body read between receiving headers and this write.
                     let persisted = permit.headers(info.expiry).is_ok();
-                    let classified = info.classify(status, headers_at);
+                    let classified = info.classify(outcome_status, headers_at);
                     let bytes = if !persisted {
                         Err(Failure::network("permit"))
                     } else if (!info.challenge && matches!(status, 301..=304 | 307 | 308))

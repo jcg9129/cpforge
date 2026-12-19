@@ -1,0 +1,11 @@
+adapter = "projecteuler"
+input = "https://projecteuler.net/problem=1"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "redirect"}
+[[exchange]]
+url = "https://projecteuler.net/problem=1"
+conditional = false
+status = 302
+headers = [["Location", "/problem=2"]]
+body = "body-0.html"
+body_encoding = "identity"
