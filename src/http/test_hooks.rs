@@ -65,7 +65,7 @@ impl Diagnostics {
 
 /// An ordered exchange. `body` contains the actual encoded wire body, so even
 /// intentionally corrupt gzip passes through the production content decoder.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Exchange {
     pub url: String,
     pub conditional: bool,

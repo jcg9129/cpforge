@@ -14,7 +14,7 @@ PAGE = '''<!doctype html><h1 class="page-header">#1. Archive Sum</h1>
 <div class="uoj-content"><span class="badge">Time Limit: 1 s</span>
 <span class="badge">Memory Limit: 256 MB</span><span class="badge">Total points: 100</span></div>
 <div id="tab-statement"><iframe id="statements-pdf" src="/problem/1/statement/en.pdf"></iframe></div>
-<div id="tab-submit-answer"><form><input name="answer_code"><input name="answer_code"></form></div>
+<div id="tab-submit-answer"><form><div class="form-group" id="form-group-answer_code"></div><div class="form-group" id="form-group-answer_code"></div></form></div>
 <a href="/download.php?type=problem&amp;id=1">Attachments</a>'''
 
 
@@ -163,8 +163,8 @@ def main():
     case("unselected-never-inflated", zip_body=archive(pair + [("statement.pdf", b"bad", {"method": 8, "size": 0xffffffff - 1, "compressed": b"\xff"})]), pairs=[("1 2\r\n", "3")])
     case("no-attachments", page=PAGE.replace('<a href="/download.php?type=problem&amp;id=1">Attachments</a>', ""), warnings=["no_samples"])
     case("duplicate-attachments", page=PAGE + '<a href="/download.php?type=problem&amp;id=1">Again</a>', warnings=["no_samples"])
-    for name, page in [("multi-file", PAGE.replace('name="answer_code"', 'name="answer_config"', 1)),
-                       ("no-answer", PAGE.replace('name="answer_code"', 'name="other"'))]:
+    for name, page in [("multi-file", PAGE.replace('id="form-group-answer_code"', 'id="form-group-answer_config"', 1)),
+                       ("no-answer", PAGE.replace('id="form-group-answer_code"', 'id="other"'))]:
         case(name, page=page, failure="unsupported", reason="kind")
     for name, old, new in [("title-mismatch", "#1. Archive Sum", "#2. Archive Sum"),
                            ("title-no-prefix", "#1. Archive Sum", "Archive Sum")]:
