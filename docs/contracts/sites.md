@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, AOJ, LibreOJ, Library Checker and Project Euler adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, AOJ, LibreOJ, Luogu, Library Checker and Project Euler adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -307,7 +307,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `qoj.ac`, `uoj.ac`, `usaco.org`, `api.loj.ac`,
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `qoj.ac`, `uoj.ac`, `usaco.org`, `www.luogu.com.cn`, `api.loj.ac`,
   `v3.api.judge.yosupo.jp`, `storage.googleapis.com`,
   `judgeapi.u-aizu.ac.jp` and `judgedat.u-aizu.ac.jp` 2 s, `cses.fi` 1 s, `projecteuler.net` 5 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
@@ -452,7 +452,7 @@ most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, both AOJ wire hosts and both Library Checker wire hosts 4, 8, 16 s; Project Euler 10, 20, 40 s), counted from that attempt's `t_end`: the retry delay
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, QOJ, UOJ, both AOJ wire hosts and both Library Checker wire hosts 4, 8, 16 s; Project Euler 10, 20, 40 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
@@ -572,8 +572,8 @@ Library Checker (§8.10) uses exact response bytes with SHA-256 integrity
 checks. QOJ (§8.14) and UOJ (§8.17) use exact inflated ZIP entry bytes with CRC-32 and size
 checks. AOJ (§8.15) uses exact UTF-8 JSON sample string bytes. These
 adapters do not apply the HTML transformations below. LibreOJ (§8.16)
-uses UTF-8 JSON string bytes and applies only the final-LF rule below;
-it preserves CR, NBSP, leading whitespace and existing extra LFs.
+and Luogu (§8.19) use UTF-8 JSON string bytes and apply only the final-LF
+rule below; they preserve CR, NBSP, leading whitespace and existing extra LFs.
 
 The bytes the adapter hands to storage §5.8.1 for each sample input and
 answer, published unchanged by fetch and read unchanged by comparators
@@ -617,7 +617,7 @@ answer, published unchanged by fetch and read unchanged by comparators
   final line a complete line for `exact`.
 - Each canonical sample is ≤ the decoded cap; at most 64 pairs per page
   (storage §5.8.1; more → `parser_failure{too_many_samples}`, except
-  Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ and UOJ use `parser_failure{pairing}`).
+  Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, QOJ and UOJ use `parser_failure{pairing}`).
 
 ## 8. Adapters
 
@@ -689,7 +689,8 @@ answer, published unchanged by fetch and read unchanged by comparators
   (§8.12) uses statement `table.sample` elements instead of sample headings;
   no such table gives `no_samples`, and a malformed one is a pairing failure.
   Project Euler (§8.13) always returns zero samples with `no_samples`; statement
-  examples are prose, never input/answer pairs.
+  examples are prose, never input/answer pairs. Luogu (§8.19) uses the embedded
+  JSON samples array; an empty array gives `no_samples`, malformed pairs fail.
 - **Hints**, reported as warnings and never applied: `tolerance_hint`
   (absolute/relative error statement), `multiple_answers_hint`,
   `language_fallback` (§8.4), `limits_unparsed{field}`, `title_unparsed`.
@@ -1538,6 +1539,55 @@ answer, published unchanged by fetch and read unchanged by comparators
 - **Fixtures:** synthetic `tests/fixtures/sites/usaco/`, based on page
   shapes collected 2026-12-19; no live requests in conformance tests.
 
+### 8.19 Luogu
+
+- **Access and identity:** token `luogu`, host `www.luogu.com.cn`; accept
+  `luogu.com.cn` and normalize to `www.`. Courtesy spacing 2 s, concurrency 1.
+  Only `/problem/<pid>` is supported, with case-sensitive
+  `[A-Z][A-Za-z0-9_]{1,31}` ids. Normalize HTTP, trailing slash, query and
+  fragment by the shared URL rules. All other paths, including `/record`,
+  `/recordnew`, `/paste`, contests, lists and login, are `unsupported{url}`
+  before any request. The robots-disallowed record and paste paths are never
+  requested, including redirect targets. Login redirects to `/auth/login`
+  give `auth_required`. No contests or bulk selection.
+  Identity `luogu:<pid>`, key `luogu-<pid>`, site location
+  `problems/luogu/<pid>`, flat location `problems/luogu-<pid>`.
+  Canonical URL `https://www.luogu.com.cn/problem/<pid>`; submit URL
+  `https://www.luogu.com.cn/problem/<pid>#submit`. Mirrored ids such as
+  `CF1A` and `AT_abc300_a` remain Luogu identities with their case preserved.
+- **Recognition:** one logical GET. Parse the whole page as UTF-8 HTML, then
+  require exactly one `script#lentille-context` with `type="application/json"`;
+  absent/duplicate scripts or a wrong type give `unrecognized{markers}`.
+  Parse the script text as JSON; malformed JSON gives
+  `parser_failure{metadata}`. `template = "error"` with integer `status = 404`
+  gives `not_found`, as does HTTP 404. Other templates, including other error
+  statuses, give `unrecognized{markers}`. Require `template = "problem.show"`
+  and a `data.problem` object whose string `pid` equals the requested id;
+  a missing/mismatched pid gives `unrecognized{redirect}`. Shared challenge
+  classification runs first. All shared body caps, cooldowns and cache rules
+  apply, including the ordinary cap failure for oversized JSON bodies.
+- **Metadata:** collapse `data.problem.name` with the shared title rules.
+  `limits.time` and `limits.memory` are nonempty integer arrays: take each
+  maximum, time in milliseconds and memory in KB multiplied by 1024. Every
+  entry and converted value must be positive and at most 2^53. Missing,
+  empty, noninteger, invalid or overflowing arrays leave that field
+  unavailable and warn `limits_unparsed{time_ms|memory_bytes}`.
+  Kind is `batch`: neither the problem `type` nor prose supplies a reliable
+  interactive marker, so interactive detection is not attempted.
+- **Samples and hints:** `data.problem.samples` must be an array of at most
+  64 two-element string arrays. Preserve array order and each string's UTF-8
+  bytes, applying only §7's final-LF rule. Preserve CR, NBSP, entities,
+  markup-like strings, leading LF and extra terminal LF; empty strings are
+  valid. Missing/mistyped samples, malformed pairs or more than 64 pairs
+  give `parser_failure{pairing}`; an empty array gives `no_samples`.
+  Scan string fields `content.description`, `content.formatO` and
+  `content.hint` only, when present. Use the shared English tolerance and
+  multiple-answer tables, extended with `误差`, `绝对误差`, `相对误差`,
+  `任意一组` and `任意一种`. Hints only warn and never select a checker.
+- **Fixtures:** synthetic `tests/fixtures/sites/luogu/`, following real page
+  shapes collected 2026-12-19; rebuild with `scripts/luogu_fixtures.py`.
+  CR-bearing replay bodies use `-text`.
+
 ## 9. Fixtures
 
 ### 9.1 Tiers
@@ -2123,15 +2173,16 @@ exactly 1 request. The problem-level and selection-level assertions of
 
 - `SI-10.01` Workflow `live-smoke.yml`: weekly schedule and manual dispatch,
   concurrency group `live-smoke` (no parallel runs), never a required check.
-- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, Library Checker, Project Euler, AOJ and LibreOJ (fifteen wire hosts; Project Euler is answer-only with zero samples, the others have ≥ 1 sample)
+- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, UOJ, Library Checker, Project Euler, AOJ, LibreOJ and Luogu (sixteen wire hosts; Project Euler is answer-only with zero samples, the others have ≥ 1 sample)
   into a fresh workspace and permit directory, with the transport log
   (`CPF_HTTP_LOG`, one JSON line per wire request: time, host, path,
   status, wire bytes, connection attempts, hop or retry; never bodies).
 - `SI-10.03` Pass: ≥ 1 wire request per adapter host, each page positively recognized
   and its samples parsed (≥ 1 pair each, except Project Euler: `output_only`,
   zero pairs and `no_samples`), and the log's line count (hops
-  and retries included) ≤ 24 (including both archive redirects and two
-  Library Checker example pairs).
+  and retries included) ≤ 24. With both archive redirects, one Library
+  Checker example pair uses 23 requests; two pairs use 25 and must be
+  classified `request_budget`, preserving the 24-request bound.
 - `SI-10.04` A classified failure opens one issue labelled `live-smoke`, or comments
   on the open one (deduplicated by title).
 
@@ -2282,7 +2333,7 @@ Every successful replay also verifies offline parsing without wire requests.
 | SI-17.07 | archives, minimal, resources, project/resources, news, recent, invalid numbers, extra paths, other host | unsupported; zero requests |
 | SI-17.08 | names grammar, layout mapping/inverse, both migrations, status/fsck and canonical submit URL | stable identity/key/location and existing output-only model |
 | SI-17.09 | CLI replay with linked assets, offline by key, durable challenge deadline | one online/zero offline requests; no publication for challenge; persisted cooldown |
-| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; fifteen smoke wire hosts; answer-only smoke accepts zero samples |
+| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; sixteen smoke wire hosts; answer-only smoke accepts zero samples |
 
 ### 10.18 QOJ
 
@@ -2321,7 +2372,7 @@ also parses offline without additional wire requests.
 | SI-19.07 | courses, challenges sources/search, legacy query, HTTP, slash/query/fragment; unsupported paths/hosts | same case-sensitive identity; unsupported costs zero requests |
 | SI-19.08 | numeric/uppercase/underscore ids, leading zeroes, grammar bounds; mapping/inverse, both migrations | case preserved in identities and keys; no contests |
 | SI-19.09 | two-host cache/offline, missing either entry, invocation budget exhausted between hosts; TLS transport | zero offline requests, offline_miss; no partial publication; shared host policy |
-| SI-19.10 | CLI replay fetch, offline by key/identity, status/fsck in both layouts, fixture delivery and smoke hosts | exact input/answer publication; two online requests; fifteen smoke hosts |
+| SI-19.10 | CLI replay fetch, offline by key/identity, status/fsck in both layouts, fixture delivery and smoke hosts | exact input/answer publication; two online requests; sixteen smoke hosts |
 
 ### 10.20 LibreOJ
 
@@ -2339,7 +2390,7 @@ and CLI replay tests cover cache, transport and publication behavior.
 | SI-20.07 | exact POST/body/Content-Type, wrong method, changed/missing body, changed id/flags/whitespace | replay rejects every mismatch; every other adapter stays GET |
 | SI-20.08 | same URL with two identities, copied cache entry, offline missing entry, parser failure/not_found eviction, request budget | body-dependent cache keys, zero offline requests, offline_miss, shared budget |
 | SI-20.09 | challenge body/header, 403, 429, redirects, unsupported paths/hosts/numbers | shared cooldown/failures, no redirects followed; unsupported has zero requests |
-| SI-20.10 | names grammar, layout/inverse, both migrations, submit URL, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke hosts | stable identity/key, exact input/answer publication, 2 s permit; fifteen smoke wire hosts |
+| SI-20.10 | names grammar, layout/inverse, both migrations, submit URL, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke hosts | stable identity/key, exact input/answer publication, 2 s permit; sixteen smoke wire hosts |
 
 ### 10.21 UOJ
 
@@ -2359,7 +2410,7 @@ add the direct-response and prose-limit cases below.
 | SI-21.08 | real-shaped 404, login redirect, challenge header/title; unsupported paths/hosts/native numbers | shared failures/cooldowns; unsupported URLs cost zero requests |
 | SI-21.09 | empty sides, missing/both partners, CRC mismatch, invalid ZIP, archive/entry size refusal | raw bytes unchanged; shared QOJ pairing, integrity and size failures |
 | SI-21.10 | direct/redirected cache and offline, missing entry, budget exhaustion before archive, >8 MiB archive revalidation | shared invocation budget/caps; zero offline requests; no partial publication |
-| SI-21.11 | names, layout/inverse and both migrations, submit, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke | stable identity/key; exact sample publication; 2 s permit; fifteen smoke wire hosts within 24 requests |
+| SI-21.11 | names, layout/inverse and both migrations, submit, CLI fetch/offline/status/fsck, fixture delivery, TLS and smoke | stable identity/key; exact sample publication; 2 s permit; sixteen smoke wire hosts within 24 requests |
 
 ### 10.22 USACO
 
@@ -2377,7 +2428,26 @@ real-engine cache/publication checks share those exact bodies.
 | SI-22.07 | missing/wrong/interposed pre, output first, repeated/unpaired input, extra pre, missing sample heading | parser_failure{pairing}; no partial publication |
 | SI-22.08 | wrong/extra/repeated/missing query parameters, wrong page/path/host, training/results/contest, invalid cpid/userinfo/port | unsupported; zero requests |
 | SI-22.09 | names bounds, mapping/inverse, both migrations, no submit URL, CLI fetch/offline/status/fsck, cpid cache separation | stable identity/key, exact input/answer publication, unchanged offline with zero requests; other cpid offline_miss |
-| SI-22.10 | fixture delivery, TLS generator/routing, permits, smoke hosts and budget | shared 2 s host policy; fifteen smoke wire hosts within 24 requests |
+| SI-22.10 | fixture delivery, TLS generator/routing, permits, smoke hosts and budget | shared 2 s host policy; sixteen smoke wire hosts within 24 requests |
+
+### 10.23 Luogu
+
+The synthetic corpus is `tests/fixtures/sites/luogu/`; real-engine cases use
+§10's real-time watchdog and the production dispatcher, cache and storage.
+
+| Row | Case | Required result |
+|---|---|---|
+| SI-23.01 | ordinary ten-test limits, several samples, mirrored CF/AT and other pid prefixes | one GET, stable Luogu identity, batch, collapsed title and ordered pairs |
+| SI-23.02 | different per-test limits, boundary values, missing/empty/mixed/noninteger/zero/negative/overflow arrays | maxima in ms and KB × 1024; field-specific limits_unparsed otherwise |
+| SI-23.03 | HTTP 404, error template 404 and 403/500, unknown template, absent problem, pid mismatch/missing | not_found; unrecognized{markers}; unrecognized{redirect} with cache eviction |
+| SI-23.04 | zero/two context scripts, wrong script type, malformed JSON, empty/missing/long name | unrecognized{markers}; parser_failure{metadata}; title_unparsed |
+| SI-23.05 | missing/nonarray samples, nonpair entries, wrong string types, 0/64/65 distinct pairs | parser_failure{pairing}; no_samples; accept 64, refuse 65 |
+| SI-23.06 | empty sides, CR/CRLF, Unicode/NBSP/entities/markup, leading/missing/existing/extra LF | exact UTF-8 sample bytes with final-LF rule only |
+| SI-23.07 | Chinese/English hints in each content field, hints outside content, interactive prose | scoped warnings only, batch; no checker inference |
+| SI-23.08 | login redirect, challenge body/header, 403, 429, redirect to record | shared failures/cooldowns; forbidden redirect target never requested |
+| SI-23.09 | unsupported record/recordnew/paste and other paths, invalid pid/host/userinfo/port, host normalization | unsupported with zero requests; bare host canonicalizes to www |
+| SI-23.10 | native grammar bounds/case, mapping/inverse, both migrations, submit URL, CLI fetch/offline/status/fsck | stable key/path and exact publication; zero offline requests |
+| SI-23.11 | TLS generator/routing, fixture delivery, permits, smoke host accounting, wire/decoded caps and request budget | shared 2 s policy, sixteen smoke hosts; ordinary cap/budget failures without publication |
 
 ## 11. Amendments to other documents
 

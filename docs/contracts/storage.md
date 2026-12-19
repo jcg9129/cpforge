@@ -173,7 +173,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `uoj`, `usaco`, `aoj`, `loj`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -204,6 +204,11 @@ native error, never treated as success.
   and preserving leading zeroes. `aoj:<id>` has key `aoj-<id>`, site location
   `problems/aoj/<id>` and flat location `problems/aoj-<id>`. Existing key
   case-collision rules apply. No contest identity or bulk selection (sites §8.15).
+  Luogu problem natives match `[A-Z][A-Za-z0-9_]{1,31}`, preserving case.
+  `luogu:<pid>` has key `luogu-<pid>`, site location
+  `problems/luogu/<pid>` and flat location `problems/luogu-<pid>`.
+  Mirrored ids (`CF1A`, `AT_abc300_a`) remain Luogu identities.
+  Luogu has no contest identity or bulk selection.
   USACO problem natives match `[1-9][0-9]{0,5}`; `usaco:<n>` has key
   `usaco-<n>`, site location `problems/usaco/<n>` and flat location
   `problems/usaco-<n>`. USACO has no contest identity or bulk selection.

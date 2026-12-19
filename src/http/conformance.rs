@@ -307,6 +307,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Uoj,
         Host::Usaco,
         Host::Loj,
+        Host::Luogu,
         Host::AojDescriptions,
         Host::AojSamples,
     ] {

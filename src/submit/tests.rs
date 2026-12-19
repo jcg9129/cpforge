@@ -390,3 +390,16 @@ fn usaco_has_no_submit_url() {
         );
     }
 }
+
+#[test]
+fn luogu_submit_preserves_case_and_mirrored_identity() {
+    for pid in ["P1001", "CF1A", "B2001", "AT_abc300_a", "SP1", "UVA100"] {
+        assert_eq!(
+            submit_url(&format!("luogu:{pid}"), None),
+            Some(format!("https://www.luogu.com.cn/problem/{pid}#submit"))
+        );
+    }
+    for pid in ["", "P", "p1001", "P-1", "1A", "Pé"] {
+        assert_eq!(submit_url(&format!("luogu:{pid}"), None), None);
+    }
+}

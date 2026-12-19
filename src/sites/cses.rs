@@ -63,8 +63,16 @@ pub mod markers {
     pub const TASKS: Marker = Marker::new("ul", "", "task-list", "");
     pub const LINK: Marker = Marker::new("a", "", "", "");
     pub const TASK_PATH: &str = "/problemset/task/";
-    pub const TOLERANCE: &[&str] = &["absolute error", "relative error"];
+    pub const TOLERANCE: &[&str] = &[
+        "absolute error",
+        "relative error",
+        "误差",
+        "绝对误差",
+        "相对误差",
+    ];
     pub const MULTIPLE: &[&str] = &[
+        "任意一组",
+        "任意一种",
         "any valid answer",
         "multiple valid answers",
         "print any",

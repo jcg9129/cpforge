@@ -82,23 +82,28 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses, kattis, yukicoder, dmoj, timus, qoj, uoj, librarychecker, projecteuler, loj, usaco, aoj = smoke.PROBLEMS
+        atcoder, cses, kattis, yukicoder, dmoj, timus, qoj, uoj, librarychecker, projecteuler, loj, usaco, aoj, luogu = smoke.PROBLEMS
         counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
                             record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(dmoj), record(timus), record(qoj), record(qoj, status=302), record(qoj, hop=1), record(uoj), record(uoj), record(librarychecker),
-                            record(librarychecker, host="storage.googleapis.com"), record(projecteuler), record(loj, status=201), record(usaco), record(aoj), record(aoj, host="judgedat.u-aizu.ac.jp")])
+                            record(librarychecker, host="storage.googleapis.com"), record(projecteuler), record(loj, status=201), record(usaco), record(aoj), record(aoj, host="judgedat.u-aizu.ac.jp"), record(luogu)])
         self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1, dmoj.host: 1, timus.host: 1, qoj.host: 3, uoj.host: 2,
-                                  librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1, loj.host: 1, usaco.host: 1, aoj.host: 1, "judgedat.u-aizu.ac.jp": 1})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 15)
+                                  librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1, loj.host: 1, usaco.host: 1, aoj.host: 1, "judgedat.u-aizu.ac.jp": 1, luogu.host: 1})
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 16)
 
-    def test_full_corpus_with_two_librarychecker_examples_and_uoj_redirect_fits_budget(self):
-        # Include both archive redirects, two AOJ API calls, and 3 + 2N
-        # Library Checker requests for two distinct example pairs.
-        lines = []
-        for problem in smoke.PROBLEMS:
-            count = {"qoj:1": 3, "uoj:1": 3, "librarychecker:aplusb": 7,
-                     "aoj:ITP1_2_A": 2}.get(problem.identity, 1)
-            lines.extend(record(problem) for _ in range(count))
-        self.assertEqual(self.read(lines).total(), 24)
+    def test_full_corpus_accounts_for_luogu_and_both_archive_redirects(self):
+        for examples, total in [(1, 23), (2, 25)]:
+            lines = []
+            for problem in smoke.PROBLEMS:
+                count = {"qoj:1": 3, "uoj:1": 3, "librarychecker:aplusb": 3 + 2 * examples,
+                         "aoj:ITP1_2_A": 2}.get(problem.identity, 1)
+                lines.extend(record(problem) for _ in range(count))
+            self.assertEqual(len(lines), total)
+            if total <= smoke.REQUEST_BUDGET:
+                self.assertEqual(self.read(lines).total(), total)
+            else:
+                with self.assertRaises(smoke.SmokeFailure) as error:
+                    self.read(lines)
+                self.assertEqual(error.exception.classification, "request_budget")
 
     def test_budget_boundary_is_24_including_failed_wire_requests(self):
         lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 24

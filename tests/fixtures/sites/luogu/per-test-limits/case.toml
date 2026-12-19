@@ -1,0 +1,12 @@
+adapter = "luogu"
+input = "https://www.luogu.com.cn/problem/P1001"
+selection = "problem"
+expect = {identity = "luogu:P1001", url = "https://www.luogu.com.cn/problem/P1001", kind = "batch", limits = {time_ms = 3500, memory_bytes = 536870912}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "20 31\n", answer = "51\n"}], title = "Synthetic Balance"}
+
+[[exchange]]
+url = "https://www.luogu.com.cn/problem/P1001"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

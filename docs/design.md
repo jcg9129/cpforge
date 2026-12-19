@@ -525,7 +525,7 @@ contents are never parsed or written.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
+all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, QOJ, UOJ, LibreOJ, each AOJ wire host and each Library Checker wire host 2 s, CSES 1 s, Project Euler 5 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -571,6 +571,16 @@ Initial feature release adapters:
   multiple data rows. No contests or bulk selection. Timus pages are UTF-8;
   the older Windows-1251 design note is obsolete. The shared UTF-8-only rule
   applies: any other declared charset is `unsupported{charset}`.
+- **Luogu:** only `www.luogu.com.cn/problem/<pid>` (bare host normalizes
+  to `www.`), with case-sensitive `[A-Z][A-Za-z0-9_]{1,31}` ids. One HTML
+  request supplies the `lentille-context` JSON: validate template and pid,
+  collapse name, take per-test limit maxima, and preserve ordered sample
+  strings with only the final-LF rule. Mirrored problems retain Luogu
+  identity. Kind is batch because there is no reliable interactive marker.
+  Chinese/English tolerance and multiple-answer phrases only warn. Shared
+  caps, offline cache and 2 s permits apply. Record/recordnew/paste paths
+  are never requested; login is `/auth/login`. No contests or bulk fetch.
+  Submit opens the canonical problem page with `#submit`.
 - **USACO:** only `usaco.org/index.php?page=viewproblem2&cpid=<n>`, with
   1–6 decimal digits and no leading zero. Validate both query parameters,
   in either order, and refuse all extras before requests. Preserve the

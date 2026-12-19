@@ -233,6 +233,7 @@ fn dry_run_and_apply_both_directions_preserve_keys_bytes_and_selection() {
                     "usaco",
                     "aoj",
                     "loj",
+                    "luogu",
                 ] {
                     assert!(!f.raw(&format!("{tree}/{group}")).exists());
                 }

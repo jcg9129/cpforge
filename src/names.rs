@@ -415,6 +415,14 @@ impl RemoteIdentity {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
             ),
+            "luogu" => (
+                "[A-Z][A-Za-z0-9_]{1,31}",
+                (2..=32).contains(&native.len())
+                    && native.as_bytes()[0].is_ascii_uppercase()
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            ),
             "librarychecker" => (
                 "[a-z0-9][a-z0-9_]{0,47}",
                 (1..=48).contains(&native.len())
@@ -1173,6 +1181,16 @@ mod tests {
             ),
             ("qoj:1".to_owned(), "qoj-1".to_owned()),
             ("uoj:1".to_owned(), "uoj-1".to_owned()),
+            ("luogu:P1001".to_owned(), "luogu-P1001".to_owned()),
+            ("luogu:CF1A".to_owned(), "luogu-CF1A".to_owned()),
+            (
+                "luogu:AT_abc300_a".to_owned(),
+                "luogu-AT_abc300_a".to_owned(),
+            ),
+            (
+                format!("luogu:A{}", "a".repeat(31)),
+                format!("luogu-A{}", "a".repeat(31)),
+            ),
             ("usaco:1".to_owned(), "usaco-1".to_owned()),
             ("usaco:999999".to_owned(), "usaco-999999".to_owned()),
             ("loj:1".to_owned(), "loj-1".to_owned()),
@@ -1237,6 +1255,13 @@ mod tests {
             format!("librarychecker:{}", "a".repeat(49)),
             "qoj:".to_owned(),
             "uoj:".to_owned(),
+            "luogu:".to_owned(),
+            "luogu:P".to_owned(),
+            "luogu:p1001".to_owned(),
+            "luogu:1001".to_owned(),
+            "luogu:P-1".to_owned(),
+            "luogu:Pé".to_owned(),
+            format!("luogu:A{}", "a".repeat(32)),
             "usaco:".to_owned(),
             "usaco:0".to_owned(),
             "usaco:01".to_owned(),
@@ -1355,6 +1380,7 @@ mod tests {
             "uoj:1",
             "usaco:1444",
             "loj:1",
+            "luogu:P1001",
             "aoj:ITP1_2_A",
             "dmoj:sum1",
             "timus:1000",

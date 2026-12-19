@@ -6,6 +6,8 @@ mod aoj;
 mod librarychecker;
 #[path = "cli_fetch/loj.rs"]
 mod loj;
+#[path = "cli_fetch/luogu.rs"]
+mod luogu;
 #[path = "cli_fetch/projecteuler.rs"]
 mod projecteuler;
 #[path = "cli_fetch/qoj.rs"]

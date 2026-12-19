@@ -31,6 +31,7 @@ pub enum Host {
     Qoj,
     Uoj,
     Loj,
+    Luogu,
     AojDescriptions,
     AojSamples,
     LibraryCheckerApi,
@@ -51,6 +52,7 @@ impl Host {
             Self::Qoj => "qoj.ac",
             Self::Uoj => "uoj.ac",
             Self::Loj => "api.loj.ac",
+            Self::Luogu => "www.luogu.com.cn",
             Self::AojDescriptions => "judgeapi.u-aizu.ac.jp",
             Self::AojSamples => "judgedat.u-aizu.ac.jp",
             Self::LibraryCheckerApi => "v3.api.judge.yosupo.jp",
@@ -67,6 +69,7 @@ impl Host {
             | Self::Uoj
             | Self::Qoj
             | Self::Loj
+            | Self::Luogu
             | Self::Usaco
             | Self::Timus
             | Self::Yukicoder

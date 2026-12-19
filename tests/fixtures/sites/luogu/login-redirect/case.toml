@@ -1,0 +1,12 @@
+adapter = "luogu"
+input = "https://www.luogu.com.cn/problem/P1001"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+
+[[exchange]]
+url = "https://www.luogu.com.cn/problem/P1001"
+conditional = false
+status = 302
+headers = [["Location", "/auth/login"]]
+body = "body-0.html"
+body_encoding = "identity"

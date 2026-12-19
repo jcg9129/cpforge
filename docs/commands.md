@@ -1094,6 +1094,17 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   ZIP selection and size caps are the same as QOJ. PDF statements and the
   separate attachment button are never requested. Multi-file submissions,
   contests and bulk selection are unsupported; submit prints the problem URL;
+- a Luogu problem (`https://www.luogu.com.cn/problem/<pid>`; bare
+  `luogu.com.cn` normalizes to `www.`): identity `luogu:<pid>`, key
+  `luogu-<pid>`, site path `problems/luogu/<pid>`. IDs match
+  `[A-Z][A-Za-z0-9_]{1,31}` and preserve case; mirrored `CF1A` and
+  `AT_abc300_a` remain Luogu problems. One page's embedded JSON supplies
+  ordered exact sample strings and per-test limit maxima (ms, KB × 1024).
+  Kind is batch because the page has no reliable interactive marker.
+  Chinese/English tolerance and multiple-answer hints only warn. Record,
+  recordnew, paste, contests and bulk fetch are unsupported with zero
+  requests. Shared 2 s courtesy, body caps and offline caching apply.
+  Submit prints `https://www.luogu.com.cn/problem/<pid>#submit`;
 - a LibreOJ problem (`https://loj.ac/p/<n>` or `/problem/<n>`): identity
   `loj:<n>`, key `loj-<n>`, site path `problems/loj/<n>`. Numbers are 1–7
   decimal digits without a leading zero. One read-only public JSON POST to
@@ -1305,6 +1316,7 @@ cpf fetch "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A"
 cpf fetch "https://qoj.ac/problem/1"
 cpf fetch "https://uoj.ac/problem/1"
 cpf fetch "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
+cpf fetch https://www.luogu.com.cn/problem/P1001
 cpf fetch "https://loj.ac/p/1"
 cpf fetch https://judge.yosupo.jp/problem/aplusb
 cpf fetch https://yukicoder.me/contests/456 --only A
@@ -1517,7 +1529,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `uoj`, `usaco`, `aoj`, `loj`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

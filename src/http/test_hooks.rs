@@ -245,6 +245,7 @@ impl Transport {
                     ("qoj.ac", address),
                     ("uoj.ac", address),
                     ("usaco.org", address),
+                    ("www.luogu.com.cn", address),
                     ("api.loj.ac", address),
                     ("judgeapi.u-aizu.ac.jp", address),
                     ("judgedat.u-aizu.ac.jp", address),
@@ -320,6 +321,7 @@ impl Transport {
                         | "qoj.ac"
                         | "uoj.ac"
                         | "usaco.org"
+                        | "www.luogu.com.cn"
                         | "api.loj.ac"
                         | "judgeapi.u-aizu.ac.jp"
                         | "judgedat.u-aizu.ac.jp"

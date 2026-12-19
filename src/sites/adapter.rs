@@ -1,7 +1,7 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
-    Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, projecteuler,
-    qoj, timus, uoj, usaco, yukicoder,
+    Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, luogu,
+    projecteuler, qoj, timus, uoj, usaco, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
@@ -94,6 +94,12 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         return yukicoder::resolve(&parts);
     }
     match (url.host_str(), parts.as_slice()) {
+        (Some("www.luogu.com.cn" | "luogu.com.cn"), ["", "problem", pid]) => problem(
+            "luogu",
+            pid,
+            format!("https://www.luogu.com.cn/problem/{pid}"),
+            None,
+        ),
         (Some("loj.ac"), ["", "p" | "problem", n]) => {
             problem("loj", n, format!("https://loj.ac/p/{n}"), None)
         }
@@ -346,6 +352,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "qoj" => Host::Qoj,
             Self::Problem(p) if p.identity.site().as_str() == "uoj" => Host::Uoj,
             Self::Problem(p) if p.identity.site().as_str() == "usaco" => Host::Usaco,
+            Self::Problem(p) if p.identity.site().as_str() == "luogu" => Host::Luogu,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -369,6 +376,9 @@ impl Page<'_> {
             return yukicoder::recognize(doc, number);
         }
         if let Self::Problem(p) = self {
+            if self.host() == Host::Luogu {
+                return luogu::recognize(doc, p.identity.native());
+            }
             if self.host() == Host::ProjectEuler {
                 return projecteuler::recognize(doc, p.identity.native());
             }
@@ -402,7 +412,9 @@ impl Page<'_> {
 }
 impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
-        let login_path = if self.host() == Host::Yukicoder {
+        let login_path = if self.host() == Host::Luogu {
+            luogu::markers::LOGIN_PATH
+        } else if self.host() == Host::Yukicoder {
             yukicoder::markers::LOGIN_PATH
         } else if self.host() == Host::ProjectEuler {
             projecteuler::markers::LOGIN_PATH
@@ -515,6 +527,8 @@ pub async fn fetch_problem(
         usaco::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {
         timus::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "luogu" {
+        luogu::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "kattis" {
         kattis::parse(&doc, reference)?
     } else {

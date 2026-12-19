@@ -47,7 +47,8 @@ class Problem:
 # DMOJ A + B, Timus A + B, QOJ and UOJ No.1 (sample archives),
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
-# USACO stdin/stdout contest problem 1444, and AOJ Comparison (description and samples APIs).
+# USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
+# and Luogu P1001 (embedded JSON samples).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -62,6 +63,7 @@ PROBLEMS = (
     Problem("loj:1", "https://loj.ac/p/1", "api.loj.ac"),
     Problem("usaco:1444", "https://usaco.org/index.php?page=viewproblem2&cpid=1444", "usaco.org"),
     Problem("aoj:ITP1_2_A", "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", "judgeapi.u-aizu.ac.jp"),
+    Problem("luogu:P1001", "https://www.luogu.com.cn/problem/P1001", "www.luogu.com.cn"),
 )
 REQUEST_BUDGET = 24
 CLASSES = {

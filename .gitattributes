@@ -22,3 +22,5 @@ tests/fixtures/sites/loj/** -text
 tests/fixtures/sites/uoj/** -text
 # USACO HTML samples exercise literal CR/CRLF normalization.
 tests/fixtures/sites/usaco/** -text
+# Luogu replay bodies and raw JSON samples preserve exact bytes.
+tests/fixtures/sites/luogu/** -text

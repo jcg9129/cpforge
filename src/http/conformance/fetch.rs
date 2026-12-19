@@ -25,6 +25,7 @@ mod aoj;
 mod connections;
 mod librarychecker;
 mod loj;
+mod luogu;
 mod qoj;
 mod refetch;
 mod selection;
@@ -300,6 +301,13 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("cses", "several-examples"),
                 ("cses", "zero-samples"),
                 ("timus", "ordinary"),
+                ("luogu", "ordinary"),
+                ("luogu", "several-samples"),
+                ("luogu", "mirrored-cf"),
+                ("luogu", "per-test-limits"),
+                ("luogu", "missing-limits"),
+                ("luogu", "final-lf"),
+                ("luogu", "no-samples"),
                 ("usaco", "ordinary"),
                 ("usaco", "canonical-bytes"),
                 ("usaco", "explicit-time"),

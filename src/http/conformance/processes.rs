@@ -116,6 +116,7 @@ fn worker() {
         "qoj.ac" => Host::Qoj,
         "uoj.ac" => Host::Uoj,
         "usaco.org" => Host::Usaco,
+        "www.luogu.com.cn" => Host::Luogu,
         "api.loj.ac" => Host::Loj,
         "judgeapi.u-aizu.ac.jp" => Host::AojDescriptions,
         "judgedat.u-aizu.ac.jp" => Host::AojSamples,
@@ -193,6 +194,7 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
         (Host::Uoj, 10, 10),
         (Host::Usaco, 10, 10),
         (Host::Loj, 10, 10),
+        (Host::Luogu, 10, 10),
         (Host::AojDescriptions, 10, 10),
         (Host::AojSamples, 10, 10),
         (Host::Cses, 2, 1),
@@ -206,6 +208,7 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
         (Host::Uoj, 2, 1),
         (Host::Usaco, 2, 1),
         (Host::Loj, 2, 1),
+        (Host::Luogu, 2, 1),
         (Host::AojDescriptions, 2, 1),
         (Host::AojSamples, 2, 1),
     ] {

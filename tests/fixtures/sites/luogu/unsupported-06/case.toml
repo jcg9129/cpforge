@@ -1,0 +1,4 @@
+adapter = "luogu"
+input = "https://www.luogu.com.cn/contest/1"
+selection = "problem"
+expect = {failure = "unsupported"}

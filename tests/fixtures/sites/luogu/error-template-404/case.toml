@@ -1,0 +1,12 @@
+adapter = "luogu"
+input = "https://www.luogu.com.cn/problem/P1001"
+selection = "problem"
+expect = {failure = "not_found", reason = ""}
+
+[[exchange]]
+url = "https://www.luogu.com.cn/problem/P1001"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"
