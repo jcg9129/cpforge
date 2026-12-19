@@ -614,7 +614,9 @@ fn private_harness_with_synthetic_cases() {
         )
         .unwrap();
     }
-    let run = |with_directory: bool| {
+    // Debug output is only for the success run; the privacy checks below
+    // must see the child exactly as a real private corpus run would.
+    let run = |with_directory: bool, debug: bool| {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command
             .args([
@@ -626,17 +628,20 @@ fn private_harness_with_synthetic_cases() {
             .env_remove("CPF_PRIVATE_SITE_CHILD")
             .env_remove("CPF_PRIVATE_SITE_FIXTURES")
             .env("CPF_PRIVATE_SITE_COUNT", &count)
-            .env("CPF_PRIVATE_SITE_DEBUG", "1")
+            .env_remove("CPF_PRIVATE_SITE_DEBUG")
             .env("RUST_BACKTRACE", "0");
+        if debug {
+            command.env("CPF_PRIVATE_SITE_DEBUG", "1");
+        }
         if with_directory {
             command.env("CPF_PRIVATE_SITE_FIXTURES", &root);
         }
         command.output().unwrap()
     };
-    let missing = run(false);
+    let missing = run(false, false);
     assert!(!missing.status.success(), "absent corpus must fail");
     assert!(!count.exists());
-    let success = run(true);
+    let success = run(true, true);
     assert!(
         success.status.success(),
         "synthetic private corpus failed: {}",
@@ -652,7 +657,7 @@ fn private_harness_with_synthetic_cases() {
         .join("modern-english")
         .join("case.toml");
     fs::write(case, format!("[[{MARKER}\n")).unwrap();
-    let failure = run(true);
+    let failure = run(true, false);
     assert!(!failure.status.success());
     assert!(!count.exists(), "a failed run must not retain a count");
     for output in [&failure.stdout, &failure.stderr] {
