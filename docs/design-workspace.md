@@ -400,20 +400,14 @@ fetch journal and history (storage contract §5.8.10); a sample pair is
 edited when either file's bytes differ from the hash its catalog entry
 recorded, or a file is missing (storage contract §5.8.5).
 
-Retained originals are **deferred**: a content-addressed
-`.cpforge/originals/` store with `cpf tests original <test> --to <path>`
-(no-clobber extraction to a validated new path outside reserved trees,
-provenance `created{tests original}`). Their purpose, keeping the upstream
-version of a sample the user edited, is met without a second store: fetch
-publishes the upstream pair no-clobber as an unregistered revision pair in
-`tests/` and records it in the durable fetch history, which moves with the
-problem into an archive (design §4.3). A store would add its own
-publication order, recovery, corruption handling and garbage collection.
-**Blockers** if it is wanted later: publish and verify an original before
-the referencing `tests.toml` commit; missing/corrupt objects;
-reference-safe collection.
+Retained originals are **dropped** (decision 2026-12-19). The unregistered
+revision pair in `tests/` plus durable fetch history are the permanent
+design: fetch publishes the upstream pair no-clobber when the user edited
+a sample, and its history moves with the problem into an archive
+(design §4.3). There is no separate content-addressed originals store or
+`cpf tests original` command.
 
-`[downloads]` for non-test assets is deferred with it: this version fetches
+`[downloads]` for non-test assets is deferred: this version fetches
 no attachments (sites contract §1).
 
 ## 7. Import (deferred)
@@ -441,4 +435,4 @@ None beyond the contract amendments in §9.
 | C (workspace config) | `[workspace] ignore = [globs]` with the glob subset and matching rules | single-workspace features |
 | S §5 commands | `adopt`, `clean` (= §6.3 with zero budget), `fsck`, `gitignore --write` transactions | single-workspace features |
 | S §2, C §1, design §4.1 | views exception, registry, identity | later version (§6) |
-| S §3 | retained originals store | deferred (§6.4) |
+| S §3 | retained originals store | dropped; revision pairs and durable fetch history are permanent (§6.4) |

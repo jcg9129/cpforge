@@ -48,9 +48,9 @@ Also implemented:
   previews or applies a journaled migration with roll-forward recovery.
   Selection, cwd discovery, scans, add/fetch/restore, archives, reports and
   active links use the mapping; durable keys and references stay unchanged.
-- Fetching from AtCoder (problems and contests) and the CSES problemset
-  (tasks and sections), with offline HTTP caching, JSON output, history and
-  status. Per-host request spacing and cooldowns are shared across `cpf`
+- Fetching from AtCoder (problems and contests) and CSES (problemset tasks,
+  sections and public numbered contests), with offline HTTP caching, JSON
+  output, history and status. Per-host request spacing and cooldowns are shared across `cpf`
   processes. Refetching never modifies or deletes a test file: an edited
   sample is kept and a changed upstream pair is stored beside it.
 - Conservative problem and contest archive snapshots, exports, trash,
@@ -87,7 +87,6 @@ Limits of this version:
 
 - Windows process supervisor (job commands currently refuse).
 - Persistent multi-case sessions and interactor-side transcript playback.
-- Retained download originals and CSES contests.
 
 No release date is set.
 
@@ -126,9 +125,10 @@ No release date is set.
 - Site layouts can change. Real-page parser tests run in CI from a private
   encrypted fixture bundle ([sites contract §9.3](docs/contracts/sites.md#93-private-bundle)).
   The weekly [live site check](.github/workflows/live-smoke.yml) is advisory.
-- Registry and main-workspace selection, workspace moves, link-based views
-  and retained download originals are sketches with open questions in the
-  [managed-workspace design](docs/design-workspace.md).
+- Registry and main-workspace selection, workspace moves and link-based
+  views are sketches with open questions in the
+  [managed-workspace design](docs/design-workspace.md). Retained originals
+  are dropped; revision pairs plus durable fetch history are permanent.
 
 Evidence for the supervisor on each platform is in the
 [runtime decision record](docs/decisions/runtime.md).

@@ -27,8 +27,9 @@ Early development. The following commands are implemented:
   `test disable`, including `test add --from-stress`.
 - Stress testing: `stress` searches, `--replay`, `--replay-binaries`,
   `stress ls`, and [bounded size-guided shrinking](docs/commands.md#stress-testing).
-- Fetching: AtCoder problems and contests, CSES problemset tasks and
-  sections, safe refetching, offline HTTP cache, JSON output and history.
+- Fetching: AtCoder problems and contests, CSES problemset tasks, sections
+  and public numbered contests, safe refetching, offline HTTP cache, JSON
+  output and history.
   Request spacing and cooldowns are shared across `cpf` processes.
 - Organisation: `ls`, `ls --contests`, `ls --archived`, workspace and
   archive `search` with `--root`, `tag`, `untag`, `mark`, `notes`, and
@@ -69,7 +70,7 @@ Interactive stress runs the brute and candidate in separate sessions with the
 same input and seeds. Saved failures include transcripts and extracted `tout`;
 `test add --from-stress` registers their input without an answer. Interactive
 submission artifacts are tested in sessions with the interactor.
-CSES contests are unsupported.
+CSES collections and login-only contests are not supported.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own
 programs; it is not a security sandbox. See the [roadmap](ROADMAP.md) for

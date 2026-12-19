@@ -20,6 +20,19 @@ fn enumeration(site: &str, count: usize) -> (Resolved, Exchange, Vec<(String, St
         body.push_str("</tbody></table></div>");
         let reference = sites::resolve("https://atcoder.jp/contests/abc400").unwrap();
         (reference, "https://atcoder.jp/contests/abc400/tasks")
+    } else if site == "cses-contest" {
+        body.push_str("<div class='title-block'><h1>Synthetic Contest</h1></div><div class='content'><h2>Tasks</h2><ul class='task-list contest '>");
+        for i in 1..=count {
+            let label = format!("T{i}");
+            let href = format!("/510/task/{label}");
+            write!(body, "<li class='task'><b>{label}</b><a href='{href}'> Title</a><span class='task-score icon'></span></li>").unwrap();
+            members.push((label, format!("https://cses.fi{href}")));
+        }
+        body.push_str("</ul></div>");
+        (
+            sites::resolve("https://cses.fi/510").unwrap(),
+            "https://cses.fi/510/list/",
+        )
     } else {
         body.push_str("<div class='content'><h2> Synthetic Section </h2><ul class='task-list'>");
         for i in 1..=count {
@@ -117,7 +130,7 @@ fn assert_members_committed(root: &Directory, contest: &str) {
 fn replay_contest_and_section_fetch_members_in_enumeration_order() {
     run_test(move || async move {
         for layout in ["flat", "site"] {
-            for site in ["atcoder", "cses"] {
+            for site in ["atcoder", "cses", "cses-contest"] {
                 let root = Directory::new();
                 write(
                     &root,
@@ -158,6 +171,13 @@ fn replay_contest_and_section_fetch_members_in_enumeration_order() {
                     let doc = document(&root, CONTEST);
                     assert_eq!(doc["contest"]["id"].as_str(), Some("atcoder:abc400"));
                     assert_eq!(doc["contest"]["title"].as_str(), Some("Synthetic Contest"));
+                } else if site == "cses-contest" {
+                    let contest = "contests/cses-510/contest.toml";
+                    assert_eq!(ids(&root, contest), expected);
+                    assert_members_committed(&root, contest);
+                    let doc = document(&root, contest);
+                    assert_eq!(doc["contest"]["id"].as_str(), Some("cses:510"));
+                    assert_eq!(doc["contest"]["title"].as_str(), Some("Synthetic Contest"));
                 } else {
                     assert_eq!(out.kind, "problem_set");
                     assert_eq!(out.section.as_deref(), Some("Synthetic Section"));
@@ -177,6 +197,26 @@ fn replay_contest_and_section_fetch_members_in_enumeration_order() {
                     );
                 }
             }
+        }
+    });
+}
+
+#[test]
+fn recognized_empty_contests_share_the_membership_rule() {
+    run_test(move || async move {
+        for (site, contest) in [
+            ("atcoder", CONTEST),
+            ("cses-contest", "contests/cses-510/contest.toml"),
+        ] {
+            let root = Directory::new();
+            let (reference, page, _) = enumeration(site, 0);
+            let out = fetch(&root, &reference, vec![page], &[]).await.unwrap();
+            assert_eq!(out.exit_code(), 0, "{out:?}");
+            assert_eq!(out.kind, "contest");
+            assert_eq!(out.members, 0);
+            assert!(out.problems.is_empty());
+            assert!(ids(&root, contest).is_empty());
+            assert!(!path(&root, "problems").exists());
         }
     });
 }
@@ -214,7 +254,7 @@ fn replay_section_fixture_uses_list_order_and_fetches_anchor_once() {
 #[test]
 fn bulk_refusals_send_exactly_one_enumeration_and_no_member_requests_or_records() {
     run_test(move || async move {
-        for site in ["atcoder", "cses"] {
+        for site in ["atcoder", "cses", "cses-contest"] {
             for unknown in [false, true] {
                 let root = Directory::new();
                 let (reference, page, _) = enumeration(site, 51);
@@ -250,7 +290,7 @@ fn bulk_refusals_send_exactly_one_enumeration_and_no_member_requests_or_records(
 #[test]
 fn labels_filter_before_cap_deduplicate_and_keep_enumeration_order() {
     run_test(move || async move {
-        for site in ["atcoder", "cses"] {
+        for site in ["atcoder", "cses", "cses-contest"] {
             let root = Directory::new();
             let (reference, page, members) = enumeration(site, 51);
             let mut exchanges = vec![page];
@@ -270,6 +310,11 @@ fn labels_filter_before_cap_deduplicate_and_keep_enumeration_order() {
                     ids(&root, CONTEST),
                     ["atcoder:abc400_t1", "atcoder:abc400_t51"]
                 );
+            } else if site == "cses-contest" {
+                assert_eq!(
+                    ids(&root, "contests/cses-510/contest.toml"),
+                    ["cses:510-t1", "cses:510-t51"]
+                );
             } else {
                 assert!(!path(&root, "contests").exists());
             }
@@ -280,7 +325,7 @@ fn labels_filter_before_cap_deduplicate_and_keep_enumeration_order() {
 #[test]
 fn exactly_fifty_members_are_accepted() {
     run_test(move || async move {
-        for site in ["atcoder", "cses"] {
+        for site in ["atcoder", "cses", "cses-contest"] {
             let root = Directory::new();
             let (reference, page, members) = enumeration(site, 50);
             let mut exchanges = vec![page];
@@ -548,78 +593,91 @@ fn refused_member_takes_workspace_precedence_over_partial() {
 }
 
 #[test]
-fn section_budget_is_shared_and_exhausted_members_still_get_outcomes() {
-    run_test(move || async move {
-        let root = Directory::new();
-        let (reference, page, members) = enumeration("cses", 50);
-        let mut exchanges = vec![page, member(&members[0].1, 200)];
-        // Each remaining member needs two redirects and three status attempts.
-        // Stop at the invocation's wire bound; later attempts must send nothing.
-        for (label, url) in members.iter().skip(1) {
-            let redirected = format!("https://cses.fi/problemset/view/{label}");
-            let final_url = format!("{url}/");
-            let mut first = exchange(url, Vec::new(), 302);
-            first
-                .headers
-                .insert("location", HeaderValue::from_str(&redirected).unwrap());
-            let mut second = exchange(&redirected, Vec::new(), 302);
-            second
-                .headers
-                .insert("location", HeaderValue::from_str(&final_url).unwrap());
-            for next in [
-                first,
-                second,
-                member(&final_url, 502),
-                member(&final_url, 502),
-                member(&final_url, 502),
-            ] {
-                if exchanges.len() < 200 {
-                    exchanges.push(next);
+fn cses_bulk_budget_is_shared_and_exhausted_members_still_get_outcomes() {
+    for site in ["cses", "cses-contest"] {
+        run_test(move || async move {
+            let root = Directory::new();
+            let (reference, page, members) = enumeration(site, 50);
+            let mut exchanges = vec![page, member(&members[0].1, 200)];
+            // Each remaining member needs two redirects and three status attempts.
+            // Stop at the invocation's wire bound; later attempts must send nothing.
+            for (label, url) in members.iter().skip(1) {
+                let redirected = if site == "cses" {
+                    format!("https://cses.fi/problemset/view/{label}")
+                } else {
+                    format!("{url}?hop=1")
+                };
+                let final_url = format!("{url}/");
+                let mut first = exchange(url, Vec::new(), 302);
+                first
+                    .headers
+                    .insert("location", HeaderValue::from_str(&redirected).unwrap());
+                let mut second = exchange(&redirected, Vec::new(), 302);
+                second
+                    .headers
+                    .insert("location", HeaderValue::from_str(&final_url).unwrap());
+                for next in [
+                    first,
+                    second,
+                    member(&final_url, 502),
+                    member(&final_url, 502),
+                    member(&final_url, 502),
+                ] {
+                    if exchanges.len() < 200 {
+                        exchanges.push(next);
+                    }
                 }
             }
-        }
-        let replay = Replay::new(exchanges);
-        write(&root, "cpforge.toml", b"schema=1\n");
-        let mut clock = timing();
-        clock.test.divisor = 25;
-        let mut http = CachedDispatcher::new(
-            root.0.clone(),
-            Dispatcher::new(PermitStore::new(root.0.clone(), clock))
-                .with_test_transport(Transport::replay(replay.clone()).unwrap()),
-            false,
-        );
-        let lock = WorkspaceLock::new(&root.0).unwrap();
-        let out = fetch::selection(
-            &lock,
-            &mut http,
-            &reference,
-            Language::English,
-            TIME,
-            &CancelToken::new(),
-            &SelectionOptions::default(),
-        )
-        .await
-        .unwrap();
-        replay.assert_finished(http.dispatcher.wire_requests());
-        assert_eq!(out.exit_code(), 9, "{out:?}");
-        assert_eq!(out.problems.len(), 50);
-        assert_eq!(out.problems[0].storage.outcome, "committed");
-        assert!(
-            out.problems
-                .iter()
-                .skip(1)
-                .all(|p| p.failure.as_ref().is_some_and(|f| f.class == "network"))
-        );
-        assert!(
-            out.problems
-                .iter()
-                .rev()
-                .take(10)
-                .all(|p| p.failure.as_ref().is_some_and(|f| f.reason == "budget"))
-        );
-        assert!(!path(&root, "contests").exists());
-        clean(&root);
-    });
+            let replay = Replay::new(exchanges);
+            write(&root, "cpforge.toml", b"schema=1\n");
+            let mut clock = timing();
+            clock.test.divisor = 25;
+            let mut http = CachedDispatcher::new(
+                root.0.clone(),
+                Dispatcher::new(PermitStore::new(root.0.clone(), clock))
+                    .with_test_transport(Transport::replay(replay.clone()).unwrap()),
+                false,
+            );
+            let lock = WorkspaceLock::new(&root.0).unwrap();
+            let out = fetch::selection(
+                &lock,
+                &mut http,
+                &reference,
+                Language::English,
+                TIME,
+                &CancelToken::new(),
+                &SelectionOptions::default(),
+            )
+            .await
+            .unwrap();
+            replay.assert_finished(http.dispatcher.wire_requests());
+            assert_eq!(out.exit_code(), 9, "{out:?}");
+            assert_eq!(out.problems.len(), 50);
+            assert_eq!(out.problems[0].storage.outcome, "committed");
+            assert!(
+                out.problems
+                    .iter()
+                    .skip(1)
+                    .all(|p| p.failure.as_ref().is_some_and(|f| f.class == "network"))
+            );
+            assert!(
+                out.problems
+                    .iter()
+                    .rev()
+                    .take(10)
+                    .all(|p| p.failure.as_ref().is_some_and(|f| f.reason == "budget"))
+            );
+            if site == "cses" {
+                assert!(!path(&root, "contests").exists());
+            } else {
+                assert_eq!(
+                    ids(&root, "contests/cses-510/contest.toml"),
+                    ["cses:510-t1"]
+                );
+            }
+            clean(&root);
+        });
+    }
 }
 
 #[test]

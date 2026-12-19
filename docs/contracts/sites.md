@@ -582,7 +582,7 @@ answer, published unchanged by fetch and read unchanged by comparators
   (storage §2.1) from the URL only, never from page text.
 - `fetch_problem(ProblemRef) → Problem(parsed problem) | failure`;
   `fetch_contest(ContestRef) → Contest{identity, url, title?, members} |
-  failure` (AtCoder); `fetch_section(SectionRef) → ProblemSet{site,
+  failure` (AtCoder and CSES); `fetch_section(SectionRef) → ProblemSet{site,
   section, members} | failure` (CSES). The shapes are those of storage
   §5.8.1.
 - Every result carries **provenance** (`url`, `final_url`, `fetched_at`,
@@ -638,7 +638,7 @@ answer, published unchanged by fetch and read unchanged by comparators
 | `rate_limited` | §5 rows, or a persisted cooldown over 60 s (§4.3); carries `retry_at` | §5 |
 | `not_found` | `404`, `410`, or the adapter's unknown-task document | no |
 | `not_available` | recognized not-available markers (contest not started, task not public) | no |
-| `unsupported` | URL form or task kind not supported, URL with userinfo, CSES contest, charset other than UTF-8 | no |
+| `unsupported` | URL form or task kind not supported, URL with userinfo, CSES collection, charset other than UTF-8 | no |
 | `unrecognized` | a `200` document that is not a recognized page and matches no other row; a redirect or cached `final_url` to another identity (`{redirect}`) | no |
 | `parser_failure` | recognized page with inconsistent content (pairing, duplicates, > 64 pairs, malformed UTF-8) | no |
 | `network` | transport, TLS, DNS, timeout, caps, encoding, redirect, protocol, status, proxy, permit, budget; carries `reason` | §5 |
@@ -712,13 +712,61 @@ answer, published unchanged by fetch and read unchanged by comparators
 ### 8.5 CSES
 
 - **Host** `cses.fi`. Login path prefix `/login`.
-- **URLs** (normalized as in §8.4): `/problemset/task/<n>` and
-  `/problemset/view/<n>` → task; `/problemset` and `/problemset/list` →
-  the problem list. Any other path, including every contest path, →
-  `unsupported` (gate 2 supports the problemset only).
-- **Identity** `cses:<n>`, key `cses-<n>`; location
-  `problems/cses-<n>` (flat) or `problems/cses/<n>` (site); native grammar
-  `[1-9][0-9]{0,6}`. Canonical URL `https://cses.fi/problemset/task/<n>`.
+- **URLs** (normalized as in §8.4: HTTP becomes HTTPS; a trailing `/`,
+  query and fragment are dropped): `/problemset/task/<n>` and
+  `/problemset/view/<n>` → problemset task; `/problemset` and
+  `/problemset/list` → the problem list. `/<c>/list` and `/<c>` →
+  contest, where `<c>` matches `[1-9][0-9]{0,6}`; `/<c>/task/<L>` →
+  contest task, where `<L>` matches `[A-Z][A-Z0-9]{0,3}` exactly as
+  written (case-sensitive). A lowercase URL label is `unsupported`.
+  `/<c>/text/...`, `/<c>/scores`, `/<c>/messages`, `/<c>/stats` and any
+  other `/<c>/...` path are `unsupported`, with zero requests.
+  Collection pages `/boi/...`, `/ceoi/...`, `/dt/...`, `/contests` and
+  `/courses` are `unsupported`, with zero requests and a message to open
+  one of its numbered contests instead, e.g. `https://cses.fi/<c>/list/`.
+  All other paths are `unsupported` too.
+- **Identities**: the problem native grammar is
+  `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`.
+  Problemset task `cses:<n>`, key `cses-<n>`, locations
+  `problems/cses-<n>` (flat) or `problems/cses/<n>` (site), canonical URL
+  `https://cses.fi/problemset/task/<n>`, keeps its numeric-only id.
+  Contest task `cses:<c>-<l>` uses the lowercase label `<l>`, key
+  `cses-<c>-<l>`, locations `problems/cses-<c>-<l>` (flat) or
+  `problems/cses/<c>-<l>` (site), canonical URL
+  `https://cses.fi/<c>/task/<L>` with `<L>` the uppercase form of `<l>`.
+  Contest identity `cses:<c>`, native grammar `[1-9][0-9]{0,6}`, key
+  `cses-<c>`, locations `contests/cses-<c>` (flat) or
+  `contests/cses/<c>` (site), canonical list URL
+  `https://cses.fi/<c>/list/`. Task `final_url` must resolve to the same
+  task identity; enumeration `final_url` to the same contest (§8.1).
+- **Task recognition**: problemset and contest tasks require `div.md`, a
+  page `h1` outside the statement and `ul.task-constraints`. Contest pages
+  have `div.title-block` containing an `h3` contest link before the title
+  `h1`, sidebar `ul.contest-time` with Start/End entries, and trailing task
+  navigation. These do not supply samples or identity. Statement headings
+  may also be `h1` (`id="input"`, `id="example"`, etc.).
+- **Contest enumeration**: one logical request to `/<c>/list/`;
+  `div.title-block > h1` is the contest title. Inside `div.content`,
+  enumerate `li.task` in `ul.task-list.contest` in document order.
+  Ignore `li.text` and `li.link`, including General text links
+  `/<c>/text/<n>/`; ignore statement-language forms (`/set_lang.php`,
+  `select[name=stmt_lang]`). The label is the `<b>` text and must match
+  `[A-Z][A-Z0-9]{0,3}` and equal the link's `<L>`; otherwise
+  `parser_failure{label}`. The link must be `/<c>/task/<L>` of this
+  contest; otherwise `parser_failure{member}`. Link title leading spaces
+  and the `span.task-score` contents (empty icon or `-`) are ignored.
+  Duplicate labels or identities → `parser_failure{duplicate}`;
+  no `li.task` → a recognized empty contest, as for AtCoder;
+  more than 10 000 members → `parser_failure{too_many}`.
+  This is the same `Contest` selection and shared machinery as AtCoder:
+  membership, mapped `contests/` directory, `--only`, 50-member bound,
+  budgets, refetch, offline/cache, status, fsck and selection all apply.
+- **Access**: a `200` list or task whose `div.content` has only the text
+  `Please login to join the contest` → `auth_required`. The ordinary
+  header Login link is not a login marker. A `404` contest → `not_found`.
+  No not-started document is known: such a document is `unrecognized`;
+  there is no invented not-started marker. No CSES statement-language
+  setting exists; statements are taken as served.
 - **Samples**: each example block (one or several numbered examples) is a
   sequence of labelled elements: an input label whose **next element
   sibling** is a `<pre>` (the input), then an output label whose next
@@ -730,8 +778,8 @@ answer, published unchanged by fetch and read unchanged by comparators
 - **Title**, **limits** (`<number> s`, memory as in §8.4), **kind**
   (`interactive` by marker, as in §8.4) as for AtCoder.
 - **Unknown id**: the site's not-found document or `404` → `not_found`.
-- **Section enumeration** (`--all-in-section` with a task URL): one logical
-  request to `/problemset/`; the section is the one whose task list holds
+- **Section enumeration** (`--all-in-section` with a problemset task URL):
+  one logical request to `/problemset/`; the section is the one whose task list holds
   the task; members are that list in order, each label its native id, the
   `section` name the section heading's text (whitespace collapsed). The
   task is not in any section → `parser_failure{section}`.
@@ -1268,12 +1316,36 @@ unknown id: `404` → `not_found`, and a `200` unknown-task document
 (synthetic, with the unknown-task markers and none of the required
 markers) → `not_found`, nothing published, not `unrecognized`; section enumeration → members in list order,
 labels equal native ids, `section` named; task in no section →
-`parser_failure{section}`; any contest URL → `unsupported`, 0 requests;
+`parser_failure{section}`;
 `/problemset/view/<n>` and `/problemset/task/<n>/` normalize to the
 canonical URL; a redirect from task `<n>` to task `<m>` →
 `unrecognized{redirect}`. Bulk: a 51-member section → refused after
 exactly 1 request. The problem-level and selection-level assertions of
 §10.7 apply to each failing case of its kind.
+
+- `SI-8.02` Contest task: contest breadcrumb, sidebar time and navigation
+  coexist with statement `h1` headings; title, limits and samples parse
+  once, with identity `cses:510-a` and canonical uppercase task URL.
+- `SI-8.03` Contest list: ignore General text/link entries, language form,
+  title whitespace and score icons; preserve labels and member order.
+  Recognized empty list → zero members; duplicates → `parser_failure`;
+  10 001 members → `parser_failure{too_many}`.
+- `SI-8.04` Invalid label or label/link mismatch →
+  `parser_failure{label}`; foreign-contest or non-task link →
+  `parser_failure{member}`.
+- `SI-8.05` Login-gated list and task → `auth_required`; ordinary header
+  Login link succeeds; unknown contest `404` → `not_found`; unknown
+  not-started document → `unrecognized`.
+- `SI-8.06` Collections → `unsupported`, zero requests and numbered-contest
+  guidance; `/<c>/text/...`, scores/messages/stats/other paths and lowercase
+  task label URLs → `unsupported`, zero requests.
+- `SI-8.07` Contest bulk 51 members → refused after exactly one request,
+  before member requests or writes. `--only` selects exact labels once,
+  preserves listing order, permits a subset of a larger listing and
+  refuses unknown labels. Cache/offline and refetch use the shared contest
+  path, including membership and status/fsck acceptance of new keys.
+- `SI-8.08` Task redirect to another task/contest and enumeration redirect
+  to another contest → `unrecognized{redirect}`, online and cached.
 
 ### 10.9 Private delivery
 

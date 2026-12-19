@@ -1,0 +1,11 @@
+adapter = "cses"
+input = "https://cses.fi/510/list/"
+selection = "contest"
+expect = {failure = "unrecognized", reason = "redirect"}
+[[exchange]]
+url = "https://cses.fi/510/list/"
+conditional = false
+status = 302
+headers = [["Location", "https://cses.fi/511/list/"]]
+body = "body-0.html"
+body_encoding = "identity"

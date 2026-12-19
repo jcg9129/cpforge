@@ -44,8 +44,8 @@ sandbox), redistributing statements, judge-equivalent timing.
 1. **CLI foundation.** Manual problems and tests, C++ build and run, reliable
    cancellation and timeouts, output caps, comparators, structured reports,
    safe file updates, `cpf` config and custom commands (`cpf cmd <name>`).
-2. **First useful release.** AtCoder and CSES adapters (AtCoder contest
-   enumeration; the CSES problemset only, CSES contests are refused), simple
+2. **First useful release.** AtCoder and CSES adapters (AtCoder and CSES contest
+   enumeration; CSES problemset and public numbered contests), simple
    and testlib checkers and validators, scores, **interactive problems with
    adaptive interactors** (protocol in `design-checkers.md`), file-based
    I/O for batch problems, subtask scoring with dependencies, per-test batch
@@ -534,8 +534,9 @@ Initial feature release adapters:
   Japanese with a warning, configurable. Pair numbered samples within it,
   parse limits, detect interactive tasks (no interactor is fetched); refuse
   unsupported task kinds. Contests are enumerated from their task list.
-- **CSES:** the public problemset, one problem or a whole section. CSES
-  contests are refused as unsupported.
+- **CSES:** the public problemset, one problem or a whole section, and
+  public numbered contests through the shared contest machinery.
+  Collections and login-only contests are not supported.
 
 Notes for later adapters: decode by declared charset with tested fallbacks
 (not hard-coded Windows-1251 for Timus); DMOJ samples come from HTML, its API
@@ -761,12 +762,13 @@ start processes are tested as refusals until the Windows supervisor exists.
 Design decisions:
 
 - Initial feature release sites: **AtCoder and CSES** (public tasks; for
-  CSES the problemset only).
+  CSES the problemset and public numbered contests; collections and
+  login-only contests are not supported).
 - Test publication: **catalog commit with a fetch journal** (§4.3), not
   generation directories, because downloaded tests are editable files.
 - Retained originals of downloaded tests (a content-addressed store) are
-  deferred: the upstream version of a conflicting sample is kept as an
-  unregistered revision pair with a durable history record instead
+  dropped (2026-12-19): unregistered revision pairs plus durable fetch
+  history are the permanent design for conflicting upstream samples
   (`design-workspace.md` §6.4).
 - Report schema 1 is extended in place with checkers, interactors, scores,
   sessions, stress and submission before the first release, so the

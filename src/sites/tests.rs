@@ -384,3 +384,131 @@ fn canonical_size_bound_includes_the_appended_lf() {
         }
     }
 }
+
+#[test]
+fn cses_contest_resolution_and_page_identity() {
+    use super::{Resolved, adapter::Page, resolve};
+    use crate::http::dispatcher::Policy;
+    for url in [
+        "http://cses.fi/510/?x=y#z",
+        "https://cses.fi/510/list/",
+        "https://cses.fi/510/list",
+    ] {
+        let Resolved::Contest(c) = resolve(url).unwrap() else {
+            panic!("contest")
+        };
+        assert_eq!(c.identity, "cses:510");
+        assert_eq!(c.url, "https://cses.fi/510/list/");
+        let page = Page::Contest(&c);
+        for target in ["https://cses.fi/510/", "https://cses.fi/510/list/"] {
+            page.redirect(&reqwest::Url::parse(target).unwrap())
+                .unwrap();
+        }
+        for target in ["https://cses.fi/511/list/", "https://cses.fi/510/task/A"] {
+            let error = page
+                .redirect(&reqwest::Url::parse(target).unwrap())
+                .unwrap_err();
+            assert_eq!((error.class, error.reason), ("unrecognized", "redirect"));
+        }
+    }
+    for label in ["A", "B2", "AB09"] {
+        let Resolved::Problem(p) =
+            resolve(&format!("http://cses.fi/510/task/{label}/?x#z")).unwrap()
+        else {
+            panic!("task")
+        };
+        assert_eq!(
+            p.identity.to_string(),
+            format!("cses:510-{}", label.to_ascii_lowercase())
+        );
+        assert_eq!(p.url, format!("https://cses.fi/510/task/{label}"));
+        assert_eq!(p.contest.as_deref(), Some("510"));
+        let page = Page::Problem(&p);
+        page.redirect(&reqwest::Url::parse(&p.url).unwrap())
+            .unwrap();
+        for target in [
+            "https://cses.fi/511/task/A",
+            "https://cses.fi/510/task/C",
+            "https://cses.fi/problemset/task/510",
+        ] {
+            assert_eq!(
+                page.redirect(&reqwest::Url::parse(target).unwrap())
+                    .unwrap_err()
+                    .class,
+                "unrecognized"
+            );
+        }
+    }
+    for path in [
+        "/510/task/a",
+        "/510/task/Ab",
+        "/510/task/ABCDE",
+        "/510/task/1",
+        "/510/text/1/",
+        "/510/scores",
+        "/510/messages",
+        "/510/stats",
+        "/510/other",
+        "/0/list",
+        "/0510/list",
+        "/12345678/list",
+        "/problemset/task/510-a",
+    ] {
+        assert_eq!(
+            resolve(&format!("https://cses.fi{path}"))
+                .unwrap_err()
+                .class,
+            "unsupported",
+            "{path}"
+        );
+    }
+    for path in ["/boi/", "/ceoi/list", "/dt/1", "/contests", "/courses"] {
+        let failure = resolve(&format!("https://cses.fi{path}")).unwrap_err();
+        assert_eq!(
+            (failure.class, failure.reason),
+            ("unsupported", "collection")
+        );
+        assert!(
+            failure
+                .into_error()
+                .to_string()
+                .contains("open one of its numbered contests instead")
+        );
+    }
+}
+
+#[test]
+fn cses_contest_enumeration_limit() {
+    use std::fmt::Write as _;
+    let super::Resolved::Contest(reference) = super::resolve("https://cses.fi/510").unwrap() else {
+        panic!("contest")
+    };
+    let mut source = String::from(
+        "<div class='title-block'><h1>Contest</h1></div><div class='content'><h2>Tasks</h2><ul class='task-list contest'>",
+    );
+    for i in 0..10_000 {
+        let first = char::from(b'A' + (i / 1000) as u8);
+        let label = format!("{first}{:03}", i % 1000);
+        write!(
+            source,
+            "<li class='task'><b>{label}</b><a href='/510/task/{label}'> Title</a></li>"
+        )
+        .unwrap();
+    }
+    let doc = Document::parse(source.as_bytes(), None).unwrap();
+    super::cses::recognize_contest(&doc).unwrap();
+    assert_eq!(
+        super::cses::contest(&doc, &reference)
+            .unwrap()
+            .0
+            .members
+            .len(),
+        10_000
+    );
+    source.push_str(
+        "<li class='task'><b>K000</b><a href='/510/task/K000'> Title</a></li></ul></div>",
+    );
+    let doc = Document::parse(source.as_bytes(), None).unwrap();
+    let error = super::cses::contest(&doc, &reference).unwrap_err();
+    assert_eq!((error.class, error.reason), ("parser_failure", "too_many"));
+}

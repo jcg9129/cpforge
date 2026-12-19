@@ -1,9 +1,9 @@
-//! CSES problemset statements and sections; contest URLs are unsupported.
+//! CSES problemset statements, sections and public numbered contests.
 use super::{
     Document,
     adapter::{
-        Marker, Member, Problem, ProblemRef, ProblemSet, SectionRef, classify, collapse, fail,
-        hints, member, metadata, unique,
+        ContestRef, Marker, Member, ParsedContest, Problem, ProblemRef, ProblemSet, SectionRef,
+        classify, collapse, fail, hints, member, metadata, unique,
     },
     canonical_sample,
     dom::Element,
@@ -14,6 +14,11 @@ use std::collections::HashSet;
 pub mod markers {
     use super::Marker;
     pub const STATEMENT: Marker = Marker::new("", "", "md", "");
+    pub const TITLE_BLOCK: Marker = Marker::new("div", "", "title-block", "");
+    pub const CONTEST_CONTENT: Marker = Marker::new("div", "", "content", "");
+    pub const CONTEST_TASK: Marker = Marker::new("li", "", "task", "");
+    pub const CONTEST_LABEL: Marker = Marker::new("b", "", "", "");
+    pub const CONTEST_LOGIN: &str = "Please login to join the contest";
     pub const TITLE: Marker = Marker::new("h1", "", "", "");
     pub const LIMITS: Marker = Marker::new("ul", "", "task-constraints", "");
     pub const LIMIT_ITEM: Marker = Marker::new("li", "", "", "");
@@ -88,16 +93,26 @@ fn title(doc: &Document) -> Result<Element<'_>, Failure> {
     }
     Ok(titles[0])
 }
-pub(crate) fn recognize(doc: &Document, enumeration: bool) -> Result<(), Failure> {
+fn classification(doc: &Document) -> Result<(), Failure> {
+    classify(doc, &[("challenge", markers::CHALLENGE)])?;
+    if markers::CONTEST_CONTENT
+        .find(doc)
+        .iter()
+        .any(|e| collapse(&e.text()) == markers::CONTEST_LOGIN)
+    {
+        return Err(fail("auth_required", ""));
+    }
     classify(
         doc,
         &[
-            ("challenge", markers::CHALLENGE),
             ("auth_required", markers::LOGIN),
             ("not_available", markers::UNAVAILABLE),
             ("not_found", markers::UNKNOWN),
         ],
-    )?;
+    )
+}
+pub(crate) fn recognize(doc: &Document, enumeration: bool) -> Result<(), Failure> {
+    classification(doc)?;
     if enumeration {
         unique(markers::LIST, doc)?;
         if markers::TASKS.find(doc).is_empty() || markers::SECTION.find(doc).is_empty() {
@@ -223,6 +238,115 @@ pub(crate) fn parse(
     }
     Ok((parsed, warnings))
 }
+pub(crate) fn valid_label(label: &str) -> bool {
+    (1..=4).contains(&label.len())
+        && label.as_bytes()[0].is_ascii_uppercase()
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+fn contest_title(doc: &Document) -> Result<Element<'_>, Failure> {
+    let block = unique(markers::TITLE_BLOCK, doc)?;
+    let titles: Vec<_> = block
+        .children()
+        .filter(|&e| markers::TITLE.matches(e))
+        .collect();
+    if titles.len() != 1 {
+        return Err(fail("unrecognized", "markers"));
+    }
+    Ok(titles[0])
+}
+
+fn contest_list(doc: &Document) -> Result<Element<'_>, Failure> {
+    let content = unique(markers::CONTEST_CONTENT, doc)?;
+    let lists: Vec<_> = content
+        .descendants()
+        .filter(|&e| markers::TASKS.matches(e) && e.has_class("contest"))
+        .collect();
+    if lists.len() != 1 {
+        return Err(fail("unrecognized", "markers"));
+    }
+    Ok(lists[0])
+}
+
+pub(crate) fn recognize_contest(doc: &Document) -> Result<(), Failure> {
+    classification(doc)?;
+    contest_title(doc)?;
+    contest_list(doc)?;
+    Ok(())
+}
+
+pub(crate) fn contest(
+    doc: &Document,
+    reference: &ContestRef,
+) -> Result<(ParsedContest, Vec<String>), Failure> {
+    let list = contest_list(doc)?;
+    let mut members = Vec::new();
+    let mut labels = HashSet::new();
+    let mut identities = HashSet::new();
+    for row in list.descendants().filter(|&e| {
+        markers::CONTEST_TASK.matches(e) && !e.has_class("text") && !e.has_class("link")
+    }) {
+        if members.len() == 10_000 {
+            return Err(fail("parser_failure", "too_many"));
+        }
+        let label_nodes: Vec<_> = row
+            .children()
+            .filter(|&e| markers::CONTEST_LABEL.matches(e))
+            .collect();
+        if label_nodes.len() != 1 {
+            return Err(fail("parser_failure", "label"));
+        }
+        let label = collapse(&label_nodes[0].text());
+        if !valid_label(&label) {
+            return Err(fail("parser_failure", "label"));
+        }
+        let links: Vec<_> = row
+            .children()
+            .filter(|&e| markers::LINK.matches(e))
+            .collect();
+        if links.len() != 1 {
+            return Err(fail("parser_failure", "member"));
+        }
+        let href = links[0]
+            .attr("href")
+            .ok_or_else(|| fail("parser_failure", "member"))?;
+        let problem = member(&reference.url, &href)?;
+        let contest = reference.identity.strip_prefix("cses:");
+        if problem.identity.site().as_str() != "cses" || problem.contest.as_deref() != contest {
+            return Err(fail("parser_failure", "member"));
+        }
+        let link_label = problem.url.rsplit('/').next().expect("canonical task URL");
+        if label != link_label {
+            return Err(fail("parser_failure", "label"));
+        }
+        if href != format!("/{}/task/{label}", contest.expect("CSES contest")) {
+            return Err(fail("parser_failure", "member"));
+        }
+        if !labels.insert(label.clone()) || !identities.insert(problem.identity.clone()) {
+            return Err(fail("parser_failure", "duplicate"));
+        }
+        members.push(Member { label, problem });
+    }
+    let title = collapse(&contest_title(doc)?.text());
+    let title = (!title.is_empty() && title.len() <= 1024).then_some(title);
+    let warnings = if title.is_none() {
+        vec!["title_unparsed".into()]
+    } else {
+        Vec::new()
+    };
+    Ok((
+        ParsedContest {
+            identity: reference.identity.clone(),
+            url: reference.url.clone(),
+            title,
+            members,
+        },
+        warnings,
+    ))
+}
+
 pub(crate) fn section(doc: &Document, reference: &SectionRef) -> Result<ProblemSet, Failure> {
     let task = reference
         .task

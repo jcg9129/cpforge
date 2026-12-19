@@ -84,12 +84,35 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
                 url: format!("https://atcoder.jp/contests/{c}/tasks"),
             }))
         }
-        (Some("cses.fi"), ["", "problemset", "task" | "view", n]) => problem(
-            "cses",
-            n,
-            format!("https://cses.fi/problemset/task/{n}"),
-            None,
-        ),
+        (Some("cses.fi"), ["", "problemset", "task" | "view", n])
+            if crate::names::cses_contest_native(n) =>
+        {
+            problem(
+                "cses",
+                n,
+                format!("https://cses.fi/problemset/task/{n}"),
+                None,
+            )
+        }
+        (Some("cses.fi"), ["", c, "task", label])
+            if crate::names::cses_contest_native(c) && cses::valid_label(label) =>
+        {
+            problem(
+                "cses",
+                &format!("{c}-{}", label.to_ascii_lowercase()),
+                format!("https://cses.fi/{c}/task/{label}"),
+                Some((*c).into()),
+            )
+        }
+        (Some("cses.fi"), ["", c] | ["", c, "list"]) if crate::names::cses_contest_native(c) => {
+            Ok(Resolved::Contest(ContestRef {
+                identity: format!("cses:{c}"),
+                url: format!("https://cses.fi/{c}/list/"),
+            }))
+        }
+        (Some("cses.fi"), ["", "boi" | "ceoi" | "dt" | "contests" | "courses", ..]) => {
+            Err(fail("unsupported", "collection"))
+        }
         // The member task is supplied before fetching a section.
         (Some("cses.fi"), ["", "problemset"] | ["", "problemset", "list"]) => {
             Ok(Resolved::Section(SectionRef { task: None }))
@@ -262,6 +285,7 @@ impl Page<'_> {
     fn host(&self) -> Host {
         match self {
             Self::Problem(p) if p.identity.site().as_str() == "cses" => Host::Cses,
+            Self::Contest(c) if c.identity.starts_with("cses:") => Host::Cses,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -276,7 +300,8 @@ impl Page<'_> {
     fn recognize(&self, doc: &Document) -> Result<(), Failure> {
         match self {
             Self::Problem(_) if self.host() == Host::AtCoder => atcoder::recognize(doc, false),
-            Self::Contest(_) => atcoder::recognize(doc, true),
+            Self::Contest(_) if self.host() == Host::AtCoder => atcoder::recognize(doc, true),
+            Self::Contest(_) => cses::recognize_contest(doc),
             Self::Problem(_) => cses::recognize(doc, false),
             Self::Section => cses::recognize(doc, true),
         }
@@ -291,7 +316,8 @@ impl Policy for Page<'_> {
         let same = match (self, resolved) {
             (Self::Problem(want), Ok(Resolved::Problem(got))) => want.identity == got.identity,
             (Self::Contest(want), Ok(Resolved::Contest(got))) => {
-                if want.identity == got.identity
+                if self.host() == Host::AtCoder
+                    && want.identity == got.identity
                     && !target.path().trim_end_matches('/').ends_with("/tasks")
                 {
                     return Err(fail("not_available", ""));
@@ -379,7 +405,11 @@ pub async fn fetch_contest(
     cancel: &CancelToken,
 ) -> Result<Fetched<ParsedContest>, Failure> {
     let (doc, provenance) = page(http, &Page::Contest(reference), cancel).await?;
-    let (parsed, warnings) = atcoder::contest(&doc, reference)?;
+    let (parsed, warnings) = if reference.identity.starts_with("cses:") {
+        cses::contest(&doc, reference)?
+    } else {
+        atcoder::contest(&doc, reference)?
+    };
     let availability = Availability {
         title: parsed.title.is_some(),
         ..Availability::default()
@@ -399,7 +429,7 @@ pub async fn fetch_section(
     if reference
         .task
         .as_ref()
-        .is_none_or(|p| p.identity.site().as_str() != "cses")
+        .is_none_or(|p| p.identity.site().as_str() != "cses" || p.contest.is_some())
     {
         return Err(fail("unsupported", "url"));
     }

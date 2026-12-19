@@ -175,7 +175,10 @@ native error, never treated as success.
 
   `<site>` is the exact known site token (`atcoder`, `cses`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
-  site's native grammar. A flat filename alone cannot distinguish a local
+  site's native grammar. CSES problem native ids match
+  `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
+  numbered-contest ids with a lowercase task label. CSES contest native
+  ids match `[1-9][0-9]{0,6}`. A flat filename alone cannot distinguish a local
   name resembling a remote key; the metadata identity decides binding.
   Throughout this contract `<problem-dir>` and `<contest-dir>` denote
   these mapped paths relative to the workspace. `<p>` inside `.cpforge/`
@@ -1054,16 +1057,13 @@ There are no generation directories.
   transaction, exactly one of
   - `Problem(parsed problem)`;
   - `Contest { identity, url, title (optional), members }`: a site contest
-    (AtCoder in gate 2); `members` is the ordered list of `(label, problem
-    identity)`, labels from the contest record label grammar (§5.2). Only
+    (AtCoder and public numbered CSES contests); `members` is the ordered
+    list of `(label, problem identity)`, labels from the contest record label grammar (§5.2). Only
     this variant writes membership (step 8, §5.8.13);
   - `ProblemSet { site, section, members }`: one section of the CSES
     problemset (`site = "cses"`, `section` as the adapter names it);
     `members` as above, the label being the native id. No contest directory
     and no membership are written.
-
-  A CSES contest is not a selection: the adapter refuses it as `unsupported`
-  (U9).
 - **Bulk bound** (U9, storage side): the selected members are the whole
   enumeration, or the members named by `--only <labels>` (a label not in the
   enumeration → refused, `unknown_label`). More than **50** selected members
@@ -3600,13 +3600,20 @@ contest fetch completes its membership.
   exactly.
 - `SG-35` **Remote identities** (pure tables): accepted `atcoder:abc400_a`,
   `atcoder:a`, an AtCoder native id of 56 characters, `cses:1`,
-  `cses:1068`, `cses:9999999`, with the directories `atcoder-abc400_a`,
+  `cses:1068`, `cses:9999999`, `cses:510-a`, `cses:510-ab09`, with the
+  directories `atcoder-abc400_a`,
   `atcoder-a`, `atcoder-` + the 56 characters (64 characters, an
-  Identifier), `cses-1`, `cses-1068`, `cses-9999999`; the contest
-  `atcoder:abc400` with the directory `contests/atcoder-abc400`. Rejected:
+  Identifier), `cses-1`, `cses-1068`, `cses-9999999`, `cses-510-a`,
+  `cses-510-ab09`; contests `atcoder:abc400` and `cses:510` with flat
+  directories `contests/atcoder-abc400` and `contests/cses-510` (site:
+  `contests/atcoder/abc400` and `contests/cses/510`). Both layout mappings
+  invert the new CSES task keys; status, fsck and selection accept them.
+  Rejected:
   `atcoder:`, `atcoder:ABC400_A`, `atcoder:_a`, `atcoder:-a`, `atcoder:a.b`,
   a 57-character AtCoder native id, `cses:0`, `cses:01`, `cses:12345678`,
-  `cses:a`, `Atcoder:abc400_a`, `1x:a`, a site of 33 characters. Binding:
+  `cses:a`, `cses:510-`, `cses:510-A`, `cses:0-a`, `cses:510-abcde`,
+  `Atcoder:abc400_a`, `1x:a`, a site of 33 characters; contest `cses:510-a`
+  is rejected by the numeric-only contest grammar. Binding:
   `problems/atcoder-abc400_a/problem.toml` with `id = "atcoder:abc400_a"`
   is bound; with `"atcoder:abc400_b"` or `"cses:1068"` →
   `IdentityMismatch`. Local names with remote-looking spellings stay valid

@@ -52,12 +52,12 @@ impl Failure {
         Self::classified("cancelled")
     }
     pub fn into_error(self) -> crate::error::Error {
-        let message = format!(
-            "{}{}{}",
-            self.class,
-            if self.reason.is_empty() { "" } else { ": " },
-            self.reason
-        );
+        let mut message = self.to_string();
+        if self.class == "unsupported" && self.reason == "collection" {
+            message.push_str(
+                "; open one of its numbered contests instead, e.g. https://cses.fi/<c>/list/",
+            );
+        }
         if self.class == "cancelled" {
             crate::error::Error::Cancelled(message)
         } else {

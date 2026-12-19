@@ -263,6 +263,15 @@ async fn case(path: &Path, scratch: &Path) {
                     expected.get("title").and_then(Item::as_str)
                 );
                 check_members(expected, &got.parsed.members);
+                http.offline = true;
+                let cached = fetch_contest(&mut http, &c, &cancel).await.unwrap();
+                assert!(cached.provenance.from_cache);
+                assert_eq!(cached.provenance.final_url, got.provenance.final_url);
+                assert_eq!(cached.parsed.identity, got.parsed.identity);
+                assert_eq!(cached.parsed.title, got.parsed.title);
+                assert_eq!(cached.warnings, got.warnings);
+                assert_eq!(cached.availability, got.availability);
+                check_members(expected, &cached.parsed.members);
             }
         }
         ("section", Resolved::Problem(p)) => {

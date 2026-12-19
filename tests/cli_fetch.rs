@@ -427,6 +427,153 @@ fn failures_usage_configuration_workspace_and_partial_precedence() {
     );
     assert_eq!(only["selection"]["members"], 1);
 }
+fn cses_fixture(name: &str) -> String {
+    fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("sites")
+            .join("cses")
+            .join(name)
+            .join("body-0.html"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn cses_contest_fetch_refetch_offline_status_fsck_and_selection() {
+    let contest = "https://cses.fi/510/list/";
+    let a = "https://cses.fi/510/task/A";
+    let b = "https://cses.fi/510/task/B2";
+    let listing = cses_fixture("contest-list");
+    let task = cses_fixture("contest-task");
+    for layout in ["flat", "site"] {
+        let f = Fixture::new();
+        f.write(
+            ".cpforge/layout.toml",
+            format!("schema=1\nlayout='{layout}'\n"),
+        );
+        f.replay(&[
+            exchange(contest, 200, &listing),
+            exchange(a, 200, &task),
+            exchange(b, 200, &task),
+        ]);
+        let out = f.json(
+            &[
+                "fetch",
+                "http://cses.fi/510/?x=y#z",
+                "--only",
+                "B2",
+                "--only",
+                "A",
+                "--only",
+                "B2",
+                "--json",
+            ],
+            0,
+        );
+        assert_eq!(out["selection"]["kind"], "contest");
+        assert_eq!(out["selection"]["identity"], "cses:510");
+        assert_eq!(out["selection"]["members"], 2);
+        assert_eq!(out["network"]["wire_requests"], 3);
+        for (i, id) in ["cses:510-a", "cses:510-b2"].iter().enumerate() {
+            assert_eq!(out["problems"][i]["identity"], *id);
+            assert_eq!(out["problems"][i]["outcome"], "committed");
+        }
+        let dir = if layout == "flat" {
+            "contests/cses-510"
+        } else {
+            "contests/cses/510"
+        };
+        let record = f.path(dir).join("contest.toml");
+        let before = fs::read(&record).unwrap();
+        let membership: toml_edit::DocumentMut =
+            std::str::from_utf8(&before).unwrap().parse().unwrap();
+        assert_eq!(membership["contest"]["id"].as_str(), Some("cses:510"));
+        assert_eq!(membership["contest"]["url"].as_str(), Some(contest));
+        let rows = membership["problem"].as_array_of_tables().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.get(0).unwrap()["label"].as_str(), Some("A"));
+        assert_eq!(rows.get(1).unwrap()["label"].as_str(), Some("B2"));
+        let dir = if layout == "flat" {
+            "problems/cses-510-a"
+        } else {
+            "problems/cses/510-a"
+        };
+        assert_eq!(
+            fs::read(f.path(dir).join("tests").join("sample-1.in")).unwrap(),
+            b"1 2\n"
+        );
+        assert_eq!(
+            fs::read(f.path(dir).join("tests").join("sample-1.ans")).unwrap(),
+            b"3\n"
+        );
+        f.replay(&[]);
+        let cached = f.json(&["fetch", "contest:cses-510", "--offline", "--json"], 0);
+        assert_eq!(cached["network"]["wire_requests"], 0);
+        assert!(
+            cached["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["outcome"] == "unchanged" && p["provenance"]["from_cache"] == true)
+        );
+        assert_eq!(fs::read(record).unwrap(), before);
+        let refetched = f.json(&["fetch", "cses:510-a", "--offline", "--json"], 0);
+        assert_eq!(refetched["problems"][0]["identity"], "cses:510-a");
+        assert_eq!(refetched["problems"][0]["outcome"], "unchanged");
+        let status = f.json(&["status", "cses-510/A", "--json"], 0);
+        assert_eq!(status["problems"][0]["problem"], "cses:510-a");
+        f.run(&["fsck"], 0);
+    }
+}
+
+#[test]
+fn cses_contest_refusals_preserve_request_and_storage_boundaries() {
+    let contest = "https://cses.fi/510/list/";
+    let listing = cses_fixture("contest-51");
+    for only in [None, Some("missing")] {
+        let f = Fixture::new();
+        f.replay(&[exchange(contest, 200, &listing)]);
+        let args = if let Some(label) = only {
+            vec!["fetch", contest, "--only", label, "--json"]
+        } else {
+            vec!["fetch", contest, "--json"]
+        };
+        let command = f.command(&args);
+        // Replay completion rejects an omitted enumeration or extra member call.
+        let out = f.run_command(command, &args, 2);
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["class"], "usage");
+        assert!(!f.path("contests").exists());
+        assert!(!f.path("problems").exists());
+        assert!(!f.path(".cpforge/fetch").exists());
+        assert!(!f.path(".cpforge/downloads").exists());
+    }
+    for url in [
+        "https://cses.fi/boi/list/",
+        "https://cses.fi/510/text/1/",
+        "https://cses.fi/510/task/a",
+    ] {
+        let f = Fixture::new();
+        let out = f.json(&["fetch", url, "--json"], 12);
+        assert_eq!(out["class"], "site");
+        if url.contains("/boi/") {
+            assert!(
+                out["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("open one of its numbered contests instead")
+            );
+        }
+    }
+    let f = Fixture::new();
+    f.run(
+        &["fetch", "https://cses.fi/510/task/A", "--all-in-section"],
+        2,
+    );
+}
+
 #[test]
 fn cses_section_selects_once_in_listing_order() {
     let f = Fixture::new();

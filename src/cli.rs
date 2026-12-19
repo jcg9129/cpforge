@@ -414,7 +414,7 @@ pub struct FetchArgs {
     /// Select a contest label or CSES task number (repeatable)
     #[arg(long, value_name = "LABEL-OR-NUMBER")]
     pub only: Vec<String>,
-    /// Fetch the section containing the supplied CSES task URL.
+    /// Fetch the section containing the supplied CSES problemset task URL.
     #[arg(long)]
     pub all_in_section: bool,
     /// Disable registered samples that disappeared upstream.
@@ -845,27 +845,18 @@ fn failure_id(value: &str) -> Result<String, String> {
         .map_err(|_| "expected f-<32 lowercase hex epoch>-<job>-<iteration>[-s]".into())
 }
 /// Classifies a fetch operand for the `--only` / `--all-in-section` usage
-/// rules: (contest selection, CSES task URL). URLs are normalized as in sites
+/// rules: (contest selection, CSES problemset task URL). URLs are normalized as in sites
 /// contract §8.4: `http` or `https`, trailing `/`, query and fragment dropped.
 fn fetch_selection(reference: &str) -> (bool, bool) {
     if reference.starts_with("contest:") {
         return (true, false);
     }
-    let Some(rest) = reference
-        .strip_prefix("https://")
-        .or_else(|| reference.strip_prefix("http://"))
-    else {
-        return (false, false);
-    };
-    let rest = rest.split(['?', '#']).next().unwrap_or("");
-    let rest = rest.strip_suffix('/').unwrap_or(rest);
-    let segments: Vec<_> = rest.split('/').collect();
-    let nonempty = |s: &&str| !s.is_empty();
-    match segments.as_slice() {
-        ["atcoder.jp", "contests", c] | ["atcoder.jp", "contests", c, "tasks"] => {
-            (nonempty(c), false)
-        }
-        ["cses.fi", "problemset", "task" | "view", n] => (false, nonempty(n)),
+    match crate::sites::resolve(reference) {
+        Ok(crate::sites::Resolved::Contest(_)) => (true, false),
+        Ok(crate::sites::Resolved::Problem(p)) => (
+            false,
+            p.identity.site().as_str() == "cses" && p.contest.is_none(),
+        ),
         _ => (false, false),
     }
 }
@@ -1201,6 +1192,9 @@ mod tests {
             ("https://cses.fi/problemset/task/1068#x", (false, true)),
             ("https://cses.fi/problemset/view/1068/", (false, true)),
             ("https://cses.fi/problemset/list", (false, false)),
+            ("http://cses.fi/510/list/?x=y#z", (true, false)),
+            ("https://cses.fi/510", (true, false)),
+            ("https://cses.fi/510/task/A", (false, false)),
             ("contest:abc300", (true, false)),
             ("abc300", (false, false)),
         ] {

@@ -1011,12 +1011,27 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   `contests/atcoder-<c>/contest.toml` (flat) or
   `contests/atcoder/<c>/contest.toml` (site), which lists the members that are
   committed (storage contract §5.8.13);
-- a CSES task URL with `--all-in-section`: every task of its problemset
+- a CSES contest task URL (`https://cses.fi/<c>/task/<L>`): identity
+  `cses:<c>-<l>` (lowercase label), key `cses-<c>-<l>`, stored as
+  `problems/cses-<c>-<l>` (flat) or `problems/cses/<c>-<l>` (site).
+  URL labels match `[A-Z][A-Z0-9]{0,3}` case-sensitively;
+- a public numbered CSES contest (`https://cses.fi/<c>/list/` or `/<c>`,
+  `<c>` matching `[1-9][0-9]{0,6}`): every selected task, then membership
+  in `contests/cses-<c>/contest.toml` (flat) or
+  `contests/cses/<c>/contest.toml` (site), identity `cses:<c>`, using the
+  same contest machinery as AtCoder;
+- a CSES problemset task URL with `--all-in-section`: every task of its problemset
   section, without a contest record.
 
 `http` URLs are normalized to HTTPS; trailing `/`, query and fragment are
-dropped. CSES `/problemset/view/<n>` URLs also select a task. CSES contests
-and a problemset list URL without a section task are unsupported (12).
+dropped. CSES `/problemset/view/<n>` URLs also select a task. Collections
+(`/boi/...`, `/ceoi/...`, `/dt/...`, `/contests`, `/courses`) are unsupported
+(12): open one of their numbered contests instead, e.g.
+`https://cses.fi/<c>/list/`. Text, scores, messages and stats pages are
+unsupported with zero requests. Login-only contests are not supported
+(`auth_required`); a not-started document without known markers is
+`unrecognized`. A problemset list URL without a section task is unsupported
+(12). CSES statements are taken as served; there is no language setting.
 
 A problem reference (`atcoder:abc300_a`, `cses-1068`, `.`, a
 `<contest>/<label>` form) or `contest:<name>` fetches again from the URL
@@ -1029,7 +1044,7 @@ fetching reads these pages from the cache. `--only <label>` (repeatable)
 keeps only those members: exact contest labels, or task numbers for a CSES
 section. Members stay in listing order; repeated labels select once.
 `--only` requires a contest or section; `--all-in-section` requires a CSES
-task URL. At most 50 members may be selected; a larger selection or a
+problemset task URL. At most 50 members may be selected; a larger selection or a
 label that is not in the listing is
 refused after the listing and before any member request, with nothing
 written (2).

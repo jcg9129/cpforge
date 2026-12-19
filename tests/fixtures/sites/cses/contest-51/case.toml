@@ -1,0 +1,11 @@
+adapter = "cses"
+input = "https://cses.fi/510/list/"
+selection = "contest"
+expect = {identity = "cses:510", url = "https://cses.fi/510/list/", title = "Synthetic Contest", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["T1", "cses:510-t1"], ["T2", "cses:510-t2"], ["T3", "cses:510-t3"], ["T4", "cses:510-t4"], ["T5", "cses:510-t5"], ["T6", "cses:510-t6"], ["T7", "cses:510-t7"], ["T8", "cses:510-t8"], ["T9", "cses:510-t9"], ["T10", "cses:510-t10"], ["T11", "cses:510-t11"], ["T12", "cses:510-t12"], ["T13", "cses:510-t13"], ["T14", "cses:510-t14"], ["T15", "cses:510-t15"], ["T16", "cses:510-t16"], ["T17", "cses:510-t17"], ["T18", "cses:510-t18"], ["T19", "cses:510-t19"], ["T20", "cses:510-t20"], ["T21", "cses:510-t21"], ["T22", "cses:510-t22"], ["T23", "cses:510-t23"], ["T24", "cses:510-t24"], ["T25", "cses:510-t25"], ["T26", "cses:510-t26"], ["T27", "cses:510-t27"], ["T28", "cses:510-t28"], ["T29", "cses:510-t29"], ["T30", "cses:510-t30"], ["T31", "cses:510-t31"], ["T32", "cses:510-t32"], ["T33", "cses:510-t33"], ["T34", "cses:510-t34"], ["T35", "cses:510-t35"], ["T36", "cses:510-t36"], ["T37", "cses:510-t37"], ["T38", "cses:510-t38"], ["T39", "cses:510-t39"], ["T40", "cses:510-t40"], ["T41", "cses:510-t41"], ["T42", "cses:510-t42"], ["T43", "cses:510-t43"], ["T44", "cses:510-t44"], ["T45", "cses:510-t45"], ["T46", "cses:510-t46"], ["T47", "cses:510-t47"], ["T48", "cses:510-t48"], ["T49", "cses:510-t49"], ["T50", "cses:510-t50"], ["T51", "cses:510-t51"]]}
+[[exchange]]
+url = "https://cses.fi/510/list/"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

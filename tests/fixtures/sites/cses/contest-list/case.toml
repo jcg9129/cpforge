@@ -1,0 +1,11 @@
+adapter = "cses"
+input = "http://cses.fi/510/?ignored=yes#tasks"
+selection = "contest"
+expect = {identity = "cses:510", url = "https://cses.fi/510/list/", title = "Synthetic Contest", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["A", "cses:510-a"], ["B2", "cses:510-b2"]]}
+[[exchange]]
+url = "https://cses.fi/510/list/"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

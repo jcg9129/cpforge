@@ -58,6 +58,8 @@ fn mapping_and_inverse_preserve_keys() {
             ["atcoder", "abc086_a"],
         ),
         ("cses:1068", "cses-1068", ["cses", "1068"]),
+        ("cses:510-a", "cses-510-a", ["cses", "510-a"]),
+        ("cses:510", "cses-510", ["cses", "510"]),
     ] {
         let identity = ProblemIdentity::parse(text).unwrap();
         assert_eq!(identity.name().as_str(), flat);
@@ -91,6 +93,10 @@ fn mapping_and_inverse_preserve_keys() {
         &["other", "p"][..],
         &["atcoder", "ABC086_A"][..],
         &["cses", "01"][..],
+        &["cses", "510-A"][..],
+        &["cses", "510-"][..],
+        &["cses", "0-a"][..],
+        &["cses", "510-abcde"][..],
         &["local", "p", "nested"][..],
         &["..", "p"][..],
     ] {

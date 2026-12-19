@@ -353,13 +353,18 @@ impl RemoteIdentity {
                     }),
             ),
             "cses" => (
-                "[1-9][0-9]{0,6}",
-                (1..=7).contains(&native.len())
-                    && native
-                        .as_bytes()
-                        .first()
-                        .is_some_and(|b| matches!(b, b'1'..=b'9'))
-                    && native.bytes().all(|b| b.is_ascii_digit()),
+                "[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?",
+                native.split_once('-').map_or_else(
+                    || cses_contest_native(native),
+                    |(contest, label)| {
+                        cses_contest_native(contest)
+                            && (1..=4).contains(&label.len())
+                            && label.as_bytes()[0].is_ascii_lowercase()
+                            && label
+                                .bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                    },
+                ),
             ),
             "local" => return Err(IdentityError::LocalNotRemote),
             // No native-id grammar is defined for another site. Do not infer
@@ -408,15 +413,27 @@ impl FromStr for RemoteIdentity {
     }
 }
 
-/// A remote contest identity. Gate 2 supports AtCoder contests only; CSES
-/// exposes the problemset and sections, not contests (sites §8.5).
+/// The numbered CSES contest and problemset-id grammar.
+pub(crate) fn cses_contest_native(native: &str) -> bool {
+    (1..=7).contains(&native.len())
+        && matches!(native.as_bytes()[0], b'1'..=b'9')
+        && native.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A remote AtCoder or numbered CSES contest identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ContestIdentity(RemoteIdentity);
 
 impl ContestIdentity {
     pub fn parse(identity: &str) -> Result<Self, IdentityError> {
         let remote = RemoteIdentity::parse(identity)?;
-        if remote.site().as_str() != "atcoder" {
+        if remote.site().as_str() == "cses" && !cses_contest_native(remote.native()) {
+            return Err(IdentityError::InvalidRemoteNative {
+                site: "cses".into(),
+                grammar: "[1-9][0-9]{0,6}",
+            });
+        }
+        if !matches!(remote.site().as_str(), "atcoder" | "cses") {
             return Err(IdentityError::UnsupportedContestSite(
                 remote.site().to_string(),
             ));
@@ -1056,6 +1073,8 @@ mod tests {
             (format!("atcoder:{longest}"), format!("atcoder-{longest}")),
             ("cses:1".to_owned(), "cses-1".to_owned()),
             ("cses:1068".to_owned(), "cses-1068".to_owned()),
+            ("cses:510-a".to_owned(), "cses-510-a".to_owned()),
+            ("cses:510-ab09".to_owned(), "cses-510-ab09".to_owned()),
             ("cses:9999999".to_owned(), "cses-9999999".to_owned()),
             ("atcoder:0_-9".to_owned(), "atcoder-0_-9".to_owned()),
         ] {
@@ -1078,6 +1097,10 @@ mod tests {
             "atcoder:-a".to_owned(),
             "atcoder:a.b".to_owned(),
             format!("atcoder:{}", "a".repeat(57)),
+            "cses:510-".to_owned(),
+            "cses:510-A".to_owned(),
+            "cses:0-a".to_owned(),
+            "cses:510-abcde".to_owned(),
             "cses:0".to_owned(),
             "cses:01".to_owned(),
             "cses:12345678".to_owned(),
@@ -1107,7 +1130,16 @@ mod tests {
             contest.check_binding(&Identifier::new("atcoder-abc401").unwrap()),
             Err(CollisionReason::IdentityMismatch)
         );
-        for text in ["local:c", "cses:1068", "atcoder:ABC400", "atcoder:"] {
+        let cses: ContestIdentity = "cses:510".parse().unwrap();
+        assert_eq!(cses.directory().as_str(), "cses-510");
+        assert_eq!(cses.to_string(), "cses:510");
+        for text in [
+            "local:c",
+            "cses:510-a",
+            "cses:0",
+            "atcoder:ABC400",
+            "atcoder:",
+        ] {
             assert!(ContestIdentity::parse(text).is_err(), "{text}");
         }
         assert_eq!(

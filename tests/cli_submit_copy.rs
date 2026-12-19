@@ -389,6 +389,12 @@ fn human_paths_and_submit_urls_follow_the_problem_identity_and_canonical_url() {
             None,
             Some("https://cses.fi/problemset/submit/1068/"),
         ),
+        (
+            "cses:510-a",
+            "cses-510-a",
+            Some("https://cses.fi/510/task/A"),
+            None,
+        ),
         ("local:p", "p", None, None),
     ] {
         let f = Fixture::new("sources=['main.cpp']\n");

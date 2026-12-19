@@ -502,7 +502,8 @@ fn problem_url(problem: &Path) -> Option<String> {
 fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
     let (site, task) = identity.split_once(':')?;
     if site == "cses" {
-        return Some(format!("https://cses.fi/problemset/submit/{task}/"));
+        return crate::names::cses_contest_native(task)
+            .then(|| format!("https://cses.fi/problemset/submit/{task}/"));
     }
     if site != "atcoder" {
         return None;

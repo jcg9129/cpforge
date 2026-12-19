@@ -96,7 +96,9 @@ fn execute(
     )?;
     let reference = if args.all_in_section {
         match reference {
-            Resolved::Problem(task) if task.identity.to_string().starts_with("cses:") => {
+            Resolved::Problem(task)
+                if task.identity.site().as_str() == "cses" && task.contest.is_none() =>
+            {
                 Resolved::Section(sites::SectionRef { task: Some(task) })
             }
             _ => return Err(usage("--all-in-section requires a CSES task URL")),

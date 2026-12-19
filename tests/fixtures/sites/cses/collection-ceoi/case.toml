@@ -1,0 +1,4 @@
+adapter = "cses"
+input = "https://cses.fi/ceoi/"
+selection = "contest"
+expect = {failure = "unsupported", reason = "collection"}
