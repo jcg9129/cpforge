@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder and Library Checker adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ and Library Checker adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -289,7 +289,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`,
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`,
   `v3.api.judge.yosupo.jp` and `storage.googleapis.com` 2 s, `cses.fi` 1 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
   per host across every cpf process of the user that resolves the same
@@ -433,7 +433,7 @@ most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder, Codeforces, Kattis, yukicoder and both Library Checker wire hosts 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ and both Library Checker wire hosts 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
@@ -587,7 +587,7 @@ answer, published unchanged by fetch and read unchanged by comparators
   final line a complete line for `exact`.
 - Each canonical sample is ≤ the decoded cap; at most 64 pairs per page
   (storage §5.8.1; more → `parser_failure{too_many_samples}`, except
-  Codeforces, Kattis and yukicoder use `parser_failure{pairing}`).
+  Codeforces, Kattis, yukicoder and DMOJ use `parser_failure{pairing}`).
 
 ## 8. Adapters
 
@@ -641,7 +641,7 @@ answer, published unchanged by fetch and read unchanged by comparators
 - **Zero samples** are a result only when the page is recognized **and** no
   element of the document matches a sample heading pattern of either
   statement language. A recognized page with sample headings that do not
-  pair (§8.4, §8.5, §8.7) is `parser_failure`, never zero samples. A zero-sample
+  pair (§8.4, §8.5, §8.7, §8.11) is `parser_failure`, never zero samples. A zero-sample
   result carries the warning `no_samples` (storage §5.8.4 creation).
 - **Hints**, reported as warnings and never applied: `tolerance_hint`
   (absolute/relative error statement), `multiple_answers_hint`,
@@ -1078,6 +1078,55 @@ answer, published unchanged by fetch and read unchanged by comparators
   checker = { sources = ["checker.cpp"], support_files = ["testlib.h"], language = "cpp", profile = "testlib" }
   and put your testlib.h next to it.
   ```
+
+### 8.11 DMOJ
+
+- **Access and identity:** token `dmoj`, exact host `dmoj.ca` only; other DMOJ
+  instances are `unsupported`. Only `/problem/<code>` resolves, with code
+  `[a-z0-9]{1,20}` exactly as written. Shared HTTP-to-HTTPS, trailing slash,
+  query and fragment normalization applies. Identity `dmoj:<code>`, key
+  `dmoj-<code>`, site location `problems/dmoj/<code>` (flat `problems/<key>`).
+  Canonical URL `https://dmoj.ca/problem/<code>`; submit URL
+  `https://dmoj.ca/problem/<code>/submit`. Every other path, including
+  `/contest/...`, `/problem/<code>/pdf`, `/problem/<code>/submit`, `/problems`,
+  `/submissions`, `/user/...` and `/api/...`, is unsupported with zero requests.
+  No contests or bulk selection: DMOJ contest tables have no labels.
+- **Transport:** shared dispatcher, permit, cache/offline rules and invocation
+  budgets; spacing 2 s, concurrency 1. Login prefix `/accounts/login` gives
+  `auth_required`; 404 gives `not_found`. Shared Cloudflare markers (including
+  `<title>Just a moment...</title>`), 403 or `cf-mitigated: challenge` give
+  `challenge`. A redirect to another problem gives `unrecognized{redirect}`.
+- **Recognition:** §8.2 applies. Require exactly one `div.problem-title`
+  containing one `h2`, exactly one `div.content-description`, and exactly one
+  `div.problem-info-entry` for each `span.pi-name` text `Time limit:` and
+  `Memory limit:`, each with one `span.pi-value`. Ignore cards within
+  `div.problem-lang-limits`. Missing or duplicate required markers give
+  `unrecognized{markers}`. Collapse the title h2's whitespace without removing
+  a label prefix; empty or over 1024 bytes gives `title_unparsed`.
+- **Limits:** time is a number followed by `s` (`2.0s`, `1s`, `0.5s`), converted
+  to positive whole milliseconds; otherwise `limits_unparsed{time_ms}`.
+  Memory is an integer followed by `K`, `M` or `G`, scaled by 2^10, 2^20 or
+  2^30 (DMOJ's `kbsimpleformat`); otherwise `limits_unparsed{memory_bytes}`.
+  Shared numeric bounds apply. Per-language limits are ignored.
+- **Kind and hints:** statement text containing `this is an interactive problem`
+  case-insensitively gives kind `interactive`, no samples and
+  `interactive_samples_skipped`. Otherwise kind `batch`. Apply the shared
+  English tolerance and multiple-answer phrase tables only to statement text.
+- **Samples:** inside `div.content-description`, match the whole collapsed text
+  of headings h1–h6 case-insensitively against `Sample Input( <n>)?`,
+  `Sample Output( <n>)?` or `Output for Sample Input( <n>)?`. Each heading's next
+  element sibling must be a `pre`; use that element's descendants and §7 bytes
+  (including the usual `pre > code`). Pair in document order, alternating input
+  then output. Numbered headings must be 1, 2, … and equal within each pair;
+  unnumbered headings pair by order. Missing pre/output, two inputs, output
+  first, mixed numbering, wrong numbers or more than 64 pairs give
+  `parser_failure{pairing}`. Explanation headings do not match. No sample
+  headings gives zero pairs and `no_samples`, including a PDF-only statement.
+- **Fixture provenance:** the synthetic markup follows DMOJ's open-source
+  `DMOJ/online-judge` templates `templates/problem/problem.html` and
+  `templates/common-content.html`, plus `judge/jinja2/filesize.py` and
+  `judge/models/problem.py`. Fixtures are written from scratch. Real-page cases
+  are pending: `dmoj.ca` served the collection VM a Cloudflare challenge.
 
 ## 9. Fixtures
 
@@ -1661,7 +1710,7 @@ exactly 1 request. The problem-level and selection-level assertions of
 
 - `SI-10.01` Workflow `live-smoke.yml`: weekly schedule and manual dispatch,
   concurrency group `live-smoke` (no parallel runs), never a required check.
-- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder and Library Checker (six wire hosts, each problem with ≥ 1 sample)
+- `SI-10.02` It fetches one task each from AtCoder, CSES, Kattis, yukicoder, DMOJ and Library Checker (seven wire hosts, each problem with ≥ 1 sample)
   into a fresh workspace and permit directory, with the transport log
   (`CPF_HTTP_LOG`, one JSON line per wire request: time, host, path,
   status, wire bytes, connection attempts, hop or retry; never bodies).
@@ -1764,6 +1813,25 @@ The synthetic corpus is `tests/fixtures/sites/librarychecker/`, written from scr
 - `SI-14.07`: identical checker unchanged, changed upstream replaces
   owned bytes, user edits are kept with checker_kept_edited, and existing
   [check] bytes remain unchanged. Human snippet and JSON checker path match.
+
+### 10.15 DMOJ
+
+The synthetic corpus is `tests/fixtures/sites/dmoj/`, written from scratch
+following the open-source templates (§8.11); real-page cases remain pending.
+Every successful replay also verifies an offline fetch without wire requests.
+
+| Row | Cases | Expected |
+|---|---|---|
+| SI-15.01 | ordinary numbered `pre > code`, unnumbered, CCC output wording, three samples | ordered canonical pairs |
+| SI-15.02 | h4/h2 and all h1–h6, case/whitespace, explanation ignored, headings outside statement, empty/nested/entity sample text | exact statement scope and §7 bytes |
+| SI-15.03 | interactive phrase; tolerance and multiple-answer phrases; PDF-only | interactive skip; hint warnings; no_samples |
+| SI-15.04 | 2.0s, 1s, 0.5s; 256M, 1G, 512K, 64M; per-language cards; malformed/fractional/overflow limits | exact main limits or field-specific limits_unparsed |
+| SI-15.05 | each title/h2/statement/name/value/time/memory marker missing; duplicate required blocks | unrecognized{markers} |
+| SI-15.06 | no pre, input without output, two inputs, output first, unequal/nonsequential numbers, mixed numbering, 64/65 pairs | accept 64; other cases parser_failure{pairing} |
+| SI-15.07 | 404, login redirect, challenge title/status/header, redirect to another problem | not_found, auth_required, challenge, unrecognized{redirect}; one request |
+| SI-15.08 | contest, PDF, submit, list, submissions, user, API, other hosts, uppercase and invalid codes | unsupported; zero requests |
+| SI-15.09 | names grammar bounds, flat/site mapping and inverse, both migrations, status/fsck, submit URL | stable identity/key, canonical submit URL |
+| SI-15.10 | CLI end-to-end replay fetch, refetch and offline after both layout migrations | exact published input and answer, one online/zero offline requests |
 
 ## 11. Amendments to other documents
 

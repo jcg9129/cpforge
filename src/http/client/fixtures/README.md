@@ -1,6 +1,6 @@
 The loopback fixtures are a dedicated CA, a CA-signed `cpf.test` leaf, and its
 public test-only PKCS#8 key. Its SANs also cover `atcoder.jp`, `cses.fi`,
-`codeforces.com`, `open.kattis.com`, `yukicoder.me`,
+`codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`,
 `v3.api.judge.yosupo.jp` and `storage.googleapis.com` for loopback tests.
 Never install this CA in an OS trust store.
 

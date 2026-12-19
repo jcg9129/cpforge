@@ -220,6 +220,7 @@ impl Transport {
                     ("codeforces.com", address),
                     ("open.kattis.com", address),
                     ("yukicoder.me", address),
+                    ("dmoj.ca", address),
                     ("v3.api.judge.yosupo.jp", address),
                     ("storage.googleapis.com", address),
                 ],
@@ -286,6 +287,7 @@ impl Transport {
                         | "codeforces.com"
                         | "open.kattis.com"
                         | "yukicoder.me"
+                        | "dmoj.ca"
                         | "v3.api.judge.yosupo.jp"
                         | "storage.googleapis.com"
                 )

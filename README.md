@@ -31,6 +31,7 @@ Early development. The following commands are implemented:
   and public numbered contests, Codeforces public HTML problems, contests
   and gyms, Kattis (`open.kattis.com` problems from statement HTML),
   yukicoder (`yukicoder.me` numbered problems and contests),
+  DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Library Checker (official REST API and public bucket),
   safe refetching, offline HTTP cache, JSON
   output and history. Library Checker also downloads `checker.cpp` and
@@ -103,7 +104,7 @@ for workflow validation.
 
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
-and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder and Library Checker (six wire hosts)
+and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder, DMOJ and Library Checker (seven wire hosts)
 into a temporary workspace with fresh permits. It requires recognized pages, parsed
 sample pairs, at least one live request per host and at most 20 wire requests
 in the transport log, including redirects and retries. Its single `live-smoke`
@@ -119,7 +120,7 @@ and issue-deduplication tests offline:
 python3 -B -m unittest discover -s scripts -p 'test_live_smoke.py'
 ```
 
-The [script](scripts/live_smoke.py) names both fixed problems in `PROBLEMS`.
+The [script](scripts/live_smoke.py) names the fixed problems in `PROBLEMS`.
 Its `run --cpf <release-binary>` command contacts the real sites; public
 parser tests use synthetic fixtures and replay transport instead (sites
 contract §9.1). CI also runs real-page parser tests from a private encrypted
@@ -230,6 +231,7 @@ cpf fetch atcoder:abc086_a
 cpf fetch https://codeforces.com/contest/1950 --only A
 cpf fetch https://open.kattis.com/problems/hello
 cpf fetch https://yukicoder.me/problems/no/1
+cpf fetch https://dmoj.ca/problem/aplusb
 cpf fetch https://judge.yosupo.jp/problem/aplusb
 cpf fetch https://yukicoder.me/contests/456 --only A
 ```
@@ -298,7 +300,7 @@ New workspaces use per-site folders, recorded in tool-owned
 `.cpforge/layout.toml`. Remote problems live in
 `problems/atcoder/abc086_a`, `problems/cses/1068`,
 `problems/codeforces/1950-a`, `problems/kattis/hello`,
-`problems/yukicoder/1` and `problems/librarychecker/aplusb`; local problems live in
+`problems/yukicoder/1`, `problems/dmoj/aplusb` and `problems/librarychecker/aplusb`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,

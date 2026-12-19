@@ -10,6 +10,8 @@ fn constants_and_host_spacing_are_unscaled() {
     assert_eq!(Host::Codeforces.spacing_ms(), 2000);
     assert_eq!(Host::Kattis.name(), "open.kattis.com");
     assert_eq!(Host::Kattis.spacing_ms(), 2000);
+    assert_eq!(Host::Dmoj.name(), "dmoj.ca");
+    assert_eq!(Host::Dmoj.spacing_ms(), 2000);
     assert_eq!(Host::Yukicoder.name(), "yukicoder.me");
     assert_eq!(Host::Yukicoder.spacing_ms(), 2000);
     assert_eq!(Host::LibraryCheckerApi.name(), "v3.api.judge.yosupo.jp");

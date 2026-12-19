@@ -277,3 +277,22 @@ fn yukicoder_submit_urls_use_validated_problem_numbers() {
         assert!(submit_url(identity, None).is_none());
     }
 }
+
+#[test]
+fn dmoj_submit_urls_validate_codes() {
+    for code in ["a", "0", "ccc24s1", "abcdefghijklmnopqrst"] {
+        assert_eq!(
+            submit_url(&format!("dmoj:{code}"), None),
+            Some(format!("https://dmoj.ca/problem/{code}/submit"))
+        );
+    }
+    for identity in [
+        "dmoj:",
+        "dmoj:Upper",
+        "dmoj:a-b",
+        "dmoj:a_b",
+        "dmoj:abcdefghijklmnopqrstu",
+    ] {
+        assert_eq!(submit_url(identity, None), None);
+    }
+}

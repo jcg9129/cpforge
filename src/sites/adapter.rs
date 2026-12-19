@@ -1,5 +1,7 @@
 //! Adapter results and the shared cached-dispatcher entry points.
-use super::{Document, ParseFailure, atcoder, codeforces, cses, dom::Element, kattis, yukicoder};
+use super::{
+    Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, yukicoder,
+};
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
     http::{
@@ -75,6 +77,12 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         return yukicoder::resolve(&parts);
     }
     match (url.host_str(), parts.as_slice()) {
+        (Some("dmoj.ca"), ["", "problem", code]) => problem(
+            "dmoj",
+            code,
+            format!("https://dmoj.ca/problem/{code}"),
+            None,
+        ),
         (Some("judge.yosupo.jp"), ["", "problem", name]) => problem(
             "librarychecker",
             name,
@@ -306,6 +314,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "kattis" => Host::Kattis,
             Self::Problem(p) if p.identity.site().as_str() == "yukicoder" => Host::Yukicoder,
             Self::Contest(c) if c.identity.starts_with("yukicoder:") => Host::Yukicoder,
+            Self::Problem(p) if p.identity.site().as_str() == "dmoj" => Host::Dmoj,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -328,6 +337,9 @@ impl Page<'_> {
             };
             return yukicoder::recognize(doc, number);
         }
+        if self.host() == Host::Dmoj {
+            return dmoj::recognize(doc);
+        }
         if self.host() == Host::Kattis {
             return kattis::recognize(doc);
         }
@@ -344,6 +356,8 @@ impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
         let login_path = if self.host() == Host::Yukicoder {
             yukicoder::markers::LOGIN_PATH
+        } else if self.host() == Host::Dmoj {
+            dmoj::markers::LOGIN_PATH
         } else {
             "/login"
         };
@@ -429,6 +443,8 @@ pub async fn fetch_problem(
         codeforces::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "yukicoder" {
         yukicoder::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "dmoj" {
+        dmoj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "kattis" {
         kattis::parse(&doc, reference)?
     } else {

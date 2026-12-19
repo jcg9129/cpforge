@@ -44,9 +44,9 @@ sandbox), redistributing statements, judge-equivalent timing.
 1. **CLI foundation.** Manual problems and tests, C++ build and run, reliable
    cancellation and timeouts, output caps, comparators, structured reports,
    safe file updates, `cpf` config and custom commands (`cpf cmd <name>`).
-2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder and Library Checker adapters (public
+2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ and Library Checker adapters (public
    problems; AtCoder/CSES/Codeforces/yukicoder contests; CSES problemset sections;
-   Codeforces HTML gyms; Kattis statement HTML; Library Checker REST and bucket), simple
+   Codeforces HTML gyms; Kattis and DMOJ statement HTML; Library Checker REST and bucket), simple
    and testlib checkers and validators, scores, **interactive problems with
    adaptive interactors** (protocol in `design-checkers.md`), file-based
    I/O for batch problems, subtask scoring with dependencies, per-test batch
@@ -74,9 +74,7 @@ sandbox), redistributing statements, judge-equivalent timing.
    diff, cancellation, stress status.
 4. **Incremental adapters**, each when its access and parser coverage are
    demonstrated with fixtures: Timus, Szkopuł (HTML statements; PDFs manual),
-   UOJ, QOJ (needs multi-file and scored problems), DMOJ (samples from HTML; its
-   API gives metadata only), Library Checker (samples only once their source
-   is settled, §7),
+   UOJ, QOJ (needs multi-file and scored problems),
    Project Euler (answer problems, §5.4).
 5. **Separate later projects:** full test generation,
    editor RPC and clients, hardened isolation, automatic submission.
@@ -522,7 +520,7 @@ a [check] snippet to paste. Other attachments are not fetched.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder and each Library Checker wire host 2 s, CSES 1 s, one request at a time
+all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ and each Library Checker wire host 2 s, CSES 1 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -555,6 +553,11 @@ Initial feature release adapters:
   reactive problems. Contests use shared membership and `--only`; lists,
   internal problem ids and API paths are unsupported. No language setting.
 
+- **DMOJ:** only `dmoj.ca/problem/<code>`, `[a-z0-9]{1,20}`. Samples are
+  alternating input/output headings followed immediately by `pre` elements in
+  the statement. No contests or bulk selection. Interactive samples are skipped.
+  Synthetic fixtures follow DMOJ’s open-source templates; real-page cases remain
+  pending because the site served a Cloudflare challenge.
 - **Library Checker:** `judge.yosupo.jp/problem/<name>` identifies a problem.
   Fetch uses the official REST API and versioned public Google storage bucket,
   verifying exact sample bytes against hash.json. It downloads checker.cpp in
@@ -782,10 +785,10 @@ start processes are tested as refusals until the Windows supervisor exists.
 
 Design decisions:
 
-- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder and Library Checker** (public
+- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ and Library Checker** (public
   HTML; CSES problemset and public numbered contests; Codeforces problems,
   contests and HTML gyms, best effort with manual fallback and no cookies
-  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; Library Checker REST and public bucket). CSES collections and login-only contests are not supported.
+  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Library Checker REST and public bucket). CSES collections and login-only contests are not supported.
 - Test publication: **catalog commit with a fetch journal** (§4.3), not
   generation directories, because downloaded tests are editable files.
 - Retained originals of downloaded tests (a content-addressed store) are

@@ -173,7 +173,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `librarychecker`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `librarychecker`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -184,6 +184,10 @@ native error, never treated as success.
   Kattis problem native ids match `[a-z0-9]{1,56}` (key and report path bounds, as AtCoder); no Kattis contests
   are supported. `kattis:pebbles` has key `kattis-pebbles` and site
   location `problems/kattis/pebbles`.
+  DMOJ problem native ids match `[a-z0-9]{1,20}`, without case conversion.
+  `dmoj:ccc24s1` has key `dmoj-ccc24s1` and site location
+  `problems/dmoj/ccc24s1` (flat `problems/dmoj-ccc24s1`). DMOJ has no
+  contest identities.
   yukicoder problem native ids match `[1-9][0-9]{0,6}`; contest natives
   match `[1-9][0-9]{0,5}`. `yukicoder:123` has key `yukicoder-123`,
   problem site location `problems/yukicoder/123` and contest site location

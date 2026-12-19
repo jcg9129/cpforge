@@ -381,6 +381,13 @@ impl RemoteIdentity {
                 ),
             ),
             "yukicoder" => ("[1-9][0-9]{0,6}", cses_contest_native(native)),
+            "dmoj" => (
+                "[a-z0-9]{1,20}",
+                (1..=20).contains(&native.len())
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            ),
             "kattis" => (
                 "[a-z0-9]{1,56}",
                 (1..=56).contains(&native.len())
@@ -1139,6 +1146,12 @@ mod tests {
                 "codeforces-gym100001-a".to_owned(),
             ),
             ("kattis:a0".to_owned(), "kattis-a0".to_owned()),
+            ("dmoj:a0".to_owned(), "dmoj-a0".to_owned()),
+            ("dmoj:0".to_owned(), "dmoj-0".to_owned()),
+            (
+                format!("dmoj:{}", "z".repeat(20)),
+                format!("dmoj-{}", "z".repeat(20)),
+            ),
             ("yukicoder:1".to_owned(), "yukicoder-1".to_owned()),
             (
                 "librarychecker:a_plus_b".to_owned(),
@@ -1181,6 +1194,12 @@ mod tests {
             "librarychecker:Upper".to_owned(),
             "librarychecker:a-b".to_owned(),
             format!("librarychecker:{}", "a".repeat(49)),
+            "dmoj:".to_owned(),
+            "dmoj:Upper".to_owned(),
+            "dmoj:a-b".to_owned(),
+            "dmoj:a_b".to_owned(),
+            "dmoj:é".to_owned(),
+            format!("dmoj:{}", "a".repeat(21)),
             "yukicoder:".to_owned(),
             "yukicoder:0".to_owned(),
             "yukicoder:01".to_owned(),
@@ -1260,6 +1279,7 @@ mod tests {
             "yukicoder:01",
             "kattis:pebbles",
             "librarychecker:a_plus_b",
+            "dmoj:sum1",
             "codeforces:1950-a",
             "codeforces:gym1",
             "codeforces:0",

@@ -521,6 +521,7 @@ fn complete(guard: &WorkspaceGuard<'_>, journal: &Path, plan: &Plan) -> Result<(
                 "codeforces",
                 "kattis",
                 "yukicoder",
+                "dmoj",
                 "librarychecker",
             ] {
                 let path = guard.check_path(Path::new(tree).join(name))?;

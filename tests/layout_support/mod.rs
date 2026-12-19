@@ -23,6 +23,7 @@ pub fn path(root: &Path, relative: impl AsRef<Path>) -> PathBuf {
                 "codeforces",
                 "kattis",
                 "yukicoder",
+                "dmoj",
                 "librarychecker",
             ]
             .iter()

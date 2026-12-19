@@ -8,6 +8,7 @@ mod adapter;
 pub mod atcoder;
 pub mod codeforces;
 pub mod cses;
+pub mod dmoj;
 pub mod dom;
 pub mod kattis;
 pub mod librarychecker;

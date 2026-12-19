@@ -1,0 +1,11 @@
+adapter = "dmoj"
+input = "https://dmoj.ca/problem/sum1"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+[[exchange]]
+url = "https://dmoj.ca/problem/sum1"
+conditional = false
+status = 302
+headers = [["Location", "/accounts/login/?next=/problem/sum1"]]
+body = "body-0.html"
+body_encoding = "identity"

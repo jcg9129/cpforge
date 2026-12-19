@@ -1,0 +1,4 @@
+adapter = "dmoj"
+input = "https://dmoj.ca/problem/Sum1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

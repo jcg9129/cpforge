@@ -282,6 +282,12 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("cses", "ordinary"),
                 ("cses", "several-examples"),
                 ("cses", "zero-samples"),
+                ("dmoj", "ordinary"),
+                ("dmoj", "three-samples"),
+                ("dmoj", "pdf-only"),
+                ("dmoj", "half-second"),
+                ("dmoj", "fractional-ms"),
+                ("dmoj", "canonical-bytes"),
             ] {
                 let root = Directory::new();
                 write(
@@ -331,11 +337,12 @@ fn replay_first_fetch_and_offline_refetch() {
 }
 
 #[test]
-fn local_tls_server_creates_both_sites() {
+fn local_tls_server_creates_problem_records() {
     run_test(move || async move {
         for (site, name) in [
             ("atcoder", "canonical-publication"),
             ("cses", "several-examples"),
+            ("dmoj", "ordinary"),
         ] {
             let root = Directory::new();
             let (doc, exchange) = fixture(site, name);
@@ -424,7 +431,12 @@ fn offline_first_fetch_uses_cached_provenance_and_current_creation_time() {
 #[test]
 fn adapter_failure_and_offline_miss_publish_status_only() {
     run_test(move || async move {
-        for (site, name) in [("atcoder", "missing-statement"), ("cses", "empty-example")] {
+        for (site, name) in [
+            ("atcoder", "missing-statement"),
+            ("cses", "empty-example"),
+            ("dmoj", "missing-content-description"),
+            ("dmoj", "no-pre"),
+        ] {
             let root = Directory::new();
             let (doc, exchange) = fixture(site, name);
             let reference = reference(&doc);

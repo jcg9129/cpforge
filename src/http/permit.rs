@@ -24,6 +24,7 @@ pub enum Host {
     Codeforces,
     Kattis,
     Yukicoder,
+    Dmoj,
     LibraryCheckerApi,
     LibraryCheckerBucket,
     Cses,
@@ -35,6 +36,7 @@ impl Host {
             Self::Codeforces => "codeforces.com",
             Self::Kattis => "open.kattis.com",
             Self::Yukicoder => "yukicoder.me",
+            Self::Dmoj => "dmoj.ca",
             Self::LibraryCheckerApi => "v3.api.judge.yosupo.jp",
             Self::LibraryCheckerBucket => "storage.googleapis.com",
             Self::Cses => "cses.fi",
@@ -45,6 +47,7 @@ impl Host {
             Self::AtCoder
             | Self::Codeforces
             | Self::Kattis
+            | Self::Dmoj
             | Self::Yukicoder
             | Self::LibraryCheckerApi
             | Self::LibraryCheckerBucket => 2000,

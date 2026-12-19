@@ -1,0 +1,11 @@
+adapter = "dmoj"
+input = "https://dmoj.ca/problem/sum1"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "markers"}
+[[exchange]]
+url = "https://dmoj.ca/problem/sum1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

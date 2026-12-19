@@ -992,7 +992,7 @@ cpf fetch --history [<problem>]
 ```
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder and Library Checker: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ and Library Checker: their metadata (title, limits, kind, URL) and their
 sample tests. It sends no
 login, no cookies and only HTTPS `GET` requests, and runs no program, so it
 works the same on Linux, macOS and Windows. The rules are in the sites
@@ -1036,6 +1036,14 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 - a Kattis problem (`https://open.kattis.com/problems/<id>`): identity
   `kattis:<id>`, key `kattis-<id>`, stored as `problems/<key>` (flat) or
   `problems/kattis/<id>` (site);
+- a DMOJ problem (`https://dmoj.ca/problem/<code>`): identity `dmoj:<code>`,
+  key `dmoj-<code>`, site path `problems/dmoj/<code>` (flat `problems/<key>`).
+  Codes match `[a-z0-9]{1,20}` exactly. Samples come from statement headings
+  followed by `pre` elements; interactive samples are skipped. No contests or
+  bulk selection. Other hosts and paths, including PDF and submit pages, are
+  refused before requests. Submit prints `https://dmoj.ca/problem/<code>/submit`.
+  Coverage uses synthetic markup following DMOJ’s open-source templates; real-page
+  cases are pending after Cloudflare challenges;
 - a Library Checker problem (`https://judge.yosupo.jp/problem/<name>`):
   identity `librarychecker:<name>`, key `librarychecker-<name>`, site path
   `problems/librarychecker/<name>`. Names are lowercase letters, digits and
@@ -1144,7 +1152,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder and each Library Checker wire host, and 1 s for CSES. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ and each Library Checker wire host, and 1 s for CSES. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1224,6 +1232,7 @@ cpf fetch https://codeforces.com/contest/1950 --only A
 cpf fetch https://codeforces.com/gym/100001/problem/A
 cpf fetch https://open.kattis.com/problems/hello
 cpf fetch https://yukicoder.me/problems/no/1
+cpf fetch https://dmoj.ca/problem/aplusb
 cpf fetch https://judge.yosupo.jp/problem/aplusb
 cpf fetch https://yukicoder.me/contests/456 --only A
 ```
@@ -1435,7 +1444,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `librarychecker`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `librarychecker`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

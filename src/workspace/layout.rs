@@ -125,7 +125,14 @@ pub(crate) fn display_relative(path: &Path) -> String {
 pub(crate) fn group(name: &str) -> bool {
     matches!(
         name,
-        "local" | "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "librarychecker"
+        "local"
+            | "atcoder"
+            | "cses"
+            | "codeforces"
+            | "kattis"
+            | "yukicoder"
+            | "dmoj"
+            | "librarychecker"
     )
 }
 
@@ -138,6 +145,7 @@ pub(crate) fn key_identity(key: &str) -> Result<ProblemIdentity, String> {
         "codeforces",
         "kattis",
         "yukicoder",
+        "dmoj",
         "librarychecker",
     ] {
         if let Some(native) = key.strip_prefix(site).and_then(|s| s.strip_prefix('-')) {
