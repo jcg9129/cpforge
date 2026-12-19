@@ -5,6 +5,7 @@
 //! existing empty sample is a successful zero-byte result.
 
 mod adapter;
+pub mod aoj;
 pub mod atcoder;
 pub mod codeforces;
 pub mod cses;

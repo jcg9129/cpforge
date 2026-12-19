@@ -583,6 +583,14 @@ Initial feature release adapters:
   validation, bounded inflation of selected entries only; no PDF requests,
   contests or bulk. One answer suffix means batch; HTML exposes no reliable
   interactive marker, so interactive detection is not attempted.
+- **AOJ:** frontend problem, course and challenge URLs and legacy query URLs
+  resolve to case-sensitive `aoj:<id>` identities. The public description and
+  samples JSON APIs use separate 2 s host permits, with no redirects or frontend
+  requests. Validate ids and consecutive sample serials; preserve exact UTF-8
+  sample bytes. Reactive/interactive statements skip the samples request.
+  Synthetic descriptions follow the documented API because its host refused
+  the development network's TLS handshake; the samples host answered.
+  No contests or bulk selection.
 - **Library Checker:** `judge.yosupo.jp/problem/<name>` identifies a problem.
   Fetch uses the official REST API and versioned public Google storage bucket,
   verifying exact sample bytes against hash.json. It downloads checker.cpp in

@@ -14,3 +14,5 @@ tests/fixtures/sites/librarychecker/** -text
 tests/fixtures/sites/timus/canonical-bytes/body-0.html -text
 # QOJ archive and replay bodies preserve exact bytes, including CR.
 tests/fixtures/sites/qoj/** -text
+# AOJ replay bodies and exact UTF-8 samples preserve CR and absent final LF.
+tests/fixtures/sites/aoj/** -text

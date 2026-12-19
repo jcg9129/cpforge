@@ -1,0 +1,12 @@
+adapter = "aoj"
+input = "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A"
+selection = "problem"
+expect = {failure = "network", reason = "redirect"}
+
+[[exchange]]
+url = "https://judgeapi.u-aizu.ac.jp/resources/descriptions/en/ITP1_2_A"
+conditional = false
+status = 302
+headers = [["Location", "https://example.invalid/"]]
+body = "body-0.json"
+body_encoding = "identity"

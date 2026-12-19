@@ -1,0 +1,12 @@
+adapter = "aoj"
+input = "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A"
+selection = "problem"
+expect = {failure = "parser_failure", reason = "metadata"}
+
+[[exchange]]
+url = "https://judgeapi.u-aizu.ac.jp/resources/descriptions/en/ITP1_2_A"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json"]]
+body = "body-0.json"
+body_encoding = "identity"

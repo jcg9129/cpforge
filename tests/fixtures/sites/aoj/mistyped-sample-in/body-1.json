@@ -1,0 +1,1 @@
+[{"problemId": "ITP1_2_A", "serial": 3, "in": null, "out": "c > d\r"}, {"problemId": "ITP1_2_A", "serial": 1, "in": " 1 2\r\n", "out": "a < b"}, {"problemId": "ITP1_2_A", "serial": 2, "in": "4 4", "out": "a == b\n\n"}]

@@ -142,6 +142,7 @@ pub fn name(name: &str) -> String {
         "librarychecker:",
         "projecteuler:",
         "qoj:",
+        "aoj:",
     ]
     .into_iter()
     .find_map(|prefix| name.strip_prefix(prefix))
@@ -368,6 +369,7 @@ mod tests {
         assert_eq!(name("dmoj:sum1"), "sum1");
         assert_eq!(name("timus:1000"), "1000");
         assert_eq!(name("projecteuler:1"), "1");
+        assert_eq!(name("aoj:ITP1_2_A"), "ITP1_2_A");
         assert_eq!(name("Graph: Paths"), "Graph: Paths");
         assert_eq!(short_id("20260101000000000-0123456789abcdef"), "abcdef");
         assert_eq!(short_id("abc"), "abc");

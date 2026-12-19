@@ -56,6 +56,7 @@ Also implemented:
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
+  AOJ (public JSON metadata and exact samples, synthetic description fixtures),
   Project Euler (`projecteuler.net` answer-only metadata, using `output_only`),
   QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),
   and Library Checker (official REST API and public bucket),

@@ -20,6 +20,10 @@ fn constants_and_host_spacing_are_unscaled() {
     assert_eq!(Host::Dmoj.spacing_ms(), 2000);
     assert_eq!(Host::Yukicoder.name(), "yukicoder.me");
     assert_eq!(Host::Yukicoder.spacing_ms(), 2000);
+    assert_eq!(Host::AojDescriptions.name(), "judgeapi.u-aizu.ac.jp");
+    assert_eq!(Host::AojDescriptions.spacing_ms(), 2000);
+    assert_eq!(Host::AojSamples.name(), "judgedat.u-aizu.ac.jp");
+    assert_eq!(Host::AojSamples.spacing_ms(), 2000);
     assert_eq!(Host::LibraryCheckerApi.name(), "v3.api.judge.yosupo.jp");
     assert_eq!(Host::LibraryCheckerApi.spacing_ms(), 2000);
     assert_eq!(Host::LibraryCheckerBucket.name(), "storage.googleapis.com");

@@ -82,13 +82,13 @@ class CountingTests(unittest.TestCase):
             return counts
 
     def test_counts_every_redirect_retry_and_conditional_record_once(self):
-        atcoder, cses, kattis, yukicoder, dmoj, timus, qoj, librarychecker, projecteuler = smoke.PROBLEMS
+        atcoder, cses, kattis, yukicoder, dmoj, timus, qoj, librarychecker, projecteuler, aoj = smoke.PROBLEMS
         counts = self.read([record(atcoder, status=302), record(atcoder, hop=1, status=503),
                             record(atcoder, hop=1, retry=1), record(cses, status=304), record(kattis), record(yukicoder), record(dmoj), record(timus), record(qoj), record(qoj, status=302), record(qoj, hop=1), record(librarychecker),
-                            record(librarychecker, host="storage.googleapis.com"), record(projecteuler)])
+                            record(librarychecker, host="storage.googleapis.com"), record(projecteuler), record(aoj), record(aoj, host="judgedat.u-aizu.ac.jp")])
         self.assertEqual(counts, {atcoder.host: 3, cses.host: 1, kattis.host: 1, yukicoder.host: 1, dmoj.host: 1, timus.host: 1, qoj.host: 3,
-                                  librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 10)
+                                  librarychecker.host: 1, "storage.googleapis.com": 1, projecteuler.host: 1, aoj.host: 1, "judgedat.u-aizu.ac.jp": 1})
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 12)
 
     def test_budget_boundary_is_20_including_failed_wire_requests(self):
         lines = [record(smoke.PROBLEMS[0], status=None, retry=1)] * 20
@@ -128,7 +128,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(self.verify(document(self.problem)), 1)
 
     def test_projecteuler_requires_answer_only_metadata_and_zero_samples(self):
-        self.problem = smoke.PROBLEMS[-1]
+        self.problem = next(p for p in smoke.PROBLEMS if p.identity.startswith("projecteuler:"))
         directory = write_samples(self.workspace, self.problem)
         self.assertEqual(self.verify(document(self.problem)), 0)
         doc = document(self.problem)

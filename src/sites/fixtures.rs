@@ -222,6 +222,16 @@ async fn case(path: &Path, scratch: &Path) {
                     } else {
                         assert!(got.parsed.checker.is_none());
                     }
+                } else if p.identity.site().as_str() == "aoj" {
+                    envelope(
+                        expected,
+                        &got,
+                        &format!(
+                            "https://judgeapi.u-aizu.ac.jp/resources/descriptions/en/{}",
+                            p.identity.native()
+                        ),
+                        &first_response,
+                    );
                 } else if p.identity.site().as_str() == "qoj" {
                     envelope(expected, &got, &p.url, &first_response);
                 } else {
@@ -343,6 +353,18 @@ async fn case(path: &Path, scratch: &Path) {
             "timus" => Host::Timus,
             "projecteuler" => Host::ProjectEuler,
             "qoj" => Host::Qoj,
+            "aoj" => {
+                if final_response
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .contains("judgedat.u-aizu.ac.jp")
+                {
+                    Host::AojSamples
+                } else {
+                    Host::AojDescriptions
+                }
+            }
             "librarychecker" => {
                 if final_response
                     .as_ref()
@@ -448,6 +470,7 @@ fn sites_private() {
         "librarychecker",
         "projecteuler",
         "qoj",
+        "aoj",
     ] {
         let directory = root.join(adapter);
         if !directory.exists() {
@@ -504,6 +527,7 @@ async fn synthetic_replay_cases() {
         "librarychecker",
         "projecteuler",
         "qoj",
+        "aoj",
     ] {
         for entry in fs::read_dir(root.join(adapter)).unwrap() {
             cases.push(entry.unwrap().path());
@@ -540,6 +564,7 @@ fn private_harness_with_synthetic_cases() {
         ("librarychecker", "ordinary"),
         ("projecteuler", "ordinary"),
         ("qoj", "ordinary"),
+        ("aoj", "ordinary"),
     ] {
         let target = root.join(adapter).join(name);
         fs::create_dir_all(&target).unwrap();
@@ -576,7 +601,7 @@ fn private_harness_with_synthetic_cases() {
     assert!(!count.exists());
     let success = run(true);
     assert!(success.status.success(), "synthetic private corpus failed");
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 9\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 11\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

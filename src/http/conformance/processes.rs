@@ -114,6 +114,8 @@ fn worker() {
         "acm.timus.ru" => Host::Timus,
         "projecteuler.net" => Host::ProjectEuler,
         "qoj.ac" => Host::Qoj,
+        "judgeapi.u-aizu.ac.jp" => Host::AojDescriptions,
+        "judgedat.u-aizu.ac.jp" => Host::AojSamples,
         _ => panic!("worker host"),
     };
     let count: usize = std::env::var("CPF_HTTP_PROCESS_COUNT")
@@ -185,6 +187,8 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
         (Host::Dmoj, 10, 10),
         (Host::Timus, 10, 10),
         (Host::Qoj, 10, 10),
+        (Host::AojDescriptions, 10, 10),
+        (Host::AojSamples, 10, 10),
         (Host::Cses, 2, 1),
         (Host::AtCoder, 2, 1),
         (Host::Codeforces, 2, 1),
@@ -193,6 +197,8 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
         (Host::Dmoj, 2, 1),
         (Host::Timus, 2, 1),
         (Host::Qoj, 2, 1),
+        (Host::AojDescriptions, 2, 1),
+        (Host::AojSamples, 2, 1),
     ] {
         let directory = Directory::new();
         let mut script = Vec::new();

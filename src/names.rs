@@ -403,6 +403,14 @@ impl RemoteIdentity {
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
             ),
+            "aoj" => (
+                "[0-9A-Za-z][0-9A-Za-z_]{0,31}",
+                (1..=32).contains(&native.len())
+                    && native.as_bytes()[0].is_ascii_alphanumeric()
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            ),
             "librarychecker" => (
                 "[a-z0-9][a-z0-9_]{0,47}",
                 (1..=48).contains(&native.len())
@@ -1316,6 +1324,7 @@ mod tests {
             "librarychecker:a_plus_b",
             "projecteuler:1",
             "qoj:1",
+            "aoj:ITP1_2_A",
             "dmoj:sum1",
             "timus:1000",
             "codeforces:1950-a",

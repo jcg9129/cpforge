@@ -447,6 +447,27 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(files["projecteuler/ordinary/body-0.html"],
                          (public / "body-0.html").read_bytes())
 
+    def test_aoj_two_host_case_round_trips_every_body(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "aoj" / "ordinary"
+        case = source / "aoj" / "ordinary"
+        shutil.copytree(public, case)
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES.replace(
+            b"https://atcoder.jp/contests/abc400/tasks/abc400_a",
+            b"https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A"))
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        record = fixtures.parse_toml(files["aoj/ordinary/case.toml"])
+        self.assertEqual(len(record["exchange"]), 2)
+        for exchange in record["exchange"]:
+            body = exchange["body"]
+            self.assertEqual(files[f"aoj/ordinary/{body}"],
+                             (public / body).read_bytes())
+        samples = json.loads(files["aoj/ordinary/body-1.json"])
+        self.assertEqual(samples[1]["in"], " 1 2\r\n")
+        self.assertEqual(samples[1]["out"], "a < b")
+
     def test_librarychecker_multi_host_case_round_trips_every_body(self):
         source, _ = self.source()
         public = ROOT / "tests" / "fixtures" / "sites" / "librarychecker" / "ordinary"

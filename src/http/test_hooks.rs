@@ -224,6 +224,8 @@ impl Transport {
                     ("acm.timus.ru", address),
                     ("projecteuler.net", address),
                     ("qoj.ac", address),
+                    ("judgeapi.u-aizu.ac.jp", address),
+                    ("judgedat.u-aizu.ac.jp", address),
                     ("v3.api.judge.yosupo.jp", address),
                     ("storage.googleapis.com", address),
                 ],
@@ -294,6 +296,8 @@ impl Transport {
                         | "acm.timus.ru"
                         | "projecteuler.net"
                         | "qoj.ac"
+                        | "judgeapi.u-aizu.ac.jp"
+                        | "judgedat.u-aizu.ac.jp"
                         | "v3.api.judge.yosupo.jp"
                         | "storage.googleapis.com"
                 )

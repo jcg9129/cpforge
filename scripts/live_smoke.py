@@ -23,20 +23,24 @@ class Problem:
     def wire_hosts(self):
         if self.identity.startswith("librarychecker:"):
             return (self.host, "storage.googleapis.com")
+        if self.identity.startswith("aoj:"):
+            return (self.host, "judgedat.u-aizu.ac.jp")
         return (self.host,)
 
     @property
     def metadata_url(self):
         if self.identity.startswith("librarychecker:"):
             return "https://v3.api.judge.yosupo.jp/problems/" + self.identity.split(":")[1]
+        if self.identity.startswith("aoj:"):
+            return "https://judgeapi.u-aizu.ac.jp/resources/descriptions/en/" + self.identity.split(":")[1]
         return self.url
 
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
 # Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
 # DMOJ A + B, Timus A + B, QOJ No.1 (sample archive),
-# Library Checker A + B (API and bucket), and Project Euler problem 1
-# (answer-only, no samples).
+# Library Checker A + B (API and bucket), Project Euler problem 1
+# (answer-only, no samples), and AOJ Comparison (description and samples APIs).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -47,6 +51,7 @@ PROBLEMS = (
     Problem("qoj:1", "https://qoj.ac/problem/1", "qoj.ac"),
     Problem("librarychecker:aplusb", "https://judge.yosupo.jp/problem/aplusb", "v3.api.judge.yosupo.jp"),
     Problem("projecteuler:1", "https://projecteuler.net/problem=1", "projecteuler.net"),
+    Problem("aoj:ITP1_2_A", "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", "judgeapi.u-aizu.ac.jp"),
 )
 REQUEST_BUDGET = 20
 CLASSES = {

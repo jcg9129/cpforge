@@ -1,0 +1,20 @@
+adapter = "aoj"
+input = "http://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A/?query#fragment"
+selection = "problem"
+expect = {identity = "aoj:ITP1_2_A", url = "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", kind = "batch", limits = {time_ms = 2000, memory_bytes = 67108864}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = " 1 2\r\n", answer = "a < b"}, {input = "4 4", answer = "a == b\n\n"}, {input = "é 9\n\n", answer = "c > d\r"}], title = "Synthetic Comparison"}
+
+[[exchange]]
+url = "https://judgeapi.u-aizu.ac.jp/resources/descriptions/en/ITP1_2_A"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json"]]
+body = "body-0.json"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://judgedat.u-aizu.ac.jp/testcases/samples/ITP1_2_A"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json"]]
+body = "body-1.json"
+body_encoding = "identity"

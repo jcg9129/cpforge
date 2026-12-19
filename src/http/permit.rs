@@ -28,6 +28,8 @@ pub enum Host {
     Timus,
     ProjectEuler,
     Qoj,
+    AojDescriptions,
+    AojSamples,
     LibraryCheckerApi,
     LibraryCheckerBucket,
     Cses,
@@ -43,6 +45,8 @@ impl Host {
             Self::Timus => "acm.timus.ru",
             Self::ProjectEuler => "projecteuler.net",
             Self::Qoj => "qoj.ac",
+            Self::AojDescriptions => "judgeapi.u-aizu.ac.jp",
+            Self::AojSamples => "judgedat.u-aizu.ac.jp",
             Self::LibraryCheckerApi => "v3.api.judge.yosupo.jp",
             Self::LibraryCheckerBucket => "storage.googleapis.com",
             Self::Cses => "cses.fi",
@@ -57,6 +61,8 @@ impl Host {
             | Self::Qoj
             | Self::Timus
             | Self::Yukicoder
+            | Self::AojDescriptions
+            | Self::AojSamples
             | Self::LibraryCheckerApi
             | Self::LibraryCheckerBucket => 2000,
             Self::Cses => 1000,

@@ -1,5 +1,7 @@
 //! Real binary, production dispatcher and transactions; every HTTP call is replayed.
 #![cfg(feature = "http-test-hooks")]
+#[path = "cli_fetch/aoj.rs"]
+mod aoj;
 #[path = "cli_fetch/librarychecker.rs"]
 mod librarychecker;
 #[path = "cli_fetch/projecteuler.rs"]

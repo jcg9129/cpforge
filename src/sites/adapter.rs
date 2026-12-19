@@ -57,6 +57,12 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     if !matches!(url.scheme(), "http" | "https") || url.port().is_some() {
         return Err(fail("unsupported", "url"));
     }
+    if matches!(
+        url.host_str(),
+        Some("onlinejudge.u-aizu.ac.jp" | "judge.u-aizu.ac.jp")
+    ) {
+        return super::aoj::resolve(&url);
+    }
     // Timus identity lives in the query; resolve it before path normalization.
     if url.host_str() == Some("acm.timus.ru") {
         return timus::resolve(&url);
@@ -462,6 +468,9 @@ pub async fn fetch_problem(
     language: atcoder::Language,
     cancel: &CancelToken,
 ) -> Result<Fetched<Box<ParsedProblem>>, Failure> {
+    if reference.identity.site().as_str() == "aoj" {
+        return super::aoj::fetch(http, reference, cancel).await;
+    }
     if reference.identity.site().as_str() == "qoj" {
         return qoj::fetch(http, reference, cancel).await;
     }

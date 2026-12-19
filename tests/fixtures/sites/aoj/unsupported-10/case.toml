@@ -1,0 +1,4 @@
+adapter = "aoj"
+input = "https://judge.u-aizu.ac.jp/onlinejudge/description.jsp"
+selection = "problem"
+expect = {failure = "unsupported"}

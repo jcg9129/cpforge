@@ -1,0 +1,4 @@
+adapter = "aoj"
+input = "https://judgeapi.u-aizu.ac.jp/resources/descriptions/en/ITP1_2_A"
+selection = "problem"
+expect = {failure = "unsupported"}

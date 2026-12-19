@@ -1,0 +1,20 @@
+adapter = "aoj"
+input = "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A"
+selection = "problem"
+expect = {identity = "aoj:ITP1_2_A", url = "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", kind = "batch", limits = {time_ms = 2000, memory_bytes = 67108864}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "input 1\r\n", answer = "answer 1"}, {input = "input 2\r\n", answer = "answer 2"}, {input = "input 3\r\n", answer = "answer 3"}, {input = "input 4\r\n", answer = "answer 4"}, {input = "input 5\r\n", answer = "answer 5"}, {input = "input 6\r\n", answer = "answer 6"}, {input = "input 7\r\n", answer = "answer 7"}, {input = "input 8\r\n", answer = "answer 8"}, {input = "input 9\r\n", answer = "answer 9"}, {input = "input 10\r\n", answer = "answer 10"}, {input = "input 11\r\n", answer = "answer 11"}, {input = "input 12\r\n", answer = "answer 12"}, {input = "input 13\r\n", answer = "answer 13"}, {input = "input 14\r\n", answer = "answer 14"}, {input = "input 15\r\n", answer = "answer 15"}, {input = "input 16\r\n", answer = "answer 16"}, {input = "input 17\r\n", answer = "answer 17"}, {input = "input 18\r\n", answer = "answer 18"}, {input = "input 19\r\n", answer = "answer 19"}, {input = "input 20\r\n", answer = "answer 20"}, {input = "input 21\r\n", answer = "answer 21"}, {input = "input 22\r\n", answer = "answer 22"}, {input = "input 23\r\n", answer = "answer 23"}, {input = "input 24\r\n", answer = "answer 24"}, {input = "input 25\r\n", answer = "answer 25"}, {input = "input 26\r\n", answer = "answer 26"}, {input = "input 27\r\n", answer = "answer 27"}, {input = "input 28\r\n", answer = "answer 28"}, {input = "input 29\r\n", answer = "answer 29"}, {input = "input 30\r\n", answer = "answer 30"}, {input = "input 31\r\n", answer = "answer 31"}, {input = "input 32\r\n", answer = "answer 32"}, {input = "input 33\r\n", answer = "answer 33"}, {input = "input 34\r\n", answer = "answer 34"}, {input = "input 35\r\n", answer = "answer 35"}, {input = "input 36\r\n", answer = "answer 36"}, {input = "input 37\r\n", answer = "answer 37"}, {input = "input 38\r\n", answer = "answer 38"}, {input = "input 39\r\n", answer = "answer 39"}, {input = "input 40\r\n", answer = "answer 40"}, {input = "input 41\r\n", answer = "answer 41"}, {input = "input 42\r\n", answer = "answer 42"}, {input = "input 43\r\n", answer = "answer 43"}, {input = "input 44\r\n", answer = "answer 44"}, {input = "input 45\r\n", answer = "answer 45"}, {input = "input 46\r\n", answer = "answer 46"}, {input = "input 47\r\n", answer = "answer 47"}, {input = "input 48\r\n", answer = "answer 48"}, {input = "input 49\r\n", answer = "answer 49"}, {input = "input 50\r\n", answer = "answer 50"}, {input = "input 51\r\n", answer = "answer 51"}, {input = "input 52\r\n", answer = "answer 52"}, {input = "input 53\r\n", answer = "answer 53"}, {input = "input 54\r\n", answer = "answer 54"}, {input = "input 55\r\n", answer = "answer 55"}, {input = "input 56\r\n", answer = "answer 56"}, {input = "input 57\r\n", answer = "answer 57"}, {input = "input 58\r\n", answer = "answer 58"}, {input = "input 59\r\n", answer = "answer 59"}, {input = "input 60\r\n", answer = "answer 60"}, {input = "input 61\r\n", answer = "answer 61"}, {input = "input 62\r\n", answer = "answer 62"}, {input = "input 63\r\n", answer = "answer 63"}, {input = "input 64\r\n", answer = "answer 64"}], title = "Synthetic Comparison"}
+
+[[exchange]]
+url = "https://judgeapi.u-aizu.ac.jp/resources/descriptions/en/ITP1_2_A"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json"]]
+body = "body-0.json"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://judgedat.u-aizu.ac.jp/testcases/samples/ITP1_2_A"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json"]]
+body = "body-1.json"
+body_encoding = "identity"
