@@ -1049,7 +1049,7 @@ unsupported with zero requests. Login-only contests are not supported
 (12). CSES statements are taken as served; there is no language setting.
 
 Kattis supports only `https://open.kattis.com/problems/<id>` with a lowercase
-alphanumeric id of 1–64 characters. Identity `kattis:<id>`, key `kattis-<id>`,
+alphanumeric id of 1–56 characters. Identity `kattis:<id>`, key `kattis-<id>`,
 site location `problems/kattis/<id>`; limits and samples come from statement
 HTML. Other Kattis instances, contests, bulk selections, statistics, lists
 and file URLs are unsupported. Samples ZIPs are never requested. The submit

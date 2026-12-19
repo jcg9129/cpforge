@@ -355,7 +355,6 @@ fn fetch_creation_refetch_and_temp_recovery_follow_layout() {
             let attempt = storage::fetch::engine::Attempt::prepare(
                 &lock,
                 "cses:1068",
-                "kattis:pebbles",
                 "2026-11-23T10:15:00Z",
             )
             .unwrap();
