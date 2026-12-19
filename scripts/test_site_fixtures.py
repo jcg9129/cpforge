@@ -419,6 +419,20 @@ class BuilderTests(TemporaryTest):
         self.assertEqual(files["dmoj/ordinary/body-0.html"],
                          (public / "body-0.html").read_bytes())
 
+    def test_timus_uses_the_shared_builder_and_validator(self):
+        source, _ = self.source()
+        public = ROOT / "tests" / "fixtures" / "sites" / "timus" / "ordinary"
+        case = source / "timus" / "ordinary"
+        shutil.copytree(public, case)
+        (case / "provenance.toml").write_bytes(PROVENANCE_BYTES.replace(
+            b"https://atcoder.jp/contests/abc400/tasks/abc400_a",
+            b"https://acm.timus.ru/problem.aspx?space=1&num=1000"))
+        archive, lock = fixtures.build(source, VERSION)
+        self.assertEqual(lock["cases"], 2)
+        files = fixtures.validate(archive, lock)
+        self.assertEqual(files["timus/ordinary/body-0.html"],
+                         (public / "body-0.html").read_bytes())
+
     def test_librarychecker_multi_host_case_round_trips_every_body(self):
         source, _ = self.source()
         public = ROOT / "tests" / "fixtures" / "sites" / "librarychecker" / "ordinary"

@@ -44,9 +44,9 @@ sandbox), redistributing statements, judge-equivalent timing.
 1. **CLI foundation.** Manual problems and tests, C++ build and run, reliable
    cancellation and timeouts, output caps, comparators, structured reports,
    safe file updates, `cpf` config and custom commands (`cpf cmd <name>`).
-2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ and Library Checker adapters (public
+2. **First useful release.** AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus and Library Checker adapters (public
    problems; AtCoder/CSES/Codeforces/yukicoder contests; CSES problemset sections;
-   Codeforces HTML gyms; Kattis and DMOJ statement HTML; Library Checker REST and bucket), simple
+   Codeforces HTML gyms; Kattis, DMOJ and Timus statement HTML; Library Checker REST and bucket), simple
    and testlib checkers and validators, scores, **interactive problems with
    adaptive interactors** (protocol in `design-checkers.md`), file-based
    I/O for batch problems, subtask scoring with dependencies, per-test batch
@@ -73,7 +73,7 @@ sandbox), redistributing statements, judge-equivalent timing.
 3. **TUI** over the same job API: problem navigation, tests, bounded logs,
    diff, cancellation, stress status.
 4. **Incremental adapters**, each when its access and parser coverage are
-   demonstrated with fixtures: Timus, Szkopuł (HTML statements; PDFs manual),
+   demonstrated with fixtures: Szkopuł (HTML statements; PDFs manual),
    UOJ, QOJ (needs multi-file and scored problems),
    Project Euler (answer problems, §5.4).
 5. **Separate later projects:** full test generation,
@@ -520,7 +520,7 @@ a [check] snippet to paste. Other attachments are not fetched.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ and each Library Checker wire host 2 s, CSES 1 s, one request at a time
+all `cpf` processes (spacing AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus and each Library Checker wire host 2 s, CSES 1 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -558,6 +558,14 @@ Initial feature release adapters:
   the statement. No contests or bulk selection. Interactive samples are skipped.
   Synthetic fixtures follow DMOJ’s open-source templates; real-page cases remain
   pending because the site served a Cloudflare challenge.
+- **Timus:** only `acm.timus.ru/problem.aspx`, with query identity `num=<n>`
+  for archive numbers 1000–9999 and optional `space=1`. Ignore `locale`, refuse
+  extra or repeated parameters, and request the English canonical URL
+  `https://acm.timus.ru/problem.aspx?space=1&num=<n>`. Cache keys, provenance and
+  page identity checks retain the query. Parse statement sample tables, including
+  multiple data rows. No contests or bulk selection. Timus pages are UTF-8;
+  the older Windows-1251 design note is obsolete. The shared UTF-8-only rule
+  applies: any other declared charset is `unsupported{charset}`.
 - **Library Checker:** `judge.yosupo.jp/problem/<name>` identifies a problem.
   Fetch uses the official REST API and versioned public Google storage bucket,
   verifying exact sample bytes against hash.json. It downloads checker.cpp in
@@ -565,8 +573,8 @@ Initial feature release adapters:
   to paste. Fetch never configures the checker; provide testlib.h yourself.
   Each wire host has a separate 2 s permit. No contests or submit URL.
 
-Notes for later adapters: decode by declared charset with tested fallbacks
-(not hard-coded Windows-1251 for Timus); DMOJ samples come from HTML, its API
+Notes for later adapters: the shared decoder accepts UTF-8 only.
+DMOJ samples come from HTML, its API
 is metadata-only and rate-limited (90/min, CAPTCHA risk); Codeforces public HTML may be blocked, so its initial adapter
 uses manual fallback with no cookies or API; UOJ, QOJ and Universal Cup get separate
 host-specific adapters sharing utilities only where fixtures show equivalence;
@@ -785,10 +793,10 @@ start processes are tested as refusals until the Windows supervisor exists.
 
 Design decisions:
 
-- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ and Library Checker** (public
+- Initial feature release sites: **AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus and Library Checker** (public
   HTML; CSES problemset and public numbered contests; Codeforces problems,
   contests and HTML gyms, best effort with manual fallback and no cookies
-  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Library Checker REST and public bucket). CSES collections and login-only contests are not supported.
+  or API; Kattis open.kattis.com problems from statement HTML; yukicoder problems and contests; DMOJ problem HTML; Timus archive HTML; Library Checker REST and public bucket). CSES collections and login-only contests are not supported.
 - Test publication: **catalog commit with a fetch journal** (§4.3), not
   generation directories, because downloaded tests are editable files.
 - Retained originals of downloaded tests (a content-addressed store) are

@@ -1,0 +1,4 @@
+adapter = "timus"
+input = "https://acm.timus.ru/problem.aspx?num=1000&locale=en&locale=ru"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

@@ -13,6 +13,7 @@ pub mod dom;
 pub mod kattis;
 pub mod librarychecker;
 mod sample;
+pub mod timus;
 pub mod yukicoder;
 
 pub(crate) use adapter::provenance;

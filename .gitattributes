@@ -10,3 +10,5 @@ src/archive/fixtures/** -text
 src/report/wire/fixtures/playback_vectors.jsonl -text
 # Library Checker replay bodies are hashed and compared byte for byte on every OS.
 tests/fixtures/sites/librarychecker/** -text
+# Timus sample normalization fixture contains literal CR bytes.
+tests/fixtures/sites/timus/canonical-bytes/body-0.html -text

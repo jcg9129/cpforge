@@ -296,3 +296,24 @@ fn dmoj_submit_urls_validate_codes() {
         assert_eq!(submit_url(identity, None), None);
     }
 }
+
+#[test]
+fn timus_submit_urls_validate_archive_numbers() {
+    for number in ["1000", "9999"] {
+        assert_eq!(
+            submit_url(&format!("timus:{number}"), None),
+            Some(format!(
+                "https://acm.timus.ru/submit.aspx?space=1&num={number}"
+            ))
+        );
+    }
+    for identity in [
+        "timus:",
+        "timus:999",
+        "timus:10000",
+        "timus:0100",
+        "timus:+1000",
+    ] {
+        assert!(submit_url(identity, None).is_none());
+    }
+}

@@ -269,6 +269,8 @@ async fn case(path: &Path, scratch: &Path) {
                     .await
                     .unwrap();
                 assert!(cached.provenance.from_cache);
+                assert_eq!(cached.provenance.url, got.provenance.url);
+                assert_eq!(cached.parsed.url, got.parsed.url);
                 assert_eq!(cached.provenance.final_url, got.provenance.final_url);
                 assert_eq!(cached.parsed.samples.len(), got.parsed.samples.len());
                 for (cached, fresh) in cached.parsed.samples.iter().zip(&got.parsed.samples) {
@@ -336,6 +338,7 @@ async fn case(path: &Path, scratch: &Path) {
             "kattis" => Host::Kattis,
             "yukicoder" => Host::Yukicoder,
             "dmoj" => Host::Dmoj,
+            "timus" => Host::Timus,
             "librarychecker" => {
                 if final_response
                     .as_ref()
@@ -437,6 +440,7 @@ fn sites_private() {
         "kattis",
         "yukicoder",
         "dmoj",
+        "timus",
         "librarychecker",
     ] {
         let directory = root.join(adapter);
@@ -490,6 +494,7 @@ async fn synthetic_replay_cases() {
         "kattis",
         "yukicoder",
         "dmoj",
+        "timus",
         "librarychecker",
     ] {
         for entry in fs::read_dir(root.join(adapter)).unwrap() {
@@ -523,6 +528,7 @@ fn private_harness_with_synthetic_cases() {
         ("kattis", "ordinary"),
         ("yukicoder", "ordinary"),
         ("dmoj", "ordinary"),
+        ("timus", "ordinary"),
         ("librarychecker", "ordinary"),
     ] {
         let target = root.join(adapter).join(name);
@@ -560,7 +566,7 @@ fn private_harness_with_synthetic_cases() {
     assert!(!count.exists());
     let success = run(true);
     assert!(success.status.success(), "synthetic private corpus failed");
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 7\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 8\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.
