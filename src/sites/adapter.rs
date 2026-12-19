@@ -1,7 +1,7 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, atcoder, codeforces, cses, dmoj, dom::Element, kattis, projecteuler,
-    qoj, timus, yukicoder,
+    qoj, timus, uoj, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
@@ -93,6 +93,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     match (url.host_str(), parts.as_slice()) {
         (Some("loj.ac"), ["", "p" | "problem", n]) => {
             problem("loj", n, format!("https://loj.ac/p/{n}"), None)
+        }
+        (Some("uoj.ac"), ["", "problem", n]) => {
+            problem("uoj", n, format!("https://uoj.ac/problem/{n}"), None)
         }
         (Some("qoj.ac"), ["", "problem", n]) => {
             problem("qoj", n, format!("https://qoj.ac/problem/{n}"), None)
@@ -338,6 +341,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
             Self::Problem(p) if p.identity.site().as_str() == "projecteuler" => Host::ProjectEuler,
             Self::Problem(p) if p.identity.site().as_str() == "qoj" => Host::Qoj,
+            Self::Problem(p) if p.identity.site().as_str() == "uoj" => Host::Uoj,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -364,6 +368,9 @@ impl Page<'_> {
             if self.host() == Host::ProjectEuler {
                 return projecteuler::recognize(doc, p.identity.native());
             }
+        }
+        if self.host() == Host::Uoj {
+            return uoj::recognize(doc);
         }
         if self.host() == Host::Qoj {
             return qoj::recognize(doc);
@@ -476,6 +483,9 @@ pub async fn fetch_problem(
     }
     if reference.identity.site().as_str() == "aoj" {
         return super::aoj::fetch(http, reference, cancel).await;
+    }
+    if reference.identity.site().as_str() == "uoj" {
+        return uoj::fetch(http, reference, cancel).await;
     }
     if reference.identity.site().as_str() == "qoj" {
         return qoj::fetch(http, reference, cancel).await;

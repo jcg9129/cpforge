@@ -17,3 +17,6 @@ tests/fixtures/sites/qoj/** -text
 # AOJ replay bodies and exact UTF-8 samples preserve CR and absent final LF.
 tests/fixtures/sites/aoj/** -text
 tests/fixtures/sites/loj/** -text
+
+# UOJ sample archives and CR-bearing replay bodies preserve exact bytes.
+tests/fixtures/sites/uoj/** -text

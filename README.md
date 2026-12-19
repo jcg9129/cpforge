@@ -37,6 +37,7 @@ Early development. The following commands are implemented:
   AOJ (public JSON metadata and exact samples, synthetic description fixtures),
   Project Euler (`projecteuler.net` answer-only metadata, synthetic fixtures),
   QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),
+  UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
   Library Checker (official REST API and public bucket),
   safe refetching, offline HTTP cache, JSON
   output and history. Library Checker also downloads `checker.cpp` and
@@ -109,9 +110,9 @@ for workflow validation.
 
 The separate [live smoke workflow](.github/workflows/live-smoke.yml) runs
 weekly and by manual dispatch. It builds the release `cpf` without test hooks
-and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, QOJ, Library Checker, Project Euler, AOJ and LibreOJ (thirteen wire hosts; Project Euler has no samples)
+and fetches one fixed, old problem from each of AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, QOJ, UOJ, Library Checker, Project Euler, AOJ and LibreOJ (fourteen wire hosts; Project Euler has no samples)
 into a temporary workspace with fresh permits. It requires recognized pages, parsed
-sample pairs (zero pairs for Project Euler), at least one live request per host and at most 20 wire requests
+sample pairs (zero pairs for Project Euler), at least one live request per host and at most 23 wire requests
 in the transport log, including redirects and retries. Its single `live-smoke`
 concurrency group serializes runs across branches without cancelling a run.
 This workflow is advisory and must never be a required check in branch

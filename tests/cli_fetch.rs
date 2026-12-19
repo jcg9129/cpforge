@@ -12,6 +12,8 @@ mod projecteuler;
 mod qoj;
 #[allow(dead_code)]
 mod storage_support;
+#[path = "cli_fetch/uoj.rs"]
+mod uoj;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,

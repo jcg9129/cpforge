@@ -1,0 +1,20 @@
+adapter = "uoj"
+input = "https://uoj.ac/problem/1"
+selection = "problem"
+expect = {failure = "parser_failure", reason = "attachment"}
+
+[[exchange]]
+url = "https://uoj.ac/problem/1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://uoj.ac/download.php?type=problem&id=1"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/zip"]]
+body = "body-1.bin"
+body_encoding = "identity"

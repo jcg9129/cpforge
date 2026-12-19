@@ -60,6 +60,7 @@ Also implemented:
   AOJ (public JSON metadata and exact samples, synthetic description fixtures),
   Project Euler (`projecteuler.net` answer-only metadata, using `output_only`),
   QOJ (`qoj.ac` metadata and samples from attachments ZIPs; PDFs never fetched),
+  UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
   and Library Checker (official REST API and public bucket),
   with offline HTTP caching, JSON
   output, history and status. Per-host request spacing and cooldowns are shared across `cpf`
@@ -103,8 +104,8 @@ No release date is set.
 
 ## After that
 
-- QOJ contests, bulk selection and multi-file submissions remain future work.
-- More site adapters as parser fixtures allow: Szkopuł, UOJ.
+- QOJ and UOJ contests, bulk selection and multi-file submissions remain future work.
+- More site adapters as parser fixtures allow: Szkopuł.
 - Project Euler real-page fixtures (synthetic coverage only; the site returned
   a Security Verification challenge even for robots.txt).
 - DMOJ real-page fixtures (current coverage follows the open-source templates;

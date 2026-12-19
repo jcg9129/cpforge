@@ -1,13 +1,13 @@
 //! QOJ logical requests share wire budgets, cache validation and body caps.
 use super::*;
 
-fn ordinary() -> Vec<Exchange> {
+pub(super) fn archive_fixture(site: &str, name: &str) -> Vec<Exchange> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
         .join("sites")
-        .join("qoj")
-        .join("ordinary");
+        .join(site)
+        .join(name);
     let doc: DocumentMut = fs::read_to_string(root.join("case.toml"))
         .unwrap()
         .parse()
@@ -48,7 +48,7 @@ fn task() -> ProblemRef {
 fn three_wire_requests_and_two_cache_entries_share_the_budget() {
     run_test(move || async move {
         let root = Directory::new();
-        let exchanges = ordinary();
+        let exchanges = archive_fixture("qoj", "ordinary");
         let download = exchanges[1].url.clone();
         let replay = Replay::new(exchanges);
         let mut http = client(&root, Transport::replay(replay.clone()).unwrap());
@@ -103,7 +103,7 @@ fn three_wire_requests_and_two_cache_entries_share_the_budget() {
 fn budget_exhaustion_before_cached_download_never_publishes_samples() {
     run_test(move || async move {
         let root = Directory::new();
-        let mut exchanges = ordinary();
+        let mut exchanges = archive_fixture("qoj", "ordinary");
         exchanges.truncate(2);
         let replay = Replay::new(exchanges);
         let mut http = client(&root, Transport::replay(replay.clone()).unwrap());
@@ -131,7 +131,7 @@ fn budget_exhaustion_before_cached_download_never_publishes_samples() {
 fn archive_caps_apply_to_online_offline_and_revalidated_bodies() {
     run_test(move || async move {
         let root = Directory::new();
-        let mut exchanges = ordinary();
+        let mut exchanges = archive_fixture("qoj", "ordinary");
         let archive = &mut exchanges[2];
         // Legal uninterpreted padding before the central directory makes this
         // ZIP larger than the ordinary 8 MiB response cap without large samples.
@@ -189,7 +189,7 @@ fn an_actual_stream_beyond_the_archive_cap_is_refused() {
     run_test(move || async move {
         for compressed in [false, true] {
             let root = Directory::new();
-            let mut exchanges = ordinary();
+            let mut exchanges = archive_fixture("qoj", "ordinary");
             exchanges[2].body.resize(32 * 1024 * 1024 + 1, 0);
             if compressed {
                 exchanges[2].body = super::super::gzip(&exchanges[2].body);
@@ -217,12 +217,12 @@ fn an_actual_stream_beyond_the_archive_cap_is_refused() {
 fn archive_status_and_redirect_failures_use_the_cache_eviction_table() {
     run_test(move || async move {
         let root = Directory::new();
-        let mut exchanges = ordinary();
-        let mut missing = ordinary();
+        let mut exchanges = archive_fixture("qoj", "ordinary");
+        let mut missing = archive_fixture("qoj", "ordinary");
         missing[2].status = 404;
         missing[2].body.clear();
         exchanges.extend(missing);
-        let mut redirect = ordinary();
+        let mut redirect = archive_fixture("qoj", "ordinary");
         redirect.truncate(2);
         redirect[1].headers.insert(
             "location",

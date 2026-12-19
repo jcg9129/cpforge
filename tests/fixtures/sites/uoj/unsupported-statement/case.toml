@@ -1,0 +1,4 @@
+adapter = "uoj"
+input = "https://uoj.ac/problem/1/statement"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

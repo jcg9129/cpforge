@@ -1,0 +1,12 @@
+adapter = "uoj"
+input = "https://uoj.ac/problem/1"
+selection = "problem"
+expect = {identity = "uoj:1", url = "https://uoj.ac/problem/1", title = "A + B Problem", kind = "batch", limits = {time_ms = 1000, memory_bytes = 268435456}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = ["no_samples"], samples = []}
+
+[[exchange]]
+url = "https://uoj.ac/problem/1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.bin"
+body_encoding = "identity"

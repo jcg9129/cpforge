@@ -1,0 +1,4 @@
+adapter = "uoj"
+input = "https://uoj.ac/download.php?type=problem&id=1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

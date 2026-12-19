@@ -18,6 +18,8 @@ pub mod projecteuler;
 pub mod qoj;
 mod sample;
 pub mod timus;
+pub mod uoj;
+mod uoj_common;
 pub mod yukicoder;
 mod zip;
 

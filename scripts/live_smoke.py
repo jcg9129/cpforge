@@ -44,7 +44,7 @@ class Problem:
 
 # Keep the fixed, long-lived problems in this one place: Product (2018) and
 # Weird Algorithm (the first CSES introductory task), Hello World, yukicoder No.1,
-# DMOJ A + B, Timus A + B, QOJ No.1 (sample archive),
+# DMOJ A + B, Timus A + B, QOJ and UOJ No.1 (sample archives),
 # Library Checker A + B (API and bucket), Project Euler problem 1
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # and AOJ Comparison (description and samples APIs).
@@ -56,17 +56,18 @@ PROBLEMS = (
     Problem("dmoj:aplusb", "https://dmoj.ca/problem/aplusb", "dmoj.ca"),
     Problem("timus:1000", "https://acm.timus.ru/problem.aspx?space=1&num=1000", "acm.timus.ru"),
     Problem("qoj:1", "https://qoj.ac/problem/1", "qoj.ac"),
+    Problem("uoj:1", "https://uoj.ac/problem/1", "uoj.ac"),
     Problem("librarychecker:aplusb", "https://judge.yosupo.jp/problem/aplusb", "v3.api.judge.yosupo.jp"),
     Problem("projecteuler:1", "https://projecteuler.net/problem=1", "projecteuler.net"),
     Problem("loj:1", "https://loj.ac/p/1", "api.loj.ac"),
     Problem("aoj:ITP1_2_A", "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", "judgeapi.u-aizu.ac.jp"),
 )
-REQUEST_BUDGET = 20
+REQUEST_BUDGET = 23
 CLASSES = {
     "site_unreachable": "site unavailable, blocked, or network failure",
     "unrecognized_page": "page identity or markup no longer recognized",
     "parser_failure": "recognized problem has missing or inconsistent samples",
-    "request_budget": "more than 20 wire requests",
+    "request_budget": "more than 23 wire requests",
     "workflow_failure": "workflow or diagnostic validation failed",
 }
 

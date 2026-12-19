@@ -28,6 +28,7 @@ mod loj;
 mod qoj;
 mod refetch;
 mod selection;
+mod uoj;
 
 fn run_test<F: Future<Output = ()>>(future: impl FnOnce() -> F + Send) {
     std::thread::scope(|scope| {

@@ -1,0 +1,12 @@
+adapter = "uoj"
+input = "https://uoj.ac/problem/1"
+selection = "problem"
+expect = {failure = "challenge", reason = ""}
+
+[[exchange]]
+url = "https://uoj.ac/problem/1"
+conditional = false
+status = 200
+headers = [["cf-mitigated", "challenge"]]
+body = "body-0.bin"
+body_encoding = "identity"

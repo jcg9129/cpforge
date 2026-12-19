@@ -345,6 +345,19 @@ fn qoj_submit_uses_the_canonical_problem_page() {
 }
 
 #[test]
+fn uoj_submit_uses_the_canonical_problem_page() {
+    for n in ["1", "9999999"] {
+        assert_eq!(
+            submit_url(&format!("uoj:{n}"), None),
+            Some(format!("https://uoj.ac/problem/{n}"))
+        );
+    }
+    for n in ["0", "01", "12345678", ""] {
+        assert_eq!(submit_url(&format!("uoj:{n}"), None), None);
+    }
+}
+
+#[test]
 fn loj_submit_uses_the_submit_page() {
     for n in ["1", "9999999"] {
         assert_eq!(

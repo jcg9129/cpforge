@@ -1,0 +1,5 @@
+<!doctype html><h1 class="page-header">#1. A + B Problem</h1>
+<div id="tab-statement"><iframe id="statements-pdf" src="/problem/1/statement.pdf"></iframe></div>
+<div id="tab-submit-answer"><form><div class="form-group" id="form-group-answer_answer"></div></form></div>
+<a href="/download.php?type=problem&amp;id=1">样例数据下载</a>
+<a href="/download/problem/1/attachment.zip">附件下载</a>

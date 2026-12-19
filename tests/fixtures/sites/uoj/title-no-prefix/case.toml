@@ -1,0 +1,20 @@
+adapter = "uoj"
+input = "https://uoj.ac/problem/1"
+selection = "problem"
+expect = {identity = "uoj:1", url = "https://uoj.ac/problem/1", title = "Unnumbered", kind = "batch", limits = {time_ms = 1000, memory_bytes = 268435456}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "4025351143 4025351144\r\n", answer = "8050702287"}]}
+
+[[exchange]]
+url = "https://uoj.ac/problem/1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://uoj.ac/download.php?type=problem&id=1"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/zip"]]
+body = "body-1.bin"
+body_encoding = "identity"

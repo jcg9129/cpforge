@@ -243,6 +243,7 @@ impl Transport {
                     ("acm.timus.ru", address),
                     ("projecteuler.net", address),
                     ("qoj.ac", address),
+                    ("uoj.ac", address),
                     ("api.loj.ac", address),
                     ("judgeapi.u-aizu.ac.jp", address),
                     ("judgedat.u-aizu.ac.jp", address),
@@ -316,6 +317,7 @@ impl Transport {
                         | "acm.timus.ru"
                         | "projecteuler.net"
                         | "qoj.ac"
+                        | "uoj.ac"
                         | "api.loj.ac"
                         | "judgeapi.u-aizu.ac.jp"
                         | "judgedat.u-aizu.ac.jp"
