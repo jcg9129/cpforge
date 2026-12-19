@@ -485,6 +485,12 @@ fn interrupted_validators_settle_their_admitted_records_without_admitting_the_in
                             })
                             .await
                             .expect("validator was not admitted");
+                            // The child writes the marker right after exec, which can be
+                            // before the creation thread reports the root. A cancel inside
+                            // that window is a transferred creation by contract, not the
+                            // started-then-cancelled validator this test pins. The validator
+                            // holds for 30 s, so a short grace keeps the test meaningful.
+                            tokio::time::sleep(Duration::from_millis(500)).await;
                             cancel.request_cancel(CancelSource::Api);
                         })
                     });
