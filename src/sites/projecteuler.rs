@@ -55,10 +55,20 @@ pub(crate) fn recognize(doc: &Document, number: &str) -> Result<(), Failure> {
         ],
     )?;
     title(doc)?;
-    unique(markers::STATEMENT, doc)?;
-    let headings: Vec<_> = markers::NUMBER
-        .find(doc)
-        .into_iter()
+    // Every required marker must sit inside the one content element.
+    let content = unique(markers::CONTENT, doc)?;
+    if content
+        .descendants()
+        .filter(|&e| markers::STATEMENT.matches(e))
+        .count()
+        != 1
+        || markers::STATEMENT.find(doc).len() != 1
+    {
+        return Err(fail("unrecognized", "markers"));
+    }
+    let headings: Vec<_> = content
+        .descendants()
+        .filter(|&e| markers::NUMBER.matches(e))
         .filter_map(|e| {
             collapse(&e.text())
                 .strip_prefix("Problem ")

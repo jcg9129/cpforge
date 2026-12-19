@@ -1960,16 +1960,16 @@ Every successful replay also verifies offline parsing without wire requests.
 
 | Row | Cases | Expected |
 |---|---|---|
-| SI-17.01 | ordinary, collapsed title, image/data links and illustrative pre | output_only; zero samples; no_samples; one request only; no asset requests |
-| SI-17.02 | unpublished limits, empty title | unavailable limits without warnings; title_unparsed only for empty title |
-| SI-17.03 | number mismatch/prefix, missing/duplicate content/title/statement/number, title outside content | unrecognized{markers} |
-| SI-17.04 | unknown number page, 404 | not_found |
-| SI-17.05 | 401 verification/plain gate, 403, mixed-case verification title, shared Cloudflare markers/header | challenge; persisted cooldown; no retry |
-| SI-17.06 | login redirect, other problem redirect | auth_required without following; unrecognized{redirect} |
-| SI-17.07 | archives, minimal, resources, project/resources, news, recent, invalid numbers, extra paths, other host | unsupported; zero requests |
-| SI-17.08 | names grammar, layout mapping/inverse, both migrations, status/fsck and canonical submit URL | stable identity/key/location and existing output-only model |
-| SI-17.09 | CLI replay with linked assets, offline by key, durable challenge deadline | one online/zero offline requests; no publication for challenge; persisted cooldown |
-| SI-17.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; nine smoke wire hosts; answer-only smoke accepts zero samples |
+| SI-18.01 | ordinary, collapsed title, image/data links and illustrative pre | output_only; zero samples; no_samples; one request only; no asset requests |
+| SI-18.02 | unpublished limits, empty title | unavailable limits without warnings; title_unparsed only for empty title |
+| SI-18.03 | number mismatch/prefix, missing/duplicate content/title/statement/number, title outside content | unrecognized{markers} |
+| SI-18.04 | unknown number page, 404 | not_found |
+| SI-18.05 | 401 verification/plain gate, 403, mixed-case verification title, shared Cloudflare markers/header | challenge; persisted cooldown; no retry |
+| SI-18.06 | login redirect, other problem redirect | auth_required without following; unrecognized{redirect} |
+| SI-18.07 | archives, minimal, resources, project/resources, news, recent, invalid numbers, extra paths, other host | unsupported; zero requests |
+| SI-18.08 | names grammar, layout mapping/inverse, both migrations, status/fsck and canonical submit URL | stable identity/key/location and existing output-only model |
+| SI-18.09 | CLI replay with linked assets, offline by key, durable challenge deadline | one online/zero offline requests; no publication for challenge; persisted cooldown |
+| SI-18.10 | permit spacing, TLS hosts, fixture delivery and smoke host accounting | 5 s; concurrency 1; nine smoke wire hosts; answer-only smoke accepts zero samples |
 
 ## 11. Amendments to other documents
 
