@@ -324,7 +324,15 @@ pub(crate) fn check_key(
     if let Ok(remote @ ProblemIdentity::Remote(_)) =
         key_identity(&crate::names::collision_key(identity.name().as_str()))
     {
-        candidates.push(remote);
+        // Case-sensitive natives (AOJ `ITP1_2_A`, Luogu `CF1A`, …) fold to a
+        // lowercase spelling of the same identity: that is this identity's
+        // own location, not another identity sharing its key.
+        if !remote
+            .to_string()
+            .eq_ignore_ascii_case(&identity.to_string())
+        {
+            candidates.push(remote);
+        }
     }
     let target = location(root, tree, layout, identity);
     for candidate in candidates {

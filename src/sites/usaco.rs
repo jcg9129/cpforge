@@ -32,9 +32,9 @@ pub mod markers {
 
 pub(crate) fn resolve(url: &Url) -> Result<Resolved, Failure> {
     if url.path() != "/index.php"
-        || !url
+        || url
             .query()
-            .is_some_and(|query| query.split('&').count() == 2)
+            .is_none_or(|query| query.split('&').count() != 2)
     {
         return Err(fail("unsupported", "url"));
     }
