@@ -152,6 +152,9 @@ pub(in crate::supervisor) fn drain_retained_input(
     }
     let mut buffer = [0_u8; 64 * 1024];
     let mut bytes = 0_u64;
+    // A concurrently forked child can briefly hold an inherited copy of the
+    // write end until its exec closes it, so EOF may lag the drop above.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
         let length = forwarded
             .saturating_sub(bytes)
@@ -166,6 +169,26 @@ pub(in crate::supervisor) fn drain_retained_input(
         if count < 0 {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            if error.kind() == io::ErrorKind::WouldBlock {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Err(error);
+                }
+                let mut ready = libc::pollfd {
+                    fd: input.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let timeout = left.as_millis().clamp(1, 100) as libc::c_int;
+                // SAFETY: one valid pollfd for a live owned descriptor.
+                if unsafe { libc::poll(&mut ready, 1, timeout) } == -1 {
+                    let error = io::Error::last_os_error();
+                    if error.kind() != io::ErrorKind::Interrupted {
+                        return Err(error);
+                    }
+                }
                 continue;
             }
             return Err(error);
