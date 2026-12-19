@@ -29,6 +29,20 @@ fn direct_and_redirected_archives_share_budget_and_offline_cache() {
             assert_eq!(http.dispatcher.wire_requests(), 200);
             assert_eq!(fresh.provenance.url, reference.url);
             assert_eq!(fresh.provenance.final_url, reference.url);
+            assert_eq!(
+                http.entry_path(&download)
+                    .file_stem()
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+                format!("{:x}", Sha256::digest(format!("GET {download}").as_bytes()))
+            );
+            assert_eq!(
+                fs::read_dir(root.0.join(".cpforge").join("cache").join("http"))
+                    .unwrap()
+                    .count(),
+                2
+            );
             http.offline = true;
             let cached = sites::fetch_problem(&mut http, &reference, Language::English, &cancel)
                 .await
@@ -117,6 +131,73 @@ fn direct_archives_above_page_cap_revalidate_and_read_offline() {
         }
         replay.assert_finished(4);
         assert_eq!(http.dispatcher.counts.revalidated, 1);
+    });
+}
+
+#[test]
+fn oversized_cached_archives_are_misses_and_replaced_unconditionally() {
+    run_test(move || async move {
+        for (site, name) in [
+            ("uoj", "ordinary"),
+            ("uoj", "redirect"),
+            ("qoj", "ordinary"),
+        ] {
+            let root = Directory::new();
+            let mut exchanges = archive_fixture(site, name);
+            let count = exchanges.len() as u32;
+            let download = exchanges[1].url.clone();
+            exchanges
+                .last_mut()
+                .unwrap()
+                .headers
+                .insert("etag", HeaderValue::from_static("\"archive\""));
+            exchanges.extend(exchanges.clone());
+            let replay = Replay::new(exchanges);
+            let mut http = client(&root, Transport::replay(replay.clone()).unwrap());
+            let Resolved::Problem(reference) =
+                sites::resolve(&format!("https://{site}.ac/problem/1")).unwrap()
+            else {
+                panic!("problem")
+            };
+            let cancel = CancelToken::new();
+            let first = sites::fetch_problem(&mut http, &reference, Language::English, &cancel)
+                .await
+                .unwrap();
+            let entry = http.entry_path(&download);
+            let bytes = fs::read(&entry).unwrap();
+            let length = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+            let mut header: DocumentMut = std::str::from_utf8(&bytes[4..4 + length])
+                .unwrap()
+                .parse()
+                .unwrap();
+            let mut body = bytes[4 + length..].to_vec();
+            // Keep the cache record's length and digest consistent so the cap
+            // itself must reject it before offline parsing or revalidation.
+            body.resize(32 * 1024 * 1024 + 1, 0);
+            header["body_len"] = toml_edit::value(body.len() as i64);
+            header["body_sha256"] = toml_edit::value(format!("{:x}", Sha256::digest(&body)));
+            let header = header.to_string();
+            let mut bytes = (header.len() as u32).to_le_bytes().to_vec();
+            bytes.extend_from_slice(header.as_bytes());
+            bytes.extend(body);
+            fs::write(entry, bytes).unwrap();
+            http.offline = true;
+            assert_eq!(
+                sites::fetch_problem(&mut http, &reference, Language::English, &cancel)
+                    .await
+                    .unwrap_err()
+                    .class,
+                "offline_miss"
+            );
+            assert_eq!(http.dispatcher.wire_requests(), count);
+            http.offline = false;
+            let next = sites::fetch_problem(&mut http, &reference, Language::English, &cancel)
+                .await
+                .unwrap();
+            assert_eq!(next.parsed.samples, first.parsed.samples);
+            assert_eq!(http.dispatcher.counts.revalidated, 0);
+            replay.assert_finished(count * 2);
+        }
     });
 }
 

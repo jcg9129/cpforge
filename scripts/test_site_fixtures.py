@@ -754,5 +754,22 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("AGE-SECRET-KEY", recipient)
 
 
+class PublicReplayTests(unittest.TestCase):
+    def test_short_rate_limits_record_both_retries(self):
+        for name, prefix in (("description-429", 0), ("samples-429", 1)):
+            with self.subTest(case=name):
+                directory = ROOT / "tests" / "fixtures" / "sites" / "aoj" / name
+                record = fixtures.parse_toml((directory / "case.toml").read_bytes())
+                self.assertEqual(record["expect"]["failure"], "rate_limited")
+                exchanges = record["exchange"]
+                self.assertEqual(len(exchanges), prefix + 3)
+                attempts = exchanges[prefix:]
+                for attempt in attempts:
+                    self.assertEqual(attempt, attempts[0])
+                    self.assertEqual(attempt["status"], 429)
+                    self.assertEqual(attempt["headers"], [["Retry-After", "1"]])
+                    self.assertTrue((directory / attempt["body"]).is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,3 +10,19 @@ status = 429
 headers = [["Retry-After", "1"]]
 body = "body-0.json"
 body_encoding = "identity"
+
+[[exchange]]
+url = "https://judgeapi.u-aizu.ac.jp/resources/descriptions/en/ITP1_2_A"
+conditional = false
+status = 429
+headers = [["Retry-After", "1"]]
+body = "body-0.json"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://judgeapi.u-aizu.ac.jp/resources/descriptions/en/ITP1_2_A"
+conditional = false
+status = 429
+headers = [["Retry-After", "1"]]
+body = "body-0.json"
+body_encoding = "identity"

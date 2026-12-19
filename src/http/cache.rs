@@ -127,8 +127,9 @@ impl CachedDispatcher {
             .read(request, policy.body_limits().1)
             .filter(|(meta, _)| {
                 initial_url(host, &meta.final_url)
-                    .and_then(|target| policy.redirect(&target))
-                    .is_ok()
+                    // An unchanged final URL is not a redirect. Some policies
+                    // accept redirect targets only on a separate download path.
+                    .is_ok_and(|target| target.as_str() == url || policy.redirect(&target).is_ok())
                     && meta.matches_request(request.body_len())
             });
         if self.offline {
