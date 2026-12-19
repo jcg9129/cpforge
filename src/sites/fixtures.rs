@@ -470,13 +470,21 @@ fn sites_private() {
             .env("CPF_PRIVATE_SITE_CHILD", "1")
             .env("RUST_BACKTRACE", "0")
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            // Only the synthetic self-test sets CPF_PRIVATE_SITE_DEBUG; real
+            // private corpus runs keep the child content-free and silent.
+            .stderr(if std::env::var_os("CPF_PRIVATE_SITE_DEBUG").is_some() {
+                std::process::Stdio::inherit()
+            } else {
+                std::process::Stdio::null()
+            })
             .status()
             .expect("private fixture child failed to start");
         assert!(status.success(), "private fixture case failed");
         return;
     }
-    std::panic::set_hook(Box::new(|_| eprintln!("private fixture case failed")));
+    if std::env::var_os("CPF_PRIVATE_SITE_DEBUG").is_none() {
+        std::panic::set_hook(Box::new(|_| eprintln!("private fixture case failed")));
+    }
     let mut cases = Vec::new();
     for adapter in [
         "atcoder",
@@ -618,6 +626,7 @@ fn private_harness_with_synthetic_cases() {
             .env_remove("CPF_PRIVATE_SITE_CHILD")
             .env_remove("CPF_PRIVATE_SITE_FIXTURES")
             .env("CPF_PRIVATE_SITE_COUNT", &count)
+            .env("CPF_PRIVATE_SITE_DEBUG", "1")
             .env("RUST_BACKTRACE", "0");
         if with_directory {
             command.env("CPF_PRIVATE_SITE_FIXTURES", &root);
@@ -628,7 +637,11 @@ fn private_harness_with_synthetic_cases() {
     assert!(!missing.status.success(), "absent corpus must fail");
     assert!(!count.exists());
     let success = run(true);
-    assert!(success.status.success(), "synthetic private corpus failed");
+    assert!(
+        success.status.success(),
+        "synthetic private corpus failed: {}",
+        String::from_utf8_lossy(&success.stderr)
+    );
     assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 14\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
