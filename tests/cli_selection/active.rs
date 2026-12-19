@@ -77,6 +77,11 @@ fn replacing_active_link_has_no_missing_window() {
                 Ok(target)
                     if target == Path::new("problems").join("A")
                         || target == Path::new("problems").join("B") => {}
+                // macOS (APFS) can expose the entry mid-swap to readlink as
+                // "not a link" (EINVAL); a wrong target or a missing link
+                // still fails everywhere.
+                Err(error)
+                    if cfg!(target_os = "macos") && error.raw_os_error() == Some(libc::EINVAL) => {}
                 other => return Err(format!("unexpected active link: {other:?}")),
             }
             std::thread::yield_now();

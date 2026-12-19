@@ -73,8 +73,10 @@ or its absolute directory with `--path`. `switch` saves an existing
 problem reference (name, identity or contest/label) and runs configured
 selection hooks. With `[workspace] active` configured, it also creates or
 atomically re-points that relative editing link before hooks, including on a
-repeated switch. A file or real directory at that path is preserved with a
-warning; link failures leave the selection committed. Windows prints a note
+repeated switch (an atomic swap of the old and new link; the link never points
+anywhere else and is never missing, though on macOS a concurrent `readlink` may
+briefly report "not a link" during the swap). A file or real directory at that
+path is preserved with a warning; link failures leave the selection committed. Windows prints a note
 that active links are not supported yet. `current --path` still prints the real
 directory. Archive cleanup removes only a link matching the removed problem;
 restore leaves it absent. `fsck --apply` repairs it against the saved selection,
