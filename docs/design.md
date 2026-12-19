@@ -44,8 +44,8 @@ sandbox), redistributing statements, judge-equivalent timing.
 1. **CLI foundation.** Manual problems and tests, C++ build and run, reliable
    cancellation and timeouts, output caps, comparators, structured reports,
    safe file updates, `cpf` config and custom commands (`cpf cmd <name>`).
-2. **First useful release.** AtCoder and CSES adapters (AtCoder and CSES contest
-   enumeration; CSES problemset and public numbered contests), simple
+2. **First useful release.** AtCoder, CSES and Codeforces adapters (public
+   problems and contests; CSES problemset sections; Codeforces HTML gyms), simple
    and testlib checkers and validators, scores, **interactive problems with
    adaptive interactors** (protocol in `design-checkers.md`), file-based
    I/O for batch problems, subtask scoring with dependencies, per-test batch
@@ -75,7 +75,7 @@ sandbox), redistributing statements, judge-equivalent timing.
    demonstrated with fixtures: Timus, Szkopuł (HTML statements; PDFs manual),
    UOJ, QOJ (needs multi-file and scored problems), DMOJ (samples from HTML; its
    API gives metadata only), Library Checker (samples only once their source
-   is settled, §7), Codeforces (best-effort public HTML, manual fallback),
+   is settled, §7),
    Project Euler (answer problems, §5.4).
 5. **Separate later projects:** full test generation,
    editor RPC and clients, hardened isolation, automatic submission.
@@ -519,7 +519,7 @@ Attachments are not fetched in this version.
 
 HTTP goes through one cpf dispatcher that performs every redirect, retry
 and conditional request itself under a persistent per-host permit shared by
-all `cpf` processes (spacing AtCoder 2 s, CSES 1 s, one request at a time
+all `cpf` processes (spacing AtCoder and Codeforces 2 s, CSES 1 s, one request at a time
 per host), honours `Retry-After`, persists cooldowns, never retries a
 challenge, and bounds each invocation (200 requests, 15 minutes of network
 time). A bulk selection is enumerated with one request and refused before
@@ -537,14 +537,18 @@ Initial feature release adapters:
 - **CSES:** the public problemset, one problem or a whole section, and
   public numbered contests through the shared contest machinery.
   Collections and login-only contests are not supported.
+- **Codeforces:** best-effort public HTML problems, contests and HTML gyms,
+  through the shared contest machinery. No cookies or API. Challenges and
+  login pages fail without retries; attachment-only gym statements stay
+  manual (`cpf test add`). Attachments are never downloaded or parsed.
+  Problemset problem URLs are aliases of contest problem URLs.
 
 Notes for later adapters: decode by declared charset with tested fallbacks
 (not hard-coded Windows-1251 for Timus); DMOJ samples come from HTML, its API
 is metadata-only and rate-limited (90/min, CAPTCHA risk); Library Checker
 samples need a settled source because generated `in/`/`out/` are not in the
-repository; Codeforces' API has no statements or samples (1 request/2 s) and
-statement pages may be blocked: best-effort HTML plus manual fallback, no
-mandatory cookie import; UOJ, QOJ and Universal Cup get separate
+repository; Codeforces public HTML may be blocked, so its initial adapter
+uses manual fallback with no cookies or API; UOJ, QOJ and Universal Cup get separate
 host-specific adapters sharing utilities only where fixtures show equivalence;
 Szkopuł has HTML statements (PDF statements are manual entry).
 
@@ -761,9 +765,10 @@ start processes are tested as refusals until the Windows supervisor exists.
 
 Design decisions:
 
-- Initial feature release sites: **AtCoder and CSES** (public tasks; for
-  CSES the problemset and public numbered contests; collections and
-  login-only contests are not supported).
+- Initial feature release sites: **AtCoder, CSES and Codeforces** (public
+  HTML; CSES problemset and public numbered contests; Codeforces problems,
+  contests and HTML gyms, best effort with manual fallback and no cookies
+  or API). CSES collections and login-only contests are not supported.
 - Test publication: **catalog commit with a fetch journal** (§4.3), not
   generation directories, because downloaded tests are editable files.
 - Retained originals of downloaded tests (a content-addressed store) are

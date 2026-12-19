@@ -173,12 +173,20 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
   numbered-contest ids with a lowercase task label. CSES contest native
-  ids match `[1-9][0-9]{0,6}`. A flat filename alone cannot distinguish a local
+  ids match `[1-9][0-9]{0,6}`. Codeforces problem native ids match
+  `([1-9][0-9]{0,5}|gym[1-9][0-9]{5,6})-[a-z][a-z0-9]{0,3}`;
+  contest native ids match `[1-9][0-9]{0,5}|gym[1-9][0-9]{5,6}`.
+  For example `codeforces:1950-a` has key `codeforces-1950-a` and
+  site location `problems/codeforces/1950-a`; `codeforces:gym100001`
+  has key `codeforces-gym100001` and site location
+  `contests/codeforces/gym100001`. The shared identity carrier admits
+  contest natives for contest storage; contest validation excludes problem
+  labels. A flat filename alone cannot distinguish a local
   name resembling a remote key; the metadata identity decides binding.
   Throughout this contract `<problem-dir>` and `<contest-dir>` denote
   these mapped paths relative to the workspace. `<p>` inside `.cpforge/`

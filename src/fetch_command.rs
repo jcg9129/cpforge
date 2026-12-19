@@ -270,7 +270,7 @@ fn human(outcome: &fetch::SelectionOutcome) {
     for problem in &outcome.problems {
         crate::stderrln!("{}: {}", problem.identity, problem.storage.outcome);
         if let Some(failure) = &problem.failure {
-            crate::stderrln!("  {failure}");
+            crate::stderrln!("  {}", failure.clone().into_error());
         }
         for finding in &problem.storage.findings {
             crate::stderrln!("  {finding}");

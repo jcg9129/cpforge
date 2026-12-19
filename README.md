@@ -28,7 +28,8 @@ Early development. The following commands are implemented:
 - Stress testing: `stress` searches, `--replay`, `--replay-binaries`,
   `stress ls`, and [bounded size-guided shrinking](docs/commands.md#stress-testing).
 - Fetching: AtCoder problems and contests, CSES problemset tasks, sections
-  and public numbered contests, safe refetching, offline HTTP cache, JSON
+  and public numbered contests, Codeforces public HTML problems, contests
+  and gyms, safe refetching, offline HTTP cache, JSON
   output and history.
   Request spacing and cooldowns are shared across `cpf` processes.
 - Organisation: `ls`, `ls --contests`, `ls --archived`, workspace and
@@ -70,7 +71,10 @@ Interactive stress runs the brute and candidate in separate sessions with the
 same input and seeds. Saved failures include transcripts and extracted `tout`;
 `test add --from-stress` registers their input without an answer. Interactive
 submission artifacts are tested in sessions with the interactor.
-CSES collections and login-only contests are not supported.
+CSES collections and login-only contests are not supported. Codeforces is
+best effort: public HTML only, no cookies or API. For blocked pages or gym
+statements available only as attachments, add samples with `cpf test add`;
+attachments are never downloaded or parsed.
 
 CI runs on Linux, macOS and Windows. The supervisor runs the user's own
 programs; it is not a security sandbox. See the [roadmap](ROADMAP.md) for
@@ -219,6 +223,7 @@ Fetch a remote problem by URL, then refetch it by its recorded identity:
 ```sh
 cpf fetch https://atcoder.jp/contests/abc086/tasks/abc086_a
 cpf fetch atcoder:abc086_a
+cpf fetch https://codeforces.com/contest/1950 --only A
 ```
 
 Snapshot the local problem `sum` into an archive root without removing it
@@ -283,7 +288,8 @@ make discovery deterministic even on filesystems that distinguish case.
 
 New workspaces use per-site folders, recorded in tool-owned
 `.cpforge/layout.toml`. Remote problems live in
-`problems/atcoder/abc086_a` or `problems/cses/1068`; local problems live in
+`problems/atcoder/abc086_a`, `problems/cses/1068` or
+`problems/codeforces/1950-a`; local problems live in
 `problems/local/sum`. Contests use the same grouping. Keys and references
 stay unchanged (`atcoder:abc086_a`, `atcoder-abc086_a`, `local:sum`,
 `contest/A`); there is no site/native reference syntax. Active links, fetch,

@@ -6,6 +6,7 @@
 
 mod adapter;
 pub mod atcoder;
+pub mod codeforces;
 pub mod cses;
 pub mod dom;
 mod sample;

@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder and CSES adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES and Codeforces adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -24,7 +24,7 @@ configurable) unless this contract names a configuration key.
   with userinfo, refuses proxies configured with credentials (§2.2, §3.1),
   and runs no script from a page. A page that
   needs a login is classified `auth_required` (§8.3).
-- **HTTPS only**, `GET` only, to the hosts of an adapter (§8.4, §8.5).
+- **HTTPS only**, `GET` only, to the hosts of an adapter (§8.4, §8.5, §8.7).
 - **Self-contained.** No external process, browser, helper or daemon takes
   part in fetching (design §2).
 - **Untrusted input.** Every response byte is untrusted. Scraped data never
@@ -146,7 +146,7 @@ feature (§10.1).
   userinfo. Otherwise the response is `network{redirect_offsite}` (another
   scheme, host or port) or `network{redirect_userinfo}`, and is not
   followed.
-- The adapter's **login paths** (§8.4, §8.5) are checked before following:
+- The adapter's **login paths** (§8.4, §8.5, §8.7) are checked before following:
   a target on a login path is `auth_required`, not followed.
 - **Identity-preserving targets only.** Before a hop is followed, the
   adapter resolves the target with `resolve` (§8.1). A task request may be
@@ -157,6 +157,11 @@ feature (§10.1).
   to nothing is not followed: the adapter's not-available rule (§8.4) or
   `unrecognized{redirect}`. So a page of another task never reaches the
   parser under the requested identity (storage §5.8.1).
+- Adapters may classify specific redirect targets before the generic identity
+  rule: Codeforces redirects to `/` are `not_found`; gym statement redirects
+  to their attachments path are `unsupported{statement_attachment}` (§8.7).
+  These targets are never requested. Classification belongs to the adapter's
+  resolve/policy layer, not to the dispatcher.
 - At most **5** hops are followed. A redirect received after 5 followed
   hops is `network{too_many_redirects}`: a chain costs at most 6 wire
   requests.
@@ -283,7 +288,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp` 2 s, `cses.fi` 1 s, measured from the
+- **Spacing** (*fixed*): `atcoder.jp` and `codeforces.com` 2 s, `cses.fi` 1 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
   per host across every cpf process of the user that resolves the same
   permit directory.
@@ -426,7 +431,7 @@ most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
+AtCoder and Codeforces 4, 8, 16 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
@@ -486,7 +491,7 @@ after attempts 1 and 2, and the persisted expiry term after attempt 3.
   storage §3; `cpf clean` removes it). One file per entry, named by the
   key: `<64 hex>.entry`.
 - **Key**: SHA-256 of `GET <absolute URL>` of the **logical request** (the
-  URL the adapter asked for, normalized by §8.4, §8.5).
+  URL the adapter asked for, normalized by §8.4, §8.5, §8.7).
 - **Entry**: a header block (TOML, `schema = 1`: `url`, `final_url`,
   `stored_at`, `etag`, `last_modified`, `content_type`, the `Vary` field
   names with the request values cpf sent for them, `body_sha256`,
@@ -554,7 +559,12 @@ answer, published unchanged by fetch and read unchanged by comparators
    dropped (only one).
 3. **Text of a sample element**: its descendant text nodes in document
    order; each `<br>` contributes one LF; comments contribute nothing; other
-   elements contribute their text.
+   elements contribute their text. For Codeforces, every direct `div` child
+   of the sample `<pre>` also contributes LF after its text, including an
+   empty div (`div.test-example-line` is the modern line wrapper). Ignore
+   `data-content`; retain ordinary text nodes and `<br>` LFs in document
+   order. Thus `<pre>8<br /></pre>` is `8\n`, and adjacent divs containing
+   `8` and `9` are `8\n9\n` before the final-LF rule.
 4. **Line endings and spaces**: each CR LF pair becomes LF, then each
    remaining CR becomes LF (CRs from character references); each U+00A0
    becomes U+0020. All other characters, including tabs, trailing spaces
@@ -571,7 +581,8 @@ answer, published unchanged by fetch and read unchanged by comparators
   is invisible to `tokens` and `lines` (compare spec §3, §4) and makes the
   final line a complete line for `exact`.
 - Each canonical sample is ≤ the decoded cap; at most 64 pairs per page
-  (storage §5.8.1; more → `parser_failure{too_many_samples}`).
+  (storage §5.8.1; more → `parser_failure{too_many_samples}`, except
+  Codeforces uses `parser_failure{pairing}`).
 
 ## 8. Adapters
 
@@ -582,7 +593,7 @@ answer, published unchanged by fetch and read unchanged by comparators
   (storage §2.1) from the URL only, never from page text.
 - `fetch_problem(ProblemRef) → Problem(parsed problem) | failure`;
   `fetch_contest(ContestRef) → Contest{identity, url, title?, members} |
-  failure` (AtCoder and CSES); `fetch_section(SectionRef) → ProblemSet{site,
+  failure` (AtCoder, CSES and Codeforces); `fetch_section(SectionRef) → ProblemSet{site,
   section, members} | failure` (CSES). The shapes are those of storage
   §5.8.1.
 - Every result carries **provenance** (`url`, `final_url`, `fetched_at`,
@@ -620,7 +631,7 @@ answer, published unchanged by fetch and read unchanged by comparators
 - **Zero samples** are a result only when the page is recognized **and** no
   element of the document matches a sample heading pattern of either
   statement language. A recognized page with sample headings that do not
-  pair (§8.4, §8.5) is `parser_failure`, never zero samples. A zero-sample
+  pair (§8.4, §8.5, §8.7) is `parser_failure`, never zero samples. A zero-sample
   result carries the warning `no_samples` (storage §5.8.4 creation).
 - **Hints**, reported as warnings and never applied: `tolerance_hint`
   (absolute/relative error statement), `multiple_answers_hint`,
@@ -636,9 +647,9 @@ answer, published unchanged by fetch and read unchanged by comparators
 | `auth_required` | login page (login markers), redirect to a login path, `401` | no |
 | `challenge` | `403`, `cf-mitigated: challenge`, or challenge markers; persists a cooldown of at least 60 s (§5) | no |
 | `rate_limited` | §5 rows, or a persisted cooldown over 60 s (§4.3); carries `retry_at` | §5 |
-| `not_found` | `404`, `410`, or the adapter's unknown-task document | no |
+| `not_found` | `404`, `410`, the adapter's unknown-task document, or Codeforces redirect to `/` | no |
 | `not_available` | recognized not-available markers (contest not started, task not public) | no |
-| `unsupported` | URL form or task kind not supported, URL with userinfo, CSES collection, charset other than UTF-8 | no |
+| `unsupported` | URL form or task kind not supported, URL with userinfo, CSES collection, Codeforces file I/O (`file_io`) or gym attachment-only statement (`statement_attachment`), charset other than UTF-8 | no |
 | `unrecognized` | a `200` document that is not a recognized page and matches no other row; a redirect or cached `final_url` to another identity (`{redirect}`) | no |
 | `parser_failure` | recognized page with inconsistent content (pairing, duplicates, > 64 pairs, malformed UTF-8) | no |
 | `network` | transport, TLS, DNS, timeout, caps, encoding, redirect, protocol, status, proxy, permit, budget; carries `reason` | §5 |
@@ -796,6 +807,90 @@ answer, published unchanged by fetch and read unchanged by comparators
   partial).
 - The enumeration page is not fetched again for its own task (a section
   task named on the command line is fetched once, as a member).
+
+### 8.7 Codeforces
+
+- **Access and host**: site token `codeforces`, exact host `codeforces.com`
+  only. `www.`, mirrors and mobile subdomains (including `m*.codeforces.com`)
+  are unsupported. Best-effort public HTML only: no cookies, login, API or
+  attachment fetching. Login path prefix `/enter`. Courtesy spacing 2 s,
+  concurrency 1, through the shared dispatcher, permit, cache and budgets.
+  Challenges are the shared `403` and `cf-mitigated: challenge` rules,
+  `<title>` containing `just a moment` case-insensitively, and the CSES
+  Cloudflare marker table (`challenge-form`, `challenge-running`,
+  `cf-chl-content`, `cf-chl-container`, script `window._cf_chl_opt`).
+- **URLs**: normalize HTTP to HTTPS; drop trailing `/`, query and fragment.
+  `<c>` matches `[1-9][0-9]{0,5}`, `<g>` matches `[1-9][0-9]{5,6}`,
+  and `<L>` matches `[A-Z][A-Z0-9]{0,3}` exactly, including case.
+  `/problemset/problem/<c>/<L>` and `/contest/<c>/problem/<L>` select the
+  same problem; `/gym/<g>/problem/<L>` selects a gym problem.
+  `/contest/<c>` and `/gym/<g>` select contests. Everything else, including
+  problemset lists, `/contest/<c>/problems`, standings, blog, profile, edu,
+  group and acm pages, is `unsupported` with zero requests.
+- **Identity**: with `<l>` the lowercase label, problem native grammar is
+  `([1-9][0-9]{0,5}|gym[1-9][0-9]{5,6})-[a-z][a-z0-9]{0,3}`:
+  `codeforces:1950-a`, `codeforces:1791-g1`, `codeforces:gym100001-a`.
+  The key is `codeforces-<native>`; locations are `problems/<key>` (flat)
+  or `problems/codeforces/<native>` (site). Canonical problem URLs are
+  `https://codeforces.com/contest/<c>/problem/<L>` or
+  `https://codeforces.com/gym/<g>/problem/<L>`. The problemset URL is an
+  alias; a redirect between these forms preserves identity.
+  Contest native grammar is `[1-9][0-9]{0,5}|gym[1-9][0-9]{5,6}`:
+  `codeforces:<c>` or `codeforces:gym<g>`, the same key rule and mapped
+  `contests/` locations. Submit stage URLs are
+  `https://codeforces.com/contest/<c>/submit/<L>` and
+  `https://codeforces.com/gym/<g>/submit/<L>`.
+- **Problem recognition**: one logical request to the canonical URL.
+  Require exactly one `div.problem-statement` and its child `div.header`;
+  the header holds exactly one each of `div.title`, `div.time-limit`,
+  `div.memory-limit`, `div.input-file`, `div.output-file`. Each property
+  starts with a `div.property-title` child followed by a text node containing
+  its value. A missing or repeated required marker is `unrecognized`.
+  Title text is whitespace-collapsed; strip a leading `<L>. ` only if the
+  prefix matches the requested label, otherwise retain it. Empty or
+  over-1024-byte titles give `title_unparsed`.
+- **Limits and I/O**: time `<number> second` or `<number> seconds`, decimal
+  allowed; store whole milliseconds only, otherwise `limits_unparsed{time_ms}`.
+  Memory is `<number> megabytes` (M = 2^20) or `<number> kilobytes` (2^10),
+  otherwise `limits_unparsed{memory_bytes}`. Input is standard when its div has
+  the class `input-standard` or the value is `standard input` or `stdin`
+  (older problems); output likewise with `output-standard`, `standard
+  output` or `stdout`. Anything else is `unsupported{file_io}`.
+  The reserved file-I/O configuration key does not alter fetch behavior.
+- **Kind**: statement text containing `this is an interactive problem`
+  case-insensitively, or `span.tag-box[title="Interactive problem"]`, gives
+  `interactive`, empty samples and `interactive_samples_skipped`. Batch
+  pairing checks are skipped for interactive statements, as for AtCoder.
+- **Samples**: `div.sample-tests` (heading `Example` or `Examples`) holds one
+  or more `div.sample-test` blocks. Each block's direct `div.input` and
+  `div.output` children contain a `div.title` and exactly one `<pre>`.
+  Pair input then output, in document order across all blocks, ordinals
+  starting at 1; canonical bytes follow §7. Missing output, two outputs,
+  zero or multiple pre elements, inconsistent sample structure, or more
+  than 64 pairs is `parser_failure{pairing}`. No sample container and no
+  sample heading anywhere gives zero pairs and `no_samples`.
+- **Redirect classification** (before following): a problem or contest
+  redirect to `/` is `not_found`. A gym problem redirect to its own
+  `/gym/<g>/attachments` is `unsupported{statement_attachment}` with the
+  message “the statement is only an attachment; add the tests manually
+  (cpf test add)”. Attachments (PDF, DOC, archives or any other format)
+  are never requested, downloaded or parsed: formats vary and manual entry
+  is the user's choice. Redirect to `/enter…` is `auth_required`. These
+  refusals cost exactly one request. Any other off-identity redirect is
+  `unrecognized{redirect}` under §3.2.
+- **Contest**: one logical request to `/contest/<c>` or `/gym/<g>`, recognized
+  by exactly one `table.problems`. Enumerate every `tr` with a direct
+  `td.id` child; skip header rows. Collapse the id text and validate `<L>`
+  (`parser_failure{label}` otherwise). The id must hold exactly one link,
+  whose href is exactly `/contest/<c>/problem/<L>` or
+  `/gym/<g>/problem/<L>` for this contest and label; otherwise
+  `parser_failure{member}`. Duplicates give `parser_failure{duplicate}`;
+  zero rows is a recognized empty contest; more than 10 000 rows gives
+  `parser_failure{too_many}`. Title is the collapsed text of the sidebar
+  `table.rtable th a` whose href is the contest path; absent or invalid
+  title gives `title_unparsed`. Use the shared `Contest` selection,
+  membership, `--only`, 50-member bound (§8.6), budgets, refetch,
+  offline/cache, status, fsck and layout machinery.
 
 ## 9. Fixtures
 
@@ -1389,6 +1484,34 @@ exactly 1 request. The problem-level and selection-level assertions of
 - `SI-10.04` A classified failure opens one issue labelled `live-smoke`, or comments
   on the open one (deduplicated by title).
 
+### 10.11 Codeforces
+
+The synthetic corpus is `tests/fixtures/sites/codeforces/`; replay uses the
+production dispatcher and cache. Every listed refusal checks that no further
+request is made. Successful fixtures also parse again from the offline cache.
+
+| Row | Fixture / check | Expected |
+|---|---|---|
+| SI-11.01 | ordinary old `<br />`; problemset alias, HTTP, slash/query/fragment | canonical identity/URL, exact `8\n` / `9\n` bytes, 1 request |
+| SI-11.02 | several samples within and across blocks, including a pair split across blocks | ordered pairs, ordinals from 1 |
+| SI-11.03 | modern adjacent test-example-line divs, nested inline text, br, empty div, data-content | exact bytes, attributes ignored |
+| SI-11.04 | interactive by statement and by tag; malformed sample markup | interactive, empty samples, skipped warning |
+| SI-11.05 | file input or output; `stdin`/`stdout` values; decimal 0.5/2.5 seconds; nonintegral ms; kilobytes | file_io refusal; short values are standard I/O; exact limits or warnings |
+| SI-11.06 | G1 label; matching, mismatched, missing-space and collapsed title prefixes | exact prefix stripping only |
+| SI-11.07 | each required marker missing, including property title | unrecognized, no publication |
+| SI-11.08 | input without output, two outputs, missing/two pre elements, 65 pairs | parser_failure{pairing}; 64 accepted |
+| SI-11.09 | no samples; sample heading without container or container without heading | no_samples; pairing failures |
+| SI-11.10 | title and every CSES Cloudflare marker, 403, challenge header | challenge, 1 request, persisted cooldown |
+| SI-11.11 | problem/contest redirect to root; gym attachment; enter redirect | not_found / unsupported{statement_attachment} / auth_required, 1 request |
+| SI-11.12 | problemset ↔ contest alias redirects; another problem | followed aliases; unrecognized{redirect} after 1 request |
+| SI-11.13 | unsupported paths, labels, number widths, www/mobile/mirror hosts | unsupported, zero requests |
+| SI-11.14 | contest title, A/G1 order, foreign href, label mismatch, invalid label, duplicate | ordered members or member/label/duplicate failure |
+| SI-11.15 | empty contest, missing title/table, gym contest | empty recognized; title_unparsed / unrecognized; gym identities |
+| SI-11.16 | 51 members through CLI, then --only A3 | refuse after exactly 1 request with no publication; 2 requests for selected member |
+| SI-11.17 | names grammar; problem/contest flat/site mapping and migration | keys and bindings preserved; malformed natives rejected |
+| SI-11.18 | shared replay/CLI fetch, refetch/offline, --only, 50-member and 200-request bounds, status/fsck in both layouts, gym | shared paths accept keys; exact stored samples; no offline requests |
+| SI-11.19 | submit URL from validated contest/gym identity, G1 | canonical uppercase label; invalid identities refused |
+
 ## 11. Amendments to other documents
 
 Applied in the configuration contract (§11.1 rows, config §1.1), the
@@ -1422,7 +1545,7 @@ latter belong to the design ratification).
 
 - Storage §3: `.cpforge/cache/http/` is the disposable HTTP cache of §6
   (within the reserved `cache/` tree).
-- Storage §2.1: the native-id grammars of §8.4 and §8.5.
+- Storage §2.1: the native-id grammars of §8.4, §8.5 and §8.7.
 - Storage §5.8.10 (optional, proposed): a `page_sha256` field in
   `[history]` would make the raw-response hash durable (design §6.3
   "raw response provenance kept separately"); without it the hash is in

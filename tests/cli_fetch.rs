@@ -2212,3 +2212,165 @@ fn local_keys_refuse_problem_fetch_and_site_contest_fetch_before_network() {
         }
     }
 }
+
+fn codeforces_fixture(name: &str) -> String {
+    fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("sites")
+            .join("codeforces")
+            .join(name)
+            .join("body-0.html"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn codeforces_contests_share_fetch_cache_status_fsck_and_layout_migration() {
+    for (native, path, listing) in [
+        ("1950", "/contest/1950", "contest"),
+        ("gym100001", "/gym/100001", "gym-contest"),
+    ] {
+        for layout in ["flat", "site"] {
+            let f = Fixture::new();
+            f.write(
+                ".cpforge/layout.toml",
+                format!("schema=1\nlayout='{layout}'\n"),
+            );
+            let contest = format!("https://codeforces.com{path}");
+            let task = codeforces_fixture("ordinary");
+            f.replay(&[
+                exchange(&contest, 200, &codeforces_fixture(listing)),
+                exchange(&format!("{contest}/problem/A"), 200, &task),
+                exchange(
+                    &format!("{contest}/problem/G1"),
+                    200,
+                    &task.replace("A. Pebble", "G1. Pebble"),
+                ),
+            ]);
+            let doc = f.json(
+                &[
+                    "fetch", &contest, "--only", "G1", "--only", "A", "--only", "G1", "--json",
+                ],
+                0,
+            );
+            assert_eq!(doc["selection"]["identity"], format!("codeforces:{native}"));
+            assert_eq!(doc["network"]["wire_requests"], 3);
+            for (index, label) in ["a", "g1"].iter().enumerate() {
+                assert_eq!(
+                    doc["problems"][index]["identity"],
+                    format!("codeforces:{native}-{label}")
+                );
+                assert_eq!(doc["problems"][index]["outcome"], "committed");
+            }
+            let problem = if layout == "flat" {
+                format!("problems/codeforces-{native}-a")
+            } else {
+                format!("problems/codeforces/{native}-a")
+            };
+            assert_eq!(
+                fs::read(f.path(&problem).join("tests").join("sample-1.in")).unwrap(),
+                b"8\n"
+            );
+            assert_eq!(
+                fs::read(f.path(&problem).join("tests").join("sample-1.ans")).unwrap(),
+                b"9\n"
+            );
+            f.replay(&[]);
+            let reference = format!("contest:codeforces-{native}");
+            let cached = f.json(
+                &["fetch", &reference, "--only", "G1", "--offline", "--json"],
+                0,
+            );
+            assert_eq!(cached["selection"]["members"], 1);
+            assert_eq!(
+                cached["problems"][0]["identity"],
+                format!("codeforces:{native}-g1")
+            );
+            assert_eq!(cached["problems"][0]["outcome"], "unchanged");
+            assert_eq!(cached["network"]["wire_requests"], 0);
+            let key = format!("codeforces-{native}-a");
+            let status = f.json(&["status", &key, "--json"], 0);
+            assert_eq!(
+                status["problems"][0]["problem"],
+                format!("codeforces:{native}-a")
+            );
+            assert_eq!(status["problems"][0]["fetch"]["outcome"], "committed");
+            f.run(&["fsck"], 0);
+            let other = if layout == "flat" { "site" } else { "flat" };
+            f.run(&["layout", other, "--apply"], 0);
+            let refetched = f.json(&["fetch", &key, "--offline", "--json"], 0);
+            assert_eq!(refetched["problems"][0]["outcome"], "unchanged");
+            f.run(&["fsck"], 0);
+        }
+    }
+}
+
+#[test]
+fn codeforces_selection_bound_sends_exactly_one_request_and_only_can_reduce_it() {
+    let contest = "https://codeforces.com/contest/1950";
+    let f = Fixture::new();
+    let listing = codeforces_fixture("contest-51");
+    f.replay(&[exchange(contest, 200, &listing)]);
+    let args = ["fetch", contest, "--json"];
+    let mut command = f.command(&args);
+    command.env("CPF_HTTP_LOG", f.path("http.jsonl"));
+    let out = f.run_command(command, &args, 2);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["class"], "usage");
+    let log = fs::read_to_string(f.path("http.jsonl")).unwrap();
+    assert_eq!(log.lines().count(), 1);
+    assert!(!f.path("problems").exists());
+    assert!(!f.path("contests").exists());
+    assert!(!f.path(".cpforge/fetch").exists());
+    f.replay(&[
+        exchange(contest, 200, &listing),
+        exchange(
+            "https://codeforces.com/contest/1950/problem/A3",
+            200,
+            &codeforces_fixture("ordinary"),
+        ),
+    ]);
+    let selected = f.json(&["fetch", contest, "--only", "A3", "--json"], 0);
+    assert_eq!(selected["network"]["wire_requests"], 2);
+    assert_eq!(selected["selection"]["members"], 1);
+    assert_eq!(selected["problems"][0]["identity"], "codeforces:1950-a3");
+}
+
+#[test]
+fn codeforces_problemset_alias_uses_the_canonical_request_and_gym_attachments_stay_manual() {
+    let f = Fixture::new();
+    let canonical = "https://codeforces.com/contest/1950/problem/A";
+    f.replay(&[exchange(
+        canonical,
+        200,
+        &codeforces_fixture("modern-lines"),
+    )]);
+    let doc = f.json(
+        &[
+            "fetch",
+            "http://codeforces.com/problemset/problem/1950/A/?ignored=1#sample",
+            "--json",
+        ],
+        0,
+    );
+    assert_eq!(doc["problems"][0]["identity"], "codeforces:1950-a");
+    assert_eq!(doc["network"]["wire_requests"], 1);
+    let tests = f.path("problems/codeforces-1950-a").join("tests");
+    assert_eq!(
+        fs::read(tests.join("sample-1.in")).unwrap(),
+        b"1 2 &\n3\n4\n\n"
+    );
+    assert_eq!(fs::read(tests.join("sample-1.ans")).unwrap(), b"5\n6\n");
+    let gym = "https://codeforces.com/gym/100001/problem/A";
+    f.replay(&[json!({"url":gym,"conditional":false,"status":302,"headers":[["Location","/gym/100001/attachments"]],"body":""})]);
+    let out = f.run(&["fetch", gym], 12);
+    let message = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        message
+            .contains("the statement is only an attachment; add the tests manually (cpf test add)"),
+        "{message}"
+    );
+    assert!(!f.path("problems/codeforces-gym100001-a").exists());
+}

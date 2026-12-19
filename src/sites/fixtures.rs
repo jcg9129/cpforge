@@ -297,10 +297,10 @@ async fn case(path: &Path, scratch: &Path) {
         expected.get("failure").and_then(Item::as_str),
         Some("auth_required" | "challenge")
     ) {
-        let host = if document["adapter"].as_str() == Some("atcoder") {
-            Host::AtCoder
-        } else {
-            Host::Cses
+        let host = match document["adapter"].as_str().unwrap() {
+            "atcoder" => Host::AtCoder,
+            "codeforces" => Host::Codeforces,
+            _ => Host::Cses,
         };
         let state: DocumentMut = fs::read_to_string(
             directory
@@ -382,7 +382,7 @@ fn sites_private() {
     }
     std::panic::set_hook(Box::new(|_| eprintln!("private fixture case failed")));
     let mut cases = Vec::new();
-    for adapter in ["atcoder", "cses"] {
+    for adapter in ["atcoder", "cses", "codeforces"] {
         let directory = root.join(adapter);
         if !directory.exists() {
             continue;
@@ -427,7 +427,7 @@ async fn synthetic_replay_cases() {
         .join("fixtures")
         .join("sites");
     let mut cases = Vec::new();
-    for adapter in ["atcoder", "cses"] {
+    for adapter in ["atcoder", "cses", "codeforces"] {
         for entry in fs::read_dir(root.join(adapter)).unwrap() {
             cases.push(entry.unwrap().path());
         }
@@ -452,7 +452,11 @@ fn private_harness_with_synthetic_cases() {
         .join("tests")
         .join("fixtures")
         .join("sites");
-    for (adapter, name) in [("atcoder", "modern-english"), ("cses", "ordinary")] {
+    for (adapter, name) in [
+        ("atcoder", "modern-english"),
+        ("cses", "ordinary"),
+        ("codeforces", "ordinary"),
+    ] {
         let target = root.join(adapter).join(name);
         fs::create_dir_all(&target).unwrap();
         for file in fs::read_dir(public.join(adapter).join(name)).unwrap() {
@@ -488,7 +492,7 @@ fn private_harness_with_synthetic_cases() {
     assert!(!count.exists());
     let success = run(true);
     assert!(success.status.success(), "synthetic private corpus failed");
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 2\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 3\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

@@ -991,7 +991,7 @@ cpf fetch contest:<name> [--only <label>]... [--disable-removed] [--offline] [--
 cpf fetch --history [<problem>]
 ```
 
-`cpf fetch` creates or updates problems from AtCoder and CSES: their
+`cpf fetch` creates or updates problems from AtCoder, CSES and Codeforces: their
 metadata (title, limits, kind, URL) and their sample tests. It sends no
 login, no cookies and only HTTPS `GET` requests, and runs no program, so it
 works the same on Linux, macOS and Windows. The rules are in the sites
@@ -999,7 +999,7 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 (what is written).
 
 **What is fetched.** `<url>` is resolved without a request (sites contract
-§8.4, §8.5):
+§8.4, §8.5, §8.7):
 
 - an AtCoder task URL (`https://atcoder.jp/contests/<c>/tasks/<t>`) or a
   CSES task URL (`https://cses.fi/problemset/task/<n>`): that problem,
@@ -1020,6 +1020,18 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   in `contests/cses-<c>/contest.toml` (flat) or
   `contests/cses/<c>/contest.toml` (site), identity `cses:<c>`, using the
   same contest machinery as AtCoder;
+- a Codeforces problem (`https://codeforces.com/contest/<c>/problem/<L>`
+  or `/problemset/problem/<c>/<L>`) or HTML gym problem
+  (`https://codeforces.com/gym/<g>/problem/<L>`): identity
+  `codeforces:<c>-<l>` or `codeforces:gym<g>-<l>`, with lowercase label;
+  key `codeforces-<native>`, stored as `problems/<key>` (flat) or
+  `problems/codeforces/<native>` (site). Problemset URLs are aliases;
+  canonical requests use `/contest/<c>/problem/<L>`;
+- a Codeforces contest (`https://codeforces.com/contest/<c>`) or gym
+  (`https://codeforces.com/gym/<g>`): shared contest selection and `--only`,
+  identity `codeforces:<c>` or `codeforces:gym<g>`, key
+  `codeforces-<native>`, mapped `contests/<key>` or
+  `contests/codeforces/<native>`;
 - a CSES problemset task URL with `--all-in-section`: every task of its problemset
   section, without a contest record.
 
@@ -1033,7 +1045,21 @@ unsupported with zero requests. Login-only contests are not supported
 `unrecognized`. A problemset list URL without a section task is unsupported
 (12). CSES statements are taken as served; there is no language setting.
 
-A problem reference (`atcoder:abc300_a`, `cses-1068`, `.`, a
+Codeforces is best-effort public HTML only, with no cookies or API. Its host
+is exactly `codeforces.com`; www/mobile/mirror hosts are unsupported.
+Contest numbers match `[1-9][0-9]{0,5}`, gym numbers `[1-9][0-9]{5,6}`,
+and URL labels `[A-Z][A-Z0-9]{0,3}` case-sensitively (for example `G1`).
+Lists, standings, blog, profile, edu, group and acm pages are unsupported
+with zero requests. A redirect to the root is `not_found`; `/enter…` is
+`auth_required`. Gym attachment-only statements are
+`unsupported{statement_attachment}`: “the statement is only an attachment;
+add the tests manually (cpf test add)”. Attachments of every format are
+never requested, downloaded or parsed. File I/O pages are
+`unsupported{file_io}` regardless of the reserved file-I/O configuration
+key. For challenges or unavailable public HTML, use `cpf test add` as the
+manual fallback.
+
+A problem reference (`atcoder:abc300_a`, `cses-1068`, `codeforces:1950-a`, `.`, a
 `<contest>/<label>` form) or `contest:<name>` fetches again from the URL
 recorded in that problem's or contest's record. A local problem, or one
 without a recorded URL, cannot be fetched (8).
@@ -1085,7 +1111,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder and 1 s for CSES, `Retry-After` and cooldowns persisted before the
+AtCoder and Codeforces and 1 s for CSES, `Retry-After` and cooldowns persisted before the
 next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1161,6 +1187,8 @@ cpf fetch https://atcoder.jp/contests/abc300/tasks/abc300_a
 cpf fetch https://atcoder.jp/contests/abc300 --only A --only B
 cpf fetch . --disable-removed        # fetch the selected problem again
 cpf fetch --offline cses:1068
+cpf fetch https://codeforces.com/contest/1950 --only A
+cpf fetch https://codeforces.com/gym/100001/problem/A
 ```
 
 # Workspace status
@@ -1360,7 +1388,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

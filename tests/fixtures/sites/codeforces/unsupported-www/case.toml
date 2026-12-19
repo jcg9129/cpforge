@@ -1,0 +1,4 @@
+adapter = "codeforces"
+input = "https://www.codeforces.com/contest/1950/problem/A"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

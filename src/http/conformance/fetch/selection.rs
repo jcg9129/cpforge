@@ -33,6 +33,25 @@ fn enumeration(site: &str, count: usize) -> (Resolved, Exchange, Vec<(String, St
             sites::resolve("https://cses.fi/510").unwrap(),
             "https://cses.fi/510/list/",
         )
+    } else if matches!(site, "codeforces" | "codeforces-gym") {
+        let (path, url) = if site == "codeforces-gym" {
+            ("/gym/100001", "https://codeforces.com/gym/100001")
+        } else {
+            ("/contest/1950", "https://codeforces.com/contest/1950")
+        };
+        write!(body, "<table class='rtable'><tr><th><a href='{path}'>Synthetic Contest</a></th></tr></table><table class='problems'>").unwrap();
+        for i in 1..=count {
+            let label = format!("T{i}");
+            let href = format!("{path}/problem/{label}");
+            write!(
+                body,
+                "<tr><td class='id'><a href='{href}'>{label}</a></td></tr>"
+            )
+            .unwrap();
+            members.push((label, format!("https://codeforces.com{href}")));
+        }
+        body.push_str("</table>");
+        (sites::resolve(url).unwrap(), url)
     } else {
         body.push_str("<div class='content'><h2> Synthetic Section </h2><ul class='task-list'>");
         for i in 1..=count {
@@ -70,6 +89,8 @@ fn exchange(url: &str, body: Vec<u8>, status: u16) -> Exchange {
 fn member(url: &str, status: u16) -> Exchange {
     let site = if url.contains("atcoder.jp") {
         "atcoder"
+    } else if url.contains("codeforces.com") {
+        "codeforces"
     } else {
         "cses"
     };
@@ -130,7 +151,13 @@ fn assert_members_committed(root: &Directory, contest: &str) {
 fn replay_contest_and_section_fetch_members_in_enumeration_order() {
     run_test(move || async move {
         for layout in ["flat", "site"] {
-            for site in ["atcoder", "cses", "cses-contest"] {
+            for site in [
+                "atcoder",
+                "cses",
+                "cses-contest",
+                "codeforces",
+                "codeforces-gym",
+            ] {
                 let root = Directory::new();
                 write(
                     &root,
@@ -178,22 +205,43 @@ fn replay_contest_and_section_fetch_members_in_enumeration_order() {
                     let doc = document(&root, contest);
                     assert_eq!(doc["contest"]["id"].as_str(), Some("cses:510"));
                     assert_eq!(doc["contest"]["title"].as_str(), Some("Synthetic Contest"));
+                } else if matches!(site, "codeforces" | "codeforces-gym") {
+                    let native = if site == "codeforces-gym" {
+                        "gym100001"
+                    } else {
+                        "1950"
+                    };
+                    let contest = format!("contests/codeforces-{native}/contest.toml");
+                    assert_eq!(ids(&root, &contest), expected);
+                    assert_members_committed(&root, &contest);
+                    let doc = document(&root, &contest);
+                    assert_eq!(
+                        doc["contest"]["id"].as_str(),
+                        Some(format!("codeforces:{native}").as_str())
+                    );
+                    assert_eq!(doc["contest"]["title"].as_str(), Some("Synthetic Contest"));
                 } else {
                     assert_eq!(out.kind, "problem_set");
                     assert_eq!(out.section.as_deref(), Some("Synthetic Section"));
                     assert!(out.identity.is_none());
                     assert!(!path(&root, "contests").exists());
                 }
+                let (input, answer): (&[u8], &[u8]) =
+                    if matches!(site, "codeforces" | "codeforces-gym") {
+                        (b"8\n", b"9\n")
+                    } else {
+                        (b"1 2\n", b"3\n")
+                    };
                 for p in &out.problems {
                     let remote = crate::names::RemoteIdentity::parse(&p.identity).unwrap();
                     let base = format!("problems/{}", remote.directory());
                     assert_eq!(
                         fs::read(path(&root, &format!("{base}/tests/sample-1.in"))).unwrap(),
-                        b"1 2\n"
+                        input
                     );
                     assert_eq!(
                         fs::read(path(&root, &format!("{base}/tests/sample-1.ans"))).unwrap(),
-                        b"3\n"
+                        answer
                     );
                 }
             }
@@ -207,6 +255,11 @@ fn recognized_empty_contests_share_the_membership_rule() {
         for (site, contest) in [
             ("atcoder", CONTEST),
             ("cses-contest", "contests/cses-510/contest.toml"),
+            ("codeforces", "contests/codeforces-1950/contest.toml"),
+            (
+                "codeforces-gym",
+                "contests/codeforces-gym100001/contest.toml",
+            ),
         ] {
             let root = Directory::new();
             let (reference, page, _) = enumeration(site, 0);
@@ -254,7 +307,13 @@ fn replay_section_fixture_uses_list_order_and_fetches_anchor_once() {
 #[test]
 fn bulk_refusals_send_exactly_one_enumeration_and_no_member_requests_or_records() {
     run_test(move || async move {
-        for site in ["atcoder", "cses", "cses-contest"] {
+        for site in [
+            "atcoder",
+            "cses",
+            "cses-contest",
+            "codeforces",
+            "codeforces-gym",
+        ] {
             for unknown in [false, true] {
                 let root = Directory::new();
                 let (reference, page, _) = enumeration(site, 51);
@@ -290,7 +349,13 @@ fn bulk_refusals_send_exactly_one_enumeration_and_no_member_requests_or_records(
 #[test]
 fn labels_filter_before_cap_deduplicate_and_keep_enumeration_order() {
     run_test(move || async move {
-        for site in ["atcoder", "cses", "cses-contest"] {
+        for site in [
+            "atcoder",
+            "cses",
+            "cses-contest",
+            "codeforces",
+            "codeforces-gym",
+        ] {
             let root = Directory::new();
             let (reference, page, members) = enumeration(site, 51);
             let mut exchanges = vec![page];
@@ -315,6 +380,19 @@ fn labels_filter_before_cap_deduplicate_and_keep_enumeration_order() {
                     ids(&root, "contests/cses-510/contest.toml"),
                     ["cses:510-t1", "cses:510-t51"]
                 );
+            } else if matches!(site, "codeforces" | "codeforces-gym") {
+                let native = if site == "codeforces-gym" {
+                    "gym100001"
+                } else {
+                    "1950"
+                };
+                assert_eq!(
+                    ids(&root, &format!("contests/codeforces-{native}/contest.toml")),
+                    [
+                        format!("codeforces:{native}-t1"),
+                        format!("codeforces:{native}-t51")
+                    ]
+                );
             } else {
                 assert!(!path(&root, "contests").exists());
             }
@@ -324,8 +402,14 @@ fn labels_filter_before_cap_deduplicate_and_keep_enumeration_order() {
 
 #[test]
 fn exactly_fifty_members_are_accepted() {
-    run_test(move || async move {
-        for site in ["atcoder", "cses", "cses-contest"] {
+    for site in [
+        "atcoder",
+        "cses",
+        "cses-contest",
+        "codeforces",
+        "codeforces-gym",
+    ] {
+        run_test(move || async move {
             let root = Directory::new();
             let (reference, page, members) = enumeration(site, 50);
             let mut exchanges = vec![page];
@@ -333,8 +417,8 @@ fn exactly_fifty_members_are_accepted() {
             let out = fetch(&root, &reference, exchanges, &[]).await.unwrap();
             assert_eq!(out.exit_code(), 0, "{out:?}");
             assert_eq!(out.problems.len(), 50);
-        }
-    });
+        });
+    }
 }
 
 #[test]
@@ -593,8 +677,8 @@ fn refused_member_takes_workspace_precedence_over_partial() {
 }
 
 #[test]
-fn cses_bulk_budget_is_shared_and_exhausted_members_still_get_outcomes() {
-    for site in ["cses", "cses-contest"] {
+fn bulk_budget_is_shared_and_exhausted_members_still_get_outcomes() {
+    for site in ["cses", "cses-contest", "codeforces", "codeforces-gym"] {
         run_test(move || async move {
             let root = Directory::new();
             let (reference, page, members) = enumeration(site, 50);
@@ -669,10 +753,20 @@ fn cses_bulk_budget_is_shared_and_exhausted_members_still_get_outcomes() {
             );
             if site == "cses" {
                 assert!(!path(&root, "contests").exists());
-            } else {
+            } else if site == "cses-contest" {
                 assert_eq!(
                     ids(&root, "contests/cses-510/contest.toml"),
                     ["cses:510-t1"]
+                );
+            } else {
+                let native = if site == "codeforces-gym" {
+                    "gym100001"
+                } else {
+                    "1950"
+                };
+                assert_eq!(
+                    ids(&root, &format!("contests/codeforces-{native}/contest.toml")),
+                    [format!("codeforces:{native}-t1")]
                 );
             }
             clean(&root);

@@ -181,6 +181,54 @@ impl<'a> Element<'a> {
         text
     }
 
+    /// Text node immediately following this element (property values).
+    pub(crate) fn next_text_sibling(self) -> Option<String> {
+        let parent = self.document.nodes[self.id].parent.get()?;
+        let children = self.document.nodes[parent].children.borrow();
+        let position = children.iter().position(|&id| id == self.id)?;
+        let next = *children.get(position + 1)?;
+        match &self.document.nodes[next].kind {
+            Kind::Text(text) => Some(text.borrow().to_string()),
+            _ => None,
+        }
+    }
+
+    /// Codeforces line wrappers add LF after each direct div child of pre.
+    pub(super) fn visit_sample_text(self, mut visit: impl FnMut(&str), div_lines: bool) {
+        if !div_lines {
+            self.visit_text(visit, true);
+            return;
+        }
+        let mut pending = vec![(self.id, false)];
+        while let Some((id, closing)) = pending.pop() {
+            if closing {
+                visit("\n");
+                continue;
+            }
+            let element = self.document.element(id);
+            if id != self.id
+                && element.is_some_and(|e| {
+                    e.is_tag("div") && e.parent().is_some_and(|p| p.same_node(self))
+                })
+            {
+                pending.push((id, true));
+            }
+            match &self.document.nodes[id].kind {
+                Kind::Text(text) => visit(&text.borrow()),
+                Kind::Element { .. } if element.is_some_and(|e| e.is_tag("br")) => visit("\n"),
+                _ => {}
+            }
+            pending.extend(
+                self.document.nodes[id]
+                    .children
+                    .borrow()
+                    .iter()
+                    .rev()
+                    .map(|&child| (child, false)),
+            );
+        }
+    }
+
     pub(super) fn visit_text(self, mut visit: impl FnMut(&str), breaks: bool) {
         for id in self.document.walk(self.id) {
             match &self.document.nodes[id].kind {

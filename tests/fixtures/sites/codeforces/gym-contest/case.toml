@@ -1,0 +1,11 @@
+adapter = "codeforces"
+input = "https://codeforces.com/gym/100001"
+selection = "contest"
+expect = {identity = "codeforces:gym100001", url = "https://codeforces.com/gym/100001", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["A", "codeforces:gym100001-a"], ["G1", "codeforces:gym100001-g1"]], title = "Synthetic Contest"}
+[[exchange]]
+url = "https://codeforces.com/gym/100001"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

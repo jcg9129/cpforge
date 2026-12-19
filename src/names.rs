@@ -366,6 +366,20 @@ impl RemoteIdentity {
                     },
                 ),
             ),
+            "codeforces" => (
+                "([1-9][0-9]{0,5}|gym[1-9][0-9]{5,6})(-[a-z][a-z0-9]{0,3})?",
+                native.split_once('-').map_or_else(
+                    || codeforces_contest_native(native),
+                    |(contest, label)| {
+                        codeforces_contest_native(contest)
+                            && (1..=4).contains(&label.len())
+                            && label.as_bytes()[0].is_ascii_lowercase()
+                            && label
+                                .bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                    },
+                ),
+            ),
             "local" => return Err(IdentityError::LocalNotRemote),
             // No native-id grammar is defined for another site. Do not infer
             // one from the directory grammar or accept an unvalidated identity.
@@ -420,7 +434,17 @@ pub(crate) fn cses_contest_native(native: &str) -> bool {
         && native.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// A remote AtCoder or numbered CSES contest identity.
+/// Codeforces public contest or HTML gym native identity.
+pub(crate) fn codeforces_contest_native(native: &str) -> bool {
+    let (number, lengths) = native
+        .strip_prefix("gym")
+        .map_or((native, 1..=6), |g| (g, 6..=7));
+    lengths.contains(&number.len())
+        && matches!(number.as_bytes().first(), Some(b'1'..=b'9'))
+        && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A remote AtCoder, CSES or Codeforces contest identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ContestIdentity(RemoteIdentity);
 
@@ -433,7 +457,13 @@ impl ContestIdentity {
                 grammar: "[1-9][0-9]{0,6}",
             });
         }
-        if !matches!(remote.site().as_str(), "atcoder" | "cses") {
+        if remote.site().as_str() == "codeforces" && !codeforces_contest_native(remote.native()) {
+            return Err(IdentityError::InvalidRemoteNative {
+                site: "codeforces".into(),
+                grammar: "[1-9][0-9]{0,5}|gym[1-9][0-9]{5,6}",
+            });
+        }
+        if !matches!(remote.site().as_str(), "atcoder" | "cses" | "codeforces") {
             return Err(IdentityError::UnsupportedContestSite(
                 remote.site().to_string(),
             ));
@@ -1071,6 +1101,18 @@ mod tests {
             ("atcoder:abc400_a".to_owned(), "atcoder-abc400_a".to_owned()),
             ("atcoder:a".to_owned(), "atcoder-a".to_owned()),
             (format!("atcoder:{longest}"), format!("atcoder-{longest}")),
+            (
+                "codeforces:1950-a".to_owned(),
+                "codeforces-1950-a".to_owned(),
+            ),
+            (
+                "codeforces:1791-g1".to_owned(),
+                "codeforces-1791-g1".to_owned(),
+            ),
+            (
+                "codeforces:gym100001-a".to_owned(),
+                "codeforces-gym100001-a".to_owned(),
+            ),
             ("cses:1".to_owned(), "cses-1".to_owned()),
             ("cses:1068".to_owned(), "cses-1068".to_owned()),
             ("cses:510-a".to_owned(), "cses-510-a".to_owned()),
@@ -1097,6 +1139,13 @@ mod tests {
             "atcoder:-a".to_owned(),
             "atcoder:a.b".to_owned(),
             format!("atcoder:{}", "a".repeat(57)),
+            "codeforces:1950a".to_owned(),
+            "codeforces:1950-A".to_owned(),
+            "codeforces:0-a".to_owned(),
+            "codeforces:gym1-a".to_owned(),
+            "codeforces:1950-abcde".to_owned(),
+            "codeforces:1000000-a".to_owned(),
+            "codeforces:gym10000000-a".to_owned(),
             "cses:510-".to_owned(),
             "cses:510-A".to_owned(),
             "cses:0-a".to_owned(),
@@ -1133,7 +1182,16 @@ mod tests {
         let cses: ContestIdentity = "cses:510".parse().unwrap();
         assert_eq!(cses.directory().as_str(), "cses-510");
         assert_eq!(cses.to_string(), "cses:510");
+        for native in ["1950", "999999", "gym100001", "gym9999999"] {
+            let text = format!("codeforces:{native}");
+            let contest = ContestIdentity::parse(&text).unwrap();
+            assert_eq!(contest.to_string(), text);
+            assert_eq!(contest.directory().as_str(), format!("codeforces-{native}"));
+        }
         for text in [
+            "codeforces:1950-a",
+            "codeforces:gym1",
+            "codeforces:0",
             "local:c",
             "cses:510-a",
             "cses:0",

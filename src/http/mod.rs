@@ -58,6 +58,11 @@ impl Failure {
                 "; open one of its numbered contests instead, e.g. https://cses.fi/<c>/list/",
             );
         }
+        if self.class == "unsupported" && self.reason == "statement_attachment" {
+            message.push_str(
+                "; the statement is only an attachment; add the tests manually (cpf test add)",
+            );
+        }
         if self.class == "cancelled" {
             crate::error::Error::Cancelled(message)
         } else {

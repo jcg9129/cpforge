@@ -209,3 +209,31 @@ fn manifest_rejects_unknown_keys() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn codeforces_submit_urls_use_validated_identity_and_uppercase_label() {
+    for (identity, expected) in [
+        (
+            "codeforces:1950-a",
+            "https://codeforces.com/contest/1950/submit/A",
+        ),
+        (
+            "codeforces:1791-g1",
+            "https://codeforces.com/contest/1791/submit/G1",
+        ),
+        (
+            "codeforces:gym100001-a",
+            "https://codeforces.com/gym/100001/submit/A",
+        ),
+    ] {
+        assert_eq!(submit_url(identity, None).as_deref(), Some(expected));
+    }
+    for identity in [
+        "codeforces:1950-A",
+        "codeforces:gym1-a",
+        "codeforces:1950",
+        "codeforces:0-a",
+    ] {
+        assert!(submit_url(identity, None).is_none());
+    }
+}

@@ -38,7 +38,7 @@ pub enum Command {
         #[arg(long)]
         ascii: bool,
     },
-    /// Fetch problems and sample tests, or inspect fetch history
+    /// Fetch AtCoder, CSES or Codeforces samples, or inspect fetch history
     Fetch(FetchArgs),
     /// Add tags to a problem or contest.
     Tag(TagArgs),
@@ -405,7 +405,7 @@ pub enum ConfigCommand {
 
 #[derive(Debug, Args)]
 pub struct FetchArgs {
-    /// Site URL or existing problem / contest reference.
+    /// AtCoder, CSES or Codeforces URL, or existing problem / contest reference.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     /// Show fetch history without locking or networking
@@ -1195,12 +1195,18 @@ mod tests {
             ("http://cses.fi/510/list/?x=y#z", (true, false)),
             ("https://cses.fi/510", (true, false)),
             ("https://cses.fi/510/task/A", (false, false)),
+            ("https://codeforces.com/contest/1950", (true, false)),
+            ("https://codeforces.com/gym/100001", (true, false)),
+            (
+                "https://codeforces.com/problemset/problem/1950/A",
+                (false, false),
+            ),
             ("contest:abc300", (true, false)),
             ("abc300", (false, false)),
         ] {
             assert_eq!(fetch_selection(value), expected, "{value}");
         }
-        for value in ["local", "atcoder", "cses", "a-1"] {
+        for value in ["local", "atcoder", "cses", "codeforces", "a-1"] {
             assert!(site_name(value).is_ok(), "{value}");
         }
         for value in ["", "AtCoder", "1a", "a_b"] {

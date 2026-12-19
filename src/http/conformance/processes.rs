@@ -107,6 +107,7 @@ fn worker() {
     let host = match std::env::var("CPF_HTTP_PROCESS_HOST").unwrap().as_str() {
         "cses.fi" => Host::Cses,
         "atcoder.jp" => Host::AtCoder,
+        "codeforces.com" => Host::Codeforces,
         _ => panic!("worker host"),
     };
     let count: usize = std::env::var("CPF_HTTP_PROCESS_COUNT")
@@ -172,8 +173,10 @@ async fn si_3_01_two_processes_spacing_redirects_and_retries() {
     for (host, count, divisor) in [
         (Host::Cses, 10, 10),
         (Host::AtCoder, 10, 10),
+        (Host::Codeforces, 10, 10),
         (Host::Cses, 2, 1),
         (Host::AtCoder, 2, 1),
+        (Host::Codeforces, 2, 1),
     ] {
         let directory = Directory::new();
         let mut script = Vec::new();

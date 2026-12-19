@@ -1,0 +1,11 @@
+adapter = "codeforces"
+input = "https://codeforces.com/contest/1791/problem/G1"
+selection = "problem"
+expect = {identity = "codeforces:1791-g1", url = "https://codeforces.com/contest/1791/problem/G1", title = "Pebble Counter", kind = "batch", limits = {time_ms = 2000, memory_bytes = 268435456}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "8\n", answer = "9\n"}]}
+[[exchange]]
+url = "https://codeforces.com/contest/1791/problem/G1"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

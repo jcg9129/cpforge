@@ -60,6 +60,22 @@ fn mapping_and_inverse_preserve_keys() {
         ("cses:1068", "cses-1068", ["cses", "1068"]),
         ("cses:510-a", "cses-510-a", ["cses", "510-a"]),
         ("cses:510", "cses-510", ["cses", "510"]),
+        (
+            "codeforces:1950-a",
+            "codeforces-1950-a",
+            ["codeforces", "1950-a"],
+        ),
+        (
+            "codeforces:gym100001-a",
+            "codeforces-gym100001-a",
+            ["codeforces", "gym100001-a"],
+        ),
+        ("codeforces:1950", "codeforces-1950", ["codeforces", "1950"]),
+        (
+            "codeforces:gym100001",
+            "codeforces-gym100001",
+            ["codeforces", "gym100001"],
+        ),
     ] {
         let identity = ProblemIdentity::parse(text).unwrap();
         assert_eq!(identity.name().as_str(), flat);
@@ -97,6 +113,8 @@ fn mapping_and_inverse_preserve_keys() {
         &["cses", "510-"][..],
         &["cses", "0-a"][..],
         &["cses", "510-abcde"][..],
+        &["codeforces", "1950-A"][..],
+        &["codeforces", "gym1-a"][..],
         &["local", "p", "nested"][..],
         &["..", "p"][..],
     ] {
@@ -115,7 +133,13 @@ fn binding_and_cwd_use_the_whole_location() {
             &Path::new(".cpforge").join("state.toml"),
             "schema=1\ncurrent_problem='local:saved'\n",
         );
-        for id in ["local:p", "atcoder:abc086_a", "cses:1068"] {
+        for id in [
+            "local:p",
+            "atcoder:abc086_a",
+            "cses:1068",
+            "codeforces:1950-a",
+            "codeforces:gym100001-a",
+        ] {
             let path = directory.problem(layout, id);
             for cwd in [&path, &path.join("nested")] {
                 let selected = selection::resolve(root, cwd, None).unwrap();

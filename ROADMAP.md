@@ -38,8 +38,9 @@ Also implemented:
   `cpf stress ls`, replay with current sources or preserved programs, and
   promotion with `cpf test add --from-stress`. Bounded size-guided shrinking
   saves improvements beside the original failure.
-- Format-2 interactive transcripts and solution-side diagnostic playback
-  with `--replay-transcript`, preserved programs and optional `--eager`.
+- Persistent multi-case sessions, recorded-seed reruns, format-3 transcripts
+  and diagnostic playback against solutions and interactors, with preserved
+  programs and optional `--eager`.
 - Remote problem identities, tags, workflow status, notes, `cpf ls` with
   filters, `cpf ls --archived`, and `cpf search` across a workspace and
   archive roots, including `--root`.
@@ -49,7 +50,9 @@ Also implemented:
   Selection, cwd discovery, scans, add/fetch/restore, archives, reports and
   active links use the mapping; durable keys and references stay unchanged.
 - Fetching from AtCoder (problems and contests) and CSES (problemset tasks,
-  sections and public numbered contests), with offline HTTP caching, JSON
+  sections and public numbered contests), and Codeforces (best-effort public
+  HTML problems, contests and gyms; no cookies or API; manual fallback),
+  with offline HTTP caching, JSON
   output, history and status. Per-host request spacing and cooldowns are shared across `cpf`
   processes. Refetching never modifies or deletes a test file: an edited
   sample is kept and a changed upstream pair is stored beside it.
@@ -86,14 +89,13 @@ Limits of this version:
 ## Next
 
 - Windows process supervisor (job commands currently refuse).
-- Persistent multi-case sessions and interactor-side transcript playback.
 
 No release date is set.
 
 ## After that
 
 - More site adapters as parser fixtures allow: Timus, Szkopuł, UOJ, QOJ,
-  DMOJ, Library Checker, Codeforces and Project Euler.
+  DMOJ, Library Checker and Project Euler.
 
 ## Later
 

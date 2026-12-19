@@ -10,10 +10,18 @@ use super::{ParseFailure, dom::Element};
 /// all other characters and appends a final LF only when needed. Empty samples
 /// remain empty. The returned bytes can be handed to storage unchanged.
 pub fn canonical_sample(element: Element<'_>) -> Result<Vec<u8>, ParseFailure> {
+    sample(element, false)
+}
+
+pub(crate) fn codeforces_sample(element: Element<'_>) -> Result<Vec<u8>, ParseFailure> {
+    sample(element, true)
+}
+
+fn sample(element: Element<'_>, div_lines: bool) -> Result<Vec<u8>, ParseFailure> {
     let mut bytes = Vec::new();
     let mut previous_cr = false;
     let mut failure = None;
-    element.visit_text(
+    element.visit_sample_text(
         |text| {
             if failure.is_some() {
                 return;
@@ -38,7 +46,7 @@ pub fn canonical_sample(element: Element<'_>) -> Result<Vec<u8>, ParseFailure> {
                 bytes.extend_from_slice(encoded);
             }
         },
-        true,
+        div_lines,
     );
     if let Some(failure) = failure {
         return Err(failure);

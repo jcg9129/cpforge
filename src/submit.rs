@@ -501,6 +501,15 @@ fn problem_url(problem: &Path) -> Option<String> {
 
 fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
     let (site, task) = identity.split_once(':')?;
+    if site == "codeforces" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        let (contest, label) = task.split_once('-')?;
+        let path = crate::sites::codeforces::contest_path(contest);
+        return Some(format!(
+            "https://codeforces.com{path}/submit/{}",
+            label.to_ascii_uppercase()
+        ));
+    }
     if site == "cses" {
         return crate::names::cses_contest_native(task)
             .then(|| format!("https://cses.fi/problemset/submit/{task}/"));

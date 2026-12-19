@@ -295,7 +295,7 @@ async fn si_2_05_login_redirect() {
 }
 #[tokio::test]
 async fn si_2_06_identity_redirect_policy() {
-    for host in [Host::Cses, Host::AtCoder] {
+    for host in [Host::Cses, Host::AtCoder, Host::Codeforces] {
         let server = Server::start(vec![Reply::new(302).header("Location", "/other-task")]).await;
         let mut fixture = Fixture::new(server.address);
         class(

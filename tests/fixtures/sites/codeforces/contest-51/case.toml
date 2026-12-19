@@ -1,0 +1,11 @@
+adapter = "codeforces"
+input = "https://codeforces.com/contest/1950"
+selection = "contest"
+expect = {identity = "codeforces:1950", url = "https://codeforces.com/contest/1950", availability = {title = true, kind = false, time_ms = false, memory_bytes = false}, warnings = [], members = [["A0", "codeforces:1950-a0"], ["A1", "codeforces:1950-a1"], ["A2", "codeforces:1950-a2"], ["A3", "codeforces:1950-a3"], ["A4", "codeforces:1950-a4"], ["A5", "codeforces:1950-a5"], ["A6", "codeforces:1950-a6"], ["A7", "codeforces:1950-a7"], ["A8", "codeforces:1950-a8"], ["A9", "codeforces:1950-a9"], ["A10", "codeforces:1950-a10"], ["A11", "codeforces:1950-a11"], ["A12", "codeforces:1950-a12"], ["A13", "codeforces:1950-a13"], ["A14", "codeforces:1950-a14"], ["A15", "codeforces:1950-a15"], ["A16", "codeforces:1950-a16"], ["A17", "codeforces:1950-a17"], ["A18", "codeforces:1950-a18"], ["A19", "codeforces:1950-a19"], ["A20", "codeforces:1950-a20"], ["A21", "codeforces:1950-a21"], ["A22", "codeforces:1950-a22"], ["A23", "codeforces:1950-a23"], ["A24", "codeforces:1950-a24"], ["A25", "codeforces:1950-a25"], ["A26", "codeforces:1950-a26"], ["A27", "codeforces:1950-a27"], ["A28", "codeforces:1950-a28"], ["A29", "codeforces:1950-a29"], ["A30", "codeforces:1950-a30"], ["A31", "codeforces:1950-a31"], ["A32", "codeforces:1950-a32"], ["A33", "codeforces:1950-a33"], ["A34", "codeforces:1950-a34"], ["A35", "codeforces:1950-a35"], ["A36", "codeforces:1950-a36"], ["A37", "codeforces:1950-a37"], ["A38", "codeforces:1950-a38"], ["A39", "codeforces:1950-a39"], ["A40", "codeforces:1950-a40"], ["A41", "codeforces:1950-a41"], ["A42", "codeforces:1950-a42"], ["A43", "codeforces:1950-a43"], ["A44", "codeforces:1950-a44"], ["A45", "codeforces:1950-a45"], ["A46", "codeforces:1950-a46"], ["A47", "codeforces:1950-a47"], ["A48", "codeforces:1950-a48"], ["A49", "codeforces:1950-a49"], ["A50", "codeforces:1950-a50"]], title = "Synthetic Contest"}
+[[exchange]]
+url = "https://codeforces.com/contest/1950"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

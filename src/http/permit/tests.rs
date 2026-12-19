@@ -6,6 +6,8 @@ fn constants_and_host_spacing_are_unscaled() {
         (ATTEMPT, FALLBACK, LOCK_WAIT, BUDGET_TIME, REQUESTS),
         (30_000, 90_000, 120_000, 900_000, 200)
     );
+    assert_eq!(Host::Codeforces.name(), "codeforces.com");
+    assert_eq!(Host::Codeforces.spacing_ms(), 2000);
     assert_eq!(
         (Host::Cses.spacing_ms(), Host::AtCoder.spacing_ms()),
         (1000, 2000)

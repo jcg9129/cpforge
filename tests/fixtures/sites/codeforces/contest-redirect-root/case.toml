@@ -1,0 +1,11 @@
+adapter = "codeforces"
+input = "https://codeforces.com/contest/1950"
+selection = "contest"
+expect = {failure = "not_found"}
+[[exchange]]
+url = "https://codeforces.com/contest/1950"
+conditional = false
+status = 302
+headers = [["Location", "/"]]
+body = "body-0.html"
+body_encoding = "identity"

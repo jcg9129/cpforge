@@ -214,7 +214,11 @@ impl Transport {
         Ok(Self {
             client: HttpClient::from_test_client(client::for_test_server_scaled(
                 roots,
-                &[("cses.fi", address), ("atcoder.jp", address)],
+                &[
+                    ("cses.fi", address),
+                    ("atcoder.jp", address),
+                    ("codeforces.com", address),
+                ],
                 timing.duration(10_000),
             )?),
             replay: None,
@@ -270,7 +274,10 @@ impl Transport {
                 .map(|response| WireResponse::Replay(Box::new(response)));
         }
         assert!(
-            matches!(request.url().host_str(), Some("cses.fi" | "atcoder.jp")),
+            matches!(
+                request.url().host_str(),
+                Some("cses.fi" | "atcoder.jp" | "codeforces.com")
+            ),
             "unexpected fixture host"
         );
         assert_eq!(request.url().scheme(), "https", "fixture scheme");
