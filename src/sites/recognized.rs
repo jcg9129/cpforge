@@ -767,7 +767,8 @@ mod tests {
     fn derived_key_limit_and_extensions() {
         let contest = "c".repeat(26);
         let slug = "s".repeat(26);
-        let url = format!("https://hackerrank.com/contests/{contest}/challenges/{slug}/problem");
+        let url =
+            format!("https://www.hackerrank.com/contests/{contest}/challenges/{slug}/problem");
         check(&url, &format!("hackerrank:{contest}.{slug}"), &url);
         let Resolved::Problem(p) = super::super::resolve(&url).unwrap() else {
             unreachable!()
@@ -960,7 +961,9 @@ mod tests {
                 );
             }
         }
-        for native in ["edu100000", "edu9999999-ab09"] {
+        // A bare EDU part is not an identity: problems carry a label, contests have none.
+        assert!(RemoteIdentity::parse("codeforces:edu100000").is_err());
+        for native in ["edu100000-a", "edu9999999-ab09"] {
             assert!(RemoteIdentity::parse(&format!("codeforces:{native}")).is_ok());
             assert!(!crate::names::codeforces_contest_native(native));
             assert!(crate::names::ContestIdentity::parse(&format!("codeforces:{native}")).is_err());

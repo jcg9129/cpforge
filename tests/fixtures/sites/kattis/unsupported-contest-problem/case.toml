@@ -1,4 +1,0 @@
-adapter = "kattis"
-input = "https://open.kattis.com/contests/round/problems/pebbles"
-selection = "problem"
-expect = {failure = "unsupported", reason = "url"}

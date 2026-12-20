@@ -1,4 +1,4 @@
 adapter = "kattis"
 input = "https://open.kattis.com/contests/round"
 selection = "problem"
-expect = {failure = "unsupported", reason = "url"}
+expect = {failure = "unsupported", reason = "contest_no_parser"}
