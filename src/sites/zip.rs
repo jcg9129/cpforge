@@ -302,6 +302,19 @@ pub(crate) fn samples(data: &[u8]) -> Result<SamplePairs, Failure> {
 /// None denotes a grader task; Some(empty) is a valid package without pairs.
 pub(crate) fn plain_samples(data: &[u8]) -> Result<Option<SamplePairs>, Failure> {
     let entries = entries(data)?;
+    // The archive is saved whole, so every file entry must inflate and match its
+    // CRC before it is accepted, whether or not it supplies samples.
+    let mut checked = 0usize;
+    for entry in entries.iter().filter(|e| !e.name.ends_with('/')) {
+        if entry.size > DECODED_CAP {
+            return Err(too_large());
+        }
+        checked = checked.checked_add(entry.size).ok_or_else(too_large)?;
+        if checked > 64 * 1024 * 1024 {
+            return Err(too_large());
+        }
+        inflate(entry)?;
+    }
     if entries.iter().any(|entry| {
         let base = entry
             .name

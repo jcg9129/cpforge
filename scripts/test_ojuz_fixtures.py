@@ -13,14 +13,25 @@ import site_fixtures
 REPO = Path(__file__).resolve().parent.parent
 
 
+def comparable(data):
+    """Archives by entry (deflate output may differ between zlib builds); other files by bytes."""
+    if data.startswith(b'PK\x03\x04'):
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                return ('zip', tuple((i.filename, i.compress_type, z.read(i)) for i in z.infolist()))
+        except zipfile.BadZipFile:
+            pass
+    return data
+
+
 class OjuzFixtures(unittest.TestCase):
     def test_rebuild_is_byte_identical(self):
         with tempfile.TemporaryDirectory(prefix='.ojuz-fixtures-', dir=REPO) as temporary:
             root = Path(temporary)
             with patch.object(fixtures, 'ROOT', root):
                 fixtures.main()
-            actual = {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
-        expected = {p.relative_to(fixtures.ROOT): p.read_bytes() for p in fixtures.ROOT.rglob('*') if p.is_file()}
+            actual = {p.relative_to(root): comparable(p.read_bytes()) for p in root.rglob('*') if p.is_file()}
+        expected = {p.relative_to(fixtures.ROOT): comparable(p.read_bytes()) for p in fixtures.ROOT.rglob('*') if p.is_file()}
         self.assertEqual(actual, expected)
 
     def test_requests_and_zip_samples(self):

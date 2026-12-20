@@ -28,6 +28,7 @@ def archive(entries):
         for name, data in entries:
             info = zipfile.ZipInfo(name, date_time=(2026, 12, 20, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3  # same header bytes on every OS
             z.writestr(info, data)
     return out.getvalue()
 
@@ -65,7 +66,7 @@ def case(name, *, page=PAGE, links='', data=None, status=200, asset_status=200,
         for key, value in exchange.items():
             text += f'{key} = {toml(value)}\n'
         text += 'conditional = false\nbody_encoding = "identity"\n'
-    path.joinpath('case.toml').write_text(text, encoding='utf-8')
+    path.joinpath('case.toml').write_text(text, encoding='utf-8', newline='\n')
 
 
 def main():
@@ -91,6 +92,12 @@ def main():
     payload = 30 + int.from_bytes(damaged[26:28], 'little') + int.from_bytes(damaged[28:30], 'little')
     damaged[payload] ^= 0x80
     case('crc-failure', links=link(), data=damaged, expected={'warnings': ['attachment_unavailable', 'no_samples']})
+    # The archive is saved whole, so a damaged entry refuses it even when it holds no samples.
+    for name, entries in [('grader-crc-failure', [('grader.cpp', b'int main() { return 0; }\n'), ('lamps.h', b'int lamps();\n')]), ('unpaired-crc-failure', [('readme.txt', b'notes only, no sample pairs\n')])]:
+        broken = bytearray(archive(entries))
+        start = 30 + int.from_bytes(broken[26:28], 'little') + int.from_bytes(broken[28:30], 'little')
+        broken[start] ^= 0x80
+        case(name, links=link(), data=broken, expected={'warnings': ['attachment_unavailable', 'no_samples']})
     case('ambiguous-partner', links=link(), data=archive([('ambiguous.in', b'83'), ('ambiguous.out', b'6889'), ('ambiguous.ans', b'other')]), expected={'warnings': ['attachment_unavailable', 'no_samples']})
     case('non-utf8-sample', links=link(), data=archive([('bytes.in', b'\xff'), ('bytes.out', b'84')]), expected={'warnings': ['attachment_unavailable', 'no_samples']})
     case('large-sample', links=link(), data=archive([('large.in', b'x' * (8 * 1024 * 1024 + 1)), ('large.out', b'other')]), expected={'warnings': ['attachment_unavailable', 'no_samples']})
@@ -111,7 +118,7 @@ def main():
         expected = {'availability': {'title': False, 'kind': True, 'time_ms': True, 'memory_bytes': True}, 'warnings': ['title_unparsed', 'no_samples']}
         case(name, page=PAGE.replace(' Two  Lamps ', title), expected=expected)
         p = ROOT / name / 'case.toml'
-        p.write_text(p.read_text().replace('title = "Two Lamps", ', ''))
+        p.write_text(p.read_text(encoding='utf-8').replace('title = "Two Lamps", ', ''), encoding='utf-8', newline='\n')
     for name, page in [('missing-title', PAGE.replace(TITLE, '')), ('duplicate-title', PAGE.replace(TITLE, TITLE * 2)), ('missing-h1', PAGE.replace('<h1>', '<h2>').replace('</h1>', '</h2>')), ('duplicate-limits', PAGE.replace(LIMITS, LIMITS * 2)), ('missing-statement', PAGE.replace(STATEMENT, '')), ('duplicate-statement', PAGE.replace(STATEMENT, STATEMENT * 2))]:
         case(name, page=page, failure='unrecognized', reason='markers')
     case('unknown-200', page='<div class="error-page"><h1>404</h1><h3>404 Not Found</h3><p>Invented missing ID</p></div>', failure='not_found')
