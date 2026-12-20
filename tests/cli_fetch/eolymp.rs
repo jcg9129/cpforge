@@ -106,7 +106,8 @@ fn eolymp_sample_failure_publishes_nothing_and_compete_sends_nothing() {
     assert!(!f.path("problems/eolymp/73").exists());
     assert!(!f.path("problems/eolymp-73").exists());
     f.replay(&[]);
-    let unsupported = f.json(
+    // An empty replay refuses any request, so this also proves zero requests.
+    f.run(
         &[
             "fetch",
             "https://eolymp.com/compete/42/problem/73",
@@ -114,5 +115,4 @@ fn eolymp_sample_failure_publishes_nothing_and_compete_sends_nothing() {
         ],
         12,
     );
-    assert_eq!(unsupported["network"]["wire_requests"], 0);
 }

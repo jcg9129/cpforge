@@ -47,6 +47,48 @@ fn flight(doc: &Document) -> Result<String, Failure> {
     Ok(flight)
 }
 
+/// Drop Flight text rows (`<hex id>:T<hex byte length>,<payload>`). Their payload
+/// is raw text, not JSON, and may hold unbalanced quotes or braces; the next row
+/// starts right after it. Every other row is kept up to its newline.
+fn json_rows(flight: &str) -> Result<String, Failure> {
+    let bad = || fail("parser_failure", "metadata");
+    let bytes = flight.as_bytes();
+    let mut out = String::with_capacity(flight.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let line_end = bytes[i..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(bytes.len(), |p| i + p);
+        let id_end = bytes[i..line_end]
+            .iter()
+            .position(|b| !b.is_ascii_hexdigit())
+            .map(|p| i + p);
+        if let Some(colon) =
+            id_end.filter(|&c| c > i && bytes[c] == b':' && bytes.get(c + 1) == Some(&b'T'))
+        {
+            let start = colon + 2;
+            let comma = bytes[start..line_end]
+                .iter()
+                .position(|&b| b == b',')
+                .map(|p| start + p)
+                .filter(|&c| c > start)
+                .ok_or_else(bad)?;
+            let length = usize::from_str_radix(&flight[start..comma], 16).map_err(|_| bad())?;
+            let end = (comma + 1)
+                .checked_add(length)
+                .filter(|&end| end <= bytes.len() && flight.is_char_boundary(end))
+                .ok_or_else(bad)?;
+            i = end;
+            continue;
+        }
+        out.push_str(flight.get(i..line_end).ok_or_else(bad)?);
+        out.push('\n');
+        i = line_end + 1;
+    }
+    Ok(out)
+}
+
 /// Scan string tokens and balanced braces, then parse only anchored objects.
 /// Flight records need not together form one JSON value. Braces/anchors inside
 /// JSON strings are never treated as structure; all located values use serde.
@@ -126,7 +168,7 @@ fn objects(text: &str) -> Result<[Value; 3], Failure> {
 
 fn nodes(doc: &Document, native: &str) -> Result<[Value; 3], Failure> {
     classify(doc, &[("challenge", super::cses::markers::CHALLENGE)])?;
-    let nodes = objects(&flight(doc)?)?;
+    let nodes = objects(&json_rows(&flight(doc)?)?)?;
     if nodes[0]["number"].as_u64() != native.parse::<u64>().ok() {
         return Err(fail("unrecognized", "markers"));
     }
@@ -198,6 +240,16 @@ fn examples(value: &Value) -> Result<Vec<[String; 2]>, Failure> {
     Ok(pairs)
 }
 
+/// Flight escapes a string that starts with `$` as `$$`; any other leading `$`
+/// is a reference to another row, not the value itself.
+fn flight_string(text: &str) -> Option<&str> {
+    match text.strip_prefix('$') {
+        Some(rest) if rest.starts_with('$') => Some(rest),
+        Some(_) => None,
+        None => Some(text),
+    }
+}
+
 struct Sample<'a>(&'a str);
 impl Policy for Sample<'_> {
     fn redirect(&self, url: &Url) -> Result<(), Failure> {
@@ -237,13 +289,12 @@ pub(crate) async fn fetch(
         return Err(fail("unsupported", "kind"));
     }
     let mut warnings = Vec::new();
-    let title = collapse(data["title"].as_str().unwrap_or(""));
-    let title = if title.is_empty() || title.len() > 1024 {
+    let title = flight_string(data["title"].as_str().unwrap_or(""))
+        .map(collapse)
+        .filter(|title| !title.is_empty() && title.len() <= 1024);
+    if title.is_none() {
         warnings.push("title_unparsed".into());
-        None
-    } else {
-        Some(title)
-    };
+    }
     let time_ms = limit(&constraints["attr"]["cpu-limit-max"]);
     let memory_bytes = limit(&constraints["attr"]["memory-limit-max"]);
     if time_ms.is_none() {
@@ -342,6 +393,24 @@ mod tests {
             objects("{\"number\":73, broken}").unwrap_err().class,
             "parser_failure"
         );
+    }
+
+    #[test]
+    fn text_rows_are_skipped_and_flight_strings_unescaped() {
+        let payload = "an \"unmatched quote { and \u{3bb}";
+        let flight = format!(
+            "5:T{:x},{payload}6:{{\"type\":\"problem-examples\",\"children\":[]}}\n",
+            payload.len()
+        );
+        let rows = json_rows(&flight).unwrap();
+        assert!(!rows.contains("unmatched"));
+        assert!(rows.contains("problem-examples"));
+        assert!(json_rows("5:T99,short").is_err());
+        assert!(json_rows("5:T,x").is_err());
+        assert_eq!(json_rows("0:[1]\n1:{}").unwrap(), "0:[1]\n1:{}\n");
+        assert_eq!(flight_string("$$5 coins"), Some("$5 coins"));
+        assert_eq!(flight_string("$a"), None);
+        assert_eq!(flight_string("Two Digits"), Some("Two Digits"));
     }
 
     #[test]
