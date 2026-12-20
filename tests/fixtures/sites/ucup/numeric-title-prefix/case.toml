@@ -1,0 +1,20 @@
+adapter = "ucup"
+input = "https://contest.ucup.ac/contest/4937/problem/28900"
+selection = "problem"
+expect = {identity = "ucup:28900", url = "https://contest.ucup.ac/contest/4937/problem/28900", title = "#28900. Acrobats", kind = "batch", limits = {time_ms = 4000, memory_bytes = 1073741824}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "1 2\r\n", answer = "3"}, {input = "4 5\r", answer = "9\n"}]}
+
+[[exchange]]
+url = "https://contest.ucup.ac/contest/4937/problem/28900"
+conditional = false
+status = 200
+headers = []
+body = "body-0.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://contest.ucup.ac/download.php?type=problem&id=28900&contest_id=4937"
+conditional = false
+status = 200
+headers = []
+body = "body-1.bin"
+body_encoding = "identity"

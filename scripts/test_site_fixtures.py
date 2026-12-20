@@ -696,12 +696,50 @@ class UsacoFixtures(unittest.TestCase):
         self.assertIn(b'<span id="probtext-text" class="mathjax">', body)
         stub = (root / "not-found/body-0.html").read_bytes()
         self.assertIn(b"<br><script>window.location = 'index.php'</script>", stub)
-        self.assertNotIn(b'<script>', (root / "not-found-legacy/body-0.html").read_bytes())
+        legacy = (root / "not-found-legacy/body-0.html").read_bytes()
+        self.assertNotIn(b'<script>', legacy)
+        self.assertNotIn(b'<br>', legacy)
+
+    def test_unknown_stub_variants(self):
+        root = ROOT / "tests" / "fixtures" / "sites" / "usaco"
+        for name, failure, scripts, contents in [
+            ("not-found-legacy", "not_found", 0, 1),
+            ("unknown-two-scripts", "unrecognized", 2, 1),
+            ("unknown-script-before-navbar", "unrecognized", 1, 1),
+            ("duplicate-content", "unrecognized", 0, 2),
+        ]:
+            with self.subTest(case=name):
+                directory = root / name
+                record = fixtures.parse_toml((directory / "case.toml").read_bytes())
+                self.assertEqual(record["expect"],
+                                 dict(failure=failure, reason="" if failure == "not_found" else "markers"))
+                body = (directory / "body-0.html").read_bytes()
+                self.assertEqual(body.count(b'<script>'), scripts)
+                self.assertEqual(body.count(b'<div class="content">'), contents)
+                if name == "unknown-script-before-navbar":
+                    self.assertLess(body.index(b'<script>'), body.index(b'<div class="navbar">'))
+
+    def test_statement_layout_expectations(self):
+        root = ROOT / "tests" / "fixtures" / "sites" / "usaco"
+        ordinary = fixtures.parse_toml((root / "ordinary/case.toml").read_bytes())["expect"]
+        for name, boundary in [
+            ("nested-statement", b'</h2><div align="left" class="problem-text"'),
+            ("different-parents", b'</h2></div></section><main><div align="left" class="problem-text"'),
+            ("outside-statement", b'</h2></div><p>Problem details follow.</p><div align="left"'),
+        ]:
+            with self.subTest(case=name):
+                record = fixtures.parse_toml((root / name / "case.toml").read_bytes())
+                self.assertEqual(record["expect"], ordinary)
+                self.assertIn(boundary, (root / name / "body-0.html").read_bytes())
+        record = fixtures.parse_toml((root / "statement-before-panel/case.toml").read_bytes())
+        self.assertEqual(record["expect"], dict(failure="unrecognized", reason="markers"))
+        body = (root / "statement-before-panel/body-0.html").read_bytes()
+        self.assertLess(body.index(b'class="problem-text"'), body.index(b'class="panel"'))
 
     def test_records_and_exact_sample_bytes(self):
         root = ROOT / "tests" / "fixtures" / "sites" / "usaco"
         cases = sorted(root.glob("*/case.toml"))
-        self.assertGreaterEqual(len(cases), 65)
+        self.assertGreaterEqual(len(cases), 74)
         for path in cases:
             with self.subTest(case=path.parent.name):
                 record = fixtures.parse_toml(path.read_bytes())

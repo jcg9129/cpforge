@@ -112,6 +112,7 @@ def main():
         ("multi-letter-title-prefix", "AB. Acrobats", "AB. Acrobats"),
         ("long-title-prefix", "A1234. Acrobats", "A1234. Acrobats"),
         ("missing-space-title", "B.Acrobats", "B.Acrobats"),
+        ("empty-title-prefix", ". Acrobats", ". Acrobats"),
         ("empty-prefix-name", " B. ", "B."),
         ("empty-title", " ", None),
         ("long-title", "x" * 1025, None),

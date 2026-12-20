@@ -32,7 +32,7 @@ class UcupFixtures(unittest.TestCase):
             pairs = [(p["input"], p["answer"]) for p in record["expect"].get("samples", [])]
             self.assertEqual(len(pairs), len(set(pairs)))
             count += 1
-        self.assertGreaterEqual(count, 60)
+        self.assertGreaterEqual(count, 91)
 
     def test_direct_and_redirect_mixed_archives_preserve_raw_bytes(self):
         for name, index in [("ordinary", 1), ("redirect", 2)]:
@@ -63,6 +63,47 @@ class UcupFixtures(unittest.TestCase):
         self.assertEqual([re.findall(r'<th>(.*?)</th>', table) for table in tables],
                          [["#", "Problem"], ["Title", "Content", "Time"],
                           ["Asker", "When", "Questions"]])
+
+    def test_problem_title_prefix_expectations(self):
+        records = {directory.name: record for directory, record in self.records()}
+        for name, title in [
+            ("ordinary", "Acrobats"),
+            ("matching-title-prefix", "Acrobats"),
+            ("title-from-header", "Acrobats"),
+            ("unprefixed-title", "Acrobats"),
+            ("collapsed-title", "Acrobats"),
+            ("numeric-title-prefix", "#28900. Acrobats"),
+            ("invalid-title-prefix", "b. Acrobats"),
+            ("multi-letter-title-prefix", "AB. Acrobats"),
+            ("long-title-prefix", "A1234. Acrobats"),
+            ("missing-space-title", "B.Acrobats"),
+            ("empty-title-prefix", ". Acrobats"),
+            ("empty-prefix-name", "B."),
+            ("empty-title", None),
+            ("long-title", None),
+        ]:
+            with self.subTest(case=name):
+                expected = records[name]["expect"]
+                self.assertEqual(expected.get("title"), title)
+                self.assertEqual(expected["availability"]["title"], title is not None)
+                self.assertEqual(expected["warnings"], [] if title is not None else ["title_unparsed"])
+                self.assertEqual(len(records[name]["exchange"]), 2)
+
+    def test_header_rejections_and_dashboard_table_selection(self):
+        records = {directory.name: record for directory, record in self.records()}
+        for name in [
+            "missing-page-header", "missing-centered-title", "centered-title-outside-header",
+            "duplicate-centered-title", "duplicate-page-header", "old-page-header",
+            "contest-missing-table", "contest-duplicate-table", "contest-wrong-headers",
+            "contest-reversed-headers", "contest-extra-header", "contest-missing-thead",
+        ]:
+            with self.subTest(case=name):
+                self.assertEqual(records[name]["expect"], dict(failure="unrecognized", reason="markers"))
+                self.assertEqual(len(records[name]["exchange"]), 1)
+        for name in ["contest-other-tables", "contest-collapsed-headers"]:
+            with self.subTest(case=name):
+                self.assertEqual(records[name]["expect"], records["contest"]["expect"])
+                self.assertEqual(len(records[name]["exchange"]), 1)
 
     def test_checked_in_corpus_is_reproducible(self):
         original = fixtures.ROOT
