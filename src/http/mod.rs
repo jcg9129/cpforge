@@ -51,6 +51,15 @@ impl Failure {
     pub(crate) fn cancelled() -> Self {
         Self::classified("cancelled")
     }
+    /// Human context for a problem failure; machine class/reason stay unchanged.
+    pub(crate) fn for_problem(&self, identity: &str) -> String {
+        let mut message = self.to_string();
+        if self.class == "unsupported" && self.reason == "no_parser" {
+            let site = identity.split_once(':').map_or(identity, |(site, _)| site);
+            message.push_str(&format!(" (cpf cannot read {site} pages yet)"));
+        }
+        message
+    }
     pub fn into_error(self) -> crate::error::Error {
         let mut message = self.to_string();
         if self.class == "unsupported" && self.reason == "collection" {

@@ -57,6 +57,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     if !matches!(url.scheme(), "http" | "https") || url.port().is_some() {
         return Err(fail("unsupported", "url"));
     }
+    if let Some(resolved) = super::recognized::resolve(&url) {
+        return resolved;
+    }
     if matches!(
         url.host_str(),
         Some("onlinejudge.u-aizu.ac.jp" | "judge.u-aizu.ac.jp")
@@ -93,7 +96,17 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     if url.host_str() == Some("codeforces.com") {
         return codeforces::resolve(&parts);
     }
-    if url.host_str() == Some("open.kattis.com") {
+    if url
+        .host_str()
+        .and_then(|host| host.strip_suffix(".kattis.com"))
+        .is_some_and(|instance| {
+            (1..=63).contains(&instance.len())
+                && instance.as_bytes()[0].is_ascii_alphanumeric()
+                && instance
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+    {
         return kattis::resolve(&parts);
     }
     if url.host_str() == Some("yukicoder.me") {
@@ -376,6 +389,9 @@ pub(crate) enum Page<'a> {
 }
 impl Page<'_> {
     fn host(&self) -> Host {
+        debug_assert!(
+            !matches!(self, Self::Problem(p) if super::recognized::no_parser(&p.identity))
+        );
         match self {
             Self::Problem(p) if p.identity.site().as_str() == "cses" => Host::Cses,
             Self::Contest(c) if c.identity.starts_with("cses:") => Host::Cses,
@@ -566,6 +582,9 @@ pub async fn fetch_problem(
     language: atcoder::Language,
     cancel: &CancelToken,
 ) -> Result<Fetched<Box<ParsedProblem>>, Failure> {
+    if super::recognized::no_parser(&reference.identity) {
+        return Err(fail("unsupported", "no_parser"));
+    }
     if reference.identity.site().as_str() == "ojuz" {
         return super::ojuz::fetch(http, reference, cancel).await;
     }

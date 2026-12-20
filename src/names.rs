@@ -331,6 +331,49 @@ impl FromStr for Site {
     }
 }
 
+/// Remote sites with an explicit native identity grammar, in adapter order.
+pub(crate) const SITES: &[&str] = &[
+    "atcoder",
+    "cses",
+    "codeforces",
+    "kattis",
+    "yukicoder",
+    "dmoj",
+    "timus",
+    "librarychecker",
+    "projecteuler",
+    "qoj",
+    "ucup",
+    "uoj",
+    "usaco",
+    "aoj",
+    "loj",
+    "luogu",
+    "szkopul",
+    "boj",
+    "spoj",
+    "eolymp",
+    "ojuz",
+    "codechef",
+    "hackerrank",
+    "hackerearth",
+    "csacademy",
+    "hackercup",
+    "codejam",
+    "kickstart",
+    "hdu",
+    "poj",
+    "vnoj",
+    "tioj",
+    "zerojudge",
+    "acmp",
+    "informatics",
+    "algotester",
+    "lightoj",
+    "uva",
+    "livearchive",
+];
+
 /// A remote problem identity. Its directory is derived without sanitising.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RemoteIdentity {
@@ -372,11 +415,11 @@ impl RemoteIdentity {
                 ),
             ),
             "codeforces" => (
-                "([1-9][0-9]{0,5}|gym[1-9][0-9]{5,6})(-[a-z][a-z0-9]{0,3})?",
+                "([1-9][0-9]{0,5}|gym[1-9][0-9]{5,6}|edu[1-9][0-9]{5,6})(-[a-z][a-z0-9]{0,3})?",
                 native.split_once('-').map_or_else(
-                    || codeforces_contest_native(native),
+                    || codeforces_problem_contest_native(native),
                     |(contest, label)| {
-                        codeforces_contest_native(contest)
+                        codeforces_problem_contest_native(contest)
                             && (1..=4).contains(&label.len())
                             && label.as_bytes()[0].is_ascii_lowercase()
                             && label
@@ -459,6 +502,75 @@ impl RemoteIdentity {
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
             ),
+            "codechef" => (
+                "[A-Z0-9_]{1,30}",
+                (1..=30).contains(&native.len())
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'),
+            ),
+            "hackerrank" => (
+                "one or two [a-z0-9][a-z0-9-]{0,52} parts",
+                native_parts(native, 53, 1, 2, false),
+            ),
+            "hackerearth" => (
+                "one or two [a-z0-9][a-z0-9-]{0,51} parts",
+                native_parts(native, 52, 1, 2, false),
+            ),
+            "csacademy" => (
+                "[A-Za-z0-9][A-Za-z0-9_-]{0,40}.[A-Za-z0-9][A-Za-z0-9_-]{0,40}",
+                native_parts(native, 41, 2, 2, true),
+            ),
+            "hackercup" => ("20[0-9]{2}.[a-z0-9][a-z0-9-]{0,30}.[a-z][a-z0-9]{0,3}", {
+                let parts: Vec<_> = native.split('.').collect();
+                matches!(parts.as_slice(), [year, round, label]
+                    if year.len() == 4 && year.starts_with("20") && year.bytes().all(|b| b.is_ascii_digit())
+                    && native_part(round, 31, false)
+                    && (1..=4).contains(&label.len()) && label.as_bytes()[0].is_ascii_lowercase()
+                    && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+            }),
+            "codejam" => ("[0-9a-f]{16}.[0-9a-f]{16}", google_native(native)),
+            "kickstart" => ("[0-9a-f]{16}.[0-9a-f]{16}", google_native(native)),
+            "hdu" => (
+                "[1-9][0-9]{3,5}",
+                (4..=6).contains(&native.len()) && cses_contest_native(native),
+            ),
+            "poj" => (
+                "[1-9][0-9]{3,4}",
+                (4..=5).contains(&native.len()) && cses_contest_native(native),
+            ),
+            "vnoj" => (
+                "[a-z0-9_]{1,32}",
+                (1..=32).contains(&native.len())
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+            ),
+            "tioj" => (
+                "[1-9][0-9]{0,5}",
+                native.len() <= 6 && cses_contest_native(native),
+            ),
+            "zerojudge" => (
+                "[a-z][0-9]{3,4}",
+                (4..=5).contains(&native.len())
+                    && native.as_bytes()[0].is_ascii_lowercase()
+                    && native.as_bytes()[1..].iter().all(u8::is_ascii_digit),
+            ),
+            "acmp" => (
+                "[1-9][0-9]{0,4}",
+                native.len() <= 5 && cses_contest_native(native),
+            ),
+            "informatics" => ("[1-9][0-9]{0,6}", cses_contest_native(native)),
+            "algotester" => ("[1-9][0-9]{0,6}", cses_contest_native(native)),
+            "lightoj" => ("[a-z0-9][a-z0-9-]{0,55}", native_part(native, 56, false)),
+            "uva" => (
+                "[1-9][0-9]{0,5}",
+                native.len() <= 6 && cses_contest_native(native),
+            ),
+            "livearchive" => (
+                "[1-9][0-9]{0,5}",
+                native.len() <= 6 && cses_contest_native(native),
+            ),
             "local" => return Err(IdentityError::LocalNotRemote),
             // No native-id grammar is defined for another site. Do not infer
             // one from the directory grammar or accept an unvalidated identity.
@@ -504,6 +616,40 @@ impl FromStr for RemoteIdentity {
     fn from_str(identity: &str) -> Result<Self, Self::Err> {
         Self::parse(identity)
     }
+}
+
+fn native_part(part: &str, max: usize, mixed: bool) -> bool {
+    (1..=max).contains(&part.len())
+        && part.as_bytes()[0].is_ascii_alphanumeric()
+        && part.bytes().all(|b| {
+            b.is_ascii_digit()
+                || b.is_ascii_lowercase()
+                || b == b'-'
+                || (mixed && (b.is_ascii_uppercase() || b == b'_'))
+        })
+}
+
+fn native_parts(native: &str, max: usize, min_parts: usize, max_parts: usize, mixed: bool) -> bool {
+    let parts: Vec<_> = native.split('.').collect();
+    (min_parts..=max_parts).contains(&parts.len())
+        && parts.iter().all(|p| native_part(p, max, mixed))
+}
+
+fn google_native(native: &str) -> bool {
+    native.split_once('.').is_some_and(|(r, p)| {
+        [r, p].iter().all(|s| {
+            s.len() == 16
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    })
+}
+
+fn codeforces_problem_contest_native(native: &str) -> bool {
+    codeforces_contest_native(native)
+        || native
+            .strip_prefix("edu")
+            .is_some_and(|n| (6..=7).contains(&n.len()) && cses_contest_native(n))
 }
 
 /// The numbered CSES contest and problemset-id grammar.

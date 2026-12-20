@@ -324,7 +324,11 @@ fn human(root: &Path, outcome: &fetch::SelectionOutcome) {
     for problem in &outcome.problems {
         crate::stderrln!("{}: {}", problem.identity, problem.storage.outcome);
         if let Some(failure) = &problem.failure {
-            crate::stderrln!("  {}", failure.clone().into_error());
+            if failure.class == "unsupported" && failure.reason == "no_parser" {
+                crate::stderrln!("  {}", failure.for_problem(&problem.identity));
+            } else {
+                crate::stderrln!("  {}", failure.clone().into_error());
+            }
         }
         match problem.placeholder {
             Some(fetch::PlaceholderState::Created) => {

@@ -280,7 +280,11 @@ pub async fn selection(
                 members: out.members,
                 label: selected[i].label.clone(),
                 identity: p.identity.clone(),
-                reason: p.failure.as_ref().expect("eligible failure").to_string(),
+                reason: p
+                    .failure
+                    .as_ref()
+                    .expect("eligible failure")
+                    .for_problem(&p.identity),
                 not_found: p.failure.as_ref().is_some_and(|f| f.class == "not_found"),
             })
             .collect();

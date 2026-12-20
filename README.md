@@ -29,7 +29,7 @@ Early development. The following commands are implemented:
   `stress ls`, and [bounded size-guided shrinking](docs/commands.md#stress-testing).
 - Fetching: AtCoder problems and contests, CSES problemset tasks, sections
   and public numbered contests, Codeforces public HTML problems, contests
-  and gyms, Kattis (`open.kattis.com` problems from statement HTML),
+  and gyms, Kattis (public problems, contest problem and instance aliases; statement HTML),
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
@@ -52,6 +52,10 @@ Early development. The following commands are implemented:
   output and history. Library Checker also downloads `checker.cpp` and
   prints a `[check]` snippet to paste; supply `testlib.h` yourself.
   Request spacing and cooldowns are shared across `cpf` processes.
+- Recognised (no parser yet): CodeChef, HackerRank, HackerEarth, CSAcademy,
+  Hacker Cup, Code Jam, Kick Start, HDU, POJ, VNOJ, TIOJ, ZeroJudge, ACMP,
+  Informatics, Algotester, LightOJ, UVa, Live Archive and Codeforces EDU.
+  Fetch creates a placeholder after flag or terminal approval, with zero requests.
 - Organisation: `ls`, `ls --contests`, `ls --archived`, workspace and
   archive `search` with `--root`, `tag`, `untag`, `mark`, `notes`, and
   `status` with filters.

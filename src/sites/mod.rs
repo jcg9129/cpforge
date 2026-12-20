@@ -20,6 +20,7 @@ pub mod luogu;
 pub mod ojuz;
 pub mod projecteuler;
 pub mod qoj;
+pub(crate) mod recognized;
 mod sample;
 pub mod spoj;
 pub mod szkopul;

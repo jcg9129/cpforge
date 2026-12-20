@@ -409,6 +409,9 @@ pub struct FetchArgs {
     /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus,
     /// librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu,
     /// szkopul, boj, spoj, eolymp, ojuz.
+    /// Recognised without a parser: codechef, hackerrank, hackerearth, csacademy,
+    /// hackercup, codejam, kickstart, hdu, poj, vnoj, tioj, zerojudge, acmp,
+    /// informatics, algotester, lightoj, uva, livearchive, and Codeforces EDU.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     /// Show fetch history without locking or networking
@@ -1247,31 +1250,10 @@ mod tests {
         ] {
             assert_eq!(fetch_selection(value), expected, "{value}");
         }
-        for value in [
-            "local",
-            "atcoder",
-            "cses",
-            "codeforces",
-            "kattis",
-            "yukicoder",
-            "dmoj",
-            "timus",
-            "librarychecker",
-            "projecteuler",
-            "qoj",
-            "ucup",
-            "uoj",
-            "usaco",
-            "aoj",
-            "loj",
-            "luogu",
-            "szkopul",
-            "boj",
-            "spoj",
-            "eolymp",
-            "ojuz",
-            "a-1",
-        ] {
+        for value in ["local", "a-1"]
+            .into_iter()
+            .chain(crate::names::SITES.iter().copied())
+        {
             assert!(site_name(value).is_ok(), "{value}");
         }
         for value in ["", "AtCoder", "1a", "a_b"] {

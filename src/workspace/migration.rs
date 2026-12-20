@@ -514,30 +514,7 @@ fn complete(guard: &WorkspaceGuard<'_>, journal: &Path, plan: &Plan) -> Result<(
     }
     if plan.to == Layout::Flat {
         for tree in ["problems", "contests"] {
-            for name in [
-                "local",
-                "atcoder",
-                "cses",
-                "codeforces",
-                "kattis",
-                "yukicoder",
-                "dmoj",
-                "timus",
-                "librarychecker",
-                "projecteuler",
-                "qoj",
-                "ucup",
-                "uoj",
-                "usaco",
-                "aoj",
-                "loj",
-                "luogu",
-                "szkopul",
-                "boj",
-                "spoj",
-                "eolymp",
-                "ojuz",
-            ] {
+            for name in std::iter::once("local").chain(crate::names::SITES.iter().copied()) {
                 let path = guard.check_path(Path::new(tree).join(name))?;
                 if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !storage::is_link(&m))
                     && list(root, &path)?.is_empty()

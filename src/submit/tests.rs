@@ -478,3 +478,35 @@ fn ojuz_submit_preserves_validated_case_sensitive_identity() {
         assert_eq!(submit_url(&format!("ojuz:{id}"), None), None);
     }
 }
+
+#[test]
+fn recognised_sites_and_edu_have_no_submit_url() {
+    for identity in [
+        "codechef:FLOW001",
+        "hackerrank:a",
+        "hackerearth:a",
+        "csacademy:archive.a",
+        "hackercup:2025.round-1.a",
+        "codejam:0000000000000000.0000000000000000",
+        "kickstart:0000000000000000.0000000000000000",
+        "hdu:1000",
+        "poj:1000",
+        "vnoj:a",
+        "tioj:1",
+        "zerojudge:a001",
+        "acmp:1",
+        "informatics:1",
+        "algotester:1",
+        "lightoj:a",
+        "uva:1",
+        "livearchive:1",
+        "codeforces:edu279653-a",
+    ] {
+        assert!(crate::names::RemoteIdentity::parse(identity).is_ok());
+        assert_eq!(
+            submit_url(identity, Some("https://example.com")),
+            None,
+            "{identity}"
+        );
+    }
+}

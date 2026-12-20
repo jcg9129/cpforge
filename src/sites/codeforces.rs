@@ -65,6 +65,60 @@ pub(crate) fn contest_path(native: &str) -> String {
 }
 
 pub(crate) fn resolve(parts: &[&str]) -> Result<Resolved, Failure> {
+    if parts.get(1) == Some(&"edu") {
+        let decimal = |s: &str| (1..=6).contains(&s.len()) && crate::names::cses_contest_native(s);
+        match parts {
+            [
+                "",
+                "edu",
+                "course",
+                course,
+                "lesson",
+                lesson,
+                step,
+                "practice",
+                "contest",
+                cid,
+                "problem",
+                label,
+            ] if [course, lesson, step].iter().all(|s| decimal(s))
+                && (6..=7).contains(&cid.len())
+                && crate::names::cses_contest_native(cid)
+                && valid_label(label) =>
+            {
+                let identity = RemoteIdentity::parse(&format!(
+                    "codeforces:edu{cid}-{}",
+                    label.to_ascii_lowercase()
+                ))
+                .map_err(|_| fail("unsupported", "url"))?;
+                return Ok(Resolved::Problem(ProblemRef {
+                    identity,
+                    url: format!(
+                        "https://codeforces.com/edu/course/{course}/lesson/{lesson}/{step}/practice/contest/{cid}/problem/{label}"
+                    ),
+                    contest: None,
+                }));
+            }
+            [
+                "",
+                "edu",
+                "course",
+                course,
+                "lesson",
+                lesson,
+                step,
+                "practice",
+                "contest",
+                cid,
+            ] if [course, lesson, step].iter().all(|s| decimal(s))
+                && (6..=7).contains(&cid.len())
+                && crate::names::cses_contest_native(cid) =>
+            {
+                return Err(fail("unsupported", "contest_no_parser"));
+            }
+            _ => return Err(fail("unsupported", "url")),
+        }
+    }
     let (native, label) = match parts {
         ["", "contest", c] => ((*c).to_owned(), None),
         ["", "gym", g] => (format!("gym{g}"), None),

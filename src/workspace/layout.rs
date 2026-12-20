@@ -123,59 +123,13 @@ pub(crate) fn display_relative(path: &Path) -> String {
 }
 
 pub(crate) fn group(name: &str) -> bool {
-    matches!(
-        name,
-        "local"
-            | "atcoder"
-            | "cses"
-            | "codeforces"
-            | "kattis"
-            | "yukicoder"
-            | "dmoj"
-            | "timus"
-            | "librarychecker"
-            | "projecteuler"
-            | "qoj"
-            | "ucup"
-            | "uoj"
-            | "usaco"
-            | "aoj"
-            | "loj"
-            | "luogu"
-            | "szkopul"
-            | "boj"
-            | "spoj"
-            | "eolymp"
-            | "ojuz"
-    )
+    name == "local" || crate::names::SITES.contains(&name)
 }
 
 /// Interpret a bare remote key as readers have always done. Explicit local
 /// references retain their identity even if their name resembles a remote key.
 pub(crate) fn key_identity(key: &str) -> Result<ProblemIdentity, String> {
-    for site in [
-        "atcoder",
-        "cses",
-        "codeforces",
-        "kattis",
-        "yukicoder",
-        "dmoj",
-        "timus",
-        "librarychecker",
-        "projecteuler",
-        "qoj",
-        "ucup",
-        "uoj",
-        "usaco",
-        "aoj",
-        "loj",
-        "luogu",
-        "szkopul",
-        "boj",
-        "spoj",
-        "eolymp",
-        "ojuz",
-    ] {
+    for &site in crate::names::SITES {
         if let Some(native) = key.strip_prefix(site).and_then(|s| s.strip_prefix('-')) {
             if let Ok(identity) = ProblemIdentity::parse(&format!("{site}:{native}")) {
                 return Ok(identity);

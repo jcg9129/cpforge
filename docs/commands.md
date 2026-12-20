@@ -1006,6 +1006,22 @@ login or cookies and uses HTTPS `GET`, except LibreOJ’s read-only public
 contract (requests, permit, cache, adapters) and storage contract §5.8
 (what is written).
 
+Recognised (no parser yet): CodeChef, HackerRank, HackerEarth, CSAcademy,
+Hacker Cup, Code Jam, Kick Start, HDU, POJ, VNOJ, TIOJ, ZeroJudge, ACMP,
+Informatics, Algotester, LightOJ, UVa and Live Archive, plus Codeforces EDU.
+Their problem URLs resolve to ordinary identities (sites §8.26), but fetching
+fails before HTTP as `unsupported: no_parser (cpf cannot read <site> pages yet)`,
+including offline. A new problem is created as a placeholder after approval
+with `--create-on-failure` or the terminal prompt (exit 9); otherwise exit 12
+with a hint. Existing placeholders remain unchanged on `cpf fetch .` (exit 12).
+Recognised contest/round/list URLs give `unsupported: contest_no_parser`
+without requests, writes or prompts. Submit prints no URL for these identities.
+
+Kattis contest problem URLs and one-label instance hosts also resolve to the
+ordinary Kattis identity and fetch from `https://open.kattis.com/problems/<id>`.
+Kattis contest lists give `contest_no_parser`; a task not public on open fails
+`not_found` and is eligible for an approved placeholder.
+
 **What is fetched.** `<url>` is resolved without a request (sites contract
 §8.4, §8.5, §8.7–§8.21):
 
@@ -1226,8 +1242,9 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 - a CSES problemset task URL with `--all-in-section`: every task of its problemset
   section, without a contest record.
 
-`http` URLs are normalized to HTTPS; trailing `/`, query and fragment are
-dropped, except for the identity queries of Timus, USACO and Szkopuł: validate them first
+`http` URLs are normalized to HTTPS (POJ canonical URLs use HTTP); trailing `/`, query and fragment are
+dropped, except for the identity queries of recognised sites (sites §8.26),
+Timus, USACO and Szkopuł: validate them first
 and keep canonical `?space=1&num=<n>`, `?page=viewproblem2&cpid=<n>`
 or Szkopuł's `/site/?key=statement`
 (§8.12, §8.18 and §8.20 of the sites contract). USACO requires the exact `/index.php` path. CSES `/problemset/view/<n>` URLs also select a task. Collections

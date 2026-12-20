@@ -4,7 +4,8 @@ Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
 response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, Library Checker and Project Euler adapters,
-bulk selections and the fixture corpus with its private delivery. It ends
+recognised sites without parsers (§8.26), bulk selections and the fixture
+corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
 
@@ -642,12 +643,14 @@ answer, published unchanged by fetch and read unchanged by comparators
   pure, no request; it normalizes the URL and derives the identity
   (storage §2.1) from the URL only, never from page text. Most adapters drop
   the query; Timus (§8.12), USACO (§8.18) and Szkopuł (§8.20) validate their queries before normalization and keep
-  the canonical identity query in requests, cache keys and provenance.
+  the canonical identity query in requests, cache keys and provenance. Recognised
+  query-based sites (§8.26) likewise resolve the raw query, without requests.
 - `fetch_problem(ProblemRef) → Problem(parsed problem) | failure`;
   `fetch_contest(ContestRef) → Contest{identity, url, title?, members} |
   failure` (AtCoder, CSES, Codeforces, yukicoder and Universal Cup); `fetch_section(SectionRef) → ProblemSet{site,
   section, members} | failure` (CSES). The shapes are those of storage
-  §5.8.1.
+  §5.8.1. Recognised sites without a parser (§8.26), including Codeforces EDU,
+  fail `fetch_problem` before any request, permit, cache lookup or budget use.
 - Every result carries **provenance** (`url`, `final_url`, `fetched_at`,
   `status`, `body_sha256`, `from_cache`), **warnings** (§8.2) and
   **availability** of `title`, `kind`, `limits.time_ms`,
@@ -655,7 +658,8 @@ answer, published unchanged by fetch and read unchanged by comparators
   gives a warning; it never fails the fetch, except required REST metadata
   members (§8.10 and §8.15). A field the site does not publish is
   unavailable without a warning. A `title` over 1024 bytes is unavailable.
-- `fetch_problem` issues exactly one logical request (the task page), except
+- `fetch_problem` for recognised sites without a parser (§8.26) issues no
+  requests. Otherwise it issues exactly one logical request (the task page), except
   Library Checker (§8.10), which uses 3 + 2N logical requests; QOJ
   (§8.14), which uses a page and, when linked, an attachments request
   (three wire requests including the single download redirect), UOJ
@@ -730,7 +734,7 @@ answer, published unchanged by fetch and read unchanged by comparators
 | `rate_limited` | §5 rows, or a persisted cooldown over 60 s (§4.3); carries `retry_at` | §5 |
 | `not_found` | `404`, `410`, the adapter's unknown-task document, or Codeforces redirect to `/` | no |
 | `not_available` | recognized not-available markers (contest not started, task not public) | no |
-| `unsupported` | URL form or task kind not supported, URL with userinfo, CSES collection, Codeforces file I/O (`file_io`) or gym attachment-only statement (`statement_attachment`), charset other than UTF-8 | no |
+| `unsupported` | URL form or task kind not supported, URL with userinfo, CSES collection, Codeforces file I/O (`file_io`) or gym attachment-only statement (`statement_attachment`), charset other than UTF-8; recognised problem without a parser (`no_parser`), recognised contest/list (`contest_no_parser`), or derived key over 64 bytes (`identity_too_long`) | no |
 | `unrecognized` | a `200` document that is not a recognized page and matches no other row; a redirect or cached `final_url` to another identity (`{redirect}`) | no |
 | `parser_failure` | recognized page with inconsistent content (pairing, duplicates, > 64 pairs, malformed UTF-8) | no |
 | `network` | transport, TLS, DNS, timeout, caps, encoding, redirect, protocol, status, proxy, permit, budget; carries `reason` | §5 |
@@ -914,10 +918,12 @@ answer, published unchanged by fetch and read unchanged by comparators
   `/problemset/problem/<c>/<L>` and `/contest/<c>/problem/<L>` select the
   same problem; `/gym/<g>/problem/<L>` selects a gym problem.
   `/contest/<c>` and `/gym/<g>` select contests. Everything else, including
-  problemset lists, `/contest/<c>/problems`, standings, blog, profile, edu,
-  group and acm pages, is `unsupported` with zero requests.
+  problemset lists, `/contest/<c>/problems`, standings, blog, profile,
+  group and acm pages, is `unsupported` with zero requests. EDU problem
+  URLs are recognised without a parser (§8.26); EDU practice contest lists
+  give `unsupported{contest_no_parser}` and other EDU paths `unsupported{url}`.
 - **Identity**: with `<l>` the lowercase label, problem native grammar is
-  `([1-9][0-9]{0,5}|gym[1-9][0-9]{5,6})-[a-z][a-z0-9]{0,3}`:
+  `([1-9][0-9]{0,5}|gym[1-9][0-9]{5,6}|edu[1-9][0-9]{5,6})-[a-z][a-z0-9]{0,3}`:
   `codeforces:1950-a`, `codeforces:1791-g1`, `codeforces:gym100001-a`.
   The key is `codeforces-<native>`; locations are `problems/<key>` (flat)
   or `problems/codeforces/<native>` (site). Canonical problem URLs are
@@ -929,7 +935,11 @@ answer, published unchanged by fetch and read unchanged by comparators
   `contests/` locations. Submit stage URLs are
   `https://codeforces.com/contest/<c>/submit/<L>` and
   `https://codeforces.com/gym/<g>/submit/<L>`.
-- **Problem recognition**: one logical request to the canonical URL.
+- **EDU**: `/edu/course/<course>/lesson/<lesson>/<step>/practice/contest/<cid>/problem/<L>`
+  gives `codeforces:edu<cid>-<l>` with the EDU canonical URL and
+  `unsupported{no_parser}` before any request. There is no submit URL.
+  Existing contest forms never accept an `edu` contest part (§8.26).
+- **Problem recognition**: one logical request to the canonical URL for public/gym problems.
   Require exactly one `div.problem-statement` and its child `div.header`;
   the header holds exactly one each of `div.title`, `div.time-limit`,
   `div.memory-limit`, `div.input-file`, `div.output-file`. Each property
@@ -983,20 +993,27 @@ answer, published unchanged by fetch and read unchanged by comparators
 
 ### 8.8 Kattis
 
-- **Access and host**: site token `kattis`, exact host `open.kattis.com`
-  only. `kattis.com` and every other Kattis instance are `unsupported`.
+- **Access and host**: site token `kattis`; accept `open.kattis.com` and
+  `<instance>.kattis.com`, where the instance is one DNS label matching
+  `[a-z0-9][a-z0-9-]{0,62}`. Canonical requests always go to `open.kattis.com`;
+  bare `kattis.com` is unsupported.
   Public HTML only, login path prefix `/login`, courtesy spacing 2 s and
   concurrency 1 through the shared dispatcher, permit, cache and budgets.
   Challenge classification uses the shared Cloudflare table of §8.7 and
   shared `403` / `cf-mitigated: challenge` rules. Apply §8.2 classification
   order; `404` is `not_found`, login redirects are `auth_required`, and
   redirects to another problem are `unrecognized{redirect}` before following.
-- **URLs and identity**: only `/problems/<id>`, where `<id>` matches
+- **URLs and identity**: `/problems/<id>` or `/contests/<c>/problems/<id>`
+  on any accepted Kattis host, where `<id>` matches
   `[a-z0-9]{1,56}` exactly as written (longer ids exceed the key bound; real ids are short); uppercase is unsupported. Normalize
   HTTP to HTTPS, drop trailing slash, query and fragment. Canonical URL
   `https://open.kattis.com/problems/<id>`, identity `kattis:<id>`, key
   `kattis-<id>`, site location `problems/kattis/<id>` (flat `problems/<key>`).
-  All other paths, including `/contests/...`, `/problems/<id>/file/...`,
+  Problems share one site-wide namespace. A problem not public on open
+  fails `not_found` and is placeholder-eligible under storage §5.8.15.
+  `/contests/<c>` and `/contests/<c>/problems` give
+  `unsupported{contest_no_parser}` before any request.
+  All other paths, including `/problems/<id>/file/...`,
   statistics, problem lists, submissions and users, are `unsupported` with
   zero requests. There are no Kattis contests, sections or bulk selection;
   `ContestIdentity` refuses `kattis`. The submit stage prints no URL.
@@ -1975,6 +1992,81 @@ answer, published unchanged by fetch and read unchanged by comparators
   reproducible using `scripts/ojuz_fixtures.py`; protected with `-text`.
   Real-page excerpts remain pending.
 
+### 8.26 Recognised sites without a parser
+
+A recognised site has URL recognition and an identity grammar, but no parser.
+`resolve` returns an ordinary `ProblemRef` for the problem forms below.
+`fetch_problem` immediately returns `unsupported{no_parser}`, before any request,
+permit, cache lookup or budget use. Offline has the same result, never
+`offline_miss`. Human failure output and the terminal prompt render
+`unsupported: no_parser (cpf cannot read <site> pages yet)`; the machine reason
+remains `no_parser`. There are no submit URLs for these sites or Codeforces EDU.
+
+A failed first fetch is eligible for the existing placeholder machinery
+(storage §5.8.15): `--create-on-failure` or approved terminal prompt creates
+only the ordinary placeholder, records the canonical URL and exits 9. Without
+approval there is no problem directory, the hint line is printed and exit is 12.
+A later `cpf fetch .` fails the same way with exit 12 and preserves the existing
+problem's bytes: it is not eligible for another placeholder (P3).
+
+Contest, round and list forms in the table are refused by `resolve` as
+`unsupported{contest_no_parser}`: zero requests, no writes and no prompt, even
+with `--create-on-failure` (user decision 2026-12-20). Other paths on a recognised
+host give `unsupported{url}`. A grammatically valid identity whose derived key
+`<site>-<native>` exceeds 64 bytes gives `unsupported{identity_too_long}` at
+resolution. Composite natives join parts with `.`; parts may contain `-`.
+Natives never contain `..`, start with `.` or end with `.`.
+
+Hosts match exactly after URL lower-case normalization; both HTTP and HTTPS
+are accepted. Ignore one trailing `/`, fragments and queries, except named
+parameters of query-based forms. Read those parameters in any order, ignore
+unrelated parameters and refuse repeated identity parameters as `unsupported{url}`.
+The canonical URL is stored in `problem.toml`.
+
+| Site | Hosts | Problem forms → native | Canonical URL | Native grammar | Contest forms → `contest_no_parser` |
+|---|---|---|---|---|---|
+| `codechef` | `www.codechef.com`, `codechef.com` | `/problems/<CODE>`, `/<seg>/problems/<CODE>` (contest or language segment ignored) → upper-case `<CODE>` | `https://www.codechef.com/problems/<CODE>` | `[A-Z0-9_]{1,30}` | `/<CONTEST>`, `/<CONTEST>/problems`, where CONTEST is `[A-Z0-9_]{2,30}` with at least one digit |
+| `hackerrank` | `www.hackerrank.com`, `hackerrank.com` | `/challenges/<slug>[/problem]` → `<slug>`; `/contests/<c>/challenges/<slug>[/problem]` → `<c>.<slug>`, except `master` → `<slug>` | `https://www.hackerrank.com/challenges/<slug>/problem` or `https://www.hackerrank.com/contests/<c>/challenges/<slug>/problem` | one or two `[a-z0-9][a-z0-9-]{0,52}` parts | `/contests/<c>`, `/contests/<c>/challenges` |
+| `hackerearth` | `www.hackerearth.com`, `hackerearth.com` | `/practice/<…>/practice-problems/<k>/<slug>/`, `/problem/<k>/<slug>/` → `<slug>`; `/challenges/<type>/<contest>/<k>/<slug>/` → `<contest>.<slug>`; k is `algorithm` or `approximate` | `https://www.hackerearth.com/problem/<k>/<slug>/` or the challenge URL `https://www.hackerearth.com/challenges/<type>/<contest>/<k>/<slug>/` | one or two `[a-z0-9][a-z0-9-]{0,51}` parts | `/challenges/<type>/<contest>/`, `/challenge/<…>/problems/` |
+| `csacademy` | `csacademy.com` | `/contest/<c>/task/<t>[/statement\|/solution\|/discussion\|/statistics\|/submissions]` → `<c>.<t>` (`archive` is ordinary) | `https://csacademy.com/contest/<c>/task/<t>/` | two `[A-Za-z0-9][A-Za-z0-9_-]{0,40}` parts | `/contest/<c>/` |
+| `hackercup` | `www.facebook.com`, `facebook.com` | `/codingcompetitions/hacker-cup/<year>/<round>/problems/<letter>` → `<year>.<round>.<letter lower-case>` | `https://www.facebook.com/codingcompetitions/hacker-cup/<year>/<round>/problems/<LETTER>` (letter spelling as supplied) | `20[0-9]{2}\.[a-z0-9][a-z0-9-]{0,30}\.[a-z][a-z0-9]{0,3}` | `/codingcompetitions/hacker-cup/<year>/<round>`, `/codingcompetitions/hacker-cup/<year>`, `/codingcompetitions/hacker-cup` |
+| `codejam`, `kickstart` | `codingcompetitions.withgoogle.com` | `/<kind>/round/<r>/<p>` → site `<kind>`, lower-case `<r>.<p>` | `https://codingcompetitions.withgoogle.com/<kind>/round/<r>/<p>` | `[0-9a-f]{16}\.[0-9a-f]{16}` | `/<kind>/round/<r>`, `/<kind>/archive`, `/<kind>` |
+| `hdu` | `acm.hdu.edu.cn` | `/showproblem.php?pid=<n>` → `<n>` | `https://acm.hdu.edu.cn/showproblem.php?pid=<n>` | `[1-9][0-9]{3,5}` | `/contests/contest_showproblem.php?…`, `/contest/problem?…`, `/contests/contest_show.php?…`, `/contest/problems?…` (contest-local pid) |
+| `poj` | `poj.org`, `www.poj.org` | `/problem?id=<n>` → `<n>` | `http://poj.org/problem?id=<n>` | `[1-9][0-9]{3,4}` | `/showcontest?…`, `/problem?…` carrying `cid` |
+| `vnoj` | `oj.vnoi.info` | `/problem/<code>` → `<code>` | `https://oj.vnoi.info/problem/<code>` | `[a-z0-9_]{1,32}` | `/contest/<key>`, `/contest/<key>/…` |
+| `tioj` | `tioj.ck.tp.edu.tw` | `/problems/<n>` → `<n>` | `https://tioj.ck.tp.edu.tw/problems/<n>` | `[1-9][0-9]{0,5}` | `/contests/<n>`, `/contests/<n>/…` |
+| `zerojudge` | `zerojudge.tw` | `/ShowProblem?problemid=<id>` → lower-case `<id>` | `https://zerojudge.tw/ShowProblem?problemid=<id>` | `[a-z][0-9]{3,4}` | `/ShowContest?…`, `/ShowProblem` carrying `contestid` |
+| `acmp` | `acmp.ru`, `www.acmp.ru` | `/index.asp?main=task&id_task=<n>`, `/?main=task&id_task=<n>` (both required) → `<n>` | `https://acmp.ru/index.asp?main=task&id_task=<n>` | `[1-9][0-9]{0,4}` | none; `id_problem` forms give `unsupported{url}` |
+| `informatics` | `informatics.msk.ru` | `/mod/statements/view.php?…chapterid=<n>`, `/mod/statements/view3.php?…chapterid=<n>` → `<n>` (`id` ignored) | `https://informatics.msk.ru/mod/statements/view.php?chapterid=<n>` | `[1-9][0-9]{0,6}` | none |
+| `algotester` | `algotester.com` | `/ArchiveProblem/DisplayWithFile/<n>`, `/ArchiveProblem/DisplayWithEditor/<n>`, both optionally prefixed `/<ll>` (two lower-case letters) → `<n>` | `https://algotester.com/en/ArchiveProblem/DisplayWithFile/<n>` | `[1-9][0-9]{0,6}` | `/<ll>/Contest/…`, `/<ll>/ContestProblem/…` |
+| `lightoj` | `lightoj.com` | `/problem/<slug>` → `<slug>` | `https://lightoj.com/problem/<slug>` | `[a-z0-9][a-z0-9-]{0,55}` | `/contest/<c>`, `/contest/<c>/…`; contest slugs are not verified practice slugs |
+| `uva` | `onlinejudge.org`, `uva.onlinejudge.org` | `/index.php?…page=show_problem&problem=<n>` → internal `<n>` (`option`, `Itemid` ignored) | `https://onlinejudge.org/index.php?option=com_onlinejudge&Itemid=8&page=show_problem&problem=<n>` | `[1-9][0-9]{0,5}` | `/index.php?…page=show_contest…` |
+| `livearchive` | `icpcarchive.ecs.baylor.edu`, `livearchive.onlinejudge.org` | same query form as UVa → internal `<n>` | `https://icpcarchive.ecs.baylor.edu/index.php?option=com_onlinejudge&Itemid=8&page=show_problem&problem=<n>` | `[1-9][0-9]{0,5}` | as UVa |
+
+UVa and Live Archive PDF paths `/external/<v>/<n>.pdf` give `unsupported{url}`:
+they carry public problem numbers, a different identity space.
+
+**Extensions of existing sites.** Codeforces EDU accepts exactly
+`codeforces.com/edu/course/<course>/lesson/<lesson>/<step>/practice/contest/<cid>/problem/<X>`.
+The three course/lesson/step fields match `[1-9][0-9]{0,5}`; cid matches
+`[1-9][0-9]{5,6}` and labels follow §8.7 unchanged. Identity is
+`codeforces:edu<cid>-<x lower-case>`, for example `codeforces:edu279653-a`.
+Canonical URL is the supplied EDU path normalized to `https://codeforces.com`
+with query/fragment/trailing slash removed. Fetch gives `no_parser` before
+requests. The same path ending at `/practice/contest/<cid>` is a practice list
+and gives `contest_no_parser`; shorter EDU paths give `unsupported{url}`.
+The problem identity grammar admits an `edu[1-9][0-9]{5,6}` contest part, but
+`codeforces_contest_native` and existing `/contest/…` forms never accept it.
+There are no EDU contest identities or submit URLs.
+
+Kattis additionally accepts `/contests/<c>/problems/<id>` on `open.kattis.com`
+and `/problems/<id>` or `/contests/<c>/problems/<id>` on one-label
+`<instance>.kattis.com` (`[a-z0-9][a-z0-9-]{0,62}`). These give the ordinary
+`kattis:<id>` and canonical `https://open.kattis.com/problems/<id>`; the parser
+and grammar are unchanged. A task not public on open fails `not_found` and
+is placeholder-eligible. `/contests/<c>` and `/contests/<c>/problems` on any
+accepted host give `contest_no_parser`, with zero requests.
+
 ## 9. Fixtures
 
 ### 9.1 Tiers
@@ -2646,7 +2738,7 @@ counts, and replays every success from the offline cache.
 | SI-12.06 | one td, missing/two/extra pre, mismatched/repeated/gapped/zero numbers, extra row, header outside table | parser_failure{pairing} |
 | SI-12.07 | 64 and 65 tables | 64 accepted; pairing failure at 65 |
 | SI-12.08 | 404; login redirect; challenge title, every shared marker, 403/header; another problem redirect | not_found; auth_required; challenge with cooldown; unrecognized{redirect}; 1 request |
-| SI-12.09 | contests, files, statistics, lists, submissions/users, other hosts, uppercase and invalid ids | unsupported; 0 requests |
+| SI-12.09 | contest lists; files, statistics, lists, submissions/users, foreign hosts, uppercase and invalid ids | contest_no_parser for contest lists; unsupported otherwise; 0 requests |
 | SI-12.10 | names grammar, ContestIdentity refusal, layout mapping/inverse | stable keys, exact native grammar, no contests |
 | SI-12.11 | CLI replay fetch/cache, status/fsck, both layouts and migrations | exact published input/answer, 1 wire request, 0 offline requests |
 | SI-12.12 | submit stage | no URL |
@@ -3008,6 +3100,28 @@ The Library Checker checker tests continue to exercise the unchanged old format.
   third member is then requested, or refused by the cooldown, exactly as
   without the flag. The approval prompt (forced terminal) is printed once,
   after the third member and before membership.
+
+### 10.30 Recognised sites (C33)
+
+Pure table tests in `src/sites/recognized.rs` cover every §8.26 form, host
+alias, scheme, trailing slash, ignored query, parameter order and case rule;
+contest forms always give `contest_no_parser`. Invalid hosts/forms, missing or
+duplicate identity parameters, out-of-grammar ids, UVa/Live Archive PDF links,
+ACMP `id_problem`, unknown HackerEarth kinds and LightOJ contest problems are
+refused without requests. Tables exercise grammar boundaries, composite dots,
+exactly 64-byte keys versus `identity_too_long`, every new site's key inverse,
+`SITES` uniqueness/grammar coverage, Codeforces EDU and Kattis aliases.
+
+`tests/cli_fetch_recognized.rs` uses `http-test-hooks` with an empty replay
+(which fails on any request): unapproved first fetch exits 12 with a hint and
+`placeholder: "not_requested"`; flag/prompt approval creates the canonical
+placeholder, exits 9 and remains not fetched in status/ls, in both layouts.
+Prompt `n` declines, human/prompt text names `no_parser`, offline never gives
+`offline_miss`, refetching `.` exits 12 and preserves problem bytes, and
+contest refusal never prompts or writes. EDU creates `codeforces-edu279653-a`
+with zero requests. A Kattis instance fetch replays only an open.kattis.com
+page and commits `kattis:hello` normally. Recognised sites and EDU have no
+submit URL. No private fixtures are added for recognised sites.
 
 ## 11. Amendments to other documents
 

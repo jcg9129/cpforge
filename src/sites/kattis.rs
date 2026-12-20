@@ -48,8 +48,13 @@ pub mod markers {
 }
 
 pub(crate) fn resolve(parts: &[&str]) -> Result<Resolved, Failure> {
-    let ["", "problems", id] = parts else {
-        return Err(fail("unsupported", "url"));
+    let id = match parts {
+        ["", "problems", id] => *id,
+        ["", "contests", c, "problems", id] if !c.is_empty() => *id,
+        ["", "contests", c] | ["", "contests", c, "problems"] if !c.is_empty() => {
+            return Err(fail("unsupported", "contest_no_parser"));
+        }
+        _ => return Err(fail("unsupported", "url")),
     };
     let identity =
         RemoteIdentity::parse(&format!("kattis:{id}")).map_err(|_| fail("unsupported", "url"))?;

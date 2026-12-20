@@ -185,7 +185,7 @@ native error, never treated as success.
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
   numbered-contest ids with a lowercase task label. CSES contest native
   ids match `[1-9][0-9]{0,6}`. Codeforces problem native ids match
-  `([1-9][0-9]{0,5}|gym[1-9][0-9]{5,6})-[a-z][a-z0-9]{0,3}`;
+  `([1-9][0-9]{0,5}|gym[1-9][0-9]{5,6}|edu[1-9][0-9]{5,6})-[a-z][a-z0-9]{0,3}`;
   contest native ids match `[1-9][0-9]{0,5}|gym[1-9][0-9]{5,6}`.
   Kattis problem native ids match `[a-z0-9]{1,56}` (key and report path bounds, as AtCoder); no Kattis contests
   are supported. `kattis:pebbles` has key `kattis-pebbles` and site
@@ -254,6 +254,39 @@ native error, never treated as success.
   Library Checker problem natives match `[a-z0-9][a-z0-9_]{0,47}`;
   `librarychecker:<name>` has key `librarychecker-<name>` (at most 63 bytes)
   and site location `problems/librarychecker/<name>`. No contest grammar.
+
+  Recognised sites without parsers (sites §8.26) have these additional
+  problem native grammars; no contest identities are defined for them:
+
+  | Site | Native grammar |
+  |---|---|
+  | `codechef` | `[A-Z0-9_]{1,30}` |
+  | `hackerrank` | one or two `[a-z0-9][a-z0-9-]{0,52}` parts |
+  | `hackerearth` | one or two `[a-z0-9][a-z0-9-]{0,51}` parts |
+  | `csacademy` | two `[A-Za-z0-9][A-Za-z0-9_-]{0,40}` parts |
+  | `hackercup` | `20[0-9]{2}\.[a-z0-9][a-z0-9-]{0,30}\.[a-z][a-z0-9]{0,3}` |
+  | `codejam`, `kickstart` | `[0-9a-f]{16}\.[0-9a-f]{16}` |
+  | `hdu` | `[1-9][0-9]{3,5}` |
+  | `poj` | `[1-9][0-9]{3,4}` |
+  | `vnoj` | `[a-z0-9_]{1,32}` |
+  | `tioj` | `[1-9][0-9]{0,5}` |
+  | `zerojudge` | `[a-z][0-9]{3,4}` |
+  | `acmp` | `[1-9][0-9]{0,4}` |
+  | `informatics`, `algotester` | `[1-9][0-9]{0,6}` |
+  | `lightoj` | `[a-z0-9][a-z0-9-]{0,55}` |
+  | `uva`, `livearchive` | `[1-9][0-9]{0,5}` (internal id, not public number) |
+
+  Composite natives join parts with `.`; parts may contain `-`. Natives
+  never contain `..`, start with `.` or end with `.`. Every recognised key
+  `<site>-<native>` must be at most 64 bytes (resolve refuses a larger key
+  as `unsupported{identity_too_long}`); a native grammar alone does not
+  waive this bound. The canonical site name and native give ordinary
+  `problems/<site>/<native>` or `problems/<site>-<native>` locations and
+  inverse keys through the shared `names::SITES` table. Codeforces EDU uses
+  `codeforces:edu<cid>-<label>` and the same Codeforces locations, but no
+  contest identity. Kattis contest/instance aliases keep `kattis:<id>`.
+  These problem identities are eligible for approved first-fetch
+  placeholders (§5.8.15) even though their fetch fails before HTTP.
 
   For example `codeforces:1950-a` has key `codeforces-1950-a` and
   site location `problems/codeforces/1950-a`; `codeforces:gym100001`
@@ -3612,6 +3645,7 @@ Coverage assignment (command rows remain assigned to their implementing tasks):
 | Rows / transaction | Task coverage |
 |---|---|
 | atomic replace, shared-record edit, file and directory publication primitives; lock/recovery boundaries | C4b (covered by library helper subprocesses) |
+| recognised site grammars, key inverses, site grouping/migration and approved no-parser placeholders | C33; pure tables and `cli_fetch_recognized` empty-replay tests (sites §10.30) |
 | init, init job-seq (including primitive publication and lock/recovery boundaries) | C4c (covered) |
 | add directory + membership (including staging, publication, contest creation/edit and lock/recovery boundaries) | C4d (covered) |
 | test add, register, enable/disable (§5.3) | C6 |
@@ -3908,6 +3942,9 @@ contest fetch completes its membership.
   directories `contests/atcoder-abc400` and `contests/cses-510` (site:
   `contests/atcoder/abc400` and `contests/cses/510`). Both layout mappings
   invert the new CSES task keys; status, fsck and selection accept them.
+  C33 additionally covers every recognised grammar of §2.1, composite
+  dot rules, exact 64-byte keys, inverse keys, site table coverage and EDU
+  exclusion from contest identities (sites §10.30).
   Rejected:
   `atcoder:`, `atcoder:ABC400_A`, `atcoder:_a`, `atcoder:-a`, `atcoder:a.b`,
   a 57-character AtCoder native id, `cses:0`, `cses:01`, `cses:12345678`,
