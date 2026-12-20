@@ -54,6 +54,9 @@ def write_samples(workspace, problem):
         (directory / "tests.toml").write_text(
             f'schema=1\n[fetch]\ntxn="{TXN}"\nupstream_samples=0\nmax_ordinal=0\n', encoding="utf-8")
         return directory
+    if problem.adapter == "ojuz":
+        (directory / "problem.toml").write_text(
+            'schema=1\n[problem]\nkind="batch"\ntitle="Invented Lamps"\n', encoding="utf-8")
     input_hash = hashlib.sha256(b"1\n").hexdigest()
     answer_hash = hashlib.sha256(b"2\n").hexdigest()
     (directory / "tests.toml").write_text(
@@ -86,15 +89,18 @@ class CountingTests(unittest.TestCase):
         counts = self.read([record(problem, status=302), record(problem, hop=1, status=503),
                             record(problem, hop=1, retry=1), record(problem, status=304)])
         self.assertEqual(counts, {problem.host: 4})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 22)
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 24)
         self.assertIn("acmicpc.net", {p.host for p in smoke.PROBLEMS})
         self.assertIn("www.spoj.com", {p.host for p in smoke.PROBLEMS})
         eolymp = next(p for p in smoke.PROBLEMS if p.adapter == "eolymp")
         self.assertEqual(eolymp.wire_hosts, ("eolymp.com", "eolympusercontent.com"))
         self.assertEqual(eolymp.max_requests, 3)
+        ojuz = next(p for p in smoke.PROBLEMS if p.adapter == "ojuz")
+        self.assertEqual(ojuz.wire_hosts, ("oj.uz", "static.oj.uz"))
+        self.assertEqual(ojuz.max_requests, 2)
 
     def test_full_corpus_exceeds_bound_and_rotation_counts_all_assets(self):
-        for examples, total in [(1, 33), (2, 35)]:
+        for examples, total in [(1, 35), (2, 37)]:
             lines = []
             for problem in smoke.PROBLEMS:
                 count = 3 + 2 * examples if problem.adapter == "librarychecker" else problem.max_requests
@@ -190,6 +196,22 @@ class FetchTests(unittest.TestCase):
         for site_class, classification in expected.items():
             doc = failed_document(self.problem, site_class)
             self.expect_class(doc, classification, code=12)
+
+    def test_ojuz_allows_metadata_only_and_grader_archives(self):
+        self.problem = next(p for p in smoke.PROBLEMS if p.adapter == "ojuz")
+        directory = write_samples(self.workspace, self.problem)
+        (directory / "problem.toml").write_text(
+            'schema=1\n[problem]\nkind="batch"\ntitle="Invented Lamps"\n', encoding="utf-8")
+        self.assertEqual(self.verify(document(self.problem)), 1)
+        (directory / "tests.toml").write_text(
+            f'schema=1\n[fetch]\ntxn="{TXN}"\nupstream_samples=0\nmax_ordinal=0\n', encoding="utf-8")
+        doc = document(self.problem)
+        doc["problems"][0]["warnings"] = [{"kind": "grader_task"}, {"kind": "no_samples"}]
+        self.assertEqual(self.verify(doc), 0)
+        doc["problems"][0]["attachment"] = "attachments.zip"
+        self.expect_class(doc, "parser_failure")
+        (directory / "attachments.zip").write_bytes(b"invented grader archive")
+        self.assertEqual(self.verify(doc), 0)
 
     def test_missing_answer_is_parser_failure(self):
         (self.directory / "tests" / "1.ans").unlink()

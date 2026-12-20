@@ -1,0 +1,12 @@
+adapter = "ojuz"
+input = "https://oj.uz/problem/view/APIO14_lamps"
+selection = "problem"
+expect = {failure = "not_found"}
+
+[[exchange]]
+url = "https://oj.uz/problem/view/APIO14_lamps"
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+conditional = false
+body_encoding = "identity"

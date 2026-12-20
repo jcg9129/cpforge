@@ -28,6 +28,7 @@ mod eolymp;
 mod librarychecker;
 mod loj;
 mod luogu;
+mod ojuz;
 mod qoj;
 mod refetch;
 mod selection;

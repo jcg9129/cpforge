@@ -261,6 +261,8 @@ impl Transport {
                     ("www.spoj.com", address),
                     ("eolymp.com", address),
                     ("eolympusercontent.com", address),
+                    ("oj.uz", address),
+                    ("static.oj.uz", address),
                     ("api.loj.ac", address),
                     ("judgeapi.u-aizu.ac.jp", address),
                     ("judgedat.u-aizu.ac.jp", address),
@@ -343,6 +345,8 @@ impl Transport {
                         | "www.spoj.com"
                         | "eolymp.com"
                         | "eolympusercontent.com"
+                        | "oj.uz"
+                        | "static.oj.uz"
                         | "api.loj.ac"
                         | "judgeapi.u-aizu.ac.jp"
                         | "judgedat.u-aizu.ac.jp"

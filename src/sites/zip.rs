@@ -4,6 +4,8 @@ use crate::{http::Failure, http::body::DECODED_CAP};
 use flate2::{Crc, Decompress, FlushDecompress, Status};
 use std::collections::BTreeMap;
 
+pub(crate) type SamplePairs = Vec<[Vec<u8>; 2]>;
+
 fn bad() -> Failure {
     fail("parser_failure", "attachment")
 }
@@ -46,7 +48,7 @@ struct Entry<'a> {
     compressed: &'a [u8],
 }
 fn entries(data: &[u8]) -> Result<Vec<Entry<'_>>, Failure> {
-    if !data.starts_with(b"PK\x03\x04") || data.len() < 22 {
+    if !(data.starts_with(b"PK\x03\x04") || data.starts_with(b"PK\x05\x06")) || data.len() < 22 {
         return Err(bad());
     }
     let end = (data.len().saturating_sub(65535 + 22)..=data.len() - 22)
@@ -217,7 +219,7 @@ fn inflate(entry: &Entry<'_>) -> Result<Vec<u8>, Failure> {
 }
 
 /// Preserve the inflated sample bytes exactly, including CRs and absent final LFs.
-pub(crate) fn samples(data: &[u8]) -> Result<Vec<[Vec<u8>; 2]>, Failure> {
+pub(crate) fn samples(data: &[u8]) -> Result<SamplePairs, Failure> {
     let entries = entries(data)?;
     let mut names = BTreeMap::<&str, Vec<usize>>::new();
     for (i, entry) in entries
@@ -294,6 +296,117 @@ pub(crate) fn samples(data: &[u8]) -> Result<Vec<[Vec<u8>; 2]>, Failure> {
         .into_values()
         .map(|[a, b]| Ok([inflate(&entries[a])?, inflate(&entries[b])?]))
         .collect()
+}
+
+/// oj.uz: grader packages never supply samples. Unpaired files are ignored.
+/// None denotes a grader task; Some(empty) is a valid package without pairs.
+pub(crate) fn plain_samples(data: &[u8]) -> Result<Option<SamplePairs>, Failure> {
+    let entries = entries(data)?;
+    if entries.iter().any(|entry| {
+        let base = entry
+            .name
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("");
+        base.starts_with("grader.")
+            || base.ends_with(".h")
+            || base.starts_with("stub.")
+            || base.starts_with("manager.")
+    }) {
+        return Ok(None);
+    }
+    let mut names = BTreeMap::<&str, Vec<usize>>::new();
+    for (i, entry) in entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.name.ends_with('/'))
+    {
+        names.entry(entry.name).or_default().push(i);
+    }
+    let mut pairs = Vec::new();
+    let mut total = 0usize;
+    for (name, inputs) in &names {
+        let Some(stem) = name
+            .strip_suffix(".in")
+            .filter(|s| !s.is_empty() && !s.ends_with('/'))
+        else {
+            continue;
+        };
+        let partners: Vec<_> = ["out", "ans"]
+            .into_iter()
+            .flat_map(|ext| {
+                names
+                    .get(format!("{stem}.{ext}").as_str())
+                    .into_iter()
+                    .flatten()
+                    .copied()
+            })
+            .collect();
+        if partners.is_empty() {
+            continue;
+        }
+        if inputs.len() != 1 || partners.len() != 1 || pairs.len() == 64 {
+            return Err(pairing());
+        }
+        let input = inputs[0];
+        let answer = partners[0];
+        for index in [input, answer] {
+            if entries[index].size > DECODED_CAP {
+                return Err(too_large());
+            }
+            total = total
+                .checked_add(entries[index].size)
+                .ok_or_else(too_large)?;
+            if total > 64 * 1024 * 1024 {
+                return Err(too_large());
+            }
+        }
+        pairs.push((stem, [input, answer]));
+    }
+    pairs.sort_by(|(a, _), (b, _)| natural(a, b));
+    pairs
+        .into_iter()
+        .map(|(_, [a, b])| {
+            Ok([
+                super::sample::canonical_text(&inflate(&entries[a])?)?,
+                super::sample::canonical_text(&inflate(&entries[b])?)?,
+            ])
+        })
+        .collect::<Result<Vec<_>, Failure>>()
+        .map(Some)
+}
+fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut x, mut y) = (a.as_bytes(), b.as_bytes());
+    while !x.is_empty() && !y.is_empty() {
+        if x[0].is_ascii_digit() && y[0].is_ascii_digit() {
+            let nx = x.iter().take_while(|c| c.is_ascii_digit()).count();
+            let ny = y.iter().take_while(|c| c.is_ascii_digit()).count();
+            let dx = x[..nx]
+                .iter()
+                .position(|&c| c != b'0')
+                .map_or(&x[nx..nx], |i| &x[i..nx]);
+            let dy = y[..ny]
+                .iter()
+                .position(|&c| c != b'0')
+                .map_or(&y[ny..ny], |i| &y[i..ny]);
+            let order = dx.len().cmp(&dy.len()).then_with(|| dx.cmp(dy));
+            if order != Ordering::Equal {
+                return order;
+            }
+            x = &x[nx..];
+            y = &y[ny..];
+        } else {
+            let order = x[0].cmp(&y[0]);
+            if order != Ordering::Equal {
+                return order;
+            }
+            x = &x[1..];
+            y = &y[1..];
+        }
+    }
+    x.len().cmp(&y.len()).then_with(|| a.cmp(b))
 }
 
 #[cfg(test)]
@@ -377,6 +490,60 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 35);
+    }
+
+    #[test]
+    fn ojuz_plain_packages_match_normalized_samples_or_grader_warnings() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sites/ojuz");
+        let mut checked = 0;
+        for directory in fs::read_dir(root).unwrap() {
+            let directory = directory.unwrap().path();
+            let body = directory.join("body-1.bin");
+            if !body.is_file() {
+                continue;
+            }
+            let doc: toml_edit::DocumentMut = fs::read_to_string(directory.join("case.toml"))
+                .unwrap()
+                .parse()
+                .unwrap();
+            if doc["exchange"]
+                .as_array_of_tables()
+                .unwrap()
+                .get(1)
+                .unwrap()["status"]
+                .as_integer()
+                != Some(200)
+            {
+                continue;
+            }
+            let result = plain_samples(&fs::read(body).unwrap());
+            let expected = &doc["expect"];
+            if expected.get("attachment").is_none() {
+                assert!(result.is_err(), "{}", directory.display());
+            } else if expected["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w.as_str() == Some("grader_task"))
+            {
+                assert!(result.unwrap().is_none());
+            } else {
+                let actual = result.unwrap().unwrap();
+                let pairs = expected["samples"].as_array().unwrap();
+                assert_eq!(actual.len(), pairs.len(), "{}", directory.display());
+                for (actual, expected) in actual.iter().zip(pairs) {
+                    let expected = expected.as_inline_table().unwrap();
+                    for (side, key) in actual.iter().zip(["input", "answer"]) {
+                        assert_eq!(
+                            side,
+                            expected.get(key).unwrap().as_str().unwrap().as_bytes()
+                        );
+                    }
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked >= 12);
     }
 
     #[test]

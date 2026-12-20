@@ -1,0 +1,4 @@
+adapter = "ojuz"
+input = "https://oj.uz/problem/view/%41"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

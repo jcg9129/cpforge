@@ -39,3 +39,6 @@ tests/fixtures/sites/spoj/** -text
 
 # Eolymp raw sample responses retain CR and absent final LF.
 tests/fixtures/sites/eolymp/** -text
+
+# oj.uz ZIP fixtures and canonicalization inputs remain byte-identical.
+tests/fixtures/sites/ojuz/** -text

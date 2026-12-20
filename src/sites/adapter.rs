@@ -141,6 +141,9 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         (Some("uoj.ac"), ["", "problem", n]) => {
             problem("uoj", n, format!("https://uoj.ac/problem/{n}"), None)
         }
+        (Some("oj.uz" | "www.oj.uz"), ["", "problem", "view", id]) if url.path() == path => {
+            problem("ojuz", id, format!("https://oj.uz/problem/view/{id}"), None)
+        }
         (Some("qoj.ac"), ["", "problem", n]) => {
             problem("qoj", n, format!("https://qoj.ac/problem/{n}"), None)
         }
@@ -394,6 +397,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "boj" => Host::Boj,
             Self::Problem(p) if p.identity.site().as_str() == "spoj" => Host::Spoj,
             Self::Problem(p) if p.identity.site().as_str() == "eolymp" => Host::Eolymp,
+            Self::Problem(p) if p.identity.site().as_str() == "ojuz" => Host::Ojuz,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -432,6 +436,9 @@ impl Page<'_> {
             if self.host() == Host::ProjectEuler {
                 return projecteuler::recognize(doc, p.identity.native());
             }
+        }
+        if self.host() == Host::Ojuz {
+            return super::ojuz::recognize(doc);
         }
         if self.host() == Host::Uoj {
             return uoj::recognize(doc);
@@ -559,6 +566,9 @@ pub async fn fetch_problem(
     language: atcoder::Language,
     cancel: &CancelToken,
 ) -> Result<Fetched<Box<ParsedProblem>>, Failure> {
+    if reference.identity.site().as_str() == "ojuz" {
+        return super::ojuz::fetch(http, reference, cancel).await;
+    }
     if reference.identity.site().as_str() == "eolymp" {
         return super::eolymp::fetch(http, reference, cancel).await;
     }
@@ -727,6 +737,7 @@ pub(crate) fn metadata(
         memory_bytes,
         samples: Vec::new(),
         checker: None,
+        attachment: None,
         fetched_at: String::new(),
     })
 }

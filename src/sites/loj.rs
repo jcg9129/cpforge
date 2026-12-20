@@ -132,6 +132,7 @@ fn parse(
             memory_bytes,
             samples,
             checker: None,
+            attachment: None,
             fetched_at: String::new(),
         }),
         warnings,

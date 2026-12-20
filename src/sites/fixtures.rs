@@ -254,13 +254,21 @@ async fn case(path: &Path, scratch: &Path) {
                     );
                 } else if matches!(
                     p.identity.site().as_str(),
-                    "qoj" | "uoj" | "ucup" | "eolymp"
+                    "qoj" | "uoj" | "ucup" | "eolymp" | "ojuz"
                 ) || (p.identity.site().as_str() == "szkopul"
                     && !got.warnings.iter().any(|w| w == "statement_language{en}"))
                 {
                     envelope(expected, &got, &p.url, &first_response);
                 } else {
                     envelope(expected, &got, &p.url, &final_response);
+                }
+                if p.identity.site().as_str() == "ojuz" {
+                    let attachment = expected
+                        .get("attachment")
+                        .and_then(Item::as_str)
+                        .map(|file| fs::read(path.join(file)).unwrap());
+                    assert_eq!(got.parsed.attachment, attachment);
+                    assert!(got.parsed.checker.is_none());
                 }
                 assert_eq!(got.parsed.identity, string(expected, "identity"));
                 assert_eq!(got.parsed.url, string(expected, "url"));
@@ -321,6 +329,7 @@ async fn case(path: &Path, scratch: &Path) {
                     }
                 }
                 assert_eq!(cached.parsed.checker, got.parsed.checker);
+                assert_eq!(cached.parsed.attachment, got.parsed.attachment);
                 assert_eq!(cached.availability, got.availability);
                 assert_eq!(cached.warnings, got.warnings);
             }
@@ -387,6 +396,7 @@ async fn case(path: &Path, scratch: &Path) {
             "boj" => Host::Boj,
             "spoj" => Host::Spoj,
             "eolymp" => Host::Eolymp,
+            "ojuz" => Host::Ojuz,
             "aoj" => {
                 if final_response
                     .as_ref()
@@ -522,6 +532,7 @@ fn sites_private() {
         "boj",
         "spoj",
         "eolymp",
+        "ojuz",
     ] {
         let directory = root.join(adapter);
         if !directory.exists() {
@@ -588,6 +599,7 @@ async fn synthetic_replay_cases() {
         "boj",
         "spoj",
         "eolymp",
+        "ojuz",
     ] {
         for entry in fs::read_dir(root.join(adapter)).unwrap() {
             cases.push(entry.unwrap().path());
@@ -634,6 +646,7 @@ fn private_harness_with_synthetic_cases() {
         ("boj", "ordinary"),
         ("spoj", "ordinary"),
         ("eolymp", "ordinary"),
+        ("ojuz", "plain-pairs"),
     ] {
         let target = root.join(adapter).join(name);
         fs::create_dir_all(&target).unwrap();
@@ -680,7 +693,7 @@ fn private_harness_with_synthetic_cases() {
         "synthetic private corpus failed: {}",
         String::from_utf8_lossy(&success.stderr)
     );
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 20\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 21\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

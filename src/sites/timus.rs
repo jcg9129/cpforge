@@ -173,6 +173,7 @@ pub(crate) fn parse(
         memory_bytes,
         samples: Vec::new(),
         checker: None,
+        attachment: None,
         fetched_at: String::new(),
     });
     if interactive {

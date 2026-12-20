@@ -1,4 +1,5 @@
 //! Complete, bounded intent records. Decoding never consults download storage.
+use super::asset::RootAsset;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -213,6 +214,7 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
             "base",
             "planned",
             "checker",
+            "attachment",
             "catalog",
             "metadata",
             "metadata_step",
@@ -245,13 +247,18 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
         _ => return Err("invalid journal phase".into()),
     }
     let base = table(root, "base")?;
-    keys(base, &["problem", "catalog", "entry", "checker"])?;
-    if base.get("checker").is_some() {
-        if !identity.starts_with("librarychecker:") {
-            return Err("unexpected checker base".into());
-        }
-        if string(base, "checker")? != "occupied" {
-            digest_or(base, "checker", "missing")?;
+    keys(
+        base,
+        &["problem", "catalog", "entry", "checker", "attachment"],
+    )?;
+    for asset in RootAsset::ALL {
+        if base.get(asset.key()).is_some() {
+            if RootAsset::for_identity(identity) != Some(asset) {
+                return Err("unexpected checker base".into());
+            }
+            if string(base, asset.key())? != "occupied" {
+                digest_or(base, asset.key(), "missing")?;
+            }
         }
     }
     digest_or(base, "problem", "absent")?;
@@ -279,7 +286,14 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
     let history = table(root, "history")?;
     keys(
         history,
-        &["fetched_at", "url", "pair", "file", "checker_previous_txn"],
+        &[
+            "fetched_at",
+            "url",
+            "pair",
+            "file",
+            "checker_previous_txn",
+            "attachment_previous_txn",
+        ],
     )?;
     let mut body = DocumentMut::new();
     body["schema"] = value(1);
@@ -341,7 +355,7 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
     if previous.1 != 1
         || committed.files.iter().any(|file| {
             file.role != "superseded"
-                && file.role != "checker"
+                && !matches!(file.role.as_str(), "checker" | "attachment")
                 && !planned
                     .iter()
                     .any(|p| p.path == file.path && p.sha256 == file.sha256 && p.role == file.role)
@@ -392,30 +406,32 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
             }
         }
     }
-    if let Some(checker) = root.get("checker") {
-        let checker = checker.as_table_like().ok_or("invalid checker plan")?;
-        keys(checker, &["base", "sha256"])?;
-        digest_or(checker, "base", "missing")?;
-        let sha256 = string(checker, "sha256")?;
-        if !identity.starts_with("librarychecker:")
-            || !hash(sha256)
-            || base.get("checker").and_then(Item::as_str) != Some(string(checker, "base")?)
-            || (create && string(checker, "base")? != "missing")
-            || string(checker, "base")? == sha256
-            || !committed
-                .files
-                .iter()
-                .any(|f| f.path == "checker.cpp" && f.sha256 == sha256 && f.role == "checker")
-        {
-            return Err("invalid checker plan or history mismatch".into());
+    for asset in RootAsset::ALL {
+        if let Some(checker) = root.get(asset.key()) {
+            let checker = checker.as_table_like().ok_or("invalid checker plan")?;
+            keys(checker, &["base", "sha256"])?;
+            digest_or(checker, "base", "missing")?;
+            let sha256 = string(checker, "sha256")?;
+            if RootAsset::for_identity(identity) != Some(asset)
+                || !hash(sha256)
+                || base.get(asset.key()).and_then(Item::as_str) != Some(string(checker, "base")?)
+                || (create && string(checker, "base")? != "missing")
+                || string(checker, "base")? == sha256
+                || !committed
+                    .files
+                    .iter()
+                    .any(|f| f.path == asset.path() && f.sha256 == sha256 && f.role == asset.key())
+            {
+                return Err("invalid checker plan or history mismatch".into());
+            }
+            planned.push(PublishedFile {
+                path: asset.path().into(),
+                sha256: sha256.into(),
+                role: asset.key().into(),
+            });
+        } else if committed.files.iter().any(|f| f.role == asset.key()) {
+            return Err("checker history without plan".into());
         }
-        planned.push(PublishedFile {
-            path: "checker.cpp".into(),
-            sha256: sha256.into(),
-            role: "checker".into(),
-        });
-    } else if committed.files.iter().any(|f| f.role == "checker") {
-        return Err("checker history without plan".into());
     }
     Ok(Journal {
         txn: transaction.into(),
@@ -445,8 +461,8 @@ impl Journal {
         self.planned
             .iter()
             .filter(|planned| {
-                let path = if planned.path == "checker.cpp" {
-                    problem_dir.join("checker.cpp")
+                let path = if RootAsset::ALL.into_iter().any(|a| a.path() == planned.path) {
+                    problem_dir.join(&planned.path)
                 } else {
                     problem_dir
                         .join("tests")
@@ -507,15 +523,17 @@ impl Journal {
                     files.push(file);
                 }
             }
-            if present.iter().any(|f| f.path == "checker.cpp") {
-                let mut file = toml_edit::Table::new();
-                file["path"] = value("checker.cpp");
-                file["sha256"] = self.document["checker"]["sha256"].clone();
-                file["side"] = value("checker");
-                file["role"] = value("unreferenced");
-                files.push(file);
-            } else {
-                doc.remove("checker_previous_txn");
+            for asset in RootAsset::ALL {
+                if present.iter().any(|f| f.path == asset.path()) {
+                    let mut file = toml_edit::Table::new();
+                    file["path"] = value(asset.path());
+                    file["sha256"] = self.document[asset.key()]["sha256"].clone();
+                    file["side"] = value(asset.key());
+                    file["role"] = value("unreferenced");
+                    files.push(file);
+                } else {
+                    doc.remove(asset.previous());
+                }
             }
             if !files.is_empty() {
                 doc["file"] = Item::ArrayOfTables(files);

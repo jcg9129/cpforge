@@ -3,7 +3,7 @@
 Status: v1. Normative for the `http` and `sites` modules and the
 site-fixture CI job. It covers the HTTP client and its configuration, the
 request dispatcher, the cross-process request permit and cooldown, the
-response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, Library Checker and Project Euler adapters,
+response cache, the canonical sample bytes, the AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, Library Checker and Project Euler adapters,
 bulk selections and the fixture corpus with its private delivery. It ends
 where storage §5.8 starts: an adapter result (storage §5.8.1) or a
 classified failure.
@@ -36,12 +36,12 @@ configurable) unless this contract names a configuration key.
 - **Capabilities per response** (design §7). Availability of each field,
   the statement language and the kind are decided for each response, never
   assumed for a site.
-- **Assets**: Library Checker alone downloads its versioned public `checker.cpp`
-  (§8.10). QOJ (§8.14), Universal Cup (§8.21) and UOJ (§8.17) read ZIP sample files only; PDFs
-  and all other attachment contents are never parsed or written. The PDF
-  statement is never requested. Other attachments, interactors and images
-  are never downloaded.
-  A checker source is only a file; fetch never configures a judging role.
+- **Assets**: Library Checker downloads its versioned public `checker.cpp`
+  (§8.10), and oj.uz saves its first attachment ZIP unchanged (§8.25).
+  QOJ (§8.14), Universal Cup (§8.21) and UOJ (§8.17) read ZIP samples only.
+  PDF statements are never requested or parsed. Other attachments, interactors
+  and images are never downloaded. A downloaded asset is only a file;
+  fetch never configures a judging role, build or grader.
 
 ## 2. Client and dependencies
 
@@ -310,7 +310,7 @@ the counts of wire requests, hops and retries it used.
   Acquisition polls every 50 ms, is cancellable, and gives up at the bound
   of §3.4 (`network{permit_busy}` after 120 s, `network{budget}` at `D`). A
   holder holds it for at most one attempt plus its state writes.
-- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `qoj.ac`, `contest.ucup.ac`, `uoj.ac`, `usaco.org`, `www.luogu.com.cn`, `szkopul.edu.pl`, `acmicpc.net`, `www.spoj.com`, `eolymp.com`, `eolympusercontent.com`, `api.loj.ac`,
+- **Spacing** (*fixed*): `atcoder.jp`, `codeforces.com`, `open.kattis.com`, `yukicoder.me`, `dmoj.ca`, `acm.timus.ru`, `qoj.ac`, `contest.ucup.ac`, `uoj.ac`, `usaco.org`, `www.luogu.com.cn`, `szkopul.edu.pl`, `acmicpc.net`, `www.spoj.com`, `eolymp.com`, `eolympusercontent.com`, `oj.uz`, `static.oj.uz`, `api.loj.ac`,
   `v3.api.judge.yosupo.jp`, `storage.googleapis.com`,
   `judgeapi.u-aizu.ac.jp` and `judgedat.u-aizu.ac.jp` 2 s, `cses.fi` 1 s, `projecteuler.net` 5 s, measured from the
   **end** of the previous wire request to `h` (§4.2 step 8). Concurrency 1
@@ -455,7 +455,7 @@ most **2 retries per logical request** in total, across all its hops, so a
 logical request costs at most 8 wire requests. `a` is the number of the
 failed attempt within the logical request (1, 2 or 3) and `s` the host
 spacing; the **backoff** after attempt `a` is `s × 2^a` (CSES 2, 4, 8 s;
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, QOJ, Universal Cup, UOJ, both Eolymp wire hosts, both AOJ wire hosts and both Library Checker wire hosts 4, 8, 16 s; Project Euler 10, 20, 40 s), counted from that attempt's `t_end`: the retry delay
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, QOJ, Universal Cup, UOJ, both Eolymp wire hosts, both oj.uz wire hosts, both AOJ wire hosts and both Library Checker wire hosts 4, 8, 16 s; Project Euler 10, 20, 40 s), counted from that attempt's `t_end`: the retry delay
 after attempts 1 and 2, and the persisted expiry term after attempt 3.
 
 1. **Transport before headers**: TLS or certificate failure, DNS failure →
@@ -1896,6 +1896,77 @@ answer, published unchanged by fetch and read unchanged by comparators
   are written from scratch with invented values. `.gitattributes -text`
   protects raw CR-bearing bodies. Real-page fixtures remain pending.
 
+### 8.25 oj.uz
+
+- **Identity/access:** token `ojuz`, wire host `oj.uz`; normalize `www.oj.uz`.
+  Attachments use `static.oj.uz` with their own permit/cooldown. Both use
+  2 s courtesy, concurrency 1. There is no robots.txt: that path returns the
+  site's 404 HTML with HTTP 200; do not request it. Login prefix `/login`,
+  shared Cloudflare challenge table. Only `/problem/view/<ID>` is supported;
+  ignore query (including locale) and fragment. IDs are case-sensitive
+  `[A-Za-z0-9_]{1,64}`. Identity `ojuz:<ID>`, key `ojuz-<ID>`, site path
+  `problems/ojuz/<ID>`, flat `problems/ojuz-<ID>`. Preserve spelling and the
+  existing case-folded key collision rule. Derived keys can reach 69 bytes
+  (storage §2.1). GET exactly `https://oj.uz/problem/view/<ID>`; submit URL
+  `https://oj.uz/problem/submit/<ID>`. All other paths, including problem
+  lists/sources, submit/statistics, submissions and contests, are unsupported
+  with zero requests. No contest identity or bulk selection.
+- **Recognition:** after shared challenge detection require exactly one
+  `div.page-header.problem-title` containing exactly one `h1`, one limits
+  table whose first two thead cells are `Time limit`, `Memory limit`, and
+  one `div#statement`. Missing or duplicates give `unrecognized{markers}`.
+  HTTP 404 gives `not_found`. HTTP 200 with exactly one `div.error-page`
+  containing one `h1` with collapsed text `404`, and no problem-title
+  header, also gives `not_found`.
+- **Metadata:** collapse the h1 text excluding its `small` subtree. Empty or
+  over 1024 bytes is unavailable with `title_unparsed`. Read the one
+  `span.label` within h1's `small`: `Batch` means `batch`, `Output only`
+  means `output_only`; Interactive, Communication, unknown, duplicate or
+  missing labels give `unsupported{kind}` (the QOJ refusal outcome).
+  In the limits table's first tbody row accept positive integer `ms`,
+  decimal `sec`/`s` scaled exactly to ms, and integer `MiB`/`MB` or
+  `KiB`/`KB` scaled by 2^20 or 2^10. Require exact two-token values;
+  malformed, zero, fractional-ms or overflowing values are unavailable with
+  `limits_unparsed{time_ms}` or `limits_unparsed{memory_bytes}`.
+  Ignore compilation command modals and statement contents, whether PDF
+  viewers or markdown/viewpdf notes. PDFs are never downloaded or parsed.
+- **Attachment selection/transport:** find `div.panel` with collapsed heading
+  `Attachments` (ignore icon subtrees); scan its table tbody anchors with
+  href in document order. Select at most the first whose download attribute
+  (or link text when absent) ends in `.zip`, ignoring ASCII case. Other
+  attachments are never requested. Require the literal HTTPS URL shape
+  `https://static.oj.uz/problem/<hex>/attachment/<hex>/<name>`, with nonempty
+  hex components/name and no userinfo, port, query or fragment. Encoded
+  characters in the URL filename are allowed; names are never local paths.
+  Invalid candidates give `parser_failure{attachment}` before request 2.
+  GET with no redirects, require 200, shared 8 MiB wire/decoded caps.
+  Transport/status/cap or corrupt/unsupported archive failures keep page
+  metadata but no archive or samples, warning `attachment_unavailable`.
+  Cancellation retains its invocation failure; an absent offline archive is
+  also `attachment_unavailable`. A missing cached page is `offline_miss`.
+  A successful archive is saved **unchanged** as `attachments.zip`, under
+  storage §5.8.14's ownership, no-clobber, kept-edited and recovery rules.
+  Print `attachments.zip saved; cpf does not build graders.` No `[check]`,
+  build or grader configuration is created. The page supplies provenance.
+- **Samples:** use the shared bounded ZIP reader: ZIP64/encryption/unsupported
+  compression, invalid central/local metadata, overlapping records and CRC
+  failures are refused; names are never filesystem paths. If any entry's
+  basename starts `grader.`, ends `.h`, or starts `stub.`/`manager.`, warn
+  `grader_task`, save the archive, and return no samples. Otherwise pair each
+  `<stem>.in` with exactly one same-directory `<stem>.out` or `<stem>.ans`.
+  Ignore unpaired entries; duplicate selected names or ambiguous partners refuse
+  the package. Order full stems naturally (numeric runs compare as integers,
+  spelling breaks ties; `2` before `10`). At most 64 pairs, each inflated
+  side at most 8 MiB and aggregate 64 MiB, as QOJ. Normalize plain UTF-8
+  sample files through the shared CR/CRLF, NBSP and final-LF rules, preserving
+  empty sides. With no attachment or no pairs, record without samples.
+  Every successful empty result also warns `no_samples`. A problem costs
+  exactly one request without a ZIP, or two with one, absent shared retries
+  or page redirects. The same logical responses work offline.
+- **Fixtures:** invented skeletons and archives under `tests/fixtures/sites/ojuz/`,
+  reproducible using `scripts/ojuz_fixtures.py`; protected with `-text`.
+  Real-page excerpts remain pending.
+
 ## 9. Fixtures
 
 ### 9.1 Tiers
@@ -2494,8 +2565,8 @@ exactly 1 request. The problem-level and selection-level assertions of
   adapter indices in the fixed corpus whose parity matches the week number.
   The corpus has AtCoder, CSES, Kattis, yukicoder, DMOJ, Timus, USACO, QOJ,
   Universal Cup, UOJ, Library Checker, Project Euler, AOJ, LibreOJ, Luogu,
-  Szkopuł Narciarze, Baekjoon A+B, SPOJ TEST and Eolymp No.1
-  (twenty-two wire hosts). Every adapter is
+  Szkopuł Narciarze, Baekjoon A+B, SPOJ TEST, Eolymp No.1 and oj.uz APIO14_palindrome
+  (twenty-four wire hosts). Every adapter is
   covered in two ordinary consecutive weeks, or at most three across a
   53-week year boundary. Manual runs may supply `--adapters a,b` (also a
   workflow-dispatch input); unknown/empty/duplicate tokens or a selection
@@ -2505,7 +2576,7 @@ exactly 1 request. The problem-level and selection-level assertions of
   never log bodies.
 - `SI-10.03` Reserve requests per selected adapter: Library Checker `3+2N`
   (fixed A+B has two example pairs, so 7); QOJ/UOJ/Universal Cup up to 3,
-  AOJ 2, Szkopuł up to 2, Eolymp `1+2N` (fixed No.1 reserves 3), others 1. Both rotation groups reserve ≤ 24.
+  AOJ 2, Szkopuł up to 2, oj.uz up to 2, Eolymp `1+2N` (fixed No.1 reserves 3), others 1. Both rotation groups reserve ≤ 24.
   Before each invocation, compare its reservation with the remaining budget;
   stop with `request_budget` if insufficient. Set `CPF_HTTP_SMOKE_BUDGET`
   to the remaining count (1–24). The dispatcher applies this additional,
@@ -2516,7 +2587,8 @@ exactly 1 request. The problem-level and selection-level assertions of
   work; `network{budget}` is classified `request_budget` by the smoke script.
   Pass requires every selected problem to be recognized, freshly fetched
   and published with valid sample files (at least one pair, except Project
-  Euler: `output_only`, zero pairs and `no_samples`). Per-invocation counts
+  Euler: `output_only`, zero pairs and `no_samples`; oj.uz may also have
+  zero pairs for a metadata-only problem or a grader package). Per-invocation counts
   must match log deltas; the complete log must contain ≤ 24 records. Stop
   immediately on workflow/log failures, when accounting can no longer be trusted.
 - `SI-10.04` A classified failure opens one issue labelled `live-smoke`, or comments
@@ -2881,6 +2953,34 @@ storage checks use §10's real-time watchdog. No real page text is included.
 | SI-28.13 | seven-request budget boundary, missing cached asset, budget failure between assets, wire cap, page/asset TLS | all logical requests share budget/cache/caps; offline_miss and budget failure publish nothing; both TLS hosts verified |
 | SI-28.14 | fixture reproducibility/builder/harness, permit routing/spacing, smoke host count/rotation | 2 s separate host entries, twenty-two smoke wire hosts, unchanged 24-request ceiling |
 
+### 10.29 oj.uz
+
+Synthetic fixtures use the shared dispatcher harness and §10 watchdog.
+`tests/cli_fetch/ojuz.rs` covers publication through the binary in both layouts;
+HTTP conformance covers budgets, offline cache, TLS and optional transport failure.
+The Library Checker checker tests continue to exercise the unchanged old format.
+
+| Row | Case | Required result |
+|---|---|---|
+| SI-29.01 | batch PDF viewer without attachments; markdown/viewpdf note | one canonical GET; page title/limits, no samples, no PDF request |
+| SI-29.02 | plain ZIP with two pairs, natural 2 before 10, `.ans`, CR/CRLF/NBSP/final LF; multiple directories and arbitrary stems | two requests; normalized distinct ordered samples; unchanged `attachments.zip` |
+| SI-29.03 | grader.*, .h, stub.*, manager.* anywhere in archive | grader_task and no_samples, zero pairs, unchanged archive saved, no configuration |
+| SI-29.04 | ZIP 404/201, corrupt archive, redirect, over wire cap, budget exhausted before archive | page metadata committed, attachment_unavailable, no archive/samples; refused redirect never followed |
+| SI-29.05 | empty ZIP, no pairs, unpaired files, empty sample sides | valid empty results save archive; unpaired ignored; empty sides remain empty |
+| SI-29.06 | non-ZIP only; PDF then first uppercase ZIP then another ZIP | one/two requests; only selected first ZIP requested |
+| SI-29.07 | wrong attachment host/scheme/path/query/fragment | parser_failure{attachment}, one request |
+| SI-29.08 | Output only; Interactive; Communication; unknown/missing labels | output_only or unsupported{kind}, no attachment request for refused kinds |
+| SI-29.09 | integer ms/MiB/MB; sec/s, KiB/KB; invalid/fractional/zero/overflow limits; empty/long title | exact quantities or field-specific warnings; title_unparsed as applicable |
+| SI-29.10 | missing/duplicate title header, missing h1, duplicate limits, missing/duplicate statement | unrecognized{markers} after one request |
+| SI-29.11 | 200 error-page 404; HTTP 404; challenge; login redirect | not_found, shared challenge/auth failure and host cooldowns; no login request |
+| SI-29.12 | lists/source/submit/statistics/submissions/contests; empty/65-byte/hyphenated/encoded IDs | unsupported, zero requests |
+| SI-29.13 | www/locale normalization; 64-byte ID; native case, underscore; key inverse and case collision; submit URL | stable case-sensitive identity/key, both layouts and both migrations, canonical view/submit URLs |
+| SI-29.14 | first publication; identical refetch; owned upstream change; user reverts to earlier bytes; occupied regular/non-regular name | no-clobber; unchanged; atomic replacement with attachment predecessor; attachment_kept_edited without claiming user bytes |
+| SI-29.15 | creation/replacement crash after asset publication; fsck recovery/status; offline refetch in both layouts | shared commit marker and unchanged recovery; attachment side/role provenance; zero offline requests |
+| SI-29.16 | paired host permits and verified TLS, shared budget/cache, missing cached archive | 2 s separate permits; shared invocation cap; optional unavailable archive or required-page offline_miss; PDF and second ZIP never requested |
+| SI-29.17 | fixture reproducibility/private builder/harness, site lists and smoke rotation | deterministic bytes; both hosts accepted; twenty-four smoke wire hosts within unchanged 24-request ceiling; valid metadata-only/grader tasks accepted |
+| SI-29.18 | Library Checker first/refetch/edited/recovery/status tests | existing checker.cpp history, journal keys, limits and configuration behavior unchanged |
+
 ## 11. Amendments to other documents
 
 Applied in the configuration contract (§11.1 rows, config §1.1), the
@@ -2909,7 +3009,8 @@ latter belong to the design ratification).
   `problems[]` (`identity`, storage status `outcome`, `failure` with
   `class`, `reason`, `http_status`, `retry_at` when present, `provenance`
   of §8.1, `warnings`, the storage findings, `txn`, and optional
-  `checker = "checker.cpp"` for Library Checker), `network`
+  `checker = "checker.cpp"` for Library Checker or
+  `attachment = "attachments.zip"` for oj.uz), `network`
   (`wire_requests`, `connection_attempts`, `redirects`, `retries`,
   `revalidated`, `offline`,
   `elapsed_ms`, `budget_requests = 200`, `budget_seconds = 900`).
@@ -2918,7 +3019,7 @@ latter belong to the design ratification).
 
 - Storage §3: `.cpforge/cache/http/` is the disposable HTTP cache of §6
   (within the reserved `cache/` tree).
-- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8, §8.9, §8.10, §8.11, §8.12, §8.13, §8.14, §8.15, §8.16, §8.17, §8.18, §8.19, §8.20, §8.21, §8.22, §8.23 and §8.24.
+- Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8, §8.9, §8.10, §8.11, §8.12, §8.13, §8.14, §8.15, §8.16, §8.17, §8.18, §8.19, §8.20, §8.21, §8.22, §8.23, §8.24 and §8.25.
 - Storage §5.8.10 (optional, proposed): a `page_sha256` field in
   `[history]` would make the raw-response hash durable (design §6.3
   "raw response provenance kept separately"); without it the hash is in

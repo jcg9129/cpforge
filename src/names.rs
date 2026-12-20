@@ -73,14 +73,19 @@ impl fmt::Display for NameError {
 
 impl std::error::Error for NameError {}
 
-/// A 1–64 byte ASCII identifier, retaining the user's exact spelling.
+/// An ASCII identifier retaining exact spelling (64 bytes; derived ojuz keys up to 69).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Identifier(String);
 
 impl Identifier {
     pub fn new(name: impl Into<String>) -> Result<Self, NameError> {
         let name = name.into();
-        check_length(&name, 64)?;
+        // oj.uz native IDs may occupy 64 bytes; their derived key adds five.
+        let ojuz_key = name.strip_prefix("ojuz-").is_some_and(|id| {
+            (1..=64).contains(&id.len())
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        });
+        check_length(&name, if ojuz_key { 69 } else { 64 })?;
         let first = name.chars().next().expect("length checked");
         if !first.is_ascii_alphanumeric() {
             return Err(NameError::FirstCharacter(first));
@@ -383,6 +388,13 @@ impl RemoteIdentity {
             "yukicoder" | "qoj" | "uoj" | "loj" | "ucup" | "eolymp" => {
                 ("[1-9][0-9]{0,6}", cses_contest_native(native))
             }
+            "ojuz" => (
+                "[A-Za-z0-9_]{1,64}",
+                (1..=64).contains(&native.len())
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            ),
             "spoj" => (
                 "[A-Z0-9_]{1,8}",
                 (1..=8).contains(&native.len())
@@ -1199,6 +1211,14 @@ mod tests {
             ("ucup:1".to_owned(), "ucup-1".to_owned()),
             ("uoj:1".to_owned(), "uoj-1".to_owned()),
             ("boj:1".to_owned(), "boj-1".to_owned()),
+            (
+                "ojuz:APIO14_lamps".to_owned(),
+                "ojuz-APIO14_lamps".to_owned(),
+            ),
+            (
+                format!("ojuz:{}", "x".repeat(64)),
+                format!("ojuz-{}", "x".repeat(64)),
+            ),
             ("eolymp:1".to_owned(), "eolymp-1".to_owned()),
             ("eolymp:9999999".to_owned(), "eolymp-9999999".to_owned()),
             ("spoj:TEST".to_owned(), "spoj-TEST".to_owned()),
@@ -1292,6 +1312,9 @@ mod tests {
             "ucup:".to_owned(),
             "uoj:".to_owned(),
             "boj:".to_owned(),
+            "ojuz:".to_owned(),
+            "ojuz:a-b".to_owned(),
+            format!("ojuz:{}", "x".repeat(65)),
             "eolymp:0".to_owned(),
             "eolymp:01".to_owned(),
             "eolymp:10000000".to_owned(),
@@ -1451,6 +1474,7 @@ mod tests {
             "luogu:P1001",
             "boj:1000",
             "eolymp:73",
+            "ojuz:APIO14_lamps",
             "spoj:TEST",
             "szkopul:kzUlU--NjB0KKAGvz2es62f8",
             "aoj:ITP1_2_A",

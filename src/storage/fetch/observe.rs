@@ -43,7 +43,8 @@ pub(crate) fn downloads(
         }
     };
     let mut files: Vec<(String, PublishedFile)> = Vec::new();
-    let mut checker_parents = BTreeSet::new();
+    let asset = super::asset::RootAsset::for_identity(&problem.to_string());
+    let mut asset_parents = BTreeSet::new();
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
@@ -93,10 +94,10 @@ pub(crate) fn downloads(
             }
             if let Some(parent) = history
                 .document
-                .get("checker_previous_txn")
+                .get(asset.map_or("checker_previous_txn", |a| a.previous()))
                 .and_then(toml_edit::Item::as_str)
             {
-                checker_parents.insert(parent.to_owned());
+                asset_parents.insert(parent.to_owned());
             }
             for file in history.files {
                 files.push((history.txn.clone(), file));
@@ -153,13 +154,24 @@ pub(crate) fn downloads(
             slot.insert(hash);
         }
     }
-    let checker_tips: Vec<_> = files
+    let asset_tips: Vec<_> = files
         .iter()
-        .filter(|(txn, f)| f.path == "checker.cpp" && !checker_parents.contains(txn))
+        .filter(|(txn, f)| {
+            asset.is_some_and(|a| f.path == a.path()) && !asset_parents.contains(txn)
+        })
         .collect();
-    if let [(_, checker)] = checker_tips.as_slice() {
-        if hashes.get("checker.cpp").and_then(Option::as_ref) != Some(&checker.sha256) {
-            diagnostics.push("downloaded checker edited or missing: checker.cpp".into());
+    if let [(_, downloaded)] = asset_tips.as_slice() {
+        if hashes
+            .get(asset.expect("asset tip").path())
+            .and_then(Option::as_ref)
+            != Some(&downloaded.sha256)
+        {
+            let asset = asset.expect("asset tip");
+            diagnostics.push(format!(
+                "downloaded {} edited or missing: {}",
+                asset.key(),
+                asset.path()
+            ));
         }
     }
     for (txn, file) in files {

@@ -59,6 +59,7 @@ Also implemented:
   Baekjoon (`acmicpc.net/problem/<n>`, numbered problems and HTML samples),
   SPOJ (`www.spoj.com/problems/<CODE>/`, uppercase codes; synthetic HTML fixtures),
   Eolymp (`eolymp.com/problems/<n>`, Flight JSON and raw sample files),
+  oj.uz (`oj.uz/problem/view/<ID>`, page metadata and optional attachment ZIP samples; PDFs never fetched),
   Szkopuł (`szkopul.edu.pl` problemset; Polish HTML preferred, English fallback
   for PDFs; PDF-only problems recorded without samples, PDFs never fetched),
   Luogu (`www.luogu.com.cn/problem/<pid>`, embedded JSON samples),
@@ -116,6 +117,7 @@ No release date is set.
   dashboards use the shared contest selection path. UOJ contests and multi-file
   submissions remain future work.
 - More site adapters as parser fixtures allow.
+- oj.uz real-page fixtures (synthetic page metadata and attachment ZIP coverage is in place).
 - Eolymp real-page fixtures (current coverage uses synthetic Flight metadata
   and raw samples, written from scratch).
 - Project Euler real-page fixtures (synthetic coverage only; the site returned

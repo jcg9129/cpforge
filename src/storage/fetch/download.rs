@@ -92,9 +92,9 @@ impl DownloadArea {
         Ok(format!("{:x}", hash.finalize()))
     }
 
-    pub(crate) fn write_checker(&self, bytes: &[u8]) -> io::Result<()> {
+    pub(crate) fn write_asset(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         self.directory
-            .create_file(OsStr::new("checker.cpp"))?
+            .create_file(OsStr::new(name))?
             .write_all(bytes)
     }
 

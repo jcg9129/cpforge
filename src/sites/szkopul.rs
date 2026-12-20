@@ -204,6 +204,7 @@ fn parse(doc: &Document, reference: &ProblemRef) -> Result<(Box<Problem>, Vec<St
             memory_bytes,
             samples: pairs,
             checker: None,
+            attachment: None,
             fetched_at: String::new(),
         }),
         warnings,

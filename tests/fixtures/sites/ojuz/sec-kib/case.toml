@@ -1,0 +1,12 @@
+adapter = "ojuz"
+input = "https://oj.uz/problem/view/APIO14_lamps"
+selection = "problem"
+expect = {identity = "ojuz:APIO14_lamps", url = "https://oj.uz/problem/view/APIO14_lamps", title = "Two Lamps", kind = "batch", limits = {time_ms = 1250, memory_bytes = 4194304}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = ["no_samples"], samples = []}
+
+[[exchange]]
+url = "https://oj.uz/problem/view/APIO14_lamps"
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+conditional = false
+body_encoding = "identity"

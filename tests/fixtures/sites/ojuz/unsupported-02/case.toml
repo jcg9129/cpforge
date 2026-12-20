@@ -1,0 +1,4 @@
+adapter = "ojuz"
+input = "https://oj.uz/problem/submit/APIO14_lamps"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

@@ -994,7 +994,7 @@ cpf fetch --history [<problem>]
 ```
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
 login or cookies and uses HTTPS `GET`, except LibreOJ’s read-only public
@@ -1141,6 +1141,22 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
   Fixed pl/en request headers have separate offline cache entries. No submit
   URL, contests or bulk selection. Other paths (including `/statement/`),
   submissions and submit queries are unsupported with zero requests;
+- an oj.uz problem (`https://oj.uz/problem/view/<ID>`; `www.oj.uz`
+  normalizes to the bare host): identity `ojuz:<ID>`, key `ojuz-<ID>`, site
+  path `problems/ojuz/<ID>`. IDs are case-sensitive `[A-Za-z0-9_]{1,64}`;
+  existing case-folded key collision checks apply. Queries such as `locale`
+  are ignored. Title and limits come from the page; Batch and Output only
+  map to `batch` and `output_only`, other labels refuse `unsupported{kind}`.
+  PDFs are never requested or parsed. The first ZIP in the Attachments table
+  is downloaded from `static.oj.uz` and saved unchanged as `attachments.zip`,
+  with no build, grader or `[check]` configuration. Plain `.in`/`.out` or
+  `.ans` pairs supply normalized samples in natural stem order. Grader,
+  header, stub or manager entries warn `grader_task` with no samples.
+  Missing/invalid archives warn `attachment_unavailable` but keep the page
+  metadata. User-edited assets are kept with `attachment_kept_edited`.
+  One or two requests, separate 2 s host permits, shared cache and budget.
+  Lists, sources, submissions, submit/statistics pages and contests are
+  unsupported with zero requests. Submit URL: `https://oj.uz/problem/submit/<ID>`;
 - an Eolymp problem (`https://eolymp.com/problems/<n>` or
   `https://eolymp.com/<ll>/problems/<n>`, where `<ll>` is two lowercase
   letters; `www.eolymp.com` and `basecamp.eolymp.com` normalize to the bare
@@ -1292,7 +1308,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1383,6 +1399,7 @@ cpf fetch "https://usaco.org/index.php?page=viewproblem2&cpid=1444"
 cpf fetch https://acmicpc.net/problem/1000
 cpf fetch https://www.spoj.com/problems/TEST/
 cpf fetch https://eolymp.com/problems/1
+cpf fetch https://oj.uz/problem/view/APIO14_palindrome
 cpf fetch https://www.luogu.com.cn/problem/P1001
 cpf fetch "https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement"
 cpf fetch "https://loj.ac/p/1"
@@ -1597,7 +1614,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

@@ -270,6 +270,7 @@ pub(crate) async fn fetch(
             memory_bytes: None,
             samples,
             checker,
+            attachment: None,
             fetched_at: provenance.fetched_at.clone(),
         }),
         provenance,

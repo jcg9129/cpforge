@@ -35,6 +35,8 @@ pub enum Host {
     Luogu,
     Eolymp,
     EolympContent,
+    Ojuz,
+    OjuzStatic,
     Szkopul,
     Boj,
     Spoj,
@@ -63,6 +65,8 @@ impl Host {
             Self::Spoj => "www.spoj.com",
             Self::Szkopul => "szkopul.edu.pl",
             Self::Eolymp => "eolymp.com",
+            Self::Ojuz => "oj.uz",
+            Self::OjuzStatic => "static.oj.uz",
             Self::EolympContent => "eolympusercontent.com",
             Self::Luogu => "www.luogu.com.cn",
             Self::AojDescriptions => "judgeapi.u-aizu.ac.jp",
@@ -86,6 +90,8 @@ impl Host {
             | Self::Spoj
             | Self::Szkopul
             | Self::Eolymp
+            | Self::Ojuz
+            | Self::OjuzStatic
             | Self::EolympContent
             | Self::Luogu
             | Self::Usaco

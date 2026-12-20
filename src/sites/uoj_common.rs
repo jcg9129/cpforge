@@ -106,6 +106,7 @@ pub(crate) fn metadata(
             memory_bytes,
             samples: Vec::new(),
             checker: None,
+            attachment: None,
             fetched_at: String::new(),
         }),
         warnings,

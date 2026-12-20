@@ -314,6 +314,8 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Spoj,
         Host::Eolymp,
         Host::EolympContent,
+        Host::Ojuz,
+        Host::OjuzStatic,
         Host::AojDescriptions,
         Host::AojSamples,
     ] {

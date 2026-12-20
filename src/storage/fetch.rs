@@ -3,6 +3,7 @@ use super::{Record, classify_tool_record};
 use std::collections::BTreeSet;
 use toml_edit::{DocumentMut, Item, TableLike};
 
+mod asset;
 pub(crate) mod download;
 pub(crate) mod engine;
 mod inspect;
@@ -83,6 +84,7 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
             "pair",
             "file",
             "checker_previous_txn",
+            "attachment_previous_txn",
         ],
     )?;
     let transaction = string(table, "txn")?;
@@ -133,16 +135,16 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
         for file in items {
             keys(file, &["path", "sha256", "side", "ordinal", "role", "test"])?;
             let path = string(file, "path")?;
-            if path == "checker.cpp" {
+            if let Some(asset) = asset::RootAsset::ALL.into_iter().find(|a| a.path() == path) {
                 keys(file, &["path", "sha256", "side", "role"])?;
                 let sha256 = string(file, "sha256")?;
                 let role = string(file, "role")?;
-                if !identity.starts_with("librarychecker:")
+                if asset::RootAsset::for_identity(identity) != Some(asset)
                     || !hash(sha256)
-                    || string(file, "side")? != "checker"
+                    || string(file, "side")? != asset.key()
                     || role
                         != if outcome == "committed" {
-                            "checker"
+                            asset.key()
                         } else {
                             "unreferenced"
                         }
@@ -199,13 +201,16 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
     if outcome != "committed" && files.is_empty() {
         return Err("a non-committed history requires published files".into());
     }
-    if let Some(previous) = table.get("checker_previous_txn") {
-        if !previous
-            .as_str()
-            .is_some_and(|p| txn(p) && p != transaction)
-            || !files.iter().any(|f| f.path == "checker.cpp")
-        {
-            return Err("invalid checker predecessor".into());
+    for asset in asset::RootAsset::ALL {
+        if let Some(previous) = table.get(asset.previous()) {
+            if !previous
+                .as_str()
+                .is_some_and(|p| txn(p) && p != transaction)
+                || asset::RootAsset::for_identity(identity) != Some(asset)
+                || !files.iter().any(|f| f.path == asset.path())
+            {
+                return Err("invalid checker predecessor".into());
+            }
         }
     }
     Ok(History {

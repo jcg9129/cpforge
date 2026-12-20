@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
+use super::asset::RootAsset;
 use super::download::DownloadArea;
 use super::journal::{Journal, classify_journal};
 use super::status::Status;
@@ -32,7 +33,20 @@ pub struct ParsedProblem {
     pub memory_bytes: Option<i64>,
     pub samples: Vec<[Vec<u8>; 2]>,
     pub checker: Option<Vec<u8>>,
+    pub attachment: Option<Vec<u8>>,
     pub fetched_at: String,
+}
+
+impl ParsedProblem {
+    fn downloaded_asset(&self) -> Option<(RootAsset, &[u8])> {
+        match RootAsset::for_identity(&self.identity)? {
+            RootAsset::Checker => self.checker.as_deref().map(|b| (RootAsset::Checker, b)),
+            RootAsset::Attachment => self
+                .attachment
+                .as_deref()
+                .map(|b| (RootAsset::Attachment, b)),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -44,6 +58,8 @@ pub struct Outcome {
     pub warnings: Vec<String>,
     /// A successful attempt published or kept the fixed checker.cpp path.
     pub checker: bool,
+    /// A successful attempt published or kept attachments.zip.
+    pub attachment: bool,
     status_attempted: bool,
 }
 
@@ -121,14 +137,14 @@ fn file_state(path: &Path) -> String {
     }
 }
 fn test_path(problem: &Path, path: &str) -> PathBuf {
-    if path == "checker.cpp" {
-        return problem.join("checker.cpp");
+    if RootAsset::ALL.into_iter().any(|a| a.path() == path) {
+        return problem.join(path);
     }
     problem
         .join("tests")
         .join(path.strip_prefix("tests/").expect("checked test path"))
 }
-fn checker_state(path: &Path) -> String {
+fn asset_state(path: &Path) -> String {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => "missing".into(),
         _ => {
@@ -174,7 +190,7 @@ struct Bases {
     problem: String,
     catalog: String,
     entries: BTreeMap<String, [String; 2]>,
-    checker: Option<String>,
+    asset: Option<(RootAsset, String)>,
 }
 impl Bases {
     fn read(guard: &WorkspaceGuard<'_>, name: &Identifier, identity: &str) -> Result<Self> {
@@ -222,17 +238,16 @@ impl Bases {
             problem: problem.as_deref().map_or_else(|| "absent".into(), digest),
             catalog: bytes.as_deref().map_or_else(|| "absent".into(), digest),
             entries,
-            checker: identity
-                .starts_with("librarychecker:")
-                .then(|| checker_state(&directory.join("checker.cpp"))),
+            asset: RootAsset::for_identity(identity)
+                .map(|asset| (asset, asset_state(&directory.join(asset.path())))),
         })
     }
     fn table(&self) -> Table {
         let mut base = Table::new();
         base["problem"] = value(&self.problem);
         base["catalog"] = value(&self.catalog);
-        if let Some(checker) = &self.checker {
-            base["checker"] = value(checker);
+        if let Some((asset, state)) = &self.asset {
+            base[asset.key()] = value(state);
         }
         let mut entries = ArrayOfTables::new();
         for (id, [input, answer]) in &self.entries {
@@ -363,9 +378,9 @@ impl Attempt {
                         .map_err(|e| e.to_string())?,
                 );
             }
-            if let Some(checker) = &parsed.checker {
+            if let Some((asset, bytes)) = parsed.downloaded_asset() {
                 self.area
-                    .write_checker(checker)
+                    .write_asset(asset.path(), bytes)
                     .map_err(|e| e.to_string())?;
             }
             storage::crash::point("fetch.downloaded");
@@ -422,6 +437,7 @@ impl Attempt {
         let released = self.area.release(&guard);
         if !matches!(outcome.outcome.as_str(), "committed" | "unchanged") {
             outcome.checker = false;
+            outcome.attachment = false;
         }
         drop(guard);
         match released {
@@ -453,6 +469,10 @@ impl Attempt {
                     || bytes.len() > 1 << 20
                     || std::str::from_utf8(bytes).is_err()
             })
+            || parsed
+                .attachment
+                .as_ref()
+                .is_some_and(|bytes| !parsed.identity.starts_with("ojuz:") || bytes.len() > 8 << 20)
             || parsed.url.is_empty()
             || parsed.url.len() > 2048
             || !super::time(&parsed.fetched_at)
@@ -574,12 +594,12 @@ impl Attempt {
         out: &mut Outcome,
     ) -> Result<()> {
         let planned = &journal.planned[index];
-        if planned.path == "checker.cpp" {
+        if RootAsset::ALL.into_iter().any(|a| a.path() == planned.path) {
             #[cfg(feature = "storage-test-hooks")]
             let test_guard = guard.fetch_test_step(&format!("publish#{}", index + 1));
             #[cfg(feature = "storage-test-hooks")]
             let guard = &test_guard;
-            return self.publish_checker(guard, journal, index, out);
+            return self.publish_asset(guard, journal, index, out);
         }
         let table = journal.document["planned"]
             .as_array_of_tables()
@@ -667,22 +687,23 @@ impl Attempt {
         Ok(())
     }
 
-    fn publish_checker(
+    fn publish_asset(
         &self,
         guard: &WorkspaceGuard<'_>,
         journal: &Journal,
         index: usize,
         out: &mut Outcome,
     ) -> Result<()> {
+        let asset = RootAsset::for_identity(&journal.identity).expect("asset identity");
         let target =
             crate::workspace::layout::by_key(guard.root(), "problems", self.name.as_str())?
-                .join("checker.cpp");
-        let bytes = fs::read(self.area.path().join("checker.cpp")).map_err(|e| e.to_string())?;
-        let checker = &journal.document["checker"];
-        if digest(&bytes) != checker["sha256"].as_str().expect("checked checker digest") {
+                .join(asset.path());
+        let bytes = fs::read(self.area.path().join(asset.path())).map_err(|e| e.to_string())?;
+        let intent = &journal.document[asset.key()];
+        if digest(&bytes) != intent["sha256"].as_str().expect("checked asset digest") {
             return Err("hash mismatch".to_owned().into());
         }
-        let base = checker["base"].as_str().expect("checker base");
+        let base = intent["base"].as_str().expect("asset base");
         let result = if base == "missing" {
             storage::publish::publish_reader_checked(
                 guard,
@@ -700,7 +721,7 @@ impl Attempt {
                         fs::read_dir(parent).map_err(|e| storage::StorageError::io(parent, e))?
                     {
                         let entry = entry.map_err(|e| storage::StorageError::io(parent, e))?;
-                        if crate::names::collides_with_native("checker.cpp", &entry.file_name()) {
+                        if crate::names::collides_with_native(asset.path(), &entry.file_name()) {
                             return Err(storage::StorageError::new(ErrorKind::Exists {
                                 path: target.clone(),
                             }));
@@ -840,16 +861,18 @@ fn publish_creation(
             write(&path, bytes)?;
         }
         guard.create_dir_all(stage.join("tests"))?;
-        if journal.document.get("checker").is_some() {
-            let bytes = fs::read(area.path().join("checker.cpp")).map_err(|e| e.to_string())?;
+        if let Some(asset) = RootAsset::for_identity(&journal.identity)
+            .filter(|a| journal.document.get(a.key()).is_some())
+        {
+            let bytes = fs::read(area.path().join(asset.path())).map_err(|e| e.to_string())?;
             if digest(&bytes)
-                != journal.document["checker"]["sha256"]
+                != journal.document[asset.key()]["sha256"]
                     .as_str()
-                    .expect("checker digest")
+                    .expect("asset digest")
             {
                 return Err("hash mismatch".to_owned().into());
             }
-            write(&stage.join("checker.cpp"), &bytes)?;
+            write(&stage.join(asset.path()), &bytes)?;
         }
         for planned in journal
             .document
@@ -1086,7 +1109,7 @@ fn commit_catalog(
                 }
             }
             for file in &journal.planned {
-                if matches!(file.role.as_str(), "registered" | "checker")
+                if matches!(file.role.as_str(), "registered" | "checker" | "attachment")
                     && file_state(&test_path(&directory, &file.path)) != file.sha256
                 {
                     return Err(fail());

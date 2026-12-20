@@ -30,12 +30,14 @@ class Problem:
         # checker + two raw assets per pair. The dispatcher also enforces
         # the remaining global ceiling if live metadata or retries add work.
         return {"librarychecker": 3 + 2 * 2, "qoj": 3, "uoj": 3,
-                "ucup": 3, "aoj": 2, "szkopul": 2, "eolymp": 3}.get(self.adapter, 1)
+                "ucup": 3, "aoj": 2, "szkopul": 2, "eolymp": 3, "ojuz": 2}.get(self.adapter, 1)
 
     @property
     def wire_hosts(self):
         if self.identity.startswith("librarychecker:"):
             return (self.host, "storage.googleapis.com")
+        if self.identity.startswith("ojuz:"):
+            return (self.host, "static.oj.uz")
         if self.identity.startswith("eolymp:"):
             return (self.host, "eolympusercontent.com")
         if self.identity.startswith("aoj:"):
@@ -64,8 +66,9 @@ class Problem:
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
 # Luogu P1001 (embedded JSON samples), Szkopuł Narciarze (inline HTML),
-# Baekjoon A+B, SPOJ Life, the Universe, and Everything, and Eolymp No.1.
-# Rotate over two UTC ISO weeks (twenty-two wire hosts).
+# Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
+# and oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP).
+# Rotate over two UTC ISO weeks (twenty-four wire hosts).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -85,6 +88,7 @@ PROBLEMS = (
     Problem("szkopul:Yb04CMWb5dkJbro4Hhmexx_E", "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement", "szkopul.edu.pl"),
     Problem("spoj:TEST", "https://www.spoj.com/problems/TEST/", "www.spoj.com"),
     Problem("boj:1000", "https://acmicpc.net/problem/1000", "acmicpc.net"),
+    Problem("ojuz:APIO14_palindrome", "https://oj.uz/problem/view/APIO14_palindrome", "oj.uz"),
     Problem("eolymp:1", "https://eolymp.com/problems/1", "eolymp.com"),
 )
 REQUEST_BUDGET = 24
@@ -177,7 +181,8 @@ def verify_fetch(problem, completed, workspace, wire_count):
             or provenance.get("url") != problem.metadata_url):
         raise SmokeFailure("unrecognized_page", "no recognized, freshly fetched problem")
     answer_only = problem.identity.startswith("projecteuler:")
-    if not answer_only and any(note.get("kind") in {"no_samples", "zero_samples"} for note in item.get("warnings", [])):
+    optional_samples = problem.adapter == "ojuz"
+    if not (answer_only or optional_samples) and any(note.get("kind") in {"no_samples", "zero_samples"} for note in item.get("warnings", [])):
         raise SmokeFailure("parser_failure", "recognized page has no samples")
     # A committed fetch implies adapter recognition. Inspect the published pairs
     # as well, since schema-1 fetch JSON does not contain a sample count.
@@ -193,6 +198,18 @@ def verify_fetch(problem, completed, workspace, wire_count):
             assert metadata["kind"] == "output_only"
             assert not samples and not catalog.get("test", [])
             assert any(note.get("kind") == "no_samples" for note in item.get("warnings", []))
+        elif optional_samples:
+            with (directory / "problem.toml").open("rb") as problem_file:
+                metadata = tomllib.load(problem_file)
+            assert metadata["problem"]["kind"] in ("batch", "output_only")
+            assert metadata["problem"].get("title")
+            assert "check" not in metadata
+            if not samples:
+                assert any(note.get("kind") == "no_samples" for note in item.get("warnings", []))
+            if item.get("attachment"):
+                assert item["attachment"] == "attachments.zip"
+                asset = directory / "attachments.zip"
+                assert asset.is_file() and asset.stat().st_size <= 8 * 1024 * 1024
         else:
             assert samples
         assert catalog["fetch"]["upstream_samples"] == len(samples)

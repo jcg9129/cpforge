@@ -2992,7 +2992,11 @@ began, in selection order (≤ 50, S §5.8.1), or the one problem.
   [FetchNote], txn: jid?}`; `outcome` the S §5.8.9 status outcome
   (`committed`, `unchanged`, `conflict`, `refused`, `failed`,
   `rolled_back`), or `cancelled` (above, document only); `txn` the
-  transaction id when a journal was written.
+  transaction id when a journal was written. Optional non-null fields
+  `checker = "checker.cpp"` (Library Checker) or
+  `attachment = "attachments.zip"` (oj.uz) report a published or kept
+  downloaded root asset. These fields are omitted when unavailable; they
+  never configure a judging role.
 - `FetchFailure` (`null` unless the problem failed with a sites §8.3
   class): `{class: token, reason: token?, http_status: u32?, retry_at:
   time?}`; `class` one of `auth_required`, `challenge`, `rate_limited`,
@@ -4708,13 +4712,14 @@ final envelope `report` {`report`}.
   `multiple_answers_hint`, `language_fallback`, `limits_unparsed`,
   `title_unparsed`, `interactive_samples_skipped`, `zero_samples`,
   `edited_sample_kept`, `status_not_written`, `durability_uncertain`,
-  `cleanup_pending`; finding kinds `duplicate_ordinal`,
+  `cleanup_pending`, `checker_unavailable`, `checker_kept_edited`,
+  `attachment_unavailable`, `attachment_kept_edited`, `grader_task`; finding kinds `duplicate_ordinal`,
   `duplicate_recorded`, `duplicate_upstream`, `moved`, `added`,
   `updated`, `kept_edited`, `removed_upstream`, `removed_locally`,
   `name_taken`, `base_changed`, `edited_during_commit`,
   `metadata_conflict`, `metadata_not_applied`, `metadata_pending`,
   `history_pending`, `history_blocked`, `journal_pending`,
-  `abort_unrecorded`), `txn`}] (outcome also `cancelled`), `network`
+  `abort_unrecorded`), `txn`, optional `checker` or `attachment`}] (outcome also `cancelled`), `network`
   {`wire_requests`, `connection_attempts`, `redirects`, `retries`,
   `revalidated`, `offline`, `elapsed_ms`, `budget_requests`,
   `budget_seconds`}, `cancelled`.

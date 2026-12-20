@@ -115,6 +115,11 @@ pub(crate) fn encode_fetch(
                 fields.push(("checker", s("checker.cpp")));
             }
         }
+        if problem.storage.attachment {
+            if let Value::Object(fields) = &mut encoded {
+                fields.push(("attachment", s("attachments.zip")));
+            }
+        }
         problems.push(encoded);
     }
     let counts = http.dispatcher.counts;

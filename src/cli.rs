@@ -408,7 +408,7 @@ pub struct FetchArgs {
     /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
     /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus,
     /// librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu,
-    /// szkopul, boj, spoj, eolymp.
+    /// szkopul, boj, spoj, eolymp, ojuz.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     /// Show fetch history without locking or networking
@@ -1219,6 +1219,10 @@ mod tests {
             ("https://acmicpc.net/problem/1000", (false, false)),
             ("https://www.spoj.com/problems/TEST/", (false, false)),
             ("https://eolymp.com/en/problems/73", (false, false)),
+            (
+                "https://oj.uz/problem/view/APIO14_palindrome",
+                (false, false),
+            ),
             ("https://www.luogu.com.cn/problem/CF1A", (false, false)),
             (
                 "https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement",
@@ -1262,6 +1266,7 @@ mod tests {
             "boj",
             "spoj",
             "eolymp",
+            "ojuz",
             "a-1",
         ] {
             assert!(site_name(value).is_ok(), "{value}");

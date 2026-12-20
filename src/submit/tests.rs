@@ -465,3 +465,16 @@ fn eolymp_submit_is_the_canonical_problem_url() {
         assert_eq!(submit_url(&format!("eolymp:{n}"), None), None);
     }
 }
+
+#[test]
+fn ojuz_submit_preserves_validated_case_sensitive_identity() {
+    for id in ["APIO14_palindrome", "IOI11_ricehub", "_", &"x".repeat(64)] {
+        assert_eq!(
+            submit_url(&format!("ojuz:{id}"), None),
+            Some(format!("https://oj.uz/problem/submit/{id}"))
+        );
+    }
+    for id in ["", "a-b", &"x".repeat(65)] {
+        assert_eq!(submit_url(&format!("ojuz:{id}"), None), None);
+    }
+}

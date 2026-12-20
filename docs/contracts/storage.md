@@ -108,7 +108,9 @@ native error, never treated as success.
   command names; scoring-group and named-checker names. 1–64 ASCII characters from `[A-Za-z0-9._-]`; first a
   letter or digit; last not `.`; no `..` substring; not a reserved device
   name (below). Used verbatim as a key or path component; there is no
-  sanitising step, an invalid name is an error naming the rule.
+  sanitising step, an invalid name is an error naming the rule. The derived
+  `ojuz-<ID>` key permits up to 69 bytes (five prefix bytes plus a 64-byte
+  validated native); this exact key shape is also accepted by key readers.
 - **Portable component**: any other single component cpf creates or
   validates from user input (file-I/O names, source and test path
   components, `adopt` paths). Valid Unicode (`String`); 1–255 bytes in
@@ -173,7 +175,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -211,6 +213,10 @@ native error, never treated as success.
   and preserving leading zeroes. `aoj:<id>` has key `aoj-<id>`, site location
   `problems/aoj/<id>` and flat location `problems/aoj-<id>`. Existing key
   case-collision rules apply. No contest identity or bulk selection (sites §8.15).
+  oj.uz problem natives match `[A-Za-z0-9_]{1,64}`, case-sensitive.
+  `ojuz:<ID>` has key `ojuz-<ID>`, site location `problems/ojuz/<ID>` and
+  flat location `problems/ojuz-<ID>`. Case-folded key collision rules apply;
+  there is no contest identity (sites §8.25).
   Eolymp problem natives match `[1-9][0-9]{0,6}` (1–9999999).
   `eolymp:<n>` has key `eolymp-<n>`, site location `problems/eolymp/<n>`
   and flat location `problems/eolymp-<n>`. There is no contest identity.
@@ -1193,8 +1199,8 @@ There are no generation directories.
   - `[[planned]]`: `path`, `sha256`, `side` (`input` | `answer`),
     `ordinal`, `role` (`registered` | `unregistered-upstream`), in
     publication order;
-  - Library Checker also has the optional checker base and `[checker]`
-    publication intent of §5.8.14;
+  - Library Checker or oj.uz also has an optional asset base and `[checker]`
+    or `[attachment]` publication intent of §5.8.14;
   - `[catalog]`: the new `upstream_samples` and `max_ordinal`, and
     `[[catalog.op]]` in application order, each naming an entry by its
     stable `id`: `add` (`input`, `answer`, `download`), `replace` (new
@@ -1226,8 +1232,8 @@ There are no generation directories.
   before the lock is released. A lease is created only there, so a lease
   found free is never taken again.
 - The owner writes the canonical sample bytes as `<k>.in` and `<k>.ans`
-  (`k` = ordinal), computing SHA-256 while writing. Library Checker also
-  writes `checker.cpp` here (§5.8.14). Nothing else writes in
+  (`k` = ordinal), computing SHA-256 while writing. The adapter may also
+  write its one problem-root asset here (§5.8.14). Nothing else writes in
   the area. Nothing in it is synced: a crash discards it.
 - **Reclamation** is part of leftover recovery (§4.5): an entry named by a
   txn id is probed with an independently opened handle (§6.2 outcomes).
@@ -1554,7 +1560,7 @@ command; nothing else depends on it.
   `rolled_back`, `conflict`, `failed`), `fetched_at`, `url`, `[[pair]]`
   (`ordinal`, `outcome` of §5.8.5) and `[[file]]` (`path`, `sha256`, `side`
   `input` | `answer`, `ordinal`, `role`, optional `test`), plus the
-  checker file shape and optional `checker_previous_txn` of §5.8.14. It lists every
+  asset file shape and optional asset predecessor of §5.8.14. It lists every
   file the txn published (`registered`, `unregistered-upstream`,
   `unreferenced`) and every file whose entry it replaced (`superseded`,
   with the hash of the replaced `download`). Derived from the journal
@@ -1645,45 +1651,49 @@ catalog; nothing they select depends on a journal.
   `problem.toml`.
 - A `ProblemSet` selection writes no membership and no contest directory.
 
-#### 5.8.14 Library Checker source publication
+#### 5.8.14 Downloaded problem-root asset publication
 
-Only the `librarychecker` adapter may return a downloaded `checker.cpp`.
-It is a problem-root file, never a test, never registered in `tests.toml`.
-It joins the sample transaction and uses its leased download area, durable
-journal, creation staging, commit marker, history, abort and recovery rules.
-Fetch never writes `[check]` or other user configuration.
+At most one downloaded problem-root asset is allowed per problem. The adapter
+selects its fixed path and provenance names:
 
-- Preparation snapshots the checker hash alongside sample bases. A missing
-  checker is `"missing"`. An existing non-regular entry is `"occupied"`
-  and is kept. A change between preparation and commit refuses the plan.
-- For a checker publication, journal `[base] checker` records that snapshot
-  and `[checker]` contains `base` (hash or `"missing"`) and `sha256`.
-  The checker is published after the planned sample pairs, before the catalog
-  marker; it counts as a planned file in recovery's present set. Creation
+| Adapter | Path | Journal/base key, history side and committed role | History predecessor | Kept warning | Bound |
+|---|---|---|---|---|---|
+| librarychecker | `checker.cpp` | `checker` | `checker_previous_txn` | `checker_kept_edited` | 1 MiB, UTF-8 |
+| ojuz | `attachments.zip` | `attachment` | `attachment_previous_txn` | `attachment_kept_edited` | 8 MiB, unchanged archive bytes |
+
+Existing checker records and readers retain their shape and semantics. Assets
+are never registered in `tests.toml`. They join the sample transaction and use
+its leased download area, journal, staging, commit marker, history, abort and
+recovery rules. Fetch never writes `[check]`, build or grader configuration.
+
+- Preparation snapshots the asset hash alongside sample bases. A missing
+  asset is `"missing"`; an existing non-regular entry is `"occupied"` and
+  is kept. A changed base between preparation and commit refuses the plan.
+- The site's `[base]` key records that snapshot. Its publication table
+  (`[checker]` or `[attachment]`) contains `base` (hash or `"missing"`)
+  and `sha256`. Publish after sample pairs and before the catalog marker;
+  the asset counts as a planned file in recovery's present set. Creation
   stages it beside `problem.toml` and publishes the directory no-clobber.
 - Initial publication is no-clobber with a collision-key check of the problem
-  root. Refetch with identical owned bytes writes nothing. Changed upstream
-  replaces the existing file atomically only when its current bytes equal
-  the recorded hash, rechecking that hash before replacement (§4.3).
-  All writes use the planned SHA-256; catalog commit rehashes the checker.
-- Ownership comes from checker history records linked by
-  `checker_previous_txn` (optional transaction id, never self), independent
-  of timestamps and directory enumeration order. Each checker publication
-  links to the preceding checker publication, including a recorded aborted
-  publication. The unique unreferenced tip supplies the current recorded
-  hash. Ambiguous history never establishes ownership. An edit back to
-  previously published bytes still differs from the current recorded hash.
-- A user file whose bytes differ from the current recorded hash, or with
-  no ownership record, is kept with `checker_kept_edited`; upstream bytes
-  are not written. The same applies to a non-regular occupied name.
-- History `[[file]]` for this asset has exactly `path = "checker.cpp"`,
-  `sha256`, `side = "checker"`, and `role = "checker"` on commit or
-  `"unreferenced"` on abort; no ordinal or test id. There is at most one
-  checker file in a history record, in addition to the existing test files
-  (total bound 257). Journal `[history]` carries this file and, when
-  applicable, `checker_previous_txn`. An abort records only actual matching
-  published bytes and drops the predecessor when no checker was published.
-  Status and fsck use this provenance as they do downloaded test files.
+  root. Identical owned bytes write nothing. Changed upstream replaces the
+  file atomically only when its current bytes equal the recorded hash,
+  rechecking before replacement (§4.3). All writes use the planned SHA-256;
+  catalog commit rehashes the asset.
+- Ownership follows explicit asset predecessor links (transaction id, never
+  self), independent of timestamps and enumeration order. Each publication
+  links to the preceding publication, including a recorded aborted publication.
+  The unique unreferenced tip supplies the current hash. Ambiguous history
+  never establishes ownership. Reverting to an older publication is an edit.
+- User bytes differing from the current recorded hash, bytes without ownership,
+  and occupied non-regular names are kept with the site's kept warning.
+  Upstream bytes are not written.
+- Asset history `[[file]]` has exactly `path`, `sha256`, `side` and `role`;
+  no ordinal or test id. Side and committed role are from the table above;
+  aborted role is `unreferenced`. At most one asset file appears per record,
+  in addition to existing test files (total bound 257). Journal `[history]`
+  carries this file and applicable predecessor. Abort records only actual
+  matching published bytes and drops the predecessor when the asset was not
+  published. Status and fsck use this provenance as for downloaded tests.
 
 ### 5.9 Organisation: tags, workflow status, notes, listing, search
 
