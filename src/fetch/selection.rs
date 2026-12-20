@@ -22,12 +22,15 @@ pub enum Approval {
     No,
     Cancelled,
 }
+/// Asked once with every eligible member, in selection order.
+pub type Prompt = Box<dyn FnMut(&[Candidate]) -> Approval>;
+
 #[derive(Default)]
 pub enum PlaceholderPolicy {
     #[default]
     Never,
     Always,
-    Ask(Box<dyn FnMut(&[Candidate]) -> Approval>),
+    Ask(Prompt),
 }
 
 impl std::fmt::Debug for PlaceholderPolicy {

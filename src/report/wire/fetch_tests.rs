@@ -380,32 +380,45 @@ fn placeholder_schema_extensions_are_versioned_and_validate_tokens() {
             "fetch",
         ),
     ] {
-        assert!(read::read_document_kind(fixture).is_ok());
+        assert!(crate::report::wire::read::read_document_kind(fixture).is_ok());
         let mut v: serde_json::Value = serde_json::from_slice(fixture).unwrap();
         v["schema"] = 1.into();
-        assert!(read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_err());
+        assert!(
+            crate::report::wire::read::read_document_kind(&serde_json::to_vec(&v).unwrap())
+                .is_err()
+        );
         let row = if key == "state" {
             &mut v["problems"][0]["fetch"]
         } else {
             &mut v["problems"][0]
         };
         let state = row.as_object_mut().unwrap().remove(key).unwrap();
-        assert!(read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_ok());
+        assert!(
+            crate::report::wire::read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_ok()
+        );
         v["schema"] = 2.into();
-        assert!(read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_err());
+        assert!(
+            crate::report::wire::read::read_document_kind(&serde_json::to_vec(&v).unwrap())
+                .is_err()
+        );
         let row = if key == "state" {
             &mut v["problems"][0]["fetch"]
         } else {
             &mut v["problems"][0]
         };
         row[key] = state;
-        assert!(read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_ok());
+        assert!(
+            crate::report::wire::read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_ok()
+        );
         let row = if key == "state" {
             &mut v["problems"][0]["fetch"]
         } else {
             &mut v["problems"][0]
         };
         row[key] = "future".into();
-        assert!(read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_err());
+        assert!(
+            crate::report::wire::read::read_document_kind(&serde_json::to_vec(&v).unwrap())
+                .is_err()
+        );
     }
 }
