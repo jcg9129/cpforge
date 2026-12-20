@@ -689,6 +689,15 @@ class BuilderTests(TemporaryTest):
 
 
 class UsacoFixtures(unittest.TestCase):
+    def test_real_sibling_statement_and_unknown_stub(self):
+        root = ROOT / "tests" / "fixtures" / "sites" / "usaco"
+        body = (root / "ordinary/body-0.html").read_bytes()
+        self.assertIn(b'</h2></div><div align="left" class="problem-text"', body)
+        self.assertIn(b'<span id="probtext-text" class="mathjax">', body)
+        stub = (root / "not-found/body-0.html").read_bytes()
+        self.assertIn(b"<br><script>window.location = 'index.php'</script>", stub)
+        self.assertNotIn(b'<script>', (root / "not-found-legacy/body-0.html").read_bytes())
+
     def test_records_and_exact_sample_bytes(self):
         root = ROOT / "tests" / "fixtures" / "sites" / "usaco"
         cases = sorted(root.glob("*/case.toml"))

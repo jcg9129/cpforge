@@ -1530,10 +1530,16 @@ answer, published unchanged by fetch and read unchanged by comparators
   query in requests, cache keys, provenance and redirect identity checks.
   No submit URL.
 - **Recognition:** one logical GET. Require exactly one `div.panel`,
-  containing exactly two `h2` descendants and exactly one `div.problem-text`.
+  containing exactly two `h2` descendants, and exactly one `div.problem-text`.
+  The panel must precede the statement in document order; containment is
+  not required. Real pages place them as siblings, with possible elements
+  between them.
   The unknown-cpid HTTP 200 shape has neither panel nor problem text:
-  exactly one `div.content` contains only a logo link (one `img` child)
-  followed by `div.navbar`, with no extra text. This shape is `not_found`;
+  exactly one `div.content` contains a logo link (one `img` child)
+  followed by `div.navbar`, then optional `br` elements and at most one
+  `script`. Compare its collapsed text with the navbar text while ignoring
+  script text; extra text or any other element fails closed. Both the
+  redirect-script stub and the legacy logo/navbar-only stub are `not_found`;
   other missing/duplicate required markers are `unrecognized{markers}`.
   Use the shared English challenge marker table before recognition.
 - **Title and limits:** collapse the second panel `h2`; remove a leading
@@ -1689,12 +1695,21 @@ answer, published unchanged by fetch and read unchanged by comparators
   contest updates its `url` while retaining identity, as on AtCoder.
   Submit prints the stored canonical problem URL after validating its identity.
 - **Shared QOJ implementation:** this host runs the QOJ software. Reuse
-  §8.14's page markers, `h1.page-header` title, badges, submission placeholder
+  §8.14's content/statement markers, badges, submission placeholder
   classification, warnings, ZIP reader, selected-entry rules, exact raw
   bytes, integrity checks and caps through a host parameter. Do not copy the
   problem parser. `form-group-answer_answer` is one distinct answer suffix
   and means batch. The document title is not the problem title. Never request
   the PDF iframe or write other attachment contents.
+- **Problem header and title:** require exactly one `div.page-header` and
+  exactly one `h1.text-center` descendant inside it; missing or duplicate
+  markers give `unrecognized{markers}`. Ignore the stage heading and the
+  site's banner `h1` elements. Collapse the centered heading's text, then
+  remove `<label>. ` only when the label is a letter optionally followed by
+  digits (`[A-Z][0-9]{0,3}`) and the remaining name is non-empty; otherwise
+  keep the whole text. Apply the shared empty/1024-byte `title_unparsed`
+  handling. Plain UOJ/QOJ `/problem/<n>` pages retain `h1.page-header` and
+  their existing numeric title-prefix rule.
 - **Attachments:** the exact anchor is
   `a[href="/download.php?type=problem&id=<p>&contest_id=<c>"]`.
   GET it on `contest.ucup.ac`. Accept a direct 200 ZIP, or §8.14's single
@@ -1705,8 +1720,10 @@ answer, published unchanged by fetch and read unchanged by comparators
   provenance describes the problem page. Each problem costs two logical
   requests when an attachment exists, or one otherwise.
 - **Contest dashboard:** GET `https://contest.ucup.ac/contest/<c>` once.
-  Require exactly one problems `table`; missing/duplicate table is
-  `unrecognized{markers}`. Read direct `tbody` rows in document order;
+  Select the unique `table` whose `thead` header cells have exactly the
+  collapsed texts `#` and `Problem`, in that order. Zero or several matching
+  tables give `unrecognized{markers}`. Ignore other tables, including the
+  notifications and questions tables. Read direct `tbody` rows in document order;
   the first `td` gives the collapsed label matching `[A-Z][A-Z0-9]{0,3}`.
   Invalid or absent labels give `parser_failure{label}`. The second `td`
   contains exactly one anchor whose href must be the literal same-contest
@@ -2682,11 +2699,11 @@ real-engine cache/publication checks share those exact bodies.
 
 | Row | Fixture / check | Required result |
 |---|---|---|
-| SI-22.01 | modern stdin/stdout, two samples, query order, HTTP, minimum/maximum cpid | one canonical HTTPS request; batch, collapsed title, ordered pairs |
+| SI-22.01 | sibling panel/statement, intervening elements or different parents, modern stdin/stdout, two samples, query order, HTTP, minimum/maximum cpid | panel precedes statement in document order; one canonical HTTPS request; batch, collapsed title, ordered pairs |
 | SI-22.02 | input or output file spec | unsupported{file_io}; no publication |
 | SI-22.03 | absent limits, explicit/mixed-case/decimal time, zero/fractional/overflow/duplicate time, shared hints | unavailable without warnings unless explicit invalid time; exact milliseconds or field warning; hints |
-| SI-22.04 | unknown-cpid logo/navbar shape, extra content/text, 404, challenge body/header | not_found only for unknown shape/404; unrecognized otherwise; shared challenge cooldown |
-| SI-22.05 | absent/duplicate panel or statement, missing/extra h2, outside statement; empty/long/unprefixed title | unrecognized{markers}; shared title rules |
+| SI-22.04 | unknown-cpid logo/navbar with optional br and one redirect script, legacy stub, extra content/text, two scripts or script before navbar, duplicate content, 404, challenge body/header | script text ignored; not_found only for unknown shape/404; unrecognized otherwise; shared challenge cooldown |
+| SI-22.05 | absent/duplicate panel or statement, missing/extra h2, statement before panel, nested statement; empty/long/unprefixed title | invalid markers/order give unrecognized{markers}; nested statement still accepted; shared title rules |
 | SI-22.06 | empty/no samples, CR/CRLF/entities/NBSP/br/Unicode/extra LF, 64/65 distinct pairs | §7 exact bytes, valid empty sides, no_samples; 64 accepted, 65 pairing failure |
 | SI-22.07 | missing/wrong/interposed pre, output first, repeated/unpaired input, extra pre, missing sample heading | parser_failure{pairing}; no partial publication |
 | SI-22.08 | wrong/extra/repeated/missing query parameters, wrong page/path/host, training/results/contest, invalid cpid/userinfo/port | unsupported; zero requests |
@@ -2738,11 +2755,11 @@ use §10's `run_test(move || async move { .. })` real-time watchdog.
 
 | Row | Case | Required result |
 |---|---|---|
-| SI-25.01 | ordinary problem, header versus document title, title prefix, decimal/invalid limits, missing page markers, one/no/multiple answer suffixes | shared QOJ metadata, title/limit warnings, unrecognized markers or unsupported kind |
+| SI-25.01 | div.page-header with stage/centered headings and unrelated banner h1s, header versus document title, letter/digit title prefixes and malformed/empty prefixes, empty/long titles, decimal/invalid limits, missing/duplicate header or centered title, old h1.page-header, one/no/multiple answer suffixes | unique centered title; strip valid label prefix only; shared QOJ metadata and title/limit warnings; unrecognized markers or unsupported kind; plain QOJ/UOJ markers unchanged |
 | SI-25.02 | direct mixed stored/deflate ZIP, cached-download redirect, CR/CRLF/absent final LF and two distinct pairs | 2/3 wire requests; exact inflated bytes, ordered pairs; no PDF/checker publication |
 | SI-25.03 | absent/wrong-contest attachment, zero sample pairs | no archive request for unmatched link; no_samples |
 | SI-25.04 | missing/both partners, CRC mismatch, invalid ZIP, oversized archive/selected entry, foreign/status/query/second redirect | shared QOJ pairing/integrity/caps failures; rejected redirect never followed |
-| SI-25.05 | 14-row dashboard, valid empty dashboard, duplicate/missing table | ordered same-contest members and title prefix; empty contest accepted; unrecognized{markers} |
+| SI-25.05 | three-table 14-row dashboard, valid empty dashboard, unrelated tables before/after, collapsed headers, zero/two matching tables, reversed/extra/wrong headers or missing thead | select only the unique table with thead cells # and Problem; ordered same-contest members and title prefix; empty contest accepted; unrecognized{markers} for missing/ambiguous match |
 | SI-25.06 | lowercase/digit/empty/long labels, duplicate labels/identities, foreign or other-contest/query/invalid-number links | parser_failure{label}, {duplicate} or {member}; no publication |
 | SI-25.07 | 51 members, unknown --only label, repeated/reversed --only, exactly 50 members | one enumeration before refusal; selected bound applied after label filtering; document order preserved |
 | SI-25.08 | problem/contest login redirects, contest not started, problem/contest 404, unsupported paths/hosts/number boundaries | auth_required, not_available, not_found; unsupported sends zero requests |

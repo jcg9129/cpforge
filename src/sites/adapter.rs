@@ -416,11 +416,11 @@ impl Page<'_> {
             return if matches!(self, Self::Contest(_)) {
                 ucup::recognize_contest(doc)
             } else {
-                qoj::recognize(doc)
+                qoj::recognize(doc, "ucup")
             };
         }
         if self.host() == Host::Qoj {
-            return qoj::recognize(doc);
+            return qoj::recognize(doc, "qoj");
         }
         if self.host() == Host::Boj {
             return boj::recognize(doc);

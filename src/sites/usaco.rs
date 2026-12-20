@@ -69,14 +69,22 @@ fn unknown(doc: &Document) -> bool {
         return false;
     }
     let children: Vec<_> = content[0].children().collect();
-    if children.len() != 2 || !children[0].is_tag("a") || !markers::NAVBAR.matches(children[1]) {
+    if children.len() < 2
+        || !children[0].is_tag("a")
+        || !markers::NAVBAR.matches(children[1])
+        || children[2..]
+            .iter()
+            .any(|e| !e.is_tag("br") && !e.is_tag("script"))
+        || children[2..].iter().filter(|e| e.is_tag("script")).count() > 1
+    {
         return false;
     }
     let logo: Vec<_> = children[0].children().collect();
     logo.len() == 1
         && logo[0].is_tag("img")
         && children[0].attr("href").is_some()
-        && collapse(&content[0].text()) == collapse(&children[1].text())
+        && collapse(&content[0].text_excluding(|e| e.is_tag("script")))
+            == collapse(&children[1].text_excluding(|e| e.is_tag("script")))
 }
 
 pub(crate) fn recognize(doc: &Document) -> Result<(), Failure> {
@@ -94,7 +102,10 @@ pub(crate) fn recognize(doc: &Document) -> Result<(), Failure> {
         .filter(|&e| markers::TITLE.matches(e))
         .count()
         != 2
-        || !panel.descendants().any(|e| e.same_node(statement))
+        || !doc
+            .elements()
+            .take_while(|e| !e.same_node(statement))
+            .any(|e| e.same_node(panel))
     {
         return Err(fail("unrecognized", "markers"));
     }

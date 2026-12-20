@@ -2,6 +2,7 @@
 import hashlib
 import io
 from pathlib import Path
+import re
 import tempfile
 import tomllib
 import unittest
@@ -49,6 +50,19 @@ class UcupFixtures(unittest.TestCase):
             self.assertEqual(len(members), size)
             self.assertEqual(len(records[name]["exchange"]), 1)
             self.assertEqual(len({identity for _, identity in members}), size)
+
+    def test_real_problem_header_and_three_table_dashboard(self):
+        page = (fixtures.ROOT / "ordinary/body-0.bin").read_text(encoding="utf-8")
+        self.assertNotIn('<h1 class="page-header"', page)
+        self.assertIn('<div class="page-header row">', page)
+        headings = re.findall(r'<h1[^>]*>(.*?)</h1>', page, re.DOTALL)
+        self.assertEqual(len(headings), 4)  # Two banner headings, stage, problem.
+        self.assertEqual(headings[-1].strip(), "B. Acrobats")
+        dashboard = (fixtures.ROOT / "contest/body-0.bin").read_text(encoding="utf-8")
+        tables = re.findall(r'<table\b[^>]*>(.*?)</table>', dashboard, re.DOTALL)
+        self.assertEqual([re.findall(r'<th>(.*?)</th>', table) for table in tables],
+                         [["#", "Problem"], ["Title", "Content", "Time"],
+                          ["Asker", "When", "Questions"]])
 
     def test_checked_in_corpus_is_reproducible(self):
         original = fixtures.ROOT

@@ -1,7 +1,8 @@
 //! Shared UOJ-family submission metadata and bounded sample archive transport.
 use super::{
     Availability, Document, Fetched, Problem, ProblemRef,
-    adapter::{Page, collapse, fail, page, unique},
+    adapter::{Marker, Page, collapse, fail, page, unique},
+    dom::Element,
 };
 use crate::{
     http::{Failure, cache::CachedDispatcher, dispatcher::Policy, permit::Host},
@@ -12,6 +13,23 @@ use std::collections::BTreeSet;
 
 pub(crate) type Parsed = (Box<Problem>, Vec<String>, bool);
 
+pub(crate) fn title<'a>(doc: &'a Document, site: &str) -> Result<Element<'a>, Failure> {
+    if site != "ucup" {
+        return unique(super::qoj::markers::TITLE, doc);
+    }
+    let header = unique(Marker::new("div", "", "page-header", ""), doc)?;
+    let mut titles = header
+        .descendants()
+        .filter(|&e| e.is_tag("h1") && e.has_class("text-center"));
+    let title = titles
+        .next()
+        .ok_or_else(|| fail("unrecognized", "markers"))?;
+    if titles.next().is_some() {
+        return Err(fail("unrecognized", "markers"));
+    }
+    Ok(title)
+}
+
 pub(crate) fn metadata(
     doc: &Document,
     reference: &ProblemRef,
@@ -19,9 +37,22 @@ pub(crate) fn metadata(
     memory_bytes: Option<i64>,
 ) -> Result<Parsed, Failure> {
     let mut warnings = Vec::new();
-    let title = collapse(&unique(super::qoj::markers::TITLE, doc)?.text());
-    let prefix = format!("#{}. ", reference.identity.native());
-    let title = title.strip_prefix(&prefix).unwrap_or(&title).to_owned();
+    let site = reference.identity.site().as_str();
+    let title = collapse(&title(doc, site)?.text());
+    let title = if site == "ucup" {
+        title
+            .split_once(". ")
+            .filter(|(label, name)| {
+                super::cses::valid_label(label)
+                    && label.bytes().skip(1).all(|b| b.is_ascii_digit())
+                    && !name.is_empty()
+            })
+            .map_or(title.as_str(), |(_, name)| name)
+            .to_owned()
+    } else {
+        let prefix = format!("#{}. ", reference.identity.native());
+        title.strip_prefix(&prefix).unwrap_or(&title).to_owned()
+    };
     let title = (!title.is_empty() && title.len() <= 1024).then_some(title);
     if title.is_none() {
         warnings.push("title_unparsed".into());

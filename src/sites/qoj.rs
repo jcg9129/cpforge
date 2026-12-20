@@ -19,15 +19,15 @@ pub mod markers {
     pub const CHALLENGE: &[Marker] = super::super::cses::markers::CHALLENGE;
 }
 
-pub(crate) fn recognize(doc: &Document) -> Result<(), Failure> {
+pub(crate) fn recognize(doc: &Document, site: &str) -> Result<(), Failure> {
     classify(doc, &[("challenge", markers::CHALLENGE)])?;
-    unique(markers::TITLE, doc)?;
+    uoj_common::title(doc, site)?;
     unique(markers::CONTENT, doc)?;
     unique(markers::STATEMENT, doc)?;
     Ok(())
 }
 fn parse(doc: &Document, reference: &ProblemRef) -> Result<Parsed, Failure> {
-    recognize(doc)?;
+    recognize(doc, reference.identity.site().as_str())?;
     let badges: Vec<_> = unique(markers::CONTENT, doc)?
         .descendants()
         .filter(|&e| markers::BADGE.matches(e))

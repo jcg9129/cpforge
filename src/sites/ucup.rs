@@ -1,7 +1,8 @@
 //! Public Universal Cup dashboards; problem pages use the host-parameterized QOJ adapter.
 use super::{
     ContestRef, Document, Member, ParsedContest, Resolved,
-    adapter::{Marker, classify, collapse, fail, unique},
+    adapter::{Marker, classify, collapse, fail},
+    dom::Element,
 };
 use crate::{http::Failure, names::RemoteIdentity};
 use std::collections::HashSet;
@@ -9,6 +10,8 @@ use std::collections::HashSet;
 pub mod markers {
     use super::Marker;
     pub const TABLE: Marker = Marker::new("table", "", "", "");
+    pub const HEADER: Marker = Marker::new("thead", "", "", "");
+    pub const HEADER_CELL: Marker = Marker::new("th", "", "", "");
     pub const BODY: Marker = Marker::new("tbody", "", "", "");
     pub const ROW: Marker = Marker::new("tr", "", "", "");
     pub const CELL: Marker = Marker::new("td", "", "", "");
@@ -50,8 +53,31 @@ pub(crate) fn recognize_contest(doc: &Document) -> Result<(), Failure> {
             ("not_available", markers::NOT_AVAILABLE),
         ],
     )?;
-    unique(markers::TABLE, doc)?;
+    problem_table(doc)?;
     Ok(())
+}
+
+fn problem_table(doc: &Document) -> Result<Element<'_>, Failure> {
+    let mut tables = doc.elements().filter(|&table| {
+        if !markers::TABLE.matches(table) {
+            return false;
+        }
+        let headers: Vec<_> = table
+            .children()
+            .filter(|&e| markers::HEADER.matches(e))
+            .flat_map(|e| e.descendants())
+            .filter(|&e| markers::HEADER_CELL.matches(e))
+            .map(|e| collapse(&e.text()))
+            .collect();
+        headers == ["#", "Problem"]
+    });
+    let table = tables
+        .next()
+        .ok_or_else(|| fail("unrecognized", "markers"))?;
+    if tables.next().is_some() {
+        return Err(fail("unrecognized", "markers"));
+    }
+    Ok(table)
 }
 
 pub(crate) fn contest(
@@ -59,7 +85,7 @@ pub(crate) fn contest(
     reference: &ContestRef,
 ) -> Result<(ParsedContest, Vec<String>), Failure> {
     recognize_contest(doc)?;
-    let table = unique(markers::TABLE, doc)?;
+    let table = problem_table(doc)?;
     let contest = reference
         .identity
         .strip_prefix("ucup:")

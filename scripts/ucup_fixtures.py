@@ -13,23 +13,39 @@ DOWNLOAD = HOST + "/download.php?type=problem&id=28900&contest_id=4937"
 CACHED = HOST + "/cached-downloads/" + "a" * 64 + "/" + "b" * 64
 TITLE = "Synthetic Universal Cup. Stage 10: Nowy Sącz"
 PAGE = '''<!doctype html><title>Acrobats - Problem - Universal Cup Judging System</title>
-<h1 class="page-header">Acrobats</h1>
-<div class="uoj-content"><span class="badge">Time Limit: 4 s</span>
-<span class="badge">Memory Limit: 1024 MB</span></div>
+<h1 class="d-none d-sm-block">Universal Cup</h1><h1 class="d-block d-sm-none">UCup</h1>
+<div class="uoj-content">
+<div class="page-header row">
+<h1 class="col-md-3 text-left"><small> The 9th Example Cup. Stage 3: Grand Prix of Somewhere </small></h1>
+<h1 class="col-md-7 text-center"> B. Acrobats </h1>
+<div class="col-md-2 text-right" id="contest-countdown"></div>
+</div>
+<span class="badge">Time Limit: 4 s</span>
+<span class="badge">Memory Limit: 1024 MB</span>
 <div id="tab-statement"><iframe id="statements-pdf" src="/contest/4937/problem/28900/statement/en.pdf"></iframe></div>
 <div id="tab-submit-answer"><form><div class="form-group" id="form-group-answer_answer"></div></form></div>
-<a href="/download.php?type=problem&amp;id=28900&amp;contest_id=4937">Attachments</a>'''
+<a href="/download.php?type=problem&amp;id=28900&amp;contest_id=4937">Attachments</a></div>'''
 PAIRS = [("1 2\r\n", "3"), ("4 5\r", "9\n")]
 ZIP = archive([(f"ex_{i}.{ext}", value.encode(), {"method": 8 if (i == 1) == (ext == "ans") else 0})
                for i, pair in enumerate(PAIRS, 1) for ext, value in zip(("in", "ans"), pair)])
 MEMBERS = [(chr(65 + i), 28900 + i) for i in range(14)]
+PROBLEM_HEADERS = '<thead><tr><th>#</th><th>Problem</th></tr></thead>'
+
+
+def other_table(headers):
+    return ('<div class="table-responsive"><table class="table table-bordered"><thead><tr>'
+            + ''.join(f'<th>{header}</th>' for header in headers)
+            + '</tr></thead><tbody><tr><td colspan="233">None</td></tr></tbody></table></div>')
 
 
 def dashboard(members=MEMBERS):
     rows = "".join(f'<tr><td>{label}</td><td><a href="/contest/4937/problem/{number}">Task {number}</a></td></tr>'
                    for label, number in members)
     return (f"<!doctype html><title>{TITLE} - Dashboard - Contest - Universal Cup Judging System</title>"
-            f"<table><thead><tr><th>#</th><th>Problem</th></tr></thead><tbody>{rows}</tbody></table>")
+            '<div class="table-responsive"><table class="table table-bordered table-hover table-striped table-text-center">'
+            f'{PROBLEM_HEADERS}<tbody>{rows}</tbody></table></div>'
+            + other_table(['Title', 'Content', 'Time'])
+            + other_table(['Asker', 'When', 'Questions']))
 
 
 def toml(value):
@@ -41,10 +57,10 @@ def toml(value):
 
 
 def problem_expect(pairs=PAIRS, warnings=(), title="Acrobats", time=4000, memory=1073741824):
-    return dict(identity="ucup:28900", url=URL, title=title, kind="batch",
+    return dict(identity="ucup:28900", url=URL, **({"title": title} if title is not None else {}), kind="batch",
                 limits={key: value for key, value in (("time_ms", time), ("memory_bytes", memory))
                         if value is not None},
-                availability=dict(title=True, kind=True, time_ms=time is not None, memory_bytes=memory is not None),
+                availability=dict(title=title is not None, kind=True, time_ms=time is not None, memory_bytes=memory is not None),
                 warnings=list(warnings), samples=[dict(input=a, answer=b) for a, b in pairs])
 
 
@@ -82,14 +98,39 @@ def main():
          problem_expect([], ["no_samples"]))
     for name, changed, expected in [
         ("title-from-header", PAGE.replace("Acrobats - Problem", "Other - Problem"), problem_expect()),
-        ("matching-title-prefix", PAGE.replace(">Acrobats</h1>", ">#28900. Acrobats</h1>"), problem_expect()),
+        ("matching-title-prefix", PAGE.replace(" B. Acrobats ", " Z999. Acrobats "), problem_expect()),
         ("decimal-time", PAGE.replace("4 s", "0.125 s"), problem_expect(time=125)),
         ("fractional-ms", PAGE.replace("4 s", "0.0001 s"), problem_expect(time=None, warnings=["limits_unparsed{time_ms}"])),
         ("invalid-memory", PAGE.replace("1024 MB", "unknown MB"), problem_expect(memory=None, warnings=["limits_unparsed{memory_bytes}"])),
     ]:
         case(name, [exchange(URL, changed), direct[1]], expected)
+    for name, title, expected in [
+        ("unprefixed-title", "Acrobats", "Acrobats"),
+        ("collapsed-title", " B.  <em>Acrobats</em> ", "Acrobats"),
+        ("numeric-title-prefix", "#28900. Acrobats", "#28900. Acrobats"),
+        ("invalid-title-prefix", "b. Acrobats", "b. Acrobats"),
+        ("multi-letter-title-prefix", "AB. Acrobats", "AB. Acrobats"),
+        ("long-title-prefix", "A1234. Acrobats", "A1234. Acrobats"),
+        ("missing-space-title", "B.Acrobats", "B.Acrobats"),
+        ("empty-prefix-name", " B. ", "B."),
+        ("empty-title", " ", None),
+        ("long-title", "x" * 1025, None),
+    ]:
+        warnings = ["title_unparsed"] if expected is None else []
+        case(name, [exchange(URL, PAGE.replace(" B. Acrobats ", title)), direct[1]],
+             problem_expect(title=expected, warnings=warnings))
     for marker in ["page-header", "uoj-content", "tab-statement"]:
         case("missing-" + marker, [exchange(URL, PAGE.replace(marker, "other"))], dict(failure="unrecognized", reason="markers"))
+    for name, changed in [
+        ("missing-centered-title", PAGE.replace("text-center", "text-left")),
+        ("centered-title-outside-header", PAGE.replace("text-center", "text-left")
+         + '<h1 class="text-center">Acrobats</h1>'),
+        ("duplicate-centered-title", PAGE.replace('<div class="col-md-2', '<h1 class="text-center">Other</h1><div class="col-md-2')),
+        ("duplicate-page-header", PAGE + '<div class="page-header"></div>'),
+        ("old-page-header", PAGE.replace('<div class="page-header row">', '<div>')
+         + '<h1 class="page-header">Acrobats</h1>'),
+    ]:
+        case(name, [exchange(URL, changed)], dict(failure="unrecognized", reason="markers"))
     for name, changed in [("no-answer", PAGE.replace("form-group-answer_answer", "other")),
                           ("multi-file", PAGE.replace("</form>", '<div class="form-group" id="form-group-answer_config"></div></form>'))]:
         case(name, [exchange(URL, changed)], dict(failure="unsupported", reason="kind"))
@@ -126,8 +167,17 @@ def main():
         body = dashboard([("A", 28900)]).replace("/contest/4937/problem/28900", href)
         case("contest-" + name, [exchange(CONTEST, body)], dict(failure="parser_failure", reason="member"), "contest")
     for name, body in [("missing-table", "<title>Dashboard</title>"),
-                       ("duplicate-table", dashboard() + "<table></table>")]:
+                       ("duplicate-table", dashboard() + f"<table>{PROBLEM_HEADERS}</table>"),
+                       ("wrong-headers", dashboard().replace(PROBLEM_HEADERS, '<thead><tr><th>#</th><th>Task</th></tr></thead>')),
+                       ("reversed-headers", dashboard().replace(PROBLEM_HEADERS, '<thead><tr><th>Problem</th><th>#</th></tr></thead>')),
+                       ("extra-header", dashboard().replace(PROBLEM_HEADERS, '<thead><tr><th>#</th><th>Problem</th><th>Other</th></tr></thead>')),
+                       ("missing-thead", dashboard().replace(PROBLEM_HEADERS, '<tbody><tr><th>#</th><th>Problem</th></tr></tbody>'))]:
         case("contest-" + name, [exchange(CONTEST, body)], dict(failure="unrecognized", reason="markers"), "contest")
+    for name, body in [
+        ("other-tables", other_table(['Title']) + dashboard() + '<table></table>'),
+        ("collapsed-headers", dashboard().replace(PROBLEM_HEADERS, '<thead><tr><th> # </th><th> <span>Problem</span> </th></tr></thead>')),
+    ]:
+        case("contest-" + name, [exchange(CONTEST, body)], contest_expect(), "contest")
     for name, replacement in [("missing-link", "Task 28900"),
                               ("multiple-links", '<a href="/contest/4937/problem/28900">One</a><a href="/contest/4937/problem/28901">Two</a>')]:
         body = dashboard([("A", 28900)]).replace('<a href="/contest/4937/problem/28900">Task 28900</a>', replacement)
