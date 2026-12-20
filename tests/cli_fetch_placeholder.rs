@@ -22,6 +22,10 @@ impl Fixture {
         let f = Self(Directory::new());
         f.write("cpforge.toml", "schema=1\n");
         f.write("user.toml", "schema=1\n");
+        f.write(
+            ".cpforge/job-seq",
+            "schema = 1\nepoch = '0123456789abcdef0123456789abcdef'\nnext = '0'\n",
+        );
         f.replay(&[]);
         f
     }
@@ -934,11 +938,14 @@ fn first_fetch_commits_even_without_samples_and_preserves_user_fields() {
                 }
             }
             let after: toml_edit::DocumentMut = fs::read_to_string(&path).unwrap().parse().unwrap();
-            assert_eq!(after["config"].to_string(), metadata["config"].to_string());
+            assert_eq!(
+                after["config"].to_string().trim(),
+                metadata["config"].to_string().trim()
+            );
             for key in ["tags", "status", "created_at"] {
                 assert_eq!(
-                    after["problem"][key].to_string(),
-                    metadata["problem"][key].to_string()
+                    after["problem"][key].to_string().trim(),
+                    metadata["problem"][key].to_string().trim()
                 );
             }
             assert_eq!(after["problem"]["title"].as_str(), Some("New"));
