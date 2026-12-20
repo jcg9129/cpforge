@@ -403,7 +403,7 @@ impl BodySource for ReplayResponse {
 /// Binary harness: an explicit replay file replaces every client call. A bad
 /// fixture fails before dispatch, so tests cannot fall back to the network.
 pub(crate) fn invocation(
-    mut timing: Timing,
+    timing: Timing,
 ) -> Result<(Timing, Option<Transport>, Option<Replay>), crate::error::Error> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -455,13 +455,20 @@ pub(crate) fn invocation(
             },
         });
     }
-    // Keep permit spacing, cooldown waits and retry backoffs fast. Transport
-    // exempts replay from the attempt deadline independently of this scale;
-    // execute returns before the client (and its connect timeout) is called.
-    timing.test.divisor = 100;
     let replay = Replay::new(exchanges);
     let transport = Transport::replay(replay.clone()).map_err(|e| invalid(e.to_string()))?;
-    Ok((timing, Some(transport), Some(replay)))
+    Ok((replay_timing(timing), Some(transport), Some(replay)))
+}
+
+pub(super) fn replay_timing(mut timing: Timing) -> Timing {
+    // Keep permit spacing, cooldowns and backoffs fast, but use the same 1/10
+    // invocation budget as the HTTP conformance suite. At 1/100 the deadline
+    // was only 9 s, including cache and problem transaction writes between
+    // requests; a slow Windows runner could exhaust it mid-contest. Replay
+    // independently exempts the attempt timeout, retaining budget/cancellation.
+    timing.test.divisor = 100;
+    timing.test.budget = Some(Duration::from_millis(super::permit::BUDGET_TIME / 10));
+    timing
 }
 
 /// Replayed response timestamps can be fixed independently of the permit clock.
@@ -475,6 +482,17 @@ pub(super) fn response_time(actual: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_replay_allows_transaction_time_without_slowing_permit_waits() {
+        let timing = replay_timing(Timing::default());
+        assert_eq!(timing.duration(2000), Duration::from_millis(20));
+        assert_eq!(timing.budget(), Duration::from_secs(90));
+        let mut ordinary = timing.clone();
+        ordinary.test.budget = None;
+        assert_eq!(ordinary.budget(), Duration::from_secs(9));
+        assert_eq!(Timing::default().budget(), Duration::from_secs(900));
+    }
 
     #[test]
     fn server_transport_keeps_the_attempt_deadline() {

@@ -231,7 +231,8 @@ feature (§10.1).
   more than one step.
 - Bodies of non-`200` responses that need classification (§5, §8.3) are
   read and decoded up to 64 KiB of decoded bytes, then the connection is
-  dropped; their wire bytes still count against the wire cap.
+  dropped; their wire bytes still count against the request's wire cap
+  (32 MiB for QOJ/Universal Cup/UOJ archives, otherwise 8 MiB).
 
 ### 3.4 Timeouts and budget
 
@@ -1971,7 +1972,14 @@ scale 1/10 (spacing 200 ms and 100 ms, connect 1 s, attempt 3 s; every
 other duration of §3.4, §4 and §5, thresholds, caps and `Retry-After`
 values included, scaled alike; the request count budget is not scaled)
 unless a row says *production*; unit tests assert the
-unscaled constants. **Allowances**: arrival gaps ≥ scaled spacing − 20 ms;
+unscaled constants. Binary replay uses scale 1/100 for permit waits,
+cooldowns and backoffs, but keeps the invocation budget at scale 1/10
+(90 s): durable cache and problem transactions between requests also
+consume that deadline. Its attempt deadline is the invocation deadline;
+cancellation and the request-count budget remain active. Incomplete
+binary replays report the underlying fetch exit/failure and elapsed time
+alongside the next unconsumed exchange. **Allowances**: arrival gaps
+≥ scaled spacing − 20 ms;
 time bounds + 200 ms (×2 on macOS and Windows runners). Platforms: L M W
 unless stated.
 

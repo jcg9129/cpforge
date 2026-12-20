@@ -421,6 +421,69 @@ async fn si_2_25_budget_is_absolute_and_sticky() {
     assert!((1..=7).contains(&expected));
     server.finish_partial(expected).await;
 }
+#[tokio::test(start_paused = true)]
+async fn binary_replay_budget_allows_work_between_requests_and_still_expires() {
+    let directory = Directory::new();
+    let mut timing = crate::http::test_hooks::replay_timing(Timing::default());
+    timing.test.clock = Some((server::now(), Instant::now()));
+    let replay = Replay::new(
+        [1, 2]
+            .into_iter()
+            .map(|number| Exchange {
+                method: reqwest::Method::GET,
+                request_body: Vec::new(),
+                request_language: None,
+                url: format!("https://cses.fi/task/{number}"),
+                conditional: false,
+                status: 200,
+                headers: HeaderMap::new(),
+                body: b"page".to_vec(),
+            })
+            .collect(),
+    );
+    let mut dispatcher = Dispatcher::new(PermitStore::new(directory.0.clone(), timing))
+        .with_test_transport(Transport::replay(replay.clone()).unwrap());
+    let cancel = CancelToken::new();
+    dispatcher
+        .get(
+            Host::Cses,
+            "https://cses.fi/task/1",
+            &Identity,
+            None,
+            &cancel,
+        )
+        .await
+        .unwrap();
+    // Simulate durable work or runner scheduling beyond the old 9 s budget.
+    tokio::time::advance(Duration::from_secs(10)).await;
+    dispatcher
+        .get(
+            Host::Cses,
+            "https://cses.fi/task/2",
+            &Identity,
+            None,
+            &cancel,
+        )
+        .await
+        .unwrap();
+    // The larger budget is still absolute across logical requests and sticky.
+    tokio::time::advance(Duration::from_secs(90)).await;
+    for _ in 0..2 {
+        let error = dispatcher
+            .get(
+                Host::Cses,
+                "https://cses.fi/task/3",
+                &Identity,
+                None,
+                &cancel,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!((error.class, error.reason), ("network", "budget"));
+    }
+    replay.assert_finished(dispatcher.wire_requests());
+}
+
 #[tokio::test]
 async fn h2_refusal_records_connection_without_wire_request() {
     let server = Server::with_alpn(vec![], b"h2").await;

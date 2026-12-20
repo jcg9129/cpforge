@@ -4,7 +4,7 @@ use super::{
     body::{BodyDecoder, BodyError, BodyProgress, Encoding},
     client::{self, ClientError},
     outcome::Headers,
-    permit::{self, BUDGET_TIME, Host, PermitStore, REQUESTS},
+    permit::{self, Host, PermitStore, REQUESTS},
 };
 use crate::supervisor::CancelToken;
 use reqwest::{
@@ -251,7 +251,7 @@ impl Dispatcher {
         loop {
             let deadline = *self
                 .deadline
-                .get_or_insert_with(|| Instant::now() + self.permits.timing.duration(BUDGET_TIME));
+                .get_or_insert_with(|| Instant::now() + self.permits.timing.budget());
             permit::check(deadline, cancel)?;
             if self.counts.wire_requests >= self.request_limit {
                 return Err(Failure::network("budget"));
@@ -860,7 +860,7 @@ async fn read_body(
     let mut decoder = if status == 200 {
         BodyDecoder::with_limits(encoding, length, limits.0, limits.1)
     } else {
-        BodyDecoder::classification_prefix(encoding, length)
+        BodyDecoder::classification_prefix(encoding, length, limits.0)
     }
     .map_err(body_failure)?;
     while let Some(chunk) = bounded(wire.next_chunk(timing), budget, attempt, cancel).await? {

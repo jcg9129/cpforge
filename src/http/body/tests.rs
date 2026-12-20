@@ -195,7 +195,7 @@ fn classification_prefix_drops_a_large_body_at_64_kib() {
         (Encoding::Identity, expanded.clone()),
         (Encoding::Gzip, gzip(&expanded)),
     ] {
-        let mut decoder = BodyDecoder::classification_prefix(encoding, None).unwrap();
+        let mut decoder = BodyDecoder::classification_prefix(encoding, None, WIRE_CAP).unwrap();
         assert_eq!(
             decoder.push(&wire, || Ok(())).unwrap(),
             BodyProgress::PrefixComplete
@@ -205,7 +205,7 @@ fn classification_prefix_drops_a_large_body_at_64_kib() {
     }
     // A short prefix still needs complete, valid encoding.
     let wire = gzip(b"small");
-    let mut decoder = BodyDecoder::classification_prefix(Encoding::Gzip, None).unwrap();
+    let mut decoder = BodyDecoder::classification_prefix(Encoding::Gzip, None, WIRE_CAP).unwrap();
     decoder.push(&wire[..wire.len() - 1], || Ok(())).unwrap();
     assert_eq!(decoder.finish(), Err(BodyError::BadEncoding));
 }

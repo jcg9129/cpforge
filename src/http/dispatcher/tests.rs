@@ -177,6 +177,95 @@ async fn exhausted_budget_is_sticky_even_for_later_logical_requests() {
     assert_eq!(dispatcher.wire_requests(), 0);
 }
 
+#[tokio::test]
+async fn non_200_prefix_uses_the_request_wire_cap_and_keeps_the_output_bound() {
+    use crate::http::body::{ERROR_BODY_CAP, WIRE_CAP};
+    use std::{io::Write, time::Duration};
+
+    struct Source {
+        headers: HeaderMap,
+        length: u64,
+        body: Vec<u8>,
+        reads: usize,
+    }
+    impl BodySource for Source {
+        fn headers(&self) -> &HeaderMap {
+            &self.headers
+        }
+        fn content_length(&self) -> Option<u64> {
+            Some(self.length)
+        }
+        async fn next_chunk(
+            &mut self,
+            _: &permit::Timing,
+        ) -> Result<Option<impl AsRef<[u8]>>, Failure> {
+            self.reads += 1;
+            Ok((self.reads == 1).then_some(self.body.as_slice()))
+        }
+    }
+
+    let archive_cap = 32 * 1024 * 1024;
+    let expanded = vec![b'x'; ERROR_BODY_CAP + 1];
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(&expanded).unwrap();
+    let compressed = encoder.finish().unwrap();
+    let timing = permit::Timing::default();
+    let cancel = CancelToken::new();
+    for gzip in [false, true] {
+        // Ordinary redirects skip body reads in dispatch. Exercise the decoder
+        // seam directly for redirects and error statuses needing a prefix.
+        for status in [302, 404] {
+            for (declared, cap, accepted) in [
+                (9 * 1024 * 1024, archive_cap, true),
+                (archive_cap, archive_cap, true),
+                (archive_cap + 1, archive_cap, false),
+                (9 * 1024 * 1024, WIRE_CAP, false),
+            ] {
+                let mut source = Source {
+                    headers: HeaderMap::new(),
+                    length: declared as u64,
+                    // A prefix deliberately drops the body without reading its
+                    // declared length; only enough bytes to fill it are needed.
+                    body: if gzip {
+                        compressed.clone()
+                    } else {
+                        expanded.clone()
+                    },
+                    reads: 0,
+                };
+                if gzip {
+                    source.headers.insert(
+                        header::CONTENT_ENCODING,
+                        header::HeaderValue::from_static("gzip"),
+                    );
+                }
+                let deadline = Instant::now() + Duration::from_secs(60);
+                let mut wire_bytes = 0;
+                let result = read_body(
+                    &mut source,
+                    status,
+                    deadline,
+                    deadline,
+                    &cancel,
+                    &timing,
+                    &mut wire_bytes,
+                    (cap, archive_cap),
+                )
+                .await;
+                if accepted {
+                    assert_eq!(result.unwrap(), expanded[..ERROR_BODY_CAP]);
+                    assert_eq!(source.reads, 1);
+                    assert_eq!(wire_bytes, source.body.len() as u64);
+                } else {
+                    assert_eq!(result.unwrap_err().reason, "too_large_wire");
+                    assert_eq!(source.reads, 0);
+                    assert_eq!(wire_bytes, 0);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(feature = "http-test-hooks")]
 #[tokio::test]
 async fn replay_receives_and_decodes_after_the_attempt_deadline() {

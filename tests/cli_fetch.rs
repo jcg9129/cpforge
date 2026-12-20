@@ -101,7 +101,9 @@ impl Fixture {
         // A barrier reader may already own stdout and collect it separately.
         let stdout = child.stdout.take().map(drain);
         let stderr = drain(child.stderr.take().unwrap());
-        let deadline = Instant::now() + Duration::from_secs(30);
+        // Exceed the replay's 90 s invocation budget so slow durable writes
+        // produce fetch diagnostics before the outer process watchdog fires.
+        let deadline = Instant::now() + Duration::from_secs(120);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
                 break status;

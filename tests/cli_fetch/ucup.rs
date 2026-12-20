@@ -208,6 +208,7 @@ fn full_fourteen_problem_contest_fetch_records_membership_and_refetches_offline(
     let fetched = f.json(&["fetch", CONTEST, "--json"], 0);
     assert_eq!(fetched["selection"]["members"], 14);
     assert_eq!(fetched["network"]["wire_requests"], 29);
+    assert_eq!(fetched["problems"].as_array().unwrap().len(), 14);
     assert!(
         fetched["problems"]
             .as_array()
@@ -233,4 +234,46 @@ fn full_fourteen_problem_contest_fetch_records_membership_and_refetches_offline(
             .all(|problem| problem["outcome"] == "unchanged")
     );
     f.run(&["fsck"], 0);
+}
+
+#[test]
+fn incomplete_contest_replay_preserves_the_fetch_budget_failure() {
+    for limit in ["18", "invalid"] {
+        let f = Fixture::new();
+        let mut exchanges = corpus("ucup", "contest");
+        for number in 28900..28914 {
+            exchanges.extend(member(&number.to_string()));
+        }
+        f.replay(&exchanges);
+        let args = ["fetch", CONTEST, "--json"];
+        let mut command = f.command(&args);
+        // Force the same stop after exchange 18 without a wall-clock race;
+        // an invalid limit also covers failure before enumeration completes.
+        command.env("CPF_HTTP_SMOKE_BUDGET", limit);
+        let output = f.run_command(command, &args, 8);
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let message = document["error"]["message"].as_str().unwrap();
+        assert!(message.contains("unconsumed replay exchanges"), "{message}");
+        assert!(message.contains("network: budget"), "{message}");
+        assert!(message.contains("elapsed_ms="), "{message}");
+        if limit == "18" {
+            assert!(message.contains("exchange 19 of 29"), "{message}");
+            assert!(message.contains("dispatcher wire_requests=18"), "{message}");
+            assert!(message.contains("fetch exit=9"), "{message}");
+            assert!(message.contains("attempted_members=14/14"), "{message}");
+            for number in 28908..28914 {
+                assert!(
+                    message.contains(&format!("unsuccessful member=ucup:{number}")),
+                    "{message}"
+                );
+            }
+        } else {
+            assert!(message.contains("dispatcher wire_requests=0"), "{message}");
+            assert!(
+                message.contains("fetch exit=12, error=network: budget"),
+                "{message}"
+            );
+        }
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+    }
 }

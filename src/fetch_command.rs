@@ -190,7 +190,13 @@ fn execute(
         if let Some(replay) = replay {
             replay
                 .finish(http.dispatcher.wire_requests())
-                .map_err(|error| Error::Workspace(format!("invalid HTTP replay: {error}")))?;
+                .map_err(|error| {
+                    Error::Workspace(format!(
+                        "invalid HTTP replay: {error}; {}; elapsed_ms={}",
+                        replay_result(&result),
+                        started.elapsed().as_millis(),
+                    ))
+                })?;
         }
     }
     let mut outcome = result.map_err(|error| match error {
@@ -218,6 +224,42 @@ fn execute(
         130 => ExitCode::Cancelled,
         _ => return Err(Error::Internal("unexpected fetch exit code".into())),
     })
+}
+
+/// Preserve the fetch failure that caused an incomplete fixture, rather than
+/// replacing all evidence with the secondary replay-completion complaint.
+#[cfg(feature = "http-test-hooks")]
+fn replay_result(result: &Result<fetch::SelectionOutcome, SelectionError>) -> String {
+    let outcome = match result {
+        Err(error) => return format!("fetch exit={}, error={error}", error.exit_code()),
+        Ok(outcome) => outcome,
+    };
+    let mut summary = format!(
+        "fetch exit={}, attempted_members={}/{}, cancelled={}",
+        outcome.exit_code(),
+        outcome.problems.len(),
+        outcome.members,
+        outcome.cancelled,
+    );
+    for problem in outcome.problems.iter().filter(|problem| {
+        problem.failure.is_some()
+            || !matches!(problem.storage.outcome.as_str(), "committed" | "unchanged")
+    }) {
+        summary.push_str(&format!(
+            "; unsuccessful member={}: outcome={}, failure={}, findings={:?}",
+            problem.identity,
+            problem.storage.outcome,
+            problem
+                .failure
+                .as_ref()
+                .map_or_else(|| "none".into(), ToString::to_string),
+            problem.storage.findings,
+        ));
+    }
+    if let Some(error) = &outcome.membership_error {
+        summary.push_str(&format!("; membership_error={error}"));
+    }
+    summary
 }
 
 fn resolve(root: &Path, cwd: &Path, operand: &str) -> Result<Resolved, Error> {

@@ -114,6 +114,8 @@ pub struct TestTiming {
     pub diagnostics: super::test_hooks::Diagnostics,
     /// Integration fixtures use ten; zero means production time.
     pub divisor: u32,
+    /// Binary replays keep fast waits but allow time for durable transactions.
+    pub budget: Option<Duration>,
     pub wall_offset_ms: Option<Arc<std::sync::atomic::AtomicI64>>,
     /// Anchor permit wall time to Tokio time for paused-clock replay fixtures.
     pub clock: Option<(u64, Instant)>,
@@ -163,6 +165,13 @@ impl Timing {
     }
     pub(crate) fn duration(&self, milliseconds: u64) -> Duration {
         Duration::from_millis(self.ms(milliseconds))
+    }
+    pub(crate) fn budget(&self) -> Duration {
+        #[cfg(feature = "http-test-hooks")]
+        if let Some(budget) = self.test.budget {
+            return budget;
+        }
+        self.duration(BUDGET_TIME)
     }
     pub(crate) fn now(&self) -> u64 {
         #[cfg(feature = "http-test-hooks")]

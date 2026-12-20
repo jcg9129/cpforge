@@ -89,11 +89,13 @@ impl BodyDecoder {
 
     /// Decode a non-200 response only up to its classification prefix. A full
     /// prefix is intentionally incomplete: the caller drops the connection.
+    /// The request's wire limit still applies independently of the output cap.
     pub fn classification_prefix(
         encoding: Encoding,
         content_length: Option<u64>,
+        wire_limit: usize,
     ) -> Result<Self, BodyError> {
-        Self::bounded(encoding, content_length, WIRE_CAP, ERROR_BODY_CAP, true)
+        Self::bounded(encoding, content_length, wire_limit, ERROR_BODY_CAP, true)
     }
 
     pub fn with_limits(
