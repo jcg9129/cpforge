@@ -38,7 +38,7 @@ pub enum Command {
         #[arg(long)]
         ascii: bool,
     },
-    /// Fetch AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, Universal Cup (public contests and problems), UOJ, AOJ, Baekjoon (numbered acmicpc.net problems), Luogu (embedded JSON samples), Szkopuł (PDF statements recorded without samples; Polish HTML preferred), LibreOJ (public POST API), Library Checker samples or Project Euler answer-only metadata (QOJ, Universal Cup and UOJ read sample ZIPs and never request PDFs; Library Checker also downloads checker.cpp and prints a [check] snippet), or inspect fetch history
+    /// Fetch problems, contests or problemset sections from supported judges (see docs/commands.md for the sites), or inspect fetch history
     Fetch(FetchArgs),
     /// Add tags to a problem or contest.
     Tag(TagArgs),
@@ -405,7 +405,7 @@ pub enum ConfigCommand {
 
 #[derive(Debug, Args)]
 pub struct FetchArgs {
-    /// AtCoder, CSES, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO (stdin/stdout contest problems only), QOJ, Universal Cup (public contests and problems), UOJ, AOJ, Baekjoon (numbered acmicpc.net problems), Luogu (embedded JSON samples), Szkopuł (PDF statements recorded without samples; Polish HTML preferred), LibreOJ (public POST API), Library Checker or Project Euler URL, or existing problem / contest reference.
+    /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     /// Show fetch history without locking or networking

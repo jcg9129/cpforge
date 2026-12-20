@@ -52,9 +52,22 @@ class UcupFixtures(unittest.TestCase):
 
     def test_checked_in_corpus_is_reproducible(self):
         original = fixtures.ROOT
+        def digest(path):
+            data = path.read_bytes()
+            # zlib builds differ between platforms (Windows Python ships its
+            # own), so a deflated entry's bytes are not portable. Compare an
+            # intact archive by entry name, method and inflated content; any
+            # other file (including deliberately broken archives) by bytes.
+            if data.startswith(b"PK\x03\x04"):
+                try:
+                    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                        return tuple((info.filename, info.compress_type, archive.read(info))
+                                     for info in archive.infolist())
+                except (zipfile.BadZipFile, OSError, ValueError, KeyError, EOFError):
+                    pass
+            return hashlib.sha256(data).digest()
         def digest_tree(root):
-            return {p.relative_to(root): hashlib.sha256(p.read_bytes()).digest()
-                    for p in root.rglob("*") if p.is_file()}
+            return {p.relative_to(root): digest(p) for p in root.rglob("*") if p.is_file()}
         expected = digest_tree(original)
         with tempfile.TemporaryDirectory(prefix="cpf-ucup-fixtures-") as temporary:
             try:
