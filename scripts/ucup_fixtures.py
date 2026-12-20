@@ -66,7 +66,7 @@ def case(name, exchanges, expect, selection="problem", input_url=None):
         record = dict(url=url, conditional=False, status=status, headers=headers,
                       body=filename, body_encoding="identity")
         text += "\n[[exchange]]\n" + "".join(f"{key} = {toml(value)}\n" for key, value in record.items())
-    (directory / "case.toml").write_text(text, encoding="utf-8")
+    (directory / "case.toml").write_text(text, encoding="utf-8", newline="\n")
 
 
 def main():

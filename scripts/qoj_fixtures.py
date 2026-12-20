@@ -94,7 +94,7 @@ def case(name, page=PAGE, zip_body=None, pairs=None, failure=None, reason=None,
         (directory / body_name).write_bytes(body)
         text += (f'\n[[exchange]]\nurl = {json.dumps(url)}\nconditional = false\nstatus = {status}\n'
                  f'headers = {json.dumps(headers)}\nbody = "{body_name}"\nbody_encoding = "identity"\n')
-    (directory / "case.toml").write_text(text, encoding="utf-8")
+    (directory / "case.toml").write_text(text, encoding="utf-8", newline="\n")
 
 
 def main():

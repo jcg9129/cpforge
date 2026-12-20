@@ -133,7 +133,8 @@ fn samples(body: Element<'_>) -> Result<Option<Vec<[Vec<u8>; 2]>>, Failure> {
         return Ok(None);
     }
     let mut pairs = Vec::new();
-    for pair in texts.chunks_exact(2) {
+    let (chunks, _) = texts.as_chunks::<2>();
+    for pair in chunks {
         let mut sides = [Vec::new(), Vec::new()];
         for (side, text) in pair.iter().enumerate() {
             let lines: Vec<_> = text.split('\n').collect();
