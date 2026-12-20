@@ -12,6 +12,7 @@ pub mod codeforces;
 pub mod cses;
 pub mod dmoj;
 pub mod dom;
+pub mod eolymp;
 pub mod kattis;
 pub mod librarychecker;
 pub mod loj;

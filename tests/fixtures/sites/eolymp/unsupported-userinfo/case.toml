@@ -1,0 +1,4 @@
+adapter = "eolymp"
+input = "https://user@eolymp.com/problems/73"
+selection = "problem"
+expect = {failure = "unsupported"}

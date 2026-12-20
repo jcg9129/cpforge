@@ -36,3 +36,6 @@ tests/fixtures/sites/boj/** -text
 
 # SPOJ synthetic sample bodies preserve literal CR/CRLF bytes.
 tests/fixtures/sites/spoj/** -text
+
+# Eolymp raw sample responses retain CR and absent final LF.
+tests/fixtures/sites/eolymp/** -text

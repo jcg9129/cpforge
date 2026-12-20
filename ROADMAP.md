@@ -58,6 +58,7 @@ Also implemented:
   Timus (`acm.timus.ru` archive problems),
   Baekjoon (`acmicpc.net/problem/<n>`, numbered problems and HTML samples),
   SPOJ (`www.spoj.com/problems/<CODE>/`, uppercase codes; synthetic HTML fixtures),
+  Eolymp (`eolymp.com/problems/<n>`, Flight JSON and raw sample files),
   Szkopuł (`szkopul.edu.pl` problemset; Polish HTML preferred, English fallback
   for PDFs; PDF-only problems recorded without samples, PDFs never fetched),
   Luogu (`www.luogu.com.cn/problem/<pid>`, embedded JSON samples),
@@ -115,6 +116,8 @@ No release date is set.
   dashboards use the shared contest selection path. UOJ contests and multi-file
   submissions remain future work.
 - More site adapters as parser fixtures allow.
+- Eolymp real-page fixtures (current coverage uses synthetic Flight metadata
+  and raw samples, written from scratch).
 - Project Euler real-page fixtures (synthetic coverage only; the site returned
   a Security Verification challenge even for robots.txt).
 - SPOJ real-page fixtures (synthetic coverage follows Competitive Companion;

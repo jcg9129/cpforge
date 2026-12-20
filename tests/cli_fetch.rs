@@ -4,6 +4,8 @@
 mod aoj;
 #[path = "cli_fetch/boj.rs"]
 mod boj;
+#[path = "cli_fetch/eolymp.rs"]
+mod eolymp;
 #[path = "cli_fetch/librarychecker.rs"]
 mod librarychecker;
 #[path = "cli_fetch/loj.rs"]

@@ -1,0 +1,28 @@
+adapter = "eolymp"
+input = "http://www.eolymp.com/problems/73"
+selection = "problem"
+expect = {identity = "eolymp:73", url = "https://eolymp.com/problems/73", kind = "batch", limits = {time_ms = 1750, memory_bytes = 402653184}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "17 24\r\n", answer = "41"}], title = "Synthetic Pebbles"}
+
+[[exchange]]
+url = "https://eolymp.com/problems/73"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html"]]
+body = "body-0.html"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://eolympusercontent.com/files/pebbles1.txt"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/octet-stream"]]
+body = "body-1.bin"
+body_encoding = "identity"
+
+[[exchange]]
+url = "https://eolympusercontent.com/objects/65"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/octet-stream"]]
+body = "body-2.bin"
+body_encoding = "identity"

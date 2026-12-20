@@ -535,6 +535,7 @@ fn complete(guard: &WorkspaceGuard<'_>, journal: &Path, plan: &Plan) -> Result<(
                 "szkopul",
                 "boj",
                 "spoj",
+                "eolymp",
             ] {
                 let path = guard.check_path(Path::new(tree).join(name))?;
                 if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !storage::is_link(&m))

@@ -252,9 +252,11 @@ async fn case(path: &Path, scratch: &Path) {
                         ),
                         &first_response,
                     );
-                } else if matches!(p.identity.site().as_str(), "qoj" | "uoj" | "ucup")
-                    || (p.identity.site().as_str() == "szkopul"
-                        && !got.warnings.iter().any(|w| w == "statement_language{en}"))
+                } else if matches!(
+                    p.identity.site().as_str(),
+                    "qoj" | "uoj" | "ucup" | "eolymp"
+                ) || (p.identity.site().as_str() == "szkopul"
+                    && !got.warnings.iter().any(|w| w == "statement_language{en}"))
                 {
                     envelope(expected, &got, &p.url, &first_response);
                 } else {
@@ -384,6 +386,7 @@ async fn case(path: &Path, scratch: &Path) {
             "szkopul" => Host::Szkopul,
             "boj" => Host::Boj,
             "spoj" => Host::Spoj,
+            "eolymp" => Host::Eolymp,
             "aoj" => {
                 if final_response
                     .as_ref()
@@ -518,6 +521,7 @@ fn sites_private() {
         "szkopul",
         "boj",
         "spoj",
+        "eolymp",
     ] {
         let directory = root.join(adapter);
         if !directory.exists() {
@@ -583,6 +587,7 @@ async fn synthetic_replay_cases() {
         "szkopul",
         "boj",
         "spoj",
+        "eolymp",
     ] {
         for entry in fs::read_dir(root.join(adapter)).unwrap() {
             cases.push(entry.unwrap().path());
@@ -628,6 +633,7 @@ fn private_harness_with_synthetic_cases() {
         ("szkopul", "ordinary"),
         ("boj", "ordinary"),
         ("spoj", "ordinary"),
+        ("eolymp", "ordinary"),
     ] {
         let target = root.join(adapter).join(name);
         fs::create_dir_all(&target).unwrap();
@@ -674,7 +680,7 @@ fn private_harness_with_synthetic_cases() {
         "synthetic private corpus failed: {}",
         String::from_utf8_lossy(&success.stderr)
     );
-    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 19\n");
+    assert_eq!(fs::read_to_string(&count).unwrap(), "executed = 20\n");
 
     // An invalid TOML diagnostic normally contains its source. The private
     // process must suppress it and leave no stale success count behind.

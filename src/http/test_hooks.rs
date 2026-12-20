@@ -259,6 +259,8 @@ impl Transport {
                     ("szkopul.edu.pl", address),
                     ("acmicpc.net", address),
                     ("www.spoj.com", address),
+                    ("eolymp.com", address),
+                    ("eolympusercontent.com", address),
                     ("api.loj.ac", address),
                     ("judgeapi.u-aizu.ac.jp", address),
                     ("judgedat.u-aizu.ac.jp", address),
@@ -339,6 +341,8 @@ impl Transport {
                         | "szkopul.edu.pl"
                         | "acmicpc.net"
                         | "www.spoj.com"
+                        | "eolymp.com"
+                        | "eolympusercontent.com"
                         | "api.loj.ac"
                         | "judgeapi.u-aizu.ac.jp"
                         | "judgedat.u-aizu.ac.jp"

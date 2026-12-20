@@ -102,6 +102,26 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
     if url.host_str() == Some("contest.ucup.ac") {
         return ucup::resolve(&parts);
     }
+    if matches!(
+        url.host_str(),
+        Some("eolymp.com" | "www.eolymp.com" | "basecamp.eolymp.com")
+    ) {
+        let native = match parts.as_slice() {
+            ["", "problems", n] => *n,
+            ["", language, "problems", n]
+                if language.len() == 2 && language.bytes().all(|b| b.is_ascii_lowercase()) =>
+            {
+                *n
+            }
+            _ => return Err(fail("unsupported", "url")),
+        };
+        return problem(
+            "eolymp",
+            native,
+            format!("https://eolymp.com/problems/{native}"),
+            None,
+        );
+    }
     match (url.host_str(), parts.as_slice()) {
         (Some("www.spoj.com" | "spoj.com"), ["", "problems", code]) => problem(
             "spoj",
@@ -373,6 +393,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "szkopul" => Host::Szkopul,
             Self::Problem(p) if p.identity.site().as_str() == "boj" => Host::Boj,
             Self::Problem(p) if p.identity.site().as_str() == "spoj" => Host::Spoj,
+            Self::Problem(p) if p.identity.site().as_str() == "eolymp" => Host::Eolymp,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -396,6 +417,9 @@ impl Page<'_> {
             return yukicoder::recognize(doc, number);
         }
         if let Self::Problem(p) = self {
+            if self.host() == Host::Eolymp {
+                return super::eolymp::recognize(doc, p.identity.native());
+            }
             if self.host() == Host::Spoj {
                 return spoj::recognize(doc, p);
             }
@@ -448,7 +472,9 @@ impl Page<'_> {
 }
 impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
-        let login_path = if self.host() == Host::Luogu {
+        let login_path = if self.host() == Host::Eolymp {
+            "/signin"
+        } else if self.host() == Host::Luogu {
             luogu::markers::LOGIN_PATH
         } else if self.host() == Host::Yukicoder {
             yukicoder::markers::LOGIN_PATH
@@ -533,6 +559,9 @@ pub async fn fetch_problem(
     language: atcoder::Language,
     cancel: &CancelToken,
 ) -> Result<Fetched<Box<ParsedProblem>>, Failure> {
+    if reference.identity.site().as_str() == "eolymp" {
+        return super::eolymp::fetch(http, reference, cancel).await;
+    }
     if reference.identity.site().as_str() == "szkopul" {
         return szkopul::fetch(http, reference, cancel).await;
     }

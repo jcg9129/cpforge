@@ -452,3 +452,16 @@ fn spoj_submit_url_validates_uppercase_code() {
         assert_eq!(submit_url(identity, None), None);
     }
 }
+
+#[test]
+fn eolymp_submit_is_the_canonical_problem_url() {
+    for n in ["1", "73", "9999999"] {
+        assert_eq!(
+            submit_url(&format!("eolymp:{n}"), None),
+            Some(format!("https://eolymp.com/problems/{n}"))
+        );
+    }
+    for n in ["0", "073", "10000000", "-1", ""] {
+        assert_eq!(submit_url(&format!("eolymp:{n}"), None), None);
+    }
+}

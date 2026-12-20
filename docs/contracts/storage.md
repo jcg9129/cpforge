@@ -173,7 +173,7 @@ native error, never treated as success.
   | `flat` | `problems/<key>/`, `contests/<key>/` | `problems/<key>/`, `contests/<key>/` |
   | `site` | `problems/local/<name>/`, `contests/local/<name>/` | `problems/<site>/<native>/`, `contests/<site>/<native>/` |
 
-  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, …); `local`
+  `<site>` is the exact known site token (`atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, …); `local`
   is reserved as a group folder name. The inverse mapping validates the
   site's native grammar. CSES problem native ids match
   `[1-9][0-9]{0,6}(-[a-z][a-z0-9]{0,3})?`: numeric problemset ids or
@@ -211,6 +211,9 @@ native error, never treated as success.
   and preserving leading zeroes. `aoj:<id>` has key `aoj-<id>`, site location
   `problems/aoj/<id>` and flat location `problems/aoj-<id>`. Existing key
   case-collision rules apply. No contest identity or bulk selection (sites §8.15).
+  Eolymp problem natives match `[1-9][0-9]{0,6}` (1–9999999).
+  `eolymp:<n>` has key `eolymp-<n>`, site location `problems/eolymp/<n>`
+  and flat location `problems/eolymp-<n>`. There is no contest identity.
   SPOJ problem natives match `[A-Z0-9_]{1,8}` exactly, preserving uppercase
   and underscores. `spoj:<CODE>` has key `spoj-<CODE>`, site location
   `problems/spoj/<CODE>` and flat location `problems/spoj-<CODE>`.

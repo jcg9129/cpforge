@@ -30,12 +30,14 @@ class Problem:
         # checker + two raw assets per pair. The dispatcher also enforces
         # the remaining global ceiling if live metadata or retries add work.
         return {"librarychecker": 3 + 2 * 2, "qoj": 3, "uoj": 3,
-                "ucup": 3, "aoj": 2, "szkopul": 2}.get(self.adapter, 1)
+                "ucup": 3, "aoj": 2, "szkopul": 2, "eolymp": 3}.get(self.adapter, 1)
 
     @property
     def wire_hosts(self):
         if self.identity.startswith("librarychecker:"):
             return (self.host, "storage.googleapis.com")
+        if self.identity.startswith("eolymp:"):
+            return (self.host, "eolympusercontent.com")
         if self.identity.startswith("aoj:"):
             return (self.host, "judgedat.u-aizu.ac.jp")
         return (self.host,)
@@ -62,8 +64,8 @@ class Problem:
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
 # Luogu P1001 (embedded JSON samples), Szkopuł Narciarze (inline HTML),
-# Baekjoon A+B and SPOJ Life, the Universe, and Everything.
-# Rotate over two UTC ISO weeks (twenty wire hosts).
+# Baekjoon A+B, SPOJ Life, the Universe, and Everything, and Eolymp No.1.
+# Rotate over two UTC ISO weeks (twenty-two wire hosts).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -83,6 +85,7 @@ PROBLEMS = (
     Problem("szkopul:Yb04CMWb5dkJbro4Hhmexx_E", "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement", "szkopul.edu.pl"),
     Problem("spoj:TEST", "https://www.spoj.com/problems/TEST/", "www.spoj.com"),
     Problem("boj:1000", "https://acmicpc.net/problem/1000", "acmicpc.net"),
+    Problem("eolymp:1", "https://eolymp.com/problems/1", "eolymp.com"),
 )
 REQUEST_BUDGET = 24
 CLASSES = {
