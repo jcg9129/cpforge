@@ -587,7 +587,12 @@ fn workspace(state: &State, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
             }
             WorkspaceRow::Problem(i) => {
                 let p = &state.problems[*i];
-                let name = clipped_line(Line::from(fmt::name(&p.name)), 0, name_width, theme);
+                let label = if p.fetch.as_deref() == Some("not_fetched") {
+                    format!("{} (not fetched)", p.name)
+                } else {
+                    p.name.clone()
+                };
+                let name = clipped_line(Line::from(fmt::name(&label)), 0, name_width, theme);
                 let padding = name_width.saturating_sub(name.width());
                 let mut spans = vec![chip(&p.verdict, theme), Span::raw(" ")];
                 spans.extend(name.spans);
@@ -1895,6 +1900,19 @@ mod tests {
             }
         }
         text
+    }
+
+    /// R-P03: the workspace marker comes from an ls schema-2 result.
+    #[test]
+    fn workspace_marks_not_fetched_problems() {
+        let mut state = fixture(Screen::Workspace, false);
+        state.problems = documents::listing(include_bytes!(
+            "../report/wire/fixtures/ls_placeholder.json"
+        ))
+        .unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|f| view(&mut state, f)).unwrap();
+        assert!(rendered_text(&terminal, 120).contains("not fetched"));
     }
 
     #[test]

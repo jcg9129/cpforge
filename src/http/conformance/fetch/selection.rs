@@ -162,9 +162,10 @@ async fn fetch(
         Language::English,
         TIME,
         &CancelToken::new(),
-        &SelectionOptions {
+        &mut SelectionOptions {
             only: only.iter().map(|s| (*s).into()).collect(),
             problem: fetch::Options::default(),
+            ..Default::default()
         },
     )
     .await;
@@ -821,7 +822,7 @@ fn bulk_budget_is_shared_and_exhausted_members_still_get_outcomes() {
                 Language::English,
                 TIME,
                 &CancelToken::new(),
-                &SelectionOptions::default(),
+                &mut SelectionOptions::default(),
             )
             .await
             .unwrap();
@@ -899,7 +900,7 @@ fn cancellation_omits_unstarted_members_and_rerun_completes() {
             Language::English,
             TIME,
             &cancel,
-            &SelectionOptions::default(),
+            &mut SelectionOptions::default(),
         )
         .await
         .unwrap();
@@ -955,7 +956,7 @@ fn yukicoder_contest_members_share_the_invocation_deadline() {
             Language::English,
             TIME,
             &CancelToken::new(),
-            &SelectionOptions::default(),
+            &mut SelectionOptions::default(),
         )
         .await
         .unwrap();

@@ -28,12 +28,13 @@ pub fn nullable_text(v: &Value) -> Result<Option<&str>> {
 }
 pub fn envelope(v: &Value, kind: &str) -> Result<()> {
     if !(read::read_u32(member(v, "schema")?).map_err(|e| e.to_string())? == 1
-        || kind == "job_report" && v["schema"] == 2)
+        || matches!(kind, "job_report" | "fetch" | "status" | "ls") && v["schema"] == 2)
         || text(member(v, "document")?)? != kind
         || !matches!(text(member(v, "platform")?)?, "unix" | "windows")
     {
-        return Err(format!("expected schema-1 {kind} document"));
+        return Err(format!("unsupported {kind} document"));
     }
+    read::validate_fetch_extensions(v).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -55,6 +56,7 @@ pub struct Problem {
     pub id: String,
     pub name: String,
     pub title: Option<String>,
+    pub fetch: Option<String>,
     pub site: String,
     pub contests: Vec<String>,
     pub tags: Vec<String>,
@@ -95,6 +97,12 @@ pub fn listing(bytes: &[u8]) -> Result<Vec<Problem>> {
                 id,
                 name,
                 title,
+                fetch: p
+                    .get("fetch")
+                    .filter(|v| !v.is_null())
+                    .map(text)
+                    .transpose()?
+                    .map(str::to_owned),
                 contests: strings("contests")?,
                 tags: strings("tags")?,
                 workflow: nullable_text(member(p, "effective_status")?)?
@@ -506,6 +514,15 @@ pub fn label(verdict: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placeholder_listing_retains_fetch_marker() {
+        let problems = listing(include_bytes!(
+            "../report/wire/fixtures/ls_placeholder.json"
+        ))
+        .unwrap();
+        assert_eq!(problems[0].fetch.as_deref(), Some("not_fetched"));
+    }
 
     #[test]
     fn failed_selection_includes_every_nonpassed_verdict() {

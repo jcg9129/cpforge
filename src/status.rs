@@ -257,6 +257,9 @@ fn human(status: &ProblemStatus, output: &mut String) {
         let _ = writeln!(output, "  submission: {}", submit.state);
     }
     if let Some(fetch) = &status.fetch {
+        if fetch.state == storage::fetch::FetchStateToken::NotFetched {
+            let _ = writeln!(output, "  fetch: not fetched yet (placeholder)");
+        }
         if let Some(attempt) = &fetch.status {
             let _ = writeln!(
                 output,

@@ -19,7 +19,7 @@ use crate::{
 };
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -170,6 +170,17 @@ fn execute(
         .map_err(|e| Error::Internal(format!("fetch runtime: {e}")))?;
     let started = Instant::now();
     crate::storage::crash::stderr_barrier("fetch.before_selection");
+    let terminal = io::stdin().is_terminal() && io::stderr().is_terminal();
+    #[cfg(feature = "http-test-hooks")]
+    let terminal = terminal || std::env::var("CPF_TEST_FETCH_TERMINAL").as_deref() == Ok("1");
+    let placeholders = if args.create_on_failure {
+        fetch::PlaceholderPolicy::Always
+    } else if !args.json && terminal {
+        let token = cancel.token();
+        fetch::PlaceholderPolicy::Ask(Box::new(move |candidates| prompt(candidates, &token)))
+    } else {
+        fetch::PlaceholderPolicy::Never
+    };
     let result = runtime.block_on(fetch::selection(
         &lock,
         &mut http,
@@ -177,8 +188,9 @@ fn execute(
         language,
         &attempted_at,
         &cancel.token(),
-        &SelectionOptions {
+        &mut SelectionOptions {
             only: args.only.clone(),
+            placeholders,
             problem: fetch::Options {
                 disable_removed: args.disable_removed,
                 config_path: config,
@@ -205,7 +217,7 @@ fn execute(
         other => usage(other.to_string()),
     })?;
     outcome.cancelled |= cancel.cancellation().is_some();
-    human(&outcome);
+    human(&root, &outcome);
     if args.json {
         let bytes = wire::encode_fetch(
             transport::platform(),
@@ -308,16 +320,47 @@ fn resolve(root: &Path, cwd: &Path, operand: &str) -> Result<Resolved, Error> {
     Ok(resolved)
 }
 
-fn human(outcome: &fetch::SelectionOutcome) {
+fn human(root: &Path, outcome: &fetch::SelectionOutcome) {
     for problem in &outcome.problems {
         crate::stderrln!("{}: {}", problem.identity, problem.storage.outcome);
         if let Some(failure) = &problem.failure {
             crate::stderrln!("  {}", failure.clone().into_error());
         }
+        match problem.placeholder {
+            Some(fetch::PlaceholderState::Created) => {
+                if let Ok(identity) = crate::names::ProblemIdentity::parse(&problem.identity) {
+                    if let Ok(dir) = crate::workspace::layout::problem(root, &identity) {
+                        crate::stderrln!(
+                            "  placeholder created: {}/ (add tests with cpf test add; cpf fetch . fills it in)",
+                            crate::workspace::layout::display_relative(
+                                dir.strip_prefix(root).expect("mapped problem")
+                            )
+                        );
+                    }
+                }
+            }
+            Some(fetch::PlaceholderState::Existing) => crate::stderrln!("  placeholder exists"),
+            Some(fetch::PlaceholderState::Declined) => {
+                crate::stderrln!("  placeholder not created: declined")
+            }
+            Some(fetch::PlaceholderState::Failed) => crate::stderrln!(
+                "  placeholder not created: {}",
+                problem
+                    .storage
+                    .findings
+                    .iter()
+                    .find_map(|f| f.strip_prefix("placeholder_failed:"))
+                    .unwrap_or("io")
+            ),
+            Some(fetch::PlaceholderState::NotRequested) | None => {}
+        }
         for finding in &problem.storage.findings {
             crate::stderrln!("  {finding}");
         }
         for warning in &problem.storage.warnings {
+            if warning == "placeholder_not_found" {
+                continue;
+            }
             crate::stderrln!("cpf: warning: {}: {warning}", problem.identity);
         }
         http_warnings(&problem.cache_warnings, &problem.http_warnings);
@@ -327,6 +370,20 @@ fn human(outcome: &fetch::SelectionOutcome) {
         if problem.storage.checker {
             crate::stderrln!("{}", sites::librarychecker::CHECKER_HINT);
         }
+    }
+    if outcome
+        .problems
+        .iter()
+        .any(|p| p.placeholder == Some(fetch::PlaceholderState::NotRequested))
+    {
+        crate::stderrln!(
+            "cpf: hint: rerun with --create-on-failure to create {} without samples",
+            if outcome.kind == "problem" {
+                outcome.identity.as_deref().unwrap_or("them")
+            } else {
+                "them"
+            }
+        );
     }
     for finding in &outcome.findings {
         crate::stderrln!("cpf: {finding}");
@@ -429,5 +486,139 @@ fn classification<T, E>(record: &Record<T, E>) -> &'static str {
         Record::Malformed(_) => "malformed",
         Record::TooNew { .. } => "too_new",
         Record::Unreadable(_) => "unreadable",
+    }
+}
+
+fn prompt_line(candidates: &[fetch::Candidate]) -> String {
+    let first = &candidates[0];
+    if let Some(selection) = &first.selection {
+        let mut members = candidates
+            .iter()
+            .take(10)
+            .map(|c| format!("{} ({})", c.label, c.reason))
+            .collect::<Vec<_>>();
+        if candidates.len() > 10 {
+            members.push(format!("and {} more", candidates.len() - 10));
+        }
+        format!(
+            "Fetch failed for {} of {} members of {}: {}. Create them without samples? [y/N] ",
+            candidates.len(),
+            first.members,
+            selection,
+            members.join(", ")
+        )
+    } else {
+        format!(
+            "Fetch failed ({}). Create {} without samples? [y/N] ",
+            first.reason, first.identity
+        )
+    }
+}
+fn approves(answer: &str) -> bool {
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+fn prompt(
+    candidates: &[fetch::Candidate],
+    cancel: &crate::supervisor::CancelToken,
+) -> fetch::Approval {
+    if cancel.is_cancelled() {
+        return fetch::Approval::Cancelled;
+    }
+    for candidate in candidates {
+        if candidate.not_found {
+            crate::stderrln!(
+                "cpf: warning: {}: the site reported this problem as nonexistent (not_found)",
+                candidate.identity
+            );
+        }
+    }
+    {
+        let mut stderr = io::stderr().lock();
+        if stderr
+            .write_all(prompt_line(candidates).as_bytes())
+            .and_then(|()| stderr.flush())
+            .is_err()
+        {
+            return fetch::Approval::No;
+        }
+    }
+    let (send, receive) = std::sync::mpsc::channel();
+    // This worker can remain blocked until process exit. The command thread
+    // always observes cancellation without waiting for stdin to become readable.
+    std::thread::spawn(move || {
+        let mut answer = String::new();
+        let approved = io::stdin().read_line(&mut answer).is_ok_and(|n| n > 0) && approves(&answer);
+        let _ = send.send(approved);
+    });
+    loop {
+        if cancel.is_cancelled() {
+            return fetch::Approval::Cancelled;
+        }
+        match receive.recv_timeout(std::time::Duration::from_millis(20)) {
+            Ok(approved) => {
+                return if cancel.is_cancelled() {
+                    fetch::Approval::Cancelled
+                } else if approved {
+                    fetch::Approval::Yes
+                } else {
+                    fetch::Approval::No
+                };
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return fetch::Approval::No,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::*;
+
+    /// SG-81: one invocation, stable selection order, at most ten labels.
+    #[test]
+    fn prompt_format_and_answers() {
+        let one = fetch::Candidate {
+            identity: "codeforces:1950-a".into(),
+            label: "A".into(),
+            reason: "challenge".into(),
+            not_found: false,
+            selection: None,
+            members: 1,
+        };
+        assert_eq!(
+            prompt_line(std::slice::from_ref(&one)),
+            "Fetch failed (challenge). Create codeforces:1950-a without samples? [y/N] "
+        );
+        for count in [3, 12] {
+            let candidates: Vec<_> = (0..count)
+                .map(|i| fetch::Candidate {
+                    label: (i + 1).to_string(),
+                    selection: Some("CSES section Introductory Problems".into()),
+                    members: count,
+                    ..one.clone()
+                })
+                .collect();
+            let line = prompt_line(&candidates);
+            let members = (1..=count.min(10))
+                .map(|k| format!("{k} (challenge)"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            assert_eq!(
+                line,
+                format!(
+                    "Fetch failed for {count} of {count} members of CSES section Introductory Problems: {members}{}. Create them without samples? [y/N] ",
+                    if count == 12 { ", and 2 more" } else { "" }
+                )
+            );
+        }
+        for yes in ["y", "YES", " yes ", "y\n"] {
+            assert!(approves(yes));
+        }
+        for no in ["n", "", "\n", "yess"] {
+            assert!(!approves(no));
+        }
+        let cancel = crate::supervisor::CancelToken::new();
+        cancel.cancel();
+        assert_eq!(prompt(&[one], &cancel), fetch::Approval::Cancelled);
     }
 }

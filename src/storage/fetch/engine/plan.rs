@@ -552,3 +552,85 @@ fn retained(
         Some(stem.strip_prefix("tests/").expect("history test path").to_owned())
     }).min()
 }
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::*;
+    use crate::storage::fetch::placeholder_tests::Directory;
+
+    /// SG-84/85: an absent fetch table differs even with no samples or metadata diff.
+    #[test]
+    fn first_fetch_always_plans_additions_and_respects_user_reservations() {
+        for catalog in [false, true] {
+            for count in [0, 3] {
+                for reserved in [false, true] {
+                    let root = Directory::new();
+                    let directory = root.0.join("problems/cses-1");
+                    fs::create_dir_all(&directory).unwrap();
+                    fs::write(root.0.join("cpforge.toml"), "schema=1\n").unwrap();
+                    fs::write(directory.join("problem.toml"), "schema=1\n[problem]\nid='cses:1'\nurl='https://cses.fi/problemset/task/1'\n").unwrap();
+                    if catalog {
+                        fs::create_dir(directory.join("tests")).unwrap();
+                        fs::write(directory.join("tests/custom-1.in"), b"user\r\n").unwrap();
+                        fs::write(directory.join("tests.toml"), "schema=1\n[[test]]\nid='custom-1'\ninput='tests/custom-1.in'\norigin='custom'\n").unwrap();
+                    }
+                    if reserved {
+                        fs::create_dir_all(directory.join("tests")).unwrap();
+                        fs::write(directory.join("tests/sample-1.in"), b"reserved").unwrap();
+                    }
+                    let lock = WorkspaceLock::new(&root.0).unwrap();
+                    let attempt =
+                        Attempt::prepare(&lock, "cses:1", "2026-11-23T10:15:00Z").unwrap();
+                    assert!(!attempt.creates());
+                    let guard = lock.acquire("placeholder plan test").unwrap();
+                    let parsed = ParsedProblem {
+                        identity: "cses:1".into(),
+                        url: "https://cses.fi/problemset/task/1".into(),
+                        title: None,
+                        kind: None,
+                        time_ms: None,
+                        memory_bytes: None,
+                        checker: None,
+                        attachment: None,
+                        fetched_at: "2026-11-23T10:15:00Z".into(),
+                        samples: (0..count).map(|k| [vec![k], vec![k + 1]]).collect(),
+                    };
+                    let hashes: Vec<_> = parsed
+                        .samples
+                        .iter()
+                        .map(|s| [digest(&s[0]), digest(&s[1])])
+                        .collect();
+                    let plan = build(
+                        &attempt,
+                        &guard,
+                        &parsed,
+                        &hashes,
+                        &mut Outcome::new("failed"),
+                    )
+                    .unwrap()
+                    .expect("first fetch commits");
+                    let ops = plan.journal.document["catalog"]
+                        .get("op")
+                        .and_then(Item::as_array_of_tables);
+                    assert_eq!(ops.map_or(0, |ops| ops.len()), count as usize);
+                    for (i, op) in ops.into_iter().flatten().enumerate() {
+                        assert_eq!(op["kind"].as_str(), Some("add"));
+                        let expected = format!(
+                            "sample-{}{}",
+                            i + 1,
+                            if reserved && i == 0 { ".r2" } else { "" }
+                        );
+                        assert_eq!(op["id"].as_str(), Some(expected.as_str()));
+                    }
+                    if catalog {
+                        assert_eq!(
+                            fs::read(directory.join("tests/custom-1.in")).unwrap(),
+                            b"user\r\n"
+                        );
+                    }
+                    attempt.area.release(&guard).unwrap().remove().unwrap();
+                }
+            }
+        }
+    }
+}

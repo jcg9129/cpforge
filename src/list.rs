@@ -143,7 +143,7 @@ fn inspect(args: &ListArgs) -> Result<(Vec<u8>, String), Error> {
     .map_err(|error| Error::Internal(error.to_string()))?;
     let mut output = String::new();
     for problem in &selected {
-        output.push_str(&problem_row(problem, &contests));
+        output.push_str(&problem_row_with_fetch(problem, &contests, true));
     }
 
     if args.contests {
@@ -191,6 +191,13 @@ fn inspect(args: &ListArgs) -> Result<(Vec<u8>, String), Error> {
 
 /// Human problem columns shared by workspace and frozen-summary listings.
 pub(crate) fn problem_row(problem: &read::Problem, contests: &[read::Contest]) -> String {
+    problem_row_with_fetch(problem, contests, false)
+}
+fn problem_row_with_fetch(
+    problem: &read::Problem,
+    contests: &[read::Contest],
+    active: bool,
+) -> String {
     let mut output = String::new();
     let fields = problem.fields();
     let tags = organisation::tags(fields.and_then(|fields| fields.get("tags"))).unwrap_or_default();
@@ -206,10 +213,21 @@ pub(crate) fn problem_row(problem: &read::Problem, contests: &[read::Contest]) -
         "{identity}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{memberships}",
         problem.status().unwrap_or("invalid"),
         tags.join(", "),
-        fields
-            .and_then(|fields| fields.get("title"))
-            .and_then(toml_edit::Item::as_str)
-            .unwrap_or(""),
+        if active
+            && matches!(
+                problem.selected.identity,
+                crate::names::ProblemIdentity::Remote(_)
+            )
+            && crate::storage::fetch::fetch_state(&problem.selected.dir)
+                == crate::storage::fetch::FetchStateToken::NotFetched
+        {
+            "(not fetched)"
+        } else {
+            fields
+                .and_then(|fields| fields.get("title"))
+                .and_then(toml_edit::Item::as_str)
+                .unwrap_or("")
+        },
         read::timestamp(fields, "created_at").unwrap_or_default(),
         read::timestamp(fields, "updated_at").unwrap_or_default(),
         read::timestamp(fields, "solved_at").unwrap_or_default(),

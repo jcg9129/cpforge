@@ -466,13 +466,36 @@ pub fn fetch(bytes: &[u8]) -> doc::Result<Output> {
         lines.push(format!(
             "{}: {}",
             string(problem, "identity")?,
-            string(problem, "outcome")?
+            match problem["placeholder"].as_str() {
+                Some("created") => format!("{}, placeholder created", string(problem, "outcome")?),
+                Some("existing") => "placeholder exists".into(),
+                Some("failed") => {
+                    let reason = problem["findings"]
+                        .as_array()
+                        .and_then(|notes| {
+                            notes
+                                .iter()
+                                .find(|note| note["kind"] == "placeholder_failed")
+                        })
+                        .and_then(|note| note["detail"].as_str())
+                        .unwrap_or("io");
+                    format!("placeholder not created: {reason}")
+                }
+                Some("declined") => "placeholder not created: declined".into(),
+                _ => string(problem, "outcome")?,
+            }
         ));
         for key in ["failure", "warnings", "findings"] {
             if let Some(entry) = problem.get(key).filter(|v| !v.is_null()) {
                 lines.push(format!("  {key}: {}", doc::clean(&entry.to_string())));
             }
         }
+    }
+    if value["problems"]
+        .as_array()
+        .is_some_and(|problems| problems.iter().any(|p| p["placeholder"] == "not_requested"))
+    {
+        lines.push("Hint: rerun with --create-on-failure to create them without samples".into());
     }
     if value["cancelled"] == true {
         lines.push("Fetch cancelled; committed changes are retained".into());
@@ -910,6 +933,34 @@ mod tests {
             },
         );
     }
+    /// R-P03: schema-2 placeholder states are visible in fetch results.
+    #[test]
+    fn placeholder_results_and_hint() {
+        let out = fetch(include_bytes!(
+            "../report/wire/fixtures/fetch_placeholder.json"
+        ))
+        .unwrap();
+        assert!(
+            out.lines
+                .iter()
+                .any(|s| s == "cses:1: failed, placeholder created")
+        );
+        let out = fetch(include_bytes!(
+            "../report/wire/fixtures/fetch_placeholder_not_requested.json"
+        ))
+        .unwrap();
+        assert!(out.lines.iter().any(|s| s.contains("--create-on-failure")));
+        let out = fetch(include_bytes!(
+            "../report/wire/fixtures/fetch_contest_placeholders.json"
+        ))
+        .unwrap();
+        assert!(
+            out.lines
+                .iter()
+                .any(|s| s.contains("placeholder not created: fetch_incomplete"))
+        );
+    }
+
     #[test]
     fn archive_requires_exact_yes_and_applies_the_reviewed_hash() {
         let mut state = State::new(true);

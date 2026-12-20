@@ -6,7 +6,8 @@ not a claim of implementation.
 
 Status: job-report schema 2 (2026-12-18), retaining schema-1 readers.
 Schema 1 includes every gate-2 addition (Appendix A); §4.17 lists the
-complete schema-2 delta. Normative for the `report` module, the
+complete job-report schema-2 delta. Fetch, status and ls also use schema 2
+(2026-12-20; §6.1), retaining schema-1 readers. Normative for the `report` module, the
 result derivation in `jobs`, and the process exit status of every `cpf`
 command. It is the **report transport** and **report schema** that the
 other contracts refer to: execution contract §§6.2, 6.4, 8, 9; storage
@@ -1279,6 +1280,7 @@ List of n items: 2 + Σ items + (n − 1).
   embedded in event envelopes, declares `schema: 2`. Capture manifests,
   stress failure records, spec/record files, event-stream headers, listings,
   caches, archives and all other documents retain their independent versions.
+  The independent `fetch`, `status` and `ls` schema-2 deltas are in §6.1.
   Readers accept both 1 and 2 with version-aware validation: schema 1 must
   not contain schema-2-only members or enum values, even nullable additions;
   its replay side is implicitly solution. Schema 2 requires the new members.
@@ -2537,11 +2539,11 @@ the no-build constraint.
 | 5 | `checker_failed` | judging could not decide: the comparator's invalid answer; a checker, validator, interactor or bridge failure of any class (checkers design §1), including invalid test data; `judge_failure`, `oracle_failure`, `validator_failure`, `generator_failure` (a stress harness role failed; no solution verdict) |
 | 6 | `cancelled` | cancellation (API, Windows, or Unix when not re-raised, §5.3) |
 | 7 | `config` | failure class `config`: C §3 phases 1–3, unsupported problem kind (C §9), missing context (C §8.1), accident guard (S §7); a workflow status outside the vocabulary, or an undeterminable `status.values` (S §5.9.4, C §7.5); the verdict `submit_version_mismatch`, an empty `solution_files` for `submit-prep` |
-| 8 | `workspace` | failure class `workspace`: no workspace, selection errors (S §5.7, `NoSelection`), record classification failures, unknown or unhealthy test, lock `Busy`, admission refused, freeze, capture or manifest failures, storage I/O; a submission version not published; a fetch refused at S §5.8.4 steps 0 or 2 (including `record_too_large`, a journal that remains, `history_blocked`, `fetch_inconsistent`) or failed in storage (S §5.8.8 outcome `failed` without a sites §8.3 class), a refetch of a problem or contest without a remote identity and URL |
-| 9 | `partial` | failure class `partial`: a metadata command committed part of its work, or kept the existing state where the update it was asked for conflicted with it; what it committed stays committed, and a rerun or a user action continues it (S §5.2 step 5, S §5.3 step 4, `clean --apply`); for `fetch` (S §5.8): a **kept conflict** (outcome `conflict`: S §5.8.5 ambiguity, `base_changed`, `edited_during_commit`; or the finding `metadata_conflict{field}` on a committed problem; an edited sample kept while upstream changed is only the warning `edited_sample_kept`, not a kept conflict), a committed problem with `metadata_not_applied`, `metadata_pending`, `history_pending`, `history_blocked` or `journal_pending` (S §5.8.8), a contest or section selection in which some selected members ended `committed` or `unchanged` and others did not, the step-8 membership edit not committed after a member committed (S §5.8.13); a snapshot was committed but retirement did not happen or cleanup ended `incomplete`, a restore published the problem but not its history, a quarantine purge left a selected entry (archive contract §5.4, §6.6, §7.3); a submission version published without its `current` reference |
+| 8 | `workspace` | failure class `workspace`: no workspace, selection errors (S §5.7, `NoSelection`), record classification failures, unknown or unhealthy test, lock `Busy`, admission refused, freeze, capture or manifest failures, storage I/O; a submission version not published; a fetch refused at S §5.8.4 steps 0 or 2 (including `record_too_large`, a journal that remains, `history_blocked`, `fetch_inconsistent`) or failed in storage (S §5.8.8 outcome `failed` without a sites §8.3 class), a refetch of a problem or contest without a remote identity and URL; an approved placeholder that could not be created (storage §5.8.15, `placeholder_failed`) |
+| 9 | `partial` | failure class `partial`: a metadata command committed part of its work, or kept the existing state where the update it was asked for conflicted with it; what it committed stays committed, and a rerun or a user action continues it (S §5.2 step 5, S §5.3 step 4, `clean --apply`); for `fetch` (S §5.8): a **kept conflict** (outcome `conflict`: S §5.8.5 ambiguity, `base_changed`, `edited_during_commit`; or the finding `metadata_conflict{field}` on a committed problem; an edited sample kept while upstream changed is only the warning `edited_sample_kept`, not a kept conflict), a committed problem with `metadata_not_applied`, `metadata_pending`, `history_pending`, `history_blocked` or `journal_pending` (S §5.8.8), a contest or section selection in which some selected members ended `committed` or `unchanged` and others did not, the step-8 membership edit not committed after a member committed (S §5.8.13); a problem whose fetch failed at the site and that was created as a placeholder (S §5.8.15), which counts as a committed member for the preceding conditions; a snapshot was committed but retirement did not happen or cleanup ended `incomplete`, a restore published the problem but not its history, a quarantine purge left a selected entry (archive contract §5.4, §6.6, §7.3); a submission version published without its `current` reference |
 | 10 | `infrastructure` | cpf could not run or observe a program reliably; `stress_cleanup_failed` (an iteration's files or resources could not be released) |
 | 11 | `delivery` | requested machine output could not be written (§6.3, §7.6) |
-| 12 | `site` | failure class `site`: `cpf fetch` failed with a sites contract §8.3 class (`auth_required`, `challenge`, `rate_limited`, `not_found`, `not_available`, `unsupported`, `unrecognized`, `parser_failure`, `network`, `offline_miss`) for its URL, its enumeration, or a problem, and no earlier row of §5.2 applies |
+| 12 | `site` | failure class `site`: `cpf fetch` failed with a sites contract §8.3 class (`auth_required`, `challenge`, `rate_limited`, `not_found`, `not_available`, `unsupported`, `unrecognized`, `parser_failure`, `network`, `offline_miss`) for its URL, its enumeration, or a problem, and no earlier row of §5.2 applies (a declined, unrequested or `existing` placeholder leaves the failure as it is) |
 | 70 | `internal` | failure class `internal`: a bug detected and handled (§5.4) |
 
 13–63 are reserved for later features; of 64–78 (`sysexits`) only 70 is
@@ -2601,7 +2603,8 @@ condition:
   its conditions satisfies, over the selection and every problem: a bulk
   fetch with one member refused exits 8, with a kept conflict or with
   some members failing while others committed 9, and 12 only when no
-  member committed or was unchanged. `cpf interactor-test` evaluates rows
+  member committed, was unchanged or was created as a placeholder.
+  `cpf interactor-test` evaluates rows
   1–12 over the conditions of all its jobs (it has no machine output, so
   row 4 never holds) and stops admitting jobs after the first job whose
   own status comes from rows 2–12; rows 13–16 are replaced by its
@@ -2756,8 +2759,8 @@ code through; the child's status is in the report and the stderr summary
 - Raw `cpf run` rejects `--json` and `--events` (E §8.1): 2.
 - `--json` with `--events`: 2 (decision D4).
 
-**`status` document** (workspace design §3.2, §3.3), schema 1,
-§3 encoding: `{"schema":1,"document":"status","platform":…,"problems":
+**`status` document** (workspace design §3.2, §3.3), schema 2,
+§3 encoding: `{"schema":2,"document":"status","platform":…,"problems":
 [Problem]}`, one entry per selected problem in selection order. It is not
 persisted, and its lists are workspace-sized, not capped (as for
 `config_show`). A selection or workspace failure writes the §4.12 `error`
@@ -2805,7 +2808,7 @@ Fixtures `submit.json`, `submit_stage.json` (submission contract SB-R1).
 **Fetch state in `status`.** The status `Problem` gains, after `submit`,
 its last member `fetch`: `FetchState?`, `null` for a local problem, else
 `{record: token, attempted_at: time?, outcome: token?, txn: jid?,
-recovered: bool?, incomplete: token?}`. `record` is the S §9 record
+recovered: bool?, incomplete: token?, state: token}`. `record` is the S §9 record
 classification of `.cpforge/fetch/<p>/status.toml` (`missing`,
 `unreadable`, `malformed`, `too_new`, `valid`); `attempted_at`, `outcome`
 (`committed`, `unchanged`, `conflict`, `refused`, `failed`,
@@ -2816,6 +2819,11 @@ none); `incomplete` is the `fetch_incomplete` phase of S §5.8.12
 the problem exists, else `null`. Superseded and unregistered upstream
 files stay in `diagnostics`. Fixtures `status_fetch.json` (a committed
 fetch) and `status_fetch_incomplete.json` (a journal pending).
+`state` is the S §5.8.12 fetch state, one of `fetched`, `not_fetched` and
+`unknown` (a local problem has `fetch: null`). Status schema 2 is schema 1
+plus `state`. Readers accept schema 1 without `state` and schema 2 with it.
+Fixture `status_placeholder.json` (record `valid`, outcome `failed`, state
+`not_fetched`).
 
 **Organisation fields in `status`.** `tags` and
 `user_status` keep their existing meaning unchanged: `tags` holds the
@@ -2855,16 +2863,21 @@ documents are not persisted, their lists are workspace-sized and uncapped
 except where a cap is stated; a selection or workspace failure writes the
 §4.12 `error` document with `command` `ls`, `search` or `notes`.
 
-**`ls` document**: `{"schema":1,"document":"ls",
+**`ls` document**: `{"schema":2,"document":"ls",
 "platform":…,"kind":token,"problems":[LsProblem],"contests":[LsContest],
 "invalid":[Source]}`. `kind` is `problems` (`contests` empty) or
-`contests` (`problems` empty), in S §5.9.7 order.
+`contests` (`problems` empty), in S §5.9.7 order. Every `ls` kind
+(`problems`, `contests`, `archived`, `archived_contests`) declares schema 2.
+Readers accept schema 1 without `LsProblem.fetch` and schema 2 with it.
+`search` and `notes` stay at 1. Fixture `ls_placeholder.json` includes
+`not_fetched`.
 
 | `LsProblem` member | Type | Meaning |
 |---|---|---|
 | `problem` | `pident` | identity (local or remote, §3.2) |
 | `origin` | token | `active` |
 | `title` | `string?` | `[problem] title` when present |
+| `fetch` | `token?` | S §5.8.12 fetch state of an active remote problem (`fetched`, `not_fetched`, `unknown`); `null` for a local problem and for every `snapshot` result |
 | `tags` | `[string]` | the `tags` field when `valid`, else `[]` (validated, unlike `status`) |
 | `user_status` | `string?` | the stored `status` when `valid`, else `null` |
 | `effective_status` | `string?` | S §5.9.2: `new` when absent, `null` when invalid |
@@ -2965,7 +2978,7 @@ Fixtures: `ls_archived.json`, `search_archives.json`, `archive_plan.json`,
 and the oracle round trip).
 
 **`fetch` document** (`cpf fetch --json`; sites contract §11.2, storage
-contract §5.8): `{"schema":1,"document":"fetch","platform":…,"selection":
+contract §5.8): `{"schema":2,"document":"fetch","platform":…,"selection":
 FetchSelection,"problems":[FetchProblem],"network":FetchNetwork,
 "cancelled":bool}`, written once a problem transaction has begun; not
 persisted. `problems` holds one entry per selected member whose attempt
@@ -2989,7 +3002,8 @@ began, in selection order (≤ 50, S §5.8.1), or the one problem.
   the selected member count (1 for `problem`).
 - `FetchProblem`: `{identity: pident, outcome: token, failure:
   FetchFailure?, provenance: Provenance?, warnings: [FetchNote], findings:
-  [FetchNote], txn: jid?}`; `outcome` the S §5.8.9 status outcome
+  [FetchNote], txn: jid?, placeholder: token?}`; `outcome` the S §5.8.9
+  status outcome
   (`committed`, `unchanged`, `conflict`, `refused`, `failed`,
   `rolled_back`), or `cancelled` (above, document only); `txn` the
   transaction id when a journal was written. Optional non-null fields
@@ -2997,6 +3011,23 @@ began, in selection order (≤ 50, S §5.8.1), or the one problem.
   `attachment = "attachments.zip"` (oj.uz) report a published or kept
   downloaded root asset. These fields are omitted when unavailable; they
   never configure a judging role.
+- **Schema 2 (2026-12-20)** is schema 1 plus `FetchProblem.placeholder`
+  and the note kinds below. `FetchProblem` gains the last member
+  `placeholder: token?`. It is `null` when the attempt was not eligible
+  (S §5.8.1), else one of `created`, `existing`, `declined`,
+  `not_requested`, `failed` (S §5.8.15). `outcome`, `failure` and `txn`
+  keep describing the attempt itself, so a created placeholder has
+  `outcome: "failed"`, its `failure`, and `txn: null`. New warning kinds:
+  `placeholder_not_found` (a placeholder was offered or created for a
+  `not_found` failure; detail null); `durability_uncertain` and
+  `cleanup_pending` also cover placeholder publication. New finding kind:
+  `placeholder_failed` (detail: the reason token: `key_collision`,
+  `name_collision`, `fetch_incomplete`, `config`, `busy`, `io`). Readers
+  accept schema 1 (without the member) and schema 2 (member required).
+  Fixtures: `fetch_placeholder.json` (challenge, created, exit 9),
+  `fetch_placeholder_not_requested.json` (exit 12), and
+  `fetch_contest_placeholders.json` (A committed, B created, C failed with
+  `placeholder_failed{fetch_incomplete}`, exit 8).
 - `FetchFailure` (`null` unless the problem failed with a sites §8.3
   class): `{class: token, reason: token?, http_status: u32?, retry_at:
   time?}`; `class` one of `auth_required`, `challenge`, `rate_limited`,
@@ -3018,7 +3049,8 @@ began, in selection order (≤ 50, S §5.8.1), or the one problem.
   `limits_unparsed`, `title_unparsed`, `interactive_samples_skipped`,
   sites §8.4) and the storage warnings of the attempt (`zero_samples`,
   `edited_sample_kept`, S §5.8.5; `status_not_written`, S §5.8.9;
-  `durability_uncertain`, `cleanup_pending`, S §5.8.8); `findings` the
+  `durability_uncertain`, `cleanup_pending`, S §5.8.8;
+  `placeholder_not_found`, S §5.8.15); `findings` the
   storage findings of S §5.8.4–§5.8.8, in the order they were recorded:
   the ambiguity findings `duplicate_ordinal`, `duplicate_recorded`,
   `duplicate_upstream`, `moved`; the pair outcomes `added`, `updated`,
@@ -3026,7 +3058,7 @@ began, in selection order (≤ 50, S §5.8.1), or the one problem.
   and `test` where an entry exists); `name_taken`, `base_changed`,
   `edited_during_commit`, `metadata_conflict`, `metadata_not_applied`,
   `metadata_pending`, `history_pending`, `history_blocked`,
-  `journal_pending`, `abort_unrecorded`.
+  `journal_pending`, `abort_unrecorded`, `placeholder_failed`.
 - `FetchNetwork`: `{wire_requests: u32, connection_attempts: u32,
   redirects: u32, retries: u32, revalidated: u32, offline: bool,
   elapsed_ms: u64, budget_requests: u32, budget_seconds: u32}`;
@@ -4031,6 +4063,11 @@ no request is sent.
 | R-U10 | multi-case kind: `[problem] kind = "multi-case"` | `cpf build`, `cpf test` and `cpf run` exit 7 "unsupported in this version", no job directory; `cpf config show` exits 0 |
 | R-U04 | Windows: errors found only in phase-3 planning, with phases 1–2 valid: a `cpf test` plan of 10 001 runs (repeat), 1 001 judged tests, a `cpf stress` whose start seed + iterations wraps | exit 10 before admission, no job directory; the same command lines on Linux and macOS exit 7 |
 
+| R-U11 | `cpf fetch --history --create-on-failure` | exit 2, nothing created |
+| R-P01 | `cpf fetch <url> --create-on-failure --json` for a `challenge` fixture | `fetch` schema 2, `placeholder: "created"`, exit 9; the same without the flag: `not_requested`, exit 12 |
+| R-P02 | contest A committed, B placeholder created | exit 9; all members placeholders, none committed → 9; one placeholder `failed` → 8 |
+| R-P03 | UI fetch form | lists `--create-on-failure` as a toggle; a result with `not_requested` problems shows the hint; a created placeholder appears as `failed, placeholder created` and as `(not fetched)` on Workspace after refresh |
+
 ### 9.10 Cache, file-set, shrinking, playback and two-pass fixtures
 
 These rows are contract fixtures, shared with C §11, E §10, S §10 and
@@ -4256,7 +4293,8 @@ capped list followed by `<name>_dropped`, `[T; ≤n]` a bounded list.
 | `restore` | `cpf restore --json` | never | §6.1 | none |
 | `fetch` | `cpf fetch --json` | never | §6.1, sites contract §11.2 | none |
 
-Every document starts `{"schema":1,"document":"<kind>"` and has
+Every document starts `{"schema":1,"document":"<kind>"` (schema 2 for
+`job_report`, `fetch`, `status` and `ls`) and has
 `platform` (`unix`, `windows`) (§3.1, §3.3).
 
 ### A.2 Field types (§3.2)
@@ -4642,7 +4680,8 @@ final envelope `report` {`report`}.
   (`missing`, `unreadable`, `malformed`, `too_new`, `valid`),
   `attempted_at`, `outcome` (`committed`, `unchanged`, `conflict`,
   `refused`, `failed`, `rolled_back`), `txn`, `recovered`, `incomplete`
-  (`pending`, `committed`, `finished`, `undetermined`)})}].
+  (`pending`, `committed`, `finished`, `undetermined`), `state`
+  (`fetched`, `not_fetched`, `unknown`)})}].
 - Organisation types: `OrgFinding` {`field` (`tags`, `status`,
   `created_at`, `updated_at`, `solved_at`, `archived_at`), `reason`};
   `Source` {`path`, `kind`, `field`, `message`} with `kind` `link`,
@@ -4658,7 +4697,7 @@ final envelope `report` {`report`}.
   `snapshot`); `Snapshot` {`id`, `kind` (`problem`, `contest`), `root`,
   `path`, `complete`}.
 - `ls`: `kind` (`problems`, `contests`, `archived`, `archived_contests`),
-  `problems` [`LsProblem` {`problem`, `origin`, `title`, `tags`,
+  `problems` [`LsProblem` {`problem`, `origin`, `title`, `fetch`, `tags`,
   `user_status`, `effective_status`, `created_at`, `updated_at`,
   `solved_at`, `archived_at`, `contests`, `findings`, `snapshot`}],
   `contests` [`LsContest` {`contest`, `identity`, `tags`, `members`,
@@ -4712,14 +4751,16 @@ final envelope `report` {`report`}.
   `multiple_answers_hint`, `language_fallback`, `limits_unparsed`,
   `title_unparsed`, `interactive_samples_skipped`, `zero_samples`,
   `edited_sample_kept`, `status_not_written`, `durability_uncertain`,
-  `cleanup_pending`, `checker_unavailable`, `checker_kept_edited`,
-  `attachment_unavailable`, `attachment_kept_edited`, `grader_task`; finding kinds `duplicate_ordinal`,
+  `cleanup_pending`, `placeholder_not_found`, `checker_unavailable`,
+  `checker_kept_edited`, `attachment_unavailable`, `attachment_kept_edited`,
+  `grader_task`; finding kinds `duplicate_ordinal`,
   `duplicate_recorded`, `duplicate_upstream`, `moved`, `added`,
   `updated`, `kept_edited`, `removed_upstream`, `removed_locally`,
   `name_taken`, `base_changed`, `edited_during_commit`,
   `metadata_conflict`, `metadata_not_applied`, `metadata_pending`,
   `history_pending`, `history_blocked`, `journal_pending`,
-  `abort_unrecorded`), `txn`, optional `checker` or `attachment`}] (outcome also `cancelled`), `network`
+  `abort_unrecorded`, `placeholder_failed`), `txn`, optional `checker` or
+  `attachment`, `placeholder`}] (outcome also `cancelled`), `network`
   {`wire_requests`, `connection_attempts`, `redirects`, `retries`,
   `revalidated`, `offline`, `elapsed_ms`, `budget_requests`,
   `budget_seconds`}, `cancelled`.

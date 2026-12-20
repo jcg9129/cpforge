@@ -599,6 +599,18 @@ mod tests {
             .unwrap()
             .value = value.into();
     }
+    /// R-P03: clap exposes placeholder approval as a form toggle.
+    #[test]
+    fn fetch_form_has_create_on_failure_toggle() {
+        let form = Form::new("fetch").unwrap();
+        let field = form
+            .fields
+            .iter()
+            .find(|f| f.arg.get_long() == Some("create-on-failure"))
+            .unwrap();
+        assert_eq!(field.kind, Kind::Flag);
+    }
+
     #[test]
     fn every_form_round_trips_representative_values_through_cli() {
         for (name, inputs) in [

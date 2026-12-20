@@ -814,7 +814,60 @@ def verify_resources():
     print("resources: CPU/pids installation, CPU evidence, local/hierarchical pids notes and natural exit facts")
 
 
+def validate_placeholder_schema(value):
+    if not isinstance(value, dict) or value.get("document") not in ["fetch", "status", "ls"]:
+        return
+    version = value["schema"]
+    assert version in [1, 2]
+    for p in value["problems"]:
+        row, key = p, "placeholder" if value["document"] == "fetch" else "fetch"
+        if value["document"] == "status":
+            if p["fetch"] is None: continue
+            row, key = p["fetch"], "state"
+        if version == 1:
+            assert key not in row
+        else:
+            tokens = ["created", "existing", "declined", "not_requested", "failed"] if key == "placeholder" else ["fetched", "not_fetched", "unknown"]
+            assert key in row and (row[key] in tokens or row[key] is None and key != "state")
+        if version == 2 and value["document"] == "ls":
+            assert (p["fetch"] is None) == (p["problem"].startswith("local:") or p["origin"] == "snapshot")
+        for note in p.get("warnings", []) + p.get("findings", []):
+            if note.get("kind") in ["placeholder_not_found", "placeholder_failed"]:
+                assert version == 2
+                assert note["detail"] is None if note["kind"] == "placeholder_not_found" else note["detail"] in ["key_collision", "name_collision", "fetch_incomplete", "config", "busy", "io"]
+
+
+def verify_placeholder_versions():
+    import copy
+    for name in ["fetch_placeholder.json", "status_placeholder.json", "ls_placeholder.json"]:
+        value = json.loads((ROOT / name).read_bytes())
+        validate_placeholder_schema(value)
+        legacy = copy.deepcopy(value)
+        legacy["schema"] = 1
+        try:
+            validate_placeholder_schema(legacy)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("schema 1 accepted a schema-2 member")
+        p = legacy["problems"][0]
+        if legacy["document"] == "status": del p["fetch"]["state"]
+        else: del p["placeholder" if legacy["document"] == "fetch" else "fetch"]
+        validate_placeholder_schema(legacy)
+        invalid = copy.deepcopy(value)
+        p = invalid["problems"][0]
+        if invalid["document"] == "status": p["fetch"]["state"] = "future"
+        else: p["placeholder" if invalid["document"] == "fetch" else "fetch"] = "future"
+        try:
+            validate_placeholder_schema(invalid)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("accepted unknown placeholder/fetch token")
+
+
 def verify():
+    verify_placeholder_versions()
     files = sorted(ROOT.glob("*.json"))
     for path in files:
         raw = path.read_bytes()
@@ -826,10 +879,11 @@ def verify():
             assert raw.startswith(b'{"schema":1,"platform":"unix",'), path
             assert value["execution"] == {"kind": "transferred"}, path
         elif "schema" in value:
-            version = 2 if value.get("document") == "job_report" and path.name != "schema1_passing.json" else 1
+            version = 2 if value.get("document") in ["job_report", "fetch", "status", "ls"] and path.name != "schema1_passing.json" else 1
             assert raw.startswith(f'{{"schema":{version},"document":'.encode()), path
         vectors = value if isinstance(value, list) else [value]
         for vector in vectors:
+            validate_placeholder_schema(vector)
             if not isinstance(vector, dict) or vector.get("document") != "fetch":
                 continue
             assert list(vector) == ["schema", "document", "platform", "selection", "problems", "network", "cancelled"], path
@@ -841,7 +895,7 @@ def verify():
             assert vector["network"]["budget_requests"] == 200 and vector["network"]["budget_seconds"] == 900
             assert len({p["identity"] for p in vector["problems"]}) == len(vector["problems"])
             for problem in vector["problems"]:
-                assert list(problem) == ["identity", "outcome", "failure", "provenance", "warnings", "findings", "txn"]
+                assert list(problem) == ["identity", "outcome", "failure", "provenance", "warnings", "findings", "txn", "placeholder"]
                 if problem["provenance"] is not None:
                     provenance = problem["provenance"]
                     assert list(provenance) == ["url", "final_url", "fetched_at", "status", "body_sha256", "from_cache"]
@@ -862,7 +916,7 @@ def verify():
                 state = problem["fetch"]
                 if state is None:
                     continue
-                assert list(state) == ["record", "attempted_at", "outcome", "txn", "recovered", "incomplete"]
+                assert list(state) == ["record", "attempted_at", "outcome", "txn", "recovered", "incomplete", "state"]
                 assert state["record"] in ["missing", "unreadable", "malformed", "too_new", "valid"]
                 assert state["incomplete"] in [None, "pending", "committed", "finished", "undetermined"]
                 for key in ["attempted_at", "outcome", "recovered"]:
@@ -884,7 +938,7 @@ def verify():
                 assert list(source["path"]) in [["utf8"], ["bytes_b64"]], path
                 assert (source["field"] is not None) == (source["kind"] == "invalid_field"), path
             for problem in value["problems"]:
-                assert list(problem) == ["problem", "origin", "title", "tags", "user_status", "effective_status", "created_at", "updated_at", "solved_at", "archived_at", "contests", "findings", "snapshot"], path
+                assert list(problem) == ["problem", "origin", "title", "fetch", "tags", "user_status", "effective_status", "created_at", "updated_at", "solved_at", "archived_at", "contests", "findings", "snapshot"], path
                 assert problem["origin"] in ["active", "snapshot"], path
                 verify_snapshot(problem["snapshot"], problem["origin"] == "snapshot")
                 invalid_status = any(finding["field"] == "status" for finding in problem["findings"])

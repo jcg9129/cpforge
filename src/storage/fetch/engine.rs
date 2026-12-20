@@ -276,6 +276,10 @@ pub struct Attempt {
     config_path: Option<PathBuf>,
 }
 impl Attempt {
+    pub(crate) fn creates(&self) -> bool {
+        self.bases.create
+    }
+
     #[allow(dead_code)] // Compatibility seam for existing storage consumers and test hooks.
     pub fn prepare(
         lock: &WorkspaceLock,

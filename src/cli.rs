@@ -412,7 +412,7 @@ pub struct FetchArgs {
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
     /// Show fetch history without locking or networking
-    #[arg(long, conflicts_with_all = ["only", "all_in_section", "disable_removed", "offline", "json"])]
+    #[arg(long, conflicts_with_all = ["only", "all_in_section", "disable_removed", "offline", "json", "create_on_failure"])]
     pub history: bool,
     /// Select a contest label or CSES task number (repeatable)
     #[arg(long, value_name = "LABEL-OR-NUMBER")]
@@ -426,6 +426,9 @@ pub struct FetchArgs {
     /// Read cached pages only; send no requests.
     #[arg(long)]
     pub offline: bool,
+    /// Create a problem without samples when its fetch fails
+    #[arg(long)]
+    pub create_on_failure: bool,
     /// Write the fetch document to stdout
     #[arg(long)]
     pub json: bool,

@@ -101,7 +101,7 @@ fn two_addresses_worker() {
             Language::English,
             TIME,
             &cancel,
-            &fetch::SelectionOptions::default(),
+            &mut fetch::SelectionOptions::default(),
         )
         .await
         .unwrap();

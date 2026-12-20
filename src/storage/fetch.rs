@@ -10,13 +10,14 @@ mod inspect;
 mod observe;
 pub(crate) use observe::downloads;
 mod journal;
+pub(crate) mod placeholder;
 mod status;
 pub(crate) use inspect::{Incomplete, incomplete};
 pub(crate) use journal::read_journal;
 #[cfg(test)]
 pub(crate) use status::Status;
 pub(crate) use status::read_status;
-pub(crate) use status::{FetchState, inspect_status};
+pub(crate) use status::{FetchState, FetchStateToken, fetch_state, inspect_status};
 
 pub(crate) fn hash(value: &str) -> bool {
     value.len() == 64
@@ -284,3 +285,6 @@ fn encoded(doc: &DocumentMut) -> Result<Vec<u8>, super::StorageError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) mod placeholder_tests;

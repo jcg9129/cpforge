@@ -36,6 +36,10 @@ directory record: ownership (§3), recovery (§4.5), gitignore (§5.5), fsck
 formats (§9) and commit points (§10); the protocols are in the submission
 contract (`submit.md`).
 
+*Placeholders* (2026-12-20): placeholder site problems created from a failed
+first fetch (§5.8.15), the derived fetch state (§5.8.12), their reader and
+`ls` displays (§5.9.7), crash rows (§10) and tests `SG-79`–`SG-90`.
+
 Related: design §4, `execution.md` and `report.md` (report contract).
 
 ## 1. Assumptions and guarantee levels
@@ -390,7 +394,7 @@ native error, never treated as success.
 | `.cpforge/fetch/<p>/journal.toml` | tool | no-clobber under the lock, atomic replace at its metadata phase; removed when its transaction finishes or is reconciled (§5.8.7) |
 | `.cpforge/fetch/<p>/txn-<txn>.toml` | tool, durable | no-clobber under the lock; never rewritten or removed by cpf (§5.8.10) |
 | `.cpforge/fetch/<p>/status.toml` | tool | atomic replace under the lock (§5.8.9) |
-| `<problem-dir>/tests.toml` `[fetch]`, entry `download`; `problem.toml` `[problem]` `url`, `title`, `kind`, `limits`; `contest.toml` `[contest]` | tool fields | edit transaction by `cpf fetch` (§5.8), never another command |
+| `<problem-dir>/tests.toml` `[fetch]`, entry `download`; `problem.toml` `[problem]` `url`, `title`, `kind`, `limits`; `contest.toml` `[contest]` | tool fields | edit transaction by `cpf fetch` (§5.8), never another command; a placeholder (§5.8.15) writes only `url`, in its staged record |
 | `<problem-dir>/stress/`, `<problem-dir>/stress/failures/` | user once created | created with `create_dir` under the lock by saved-failure promotion when absent (stress contract §7.5); never removed or renamed; other entries of `stress/` are user files cpf ignores |
 | `<problem-dir>/stress/failures/<id>/` | user once published | published complete by `publish_dir_noclobber` under the lock (stress contract §7.5); **never modified, renamed or deleted** by cpf; read only as untrusted input (stress contract §7.6) |
 | `.cpforge/submit/<p>/<vid>/` | tool, immutable | published by a no-clobber directory rename under the lock (submission contract §5.3, §6.7); never modified; removed only by `cpf clean` when unreferenced (submission contract §11.1) or moved by archive retirement |
@@ -908,6 +912,10 @@ journal (§5.8.7) and removes `malformed` journals; it never removes a
 download area other than through recovery's lease probe, never a history
 or status record, never a test file.
 
+A remote problem with no fetch records, or with a `status.toml` only (a
+placeholder, §5.8.15), is valid and not reported; nor is a catalog
+without `[fetch]`.
+
 `fsck` also reports, per problem, the entries of
 `stress/failures/` that do not classify `valid` (stress contract §7.6:
 `unexpected`, `missing`, `unreadable`, `malformed`, `too_new`, with the
@@ -1131,6 +1139,11 @@ There are no generation directories.
   recognized; more than 64 pairs, or an identity other than the requested
   one, is an adapter failure. An adapter failure produces no parsed problem;
   the attempt then records only its status (§5.8.9).
+- **Placeholder eligibility.** An attempt is *eligible* for a placeholder
+  (§5.8.15) when its step-0 bases recorded `create = true` and the adapter
+  failed with a sites contract §8.3 class (any class; cancellation is not a
+  class). The attempt's own outcome is recorded first and does not change:
+  status `failed` with that class as its `reason`, exactly as today.
 - **Selection**: what one `cpf fetch` resolves before any problem
   transaction, exactly one of
   - `Problem(parsed problem)`;
@@ -1276,7 +1289,12 @@ health), or `missing` (absent, not a regular file, or unreadable).
    (§5.8.6), catalog operations, metadata diff (one `(field, old, new)` per
    available field whose value differs). A plan with no file, no catalog
    operation, unchanged `[fetch] upstream_samples` and `max_ordinal` and no
-   metadata diff is `unchanged`: no txn record, no journal, status only.
+   metadata diff is `unchanged`:
+   no txn record, no journal, status only. A catalog that is `missing`, or
+   `valid` without a `[fetch]` table (a placeholder, §5.8.15, or a catalog
+   created by `cpf test add`), never yields `unchanged`: the absent values
+   differ from every planned value, so the commit writes `[fetch]`, even
+   with zero upstream pairs.
    **Size preflight**: the plan is refused (`record_too_large`, before step
    3) when the journal, the history record, the catalog after the step-5
    edit, or `problem.toml` after the step-6 edit rendered against its
@@ -1624,6 +1642,16 @@ journal removal pending) or `undetermined` (§5.8.7 rules 3–4 and
 §5.8.7 decision rules, read-only. Jobs read the committed
 catalog; nothing they select depends on a journal.
 
+**Fetch state.** Readers derive the fetch state of a remote problem from
+its committed catalog alone (§5.8.15): `not_fetched` when `tests.toml` is
+`missing`, or `valid` without `[fetch]`; `fetched` when `valid` with
+`[fetch]`; `unknown` for any other classification. It is never stored and
+never derived from `status.toml` or history (a placeholder's
+`status.toml` holds the failed attempt). `cpf status` prints `fetch: not
+fetched yet (placeholder)` before the attempt line and, with `--json`,
+sets `FetchState.state` (report §6.1). `cpf ls` marks the entry (§5.9.7).
+`cpf test ls` is unchanged.
+
 #### 5.8.13 Contest membership (step 8)
 
 - A `Contest` selection (§5.8.1) resolves the parsed contest first, applies
@@ -1641,6 +1669,8 @@ catalog; nothing they select depends on a journal.
   its mapped problem directory is bound to that identity with a `valid`
   `problem.toml`. A member whose transaction failed but which is committed
   from an earlier fetch is included; an uncommitted member never is.
+  A placeholder created by this invocation (§5.8.15) is committed now; the
+  placeholders are created before this edit.
 - Order: a new record is inserted before the first existing record whose
   member comes later in the enumeration; records not in the enumeration keep
   their position. An existing record keeps its stored label (a different
@@ -1694,6 +1724,143 @@ recovery rules. Fetch never writes `[check]`, build or grader configuration.
   carries this file and applicable predecessor. Abort records only actual
   matching published bytes and drops the predecessor when the asset was not
   published. Status and fsck use this provenance as for downloaded tests.
+
+#### 5.8.15 Placeholder problems
+
+A **placeholder** is a remote problem created without fetched content,
+after an eligible attempt (§5.8.1) and the user's approval. It has the
+same identity, key and mapped location as a successful creation would
+have. It records the URL and holds no samples, no published limits and
+no fetch record of its own. A later fetch fills it through the ordinary
+refetch path (§5.8.4).
+
+**Approval.** `cpf fetch` creates placeholders only with
+`--create-on-failure`, or after an interactive answer. The prompt is shown
+iff the flag is absent, `--json` is absent, at least one attempt is
+eligible, cancellation intent is not set, and both stdin and stderr are
+terminals. It is written to stderr and read as one line from stdin;
+`y` or `yes` (ASCII case-insensitive, surrounding whitespace ignored)
+approves; anything else, an empty line, EOF or a read error declines.
+Cancellation intent while the prompt waits declines, and the command ends
+with the cancellation status (report §5.3). One prompt covers the whole
+invocation:
+
+- one problem: `Fetch failed (<reason>). Create <identity> without samples? [y/N] `;
+- a contest or section: `Fetch failed for <n> of <m> members of <selection>:
+  <label> (<reason>), …. Create them without samples? [y/N] `. Here
+  `<selection>` is the contest identity or `CSES section <name>`. Members
+  are listed in selection order; the line lists at most 10, then `and <k>
+  more`.
+
+`<reason>` is the §5.8.9 status `reason` (`challenge`, `network: timeout`,
+…). When any listed attempt has class `not_found`, the line
+`cpf: warning: <identity>: the site reported this problem as nonexistent
+(not_found)` is printed before the prompt, once per such member, and also
+when the flag approves without a prompt. A declined or unanswerable prompt
+creates nothing. Without the flag and without a terminal (scripts,
+`--json`, the terminal interface), no prompt is shown. The command writes
+one stderr hint, `cpf: hint: rerun with --create-on-failure to create
+<identity|them> without samples`, and otherwise behaves exactly as without
+this section.
+
+**When.** After every selected member's attempt has finished (for a single
+problem, after its attempt) and before step 8 (§5.8.13). The prompt and
+the wait for its answer hold no workspace lock and no download lease.
+`--offline` changes nothing here: an `offline_miss` is eligible. `--only`
+restricts eligibility to the selected members. A failed listing
+(`fetch_contest`, `fetch_section`) or a refused contest preflight starts
+no member and creates nothing.
+
+**Transaction** (one per approved member, in selection order, each with
+its own lock acquisition):
+
+1. Lock (§4.5 recovery). Refuse (`placeholder_failed{reason}`, nothing
+   written) when the key check of §2.1 (workspace-wide key uniqueness)
+   fails, or when a journal of `<p>` exists (any classification; reason
+   `fetch_incomplete`). Then apply the §2.1 resolution to the mapped
+   location: if an exact directory is bound to this identity with a `valid`
+   `problem.toml`, the result is `existing` and nothing is written (a
+   concurrent fetch or placeholder created it). Any other result than
+   "create" refuses with its `NameCollision` reason.
+2. Material: the §5.8.4 creation material without the fetch parts: the
+   staged `problem.toml` carries `[problem] id`, `url` (the `ProblemRef`
+   URL that `sites::resolve` or the enumeration supplied, ≤ 2048 bytes) and
+   `created_at` (§5.9.2, the time of this step). The template solution and
+   `[files] created` (`command = "fetch"`) follow §5.2 and the configuration
+   of the invocation, as for a creating fetch. Configuration or template
+   failures refuse with `placeholder_failed{config}`. No `tests.toml`, no
+   `tests/`, no `title`, `kind` or `limits`.
+3. Stage `.cpforge/staging/<id>/` (crash point `fetch.placeholder_staged`),
+   create the mapped parent if needed, then `publish_dir_noclobber` to
+   `<problem-dir>` (crash point `fetch.placeholder_published` after the
+   commit). A non-committed publication is reclassified by step 1's rules
+   (`existing` or a refusal). Staging is removed in every case, or by
+   recovery after a crash.
+4. Nothing under `.cpforge/fetch/<p>/` is written. The attempt's
+   `status.toml` (outcome `failed`, the class as `reason`) stays the
+   problem's latest attempt.
+
+A lock `Busy` or an I/O error refuses with `placeholder_failed{reason}`. A
+committed publication with `Durability::Uncertain` or `Cleanup::Pending`
+is `created` with the warning `durability_uncertain` or `cleanup_pending`.
+
+**Placeholder states** (per eligible attempt, reported in the `fetch`
+document): `created`; `existing`; `declined` (the prompt was answered no);
+`not_requested` (no flag and no prompt possible); `failed` (step 1–3
+refusal or error, with the finding `placeholder_failed{reason}`).
+Ineligible attempts have none.
+
+**Record.** A placeholder is an ordinary valid remote problem (§9). Every
+command that accepts a problem accepts it: `test add`, `test register`,
+`build`, `test`, `run`, `stress`, `submit-prep`, `tag`, `mark`, `notes`,
+`archive`, `restore` and `layout`. Without published limits, local limits
+come from configuration (configuration contract §7.2). Without `kind`, the
+effective kind is `batch` unless `[check]` says otherwise.
+
+**First fetch into a placeholder.** `cpf fetch .`, the problem reference,
+the URL again, or a contest/section fetch that selects it, runs the
+ordinary refetch (§5.8.4, `create = false`); nothing in it is
+placeholder-specific:
+
+- bases: catalog `absent` (no test added yet) or the catalog's hash;
+  `[fetch]` absent gives `m = 0`; no download entries;
+- every upstream pair `k` is `added` (§5.8.5 row 1). It gets the base stem
+  `sample-<k>` when free, else the smallest free revision stem `sample-<k>.r<m>`.
+  Freeness (§5.8.6) already counts every `tests/` entry, every catalog id
+  and path, and every recorded path, so a user test named `sample-1` or a
+  registered `tests/sample-1.in` makes the sample `sample-1.r2` (id `sample-1.r2`).
+  User entries are not matched, renumbered or compared (§5.8.5,
+  "Catalog entries without `download` … take no part in matching");
+- step 5 creates `schema = 1\n` first when the catalog is absent (as
+  today), appends the sample entries after the user's entries, and sets
+  `[fetch]` (§5.8.4 step 2, never `unchanged`). This edit clears the
+  `not_fetched` state;
+- step 6 applies `url`, `title`, `kind` and `limits` by the per-field
+  rule. In a placeholder they are absent (`old` omitted), so each
+  available field is set; a tool field written by hand meanwhile is the
+  step-2 `old` value and is replaced. Local limits and every other user
+  field are not touched (§3);
+- Library Checker: the checker follows §5.8.14 initial publication. A
+  `checker.cpp` the user wrote in the placeholder has no ownership record
+  and is kept (`checker_kept_edited`);
+- a failed later attempt on a placeholder is an ordinary refetch failure:
+  it is not eligible (the directory exists) and writes status only.
+
+**Contests and sections** (§5.8.13). The approved placeholders of a
+`Contest` selection are created before step 8. Step 8's "committed now"
+test (a mapped directory bound to the member identity with a `valid`
+`problem.toml`) admits them. They therefore receive records with their
+enumeration labels, in enumeration order, under the existing label rules;
+step 8 itself is unchanged. A `ProblemSet` creates placeholders in
+`problems/` and writes no membership. When step 8 refuses (flat-layout
+contest mismatch, §5.8.13), the placeholders stay: the outcome is partial.
+
+**Concurrency.** Two invocations failing on the same identity both reach
+step 1 under the lock: one publishes and the other reports `existing`. A
+successful fetch that created the problem between the failed attempt and
+step 1 also gives `existing`. A creation fetch whose step 0 preceded a
+placeholder publication sees `create` change at step 2 (`base_changed`,
+conflict, 9). Its rerun is a first fetch into the placeholder.
 
 ### 5.9 Organisation: tags, workflow status, notes, listing, search
 
@@ -2027,7 +2194,9 @@ cpf ls --archived --contests [--root <dir>]... [--json]
 
 Lock-free and read-only (§5.9.9). Default form: one entry per valid problem
 that passes the filters, by mapped relative directory in byte order, with identity,
-effective status, tags, title (when the fetch field is present), the four
+effective status, tags, title (when the fetch field is present; a remote
+problem whose fetch state is `not_fetched` (§5.8.12) shows `(not fetched)`
+in its place), the four
 dates and the contests it belongs to; then every entry of `problems/` that
 is not a valid problem (§2.1 lookup rules: link, not a directory, record
 `missing`/`unreadable`/`malformed`/`too_new`, `IdentityMismatch`, an
@@ -3248,6 +3417,7 @@ rules in this document apply to those rows as well as the existing cases.
 | shared-record edit (§4.4) | old content; temp may remain | new content complete |
 | file no-clobber publish | target absent; temp may remain | target complete (link fallback: temp may remain) |
 | dir publish (`add`) | no mapped local problem directory; staging may remain | complete problem; membership may be missing (§5.2 step 5) |
+| placeholder publish (§5.8.15, `fetch.placeholder_staged`, `dir_noclobber.renamed`, `fetch.placeholder_published`) | no `<problem-dir>`; the attempt's `status.toml` written; staging may remain (removed by the next locked operation); contest membership not edited | complete placeholder (`problem.toml` with `id`, `url`, `created_at`, template and `[files] created` when configured; no `tests.toml`); later placeholders of the selection and step 8 not done: a rerun with the flag creates the remaining ones (existing directories are ineligible and kept) and completes membership |
 | `test add` | files absent, or published but unregistered (`ls` shows them as candidates) | entry registered |
 | job admission (lease locked) | no dir; dir without lease; or dir with a lease file not yet locked (both interrupted, inactive, reclaimable) | job dir with lease: inactive orphan once `cpf` is dead, reclaimable |
 | prune rename | job dir intact | `.reclaim-*`, deleted by a later prune |
@@ -3292,7 +3462,11 @@ pairs, `P = 6`, schema-only creation in step 5); **X** as R, with the 4th
 planned file (answer of the second pair) created by the test at
 `fetch.before_publish#4` as a user file `U` with other bytes (`name_taken`,
 `k = 4`; a cell killed before that barrier never injects `U`); **K** contest
-of four members.
+of four members. **P** first fetch into a placeholder with one user test
+(`custom-1`) and three upstream pairs: its cells are the A cells (catalog
+present, so no schema-only creation), with the extra assertion that
+`custom-1`'s entry and files are byte-identical in every cell. **PA** is P
+without the user test (catalog absent), equal to A.
 
 *References*: `Ref(S)` is the workspace after an uninterrupted run of `S` on
 `W(S)`; for X it is the aborted workspace (`failed` record listing files
@@ -3445,7 +3619,7 @@ Coverage assignment (command rows remain assigned to their implementing tasks):
 | fsck new epoch; adopt; gitignore | their respective command tasks |
 | `tag`/`untag`/`mark`, `notes`, filters, `ls`, `status` with filters, `search`, `created_at` | the organisation command tasks (fetch creation's `created_at`: the fetch creation task); archive-root search with the archive |
 | every crash table and test of the archive contract (§10 there) | the archive tasks: plan and classes; root guard and codec; snapshot publication; retirement; cleanup and trash; recovery; quarantine; restore validation, `--into`, containment and publication; contests; archived listing and search |
-| every cell of the fetch crash matrix, the §5.8.8 failure transitions, reconciliation, download-area reclamation, readers, records | C5 (transaction, recovery, matrix rows 1–23 for R, M, A, X), C6 (creation, row C cells), C7 (pair rules, provenance), C8 (selections, bulk bound, row 24), C9 (status surfaces) |
+| every cell of the fetch crash matrix, the §5.8.8 failure transitions, reconciliation, download-area reclamation, readers, records | C5 (transaction, recovery, matrix rows 1–23 for R, M, A, X), C6 (creation, row C cells), C7 (pair rules, provenance), C8 (selections, bulk bound, row 24), C9 (status surfaces); placeholder creation, P and PA cells: the placeholder task |
 
 Reruns: `init`, `add --contest` complete the operation; `test add` may
 create a new number and leave the earlier files unregistered.
@@ -4185,3 +4359,73 @@ Migration dry-run/apply/refusal/crash rows, cross-layout archive/restore and
 the new-workspace site default are covered by §5.10 tests. Unrelated tests
 that initialize a workspace and assume flat paths explicitly select flat
 through the shared fixture helper.
+
+- `SG-79` **Placeholder creation**: for one fixture failure of each sites
+  §8.3 class (offline: `offline_miss`), `--create-on-failure` creates
+  exactly `problem.toml` (`id`, `url`, `created_at`) at the mapped
+  location in flat and site layouts, plus the template solution when
+  configured. `status.toml` is `failed` with the class. There is no
+  `tests.toml`, no `tests/`, no `txn-*.toml` and no download area left;
+  exit 9.
+- `SG-80` **No approval**: the same fixtures without the flag and without a
+  terminal: workspace byte-identical to a run of the previous release
+  (status record aside, which equals today's). The exit code is today's
+  (12), stderr has the hint line, and the document says
+  `placeholder: "not_requested"`.
+- `SG-81` **Prompt** (test hook forcing terminal detection): `y`, `YES`,
+  ` yes ` approve; `n`, empty line, EOF, `yess` decline (nothing created,
+  status 12). With `--json` and a terminal, no prompt is shown. A
+  `not_found` failure prints the nonexistence warning before the prompt.
+  SIGINT while the prompt waits (Unix) creates nothing, does no
+  membership edit and exits with the cancellation status.
+- `SG-82` **Ineligible**: a refetch failure of an existing problem; a
+  storage refusal (key collision with a flat local problem
+  `codeforces-1950-a`; a remaining journal); a cancelled attempt; an
+  unsupported URL (`sites::resolve` fails, error document, 12/2). None
+  creates anything or prompts, even with the flag.
+- `SG-83` **Re-check under the lock** (barrier between the attempt and
+  placeholder step 1): a concurrent successful fetch creates the problem →
+  `existing`, nothing written, exit 12. A local problem appears at the
+  key → `placeholder_failed`, exit 8. A journal of `<p>` is injected →
+  `placeholder_failed{fetch_incomplete}`, exit 8. Two concurrent
+  `--create-on-failure` runs → one `created`, one `existing`.
+- `SG-84` **First fetch commits**: a placeholder with no catalog, and one
+  with a catalog holding `custom-1` and `custom-2`, each fetched with 0
+  and with 3 upstream pairs. The result is always `committed` (never
+  `unchanged`), `[fetch]` is set and the fetch state is `fetched`.
+  `custom-*` entries and files are byte-identical and in their original
+  catalog positions, followed by `sample-1..3`. Title, kind, limits and
+  URL are written; `[config]`, tags, status and dates are unchanged.
+- `SG-85` **Name reservation**: a placeholder with a registered user test
+  `sample-1` (via `test register tests/sample-1.in`) and an unregistered
+  file `tests/sample-2.ans`. The first fetch of 3 pairs adds `sample-1.r2`,
+  `sample-2.r2` and `sample-3`, and leaves the user files untouched.
+- `SG-86` **Fetch state readers**: `status` (human, JSON), `ls` (human,
+  JSON) for `not_fetched`, `fetched`, `unknown` (malformed catalog) and
+  local (null). The readers take no lock and write nothing. `fsck` reports
+  no finding for a placeholder and `fsck --apply` changes nothing.
+- `SG-87` **Contest placeholders**: a four-member contest where B fails
+  with `challenge` and D with `not_found`; `--create-on-failure`. A and C
+  are committed, B and D are placeholders, and `contest.toml` lists A–D
+  with their labels in enumeration order; exit 9. With `--only B`, only B
+  is created and inserted at its enumeration position among existing
+  records. A failed listing → nothing created, `error` document, 12. A
+  CSES section with failed members → placeholders, no contest directory.
+  A budget exhausted mid-loop → the remaining members (`network{budget}`)
+  are placeholders.
+- `SG-88` **Contest refetch** fills the placeholders: `cpf fetch
+  contest:<name>` with every member succeeding → B and D committed,
+  `contest.toml` byte-identical.
+- `SG-89` **Crash**: a kill at `fetch.placeholder_staged` → no problem
+  directory, and the staging is removed by the next locked operation. A
+  kill at `fetch.placeholder_published` → complete placeholder, no
+  membership. A contest run killed between the second and third
+  placeholder → a rerun with the flag keeps the first two (ordinary
+  refetches, ineligible under §5.8.1), creates the third and edits membership
+  once. Crash cells P/PA of the fetch crash matrix.
+- `SG-90` **Archive, restore, layout**: a placeholder with a user test
+  archived and restored without `--into` keeps `not_fetched`; `--into`
+  restores a local problem (archive §7), whose fetch state is null (§5.8.12).
+  After restore without `--into`, `cpf fetch .` fills it. `cpf layout
+  --apply` (flat → site) moves it, and the next fetch finds it at its new
+  location.

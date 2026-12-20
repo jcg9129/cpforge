@@ -1,4 +1,4 @@
-//! Local problem publication and replayable contest membership.
+//! Add-style problem publication and replayable contest membership.
 
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
@@ -403,6 +403,20 @@ fn publish_problem(
     let identity = ProblemIdentity::local(name.clone());
     crate::workspace::layout::validate_local(guard.root(), &identity).map_err(Error::Workspace)?;
     crate::workspace::layout::check_creation_key(guard.root(), "problems", &identity)?;
+    let target = crate::workspace::layout::problem(guard.root(), &identity)?;
+    stage_and_publish(guard, &target, &identity, metadata, template, report)
+}
+
+pub(crate) fn stage_and_publish(
+    guard: &WorkspaceGuard<'_>,
+    target: &Path,
+    identity: &ProblemIdentity,
+    metadata: &[u8],
+    template: Option<&(String, Vec<u8>)>,
+    report: &mut Report,
+) -> Result<bool, Error> {
+    let name = identity.name();
+    let placeholder = matches!(identity, ProblemIdentity::Remote(_));
     guard.create_dir_all(".cpforge/staging")?;
     let stage = loop {
         let mut bits = [0_u8; 16];
@@ -424,17 +438,26 @@ fn publish_problem(
         if let Some((destination, bytes)) = template {
             write_staged(guard, &stage.join(destination), bytes)?;
         }
-        crash::point("add.staged");
-        crate::workspace::layout::check_creation_key(guard.root(), "problems", &identity)?;
-        let target =
-            crate::workspace::layout::problem(guard.root(), &ProblemIdentity::local(name.clone()))?;
+        crash::point(if placeholder {
+            "fetch.placeholder_staged"
+        } else {
+            "add.staged"
+        });
+        crate::workspace::layout::check_creation_key(guard.root(), "problems", identity)?;
         guard.create_dir_all(target.parent().expect("problem parent"))?;
         let target = guard.check_path(target)?;
         publication_attempted = true;
         match storage::publish_dir_noclobber(guard, &stage, &target) {
             Ok(published) => {
                 publication_warnings(report, &target, &published);
-                crash::point("add.published");
+                if placeholder && fs::symlink_metadata(&stage).is_ok() {
+                    clean_stage(guard, &stage, report);
+                }
+                crash::point(if placeholder {
+                    "fetch.placeholder_published"
+                } else {
+                    "add.published"
+                });
                 Ok(true)
             }
             Err(mut error) => {
@@ -444,6 +467,10 @@ fn publish_problem(
                 // Cleanup failures are already retained in the command report.
                 error.cleanup = Cleanup::Done;
                 if matches!(&error.kind, ErrorKind::Exists { .. }) {
+                    if placeholder {
+                        // The caller repeats the full locked classification.
+                        return Ok(false);
+                    }
                     if problem_exists(guard, name)? {
                         return Ok(false);
                     }

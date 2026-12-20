@@ -120,6 +120,12 @@ pub(crate) fn encode_fetch(
                 fields.push(("attachment", s("attachments.zip")));
             }
         }
+        if let Value::Object(fields) = &mut encoded {
+            fields.push((
+                "placeholder",
+                opt(problem.placeholder, |state| s(state.token())),
+            ));
+        }
         problems.push(encoded);
     }
     let counts = http.dispatcher.counts;

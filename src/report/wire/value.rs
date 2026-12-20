@@ -209,7 +209,16 @@ pub(crate) fn document(
         return Err(Error("invalid platform"));
     }
     let mut members = vec![
-        ("schema", n(if name == "job_report" { 2 } else { 1 })),
+        (
+            "schema",
+            n(
+                if matches!(name, "job_report" | "fetch" | "status" | "ls") {
+                    2
+                } else {
+                    1
+                },
+            ),
+        ),
         ("document", token(name)?),
         ("platform", s(platform)),
     ];

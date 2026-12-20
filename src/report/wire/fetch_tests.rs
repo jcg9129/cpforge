@@ -25,6 +25,8 @@ fn outcome(kind: &str) -> SelectionOutcome {
             identity: "cses:1".into(),
             storage,
             failure: None,
+            eligible: false,
+            placeholder: None,
             provenance: matches!(kind, "committed" | "unchanged" | "conflict" | "rolled_back")
                 .then(provenance),
             availability: Availability::default(),
@@ -286,4 +288,124 @@ fn adapter_limit_warnings_keep_their_wire_kind_and_field() {
         ])
     );
     assert_eq!(bytes, include_bytes!("fixtures/fetch_limits_unparsed.json"));
+}
+
+/// R-P01/R-P02: publication is partial without changing the failed attempt.
+#[test]
+fn placeholder_exit_precedence_and_wire_vectors() {
+    use crate::fetch::PlaceholderState::*;
+    fn failed(state: crate::fetch::PlaceholderState) -> SelectionOutcome {
+        let mut out = outcome("failed");
+        out.problems[0].failure = Some(Failure::classified("challenge"));
+        out.problems[0].eligible = true;
+        out.problems[0].placeholder = Some(state);
+        out
+    }
+    for (state, code) in [
+        (Created, 9),
+        (NotRequested, 12),
+        (Declined, 12),
+        (Existing, 12),
+        (Failed, 8),
+    ] {
+        assert_eq!(failed(state).exit_code(), code);
+    }
+    for (state, fixture) in [
+        (
+            Created,
+            include_bytes!("fixtures/fetch_placeholder.json").as_slice(),
+        ),
+        (
+            NotRequested,
+            include_bytes!("fixtures/fetch_placeholder_not_requested.json").as_slice(),
+        ),
+    ] {
+        assert_eq!(
+            encode_fetch("unix", &failed(state), &http(), 0).unwrap(),
+            fixture
+        );
+    }
+    let mut out = failed(Created);
+    out.membership_error = Some("refused".into());
+    assert_eq!(out.exit_code(), 9);
+    out.problems.push(outcome("committed").problems.remove(0));
+    assert_eq!(out.exit_code(), 9);
+    out.problems[1] = failed(Created).problems.remove(0);
+    assert_eq!(out.exit_code(), 9);
+    out.problems[1].placeholder = Some(Failed);
+    assert_eq!(out.exit_code(), 8);
+    out.cancelled = true;
+    assert_eq!(out.exit_code(), 130);
+
+    let mut contest = outcome("committed");
+    contest.kind = "contest";
+    contest.identity = Some("atcoder:abc400".into());
+    contest.url = "https://atcoder.jp/contests/abc400/tasks".into();
+    contest.members = 3;
+    contest.problems[0].identity = "atcoder:abc400_a".into();
+    let provenance = contest.problems[0].provenance.as_mut().unwrap();
+    provenance.url = "https://atcoder.jp/contests/abc400/tasks/abc400_a".into();
+    provenance.final_url.clone_from(&provenance.url);
+    for (identity, state) in [("atcoder:abc400_b", Created), ("atcoder:abc400_c", Failed)] {
+        let mut member = failed(state).problems.remove(0);
+        member.identity = identity.into();
+        if state == Failed {
+            member
+                .storage
+                .findings
+                .push("placeholder_failed:fetch_incomplete".into());
+        }
+        contest.problems.push(member);
+    }
+    assert_eq!(contest.exit_code(), 8);
+    assert_eq!(
+        encode_fetch("unix", &contest, &http(), 0).unwrap(),
+        include_bytes!("fixtures/fetch_contest_placeholders.json")
+    );
+}
+
+#[test]
+fn placeholder_schema_extensions_are_versioned_and_validate_tokens() {
+    for (fixture, key) in [
+        (
+            include_bytes!("fixtures/fetch_placeholder.json").as_slice(),
+            "placeholder",
+        ),
+        (
+            include_bytes!("fixtures/status_placeholder.json").as_slice(),
+            "state",
+        ),
+        (
+            include_bytes!("fixtures/ls_placeholder.json").as_slice(),
+            "fetch",
+        ),
+    ] {
+        assert!(read::read_document_kind(fixture).is_ok());
+        let mut v: serde_json::Value = serde_json::from_slice(fixture).unwrap();
+        v["schema"] = 1.into();
+        assert!(read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_err());
+        let row = if key == "state" {
+            &mut v["problems"][0]["fetch"]
+        } else {
+            &mut v["problems"][0]
+        };
+        let state = row.as_object_mut().unwrap().remove(key).unwrap();
+        assert!(read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_ok());
+        v["schema"] = 2.into();
+        assert!(read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_err());
+        let row = if key == "state" {
+            &mut v["problems"][0]["fetch"]
+        } else {
+            &mut v["problems"][0]
+        };
+        row[key] = state;
+        assert!(read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_ok());
+        let row = if key == "state" {
+            &mut v["problems"][0]["fetch"]
+        } else {
+            &mut v["problems"][0]
+        };
+        row[key] = "future".into();
+        assert!(read::read_document_kind(&serde_json::to_vec(&v).unwrap()).is_err());
+    }
 }

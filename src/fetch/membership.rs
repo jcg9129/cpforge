@@ -247,3 +247,40 @@ fn positions(table: &mut Table, next: &mut usize) {
         }
     }
 }
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::*;
+    use crate::storage::fetch::placeholder_tests::Directory;
+
+    /// SG-87: admission reads the published directory, without a successful attempt.
+    #[test]
+    fn a_placeholder_is_committed_now() {
+        let root = Directory::new();
+        fs::write(root.0.join("cpforge.toml"), "schema=1\n").unwrap();
+        let config = root.0.join("user.toml");
+        fs::write(&config, "schema=1\n").unwrap();
+        let lock = WorkspaceLock::new(&root.0).unwrap();
+        let crate::sites::Resolved::Problem(problem) =
+            crate::sites::resolve("https://cses.fi/510/task/A").unwrap()
+        else {
+            panic!()
+        };
+        let member = Member {
+            label: "A".into(),
+            problem,
+        };
+        assert!(!committed(&lock.acquire("inspect").unwrap(), &member).unwrap());
+        assert_eq!(
+            crate::storage::fetch::placeholder::create(
+                &lock,
+                &member.problem.identity.to_string(),
+                &member.problem.url,
+                Some(config)
+            )
+            .state,
+            crate::fetch::PlaceholderState::Created
+        );
+        assert!(committed(&lock.acquire("inspect").unwrap(), &member).unwrap());
+    }
+}

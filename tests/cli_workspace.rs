@@ -139,7 +139,7 @@ impl Workspace {
         assert!(
             output
                 .stdout
-                .starts_with(b"{\"schema\":1,\"document\":\"status\",")
+                .starts_with(b"{\"schema\":2,\"document\":\"status\",")
         );
         assert!(output.stdout.ends_with(b"}\n"));
         assert_eq!(output.stdout.iter().filter(|b| **b == b'\n').count(), 1);

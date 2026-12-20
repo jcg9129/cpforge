@@ -1,4 +1,4 @@
-"""Independent schema-1 document and variant reconstructions (stdlib only).
+"""Independent document and variant reconstructions (stdlib only).
 
 The Rust conformance tests compare these bytes with the production encoders.
 Maximal document examples populate every member and nullable branch; workspace
@@ -31,7 +31,7 @@ def unique(pairs):
 
 
 def document(kind, **fields):
-    return dict(schema=1, document=kind, platform="unix", **fields)
+    return dict(schema=2 if kind in ["job_report", "fetch", "status", "ls"] else 1, document=kind, platform="unix", **fields)
 
 
 def summary(text):
@@ -197,7 +197,7 @@ def fetch_limits_document():
     return document("fetch", selection=dict(kind="problem", identity="cses:1", url="https://cses.fi/problemset/task/1", members=1),
         problems=[dict(identity="cses:1", outcome="committed", failure=None,
             provenance=dict(url="https://cses.fi/problemset/task/1", final_url="https://cses.fi/problemset/task/1", fetched_at="2026-11-23T10:15:00Z", status=200, body_sha256="0"*64, from_cache=True),
-            warnings=[dict(kind="limits_unparsed", ordinal=None, test=None, detail=field) for field in ["time_ms", "memory_bytes"]], findings=[], txn=TXN)],
+            warnings=[dict(kind="limits_unparsed", ordinal=None, test=None, detail=field) for field in ["time_ms", "memory_bytes"]], findings=[], txn=TXN, placeholder=None)],
         network=dict(wire_requests=0, connection_attempts=0, redirects=0, retries=0, revalidated=0, offline=True, elapsed_ms="0", budget_requests=200, budget_seconds=900), cancelled=False)
 
 

@@ -1,4 +1,4 @@
-//! Schema-1 active problem and contest listings.
+//! Schema-2 active problem and contest listings.
 use super::native::{native_bytes, ns};
 use super::value::*;
 use crate::organisation::{self, Finding};
@@ -31,7 +31,7 @@ pub(super) fn source(value: &Source) -> Value {
         ("message", text(&value.message)),
     ])
 }
-fn problem(value: &Problem, contests: &[Contest]) -> Value {
+fn problem(value: &Problem, contests: &[Contest], active: bool) -> Value {
     let fields = value.fields();
     let identity = value.selected.identity.to_string();
     obj([
@@ -45,6 +45,19 @@ fn problem(value: &Problem, contests: &[Contest]) -> Value {
                     .and_then(toml_edit::Item::as_str),
                 s,
             ),
+        ),
+        (
+            "fetch",
+            if active
+                && matches!(
+                    value.selected.identity,
+                    crate::names::ProblemIdentity::Remote(_)
+                )
+            {
+                s(crate::storage::fetch::fetch_state(&value.selected.dir).token())
+            } else {
+                Value::Null
+            },
         ),
         (
             "tags",
@@ -133,7 +146,7 @@ pub(crate) fn encode_ls(
             ),
             (
                 "problems",
-                array(problems, |value| problem(value, contests)),
+                array(problems, |value| problem(value, contests, true)),
             ),
             (
                 "contests",
@@ -167,7 +180,7 @@ pub(crate) fn encode_archived_ls(
     let rows = || {
         array(&results.snapshots, |summary| {
             let mut row = if let Some(value) = summary.problem() {
-                problem(&value, &summary.contests())
+                problem(&value, &summary.contests(), false)
             } else {
                 let value = &summary.value;
                 obj([
@@ -207,7 +220,7 @@ pub(crate) fn encode_archived_ls(
         })
     };
     encode(&obj([
-        ("schema", n(1)),
+        ("schema", n(2)),
         ("document", s("ls")),
         ("platform", s(platform)),
         (
@@ -243,6 +256,28 @@ mod tests {
     use super::*;
     use crate::names::ProblemIdentity;
     use crate::selection;
+
+    #[test]
+    fn placeholder_listing_vector() {
+        let root = crate::storage::fetch::placeholder_tests::Directory::new();
+        let problem = Problem {
+            selected: selection::Problem {
+                dir: root.0.clone(),
+                identity: ProblemIdentity::parse("cses:1").unwrap(),
+            },
+            document: "schema=1\n[problem]\nid='cses:1'\ntags=['DP']\ncreated_at='2026-11-24'\n"
+                .parse()
+                .unwrap(),
+        };
+        let contest = Contest {
+            name: "c".into(),
+            document: "schema=1\n[[problem]]\nid='cses:1'\n".parse().unwrap(),
+        };
+        assert_eq!(
+            encode_ls("unix", false, &[&problem], &[contest], &[], &[]).unwrap(),
+            include_bytes!("fixtures/ls_placeholder.json")
+        );
+    }
 
     #[test]
     fn listing_document_vectors() {

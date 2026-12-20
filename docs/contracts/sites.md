@@ -745,7 +745,11 @@ answer, published unchanged by fetch and read unchanged by comparators
 - Every class is a fetch failure of the problem (storage status `outcome =
   "failed"`, `reason = "<class>[: <reason>]"`) and the failure class
   `site`, exit 12 (report §5.1, §5.2; a bulk selection in which other
-  members committed exits 9). Cancellation is not a class: report §5.3.
+  members committed exits 9). When the problem did not exist, every class
+  makes the attempt eligible for a placeholder (storage §5.8.15), created
+  only with `--create-on-failure` or an interactive approval; a created
+  placeholder makes the problem partial (9). Cancellation is not a class:
+  report §5.3.
 
 ### 8.4 AtCoder
 
@@ -888,6 +892,10 @@ answer, published unchanged by fetch and read unchanged by comparators
   partial).
 - The enumeration page is not fetched again for its own task (a section
   task named on the command line is fetched once, as a member).
+
+- Members failed in the loop, including those classified `network{budget}`
+  without a request, are eligible for placeholders (storage §5.8.15) under
+  one approval for the invocation. A failed enumeration creates none.
 
 ### 8.7 Codeforces
 
@@ -2981,6 +2989,26 @@ The Library Checker checker tests continue to exercise the unchanged old format.
 | SI-29.17 | fixture reproducibility/private builder/harness, site lists and smoke rotation | deterministic bytes; both hosts accepted; twenty-four smoke wire hosts within unchanged 24-request ceiling; valid metadata-only/grader tasks accepted |
 | SI-29.18 | Library Checker first/refetch/edited/recovery/status tests | existing checker.cpp history, journal keys, limits and configuration behavior unchanged |
 
+### 10.28 Placeholders (fixture-transport rows; `http-test-hooks`)
+
+- `SI-28.01` For each §8.3 class, a recorded first-fetch failure plus
+  `--create-on-failure` → `placeholder: "created"`. The request count
+  equals that of the run without the flag: placeholder creation sends no
+  request.
+- `SI-28.02` The same with `--offline` and an empty cache: `offline_miss` →
+  created, 0 wire requests, no permit directory touched.
+- `SI-28.03` A Universal Cup problem URL inside contest 1 →
+  `[problem] url` is the request-context URL. A later successful fetch
+  through contest 2 updates `url` and keeps the key (§8.21).
+- `SI-28.04` Timus, USACO and Szkopuł URLs keep their identity query in
+  the recorded `url`, and `cpf fetch .` of the placeholder sends exactly
+  the canonical request.
+- `SI-28.05` A contest enumeration of 3 members whose second member fails
+  with `challenge`: the challenge cooldown is persisted as today. The
+  third member is then requested, or refused by the cooldown, exactly as
+  without the flag. The approval prompt (forced terminal) is printed once,
+  after the third member and before membership.
+
 ## 11. Amendments to other documents
 
 Applied in the configuration contract (§11.1 rows, config §1.1), the
@@ -3004,11 +3032,12 @@ latter belong to the design ratification).
 - Szkopuł `statement_language{en}` uses FetchNote kind `statement_language`,
   detail `en`, with null ordinal/test. `statement_pdf` and `samples_unparsed`
   use their own kinds and null detail (report §6.1 FetchNote).
-- **`fetch` document** (schema 1, report §6.1, which types it): `schema`,
+- **`fetch` document** (schema 2, report §6.1, which types it): `schema`,
   `document = "fetch"`, `selection` (`kind`, `identity`, `url`, member count),
   `problems[]` (`identity`, storage status `outcome`, `failure` with
   `class`, `reason`, `http_status`, `retry_at` when present, `provenance`
-  of §8.1, `warnings`, the storage findings, `txn`, and optional
+  of §8.1, `warnings`, the storage findings, `txn`, `placeholder`
+  (storage §5.8.15 state or null), and optional
   `checker = "checker.cpp"` for Library Checker or
   `attachment = "attachments.zip"` for oj.uz), `network`
   (`wire_requests`, `connection_attempts`, `redirects`, `retries`,

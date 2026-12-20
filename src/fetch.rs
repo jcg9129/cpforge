@@ -8,6 +8,27 @@ use crate::{
 
 pub use crate::storage::fetch::engine::Outcome;
 
+/// The decision after an eligible failed first fetch. The attempt stays failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceholderState {
+    Created,
+    Existing,
+    Declined,
+    NotRequested,
+    Failed,
+}
+impl PlaceholderState {
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::Existing => "existing",
+            Self::Declined => "declined",
+            Self::NotRequested => "not_requested",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// Pair policy for an existing problem. The default preserves removed entries.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -23,6 +44,8 @@ pub struct ProblemOutcome {
     pub identity: String,
     pub storage: Outcome,
     pub failure: Option<http::Failure>,
+    pub eligible: bool,
+    pub placeholder: Option<PlaceholderState>,
     pub provenance: Option<Provenance>,
     pub availability: Availability,
     pub cache_warnings: Vec<http::cache::Warning>,
@@ -71,6 +94,8 @@ pub async fn problem_with_options(
         identity: reference.identity.to_string(),
         storage: Outcome::new("refused"),
         failure: None,
+        eligible: false,
+        placeholder: None,
         provenance: None,
         availability: Availability::default(),
         cache_warnings: Vec::new(),
@@ -89,6 +114,7 @@ pub async fn problem_with_options(
             return result;
         }
     };
+    let creates = attempt.creates();
     crate::storage::crash::stderr_barrier("fetch.before_network");
     match sites::fetch_problem(http, reference, language, cancel).await {
         Ok(fetched) => {
@@ -110,6 +136,7 @@ pub async fn problem_with_options(
             if failure.class == "cancelled" {
                 result.storage.outcome = "cancelled".into();
             } else {
+                result.eligible = creates && result.storage.outcome == "failed";
                 result.failure = Some(failure);
             }
         }
@@ -121,4 +148,7 @@ pub async fn problem_with_options(
 
 mod membership;
 mod selection;
-pub use selection::{SelectionError, SelectionOptions, SelectionOutcome, selection};
+pub use selection::{
+    Approval, Candidate, PlaceholderPolicy, SelectionError, SelectionOptions, SelectionOutcome,
+    selection,
+};

@@ -119,6 +119,7 @@ impl Status {
 #[derive(Debug)]
 pub(crate) struct FetchState {
     pub record: &'static str,
+    pub state: FetchStateToken,
     pub status: Option<Status>,
     pub incomplete: Option<super::Incomplete>,
 }
@@ -136,6 +137,9 @@ pub(crate) fn inspect_status(
         Err(error) => Record::Unreadable(std::io::Error::other(error)),
     };
     Some(FetchState {
+        state: crate::workspace::layout::problem(root, identity)
+            .map(|dir| fetch_state(&dir))
+            .unwrap_or(FetchStateToken::Unknown),
         record: super::inspect::classification(&record),
         status: match record {
             Record::Valid(status) => Some(status),
@@ -143,4 +147,44 @@ pub(crate) fn inspect_status(
         },
         incomplete: super::incomplete(root, identity.name()),
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FetchStateToken {
+    Fetched,
+    NotFetched,
+    Unknown,
+}
+impl FetchStateToken {
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            Self::Fetched => "fetched",
+            Self::NotFetched => "not_fetched",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Derive state from one committed catalog snapshot; never consult attempts.
+pub(crate) fn fetch_state(problem_dir: &Path) -> FetchStateToken {
+    let path = problem_dir.join("tests.toml");
+    match storage::read_record_bytes(&path) {
+        storage::RecordBytes::Missing => FetchStateToken::NotFetched,
+        storage::RecordBytes::Present(bytes) => {
+            if !matches!(
+                crate::tests_store::classify_catalog(&bytes, &path),
+                Record::Valid(_)
+            ) {
+                return FetchStateToken::Unknown;
+            }
+            match storage::classify_user_record(&bytes, 1, |doc| {
+                Ok::<_, String>(doc.contains_key("fetch"))
+            }) {
+                Record::Valid(true) => FetchStateToken::Fetched,
+                Record::Valid(false) => FetchStateToken::NotFetched,
+                _ => FetchStateToken::Unknown,
+            }
+        }
+        _ => FetchStateToken::Unknown,
+    }
 }

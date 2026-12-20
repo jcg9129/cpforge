@@ -747,6 +747,10 @@ site URL or existing problem/contest reference, with the documented selection
 options. Fetch uses `--json` and shows committed (created or updated), unchanged,
 conflicting and failed problems, then refreshes Workspace. Fetch history has
 captured text output because it has no machine document.
+The fetch form has a `--create-on-failure` toggle. Without it, a failed
+new problem shows a hint to rerun with the toggle. A created placeholder
+is shown as failed with "placeholder created", and Workspace marks it
+`not fetched`.
 
 `a` opens the archive plan form, initially selecting the highlighted problem.
 The plan shows each problem, destination, cleanup decision, file classes,
@@ -987,9 +991,9 @@ Source-copy `submit-prep`, including `--copy`, is available on every OS.
 `cpf fetch` downloads and safely refetches problems and samples.
 
 ```
-cpf fetch <url> [--only <label>]... [--all-in-section] [--disable-removed] [--offline] [--json]
-cpf fetch <problem> [--disable-removed] [--offline] [--json]
-cpf fetch contest:<name> [--only <label>]... [--disable-removed] [--offline] [--json]
+cpf fetch <url> [--only <label>]... [--all-in-section] [--disable-removed] [--offline] [--create-on-failure] [--json]
+cpf fetch <problem> [--disable-removed] [--offline] [--create-on-failure] [--json]
+cpf fetch contest:<name> [--only <label>]... [--disable-removed] [--offline] [--create-on-failure] [--json]
 cpf fetch --history [<problem>]
 ```
 
@@ -1353,13 +1357,42 @@ fetch is pending (storage contract §5.8.12).
 contract §5.8.10) and its latest attempt. It only reads: no lock, no
 network or recovery. Omit the operand to use the selected problem. It
 cannot be combined with `--only`, `--all-in-section`, `--disable-removed`,
-`--offline` or `--json` (2).
+`--offline`, `--create-on-failure` or `--json` (2).
 
 **Interrupting.** Ctrl-C ends a wait for the permit or a transfer without
 sending another request, and members not started are not fetched; a
 problem already committing its files finishes first. An interrupted
 fetch is completed or rolled back by the next `cpf fetch` of that problem
 or by `cpf fsck --apply` (storage contract §5.8.7).
+
+**Creating a problem when the fetch fails.** When fetching a URL for a
+problem you do not have yet fails for any site reason (a challenge page,
+a network error or timeout, the request budget, a login page, an
+unrecognized or unsupported page, `not_found`, …), cpf can create the
+problem anyway. It goes in the same directory, with the same identity,
+that a successful fetch would use. The URL is recorded; there are no
+samples, no published limits and no title, and it is shown as `not
+fetched yet`. Add tests with `cpf test add`. Later `cpf fetch .` (or the
+URL again) fills in the title, limits and samples. Your tests stay as
+they are; samples are added as `sample-1`, … (or `sample-1.r2` if you
+already use that name).
+
+In a terminal cpf asks:
+
+```
+Fetch failed (challenge). Create codeforces:1950-a without samples? [y/N]
+```
+
+Scripts, `--json` and the terminal interface must pass
+`--create-on-failure` instead. Without a terminal and without the flag
+nothing is created and the status is unchanged. For `not_found` cpf
+first warns that the site reported the problem as nonexistent. In a
+contest or section whose listing succeeded, one question (or the flag)
+covers every member that failed; they are created with their contest
+labels and added to the contest. If the listing fails, nothing is
+created. A URL cpf does not recognize is still refused. A problem that
+already exists is never replaced: a failed refetch only records the
+attempt.
 
 The global `--problem` flag is rejected (2): the problem is an operand.
 
@@ -1368,10 +1401,10 @@ The global `--problem` flag is rejected (2): the problem is an operand.
 | 0 | every selected problem was committed or unchanged (kept edits, including an edited sample whose upstream changed, removed samples and warnings are reported, not failures) |
 | 2 | invalid arguments; `--only` naming a label that is not in the listing, or selecting more than 50 members; `--only` or `--all-in-section` with a selection they do not apply to; `--history` with `--json` |
 | 7 | configuration error (configuration contract §3), including the `sites.*` and `http.*` keys |
-| 8 | outside a workspace, lock busy, a local or unknown problem to fetch again; a problem refused (invalid records, an identity mismatch, an interrupted fetch that cannot be decided) or failed while writing (storage contract §5.8.4, §5.8.8) |
-| 9 | a conflict was kept (samples that cannot be matched, a file changed during the fetch, an edited metadata field); a problem committed with its metadata, history or journal step pending or not applied; in a contest or section, some members committed or unchanged and others failed; the contest record not updated after its members were committed |
+| 8 | outside a workspace, lock busy, a local or unknown problem to fetch again; a problem refused (invalid records, an identity mismatch, an interrupted fetch that cannot be decided) or failed while writing (storage contract §5.8.4, §5.8.8); an approved placeholder could not be created |
+| 9 | a conflict was kept (samples that cannot be matched, a file changed during the fetch, an edited metadata field); a problem committed with its metadata, history or journal step pending or not applied; in a contest or section, some members committed or unchanged and others failed; the contest record not updated after its members were committed; a problem that failed at the site was created as a placeholder (`--create-on-failure` or approval) |
 | 11 | `--json` output could not be written |
-| 12 | a site or network failure (sites contract §8.3: `auth_required`, `challenge`, `rate_limited`, `not_found`, `not_available`, `unsupported`, `unrecognized`, `parser_failure`, `network`, `offline_miss`) of the URL, the listing or every problem that failed |
+| 12 | a site or network failure (sites contract §8.3: `auth_required`, `challenge`, `rate_limited`, `not_found`, `not_available`, `unsupported`, `unrecognized`, `parser_failure`, `network`, `offline_miss`) of the URL, the listing or every problem that failed (and no placeholder was created) |
 
 Cancellation exits by the signal on Unix (status 6 otherwise). When several
 rows apply, for one problem or across a contest, the order is 2, 11,
@@ -1437,7 +1470,8 @@ cpf status [<problem> | <contest> | contest:<contest> | --all] <filters> [--json
   `solution` target, with that run's verdict and finish time;
 - **Fetch status:** for a fetched problem, its latest
   fetch attempt, superseded and unregistered upstream sample files, and `fetch_incomplete` while an
-  interrupted fetch is pending (see "Fetching problems");
+  interrupted fetch is pending (see "Fetching problems"); `not fetched yet
+  (placeholder)` for a problem created without a successful fetch;
 - **Submission status:** the current submission and
   whether it is `stale` (see "Submission");
 - **Archive status:** open archive transactions, reported on stderr with
@@ -1555,7 +1589,8 @@ cpf search <term>... [<filters>] [--no-notes] [--no-archives] [--root <dir>]... 
 `cpf ls` lists every problem with its workflow status, tags, title, dates
 and contests, by name, then every entry of `problems/` that is not a usable
 problem, with the reason. `cpf ls --contests` lists contests with their
-tags and the number of members per workflow status.
+tags and the number of members per workflow status. A remote problem whose
+fetch state is `not_fetched` shows `(not fetched)` in place of the title.
 
 `cpf search` takes 1–16 non-empty terms, each at most 256 bytes. Every term
 must occur as a substring in at least one searched field: identity, title,
@@ -2675,11 +2710,11 @@ judging, solution failure, not verified, success.
 | 5 | checker_failed | judging could not decide: a checker, validator, bridge, generator or brute failed, or invalid test data | `test`, `interactor-test`, `stress`, `submit-prep` (stage) |
 | 6 | cancelled | cancelled on Windows, or through the API; on Unix cpf exits by the signal instead (a shell shows 130 or 143) | job commands, `fetch`, `search`, `ls --archived`, `submit-prep` |
 | 7 | config | configuration or plan error, an unsupported problem kind, a missing context, a workflow status outside the vocabulary, a submission tool of another version | most commands |
-| 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written | every workspace command |
-| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues | `add`, `test add`, `clean --apply`, `fetch`, `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
+| 8 | workspace | outside a workspace, a selection error, an unreadable record, lock busy, a storage failure, a refusal with nothing written; an approved placeholder could not be created | every workspace command |
+| 9 | partial | part of the work is committed and the rest is not, or the existing state was kept where an update conflicted; rerunning, or resolving what is reported, continues; a problem that failed at the site was created as a placeholder (`--create-on-failure` or approval) | `add`, `test add`, `clean --apply`, `fetch`, `archive`, `restore`, `quarantine purge --apply`, `submit-prep` |
 | 10 | infrastructure | output-only capture I/O failed, or a program could not be run or observed reliably, or its resources released; an editor failed; job execution on Windows | `build`, `test`, `interactor-test`, `run`, `cmd`, `stress`, `submit-prep` (stage), `edit` |
 | 11 | delivery | the requested `--json` or `--events` output could not be written | commands with `--json` or `--events` |
-| 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page | `fetch` |
+| 12 | site | `cpf fetch`: the site refused or failed, the network failed, or an offline fetch found no cached page (and no placeholder was created) | `fetch` |
 | 70 | internal | a bug in cpf, detected and reported | every command |
 
 Codes 13–63 are reserved for later features. cpf never chooses 126, 127

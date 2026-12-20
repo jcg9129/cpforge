@@ -1,4 +1,4 @@
-//! Schema-1 workspace status. Native paths use lossless report encoding.
+//! Workspace status schema 2. Native paths use lossless report encoding.
 use std::path::{Path, PathBuf};
 
 use super::native::{native_bytes, ns};
@@ -118,6 +118,7 @@ pub(crate) fn encode_status(platform: &str, problems: &[ProblemStatus]) -> Resul
                             "incomplete",
                             opt(fetch.incomplete.as_ref(), |incomplete| s(incomplete.phase)),
                         ),
+                        ("state", s(fetch.state.token())),
                     ])
                 }),
             ),
@@ -136,6 +137,35 @@ mod tests {
     use crate::jobs::{CaptureCheck, CaptureCheckReason};
     use crate::report::JobVerdict;
     use crate::storage::job::{Epoch, JobId};
+
+    #[test]
+    fn placeholder_status_vector() {
+        let status = crate::storage::fetch::Status::from_bytes(b"schema=1\nattempted_at='2026-11-23T10:15:00Z'\noutcome='failed'\nrecovered=false\nreason='challenge'\n").unwrap();
+        let problem = ProblemStatus {
+            problem: "cses:1".into(),
+            tags: vec![],
+            user_status: None,
+            missing: vec![],
+            untracked: vec![],
+            diagnostics: vec![],
+            findings: vec![],
+            fact_state: "missing",
+            comparison: "unknown",
+            judge: "unknown",
+            fact: None,
+            submit: crate::submit::inspect::Status::none(),
+            fetch: Some(crate::storage::fetch::FetchState {
+                record: "valid",
+                status: Some(status),
+                incomplete: None,
+                state: crate::storage::fetch::FetchStateToken::NotFetched,
+            }),
+        };
+        assert_eq!(
+            encode_status("unix", &[problem]).unwrap(),
+            include_bytes!("fixtures/status_placeholder.json")
+        );
+    }
 
     #[test]
     fn status_lists_are_uncapped() {
@@ -287,6 +317,7 @@ mod tests {
                 submit: crate::submit::inspect::Status::none(),
                 fetch: Some(crate::storage::fetch::FetchState {
                     record,
+                    state: crate::storage::fetch::FetchStateToken::Fetched,
                     status,
                     incomplete: phase.map(|phase| crate::storage::fetch::Incomplete {
                         phase,

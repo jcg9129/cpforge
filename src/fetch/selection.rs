@@ -1,5 +1,5 @@
 //! Enumeration is completed and bounded before the first problem transaction.
-use super::{Options, ProblemOutcome, membership, problem_with_options};
+use super::{Options, PlaceholderState, ProblemOutcome, membership, problem_with_options};
 use crate::{
     http::{self, cache::CachedDispatcher},
     sites::{self, Member, Provenance, Resolved, SelectionFailure, atcoder::Language},
@@ -7,11 +7,45 @@ use crate::{
     supervisor::CancelToken,
 };
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub label: String,
+    pub identity: String,
+    pub reason: String,
+    pub not_found: bool,
+    pub selection: Option<String>,
+    pub members: usize,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Approval {
+    Yes,
+    No,
+    Cancelled,
+}
+#[derive(Default)]
+pub enum PlaceholderPolicy {
+    #[default]
+    Never,
+    Always,
+    Ask(Box<dyn FnMut(&[Candidate]) -> Approval>),
+}
+
+impl std::fmt::Debug for PlaceholderPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Never => "Never",
+            Self::Always => "Always",
+            Self::Ask(_) => "Ask(..)",
+        })
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct SelectionOptions {
     /// Empty selects the entire enumeration; repeated labels select once.
     pub only: Vec<String>,
     pub problem: Options,
+    pub placeholders: PlaceholderPolicy,
 }
 
 /// A refusal before any member transaction begins.
@@ -70,14 +104,18 @@ impl SelectionOutcome {
         let succeeded = self
             .problems
             .iter()
-            .filter(|p| matches!(p.storage.outcome.as_str(), "committed" | "unchanged"))
+            .filter(|p| {
+                matches!(p.storage.outcome.as_str(), "committed" | "unchanged")
+                    || p.placeholder == Some(PlaceholderState::Created)
+            })
             .count();
         // Workspace failures precede partial outcomes across every member.
         if self.problems.iter().any(|p| {
-            !matches!(
-                p.storage.outcome.as_str(),
-                "committed" | "unchanged" | "conflict"
-            ) && p.failure.is_none()
+            p.placeholder == Some(PlaceholderState::Failed)
+                || !matches!(
+                    p.storage.outcome.as_str(),
+                    "committed" | "unchanged" | "conflict"
+                ) && p.failure.is_none()
         }) || (succeeded == 0 && self.membership_error.is_some())
         {
             return 8;
@@ -95,7 +133,8 @@ impl SelectionOutcome {
     }
 }
 fn partial(problem: &ProblemOutcome) -> bool {
-    problem.storage.outcome == "conflict"
+    problem.placeholder == Some(PlaceholderState::Created)
+        || problem.storage.outcome == "conflict"
         || (problem.storage.outcome == "committed"
             && problem.storage.findings.iter().any(|f| {
                 matches!(
@@ -120,7 +159,7 @@ pub async fn selection(
     language: Language,
     attempted_at: &str,
     cancel: &CancelToken,
-    options: &SelectionOptions,
+    options: &mut SelectionOptions,
 ) -> Result<SelectionOutcome, SelectionError> {
     if cancel.is_cancelled() {
         return Err(SelectionError::Cancelled);
@@ -218,6 +257,87 @@ pub async fn selection(
             .await,
         );
         crate::storage::crash::point("fetch.member_finished");
+    }
+    crate::storage::crash::stderr_barrier("fetch.before_placeholders");
+    if !cancel.is_cancelled() {
+        let candidates: Vec<_> = out
+            .problems
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.eligible)
+            .map(|(i, p)| Candidate {
+                selection: match out.kind {
+                    "contest" => out.identity.clone(),
+                    "problem_set" => Some(format!(
+                        "CSES section {}",
+                        out.section.as_deref().unwrap_or("unknown")
+                    )),
+                    _ => None,
+                },
+                members: out.members,
+                label: selected[i].label.clone(),
+                identity: p.identity.clone(),
+                reason: p.failure.as_ref().expect("eligible failure").to_string(),
+                not_found: p.failure.as_ref().is_some_and(|f| f.class == "not_found"),
+            })
+            .collect();
+        if !candidates.is_empty() {
+            let approval = match &mut options.placeholders {
+                PlaceholderPolicy::Never => None,
+                PlaceholderPolicy::Always => {
+                    for candidate in &candidates {
+                        if candidate.not_found {
+                            crate::stderrln!(
+                                "cpf: warning: {}: the site reported this problem as nonexistent (not_found)",
+                                candidate.identity
+                            );
+                        }
+                    }
+                    Some(Approval::Yes)
+                }
+                PlaceholderPolicy::Ask(prompt) => Some(prompt(&candidates)),
+            };
+            if approval == Some(Approval::Cancelled) {
+                cancel.cancel();
+            }
+            for (i, problem) in out
+                .problems
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, p)| p.eligible)
+            {
+                if cancel.is_cancelled() {
+                    break;
+                }
+                problem.placeholder = match approval {
+                    None => Some(PlaceholderState::NotRequested),
+                    Some(Approval::No) => Some(PlaceholderState::Declined),
+                    Some(Approval::Cancelled) => break,
+                    Some(Approval::Yes) => {
+                        let result = crate::storage::fetch::placeholder::create(
+                            lock,
+                            &problem.identity,
+                            &selected[i].problem.url,
+                            options.problem.config_path.clone(),
+                        );
+                        problem.storage.findings.extend(result.finding);
+                        problem.storage.warnings.extend(result.warnings);
+                        Some(result.state)
+                    }
+                };
+                if approval.is_some()
+                    && problem
+                        .failure
+                        .as_ref()
+                        .is_some_and(|f| f.class == "not_found")
+                {
+                    problem
+                        .storage
+                        .warnings
+                        .push("placeholder_not_found".into());
+                }
+            }
+        }
     }
     // Cancellation stops admission of the membership edit as well.
     if !cancel.is_cancelled() {

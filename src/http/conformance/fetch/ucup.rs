@@ -176,9 +176,10 @@ fn contest_members_and_archives_use_one_invocation_budget() {
             Language::English,
             TIME,
             &CancelToken::new(),
-            &fetch::SelectionOptions {
+            &mut fetch::SelectionOptions {
                 only: vec!["A".into(), "B".into()],
                 problem: fetch::Options::default(),
+                ..Default::default()
             },
         )
         .await

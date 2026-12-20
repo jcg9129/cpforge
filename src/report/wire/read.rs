@@ -89,7 +89,12 @@ pub(crate) fn read_json_detailed(
 pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
     let value = read_json(bytes)?;
     let schema = value.get("schema").and_then(serde_json::Value::as_u64);
-    let supported = schema == Some(1) || (schema == Some(2) && value["document"] == "job_report");
+    let supported = schema == Some(1)
+        || (schema == Some(2)
+            && matches!(
+                value["document"].as_str(),
+                Some("job_report" | "fetch" | "status" | "ls")
+            ));
     if !supported
         || !matches!(
             value.get("platform").and_then(serde_json::Value::as_str),
@@ -98,6 +103,7 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
     {
         return Err(Error("unsupported document envelope"));
     }
+    validate_fetch_extensions(&value)?;
     let kind = enumeration(member(&value, "document")?)?;
     if kind == crate::report::DocumentKind::JobReport {
         super::playback::envelope(&value)?;
@@ -762,4 +768,131 @@ pub(crate) fn validate_job_source(v: &serde_json::Value, bytes: usize) -> Result
 
 pub(super) fn validate_comparator(v: &serde_json::Value) -> Result<()> {
     job::comparator(v)
+}
+
+/// The schema-2 fetch, status and listing extensions are versioned together.
+/// Schema 1 must omit them; unknown future tokens are never guessed by readers.
+pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()> {
+    let kind = value["document"].as_str().unwrap_or("");
+    if !matches!(kind, "fetch" | "status" | "ls") {
+        return Ok(());
+    }
+    let version = member(value, "schema")?
+        .as_u64()
+        .ok_or(Error("invalid schema"))?;
+    if !matches!(version, 1 | 2) {
+        return Err(Error("unsupported schema"));
+    }
+    let problems = member(value, "problems")?
+        .as_array()
+        .ok_or(Error("expected problems"))?;
+    let field =
+        |row: &serde_json::Value, key: &str, nullable: bool, tokens: &[&str]| -> Result<()> {
+            if version == 1 {
+                return if row.get(key).is_none() {
+                    Ok(())
+                } else {
+                    Err(Error("schema-2 member in schema 1"))
+                };
+            }
+            let v = member(row, key)?;
+            if nullable && v.is_null() {
+                return Ok(());
+            }
+            if tokens.contains(&string(v)?) {
+                Ok(())
+            } else {
+                Err(Error("invalid fetch state token"))
+            }
+        };
+    for problem in problems {
+        match kind {
+            "fetch" => {
+                field(
+                    problem,
+                    "placeholder",
+                    true,
+                    &["created", "existing", "declined", "not_requested", "failed"],
+                )?;
+                for key in ["warnings", "findings"] {
+                    if let Some(notes) = problem.get(key).and_then(serde_json::Value::as_array) {
+                        for note in notes {
+                            let kind = member(note, "kind")?.as_str();
+                            if !matches!(kind, Some("placeholder_not_found" | "placeholder_failed"))
+                            {
+                                continue;
+                            }
+                            if version == 1 {
+                                return Err(Error("schema-2 note in schema 1"));
+                            }
+                            if !member(note, "ordinal")?.is_null()
+                                || !member(note, "test")?.is_null()
+                            {
+                                return Err(Error("invalid placeholder note"));
+                            }
+                            let detail = member(note, "detail")?;
+                            if kind == Some("placeholder_not_found") {
+                                if key != "warnings" || !detail.is_null() {
+                                    return Err(Error("invalid placeholder warning"));
+                                }
+                            } else if key != "findings"
+                                || !matches!(
+                                    detail.as_str(),
+                                    Some(
+                                        "key_collision"
+                                            | "name_collision"
+                                            | "fetch_incomplete"
+                                            | "config"
+                                            | "busy"
+                                            | "io"
+                                    )
+                                )
+                            {
+                                return Err(Error("invalid placeholder failure"));
+                            }
+                        }
+                    }
+                }
+            }
+            "status" => {
+                let fetch = member(problem, "fetch")?;
+                if !fetch.is_null() {
+                    field(
+                        fetch,
+                        "state",
+                        false,
+                        &["fetched", "not_fetched", "unknown"],
+                    )?;
+                }
+            }
+            "ls" => {
+                field(
+                    problem,
+                    "fetch",
+                    true,
+                    &["fetched", "not_fetched", "unknown"],
+                )?;
+                if version == 2
+                    && (problem["origin"] == "snapshot"
+                        || problem["problem"]
+                            .as_str()
+                            .is_some_and(|id| id.starts_with("local:")))
+                    && !problem["fetch"].is_null()
+                {
+                    return Err(Error("local or snapshot fetch state"));
+                }
+                if version == 2
+                    && problem["origin"] == "active"
+                    && problem["problem"]
+                        .as_str()
+                        .is_some_and(|id| !id.starts_with("local:"))
+                    && problem["fetch"].is_null()
+                {
+                    return Err(Error("missing remote fetch state"));
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+    Ok(())
 }
