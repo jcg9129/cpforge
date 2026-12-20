@@ -34,7 +34,7 @@ fn enumeration(site: &str, count: usize) -> (Resolved, Exchange, Vec<(String, St
             "https://cses.fi/510/list/",
         )
     } else if site == "ucup" {
-        body.push_str("<title>Synthetic Contest - Dashboard - Contest</title><table><tbody>");
+        body.push_str("<title>Synthetic Contest - Dashboard - Contest</title><table><thead><tr><th>#</th><th>Problem</th></tr></thead><tbody>");
         for i in 1..=count {
             let label = format!("T{i}");
             let href = format!("/contest/4937/problem/{i}");
