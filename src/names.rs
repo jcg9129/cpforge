@@ -417,7 +417,7 @@ impl RemoteIdentity {
             "codeforces" => (
                 "([1-9][0-9]{0,5}|gym[1-9][0-9]{5,6}|edu[1-9][0-9]{5,6})(-[a-z][a-z0-9]{0,3})?",
                 native.split_once('-').map_or_else(
-                    || codeforces_problem_contest_native(native),
+                    || codeforces_contest_native(native),
                     |(contest, label)| {
                         codeforces_problem_contest_native(contest)
                             && (1..=4).contains(&label.len())
@@ -1461,6 +1461,7 @@ mod tests {
             "ojuz:".to_owned(),
             "ojuz:a-b".to_owned(),
             format!("ojuz:{}", "x".repeat(65)),
+            "codeforces:edu279653".to_owned(),
             "eolymp:0".to_owned(),
             "eolymp:01".to_owned(),
             "eolymp:10000000".to_owned(),
