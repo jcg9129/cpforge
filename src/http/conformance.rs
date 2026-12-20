@@ -311,6 +311,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Luogu,
         Host::Szkopul,
         Host::Boj,
+        Host::Spoj,
         Host::AojDescriptions,
         Host::AojSamples,
     ] {

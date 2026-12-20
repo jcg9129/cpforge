@@ -383,6 +383,13 @@ impl RemoteIdentity {
             "yukicoder" | "qoj" | "uoj" | "loj" | "ucup" => {
                 ("[1-9][0-9]{0,6}", cses_contest_native(native))
             }
+            "spoj" => (
+                "[A-Z0-9_]{1,8}",
+                (1..=8).contains(&native.len())
+                    && native
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'),
+            ),
             "usaco" | "boj" => (
                 "[1-9][0-9]{0,5}",
                 native.len() <= 6 && cses_contest_native(native),
@@ -1192,6 +1199,9 @@ mod tests {
             ("ucup:1".to_owned(), "ucup-1".to_owned()),
             ("uoj:1".to_owned(), "uoj-1".to_owned()),
             ("boj:1".to_owned(), "boj-1".to_owned()),
+            ("spoj:TEST".to_owned(), "spoj-TEST".to_owned()),
+            ("spoj:_A0_1234".to_owned(), "spoj-_A0_1234".to_owned()),
+            ("spoj:_".to_owned(), "spoj-_".to_owned()),
             ("boj:999999".to_owned(), "boj-999999".to_owned()),
             ("szkopul:18l".to_owned(), "szkopul-18l".to_owned()),
             (
@@ -1280,6 +1290,11 @@ mod tests {
             "ucup:".to_owned(),
             "uoj:".to_owned(),
             "boj:".to_owned(),
+            "spoj:".to_owned(),
+            "spoj:test".to_owned(),
+            "spoj:TOOLONG99".to_owned(),
+            "spoj:A-B".to_owned(),
+            "spoj:É".to_owned(),
             "boj:0".to_owned(),
             "boj:01".to_owned(),
             "boj:1000000".to_owned(),
@@ -1429,6 +1444,7 @@ mod tests {
             "loj:1",
             "luogu:P1001",
             "boj:1000",
+            "spoj:TEST",
             "szkopul:kzUlU--NjB0KKAGvz2es62f8",
             "aoj:ITP1_2_A",
             "dmoj:sum1",

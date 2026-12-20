@@ -1214,6 +1214,7 @@ mod tests {
             ),
             ("https://loj.ac/p/1", (false, false)),
             ("https://acmicpc.net/problem/1000", (false, false)),
+            ("https://www.spoj.com/problems/TEST/", (false, false)),
             ("https://www.luogu.com.cn/problem/CF1A", (false, false)),
             (
                 "https://szkopul.edu.pl/problemset/problem/18l/site/?key=statement",
@@ -1255,6 +1256,7 @@ mod tests {
             "luogu",
             "szkopul",
             "boj",
+            "spoj",
             "a-1",
         ] {
             assert!(site_name(value).is_ok(), "{value}");

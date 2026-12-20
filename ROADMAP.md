@@ -57,6 +57,7 @@ Also implemented:
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
   Baekjoon (`acmicpc.net/problem/<n>`, numbered problems and HTML samples),
+  SPOJ (`www.spoj.com/problems/<CODE>/`, uppercase codes; synthetic HTML fixtures),
   Szkopuł (`szkopul.edu.pl` problemset; Polish HTML preferred, English fallback
   for PDFs; PDF-only problems recorded without samples, PDFs never fetched),
   Luogu (`www.luogu.com.cn/problem/<pid>`, embedded JSON samples),
@@ -116,6 +117,8 @@ No release date is set.
 - More site adapters as parser fixtures allow.
 - Project Euler real-page fixtures (synthetic coverage only; the site returned
   a Security Verification challenge even for robots.txt).
+- SPOJ real-page fixtures (synthetic coverage follows Competitive Companion;
+  `/problems/TEST/` returned a Cloudflare 403 challenge).
 - DMOJ real-page fixtures (current coverage follows the open-source templates;
   real pages returned a Cloudflare challenge).
 

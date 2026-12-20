@@ -62,7 +62,8 @@ class Problem:
 # (answer-only, no samples), LibreOJ A + B (read-only POST),
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
 # Luogu P1001 (embedded JSON samples), Szkopuł Narciarze (inline HTML),
-# and Baekjoon A+B. Rotate over two UTC ISO weeks (nineteen wire hosts).
+# Baekjoon A+B and SPOJ Life, the Universe, and Everything.
+# Rotate over two UTC ISO weeks (twenty wire hosts).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -80,6 +81,7 @@ PROBLEMS = (
     Problem("aoj:ITP1_2_A", "https://onlinejudge.u-aizu.ac.jp/problems/ITP1_2_A", "judgeapi.u-aizu.ac.jp"),
     Problem("luogu:P1001", "https://www.luogu.com.cn/problem/P1001", "www.luogu.com.cn"),
     Problem("szkopul:Yb04CMWb5dkJbro4Hhmexx_E", "https://szkopul.edu.pl/problemset/problem/Yb04CMWb5dkJbro4Hhmexx_E/site/?key=statement", "szkopul.edu.pl"),
+    Problem("spoj:TEST", "https://www.spoj.com/problems/TEST/", "www.spoj.com"),
     Problem("boj:1000", "https://acmicpc.net/problem/1000", "acmicpc.net"),
 )
 REQUEST_BUDGET = 24

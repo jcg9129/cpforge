@@ -1,0 +1,4 @@
+adapter = "spoj"
+input = "https://www.spoj.com/login"
+selection = "problem"
+expect = {failure = "unsupported", reason = "url"}

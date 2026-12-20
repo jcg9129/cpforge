@@ -86,11 +86,12 @@ class CountingTests(unittest.TestCase):
         counts = self.read([record(problem, status=302), record(problem, hop=1, status=503),
                             record(problem, hop=1, retry=1), record(problem, status=304)])
         self.assertEqual(counts, {problem.host: 4})
-        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 19)
+        self.assertEqual(len({host for p in smoke.PROBLEMS for host in p.wire_hosts}), 20)
         self.assertIn("acmicpc.net", {p.host for p in smoke.PROBLEMS})
+        self.assertIn("www.spoj.com", {p.host for p in smoke.PROBLEMS})
 
     def test_full_corpus_exceeds_bound_and_rotation_counts_all_assets(self):
-        for examples, total in [(1, 29), (2, 31)]:
+        for examples, total in [(1, 30), (2, 32)]:
             lines = []
             for problem in smoke.PROBLEMS:
                 count = 3 + 2 * examples if problem.adapter == "librarychecker" else problem.max_requests

@@ -1,0 +1,12 @@
+adapter = "spoj"
+input = "https://www.spoj.com/problems/TEST/"
+selection = "problem"
+expect = {identity = "spoj:TEST", url = "https://www.spoj.com/problems/TEST/", title = "Synthetic Sum", kind = "batch", limits = {time_ms = 1000, memory_bytes = 1610612736}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "17\ninput:\n25\n", answer = "42\n"}]}
+
+[[exchange]]
+url = "https://www.spoj.com/problems/TEST/"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

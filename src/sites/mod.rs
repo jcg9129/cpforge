@@ -19,6 +19,7 @@ pub mod luogu;
 pub mod projecteuler;
 pub mod qoj;
 mod sample;
+pub mod spoj;
 pub mod szkopul;
 pub mod timus;
 pub mod ucup;

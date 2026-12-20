@@ -1,7 +1,7 @@
 //! Adapter results and the shared cached-dispatcher entry points.
 use super::{
     Document, ParseFailure, atcoder, boj, codeforces, cses, dmoj, dom::Element, kattis, luogu,
-    projecteuler, qoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
+    projecteuler, qoj, spoj, szkopul, timus, ucup, uoj, usaco, yukicoder,
 };
 pub use crate::storage::fetch::engine::ParsedProblem as Problem;
 use crate::{
@@ -103,6 +103,12 @@ pub fn resolve(input: &str) -> Result<Resolved, Failure> {
         return ucup::resolve(&parts);
     }
     match (url.host_str(), parts.as_slice()) {
+        (Some("www.spoj.com" | "spoj.com"), ["", "problems", code]) => problem(
+            "spoj",
+            code,
+            format!("https://www.spoj.com/problems/{code}/"),
+            None,
+        ),
         (Some("www.luogu.com.cn" | "luogu.com.cn"), ["", "problem", pid]) => problem(
             "luogu",
             pid,
@@ -366,6 +372,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "luogu" => Host::Luogu,
             Self::Problem(p) if p.identity.site().as_str() == "szkopul" => Host::Szkopul,
             Self::Problem(p) if p.identity.site().as_str() == "boj" => Host::Boj,
+            Self::Problem(p) if p.identity.site().as_str() == "spoj" => Host::Spoj,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -389,6 +396,9 @@ impl Page<'_> {
             return yukicoder::recognize(doc, number);
         }
         if let Self::Problem(p) = self {
+            if self.host() == Host::Spoj {
+                return spoj::recognize(doc, p);
+            }
             if self.host() == Host::Szkopul {
                 return szkopul::recognize(doc, p);
             }
@@ -559,6 +569,8 @@ pub async fn fetch_problem(
         usaco::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {
         timus::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "spoj" {
+        spoj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "boj" {
         boj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "luogu" {

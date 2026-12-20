@@ -35,6 +35,7 @@ pub enum Host {
     Luogu,
     Szkopul,
     Boj,
+    Spoj,
     AojDescriptions,
     AojSamples,
     LibraryCheckerApi,
@@ -57,6 +58,7 @@ impl Host {
             Self::Uoj => "uoj.ac",
             Self::Loj => "api.loj.ac",
             Self::Boj => "acmicpc.net",
+            Self::Spoj => "www.spoj.com",
             Self::Szkopul => "szkopul.edu.pl",
             Self::Luogu => "www.luogu.com.cn",
             Self::AojDescriptions => "judgeapi.u-aizu.ac.jp",
@@ -77,6 +79,7 @@ impl Host {
             | Self::Ucup
             | Self::Loj
             | Self::Boj
+            | Self::Spoj
             | Self::Szkopul
             | Self::Luogu
             | Self::Usaco

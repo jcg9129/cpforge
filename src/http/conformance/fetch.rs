@@ -30,6 +30,7 @@ mod luogu;
 mod qoj;
 mod refetch;
 mod selection;
+mod spoj;
 mod szkopul;
 mod ucup;
 mod uoj;
@@ -308,6 +309,16 @@ fn replay_first_fetch_and_offline_refetch() {
                 ("cses", "several-examples"),
                 ("cses", "zero-samples"),
                 ("timus", "ordinary"),
+                ("spoj", "ordinary"),
+                ("spoj", "two-blocks"),
+                ("spoj", "single-br"),
+                ("spoj", "single-whitespace"),
+                ("spoj", "four-blocks"),
+                ("spoj", "decimal-time"),
+                ("spoj", "range-time"),
+                ("spoj", "canonical-bytes"),
+                ("spoj", "odd-blocks"),
+                ("spoj", "interactive"),
                 ("boj", "ordinary"),
                 ("boj", "two-samples-spj"),
                 ("boj", "interactive"),

@@ -14,6 +14,8 @@ mod luogu;
 mod projecteuler;
 #[path = "cli_fetch/qoj.rs"]
 mod qoj;
+#[path = "cli_fetch/spoj.rs"]
+mod spoj;
 #[allow(dead_code)]
 mod storage_support;
 #[path = "cli_fetch/szkopul.rs"]

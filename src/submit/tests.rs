@@ -441,3 +441,14 @@ fn boj_submit_url_validates_identity() {
         assert_eq!(submit_url(identity, None), None);
     }
 }
+
+#[test]
+fn spoj_submit_url_validates_uppercase_code() {
+    assert_eq!(
+        submit_url("spoj:TEST", None).as_deref(),
+        Some("https://www.spoj.com/submit/TEST/")
+    );
+    for identity in ["spoj:test", "spoj:", "spoj:TOOLONG99", "spoj:A-B"] {
+        assert_eq!(submit_url(identity, None), None);
+    }
+}

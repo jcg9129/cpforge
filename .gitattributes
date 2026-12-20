@@ -33,3 +33,6 @@ tests/fixtures/sites/ucup/** -text
 
 # Baekjoon sample bodies preserve literal CR/CRLF bytes.
 tests/fixtures/sites/boj/** -text
+
+# SPOJ synthetic sample bodies preserve literal CR/CRLF bytes.
+tests/fixtures/sites/spoj/** -text
