@@ -572,7 +572,7 @@ mod placeholder_tests {
                     if catalog {
                         fs::create_dir(directory.join("tests")).unwrap();
                         fs::write(directory.join("tests/custom-1.in"), b"user\r\n").unwrap();
-                        fs::write(directory.join("tests.toml"), "schema=1\n[[test]]\nid='custom-1'\ninput='tests/custom-1.in'\norigin='custom'\n").unwrap();
+                        fs::write(directory.join("tests.toml"), "schema=1\n[[test]]\nid='custom-1'\ninput='tests/custom-1.in'\norigin='custom'\nenabled=true\n").unwrap();
                     }
                     if reserved {
                         fs::create_dir_all(directory.join("tests")).unwrap();
