@@ -252,7 +252,12 @@ fn incomplete_contest_replay_preserves_the_fetch_budget_failure() {
         command.env("CPF_HTTP_SMOKE_BUDGET", limit);
         let output = f.run_command(command, &args, 8);
         let document: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let message = document["error"]["message"].as_str().unwrap();
+        // The machine message is capped (report text bound) and may end in an
+        // ellipsis; stderr carries the whole diagnostic.
+        let capped = document["error"]["message"].as_str().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(capped.trim_end_matches('…')), "{stderr}");
+        let message = stderr.as_ref();
         assert!(message.contains("unconsumed replay exchanges"), "{message}");
         assert!(message.contains("network: budget"), "{message}");
         assert!(message.contains("elapsed_ms="), "{message}");
@@ -274,6 +279,5 @@ fn incomplete_contest_replay_preserves_the_fetch_budget_failure() {
                 "{message}"
             );
         }
-        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
     }
 }
