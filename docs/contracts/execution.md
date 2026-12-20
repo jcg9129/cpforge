@@ -1216,8 +1216,11 @@ an atomic snapshot.
   iterates every numeric `/proc` entry to the end of the directory and reads
   `/proc/<pid>/stat` into one reused 4 KiB buffer, parsing `state` and `pgrp`
   after the last `)`. Members with `pgrp == pgid`, `pid != root`, state not
-  `Z`/`X` are live; entries vanishing during the scan are skipped. A record
-  longer than the buffer or unparseable → `Unverified{Malformed}`; an I/O
+  `Z`/`X` are live; entries vanishing during the scan are skipped. This
+  includes a complete, parseable stat record with `pgrp == -1`: Linux can
+  emit this teardown sentinel when reaping races the read, even if `state`
+  was sampled before exit. A record longer than the buffer or unparseable
+  → `Unverified{Malformed}`; an I/O
   error other than `ENOENT`/`ESRCH` → `Unverified{Io}`; a scan cut off by the
   deadline → `Unverified{ScanIncomplete}`.
 - **macOS:** `proc_listpids(PROC_PGRP_ONLY, pgid, buf, size)`. The wrapper

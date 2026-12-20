@@ -158,7 +158,9 @@ impl CleanupScan {
                 }
                 Err(_) => return Err(UnverifiedReason::Io),
             };
-            let (state, pgrp) = parse_stat(record, pid)?;
+            let Some((state, pgrp)) = parse_stat(record, pid)? else {
+                continue;
+            };
             if pgrp == self.pgid && pid != self.pgid && !matches!(state, b'Z' | b'X') {
                 survivors = survivors
                     .checked_add(1)
@@ -239,7 +241,7 @@ fn read_stat<'a>(path: &Path, buffer: &'a mut [u8; 4096]) -> io::Result<&'a [u8]
     }
 }
 
-fn parse_stat(record: &[u8], pid: u32) -> Result<(u8, u32), UnverifiedReason> {
+fn parse_stat(record: &[u8], pid: u32) -> Result<Option<(u8, u32)>, UnverifiedReason> {
     let malformed = UnverifiedReason::Malformed;
     let open = record.iter().position(|b| *b == b'(').ok_or(malformed)?;
     let close = record
@@ -271,14 +273,22 @@ fn parse_stat(record: &[u8], pid: u32) -> Result<(u8, u32), UnverifiedReason> {
             .parse::<u64>()
             .map_err(|_| malformed)?;
         if count == 2 {
-            pgrp = field.parse::<u32>().ok();
+            pgrp = Some(field);
         }
         count += 1;
     }
     if count < 50 {
         return Err(malformed);
     }
-    Ok((state, pgrp.ok_or(malformed)?))
+    match pgrp.ok_or(malformed)? {
+        // Linux fs/proc/array.c::do_task_stat initializes pgid to -1. Reaping
+        // during the read can make lock_task_sighand fail, leaving that sentinel
+        // in an otherwise complete record. This is a vanished entry (§4.4),
+        // not malformed procfs. State was sampled earlier and can still be live.
+        // Validate the entire record above before recognizing the sentinel.
+        "-1" => Ok(None),
+        pgrp => Ok(Some((state, pgrp.parse::<u32>().map_err(|_| malformed)?))),
+    }
 }
 
 #[cfg(test)]
@@ -380,6 +390,68 @@ mod tests {
                     reason: UnverifiedReason::ScanIncomplete
                 })
             );
+        });
+    }
+
+    #[test]
+    fn reaped_entry_with_negative_pgrp_does_not_invalidate_completed_scan() {
+        bounded(|| {
+            // do_task_stat can sample state before reaping removes sighand.
+            // Reproduce its complete record with the default pgrp/sid of -1,
+            // including stale live states, without relying on process timing.
+            for state in ['R', 'S', 'Z', 'X'] {
+                let tree = Tree::new();
+                fs::create_dir(tree.0.join("101")).unwrap();
+                fs::write(
+                    tree.0.join("101/stat"),
+                    format!("101 (reaped) {state} 0 -1 -1 0 -1{}\n", " 0".repeat(44)),
+                )
+                .unwrap();
+                tree.stat(102, 'S', 100);
+                let mut scan = tree.scanner();
+                assert_eq!(
+                    scan.poll(Instant::now() + Duration::from_secs(1), None),
+                    None
+                );
+                assert_eq!(scan.last_survivors, Some(1));
+                assert_eq!(
+                    scan.poll(Instant::now(), None),
+                    Some(Cleanup::Incomplete { survivors: 1 })
+                );
+                tree.stat(102, 'Z', 100);
+                assert_eq!(
+                    tree.scanner()
+                        .poll(Instant::now() + Duration::from_secs(1), None),
+                    Some(Cleanup::Confirmed)
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn negative_pgrp_sentinel_does_not_bypass_stat_validation() {
+        bounded(|| {
+            let tree = Tree::new();
+            fs::create_dir(tree.0.join("101")).unwrap();
+            for record in [
+                // Truncated, bad tail, bad state, mismatched pid, and other
+                // invalid process groups must still fail closed.
+                "101 (reaped) X 0 -1 -1 0 -1".to_owned(),
+                format!("101 (reaped) X 0 -1 -1 0 -1{} bad\n", " 0".repeat(43)),
+                format!("101 (reaped) ? 0 -1 -1 0 -1{}\n", " 0".repeat(44)),
+                format!("999 (reaped) X 0 -1 -1 0 -1{}\n", " 0".repeat(44)),
+                format!("101 (reaped) X 0 -2 -1 0 -1{}\n", " 0".repeat(44)),
+                format!("101 (reaped) X 0 4294967296 -1 0 -1{}\n", " 0".repeat(44)),
+            ] {
+                fs::write(tree.0.join("101/stat"), record).unwrap();
+                assert_eq!(
+                    tree.scanner()
+                        .poll(Instant::now() + Duration::from_secs(1), None),
+                    Some(Cleanup::Unverified {
+                        reason: UnverifiedReason::Malformed
+                    })
+                );
+            }
         });
     }
 
