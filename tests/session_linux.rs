@@ -1463,6 +1463,7 @@ fn recovery_preserves_session_trigger_or_none_without_inventing_cancellation() {
             let reported = CancelToken::new();
             spec.start_observed[0] = Some(reported.clone());
             let cancel = spec.cancel.clone();
+            let mut cancelled_at = None;
             let (outcome, ()) = tokio::join!(run_session(spec), async {
                 if cancelled {
                     tokio::time::timeout(Duration::from_secs(30), async {
@@ -1480,9 +1481,14 @@ fn recovery_preserves_session_trigger_or_none_without_inventing_cancellation() {
                                 debug_counters(),
                             )
                         });
+                    cancelled_at = Some(std::time::Instant::now());
                     cancel.cancel();
                 }
             });
+            // Recovery is timed from the trigger: the session deadline in the
+            // deadline round, the cancel request in the cancelled round (whose
+            // start-up wait is bounded separately above).
+            let recovery = cancelled_at.map(|at| at.elapsed());
             let run = root(&outcome.solution);
             assert_eq!(
                 run.stop_trigger,
@@ -1509,14 +1515,12 @@ fn recovery_preserves_session_trigger_or_none_without_inventing_cancellation() {
                 !run.notes
                     .contains(&Note::LateTrigger(StopTrigger::Cancelled))
             );
-            // The deadline round must still recover promptly; only the
-            // cancelled round waits for start-up before it cancels.
-            let bound = if cancelled {
-                Duration::from_secs(60)
-            } else {
-                Duration::from_millis(2850)
-            };
-            assert!(outcome.elapsed < bound, "{:?}", outcome.elapsed);
+            let elapsed = recovery.unwrap_or(outcome.elapsed);
+            assert!(
+                elapsed < Duration::from_millis(2850),
+                "{elapsed:?} (total {:?})",
+                outcome.elapsed
+            );
         }
     });
 }
