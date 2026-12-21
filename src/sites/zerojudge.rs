@@ -77,13 +77,16 @@ pub(crate) async fn fetch(
     let mut warnings = Vec::new();
     let title = api::title(title_text, &mut warnings);
     let memory_bytes = api::number(memory, 1048576.0, false);
+    // Each limit is scaled from its decimal JSON spelling (exact, rounded half
+    // up), never through floating-point multiplication.
     let time_ms = testdata
         .iter()
-        .try_fold(0.0_f64, |maximum, item| {
-            let seconds = item.get("timelimit")?.as_f64()?;
-            (seconds.is_finite() && seconds > 0.0).then_some(maximum.max(seconds))
+        .try_fold(None::<i64>, |maximum, item| {
+            let value = item.get("timelimit").filter(|v| v.is_number())?;
+            let ms = api::seconds(&value.to_string())?;
+            Some(Some(maximum.map_or(ms, |m| m.max(ms))))
         })
-        .and_then(|seconds| api::number(&Value::from(seconds), 1000.0, true));
+        .flatten();
     api::limits(time_ms, memory_bytes, true, &mut warnings);
     if inputs.len() != outputs.len() {
         return Err(fail("parser_failure", "pairing"));

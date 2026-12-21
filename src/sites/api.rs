@@ -130,6 +130,9 @@ mod tests {
         for (text, expected) in [
             ("1", Some(1000)),
             ("2.5", Some(2500)),
+            // ZeroJudge spells JSON numbers this way; f64 scaling would give 500.
+            ("0.5005", Some(501)),
+            ("1.0", Some(1000)),
             ("0.1234999", Some(123)),
             ("0.1235", Some(124)),
             ("0.0005", Some(1)),
@@ -145,5 +148,6 @@ mod tests {
         ] {
             assert_eq!(seconds(text), expected, "{text}");
         }
+        assert_eq!(seconds(&Value::from(0.5005).to_string()), Some(501));
     }
 }
