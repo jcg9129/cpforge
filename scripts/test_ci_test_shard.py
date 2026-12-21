@@ -102,6 +102,19 @@ class ShardTests(unittest.TestCase):
         for package, name in targets:
             self.assertIn(f"{package}::{name}", output.getvalue())
 
+    def test_named_lanes_build_the_fixture_binary_first(self):
+        with patch.object(shard.subprocess, "check_output", return_value=json.dumps(metadata())):
+            for lane, build_status, calls in (("fetch", 0, 2), ("heavy", 0, 2), ("engine", 3, 1)):
+                with self.subTest(lane=lane):
+                    with patch.object(shard.subprocess, "call", return_value=build_status) as run:
+                        with redirect_stdout(io.StringIO()):
+                            self.assertEqual(shard.main([lane]), build_status)
+                    self.assertEqual(run.call_count, calls)
+                    self.assertEqual(run.call_args_list[0].args[0],
+                                     ["cargo", "build", "--locked", "-p", "cpf-fixture", "--bin", "cpf-fixture"])
+                    if calls == 2:
+                        self.assertEqual(run.call_args_list[1].args[0][:2], ["cargo", "test"])
+
 
 if __name__ == "__main__":
     unittest.main()

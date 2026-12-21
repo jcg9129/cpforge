@@ -19,6 +19,7 @@ LANE_SETS = {
     "mac-rest": ("heavy",),
 }
 OTHER_TARGETS = ["--lib", "--bins", "--examples", "--benches"]
+FIXTURE_BUILD = ["-p", "cpf-fixture", "--bin", "cpf-fixture"]
 
 
 def inventory(metadata):
@@ -88,6 +89,14 @@ def main(argv=None):
         print(f"  {package}::{name}", flush=True)
     if lane in LANE_SETS:
         print(f"  workspace {' '.join(OTHER_TARGETS)}", flush=True)
+    if lane not in LANE_SETS:
+        # Named lanes select no binaries, but the integration tests spawn the
+        # workspace's cpf-fixture binary from the same target directory.
+        build = ["cargo", "build", "--locked", *FIXTURE_BUILD]
+        print("+ " + " ".join(build), flush=True)
+        status = subprocess.call(build)
+        if status:
+            return status
     command = ["cargo", "test", "--workspace", "--all-features",
                "--no-fail-fast", "--locked", *selectors]
     print("+ " + " ".join(command), flush=True)
