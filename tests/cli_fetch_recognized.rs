@@ -12,9 +12,9 @@ use std::{
 };
 use storage_support::Directory;
 
-const URL: &str = "https://www.codechef.com/problems/FLOW001";
-const ID: &str = "codechef:FLOW001";
-const FLAT: &str = "problems/codechef-FLOW001";
+const URL: &str = "https://acm.hdu.edu.cn/showproblem.php?pid=1000";
+const ID: &str = "hdu:1000";
+const FLAT: &str = "problems/hdu-1000";
 
 struct Fixture(Directory);
 impl Fixture {
@@ -133,7 +133,7 @@ fn no_parser_requires_approval_and_uses_the_canonical_url_in_both_layouts() {
                 ".cpforge/layout.toml",
                 format!("schema=1\nlayout='{layout}'\n"),
             );
-            let alias = "http://codechef.com/START150/problems/flow001/?ignored=1";
+            let alias = "http://acm.hdu.edu.cn/showproblem.php?ignored=1&pid=1000";
             let mut args = vec!["fetch", alias, "--json"];
             if offline {
                 args.push("--offline");
@@ -150,7 +150,7 @@ fn no_parser_requires_approval_and_uses_the_canonical_url_in_both_layouts() {
             let dir = if layout == "flat" {
                 FLAT
             } else {
-                "problems/codechef/FLOW001"
+                "problems/hdu/1000"
             };
             assert!(!f.path(dir).exists());
             args.push("--create-on-failure");
@@ -194,7 +194,7 @@ fn no_parser_requires_approval_and_uses_the_canonical_url_in_both_layouts() {
 
 #[test]
 fn human_failure_and_prompt_name_the_cause() {
-    let reason = "unsupported: no_parser (cpf cannot read codechef pages yet)";
+    let reason = "unsupported: no_parser (cpf cannot read hdu pages yet)";
     let f = Fixture::new();
     let out = f.run(&["fetch", URL], 12);
     assert!(String::from_utf8_lossy(&out.stderr).contains(reason));
@@ -314,8 +314,6 @@ fn every_recognised_site_fails_before_http_even_offline() {
         "https://acm.hdu.edu.cn/showproblem.php?pid=1000",
         "https://poj.org/problem?id=1000",
         "https://oj.vnoi.info/problem/a",
-        "https://tioj.ck.tp.edu.tw/problems/1",
-        "https://zerojudge.tw/ShowProblem?problemid=a001",
         "https://acmp.ru/?main=task&id_task=1",
         "https://informatics.msk.ru/mod/statements/view.php?chapterid=1",
         "https://algotester.com/ArchiveProblem/DisplayWithFile/1",

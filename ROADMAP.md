@@ -70,6 +70,9 @@ Also implemented:
   Universal Cup (`contest.ucup.ac` public contests and problems; shared QOJ parser and sample ZIPs),
   UOJ (`uoj.ac` statement metadata and exact sample ZIP bytes; PDFs never fetched),
   USACO (`usaco.org` stdin/stdout contest problems; file I/O is unsupported),
+  TIOJ (HTML subtask limits and numbered samples),
+  CodeChef (public PRACTICE JSON API, preserving canonical problem URLs),
+  ZeroJudge (public JSON problem API),
   and Library Checker (official REST API and public bucket),
   with offline HTTP caching, JSON
   output, history and status. Per-host request spacing and cooldowns are shared across `cpf`

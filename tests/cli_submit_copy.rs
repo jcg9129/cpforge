@@ -395,6 +395,24 @@ fn human_paths_and_submit_urls_follow_the_problem_identity_and_canonical_url() {
             Some("https://cses.fi/510/task/A"),
             None,
         ),
+        (
+            "tioj:1001",
+            "tioj-1001",
+            None,
+            Some("https://tioj.ck.tp.edu.tw/problems/1001/submissions/new"),
+        ),
+        (
+            "codechef:SUMSTAR",
+            "codechef-SUMSTAR",
+            None,
+            Some("https://www.codechef.com/submit/SUMSTAR"),
+        ),
+        (
+            "zerojudge:b321",
+            "zerojudge-b321",
+            None,
+            Some("https://zerojudge.tw/Submit?problemid=b321"),
+        ),
         ("local:p", "p", None, None),
     ] {
         let f = Fixture::new("sources=['main.cpp']\n");

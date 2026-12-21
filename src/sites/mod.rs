@@ -6,8 +6,10 @@
 
 mod adapter;
 pub mod aoj;
+mod api;
 pub mod atcoder;
 pub mod boj;
+pub mod codechef;
 pub mod codeforces;
 pub mod cses;
 pub mod dmoj;
@@ -25,11 +27,13 @@ mod sample;
 pub mod spoj;
 pub mod szkopul;
 pub mod timus;
+pub mod tioj;
 pub mod ucup;
 pub mod uoj;
 mod uoj_common;
 pub mod usaco;
 pub mod yukicoder;
+pub mod zerojudge;
 mod zip;
 
 #[cfg(all(test, feature = "http-test-hooks"))]

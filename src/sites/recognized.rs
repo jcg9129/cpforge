@@ -1,5 +1,5 @@
-//! URL recognition and identities for sites whose statements cpf cannot parse yet.
-//! This module is pure: recognised problems fail before entering the HTTP layer.
+//! Stable URL recognition and identities, including sites without parsers.
+//! This module is pure; no_parser selects problems refused before HTTP.
 use super::adapter::{ProblemRef, Resolved, fail};
 use crate::{
     http::Failure,
@@ -10,8 +10,7 @@ use reqwest::Url;
 pub(crate) fn no_parser(identity: &RemoteIdentity) -> bool {
     matches!(
         identity.site().as_str(),
-        "codechef"
-            | "hackerrank"
+        "hackerrank"
             | "hackerearth"
             | "csacademy"
             | "hackercup"
@@ -20,8 +19,6 @@ pub(crate) fn no_parser(identity: &RemoteIdentity) -> bool {
             | "hdu"
             | "poj"
             | "vnoj"
-            | "tioj"
-            | "zerojudge"
             | "acmp"
             | "informatics"
             | "algotester"
@@ -356,7 +353,13 @@ mod tests {
         assert_eq!(p.identity.to_string(), identity, "{input}");
         assert_eq!(p.url, canonical, "{input}");
         assert!(p.contest.is_none());
-        assert!(no_parser(&p.identity));
+        assert_eq!(
+            no_parser(&p.identity),
+            !matches!(
+                p.identity.site().as_str(),
+                "tioj" | "codechef" | "zerojudge"
+            )
+        );
     }
     fn refused(input: &str, reason: &str) {
         let failure = super::super::resolve(input).unwrap_err();
@@ -944,7 +947,10 @@ mod tests {
         for (site, min, max, invalid) in rows {
             for native in [min, max] {
                 let id = RemoteIdentity::parse(&format!("{site}:{native}")).unwrap();
-                assert!(no_parser(&id));
+                assert_eq!(
+                    no_parser(&id),
+                    !matches!(site, "tioj" | "codechef" | "zerojudge")
+                );
                 let inverse =
                     crate::workspace::layout::key_identity(id.directory().as_str()).unwrap();
                 assert_eq!(inverse.to_string(), id.to_string());

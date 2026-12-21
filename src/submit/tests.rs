@@ -482,7 +482,6 @@ fn ojuz_submit_preserves_validated_case_sensitive_identity() {
 #[test]
 fn recognised_sites_and_edu_have_no_submit_url() {
     for identity in [
-        "codechef:FLOW001",
         "hackerrank:a",
         "hackerearth:a",
         "csacademy:archive.a",
@@ -492,8 +491,6 @@ fn recognised_sites_and_edu_have_no_submit_url() {
         "hdu:1000",
         "poj:1000",
         "vnoj:a",
-        "tioj:1",
-        "zerojudge:a001",
         "acmp:1",
         "informatics:1",
         "algotester:1",
@@ -508,5 +505,28 @@ fn recognised_sites_and_edu_have_no_submit_url() {
             None,
             "{identity}"
         );
+    }
+}
+
+#[test]
+fn c34_submit_urls_validate_existing_identities() {
+    for (id, url) in [
+        (
+            "tioj:1001",
+            "https://tioj.ck.tp.edu.tw/problems/1001/submissions/new",
+        ),
+        (
+            "codechef:SUMSTAR",
+            "https://www.codechef.com/submit/SUMSTAR",
+        ),
+        (
+            "zerojudge:b321",
+            "https://zerojudge.tw/Submit?problemid=b321",
+        ),
+    ] {
+        assert_eq!(submit_url(id, None).as_deref(), Some(url));
+    }
+    for id in ["tioj:0", "codechef:bad", "zerojudge:123"] {
+        assert_eq!(submit_url(id, None), None);
     }
 }

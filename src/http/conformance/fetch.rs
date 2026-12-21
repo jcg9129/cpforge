@@ -23,6 +23,7 @@ const TIME: &str = "2026-11-23T10:15:00Z";
 
 mod aoj;
 mod boj;
+mod c34;
 mod connections;
 mod eolymp;
 mod librarychecker;

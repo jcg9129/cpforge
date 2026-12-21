@@ -40,6 +40,9 @@ pub enum Host {
     Szkopul,
     Boj,
     Spoj,
+    Tioj,
+    CodeChef,
+    ZeroJudge,
     AojDescriptions,
     AojSamples,
     LibraryCheckerApi,
@@ -62,6 +65,9 @@ impl Host {
             Self::Uoj => "uoj.ac",
             Self::Loj => "api.loj.ac",
             Self::Boj => "acmicpc.net",
+            Self::Tioj => "tioj.ck.tp.edu.tw",
+            Self::CodeChef => "www.codechef.com",
+            Self::ZeroJudge => "zerojudge.tw",
             Self::Spoj => "www.spoj.com",
             Self::Szkopul => "szkopul.edu.pl",
             Self::Eolymp => "eolymp.com",
@@ -88,6 +94,9 @@ impl Host {
             | Self::Loj
             | Self::Boj
             | Self::Spoj
+            | Self::Tioj
+            | Self::CodeChef
+            | Self::ZeroJudge
             | Self::Szkopul
             | Self::Eolymp
             | Self::Ojuz

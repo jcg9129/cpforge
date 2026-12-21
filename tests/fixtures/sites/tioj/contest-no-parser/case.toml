@@ -1,0 +1,4 @@
+adapter = "tioj"
+input = "https://tioj.ck.tp.edu.tw/contests/1"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

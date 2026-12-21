@@ -67,8 +67,9 @@ class Problem:
 # USACO stdin/stdout contest problem 1444, AOJ Comparison (description and samples APIs),
 # Luogu P1001 (embedded JSON samples), Szkopuł Narciarze (inline HTML),
 # Baekjoon A+B, SPOJ Life, the Universe, and Everything, Eolymp No.1,
-# and oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP).
-# Rotate over two UTC ISO weeks (twenty-four wire hosts).
+# oj.uz APIO 2014 Palindrome (PDF metadata, optional sample ZIP),
+# TIOJ 1001, CodeChef FLOW001 (PRACTICE API), and ZeroJudge a001 (JSON API).
+# Rotate over two UTC ISO weeks (twenty-seven wire hosts).
 PROBLEMS = (
     Problem("atcoder:abc086_a", "https://atcoder.jp/contests/abc086/tasks/abc086_a", "atcoder.jp"),
     Problem("cses:1068", "https://cses.fi/problemset/task/1068", "cses.fi"),
@@ -89,6 +90,9 @@ PROBLEMS = (
     Problem("spoj:TEST", "https://www.spoj.com/problems/TEST/", "www.spoj.com"),
     Problem("boj:1000", "https://acmicpc.net/problem/1000", "acmicpc.net"),
     Problem("ojuz:APIO14_palindrome", "https://oj.uz/problem/view/APIO14_palindrome", "oj.uz"),
+    Problem("tioj:1001", "https://tioj.ck.tp.edu.tw/problems/1001", "tioj.ck.tp.edu.tw"),
+    Problem("codechef:FLOW001", "https://www.codechef.com/problems/FLOW001", "www.codechef.com"),
+    Problem("zerojudge:a001", "https://zerojudge.tw/ShowProblem?problemid=a001", "zerojudge.tw"),
     Problem("eolymp:1", "https://eolymp.com/problems/1", "eolymp.com"),
 )
 REQUEST_BUDGET = 24

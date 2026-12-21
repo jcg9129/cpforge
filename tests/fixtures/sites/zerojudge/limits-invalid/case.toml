@@ -1,0 +1,12 @@
+adapter = "zerojudge"
+input = "https://zerojudge.tw/ShowProblem?problemid=b321"
+selection = "problem"
+expect = {identity = "zerojudge:b321", url = "https://zerojudge.tw/ShowProblem?problemid=b321", kind = "batch", limits = {}, availability = {title = true, kind = true, time_ms = false, memory_bytes = false}, warnings = ["limits_unparsed{time_ms}", "limits_unparsed{memory_bytes}"], samples = [{input = "30 70\n", answer = "100\n"}], title = "Synthetic Totals"}
+
+[[exchange]]
+url = "https://zerojudge.tw/ShowProblem.api?problemid=b321"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json"]]
+body = "body-0.json"
+body_encoding = "identity"

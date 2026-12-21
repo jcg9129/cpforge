@@ -1,0 +1,12 @@
+adapter = "zerojudge"
+input = "https://zerojudge.tw/ShowProblem?problemid=b321"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "redirect"}
+
+[[exchange]]
+url = "https://zerojudge.tw/ShowProblem.api?problemid=b321"
+conditional = false
+status = 302
+headers = [["Location", "/other"]]
+body = "body-0.json"
+body_encoding = "identity"

@@ -1,0 +1,1 @@
+{"status": "success", "problem_code": "SUMSTAR", "problem_name": " Synthetic   Totals ", "max_timelimit": "1.5", "problemComponents": {"body": "Invented markdown: never parsed.", "sampleTestCases": [{"isDeleted": true, "input": 1}, {"id": "1", "input": "30 70\n", "output": "100\n", "isDeleted": false}]}}

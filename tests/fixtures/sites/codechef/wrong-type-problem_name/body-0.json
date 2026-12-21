@@ -1,0 +1,1 @@
+{"status": "success", "problem_code": "SUMSTAR", "problem_name": null, "max_timelimit": "1.5", "problemComponents": {"body": "Invented markdown: never parsed.", "sampleTestCases": [{"id": "1", "input": "30 70\n", "output": "100\n", "isDeleted": false}]}}

@@ -92,6 +92,8 @@ jobs:
         run: python -B -m unittest discover -s scripts -p 'test_eolymp_fixtures.py'
       - name: oj.uz synthetic fixture reproducibility
         run: python -B -m unittest discover -s scripts -p 'test_ojuz_fixtures.py'
+      - name: TIOJ, CodeChef and ZeroJudge synthetic fixtures
+        run: python -B -m unittest discover -s scripts -p 'test_c34_fixtures.py'
       - name: Test live smoke logic offline
         run: python -B -m unittest discover -s scripts -p 'test_live_smoke.py'
       - name: Audit production process ownership

@@ -4,6 +4,8 @@
 mod aoj;
 #[path = "cli_fetch/boj.rs"]
 mod boj;
+#[path = "cli_fetch/codechef.rs"]
+mod codechef;
 #[path = "cli_fetch/eolymp.rs"]
 mod eolymp;
 #[path = "cli_fetch/librarychecker.rs"]
@@ -24,12 +26,16 @@ mod spoj;
 mod storage_support;
 #[path = "cli_fetch/szkopul.rs"]
 mod szkopul;
+#[path = "cli_fetch/tioj.rs"]
+mod tioj;
 #[path = "cli_fetch/ucup.rs"]
 mod ucup;
 #[path = "cli_fetch/uoj.rs"]
 mod uoj;
 #[path = "cli_fetch/usaco.rs"]
 mod usaco;
+#[path = "cli_fetch/zerojudge.rs"]
+mod zerojudge;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,

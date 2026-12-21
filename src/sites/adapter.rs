@@ -414,6 +414,7 @@ impl Page<'_> {
             Self::Problem(p) if p.identity.site().as_str() == "spoj" => Host::Spoj,
             Self::Problem(p) if p.identity.site().as_str() == "eolymp" => Host::Eolymp,
             Self::Problem(p) if p.identity.site().as_str() == "ojuz" => Host::Ojuz,
+            Self::Problem(p) if p.identity.site().as_str() == "tioj" => Host::Tioj,
             Self::Section => Host::Cses,
             _ => Host::AtCoder,
         }
@@ -437,6 +438,9 @@ impl Page<'_> {
             return yukicoder::recognize(doc, number);
         }
         if let Self::Problem(p) = self {
+            if self.host() == Host::Tioj {
+                return super::tioj::recognize(doc, p.identity.native());
+            }
             if self.host() == Host::Eolymp {
                 return super::eolymp::recognize(doc, p.identity.native());
             }
@@ -495,7 +499,9 @@ impl Page<'_> {
 }
 impl Policy for Page<'_> {
     fn redirect(&self, target: &Url) -> Result<(), Failure> {
-        let login_path = if self.host() == Host::Eolymp {
+        let login_path = if self.host() == Host::Tioj {
+            super::tioj::markers::LOGIN_PATH
+        } else if self.host() == Host::Eolymp {
             "/signin"
         } else if self.host() == Host::Luogu {
             luogu::markers::LOGIN_PATH
@@ -585,6 +591,12 @@ pub async fn fetch_problem(
     if super::recognized::no_parser(&reference.identity) {
         return Err(fail("unsupported", "no_parser"));
     }
+    if reference.identity.site().as_str() == "codechef" {
+        return super::codechef::fetch(http, reference, cancel).await;
+    }
+    if reference.identity.site().as_str() == "zerojudge" {
+        return super::zerojudge::fetch(http, reference, cancel).await;
+    }
     if reference.identity.site().as_str() == "ojuz" {
         return super::ojuz::fetch(http, reference, cancel).await;
     }
@@ -627,6 +639,8 @@ pub async fn fetch_problem(
         usaco::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {
         timus::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "tioj" {
+        super::tioj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "spoj" {
         spoj::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "boj" {

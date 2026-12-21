@@ -571,3 +571,15 @@ mod store {
             .unwrap();
     }
 }
+
+#[test]
+fn c34_courtesy_uses_separate_two_second_hosts() {
+    for (host, name) in [
+        (Host::Tioj, "tioj.ck.tp.edu.tw"),
+        (Host::CodeChef, "www.codechef.com"),
+        (Host::ZeroJudge, "zerojudge.tw"),
+    ] {
+        assert_eq!(host.name(), name);
+        assert_eq!(host.spacing_ms(), 2000);
+    }
+}

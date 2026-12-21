@@ -1,0 +1,12 @@
+adapter = "tioj"
+input = "https://tioj.ck.tp.edu.tw/problems/1001"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "redirect"}
+
+[[exchange]]
+url = "https://tioj.ck.tp.edu.tw/problems/1001"
+conditional = false
+status = 302
+headers = [["Location", "/other"]]
+body = "body-0.html"
+body_encoding = "identity"

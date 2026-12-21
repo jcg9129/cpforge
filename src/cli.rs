@@ -408,9 +408,9 @@ pub struct FetchArgs {
     /// Problem, contest or section URL of a supported judge, or an existing problem / contest reference.
     /// Supported sites: atcoder, cses, codeforces, kattis, yukicoder, dmoj, timus,
     /// librarychecker, projecteuler, qoj, ucup, uoj, usaco, aoj, loj, luogu,
-    /// szkopul, boj, spoj, eolymp, ojuz.
-    /// Recognised without a parser: codechef, hackerrank, hackerearth, csacademy,
-    /// hackercup, codejam, kickstart, hdu, poj, vnoj, tioj, zerojudge, acmp,
+    /// szkopul, boj, spoj, eolymp, ojuz, tioj, codechef, zerojudge.
+    /// Recognised without a parser: hackerrank, hackerearth, csacademy,
+    /// hackercup, codejam, kickstart, hdu, poj, vnoj, acmp,
     /// informatics, algotester, lightoj, uva, livearchive, and Codeforces EDU.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,

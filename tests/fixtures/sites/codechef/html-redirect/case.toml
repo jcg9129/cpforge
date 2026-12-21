@@ -1,0 +1,12 @@
+adapter = "codechef"
+input = "https://www.codechef.com/problems/SUMSTAR"
+selection = "problem"
+expect = {failure = "unrecognized", reason = "redirect"}
+
+[[exchange]]
+url = "https://www.codechef.com/api/contests/PRACTICE/problems/SUMSTAR"
+conditional = false
+status = 302
+headers = [["Location", "https://www.codechef.com/problems/SUMSTAR"]]
+body = "body-0.json"
+body_encoding = "identity"

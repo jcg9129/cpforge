@@ -1,0 +1,12 @@
+adapter = "codechef"
+input = "https://www.codechef.com/problems/SUMSTAR"
+selection = "problem"
+expect = {identity = "codechef:SUMSTAR", url = "https://www.codechef.com/problems/SUMSTAR", kind = "batch", limits = {time_ms = 1500}, availability = {title = false, kind = true, time_ms = true, memory_bytes = false}, warnings = ["title_unparsed"], samples = [{input = "30 70\n", answer = "100\n"}]}
+
+[[exchange]]
+url = "https://www.codechef.com/api/contests/PRACTICE/problems/SUMSTAR"
+conditional = false
+status = 200
+headers = [["Content-Type", "application/json"]]
+body = "body-0.json"
+body_encoding = "identity"

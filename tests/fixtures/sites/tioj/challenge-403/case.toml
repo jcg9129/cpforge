@@ -1,0 +1,12 @@
+adapter = "tioj"
+input = "https://tioj.ck.tp.edu.tw/problems/1001"
+selection = "problem"
+expect = {failure = "challenge", reason = ""}
+
+[[exchange]]
+url = "https://tioj.ck.tp.edu.tw/problems/1001"
+conditional = false
+status = 403
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

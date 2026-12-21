@@ -1,0 +1,12 @@
+adapter = "tioj"
+input = "https://tioj.ck.tp.edu.tw/problems/1001"
+selection = "problem"
+expect = {identity = "tioj:1001", url = "https://tioj.ck.tp.edu.tw/problems/1001", kind = "batch", limits = {}, availability = {title = true, kind = true, time_ms = false, memory_bytes = false}, warnings = ["limits_unparsed{time_ms}", "limits_unparsed{memory_bytes}"], samples = [{input = "30 70\n", answer = "100\n"}], title = "Synthetic Totals"}
+
+[[exchange]]
+url = "https://tioj.ck.tp.edu.tw/problems/1001"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body-0.html"
+body_encoding = "identity"

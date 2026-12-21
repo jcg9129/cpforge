@@ -1,0 +1,4 @@
+adapter = "codechef"
+input = "https://www.codechef.com/START999"
+selection = "problem"
+expect = {failure = "unsupported", reason = "contest_no_parser"}

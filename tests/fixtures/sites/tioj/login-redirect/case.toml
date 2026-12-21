@@ -1,0 +1,12 @@
+adapter = "tioj"
+input = "https://tioj.ck.tp.edu.tw/problems/1001"
+selection = "problem"
+expect = {failure = "auth_required", reason = ""}
+
+[[exchange]]
+url = "https://tioj.ck.tp.edu.tw/problems/1001"
+conditional = false
+status = 302
+headers = [["Location", "/users/sign_in"]]
+body = "body-0.html"
+body_encoding = "identity"

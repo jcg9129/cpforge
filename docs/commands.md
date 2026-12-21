@@ -998,7 +998,7 @@ cpf fetch --history [<problem>]
 ```
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
 login or cookies and uses HTTPS `GET`, except LibreOJ’s read-only public
@@ -1006,8 +1006,8 @@ login or cookies and uses HTTPS `GET`, except LibreOJ’s read-only public
 contract (requests, permit, cache, adapters) and storage contract §5.8
 (what is written).
 
-Recognised (no parser yet): CodeChef, HackerRank, HackerEarth, CSAcademy,
-Hacker Cup, Code Jam, Kick Start, HDU, POJ, VNOJ, TIOJ, ZeroJudge, ACMP,
+Recognised (no parser yet): HackerRank, HackerEarth, CSAcademy,
+Hacker Cup, Code Jam, Kick Start, HDU, POJ, VNOJ, ACMP,
 Informatics, Algotester, LightOJ, UVa and Live Archive, plus Codeforces EDU.
 Their problem URLs resolve to ordinary identities (sites §8.26), but fetching
 fails before HTTP as `unsupported: no_parser (cpf cannot read <site> pages yet)`,
@@ -1129,6 +1129,22 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   ZIP selection and size caps are the same as QOJ. PDF statements and the
   separate attachment button are never requested. Multi-file submissions,
   contests and bulk selection are unsupported; submit prints the problem URL;
+- a TIOJ problem (`https://tioj.ck.tp.edu.tw/problems/<n>`): identity
+  `tioj:<n>`, maximum time and memory over subtask rows, numbered HTML sample
+  panels. Literal sample prose is retained. Contest URLs remain unsupported.
+- a CodeChef problem (`https://www.codechef.com/problems/<CODE>` or
+  `/<CONTEST>/problems/<CODE>`): identity `codechef:<CODE>`, upper-case code;
+  fetches only `https://www.codechef.com/api/contests/PRACTICE/problems/<CODE>`.
+  The stored URL remains the canonical `/problems/<CODE>` page. Memory is
+  unpublished; deleted samples are ignored. Missing or invalid sample data
+  keeps the problem with `samples_unparsed` and `no_samples`.
+- a ZeroJudge problem (`https://zerojudge.tw/ShowProblem?problemid=<id>`):
+  identity `zerojudge:<id>`, lower-case id; fetches
+  `https://zerojudge.tw/ShowProblem.api?problemid=<id>`. The stored URL remains
+  `/ShowProblem?problemid=<id>`. Tolerant and Strict modes are batch; other
+  judge modes are unsupported. Samples normalize CRLF/CR to LF and append a
+  final LF when needed, preserving empty samples. CodeChef and TIOJ use the
+  same sample normalization; all three accept at most 64 pairs.
 - a SPOJ problem (`https://www.spoj.com/problems/<CODE>/`; bare `spoj.com`
   normalizes to `www.`): codes match `[A-Z0-9_]{1,8}` exactly. Identity
   `spoj:<CODE>`, key `spoj-<CODE>`, site path `problems/spoj/<CODE>`.
@@ -1329,7 +1345,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, TIOJ, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user
@@ -1666,7 +1682,7 @@ Filters are the same for `ls`, `status` and `search`:
 |---|---|
 | `--status <s>` | with that workflow status (repeat for any of several) |
 | `--tag <t>` | with that tag (repeat: all of them) |
-| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`; repeat for any) |
+| `--site <s>` | from that site (`local`, `atcoder`, `cses`, `codeforces`, `kattis`, `yukicoder`, `dmoj`, `timus`, `librarychecker`, `projecteuler`, `qoj`, `ucup`, `uoj`, `usaco`, `aoj`, `loj`, `luogu`, `szkopul`, `boj`, `spoj`, `eolymp`, `ojuz`, `tioj`, `codechef`, `zerojudge`; repeat for any) |
 | `--contest <c>` | listed in that contest (repeat for any) |
 | `--created <range>`, `--updated <range>`, `--solved <range>` | with that date in the range |
 | `--archived-in <range>` | archived in the range (active problems restored from a snapshot, and snapshots with `--archived` or in `search`) |

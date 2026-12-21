@@ -42,3 +42,8 @@ tests/fixtures/sites/eolymp/** -text
 
 # oj.uz ZIP fixtures and canonicalization inputs remain byte-identical.
 tests/fixtures/sites/ojuz/** -text
+
+# C34 HTML and JSON replay bodies preserve CR and exact UTF-8 bytes.
+tests/fixtures/sites/tioj/** -text
+tests/fixtures/sites/codechef/** -text
+tests/fixtures/sites/zerojudge/** -text
