@@ -89,11 +89,10 @@ fn assert_complete(f: &Fixture) {
     assert_eq!(snapshot(&f.workspace.0), before);
 }
 
-#[test]
-fn every_cleanup_item_and_finish_boundary_recovers_without_losing_bytes() {
+fn cleanup_item_and_finish_boundaries(modes: &[&str]) {
     // AR-5.04 and the non-close cells of AR-5.05. Three files make 1, 2,
     // and last distinct; each item gets a kill, including all delete stages.
-    for mode in ["quarantine", "delete", "trash"] {
+    for &mode in modes {
         let mut points = vec![
             "archive.phase_retired".to_owned(),
             "archive.cleanup_planned".into(),
@@ -183,6 +182,21 @@ fn every_cleanup_item_and_finish_boundary_recovers_without_losing_bytes() {
             assert_complete(&f);
         }
     }
+}
+
+#[test]
+fn every_cleanup_item_and_finish_boundary_recovers_without_losing_bytes_part_1_of_3() {
+    cleanup_item_and_finish_boundaries(&["quarantine"]);
+}
+
+#[test]
+fn every_cleanup_item_and_finish_boundary_recovers_without_losing_bytes_part_2_of_3() {
+    cleanup_item_and_finish_boundaries(&["delete"]);
+}
+
+#[test]
+fn every_cleanup_item_and_finish_boundary_recovers_without_losing_bytes_part_3_of_3() {
+    cleanup_item_and_finish_boundaries(&["trash"]);
 }
 
 #[test]

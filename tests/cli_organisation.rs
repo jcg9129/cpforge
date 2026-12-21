@@ -2605,8 +2605,10 @@ fn search_classifies_oversized_records_and_linked_inventory_like_ls() {
 #[test]
 fn search_never_enumerates_unrequested_contests() {
     let w = Workspace::new();
+    let contests = w.path("contests");
+    fs::create_dir_all(&contests).unwrap();
     for i in 0..100_001 {
-        fs::create_dir_all(w.path(&format!("contests/c{i}"))).unwrap();
+        fs::create_dir(contests.join(format!("c{i}"))).unwrap();
     }
     let logs = Directory::new();
     let path = logs.path("calls");

@@ -1106,6 +1106,11 @@ fn matrix_fixture(scenario: Scenario, real: bool) -> Directory {
 }
 
 fn matrix(scenario: Scenario, real: bool) {
+    matrix_part(scenario, real, 0, 1);
+}
+
+fn matrix_part(scenario: Scenario, real: bool, part: usize, parts: usize) {
+    assert!(part < parts);
     let reference = matrix_fixture(scenario, real);
     if scenario == Scenario::X {
         collision(&reference, None);
@@ -1133,7 +1138,9 @@ fn matrix(scenario: Scenario, real: bool) {
         ),
         expected_counts
     );
-    for cell in cells {
+    // Keep each cell's fetch/fsck and reconciliation kills together. The
+    // strided slices cover the original ordered cell list exactly once.
+    for cell in cells.into_iter().skip(part).step_by(parts) {
         // X's early cells have R's successful bytes; only row 23 has U and a failed record.
         let reference = if scenario == Scenario::X && !cell.aborted {
             &successful
@@ -1201,16 +1208,40 @@ fn creation_crash_matrix_and_reconciliation_kills() {
     matrix(Scenario::C, false);
 }
 #[test]
-fn refetch_crash_matrix_r_and_reconciliation_kills() {
-    matrix(Scenario::R, false);
+fn refetch_crash_matrix_r_and_reconciliation_kills_part_1_of_4() {
+    matrix_part(Scenario::R, false, 0, 4);
+}
+#[test]
+fn refetch_crash_matrix_r_and_reconciliation_kills_part_2_of_4() {
+    matrix_part(Scenario::R, false, 1, 4);
+}
+#[test]
+fn refetch_crash_matrix_r_and_reconciliation_kills_part_3_of_4() {
+    matrix_part(Scenario::R, false, 2, 4);
+}
+#[test]
+fn refetch_crash_matrix_r_and_reconciliation_kills_part_4_of_4() {
+    matrix_part(Scenario::R, false, 3, 4);
 }
 #[test]
 fn metadata_crash_matrix_m_and_reconciliation_kills() {
     matrix(Scenario::M, false);
 }
 #[test]
-fn missing_catalog_crash_matrix_a_and_reconciliation_kills() {
-    matrix(Scenario::A, false);
+fn missing_catalog_crash_matrix_a_and_reconciliation_kills_part_1_of_4() {
+    matrix_part(Scenario::A, false, 0, 4);
+}
+#[test]
+fn missing_catalog_crash_matrix_a_and_reconciliation_kills_part_2_of_4() {
+    matrix_part(Scenario::A, false, 1, 4);
+}
+#[test]
+fn missing_catalog_crash_matrix_a_and_reconciliation_kills_part_3_of_4() {
+    matrix_part(Scenario::A, false, 2, 4);
+}
+#[test]
+fn missing_catalog_crash_matrix_a_and_reconciliation_kills_part_4_of_4() {
+    matrix_part(Scenario::A, false, 3, 4);
 }
 #[test]
 fn collision_crash_matrix_x_and_reconciliation_kills() {
@@ -1307,8 +1338,7 @@ mod creation_tests;
 mod refetch_tests;
 
 #[cfg(feature = "http-test-hooks")]
-#[test]
-fn real_fetch_crash_matrix_matches_allowed_states() {
+fn real_fetch_matrix_part(part: usize) {
     for scenario in [
         Scenario::C,
         Scenario::R,
@@ -1316,6 +1346,27 @@ fn real_fetch_crash_matrix_matches_allowed_states() {
         Scenario::A,
         Scenario::X,
     ] {
-        matrix(scenario, true);
+        matrix_part(scenario, true, part, 4);
     }
+}
+
+#[cfg(feature = "http-test-hooks")]
+#[test]
+fn real_fetch_crash_matrix_matches_allowed_states_part_1_of_4() {
+    real_fetch_matrix_part(0);
+}
+#[cfg(feature = "http-test-hooks")]
+#[test]
+fn real_fetch_crash_matrix_matches_allowed_states_part_2_of_4() {
+    real_fetch_matrix_part(1);
+}
+#[cfg(feature = "http-test-hooks")]
+#[test]
+fn real_fetch_crash_matrix_matches_allowed_states_part_3_of_4() {
+    real_fetch_matrix_part(2);
+}
+#[cfg(feature = "http-test-hooks")]
+#[test]
+fn real_fetch_crash_matrix_matches_allowed_states_part_4_of_4() {
+    real_fetch_matrix_part(3);
 }

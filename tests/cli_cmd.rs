@@ -530,17 +530,18 @@ mod execution {
         }
     }
 
-    #[test]
-    fn planned_run_cap_accepts_9999_and_10000_and_rejects_10001_before_admission() {
-        // The legal product reaches answer validation; the larger product fails
-        // the cap first. Neither case executes or creates a job directory.
-        for (count, repeat, build, capped, planned) in [
-            (101, 99, false, false, 9_999),
-            (10, 1000, false, false, 10_000),
-            (137, 73, false, true, 10_001),
-            (101, 99, true, false, 10_000),
-            (10, 1000, true, true, 10_001),
-        ] {
+    // The legal product reaches answer validation; the larger product fails
+    // the cap first. No row executes or creates a job directory.
+    const PLANNED_RUN_CAP_CASES: [(usize, usize, bool, bool, usize); 5] = [
+        (101, 99, false, false, 9_999),
+        (10, 1000, false, false, 10_000),
+        (137, 73, false, true, 10_001),
+        (101, 99, true, false, 10_000),
+        (10, 1000, true, true, 10_001),
+    ];
+
+    fn planned_run_cap_cases(cases: &[(usize, usize, bool, bool, usize)]) {
+        for &(count, repeat, build, capped, planned) in cases {
             assert_eq!(count * repeat + usize::from(build), planned);
             let w = Workspace::new(&format!(
                 "needs_build = {build}\nfor_each_test = true\nrepeat = {repeat}\nargv = ['sh', '-c', 'exit 0', '{{test_answer}}']"
@@ -567,6 +568,31 @@ mod execution {
                 assert!(error.contains("test_answer"), "{error}");
             }
         }
+    }
+
+    #[test]
+    fn planned_run_cap_accepts_9999_and_10000_and_rejects_10001_before_admission_part_1_of_5() {
+        planned_run_cap_cases(&PLANNED_RUN_CAP_CASES[0..1]);
+    }
+
+    #[test]
+    fn planned_run_cap_accepts_9999_and_10000_and_rejects_10001_before_admission_part_2_of_5() {
+        planned_run_cap_cases(&PLANNED_RUN_CAP_CASES[1..2]);
+    }
+
+    #[test]
+    fn planned_run_cap_accepts_9999_and_10000_and_rejects_10001_before_admission_part_3_of_5() {
+        planned_run_cap_cases(&PLANNED_RUN_CAP_CASES[2..3]);
+    }
+
+    #[test]
+    fn planned_run_cap_accepts_9999_and_10000_and_rejects_10001_before_admission_part_4_of_5() {
+        planned_run_cap_cases(&PLANNED_RUN_CAP_CASES[3..4]);
+    }
+
+    #[test]
+    fn planned_run_cap_accepts_9999_and_10000_and_rejects_10001_before_admission_part_5_of_5() {
+        planned_run_cap_cases(&PLANNED_RUN_CAP_CASES[4..5]);
     }
 
     #[test]
