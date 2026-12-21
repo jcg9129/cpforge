@@ -2320,9 +2320,10 @@ accepted host give `contest_no_parser`, with zero requests.
 
 ### 9.4 Delivery in CI
 
-The `site-fixtures` job of `ci.yml` (Linux) runs on `push` and
-`pull_request` (never `pull_request_target`, never on code from a fork
-with the secret), from the change that introduces it on. Job permissions:
+The `site-fixtures` job of `ci.yml` (Linux) runs on `push` to `g2/**`,
+`pull_request` and `workflow_dispatch` (never on pushes to `main` or tags;
+never `pull_request_target`, never on code from a fork with the secret),
+from the change that introduces it on. Job permissions:
 `contents: read` only; `actions/checkout` with `persist-credentials:
 false`.
 

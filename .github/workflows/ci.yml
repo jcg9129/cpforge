@@ -1,6 +1,10 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: ['g2/**']
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,11 +15,19 @@ concurrency:
 
 jobs:
   test:
-    timeout-minutes: 90
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
+        lane: [default, fetch, archive, engine, rest]
+        include:
+          - os: macos-latest
+            lane: default
+          - os: macos-latest
+            lane: heavy
+          - os: macos-latest
+            lane: mac-rest
     runs-on: ${{ matrix.os }}
     env:
       CPF_REQUIRE_TMPFS: ${{ matrix.os != 'windows-latest' && '1' || '0' }}
@@ -24,6 +36,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # CI never receives main pushes, so even manual main runs only restore.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-${{ matrix.lane == 'default' && 'default' || 'all-features' }}
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -61,8 +79,140 @@ jobs:
           java -version
           javac -version
           "$cpp" --version
+      - name: Test private fixture delivery offline
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_site_fixtures.py'
+      - name: Test LibreOJ fixture records offline
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_loj_fixtures.py'
+      - name: Test Universal Cup fixture records offline
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_ucup_fixtures.py'
+      - name: Test Szkopuł fixture records offline
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_szkopul_fixtures.py'
+      - name: Test Luogu fixture records offline
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_luogu_fixtures.py'
+      - name: Test Baekjoon fixture records offline
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_boj_fixtures.py'
+      - name: SPOJ synthetic fixtures
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_spoj_fixtures.py'
+      - name: Eolymp synthetic fixtures
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_eolymp_fixtures.py'
+      - name: oj.uz synthetic fixture reproducibility
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_ojuz_fixtures.py'
+      - name: TIOJ, CodeChef and ZeroJudge synthetic fixtures
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_c34_fixtures.py'
+      - name: acmp legacy fixture reproducibility
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_acmp_fixtures.py'
+      - name: Test live smoke logic offline
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_live_smoke.py'
+      - name: Audit production process ownership
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_process_ownership.py'
+      - name: Test CI shard coverage offline
+        if: matrix.lane == 'default'
+        run: python -B -m unittest discover -s scripts -p 'test_ci_test_shard.py'
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        if: matrix.lane == 'default'
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+        if: matrix.lane == 'default'
+      - run: cargo test --workspace --all-targets --no-fail-fast --locked
+        if: matrix.lane == 'default'
+      - name: Run all-features test shard
+        if: matrix.lane != 'default'
+        run: python -B scripts/ci_test_shard.py ${{ matrix.lane }}
+      - name: Record the full session latency benchmark
+        if: matrix.lane == 'default' && matrix.os != 'windows-latest'
+        timeout-minutes: 5
+        run: cargo test --locked --test session_linux fixture_17_tiny_exchange_latency_benchmark -- --ignored --exact
+      # --all-targets excludes doctests, which hold the compile_fail API checks.
+      - run: cargo test --workspace --doc --locked
+        if: matrix.lane == 'default'
+      - name: Verify bind-mount storage boundaries
+        if: runner.os == 'Linux' && matrix.lane == 'rest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ask Cargo for the test executable: its location depends on the Cargo version.
+          test_binary=$(cargo test --workspace --all-features --locked --test storage --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "storage" and .profile.test == true) | .executable')
+          test -x "$test_binary"
+          sudo "$test_binary" --exact linux_bind_mount_boundary --ignored --nocapture
+      - name: Verify archive trash on disposable volumes
+        if: (runner.os == 'Linux' && matrix.lane == 'archive') || (runner.os == 'macOS' && matrix.lane == 'heavy')
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_binary=$(cargo test --all-features --locked --test cli_archive --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "cli_archive" and .profile.test == true) | .executable')
+          test -x "$test_binary"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo "$test_binary" --exact trash::linux_mounts::home_and_files_mount_boundaries_never_call_the_backend --ignored --nocapture
+          else
+            "$test_binary" --exact trash::real_macos_trash_uses_nsfilemanager_with_an_empty_path --ignored --nocapture
+          fi
+      - run: cargo test --workspace --lib --all-features --locked --no-run
+        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
+      - name: Record the full batch stress plateau
+        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
+        timeout-minutes: 10
+        run: cargo test --workspace --lib --all-features --locked st_l06_batch_plateau -- --ignored --test-threads=1 --nocapture
+      - name: Record the stress plateau with saved failures
+        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
+        timeout-minutes: 10
+        run: cargo test --workspace --lib --all-features --locked st_l08_failure_plateau -- --ignored --test-threads=1 --nocapture
+      - name: Record the full stress event lifecycle
+        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
+        timeout-minutes: 10
+        run: cargo test --workspace --lib --all-features --locked st_l16_engine_events -- --ignored --test-threads=1 --nocapture
+      - name: Record stalled stress delivery and warnings
+        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
+        timeout-minutes: 25
+        run: cargo test --workspace --lib --all-features --locked r_s0 -- --ignored --test-threads=1 --nocapture
+      - name: Record the real batch stress plateau
+        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
+        timeout-minutes: 15
+        run: cargo test --workspace --lib --all-features --locked st_r16_real_batch -- --ignored --test-threads=1 --nocapture
+      - name: Record real stress results with blocked stderr
+        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
+        timeout-minutes: 15
+        run: cargo test --workspace --lib --all-features --locked st_r17_real_stress -- --ignored --test-threads=1 --nocapture
+      - uses: dtolnay/rust-toolchain@1.88
+        if: runner.os == 'macOS' && matrix.lane == 'default'
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        if: runner.os == 'macOS' && matrix.lane == 'default'
+        with:
+          shared-key: 1.88-${{ runner.os }}-${{ runner.arch }}-all-features
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - run: cargo check --workspace --all-targets --all-features --locked --target aarch64-apple-darwin
+        if: runner.os == 'macOS' && matrix.lane == 'default'
+      - run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
+        if: runner.os == 'macOS' && matrix.lane == 'default'
+      - run: cargo clippy --workspace --all-targets --all-features --locked --target aarch64-apple-darwin -- -D warnings
+        if: runner.os == 'macOS' && matrix.lane == 'default'
+
+  repository-checks:
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
       - name: Keep testlib fixtures out of crate archives
-        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -74,32 +224,6 @@ jobs:
             echo 'testlib fixtures must not ship' >&2
             exit 1
           fi
-      - name: Test private fixture delivery offline
-        run: python -B -m unittest discover -s scripts -p 'test_site_fixtures.py'
-      - name: Test LibreOJ fixture records offline
-        run: python -B -m unittest discover -s scripts -p 'test_loj_fixtures.py'
-      - name: Test Universal Cup fixture records offline
-        run: python -B -m unittest discover -s scripts -p 'test_ucup_fixtures.py'
-      - name: Test Szkopuł fixture records offline
-        run: python -B -m unittest discover -s scripts -p 'test_szkopul_fixtures.py'
-      - name: Test Luogu fixture records offline
-        run: python -B -m unittest discover -s scripts -p 'test_luogu_fixtures.py'
-      - name: Test Baekjoon fixture records offline
-        run: python -B -m unittest discover -s scripts -p 'test_boj_fixtures.py'
-      - name: SPOJ synthetic fixtures
-        run: python -B -m unittest discover -s scripts -p 'test_spoj_fixtures.py'
-      - name: Eolymp synthetic fixtures
-        run: python -B -m unittest discover -s scripts -p 'test_eolymp_fixtures.py'
-      - name: oj.uz synthetic fixture reproducibility
-        run: python -B -m unittest discover -s scripts -p 'test_ojuz_fixtures.py'
-      - name: TIOJ, CodeChef and ZeroJudge synthetic fixtures
-        run: python -B -m unittest discover -s scripts -p 'test_c34_fixtures.py'
-      - name: acmp legacy fixture reproducibility
-        run: python -B -m unittest discover -s scripts -p 'test_acmp_fixtures.py'
-      - name: Test live smoke logic offline
-        run: python -B -m unittest discover -s scripts -p 'test_live_smoke.py'
-      - name: Audit production process ownership
-        run: python -B -m unittest discover -s scripts -p 'test_process_ownership.py'
       - run: cargo fmt --all --check
       - name: Forbid Tokio process ownership
         shell: bash
@@ -111,7 +235,6 @@ jobs:
             exit 1
           fi
       - name: Verify HTTP dependency features for every release target
-        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -125,39 +248,6 @@ jobs:
               exit 1
             fi
           done
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --workspace --all-targets --no-fail-fast --locked
-      - run: cargo test --workspace --all-targets --all-features --no-fail-fast --locked
-      - name: Record the full session latency benchmark
-        if: matrix.os != 'windows-latest'
-        timeout-minutes: 5
-        run: cargo test --locked --test session_linux fixture_17_tiny_exchange_latency_benchmark -- --ignored --exact
-      # --all-targets excludes doctests, which hold the compile_fail API checks.
-      - run: cargo test --workspace --doc --locked
-      - name: Verify bind-mount storage boundaries
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Ask Cargo for the test executable: its location depends on the Cargo version.
-          test_binary=$(cargo test --workspace --all-features --locked --test storage --no-run --message-format=json \
-            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "storage" and .profile.test == true) | .executable')
-          test -x "$test_binary"
-          sudo "$test_binary" --exact linux_bind_mount_boundary --ignored --nocapture
-      - name: Verify archive trash on disposable volumes
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test_binary=$(cargo test --all-features --locked --test cli_archive --no-run --message-format=json \
-            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "cli_archive" and .profile.test == true) | .executable')
-          test -x "$test_binary"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo "$test_binary" --exact trash::linux_mounts::home_and_files_mount_boundaries_never_call_the_backend --ignored --nocapture
-          else
-            "$test_binary" --exact trash::real_macos_trash_uses_nsfilemanager_with_an_empty_path --ignored --nocapture
-          fi
 
   cgroup-linux:
     timeout-minutes: 25
@@ -165,6 +255,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-all-features
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Verify delegation setup offline
         run: python3 -B -m unittest discover -s scripts -p 'test_cgroup_delegation.py'
       - name: Build the delegated cgroup suite
@@ -184,6 +279,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-all-features
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Verify Windows trash on disposable NTFS with each bin policy
         shell: pwsh
         run: ./scripts/test_windows_trash.ps1
@@ -194,6 +294,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-all-features
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Verify the unscaled archive payload limits
         timeout-minutes: 15
         run: cargo test --locked --all-features --test cli_archive unscaled_gibibyte_payload_limits -- --ignored --exact --test-threads=1 --nocapture
@@ -208,8 +313,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-latest
-            target: aarch64-apple-darwin
           - os: macos-15-intel
             target: x86_64-apple-darwin
           - os: windows-latest
@@ -223,31 +326,77 @@ jobs:
         with:
           components: rustfmt, clippy
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: 1.88-${{ runner.os }}-${{ runner.arch }}-all-features
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       # Ring compiles C/assembly. Native runners exercise each target's real
       # compiler and platform verifier, including the Windows preview target.
       - run: cargo check --workspace --all-targets --all-features --locked --target ${{ matrix.target }}
       - run: cargo fmt --all --check
+        if: matrix.os == 'ubuntu-latest'
       - run: cargo clippy --workspace --all-targets --locked --target ${{ matrix.target }} -- -D warnings
       - run: cargo clippy --workspace --all-targets --all-features --locked --target ${{ matrix.target }} -- -D warnings
-      - name: Test on MSRV
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo test --workspace --all-targets --all-features --no-fail-fast --locked
       - name: Test documentation on MSRV
         if: matrix.os == 'ubuntu-latest'
         run: cargo test --workspace --doc --locked
+
+  msrv-tests:
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [fetch, archive, engine, rest]
+    runs-on: ubuntu-latest
+    env:
+      CPF_REQUIRE_TMPFS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: 1.88-${{ runner.os }}-${{ runner.arch }}-all-features
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify required toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpp=g++
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            cpp=g++-14
+          fi
+          for tool in python java javac "$cpp"; do
+            command -v "$tool"
+          done
+          python --version
+          java -version
+          javac -version
+          "$cpp" --version
+      - name: Run all-features tests on MSRV
+        run: python -B scripts/ci_test_shard.py ${{ matrix.lane }}
 
   # Long injected stress fixtures, each re-run in its own process so the
   # whole-process samples are exact. ST-L22 runs weekly (plateau.yml).
   stress-lifecycle:
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]  # job execution is refused on Windows
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-all-features
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - run: cargo test --workspace --lib --all-features --locked --no-run
       - name: Record the full batch stress plateau
         timeout-minutes: 10
@@ -329,6 +478,12 @@ jobs:
         run: python -B scripts/site_fixtures.py validate --bundle "$CPF_SITE_TEMP/bundle.tar.age" --archive "$CPF_SITE_TEMP/bundle.tar" --root "$CPF_SITE_TEMP/corpus"
       - uses: dtolnay/rust-toolchain@stable
         if: steps.corpus.outputs.required == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.corpus.outputs.required == 'true'
+        with:
+          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-all-features
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Run every private case and verify execution count
         if: steps.corpus.outputs.required == 'true'
         run: python -B scripts/site_fixtures.py run --root "$CPF_SITE_TEMP/corpus" --count "$CPF_SITE_TEMP/count.toml"
