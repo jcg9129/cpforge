@@ -22,7 +22,23 @@ LANE_SETS = {
 # runs them alone in its unit lane and its remainder runs the other targets.
 UNIT_LANES = {"unit": "rest", "mac-unit": "mac-rest"}
 UNIT_TARGETS = ["--lib"]
-OTHER_TARGETS = ["--bins", "--examples", "--benches"]
+# Not --examples/--benches: those flags also select every target with
+# bench = true, which by default includes the library, so the library tests
+# would run in the remainder too. Examples and benches are named instead.
+OTHER_TARGETS = ["--bins"]
+
+
+def other_selectors(metadata):
+    members = set(metadata["workspace_members"])
+    selectors = OTHER_TARGETS.copy()
+    for kind, flag in (("example", "--example"), ("bench", "--bench")):
+        for name in sorted({
+            target["name"]
+            for package in metadata["packages"] if package["id"] in members
+            for target in package["targets"] if kind in target["kind"]
+        }):
+            selectors.extend([flag, name])
+    return selectors
 FIXTURE_BUILD = ["-p", "cpf-fixture", "--bin", "cpf-fixture"]
 
 
@@ -62,7 +78,7 @@ def lane_plan(metadata, lane):
         raise ValueError(f"unknown lane: {lane}")
     remainder = "mac-rest" if lane in ("heavy", "mac-rest") else "rest"
     targets = partition(metadata, remainder)[lane]
-    selectors = OTHER_TARGETS.copy() if lane == remainder else []
+    selectors = other_selectors(metadata) if lane == remainder else []
     # Cargo matches --test names across the selected workspace, not separately
     # against every member. One selector selects *all* matching package targets
     # (e.g. both fixture tests); names absent from other members are fine.
@@ -94,7 +110,7 @@ def main(argv=None):
     for package, name in sorted(targets):
         print(f"  {package}::{name}", flush=True)
     if lane in LANE_SETS:
-        print(f"  workspace {' '.join(OTHER_TARGETS)}", flush=True)
+        print(f"  workspace {' '.join(other_selectors(metadata))}", flush=True)
     if lane in UNIT_LANES:
         print(f"  workspace {' '.join(UNIT_TARGETS)}", flush=True)
     if lane not in LANE_SETS:

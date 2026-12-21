@@ -51,8 +51,10 @@ class ShardTests(unittest.TestCase):
                     # Model Cargo's workspace-wide name matching, including
                     # member-only names and the two targets called fixture.
                     self.assertEqual(targets, {t for t in expected if t[1] in selected_names})
-                    for selector in shard.OTHER_TARGETS:
+                    for selector in ("--bins", "--example", "--bench"):
                         self.assertEqual(selector in selectors, lane == remainder)
+                    for flag in ("--lib", "--examples", "--benches"):
+                        self.assertNotIn(flag, selectors)
                 self.assertEqual(counts, Counter({target: 1 for target in expected}))
                 _, selectors = shard.lane_plan(data, remainder)
                 self.assertEqual(selectors.count("fixture"), 1)
@@ -110,8 +112,13 @@ class ShardTests(unittest.TestCase):
                 selectors = [shard.lane_plan(data, lane)[1] for lane in lanes]
                 self.assertEqual(shard.lane_plan(data, unit), (set(), ["--lib"]))
                 self.assertEqual(sum(s.count("--lib") for s in selectors), 1)
-                for target in ("--bins", "--examples", "--benches"):
+                for target in ("--bins", "--example", "--bench"):
                     self.assertEqual(sum(s.count(target) for s in selectors), 1)
+                # The bench-flag selectors would also pick up the library.
+                self.assertFalse(any("--benches" in s or "--examples" in s for s in selectors))
+                remainder_selectors = shard.lane_plan(data, remainder)[1]
+                self.assertEqual(remainder_selectors[:5],
+                                 ["--bins", "--example", "example", "--bench", "bench"])
 
     def test_unit_lanes_build_the_fixture_binary_and_run_only_the_library(self):
         with patch.object(shard.subprocess, "check_output", return_value=json.dumps(metadata())):
