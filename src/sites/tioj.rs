@@ -123,7 +123,9 @@ fn samples(doc: &Document) -> Result<Vec<[Vec<u8>; 2]>, Failure> {
         }
         side.push(canonical_sample(found[0])?);
     }
-    if inputs.len() != outputs.len() {
+    // Every sample block belongs to exactly one numbered sample panel; a
+    // stray one means the page shape is not understood.
+    if inputs.len() != outputs.len() || markers::SAMPLE.find(doc).len() != inputs.len() * 2 {
         return Err(bad());
     }
     Ok(inputs

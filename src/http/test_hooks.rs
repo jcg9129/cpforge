@@ -352,6 +352,9 @@ impl Transport {
                         | "judgedat.u-aizu.ac.jp"
                         | "v3.api.judge.yosupo.jp"
                         | "storage.googleapis.com"
+                        | "tioj.ck.tp.edu.tw"
+                        | "www.codechef.com"
+                        | "zerojudge.tw"
                 )
             ),
             "unexpected fixture host"
