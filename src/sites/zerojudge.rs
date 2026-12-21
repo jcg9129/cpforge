@@ -82,11 +82,14 @@ pub(crate) async fn fetch(
     let time_ms = testdata
         .iter()
         .try_fold(None::<i64>, |maximum, item| {
-            let value = item.get("timelimit").filter(|v| v.is_number())?;
-            let ms = api::seconds(&value.to_string())?;
+            let value = item
+                .get("timelimit")
+                .filter(|v| v.as_f64().is_some_and(|s| s.is_finite() && s > 0.0))?;
+            let ms = api::milliseconds(&value.to_string())?;
             Some(Some(maximum.map_or(ms, |m| m.max(ms))))
         })
-        .flatten();
+        .flatten()
+        .filter(|ms| *ms > 0);
     api::limits(time_ms, memory_bytes, true, &mut warnings);
     if inputs.len() != outputs.len() {
         return Err(fail("parser_failure", "pairing"));

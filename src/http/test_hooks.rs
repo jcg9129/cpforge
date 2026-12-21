@@ -216,6 +216,39 @@ pub struct Transport {
     connect_fault: Option<(Duration, &'static str)>,
     attempts: Arc<std::sync::atomic::AtomicU32>,
 }
+/// Hosts the TLS fixture server answers for (the certificate SANs of
+/// `tests/http_tls_fixtures.py`). Requests to any other host are refused.
+const FIXTURE_HOSTS: [&str; 28] = [
+    "cses.fi",
+    "atcoder.jp",
+    "codeforces.com",
+    "open.kattis.com",
+    "yukicoder.me",
+    "dmoj.ca",
+    "acm.timus.ru",
+    "projecteuler.net",
+    "qoj.ac",
+    "contest.ucup.ac",
+    "uoj.ac",
+    "usaco.org",
+    "www.luogu.com.cn",
+    "szkopul.edu.pl",
+    "acmicpc.net",
+    "www.spoj.com",
+    "tioj.ck.tp.edu.tw",
+    "www.codechef.com",
+    "zerojudge.tw",
+    "eolymp.com",
+    "eolympusercontent.com",
+    "oj.uz",
+    "static.oj.uz",
+    "api.loj.ac",
+    "judgeapi.u-aizu.ac.jp",
+    "judgedat.u-aizu.ac.jp",
+    "v3.api.judge.yosupo.jp",
+    "storage.googleapis.com",
+];
+
 impl Transport {
     #[cfg(test)]
     pub(crate) fn from_client(client: reqwest::Client) -> Self {
@@ -242,33 +275,10 @@ impl Transport {
         Ok(Self {
             client: HttpClient::from_test_client(client::for_test_server_scaled(
                 roots,
-                &[
-                    ("cses.fi", address),
-                    ("atcoder.jp", address),
-                    ("codeforces.com", address),
-                    ("open.kattis.com", address),
-                    ("yukicoder.me", address),
-                    ("dmoj.ca", address),
-                    ("acm.timus.ru", address),
-                    ("projecteuler.net", address),
-                    ("qoj.ac", address),
-                    ("contest.ucup.ac", address),
-                    ("uoj.ac", address),
-                    ("usaco.org", address),
-                    ("www.luogu.com.cn", address),
-                    ("szkopul.edu.pl", address),
-                    ("acmicpc.net", address),
-                    ("www.spoj.com", address),
-                    ("eolymp.com", address),
-                    ("eolympusercontent.com", address),
-                    ("oj.uz", address),
-                    ("static.oj.uz", address),
-                    ("api.loj.ac", address),
-                    ("judgeapi.u-aizu.ac.jp", address),
-                    ("judgedat.u-aizu.ac.jp", address),
-                    ("v3.api.judge.yosupo.jp", address),
-                    ("storage.googleapis.com", address),
-                ],
+                &FIXTURE_HOSTS
+                    .iter()
+                    .map(|host| (*host, address))
+                    .collect::<Vec<_>>(),
                 timing.duration(10_000),
             )?),
             replay: None,
@@ -323,40 +333,13 @@ impl Transport {
                 .execute(request)
                 .map(|response| WireResponse::Replay(Box::new(response)));
         }
+        // Every allowed host is also resolved to the local fixture server
+        // above, so a test can never reach the real site.
         assert!(
-            matches!(
-                request.url().host_str(),
-                Some(
-                    "cses.fi"
-                        | "atcoder.jp"
-                        | "codeforces.com"
-                        | "open.kattis.com"
-                        | "yukicoder.me"
-                        | "dmoj.ca"
-                        | "acm.timus.ru"
-                        | "projecteuler.net"
-                        | "qoj.ac"
-                        | "contest.ucup.ac"
-                        | "uoj.ac"
-                        | "usaco.org"
-                        | "www.luogu.com.cn"
-                        | "szkopul.edu.pl"
-                        | "acmicpc.net"
-                        | "www.spoj.com"
-                        | "eolymp.com"
-                        | "eolympusercontent.com"
-                        | "oj.uz"
-                        | "static.oj.uz"
-                        | "api.loj.ac"
-                        | "judgeapi.u-aizu.ac.jp"
-                        | "judgedat.u-aizu.ac.jp"
-                        | "v3.api.judge.yosupo.jp"
-                        | "storage.googleapis.com"
-                        | "tioj.ck.tp.edu.tw"
-                        | "www.codechef.com"
-                        | "zerojudge.tw"
-                )
-            ),
+            request
+                .url()
+                .host_str()
+                .is_some_and(|host| FIXTURE_HOSTS.contains(&host)),
             "unexpected fixture host"
         );
         assert_eq!(request.url().scheme(), "https", "fixture scheme");

@@ -93,8 +93,9 @@ pub(crate) fn pair(input: &str, output: &str) -> Result<[Vec<u8>; 2], Failure> {
         canonical_text(output.as_bytes())?,
     ])
 }
-// Decimal strings are scaled exactly, then rounded half up to milliseconds.
-pub(crate) fn seconds(text: &str) -> Option<i64> {
+// Decimal strings are scaled exactly, then rounded half up to milliseconds;
+// zero is kept so a caller can take a maximum before requiring a positive limit.
+pub(crate) fn milliseconds(text: &str) -> Option<i64> {
     let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
     if whole.is_empty()
         || (text.contains('.') && fraction.is_empty())
@@ -113,7 +114,11 @@ pub(crate) fn seconds(text: &str) -> Option<i64> {
     let rounded = ms
         .checked_add(part)?
         .checked_add(u128::from(digits.next()? >= b'5'))?;
-    (rounded > 0 && rounded <= 1 << 53).then_some(rounded as i64)
+    (rounded <= 1 << 53).then_some(rounded as i64)
+}
+/// A positive limit in seconds as milliseconds.
+pub(crate) fn seconds(text: &str) -> Option<i64> {
+    milliseconds(text).filter(|ms| *ms > 0)
 }
 pub(crate) fn number(value: &Value, scale: f64, round: bool) -> Option<i64> {
     let scaled = value.as_f64()? * scale;
