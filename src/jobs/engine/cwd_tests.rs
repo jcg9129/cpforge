@@ -41,7 +41,9 @@ fn isolated_settings(name: &str, settings: &[(&str, &str)], test: impl FnOnce())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let until = Instant::now() + Duration::from_secs(45);
+    // The three file-stall rounds each include a 5 s sink deadline and may
+    // each need the full 30 s worker-retirement wait after release.
+    let until = Instant::now() + Duration::from_secs(150);
     loop {
         if child.try_wait().unwrap().is_some() {
             let output = child.wait_with_output().unwrap();
@@ -95,8 +97,11 @@ async fn idle() {
 }
 
 async fn idle_with(diagnostics: impl FnOnce() -> String) {
+    // This waits for physical worker/cleanup retirement, not the sink deadline
+    // or runtime responsiveness measured by allowance().
+    let bound = Duration::from_secs(30);
     let started = Instant::now();
-    let result = tokio::time::timeout(allowance(), async {
+    let result = tokio::time::timeout(bound, async {
         loop {
             let counters = supervisor::debug_counters();
             if counters.slots_in_use == 0
@@ -113,7 +118,7 @@ async fn idle_with(diagnostics: impl FnOnce() -> String) {
         result.is_ok(),
         "cleanup did not return worker credits: {result:?}; elapsed={:?}, bound={:?}, counters={:?}\n{}\n{}",
         started.elapsed(),
-        allowance(),
+        bound,
         supervisor::debug_counters(),
         supervisor::thread_report(),
         diagnostics(),

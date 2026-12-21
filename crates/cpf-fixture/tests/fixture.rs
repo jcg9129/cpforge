@@ -281,7 +281,8 @@ fn watchdog_kills_hold_and_reports_expiry() {
     let mut fixture = Fixture::spawn(
         &["ready", "hold"],
         Options {
-            deadline: Duration::from_secs(1),
+            // Includes process startup and READY, which can exceed a second.
+            deadline: Duration::from_secs(10),
             ..options()
         },
     );
@@ -290,7 +291,11 @@ fn watchdog_kills_hold_and_reports_expiry() {
     let error = fixture.wait().unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     assert!(fixture.watchdog_expired());
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        started.elapsed() < Duration::from_secs(60),
+        "watchdog did not finish promptly after READY: {:?}",
+        started.elapsed()
+    );
     assert_all_gone(&identities, Duration::from_secs(2));
 }
 

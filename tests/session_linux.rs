@@ -1442,7 +1442,7 @@ fn sleeping_roots_do_not_poll_the_coordinator() {
 
 #[test]
 fn recovery_preserves_session_trigger_or_none_without_inventing_cancellation() {
-    test(async {
+    test_with_timeout(Duration::from_secs(90), async {
         for cancelled in [false, true] {
             let directory = TranscriptDirectory::new();
             std::fs::create_dir_all(&directory.0).unwrap();
@@ -1452,11 +1452,34 @@ fn recovery_preserves_session_trigger_or_none_without_inventing_cancellation() {
                 &["drain-stdin"],
             );
             spec.spawn_options[0].observer_never_ready = true;
-            spec.session_deadline = Some(Duration::from_millis(80));
+            spec.wall_deadline = Duration::from_secs(60);
+            // Only the non-cancelled round tests the session deadline. Leave
+            // startup headroom in the round that must stop by cancellation.
+            spec.session_deadline = Some(if cancelled {
+                Duration::from_secs(60)
+            } else {
+                Duration::from_millis(80)
+            });
+            let reported = CancelToken::new();
+            spec.start_observed[0] = Some(reported.clone());
             let cancel = spec.cancel.clone();
             let (outcome, ()) = tokio::join!(run_session(spec), async {
                 if cancelled {
-                    until(|| ready.exists()).await;
+                    tokio::time::timeout(Duration::from_secs(30), async {
+                        while !ready.exists() {
+                            tokio::time::sleep(Duration::from_millis(1)).await;
+                        }
+                        reported.cancelled().await;
+                    })
+                        .await
+                        .unwrap_or_else(|error| {
+                            panic!(
+                                "session readiness timed out: {error:?}; root_reported={}, marker={ready:?}, marker_exists={}, counters={:?}",
+                                reported.is_cancelled(),
+                                ready.exists(),
+                                debug_counters(),
+                            )
+                        });
                     cancel.cancel();
                 }
             });
@@ -1486,11 +1509,14 @@ fn recovery_preserves_session_trigger_or_none_without_inventing_cancellation() {
                 !run.notes
                     .contains(&Note::LateTrigger(StopTrigger::Cancelled))
             );
-            assert!(
-                outcome.elapsed < Duration::from_millis(2850),
-                "{:?}",
-                outcome.elapsed
-            );
+            // The deadline round must still recover promptly; only the
+            // cancelled round waits for start-up before it cancels.
+            let bound = if cancelled {
+                Duration::from_secs(60)
+            } else {
+                Duration::from_millis(2850)
+            };
+            assert!(outcome.elapsed < bound, "{:?}", outcome.elapsed);
         }
     });
 }

@@ -412,12 +412,22 @@ async fn si_2_25_budget_is_absolute_and_sticky() {
     assert!(start.elapsed() < Duration::from_millis(3400));
     let samples = fixture.samples.lock().unwrap().clone();
     let first = samples[0]["http.t_start"];
-    assert!(
+    // Sites §4.2 permits expiry after reservation and before send. Such an
+    // attempt has t_start/outcome samples, but no t_send (§10.3).
+    for sample in &samples {
+        if let Some(sent) = sample.get("http.t_send") {
+            assert!(*sent < first + 3000, "send after budget: {sample:?}");
+        }
+    }
+    let expected = fixture.dispatcher.wire_requests() as usize;
+    assert_eq!(
         samples
             .iter()
-            .all(|sample| sample["http.t_send"] < first + 3000)
+            .filter(|sample| sample.contains_key("http.t_send"))
+            .count(),
+        expected,
+        "every wire request must retain its send sample: {samples:?}"
     );
-    let expected = fixture.dispatcher.wire_requests() as usize;
     assert!((1..=7).contains(&expected));
     server.finish_partial(expected).await;
 }

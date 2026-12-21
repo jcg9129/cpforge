@@ -149,6 +149,44 @@ fn class(outcome: &s::RootOutcome) -> RunClass {
         [s::Exceed::Discard; 2],
     ))
 }
+
+async fn assert_process_gone(pid: &str) {
+    let path = Path::new("/proc").join(pid.trim()).join("stat");
+    let mut last_stat = String::new();
+    let result = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let stat = match fs::read_to_string(&path) {
+                Ok(stat) => stat,
+                Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => {
+                    return;
+                }
+                Err(error) => panic!("cannot read {}: {error}", path.display()),
+            };
+            if let Some((_, tail)) = stat.rsplit_once(')') {
+                let fields: Vec<_> = tail.split_whitespace().collect();
+                if fields.len() >= 50 {
+                    // Match the production scan's dead states and Linux's
+                    // reaping sentinel (pgrp is stat field 5).
+                    assert!(
+                        matches!(fields[0], "Z" | "X") || fields[2] == "-1",
+                        "process {pid:?} survived cleanup: {stat:?}"
+                    );
+                    return;
+                }
+            }
+            // A truncated read supplies no liveness evidence. Retry the
+            // disappearing entry rather than panic or accept unknown state.
+            last_stat = stat;
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+    assert!(
+        result.is_ok(),
+        "{} remained partial while reaping: {result:?}; last stat={last_stat:?}",
+        path.display(),
+    );
+}
 fn clean(outcome: &s::RootOutcome) {
     assert!(outcome.errors.is_empty(), "{outcome:?}");
     assert_eq!(
@@ -1026,14 +1064,7 @@ fn isolated_cgroup_case() {
                 clean(&outcome);
                 assert_eq!(class(&outcome), RunClass::Cancelled);
                 let pid = fs::read_to_string(f.path(&["signal"])).unwrap();
-                assert!(
-                    fs::read_to_string(Path::new("/proc").join(pid.trim()).join("stat")).map_or(
-                        true,
-                        |stat| {
-                            stat.rsplit_once(')').unwrap().1.split_whitespace().next() == Some("Z")
-                        }
-                    )
-                );
+                assert_process_gone(&pid).await;
             }
             "escape" => {
                 let has_kill = own_path().join("cgroup.kill").exists();
@@ -1041,10 +1072,7 @@ fn isolated_cgroup_case() {
                 clean(&outcome);
                 assert_eq!(outcome.status, s::Termination::Exited { code: 0 });
                 let pid = fs::read_to_string(f.path(&["signal"])).unwrap();
-                let stat = Path::new("/proc").join(pid.trim()).join("stat");
-                assert!(fs::read_to_string(stat).map_or(true, |stat| {
-                    stat.rsplit_once(')').unwrap().1.split_whitespace().next() == Some("Z")
-                }));
+                assert_process_gone(&pid).await;
                 let method = if fault == "no_kill" || !has_kill {
                     "cgroup_recursive_kill"
                 } else {

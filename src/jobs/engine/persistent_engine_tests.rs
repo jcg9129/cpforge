@@ -476,25 +476,40 @@ fn interrupted_validators_settle_their_admitted_records_without_admitting_the_in
                         }
                     }
                     let cancel = engine.cancellation();
+                    let reported = CancelToken::new();
+                    let mut executor = SupervisorExecutor::start().unwrap();
+                    executor.root_reported = Some((validator_index as u32, reported.clone()));
+                    let mut persistence =
+                        JobPersistence::for_execution(&engine.ready, None).unwrap();
                     let cancellation = (!crash).then(|| {
                         tokio::spawn(async move {
-                            tokio::time::timeout(Duration::from_secs(10), async {
+                            // Exec/argv publication precedes the creation reply. Wait
+                            // for the reply so this tests a started validator, rather
+                            // than cancellation transferring committed creation.
+                            tokio::time::timeout(Duration::from_secs(30), async {
                                 while !marker.is_file() {
                                     tokio::time::sleep(Duration::from_millis(1)).await;
                                 }
+                                reported.cancelled().await;
                             })
                             .await
-                            .expect("validator was not admitted");
-                            // The child writes the marker right after exec, which can be
-                            // before the creation thread reports the root. A cancel inside
-                            // that window is a transferred creation by contract, not the
-                            // started-then-cancelled validator this test pins. The validator
-                            // holds for 30 s, so a short grace keeps the test meaningful.
-                            tokio::time::sleep(Duration::from_millis(500)).await;
+                            .unwrap_or_else(|error| {
+                                panic!(
+                                    "validator {validator_index} readiness timed out: {error:?}; root_reported={}, marker={marker:?}, marker_exists={}, counters={:?}\n{}",
+                                    reported.is_cancelled(),
+                                    marker.is_file(),
+                                    supervisor::debug_counters(),
+                                    supervisor::thread_report(),
+                                )
+                            });
                             cancel.request_cancel(CancelSource::Api);
                         })
                     });
-                    let report = execute(engine).await;
+                    let report = engine
+                        .run(&mut executor, &mut persistence, &mut NoHooks)
+                        .await;
+                    drop(persistence);
+                    drop(executor);
                     if let Some(task) = cancellation {
                         task.await.unwrap();
                     }

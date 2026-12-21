@@ -185,7 +185,8 @@ fn three_cases_reuse_one_pid_and_aggregate_cpu_and_stderr_budgets() {
                 .lifecycle
                 .cases()
                 .iter()
-                .all(|c| c.final_verdict && c.disposition == Some(CaseDisposition::Accepted))
+                .all(|c| c.final_verdict && c.disposition == Some(CaseDisposition::Accepted)),
+            "expected three finalized accepted cases; lifecycle, root outcomes and case failure details: {outcome:#?}"
         );
         assert_eq!(outcome.lifecycle.ended_by(), None);
         let solution = root(outcome.solution.as_ref().unwrap());

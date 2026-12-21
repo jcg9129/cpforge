@@ -122,6 +122,9 @@ pub struct SessionSpec {
     #[doc(hidden)]
     /// Test readiness signals, published after the coordinator records root exit.
     pub exit_observed: [Option<CancelToken>; 2],
+    #[doc(hidden)]
+    /// Test readiness signals after creation has reported roots to the coordinator.
+    pub start_observed: [Option<CancelToken>; 2],
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub relay_start_gate: Option<CancelToken>,
@@ -175,6 +178,7 @@ impl SessionSpec {
             diagnostics: None,
             spawn_options: std::array::from_fn(|_| SpawnOptions::default()),
             exit_observed: [None, None],
+            start_observed: [None, None],
             #[cfg(debug_assertions)]
             relay_start_gate: None,
             #[cfg(debug_assertions)]
@@ -813,6 +817,11 @@ mod unix {
             mut transcript_writer,
             counters,
         } = *start;
+        for (root, observed) in owned.iter().zip(&spec.start_observed) {
+            if let (Some(_), Some(observed)) = (root, observed) {
+                observed.cancel();
+            }
+        }
         let walls = [
             spec.wall_deadline,
             spec.wall_deadline.saturating_add(spec.interactor_allowance),

@@ -443,6 +443,9 @@ pub trait Executor {
 pub struct SupervisorExecutor {
     creator: Arc<crate::supervisor::Creator>,
     pub options: crate::supervisor::SpawnOptions,
+    /// Test signal after the selected execution's root is received from creation.
+    #[cfg(test)]
+    pub(super) root_reported: Option<(u32, CancelToken)>,
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -466,6 +469,8 @@ impl SupervisorExecutor {
         Self {
             creator: Arc::new(creator),
             options: crate::supervisor::SpawnOptions::default(),
+            #[cfg(test)]
+            root_reported: None,
         }
     }
 
@@ -664,19 +669,27 @@ impl Executor for SupervisorExecutor {
             match supervisor::create_root(&self.creator, program, admission, &options, &cancel)
                 .await
             {
-                Ok(root) => ExecutionRecord::Started(Box::new(
-                    supervisor::wait_root(
-                        root,
-                        RunControls {
-                            wall_deadline: std::time::Duration::from_millis(
-                                spec.resolved.deadline.milliseconds.value,
-                            ),
-                            cancel,
-                            events,
-                        },
-                    )
-                    .await,
-                )),
+                Ok(root) => {
+                    #[cfg(test)]
+                    if let Some((execution, reported)) = &self.root_reported {
+                        if *execution == spec.execution {
+                            reported.cancel();
+                        }
+                    }
+                    ExecutionRecord::Started(Box::new(
+                        supervisor::wait_root(
+                            root,
+                            RunControls {
+                                wall_deadline: std::time::Duration::from_millis(
+                                    spec.resolved.deadline.milliseconds.value,
+                                ),
+                                cancel,
+                                events,
+                            },
+                        )
+                        .await,
+                    ))
+                }
                 Err(supervisor::CreationError::NotStarted(reason)) => not_started(reason),
                 Err(supervisor::CreationError::Transferred) => ExecutionRecord::Transferred,
             }
