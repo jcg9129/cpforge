@@ -62,7 +62,7 @@ class C34Fixtures(unittest.TestCase):
             self.assertTrue(required <= {p.parent.name for p in paths})
             for path in paths:
                 with self.subTest(site=site, case=path.parent.name):
-                    record = tomllib.loads(path.read_text())
+                    record = tomllib.loads(path.read_text(encoding='utf-8'))
                     exchanges = record.get('exchange', [])
                     self.assertEqual(len(exchanges), 0 if path.parent.name == 'contest-no-parser' else 1)
                     for e in exchanges:
@@ -105,7 +105,7 @@ class C34Fixtures(unittest.TestCase):
                 target.mkdir(parents=True)
                 for p in (fixtures.ROOT / site / 'ordinary').iterdir():
                     (target / p.name).write_bytes(p.read_bytes())
-                (target / 'provenance.toml').write_text('source_url="https://example.invalid/synthetic"\nretrieval_date="2026-12-21"\nstripped="invented fixture"\nreview_date="2026-12-21"\n')
+                (target / 'provenance.toml').write_text('source_url="https://example.invalid/synthetic"\nretrieval_date="2026-12-21"\nstripped="invented fixture"\nreview_date="2026-12-21"\n', encoding='utf-8', newline='\n')
             data, lock = site_fixtures.build(source, '2026-12-21.0')
             self.assertEqual(lock['cases'], 3)
             self.assertTrue(data)
