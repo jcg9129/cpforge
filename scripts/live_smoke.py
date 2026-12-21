@@ -161,7 +161,7 @@ def verify_fetch(problem, completed, workspace, wire_count):
         raise SmokeFailure("workflow_failure", "cpf did not emit JSON") from error
     if doc.get("document") == "error":
         raise SmokeFailure("workflow_failure", "cpf refused the smoke invocation")
-    if doc.get("schema") != 1 or doc.get("document") != "fetch":
+    if doc.get("schema") != 2 or doc.get("document") != "fetch":
         raise SmokeFailure("workflow_failure", "unexpected fetch document")
     problems = doc.get("problems", [])
     for item in problems:
@@ -189,7 +189,7 @@ def verify_fetch(problem, completed, workspace, wire_count):
     if not (answer_only or optional_samples) and any(note.get("kind") in {"no_samples", "zero_samples"} for note in item.get("warnings", [])):
         raise SmokeFailure("parser_failure", "recognized page has no samples")
     # A committed fetch implies adapter recognition. Inspect the published pairs
-    # as well, since schema-1 fetch JSON does not contain a sample count.
+    # as well, since the fetch JSON does not contain a sample count.
     directory = workspace / "problems" / problem.identity.replace(":", "-")
     try:
         with (directory / "tests.toml").open("rb") as catalog_file:
@@ -315,7 +315,11 @@ def report_issues(classes, run_url, runner=subprocess.run):
     def gh(*args, body=None):
         return runner(["gh", *args], input=body, text=True, capture_output=True, check=True).stdout
 
-    labels = json.loads(gh("label", "list", "--search", "live-smoke", "--json", "name", "--limit", "100"))
+    def gh_list(*args):
+        # Some gh releases print nothing instead of [] for an empty JSON list.
+        return json.loads(gh(*args).strip() or "[]")
+
+    labels = gh_list("label", "list", "--search", "live-smoke", "--json", "name", "--limit", "100")
     if not any(label["name"] == "live-smoke" for label in labels):
         gh("label", "create", "live-smoke", "--color", "D93F0B", "--description", "Advisory live-site smoke failures")
     for classification in sorted(set(classes)):
@@ -324,8 +328,8 @@ def report_issues(classes, run_url, runner=subprocess.run):
         body = (f"Advisory live smoke failed: {CLASSES[classification]}.\n\n"
                 f"Run and diagnostics: {run_url}\n\n"
                 "This workflow is advisory and must never be a required check.\n")
-        issues = json.loads(gh("issue", "list", "--state", "open", "--search",
-                               f'"{prefix}" in:title', "--json", "number,title", "--limit", "100"))
+        issues = gh_list("issue", "list", "--state", "open", "--search",
+                         f'"{prefix}" in:title', "--json", "number,title", "--limit", "100")
         matches = [issue["number"] for issue in issues if issue["title"].startswith(prefix)]
         if matches:
             number = str(min(matches))

@@ -20,7 +20,7 @@ def record(problem, **overrides):
 
 
 def document(problem, wire_count=1):
-    return {"schema": 1, "document": "fetch", "platform": "unix", "cancelled": False,
+    return {"schema": 2, "document": "fetch", "platform": "unix", "cancelled": False,
             "selection": {"kind": "problem", "identity": problem.identity,
                           "url": problem.url, "members": 1},
             "network": {"wire_requests": wire_count, "connection_attempts": wire_count,
@@ -367,7 +367,7 @@ class IssueTests(unittest.TestCase):
             calls.append((command, kwargs))
             output = ""
             if command[1:3] == ["label", "list"]:
-                output = '[]'
+                output = ""
             elif command[1:3] == ["issue", "list"]:
                 output = json.dumps([
                     {"number": 8, "title": "[live-smoke] site_unreachable: previous failure"},
