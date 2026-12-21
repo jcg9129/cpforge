@@ -102,6 +102,27 @@ class ShardTests(unittest.TestCase):
         for package, name in targets:
             self.assertIn(f"{package}::{name}", output.getvalue())
 
+    def test_every_lane_set_runs_the_library_exactly_once(self):
+        data = metadata()
+        for unit, remainder in shard.UNIT_LANES.items():
+            with self.subTest(unit=unit):
+                lanes = (unit, remainder, *shard.LANE_SETS[remainder])
+                selectors = [shard.lane_plan(data, lane)[1] for lane in lanes]
+                self.assertEqual(shard.lane_plan(data, unit), (set(), ["--lib"]))
+                self.assertEqual(sum(s.count("--lib") for s in selectors), 1)
+                for target in ("--bins", "--examples", "--benches"):
+                    self.assertEqual(sum(s.count(target) for s in selectors), 1)
+
+    def test_unit_lanes_build_the_fixture_binary_and_run_only_the_library(self):
+        with patch.object(shard.subprocess, "check_output", return_value=json.dumps(metadata())):
+            with patch.object(shard.subprocess, "call", return_value=0) as run:
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(shard.main(["unit"]), 0)
+        self.assertEqual(run.call_args_list[0].args[0][:2], ["cargo", "build"])
+        self.assertEqual(run.call_args_list[1].args[0],
+                         ["cargo", "test", "--workspace", "--all-features", "--no-fail-fast",
+                          "--locked", "--lib"])
+
     def test_named_lanes_build_the_fixture_binary_first(self):
         with patch.object(shard.subprocess, "check_output", return_value=json.dumps(metadata())):
             for lane, build_status, calls in (("fetch", 0, 2), ("heavy", 0, 2), ("engine", 3, 1)):

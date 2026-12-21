@@ -6,7 +6,7 @@ import sys
 
 
 NAMED_LANES = {
-    "fetch": {"cli_fetch_transaction"},
+    "fetch": {"cli_fetch_transaction", "cli_test_run"},
     "archive": {"cli_archive", "cli_interactive", "cli_stress"},
     "engine": {
         "job_engine_linux", "session_linux", "cli_submit_stage",
@@ -18,7 +18,11 @@ LANE_SETS = {
     "rest": ("fetch", "archive", "engine"),
     "mac-rest": ("heavy",),
 }
-OTHER_TARGETS = ["--lib", "--bins", "--examples", "--benches"]
+# The library unit tests are the largest single binary, so each OS lane set
+# runs them alone in its unit lane and its remainder runs the other targets.
+UNIT_LANES = {"unit": "rest", "mac-unit": "mac-rest"}
+UNIT_TARGETS = ["--lib"]
+OTHER_TARGETS = ["--bins", "--examples", "--benches"]
 FIXTURE_BUILD = ["-p", "cpf-fixture", "--bin", "cpf-fixture"]
 
 
@@ -52,6 +56,8 @@ def partition(metadata, remainder):
 
 
 def lane_plan(metadata, lane):
+    if lane in UNIT_LANES:
+        return set(), UNIT_TARGETS.copy()
     if lane not in NAMED_LANES and lane not in LANE_SETS:
         raise ValueError(f"unknown lane: {lane}")
     remainder = "mac-rest" if lane in ("heavy", "mac-rest") else "rest"
@@ -74,7 +80,7 @@ def main(argv=None):
         return 2
     lane = args[0]
     try:
-        if lane not in NAMED_LANES and lane not in LANE_SETS:
+        if lane not in NAMED_LANES and lane not in LANE_SETS and lane not in UNIT_LANES:
             raise ValueError(f"unknown lane: {lane}")
         metadata = json.loads(subprocess.check_output(
             ["cargo", "metadata", "--format-version=1", "--no-deps", "--locked"],
@@ -89,6 +95,8 @@ def main(argv=None):
         print(f"  {package}::{name}", flush=True)
     if lane in LANE_SETS:
         print(f"  workspace {' '.join(OTHER_TARGETS)}", flush=True)
+    if lane in UNIT_LANES:
+        print(f"  workspace {' '.join(UNIT_TARGETS)}", flush=True)
     if lane not in LANE_SETS:
         # Named lanes select no binaries, but the integration tests spawn the
         # workspace's cpf-fixture binary from the same target directory.

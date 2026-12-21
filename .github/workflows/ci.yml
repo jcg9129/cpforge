@@ -20,12 +20,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        lane: [default, fetch, archive, engine, rest]
+        lane: [default, fetch, archive, engine, unit, rest]
         include:
           - os: macos-latest
             lane: default
           - os: macos-latest
             lane: heavy
+          - os: macos-latest
+            lane: mac-unit
           - os: macos-latest
             lane: mac-rest
     runs-on: ${{ matrix.os }}
@@ -321,7 +323,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [fetch, archive, engine, rest]
+        lane: [fetch, archive, engine, unit, rest]
     runs-on: ubuntu-latest
     env:
       CPF_REQUIRE_TMPFS: '1'
