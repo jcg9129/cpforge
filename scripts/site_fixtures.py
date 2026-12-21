@@ -213,7 +213,7 @@ def build(source, version):
     for adapter in sorted(source.iterdir()):
         if adapter.name in ("tools", "README.md", "manifest-notes.md"):
             continue
-        require(adapter.name in ("atcoder", "cses", "codeforces", "kattis", "yukicoder", "dmoj", "timus", "librarychecker", "projecteuler", "qoj", "ucup", "uoj", "usaco", "aoj", "loj", "luogu", "szkopul", "boj", "spoj", "eolymp", "ojuz", "tioj", "codechef", "zerojudge") and adapter.is_dir()
+        require(adapter.name in ("atcoder", "cses", "codeforces", "kattis", "yukicoder", "dmoj", "timus", "acmp", "librarychecker", "projecteuler", "qoj", "ucup", "uoj", "usaco", "aoj", "loj", "luogu", "szkopul", "boj", "spoj", "eolymp", "ojuz", "tioj", "codechef", "zerojudge") and adapter.is_dir()
                 and not adapter.is_symlink(), "invalid fixture adapter directory")
         for case in sorted(adapter.iterdir()):
             require(case.is_dir() and not case.is_symlink(), "invalid fixture case directory")

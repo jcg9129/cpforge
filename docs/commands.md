@@ -998,7 +998,7 @@ cpf fetch --history [<problem>]
 ```
 
 `cpf fetch` creates or updates problems from AtCoder, CSES, Codeforces,
-Kattis, yukicoder, DMOJ, Timus, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
+Kattis, yukicoder, DMOJ, Timus, acmp, USACO, QOJ, Universal Cup, UOJ, AOJ, LibreOJ, Luogu, Szkopuł, Baekjoon, SPOJ, Eolymp, oj.uz, TIOJ, CodeChef, ZeroJudge, Library Checker and Project Euler: their metadata (title, limits, kind, URL) and their
 sample tests. Project Euler is answer-only, stored as `output_only`, with
 zero samples and `no_samples`; it publishes no time or memory limits. It sends no
 login or cookies and uses HTTPS `GET`, except LibreOJ’s read-only public
@@ -1007,7 +1007,7 @@ contract (requests, permit, cache, adapters) and storage contract §5.8
 (what is written).
 
 Recognised (no parser yet): HackerRank, HackerEarth, CSAcademy,
-Hacker Cup, Code Jam, Kick Start, HDU, POJ, VNOJ, ACMP,
+Hacker Cup, Code Jam, Kick Start, HDU, POJ, VNOJ,
 Informatics, Algotester, LightOJ, UVa and Live Archive, plus Codeforces EDU.
 Their problem URLs resolve to ordinary identities (sites §8.26), but fetching
 fails before HTTP as `unsupported: no_parser (cpf cannot read <site> pages yet)`,
@@ -1145,6 +1145,10 @@ Kattis contest lists give `contest_no_parser`; a task not public on open fails
   judge modes are unsupported. Samples normalize CRLF/CR to LF and append a
   final LF when needed, preserving empty samples. CodeChef and TIOJ use the
   same sample normalization; all three accept at most 64 pairs.
+- an acmp problem (`https://acmp.ru/index.asp?main=task&id_task=<n>`;
+  `www.acmp.ru` and the `/?main=task&id_task=<n>` alias normalize to the
+  canonical URL): strict Windows-1251 or UTF-8 HTML, Russian metadata and
+  numbered table samples, batch tasks, no contest parser;
 - a SPOJ problem (`https://www.spoj.com/problems/<CODE>/`; bare `spoj.com`
   normalizes to `www.`): codes match `[A-Z0-9_]{1,8}` exactly. Identity
   `spoj:<CODE>`, key `spoj-<CODE>`, site path `problems/spoj/<CODE>`.
@@ -1345,7 +1349,7 @@ samples with a warning; judging them refuses before admission (7).
 
 **Network.** Every request to a host goes through one per-user permit
 shared by all cpf processes: at most one request at a time, 2 s apart for
-AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, TIOJ, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
+AtCoder, Codeforces, Kattis, yukicoder, DMOJ, Timus, acmp, USACO, Luogu, Szkopuł, Baekjoon, SPOJ, TIOJ, CodeChef, ZeroJudge, LibreOJ, QOJ, Universal Cup, UOJ, each Eolymp wire host, each oj.uz wire host, each AOJ wire host and each Library Checker wire host, 1 s for CSES and 5 s for Project Euler. `Retry-After`
 and cooldowns are persisted before the next request (sites contract §4, §5). One invocation sends at most 200
 requests within 15 minutes (§3.4). The permit lives in the user cache
 directory (`CPF_CACHE_DIR`, else `http.cache_dir` in the user

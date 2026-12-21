@@ -43,19 +43,37 @@ pub struct Document {
 }
 
 impl Document {
-    /// Decode the complete page according to sites §7, then parse it as HTML5.
-    ///
-    /// `content_type` is the response's Content-Type value, if present. Only
-    /// UTF-8 labels are supported; a leading UTF-8 BOM overrides declarations.
-    /// HTML syntax errors are recovered by HTML5, rather than treated as UTF-8
-    /// or adapter recognition failures. No script or external resource runs.
+    /// Decode strictly as UTF-8, retaining the existing failure precedence.
     pub fn parse(body: &[u8], content_type: Option<&str>) -> Result<Self, ParseFailure> {
-        let source = std::str::from_utf8(body).map_err(|_| ParseFailure::Utf8)?;
-        if let Some(source) = source.strip_prefix('\u{feff}') {
+        Self::parse_legacy(body, content_type, &[])
+    }
+
+    /// Decode according to sites §7 with explicit per-adapter legacy opt-in.
+    /// HTML5 recovers syntax errors; no scripts or external resources run.
+    pub fn parse_legacy(
+        body: &[u8],
+        content_type: Option<&str>,
+        extra: &[&'static encoding_rs::Encoding],
+    ) -> Result<Self, ParseFailure> {
+        if let Some(rest) = body.strip_prefix(b"\xef\xbb\xbf") {
+            let source = std::str::from_utf8(rest).map_err(|_| ParseFailure::Utf8)?;
             return Ok(sink::parse(source));
         }
-        charset::validate(source, content_type)?;
-        Ok(sink::parse(source))
+        // Existing adapters validate the whole body before declarations. Keep
+        // their error precedence even for a malformed body with a legacy label.
+        if extra.is_empty() {
+            std::str::from_utf8(body).map_err(|_| ParseFailure::Utf8)?;
+        }
+        let encoding = charset::resolve(body, content_type, extra)?;
+        if encoding == encoding_rs::UTF_8 {
+            let source = std::str::from_utf8(body).map_err(|_| ParseFailure::Utf8)?;
+            Ok(sink::parse(source))
+        } else {
+            let source = encoding
+                .decode_without_bom_handling_and_without_replacement(body)
+                .ok_or(ParseFailure::Encoding)?;
+            Ok(sink::parse(&source))
+        }
     }
 
     /// All elements in DOM order. Template contents are separate fragments and

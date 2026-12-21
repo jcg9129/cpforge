@@ -1,9 +1,11 @@
 //! Site adapters for statement HTML and versioned public REST assets.
 //!
-//! Parse the entire response with [`Document::parse`] before recognizing a page
+//! Parse the entire response with [`Document::parse`] (or its explicit legacy
+//! opt-in for acmp) before recognizing a page
 //! or selecting samples. A missing sample is an adapter pairing decision; an
 //! existing empty sample is a successful zero-byte result.
 
+pub mod acmp;
 mod adapter;
 pub mod aoj;
 mod api;
@@ -52,7 +54,9 @@ pub use sample::canonical_sample;
 pub enum ParseFailure {
     /// The document contains malformed UTF-8, including outside samples.
     Utf8,
-    /// The declared charset is outside the contract's UTF-8 label set.
+    /// An opted-in encoding cannot decode the response without replacement.
+    Encoding,
+    /// The declared charset is outside the adapter's accepted encodings.
     UnsupportedCharset,
     /// Canonical bytes, including the final LF, exceed the decoded body cap.
     SampleTooLarge,
@@ -63,7 +67,7 @@ impl ParseFailure {
     pub const fn class(self) -> &'static str {
         match self {
             Self::UnsupportedCharset => "unsupported",
-            Self::Utf8 | Self::SampleTooLarge => "parser_failure",
+            Self::Utf8 | Self::Encoding | Self::SampleTooLarge => "parser_failure",
         }
     }
 
@@ -71,6 +75,7 @@ impl ParseFailure {
     pub const fn reason(self) -> &'static str {
         match self {
             Self::Utf8 => "utf8",
+            Self::Encoding => "encoding",
             Self::UnsupportedCharset => "charset",
             Self::SampleTooLarge => "too_large_sample",
         }

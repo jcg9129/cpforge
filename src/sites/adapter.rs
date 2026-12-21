@@ -402,6 +402,7 @@ impl Page<'_> {
             Self::Contest(c) if c.identity.starts_with("yukicoder:") => Host::Yukicoder,
             Self::Problem(p) if p.identity.site().as_str() == "dmoj" => Host::Dmoj,
             Self::Problem(p) if p.identity.site().as_str() == "timus" => Host::Timus,
+            Self::Problem(p) if p.identity.site().as_str() == "acmp" => Host::Acmp,
             Self::Problem(p) if p.identity.site().as_str() == "projecteuler" => Host::ProjectEuler,
             Self::Problem(p) if p.identity.site().as_str() == "qoj" => Host::Qoj,
             Self::Problem(p) if p.identity.site().as_str() == "ucup" => Host::Ucup,
@@ -426,6 +427,13 @@ impl Page<'_> {
             Self::Section => "https://cses.fi/problemset/",
         }
     }
+    fn decode(&self, body: &[u8], content_type: Option<&str>) -> Result<Document, ParseFailure> {
+        if self.host() == Host::Acmp {
+            Document::parse_legacy(body, content_type, &[encoding_rs::WINDOWS_1251])
+        } else {
+            Document::parse(body, content_type)
+        }
+    }
     fn recognize(&self, doc: &Document) -> Result<(), Failure> {
         if self.host() == Host::Codeforces {
             return codeforces::recognize(doc, matches!(self, Self::Contest(_)));
@@ -438,6 +446,9 @@ impl Page<'_> {
             return yukicoder::recognize(doc, number);
         }
         if let Self::Problem(p) = self {
+            if self.host() == Host::Acmp {
+                return super::acmp::recognize(doc, p);
+            }
             if self.host() == Host::Tioj {
                 return super::tioj::recognize(doc, p.identity.native());
             }
@@ -552,7 +563,7 @@ impl Policy for Page<'_> {
         let content_type = headers
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok());
-        self.recognize(&Document::parse(bytes, content_type)?)
+        self.recognize(&self.decode(bytes, content_type)?)
     }
 }
 pub(crate) fn provenance(url: &str, response: &Response) -> Result<Provenance, Failure> {
@@ -578,7 +589,7 @@ pub(crate) async fn page(
     let response = http.get(page.host(), page.url(), page, cancel).await?;
     page.redirect(&response.final_url)?;
     Ok((
-        Document::parse(&response.body, response.content_type.as_deref())?,
+        page.decode(&response.body, response.content_type.as_deref())?,
         provenance(page.url(), &response)?,
     ))
 }
@@ -637,6 +648,8 @@ pub async fn fetch_problem(
         projecteuler::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "usaco" {
         usaco::parse(&doc, reference)?
+    } else if reference.identity.site().as_str() == "acmp" {
+        super::acmp::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "timus" {
         timus::parse(&doc, reference)?
     } else if reference.identity.site().as_str() == "tioj" {

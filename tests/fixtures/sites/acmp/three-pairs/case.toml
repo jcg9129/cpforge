@@ -1,0 +1,12 @@
+adapter = "acmp"
+input = "https://acmp.ru/index.asp?main=task&id_task=42"
+selection = "problem"
+expect = {identity = "acmp:42", url = "https://acmp.ru/index.asp?main=task&id_task=42", kind = "batch", limits = {time_ms = 1500, memory_bytes = 33554432}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "2\n40 7 31 5\n", answer = "9\n"}, {input = "13\n", answer = "871\n"}, {input = "21\n", answer = "44\n"}], title = "Сумма маршрутов"}
+
+[[exchange]]
+url = "https://acmp.ru/index.asp?main=task&id_task=42"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html"]]
+body = "body-0.html"
+body_encoding = "identity"

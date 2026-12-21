@@ -1,0 +1,12 @@
+adapter = "acmp"
+input = "https://acmp.ru/index.asp?main=task&id_task=42"
+selection = "problem"
+expect = {identity = "acmp:42", url = "https://acmp.ru/index.asp?main=task&id_task=42", kind = "batch", limits = {time_ms = 1500, memory_bytes = 33554432}, availability = {title = false, kind = true, time_ms = true, memory_bytes = true}, warnings = ["title_unparsed"], samples = [{input = "23 18\n", answer = "41\n"}]}
+
+[[exchange]]
+url = "https://acmp.ru/index.asp?main=task&id_task=42"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html"]]
+body = "body-0.html"
+body_encoding = "identity"

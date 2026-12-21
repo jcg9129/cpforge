@@ -17,6 +17,9 @@ name = "cpf"
 path = "src/main.rs"
 
 [dependencies]
+# 0.8.35 declares MSRV 1.36; (Apache-2.0 OR MIT) AND BSD-3-Clause
+# is covered by about.toml accepted. Only acmp opts in to legacy decoding.
+encoding_rs = "=0.8.35"
 # Published 2025-07-02; MSRV 1.70. Direct HTML5 parsing with cpf's tree sink.
 html5ever = "=0.35.0"
 # Reviewed 2026-12-07: releases precede 2026-11-24; declared MSRVs <= 1.85.

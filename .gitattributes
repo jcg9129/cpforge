@@ -47,3 +47,7 @@ tests/fixtures/sites/ojuz/** -text
 tests/fixtures/sites/tioj/** -text
 tests/fixtures/sites/codechef/** -text
 tests/fixtures/sites/zerojudge/** -text
+
+# acmp legacy response bodies are Windows-1251 and include literal CR bytes.
+tests/fixtures/sites/acmp/** -text
+tests/fixtures/sites/acmp/**/body-*.html binary

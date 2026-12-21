@@ -491,7 +491,6 @@ fn recognised_sites_and_edu_have_no_submit_url() {
         "hdu:1000",
         "poj:1000",
         "vnoj:a",
-        "acmp:1",
         "informatics:1",
         "algotester:1",
         "lightoj:a",
@@ -528,5 +527,16 @@ fn c34_submit_urls_validate_existing_identities() {
     }
     for id in ["tioj:0", "codechef:bad", "zerojudge:123"] {
         assert_eq!(submit_url(id, None), None);
+    }
+}
+
+#[test]
+fn acmp_submit_url_preserves_query_identity() {
+    assert_eq!(
+        submit_url("acmp:42", None).as_deref(),
+        Some("https://acmp.ru/index.asp?main=send&id_task=42")
+    );
+    for identity in ["acmp:0", "acmp:01", "acmp:100000", "acmp:"] {
+        assert!(submit_url(identity, None).is_none());
     }
 }

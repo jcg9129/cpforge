@@ -303,6 +303,7 @@ async fn si_2_06_identity_redirect_policy() {
         Host::Yukicoder,
         Host::Dmoj,
         Host::Timus,
+        Host::Acmp,
         Host::Qoj,
         Host::Ucup,
         Host::Uoj,

@@ -19,7 +19,6 @@ pub(crate) fn no_parser(identity: &RemoteIdentity) -> bool {
             | "hdu"
             | "poj"
             | "vnoj"
-            | "acmp"
             | "informatics"
             | "algotester"
             | "lightoj"
@@ -357,7 +356,7 @@ mod tests {
             no_parser(&p.identity),
             !matches!(
                 p.identity.site().as_str(),
-                "tioj" | "codechef" | "zerojudge"
+                "tioj" | "codechef" | "zerojudge" | "acmp"
             )
         );
     }
@@ -949,7 +948,7 @@ mod tests {
                 let id = RemoteIdentity::parse(&format!("{site}:{native}")).unwrap();
                 assert_eq!(
                     no_parser(&id),
-                    !matches!(site, "tioj" | "codechef" | "zerojudge")
+                    !matches!(site, "tioj" | "codechef" | "zerojudge" | "acmp")
                 );
                 let inverse =
                     crate::workspace::layout::key_identity(id.directory().as_str()).unwrap();

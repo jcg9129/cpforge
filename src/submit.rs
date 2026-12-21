@@ -526,6 +526,12 @@ fn submit_url(identity: &str, url: Option<&str>) -> Option<String> {
             _ => format!("https://zerojudge.tw/Submit?problemid={task}"),
         });
     }
+    if site == "acmp" {
+        crate::names::RemoteIdentity::parse(identity).ok()?;
+        return Some(format!(
+            "https://acmp.ru/index.asp?main=send&id_task={task}"
+        ));
+    }
     if site == "spoj" {
         crate::names::RemoteIdentity::parse(identity).ok()?;
         return Some(format!("https://www.spoj.com/submit/{task}/"));

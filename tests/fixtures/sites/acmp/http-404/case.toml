@@ -1,0 +1,12 @@
+adapter = "acmp"
+input = "https://acmp.ru/index.asp?main=task&id_task=42"
+selection = "problem"
+expect = {failure = "not_found", reason = ""}
+
+[[exchange]]
+url = "https://acmp.ru/index.asp?main=task&id_task=42"
+conditional = false
+status = 404
+headers = [["Content-Type", "text/html"]]
+body = "body-0.html"
+body_encoding = "identity"

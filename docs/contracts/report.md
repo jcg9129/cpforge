@@ -3033,7 +3033,8 @@ began, in selection order (≤ 50, S §5.8.1), or the one problem.
   time?}`; `class` one of `auth_required`, `challenge`, `rate_limited`,
   `not_found`, `not_available`, `unsupported`, `unrecognized`,
   `parser_failure`, `network`, `offline_miss`; `reason` the class's reason
-  where it carries one (`network{…}`, `unrecognized{redirect}`);
+  where it carries one (`network{…}`, `unrecognized{redirect}`,
+  `parser_failure{utf8}`, `parser_failure{encoding}` for strict charset decoding);
   `retry_at` when present (`rate_limited`).
 - `Provenance` (sites §8.1; `null` when no response was obtained): `{url:
   string, final_url: string, fetched_at: time, status: u32, body_sha256:

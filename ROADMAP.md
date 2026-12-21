@@ -56,6 +56,7 @@ Also implemented:
   yukicoder (`yukicoder.me` numbered problems and contests),
   DMOJ (`dmoj.ca` problem HTML, synthetic fixture coverage),
   Timus (`acm.timus.ru` archive problems),
+  acmp (`acmp.ru` numbered problems; strict Windows-1251 HTML and table samples),
   Baekjoon (`acmicpc.net/problem/<n>`, numbered problems and HTML samples),
   SPOJ (`www.spoj.com/problems/<CODE>/`, uppercase codes; synthetic HTML fixtures),
   Eolymp (`eolymp.com/problems/<n>`, Flight JSON and raw sample files),

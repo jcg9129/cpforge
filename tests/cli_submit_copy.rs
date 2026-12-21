@@ -413,6 +413,12 @@ fn human_paths_and_submit_urls_follow_the_problem_identity_and_canonical_url() {
             None,
             Some("https://zerojudge.tw/Submit?problemid=b321"),
         ),
+        (
+            "acmp:42",
+            "acmp-42",
+            None,
+            Some("https://acmp.ru/index.asp?main=send&id_task=42"),
+        ),
         ("local:p", "p", None, None),
     ] {
         let f = Fixture::new("sources=['main.cpp']\n");
