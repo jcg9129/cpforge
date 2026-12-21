@@ -5,7 +5,7 @@ resolver = "3"
 [package]
 license = "MIT OR Apache-2.0"
 name = "cpforge"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 publish = false
