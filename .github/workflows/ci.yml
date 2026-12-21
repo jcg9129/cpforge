@@ -160,32 +160,6 @@ jobs:
           else
             "$test_binary" --exact trash::real_macos_trash_uses_nsfilemanager_with_an_empty_path --ignored --nocapture
           fi
-      - run: cargo test --workspace --lib --all-features --locked --no-run
-        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
-      - name: Record the full batch stress plateau
-        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
-        timeout-minutes: 10
-        run: cargo test --workspace --lib --all-features --locked st_l06_batch_plateau -- --ignored --test-threads=1 --nocapture
-      - name: Record the stress plateau with saved failures
-        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
-        timeout-minutes: 10
-        run: cargo test --workspace --lib --all-features --locked st_l08_failure_plateau -- --ignored --test-threads=1 --nocapture
-      - name: Record the full stress event lifecycle
-        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
-        timeout-minutes: 10
-        run: cargo test --workspace --lib --all-features --locked st_l16_engine_events -- --ignored --test-threads=1 --nocapture
-      - name: Record stalled stress delivery and warnings
-        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
-        timeout-minutes: 25
-        run: cargo test --workspace --lib --all-features --locked r_s0 -- --ignored --test-threads=1 --nocapture
-      - name: Record the real batch stress plateau
-        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
-        timeout-minutes: 15
-        run: cargo test --workspace --lib --all-features --locked st_r16_real_batch -- --ignored --test-threads=1 --nocapture
-      - name: Record real stress results with blocked stderr
-        if: runner.os == 'macOS' && matrix.lane == 'mac-rest'
-        timeout-minutes: 15
-        run: cargo test --workspace --lib --all-features --locked st_r17_real_stress -- --ignored --test-threads=1 --nocapture
       - uses: dtolnay/rust-toolchain@1.88
         if: runner.os == 'macOS' && matrix.lane == 'default'
         with:
@@ -388,7 +362,11 @@ jobs:
   # whole-process samples are exact. ST-L22 runs weekly (plateau.yml).
   stress-lifecycle:
     timeout-minutes: 60
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]  # job execution is refused on Windows
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
