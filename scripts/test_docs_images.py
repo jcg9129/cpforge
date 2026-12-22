@@ -306,9 +306,14 @@ class BookTests(unittest.TestCase):
                     elif args == ('fetch', 'https://cses.fi/problemset/task/1'):
                         images.write(cwd, 'problems/cses/1/problem.toml', metadata)
 
+                env = {'XDG_CONFIG_HOME': str(root / 'config')}
                 with patch.object(images, 'run', side_effect=create_records) as run:
-                    work = images.setup(recipe, root, Path('cpf'), {})
+                    work = images.setup(recipe, root, Path('cpf'), env)
                 self.assertEqual((work / 'cpforge.toml').read_text(), 'schema = 1\n')
+                # The guide's one-time user setting, not a per-problem edit.
+                self.assertEqual((root / 'config/cpforge/config.toml').read_text(),
+                                 'schema = 1\ndefault_language = "cpp"\n')
+                self.assertEqual((work / 'problems/cses/1/problem.toml').read_text(), metadata)
                 problem = work / 'problems/cses/1'
                 self.assertTrue((problem / 'problem.toml').read_text().startswith(metadata))
                 self.assertEqual((problem / 'main.cpp').read_text(), source)
