@@ -1,7 +1,6 @@
 # Find reference material
 
-Look up a flag before you use it. Ask the installed binary for its current
-commands, then ask a subcommand for help:
+Look up a flag with the installed binary's help:
 
 ```sh
 cpf --help

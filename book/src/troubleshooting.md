@@ -1,7 +1,6 @@
 # Troubleshoot a problem
 
-Find why a command refuses before you change your solution. For example,
-run `status` in an empty directory outside a workspace:
+Diagnose a workspace error by running `status` in an empty directory:
 
 ```sh
 cpf status
@@ -9,7 +8,7 @@ cpf status
 
 ![A workspace error outside a workspace](images/generated/troubleshoot.svg)
 
-This is a workspace error, not a verdict. Move to your workspace or initialise
+Move to your workspace or initialise
 an existing directory with `cpf init`. If selection is missing, use
 `cpf ls` and `cpf switch sum` for an existing problem. `cpf current --path`
 shows which directory you select.
@@ -33,7 +32,7 @@ needs `default_language` or the problem's `[config] language`.
 | `WA` after a successful build | Inspect expected and received output in `cpf ui`. Add the failing input as a test. |
 | Build fails or a compiler is missing | Read compiler stderr. Install the toolchain named in the effective language. |
 | An explicit memory or CPU limit refuses | Read `doctor`. Choose a mechanism your OS supports. |
-| `offline_miss` | Fetch online later, or use a supported synthetic/saved page with `--from-html`. |
+| `offline_miss` | Fetch online later, or use [saved HTML](fetching.md#sites-that-block-automated-requests). |
 | `challenge` or `auth_required` | Open the problem in your browser and use [saved HTML](fetching.md). |
 | `unrecognized` or `parser_failure` | Check the URL, saved page and supported adapter. Site markup may have changed. |
 | Refetch reports a conflict | Inspect local sample edits and revisions. User tests remain separate. |
@@ -65,22 +64,16 @@ On Unix, your shell normally shows 130 for Ctrl-C and 143 for SIGTERM.
 Read the [exit-status reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#exit-statuses)
 for precedence and command-specific details.
 
-**Does passing samples mean accepted?** No. Samples check only those inputs.
-Add edge cases and stress against a trusted brute solution.
+Keep these limits in mind when interpreting results:
 
-**Are timings and resource measurements the same as the judge?** No. Local
-load, host controls and measurement scope differ. macOS samples memory and
-can miss spikes. CPU limits there are unavailable; pids limits are Linux-only.
+| Limit | What to do |
+|---|---|
+| Samples cover only their inputs. | Add edge cases and stress against a trusted brute solution. |
+| Local measurements differ from a judge's. | Account for host load and controls. macOS samples memory and can miss spikes; it has no CPU limits. Pids limits are Linux-only. |
+| Processes can escape containment. | Treat cleanup confirmation as an observation. Run code you trust. |
+| Interactive playback covers a recorded dialogue. | Test against the interactor too. Matching a recording does not prove correctness. |
+| Cache keys omit external headers, libraries and some host state. | Bypass or clear the cache after external changes, or change its salt. |
 
-**Is cleanup a sandbox guarantee?** No. Processes can escape containment.
-Cleanup confirmation records an observation, not proof that nothing survives.
-
-**Does playback prove an interactive solution is correct?** No. It is a
-heuristic over a recorded dialogue, not the interactor's full behavior.
-
-**Can cached builds miss a toolchain change?** Yes. External headers,
-libraries, backends and host state are not all captured. Bypass or clear the
-cache, or change its salt. The relay performance target and minimum platform
-versions are not fully verified. See all
-[known caveats](https://github.com/jcg9129/cpforge/blob/main/ROADMAP.md#known-caveats).
-Use the [reference links](reference.md) for the exact contract you need.
+The relay performance target and minimum platform versions are not fully
+verified. See the [known caveats](https://github.com/jcg9129/cpforge/blob/main/ROADMAP.md#known-caveats)
+and use the [reference links](reference.md) for the contract you need.

@@ -2,8 +2,8 @@
 
 Find where a fast solution differs from a small reference solution. Start a
 separate local `sum` batch problem with Python, as in [testing](testing.md).
-Put the subtraction bug from quick start in `main.py` and the correct addition
-solution in `brute.py`. Write this generator in `gen.py`:
+Use the Python addition solution from [testing](testing.md) in `brute.py`.
+Copy it to `main.py` and change `a + b` to `a - b`. Write this generator in `gen.py`:
 
 ```python
 import sys
@@ -61,9 +61,17 @@ preserved programs on a compatible host.
 Shrinking changes the declared size and reruns the generator and judge. It
 does not delete arbitrary input bytes. It seeks the same failure category;
 that can be a different bug. A size range and `{size}` in the generator's
-arguments are required. `--shrink-attempts` and `--shrink-time` bound the work.
-`--iterations` and `--time` bound the search; `--keep-going` searches after a
-failure, subject to the saved-failure cap.
+arguments are required.
+
+| Option | Effect |
+|---|---|
+| `--seed N` | Start with a reproducible seed. |
+| `--iterations N` | Bound search iterations. |
+| `--time DURATION` | Bound search time. |
+| `--shrink` | Try smaller declared sizes after a failure. |
+| `--shrink-attempts N` | Bound shrinking attempts. |
+| `--shrink-time DURATION` | Bound shrinking time. |
+| `--keep-going` | Search after a failure, up to the saved-failure cap. |
 
 For interactive stress, use a brute solution and `answer = "none"`; transcripts
 are evidence, not outputs to compare. See the

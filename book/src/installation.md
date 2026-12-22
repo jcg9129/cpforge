@@ -1,13 +1,8 @@
 # Install cpf
 
-Install the archive for your operating system and CPU. Open the
-[releases page](https://github.com/jcg9129/cpforge/releases) and choose a
-published release. Download its `.tar.gz` and matching `.tar.gz.sha256` file.
-If there is no published release, build from source below.
-
-For example, for version `v0.4.0` on x86-64 Linux, run these commands in the
-directory containing the two downloaded files. Use the version you download
-in both file names:
+Download your OS and CPU's `.tar.gz` archive and matching `.tar.gz.sha256`
+from the [releases page](https://github.com/jcg9129/cpforge/releases), then
+verify and install them:
 
 ```sh
 sha256sum -c cpf-v0.4.0-x86_64-unknown-linux-gnu.tar.gz.sha256
@@ -19,6 +14,10 @@ cpf --version
 ```
 
 ![cpf prints its version](images/generated/version.svg)
+
+These commands use version `v0.4.0` on x86-64 Linux as an example. Run them
+in the download directory and change both file names to your release.
+If no release is published, build from source below.
 
 On macOS use `shasum -a 256 -c` in place of `sha256sum -c`. Choose
 `aarch64-apple-darwin` for Apple silicon or `x86_64-apple-darwin` for Intel.
@@ -43,7 +42,6 @@ cargo build --release --locked --bin cpf
 ./target/release/cpf --version
 ```
 
-This prints the same version shown above when you build the matching code.
 Copy `target/release/cpf` to a directory on your PATH. The default build
 includes `cpf ui`. The CLI has no shell-completion command at present.
 Use `cpf --help` or a subcommand's `--help` to see its flags.

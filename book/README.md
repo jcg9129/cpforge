@@ -17,9 +17,11 @@ python3 -B scripts/docs_links.py book/book
 
 Run with `--check` to regenerate into a temporary directory and compare bytes
 with committed SVGs. `--only quick-wrong ui-problem` selects capture ids.
-Regeneration does not read your HOME or configuration. Demo files use a short anonymous directory under `/tmp`; check output uses
-a temporary directory under the repo. Both are removed after a failed capture. No browser,
-external font, image library or network access is needed by the generator.
+Regeneration does not read your HOME or configuration. Demo files use a short
+anonymous directory under `/tmp`; check output uses a temporary directory
+under the repo. Demo directories are removed after each capture; check output
+is removed after the run, including failures. No browser, external font, image
+library or network access is needed by the generator.
 
 `book/captures.toml` declares the id, terminal size, cwd, setup recipe, command,
 expected exit or ordered key/wait steps. The Python recipes create each fresh
@@ -27,15 +29,34 @@ workspace with real `init`, `add`, `switch`, `fetch` and `test register` calls.
 Sources are generated sum, checker, validator, interactor and stress examples.
 Every UI capture enters through the real `cpf ui`; no UI model is fabricated.
 Each key step waits for visible text, then a quiet screen, with a timeout.
-The Live capture has a short slow solution and snapshots during execution.
+The quick start uses the built-in C++ profile. Fetched problems have no
+language selection by default, so its recipe mirrors the guide's small
+`problem.toml` language edit. Local examples use `add --language python`.
+Recipes preserve the workspace config created by `init`; stress recipes append
+their generator profile. The Live capture snapshots a slow solution during execution.
 
-The only fetched content is `tests/fixtures/sites/cses/ordinary/body-0.html`,
-a public synthetic fixture, passed through `--from-html`. No private bundle
-or real-site page is read. An empty `CPF_HTTP_REPLAY` refuses accidental HTTP
-requests when built with `http-test-hooks`. This hook does not add output to
-the saved-page success path; no hook diagnostics belong in an image. If a
-future hook changes visible output, stop using it for that capture and use a
-release build with saved HTML. The CI build includes the default `ui` feature.
+Fetch captures use the `http-test-hooks` build and `CPF_HTTP_REPLAY`.
+The replay files are generated from these public synthetic `case.toml` files
+and their declared response bodies under `tests/fixtures/sites/`:
+
+- `cses/ordinary`: the quick start and single-problem fetch.
+- `cses/contest-list` followed by `cses/contest-task`: contest fetch with `--only A`.
+
+The replay environment is invisible; commands and image titles contain the
+plain CLI command. Each fetch invocation consumes exactly those exchanges.
+Other captures get an empty replay that refuses accidental HTTP requests.
+Only `fetch-from-html` copies the ordinary case's body to `saved.html` and
+uses `--from-html`. No private bundle or real-site page is read. The CI build
+includes the default `ui` feature.
+
+## Capture sizes
+
+All command-output captures use 100 columns. Their declared line count is a
+PTY capacity; the renderer trims empty bottom rows to a fixed minimum of
+three lines. Visible styled spaces are retained. UI captures keep their full
+32 rows and use 100 columns, the threshold for side-by-side panes. No current
+screen needs 120 columns; document a specific screen and reason here before
+adding an exception.
 
 The environment is constructed from an allowlist. TERM is xterm-256color,
 COLORTERM truecolor, TZ UTC, locale C.UTF-8, and HOME/XDG/TMPDIR point inside

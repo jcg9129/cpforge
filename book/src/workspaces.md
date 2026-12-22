@@ -28,7 +28,6 @@ problems/local/sum/tests.toml
 problems/cses/1/problem.toml
 contests/
 .cpforge/
-active -> problems/local/sum
 ```
 
 `problem.toml` records identity and metadata under `[problem]`. Its `[config]`
@@ -43,8 +42,9 @@ The older `flat` layout puts the same problems at `problems/sum/` and
 use `cpf layout flat --apply` to migrate. Use `site` to move back. Do not
 move problem directories or edit `.cpforge/layout.toml` yourself.
 
-With `[workspace] active = "active"`, `switch` updates a relative editing
-link. Your editor can keep `active/main.py` open while you switch problems.
+To keep one editing path, set `[workspace] active = "active"` in
+`cpforge.toml`. Then `switch` updates a relative link. Your editor can keep
+`active/main.py` open while you switch problems.
 A real file at `active` is preserved with a warning. Windows does not create
 active links yet. `cpf current --path` gives the real path on every platform.
 

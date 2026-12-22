@@ -1,7 +1,6 @@
 # Organise your work
 
-Find the problems you want to practise next. In the local sum example, add a
-tag and a workflow status:
+Tag the local sum problem and set its workflow status:
 
 ```sh
 cpf tag . practice
@@ -12,8 +11,9 @@ cpf ls --tag practice
 ![The tagged problem appears in the filtered list](images/generated/organise.svg)
 
 `.` selects the current problem. Tags are labels you choose; `mark` uses the
-configured workflow vocabulary. Defaults include `new`, `in-progress`, `solved` and `skipped`. Use `cpf untag . practice` to remove a tag. `cpf search sum` searches
-metadata and notes. `cpf notes --path` locates notes; `cpf notes` creates them
+configured workflow vocabulary: `new`, `in-progress`, `solved` and `skipped`
+by default. Use `cpf untag . practice` to remove a tag. `cpf search sum`
+searches metadata and notes. `cpf notes --path` locates notes; `cpf notes` creates them
 when absent. Filters also cover site, contest, status and dates.
 
 Group local problems in a contest with `cpf add other --contest warmup

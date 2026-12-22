@@ -1,69 +1,120 @@
 # Fetch problems
 
-Bring a problem's samples into your workspace. For an online problem, pass
-its URL. For a site that blocks automated requests, save the page yourself:
+Fetch a problem's samples into your workspace:
 
-1. Open the problem in your browser. Complete any challenge there.
+```sh
+cpf fetch https://cses.fi/problemset/task/1
+```
+
+![A problem fetched by URL](images/generated/fetch.svg)
+
+## What was created
+
+The problem lives in `problems/cses/1/` with the default site layout.
+`problem.toml` records its URL, title and published limits. The `tests/`
+directory holds samples; `tests.toml` registers them in the test catalog.
+Read the statement in your browser, then use `cpf switch cses:1` to select it.
+Write your solution before running [the tests](testing.md).
+
+## Contests and selection
+
+Fetch a contest URL and select a task label:
+
+```sh
+cpf fetch https://cses.fi/510/list/ --only A
+```
+
+![One selected contest task is fetched](images/generated/fetch-contest.svg)
+
+cpf creates a contest record containing the committed members. Use
+`cpf switch cses-510/A` to select the fetched task. Contest fetching can
+partly succeed; read each result before retrying.
+
+| Option | Effect |
+|---|---|
+| `--only LABEL` | Fetch that contest label; repeat to select more tasks. |
+| `--all-in-section` | Fetch the CSES problemset section containing a task URL. |
+
+Other supported contests work the same way, for example
+`cpf fetch https://atcoder.jp/contests/abc400 --only A --only B`.
+
+## Refetch and revisions
+
+Refetch the selected problem and inspect its fetch history:
+
+```sh
+cpf fetch .
+cpf fetch --history
+```
+
+New samples create revisions. User tests remain. Edited local samples can
+conflict with an update; inspect the reported revisions before resolving them.
+Use `--disable-removed` to disable samples missing from the latest fetch.
+
+## Placeholders
+
+Allow a problem record even when a supported fetch fails:
+
+```sh
+cpf fetch https://cses.fi/problemset/task/1 --offline --create-on-failure
+```
+
+With an empty cache, this creates a placeholder without samples. Exit 9 means
+partial work: the record exists, but the fetch failed. A terminal prompt can
+also ask for approval. Add tests yourself and refetch later.
+`--create-on-failure` cannot be combined with `--from-html`.
+
+## Offline and the HTTP cache
+
+Reparse cached pages without making requests:
+
+```sh
+cpf fetch . --offline
+```
+
+An empty cache gives `offline_miss`. The disposable HTTP cache lives under
+`.cpforge/cache/http/`. Fetch online to populate it; saved HTML does not do so.
+
+## Cooldowns and challenges
+
+Online requests observe per-host spacing, retry budgets and shared cooldowns.
+For `challenge`, `rate_limited` or a retry time, wait as directed or save the
+page in your browser. Repeated retries do not bypass a cooldown.
+Do not put passwords or session cookies in URLs or configuration.
+
+## Sites that block automated requests
+
+Save a problem page in your browser when the site blocks automated requests:
+
+1. Open the problem and complete any challenge.
 2. Choose **Save as → Web page, HTML only**. Save it as `saved.html`.
 3. Check that the file contains the statement and samples, not a login page.
-4. Pass the original problem URL and the saved file to cpf.
-
-Try the synthetic page from [quick start](quick-start.md):
+4. Pass the original problem URL with the saved file:
 
 ```sh
 cpf fetch https://cses.fi/problemset/task/1 --from-html saved.html
 ```
 
-![Samples parsed from a saved synthetic page](images/generated/fetch.svg)
+![Samples parsed from a saved demo page](images/generated/fetch-from-html.svg)
 
-You see that cpf parsed a saved page. This path sends no HTTP request and
-uses no HTTP cache, permit or cooldown. It publishes the same problem records
-and samples as a normal fetch. For your own online task, for example, use
-`cpf fetch https://cses.fi/problemset/task/1068` without `--from-html`.
-Read the statement in your browser before you write a solution.
+cpf publishes the problem and samples without an HTTP request. This path
+uses no HTTP cache, permit or cooldown. Supply one problem and one page.
+A saved challenge or login page still fails. Browser saving can change
+markup; `unrecognized` means required structure is missing.
 
 Saved pages work for AtCoder, CSES, Codeforces public/gym, Kattis, yukicoder,
 DMOJ, Timus, acmp, Project Euler, USACO, Luogu, Baekjoon, SPOJ and TIOJ.
-Other adapters refuse `--from-html`. Supply one problem and one page.
-A saved challenge or login page still fails. Browser saving can change
-markup; `unrecognized` means cpf cannot find the required structure.
+Other adapters refuse `--from-html`.
 
-The table is generated from the CLI's site registry and public synthetic
-parser cases. These examples show accepted URL forms; they make no requests
-when the book builds. See the
+Next, [test the samples](testing.md). The
+[fetch reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#fetching-problems)
+covers revisions, failure classes and cache behavior.
+
+## Supported sites
+
+This table comes from the CLI registry and public synthetic parser cases.
+The URL examples make no requests when the book builds. See the
 [sites contract](https://github.com/jcg9129/cpforge/blob/main/docs/contracts/sites.md)
-for all aliases and supported id forms.
+for aliases and supported id forms.
 
 {{#include sites-table.md}}
-
-For a contest, use its contest URL. Limit the selection with labels, for
-example `cpf fetch https://atcoder.jp/contests/abc400 --only A --only B`.
-You get a contest record containing the committed members. Use its
-`<contest>/<label>` reference with `switch`. Contest fetching can partly
-succeed; read every result before you retry. CSES also supports problemset
-sections; their bulk selection needs `--all-in-section`.
-
-To refetch the selected problem, use `cpf fetch .`. Use `cpf fetch --history`
-to inspect its fetch history. New samples create revisions; user tests remain.
-Edited local samples can conflict with the update. Read the reported revision
-and conflict details before you resolve them. Use `--disable-removed` only
-when you want samples missing from a refetch disabled in the catalog.
-
-If a supported fetch fails, `--create-on-failure` authorises a placeholder.
-For example, `cpf fetch https://cses.fi/problemset/task/1068 --offline
---create-on-failure` can create one when the cache is empty. A terminal prompt
-can also ask for approval. Exit 9 means partial work: the placeholder exists,
-but no successful fetch happened. Add tests yourself and refetch later.
-This flag cannot be combined with `--from-html`.
-
-`--offline` reparses cached responses without network access. A saved page
-does not populate that HTTP cache. An empty cache gives `offline_miss`.
-The HTTP cache lives under `.cpforge/cache/http/`; it is disposable.
-Online requests observe per-host spacing, retry budgets and shared cooldowns.
-If you see `challenge`, `rate_limited` or a retry time, wait as directed or
-use the browser-save path. Repeated retries do not bypass a cooldown.
-Do not put passwords or session cookies in URLs or configuration.
-
-Next, [test the fetched samples](testing.md). The
-[fetch command reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#fetching-problems)
-explains revisions, failure classes and cache behavior in detail.

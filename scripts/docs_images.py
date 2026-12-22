@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Generate guide SVGs from real cpf PTYs. Python 3.11+, pyte (see requirements).
 
-No network transport is used: fetch captures read the public synthetic CSES
-fixture with --from-html. See book/README.md for capture and substitution rules.
+No network transport is used: fetch captures replay public synthetic CSES
+fixtures. See book/README.md for capture and substitution rules.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import copy
 import errno
 import fcntl
 import html
+import json
 import os
 from pathlib import Path
 import pty
@@ -32,6 +33,13 @@ import pyte
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "book/captures.toml"
 OUTPUT = ROOT / "book/src/images/generated"
+FIXTURES = ROOT / "tests/fixtures/sites"
+PROBLEM_CASE = "cses/ordinary"
+REPLAY_CASES = {
+    "problem": (PROBLEM_CASE,),
+    "contest": ("cses/contest-list", "cses/contest-task"),
+}
+MIN_OUTPUT_LINES = 3
 # This is the complete substitution allowlist. No generic hex/number/path rule.
 # Group ``value`` is the volatile part; context is never replaced.
 DURATION = r"[0-9]+(?:\.[0-9]+)?(?:m [0-9]{2})? ?(?:ms|µs|μs|us|s)"
@@ -130,20 +138,28 @@ def normalise_cells(cells, replacements=(), metrics=True, job_ids=()):
     return cells
 
 
-def render(screen, title, *, metrics=True, replacements=(), job_ids=()) -> str:
+def render(screen, title, *, metrics=True, replacements=(), job_ids=(), trim=False) -> str:
     """Render cells, including styled spaces; no fonts, JS or linked resources."""
     cell_w, cell_h, margin, bar = 9, 19, 16, 38
+    rows = [normalise_cells([screen.buffer[y][x] for x in range(screen.columns)],
+                            replacements, metrics=metrics, job_ids=job_ids)
+            for y in range(screen.lines)]
+    if trim:
+        # Styled spaces can be visible. Only discard genuinely empty bottom rows.
+        while len(rows) > MIN_OUTPUT_LINES and all(
+                cell.data in ("", " ") and not cell.underscore
+                and colour(cell.fg if cell.reverse else cell.bg, FG if cell.reverse else BG) == BG
+                for cell in rows[-1]):
+            rows.pop()
     width = screen.columns * cell_w + 2 * margin
-    height = screen.lines * cell_h + 2 * margin + bar
+    height = len(rows) * cell_h + 2 * margin + bar
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="title">',
            f'<title id="title">{html.escape(title)}</title>',
            f'<rect width="{width}" height="{height}" rx="10" fill="{BG}"/>',
            f'<path d="M0 38H{width}" stroke="#5c6370"/>',
            '<g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="14">',
            f'<text x="16" y="25" fill="{FG}">{html.escape(title)}</text>']
-    for y in range(screen.lines):
-        cells = [screen.buffer[y][x] for x in range(screen.columns)]
-        cells = normalise_cells(cells, replacements, metrics=metrics, job_ids=job_ids)
+    for y, cells in enumerate(rows):
         backgrounds, foregrounds = [], []
         for x, cell in enumerate(cells):
             fg, bg = colour(cell.fg, FG), colour(cell.bg, BG)
@@ -250,13 +266,36 @@ class Terminal:
 
 GOOD = "a, b = map(int, input().split())\nprint(a + b)\n"
 BAD = GOOD.replace("a + b", "a - b")
-WORKSPACE = '''schema = 1
-default_language = "python"
-[workspace]
-active = "active"
-[run]
-deadline_s = "10s"
-'''
+CPP_GOOD = """#include <iostream>
+
+int main() {
+    long long a, b;
+    std::cin >> a >> b;
+    std::cout << a + b << '\\n';
+}
+"""
+CPP_BAD = CPP_GOOD.replace("a + b", "a - b")
+
+
+def fixture_case(relative):
+    directory = FIXTURES / relative
+    return directory, tomllib.loads((directory / "case.toml").read_text())
+
+
+def replay_exchanges(kind):
+    """Translate only the allowlisted synthetic cases to the HTTP hook format."""
+    exchanges = []
+    for relative in REPLAY_CASES[kind]:
+        directory, case = fixture_case(relative)
+        for exchange in case["exchange"]:
+            if exchange["body_encoding"] != "identity":
+                raise ValueError(f"docs replay requires identity encoding: {relative}")
+            wire = {key: exchange[key] for key in
+                    ("method", "request_body", "request_language", "url", "conditional", "status", "headers")
+                    if key in exchange}
+            wire["body_bytes"] = list((directory / exchange["body"]).read_bytes())
+            exchanges.append(wire)
+    return exchanges
 
 
 def write(base, relative, value):
@@ -273,21 +312,28 @@ def run(cpf, env, cwd, *args, expected=0):
 
 
 def setup(recipe, root, cpf, env):
-    """Each capture gets a fresh workspace. Never read user config or fixtures."""
+    """Each capture gets a fresh workspace; only public synthetic pages are read."""
     work = root / "demo"
     work.mkdir()
-    fixture = ROOT / "tests/fixtures/sites/cses/ordinary/body-0.html"
-    shutil.copyfile(fixture, work / "saved.html")
     if recipe == "empty":
         return work
     run(cpf, env, work, "init")
-    write(work, "cpforge.toml", WORKSPACE)
+    if recipe == "saved-html":
+        directory, case = fixture_case(PROBLEM_CASE)
+        shutil.copyfile(directory / case["exchange"][0]["body"], work / "saved.html")
+        return work
     if recipe == "init":
         return work
     if recipe.startswith("quick"):
-        run(cpf, env, work, "fetch", "https://cses.fi/problemset/task/1", "--from-html", "saved.html")
+        # The guide's one-time user setting: C++ for every problem without its own language.
+        config = Path(env["XDG_CONFIG_HOME"]) / "cpforge"
+        config.mkdir(parents=True, exist_ok=True)
+        write(config, "config.toml", 'schema = 1\ndefault_language = "cpp"\n')
+        run(cpf, env, work, "fetch", "https://cses.fi/problemset/task/1")
         run(cpf, env, work, "switch", "cses:1")
         problem = work / "problems/cses/1"
+        write(problem, "main.cpp", CPP_BAD if recipe == "quick-bad" else CPP_GOOD)
+        return work
     else:
         run(cpf, env, work, "add", "sum", "--language", "python")
         run(cpf, env, work, "switch", "sum")
@@ -295,7 +341,7 @@ def setup(recipe, root, cpf, env):
         write(problem, "input.txt", "1 2\n")
         write(problem, "answer.txt", "3\n")
         run(cpf, env, problem, "test", "register", "input.txt", "--answer", "answer.txt", "--id", "small")
-    write(problem, "main.py", BAD if recipe in ("quick-bad", "stress", "ui") else GOOD)
+    write(problem, "main.py", BAD if recipe in ("stress", "ui") else GOOD)
     if recipe == "checker":
         with (problem / "problem.toml").open("a") as file:
             file.write('''\n[check]
@@ -386,9 +432,10 @@ def generate(item, cpf, destination):
                "TZ": "UTC", "TERM": "xterm-256color", "COLORTERM": "truecolor",
                "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
                "COLUMNS": str(item["columns"]), "LINES": str(item["lines"]),
-               # Empty replay refuses any accidental HTTP request in a hooks build.
-               "CPF_HTTP_REPLAY": str(root / "empty-replay.json")}
-        write(root, "empty-replay.json", '[]')
+               # The hooks build refuses requests beyond this exact replay.
+               "CPF_HTTP_REPLAY": str(root / "replay.json")}
+        exchanges = replay_exchanges(item["replay"]) if "replay" in item else []
+        write(root, "replay.json", json.dumps(exchanges))
         work = setup(item["setup"], root, cpf, env)
         command = item["command"]
         terminal = Terminal(command, work / item.get("cwd", "."), env, item["columns"], item["lines"])
@@ -410,6 +457,7 @@ def generate(item, cpf, destination):
             destination.write_text(render(screen, item.get("title", command),
                                           replacements=[(str(root), "/demo")],
                                           job_ids=job_ids,
+                                          trim=not bool(item.get("steps")),
                                           metrics=item.get("metrics", True)), encoding="utf-8")
         finally:
             terminal.close(ui=bool(item.get("steps")))

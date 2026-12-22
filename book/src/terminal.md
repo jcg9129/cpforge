@@ -1,7 +1,6 @@
 # Use the terminal interface
 
-Inspect a problem and its results without leaving the terminal. Use a
-workspace with the local `sum` example and a completed test run:
+Inspect the local `sum` problem and a completed test run in the terminal:
 
 ```sh
 cpf ui --ascii
@@ -9,12 +8,20 @@ cpf ui --ascii
 
 ![Workspace screen](images/generated/ui-workspace.svg)
 
-The Workspace screen lists problems, status, tags and the last verdict.
-These images use `--ascii` for plain borders; `cpf ui` also supports Unicode.
-Use a terminal at least 80 columns wide. At 100 columns, panes sit side by
-side. Click a row or use `j`/`k` and the arrow keys. `/` filters names and tags.
-`e` opens your editor. `r` refreshes. `W` toggles watch; `A` chooses whether a
-change cancels a running watch job. `q` quits; `?` shows the current keys.
+The Workspace screen lists problems and their latest results. `--ascii`
+selects plain borders; `cpf ui` also supports Unicode. Use at least 80
+columns; panes sit side by side at 100 columns.
+
+| Key | Action |
+|---|---|
+| `j` / `k`, Up / Down | Move between rows; clicking also selects a row. |
+| `/` | Filter names and tags. |
+| `e` | Open the editor. |
+| `r` | Refresh. |
+| `W` | Toggle watch. |
+| `A` | Choose whether a change cancels a running watch job. |
+| `?` | Show keys for the current screen. |
+| `q` | Quit. |
 
 ## Inspect a test
 
@@ -22,20 +29,32 @@ Press Enter on a problem:
 
 ![Problem screen](images/generated/ui-problem.svg)
 
-The Problem screen shows test verdicts and details. Tab changes pane focus.
-`[` and `]` choose Diff, Input, Stderr and Checker tabs. `h`/`l` scroll
-horizontally; `0` resets that scroll. `d` changes diff mode; `w` shows
-whitespace. The source file can differ from the last run; `*` marks changes.
+The Problem screen pairs verdicts with test details. `*` marks source changes
+since the last run.
 
-Press `t` to test all enabled cases, Enter to run the selected case, or `T`
-to run failed cases. While a deliberately slow sum solution runs, you see:
+| Key | Action |
+|---|---|
+| Tab | Change pane focus. |
+| `[` / `]` | Choose Diff, Input, Stderr or Checker tabs. |
+| `h` / `l` | Scroll horizontally. |
+| `0` | Reset horizontal scroll. |
+| `d` | Change diff mode. |
+| `w` | Show whitespace. |
+| `t` | Test all enabled cases. |
+| Enter | Run the selected case. |
+| `T` | Run failed cases. |
+| `R` | Rerun eligible failed interactive sessions. |
+| `s` | Prepare a source copy. |
+| `u` | Prepare and test a stage submission, when configured. |
+| Esc | Return to Workspace. |
+
+Press `t` to start a test run:
 
 ![Live test screen](images/generated/ui-live.svg)
 
-The Live screen shows queued and running work. Ctrl-C or `x` cancels;
-repeat to kill. After completion you return to Problem. `R` reruns eligible
-failed interactive sessions. `s` prepares a source copy. `u` prepares and
-tests a stage submission when you configure stage mode. Esc returns.
+Live shows queued and running work. This capture uses a slow sum solution.
+After completion, cpf returns to Problem. Ctrl-C or `x` cancels the run;
+repeat to kill it.
 
 ## Compare runs
 
@@ -43,56 +62,77 @@ Press `H` from Workspace or Problem:
 
 ![History screen](images/generated/ui-history.svg)
 
-History lists retained jobs. Enter opens a historical result; it stays read
-only. `c` marks a job and `C` compares marked jobs or the previous job:
+History lists retained jobs. Mark a job with `c`, then compare with `C`:
 
 ![Comparison screen](images/generated/ui-comparison.svg)
 
-The comparison groups changed, fixed and still-failing results. Enter opens
-the selected test's historical diff. Esc returns to History. Pruned captures
-show `not retained` rather than current file contents.
+The comparison groups changed, fixed and still-failing results. Pruned
+captures show `not retained`.
+
+| Key | Action |
+|---|---|
+| Enter in History | Open a historical result, which is read only. |
+| `c` in History | Mark a job. |
+| `C` in History | Compare marked jobs or compare with the previous job. |
+| Enter in Comparison | Open the selected test's historical diff. |
+| Esc | Return to the previous screen. |
 
 ## Run a command or fill a form
 
-Press `:` or Ctrl-P:
+Press `:` or Ctrl-P to enter a CLI command without the `cpf` prefix:
 
 ![Command palette](images/generated/ui-palette.svg)
 
-Type a CLI command without the `cpf` prefix. Tab completes from clap.
-Up/Down selects a completion; Ctrl-Up/Down recalls history. The palette
-parses quotes and arguments; it does not run a shell. Enter runs or reviews
-the command. For example, `status` opens a captured result:
+The palette parses quotes and arguments. It does not run a shell.
+
+| Key | Action |
+|---|---|
+| Tab | Complete from clap's command definitions. |
+| Up / Down | Select a completion. |
+| Ctrl-Up / Ctrl-Down | Recall command history. |
+| Enter | Run or review the command. |
+| Ctrl-F | Open a guided form for the command. |
+
+Type `status` and press Enter:
 
 ![Command result screen](images/generated/ui-result.svg)
 
-Use PageUp/PageDown to scroll output; Esc returns. Type `test` in the palette
-and press Ctrl-F to open its form:
+The result retains command output. PageUp / PageDown scrolls it; Esc returns.
+
+Type `test` in the palette and press Ctrl-F:
 
 ![Guided test form](images/generated/ui-form.svg)
 
-Tab or Up/Down moves fields. Space toggles flags; Left/Right selects choices.
-Enter reviews the final argv; a second Enter runs it. Forms validate values
-with the same parser as the CLI. Esc leaves review or closes the form.
+Forms use the same value parser as the CLI.
 
-On Workspace, `F` opens the fetch form:
+| Key | Action |
+|---|---|
+| Tab, Up / Down | Move between fields. |
+| Space | Toggle a flag. |
+| Left / Right | Select a choice. |
+| Enter | Review the final arguments; press again to run. |
+| Esc | Leave review or close the form. |
+
+On Workspace, press `F`:
 
 ![Fetch form](images/generated/ui-fetch.svg)
 
-Enter a problem or contest URL and choose the selection flags you need.
-For saved HTML, use the CLI's `--from-html` path from [fetching](fetching.md).
-The form does not add a saved-page field.
+Enter a problem or contest URL and choose selection flags. For saved HTML,
+use the [CLI's `--from-html` option](fetching.md#sites-that-block-automated-requests).
+The form has no saved-page field.
 
-On Workspace, `a` opens the archive form:
+On Workspace, press `a`:
 
 ![Archive form](images/generated/ui-archive.svg)
 
-Review the plan before applying it. Destructive commands show their planned
-work and require the exact confirmation text shown. `D` opens inspection:
+Review the plan before applying it. Destructive commands require the exact
+confirmation text shown.
+
+Press `D` to inspect the host and configuration:
 
 ![Doctor and configuration screen](images/generated/ui-doctor.svg)
 
-This screen combines capabilities, toolchains, limits and effective config.
-Read it when a command refuses a local limit or cannot find a tool.
+Use this screen when a command refuses a local limit or cannot find a tool.
 
 ## Inspect stress and interactive failures
 
@@ -100,28 +140,44 @@ On Problem, press `S` after the stress example:
 
 ![Stress failures screen](images/generated/ui-stress.svg)
 
-Enter replays the selected failure; `b` uses retained programs. `o` opens
-saved or minimised input. `p` asks to promote a failure to a test. Press `n`
-to set up another search:
+The saved failures can be replayed or promoted to catalog tests.
+
+| Key | Action |
+|---|---|
+| Enter | Replay the selected failure. |
+| `b` | Replay with retained programs. |
+| `o` | Open saved or minimised input. |
+| `p` | Prepare promotion to a test. |
+| `n` | Open a new stress search form. |
+
+Press `n` to configure another search:
 
 ![Stress search form](images/generated/ui-stress-form.svg)
 
-Choose a seed and budgets, then Enter starts the search. Ctrl-C cancels it.
-For a failed interactive test, press `I` on Problem instead:
+Choose a seed and budgets, then press Enter to start. Ctrl-C cancels.
+
+For a failed interactive test, press `I` on Problem:
 
 ![Transcript timeline](images/generated/ui-transcript.svg)
 
-The timeline shows both directions of the dialogue. `f` filters direction,
-`g`/`G` jumps to the ends and `n`/`N` moves between gaps or markers.
-`P` plays back the current solution, `B` preserved programs, and `E` eagerly.
-`D` jumps to a reported divergence. PageUp/PageDown scrolls the selected
-chunk. Persistent sessions have per-case transcripts and limit playback as
-[described earlier](interactive.md).
+The timeline retains both directions of the dialogue. Persistent sessions
+have per-case transcripts and the [playback limits described earlier](interactive.md).
 
-Press `?` on any screen for its key map:
+| Key | Action |
+|---|---|
+| `f` | Filter direction. |
+| `g` / `G` | Jump to the start or end. |
+| `n` / `N` | Move between gaps or markers. |
+| `P` | Play back the current solution. |
+| `B` | Play back preserved programs. |
+| `E` | Play back eagerly. |
+| `D` | Jump to a reported divergence. |
+| PageUp / PageDown | Scroll the selected chunk. |
+
+Press `?` on any screen:
 
 ![Contextual help overlay](images/generated/ui-help.svg)
 
 Esc closes help. The
-[terminal interface reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#terminal-interface)
+[terminal reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#terminal-interface)
 contains every key and form rule. Next, [organise the workspace](organising.md).

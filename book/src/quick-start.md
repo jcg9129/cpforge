@@ -1,11 +1,6 @@
 # Test your first solution
 
-Test a sum solution against one sample, then fix a wrong answer. You need
-`python3`. This example uses one synthetic saved page so you can follow it
-without a network connection. Its CSES URL is an identity for this demo;
-the page below is not a downloaded CSES statement.
-
-Create an empty directory and initialise it:
+Test a C++ sum solution against a sample, then fix a wrong answer.
 
 ```sh
 mkdir practice
@@ -15,42 +10,45 @@ cpf init
 
 ![A workspace is initialised](images/generated/init.svg)
 
-cpf creates `cpforge.toml` and its workspace records. Put this in
-`cpforge.toml`, replacing the initial contents:
+cpf creates `cpforge.toml` and its workspace records. You need `g++` with
+C++23 support for this example.
+
+Tell cpf once which language you write. Create
+`~/.config/cpforge/config.toml` (the same path on macOS) with:
 
 ```toml
 schema = 1
-default_language = "python"
-
-[workspace]
-active = "active"
-
-[run]
-deadline_s = "10s"
+default_language = "cpp"
 ```
 
-Save this tiny page as `saved.html`. Its sample asks for `1 + 2`:
+Every problem without its own language now uses C++. A problem can still
+choose another one in its `problem.toml`.
 
-```html
-<h1>New Problem</h1><ul class="task-constraints"><li>Time limit: 2 s</li><li>Memory limit: 1024 MB</li></ul><div class="md"><h4>Example 1</h4><p><b>Input:</b></p><pre>1 2</pre><p><b>Output:</b></p><pre>3</pre></div>
-```
+The screenshots in this guide use recorded demo pages, so titles and samples
+may differ from the live site.
 
-Fetch its sample and select the problem:
+Fetch a problem and select it:
 
 ```sh
-cpf fetch https://cses.fi/problemset/task/1 --from-html saved.html
+cpf fetch https://cses.fi/problemset/task/1
 cpf switch cses:1
 ```
 
-![cpf reads the saved page and creates the problem](images/generated/fetch.svg)
+![cpf fetches a problem by URL](images/generated/fetch.svg)
 
-The problem lives in `problems/cses/1/`. Fetch records the URL, title, limits
-and sample files. `switch` saves the selection and makes `active` point to
-that problem directory. Create `problems/cses/1/main.py` with a deliberate bug:
+The problem lives in `problems/cses/1/`. Read its statement before writing a
+solution. The recorded demo asks for the sum of two integers.
 
-```python
-a, b = map(int, input().split())
-print(a - b)
+Create `problems/cses/1/main.cpp` with a deliberate subtraction bug:
+
+```cpp
+#include <iostream>
+
+int main() {
+    long long a, b;
+    std::cin >> a >> b;
+    std::cout << a - b << '\n';
+}
 ```
 
 Run the sample from the workspace root:
@@ -61,12 +59,17 @@ cpf test
 
 ![The subtraction solution gets a wrong answer](images/generated/quick-wrong.svg)
 
-`WA` means the output differs from the answer. Here you print `-1` instead
-of `3`. The command exits with status 1. Change the source to:
+`WA` means the output differs from the answer. Inspect the failed sample,
+then change `main.cpp` to add the two values:
 
-```python
-a, b = map(int, input().split())
-print(a + b)
+```cpp
+#include <iostream>
+
+int main() {
+    long long a, b;
+    std::cin >> a >> b;
+    std::cout << a + b << '\n';
+}
 ```
 
 Run the same command again:
@@ -77,7 +80,6 @@ cpf test
 
 ![The fixed solution passes](images/generated/quick-fixed.svg)
 
-`OK` means the registered sample passes. It does not prove your algorithm
-works for every input. Add edge cases in [testing](testing.md), or learn
-how to [fetch your own problem](fetching.md). Keep this workspace for the
-next chapter. Later chapters say when they start a separate local example.
+`OK` confirms only the registered sample. Add edge cases in [testing](testing.md),
+or [fetch another problem](fetching.md). Keep this workspace for the next
+chapter. Later chapters identify their separate local examples.

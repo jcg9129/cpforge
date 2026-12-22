@@ -41,10 +41,16 @@ checker can mislabel its own bug as wrong answer. Use a testlib checker when
 you need a richer protocol. It must produce an APPES report that agrees with
 its exit code. Supply your own tested `testlib.h`.
 
-For ordinary problems, use a comparator instead. Set `[check] kind =
-"compare"` and choose `[config] compare = { tokens = true }` for tokens,
-`{ exact = true }` for bytes, `{ lines = true }` for lines, or a float tolerance table for
-numbers. A comparator needs a registered answer to verify output. A checker
+For ordinary problems, set `[check] kind = "compare"` and choose a comparator:
+
+| Option | Effect |
+|---|---|
+| `[config] compare = { tokens = true }` | Compare tokens. |
+| `[config] compare = { exact = true }` | Compare bytes. |
+| `[config] compare = { lines = true }` | Compare lines. |
+| A float tolerance table | Compare numbers with declared tolerances. |
+
+A comparator needs a registered answer to verify output. A checker
 also needs one unless you declare `answer = "none"` and design it to judge
 without an answer.
 

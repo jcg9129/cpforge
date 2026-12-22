@@ -4,10 +4,12 @@ No subprocess, cpf binary, fixture bundle or network is used by these tests.
 """
 import contextlib
 import io
+import json
 from pathlib import Path
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 import pyte
@@ -112,6 +114,28 @@ class RendererTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             images.colour('invented', images.FG)
 
+    def test_command_output_trims_only_bottom_rows_with_fixed_minimum(self):
+        value = screen(b'first\r\n\r\nthird\r\nfourth\r\n', lines=22)
+        svg = ET.fromstring(images.render(value, 'cpf test', trim=True))
+        self.assertEqual(int(svg.get('height')), 4 * 19 + 2 * 16 + 38)
+        # Preserve the interior empty row and the last line of output.
+        self.assertIsNotNone(svg.find(".//svg:text[@y='126']", NS))
+        for data in (b'', b'one line\r\n'):
+            svg = ET.fromstring(images.render(screen(data, lines=22), 'cpf test', trim=True))
+            self.assertEqual(int(svg.get('height')), images.MIN_OUTPUT_LINES * 19 + 2 * 16 + 38)
+
+    def test_ui_keeps_the_declared_height(self):
+        value = screen(b'Workspace', lines=32)
+        svg = ET.fromstring(images.render(value, 'cpf ui', trim=False))
+        self.assertEqual(int(svg.get('height')), 32 * 19 + 2 * 16 + 38)
+
+    def test_trimming_keeps_visible_styled_spaces(self):
+        for style in (b'\x1b[44m ', b'\x1b[7m ', b'\x1b[4m '):
+            with self.subTest(style=style):
+                value = screen(b'output\x1b[8;1H' + style, lines=22)
+                svg = ET.fromstring(images.render(value, 'cpf test', trim=True))
+                self.assertEqual(int(svg.get('height')), 8 * 19 + 2 * 16 + 38)
+
 
 class SubstitutionTests(unittest.TestCase):
     def test_full_job_ids_and_contextual_suffixes(self):
@@ -205,14 +229,93 @@ class BookTests(unittest.TestCase):
         self.assertEqual(ids, refs)
 
     def test_all_capture_recipes_exist_and_ui_waits_are_bounded(self):
-        recipes = {'empty', 'init', 'quick-bad', 'quick-good', 'local', 'checker',
+        recipes = {'empty', 'init', 'saved-html', 'quick-bad', 'quick-good', 'local', 'checker',
                    'interactive', 'stress', 'ui', 'ui-live', 'ui-stress', 'ui-transcript'}
         for item in images.captures():
             self.assertIn(item['setup'], recipes)
             self.assertGreaterEqual(item['columns'], 80)
+            self.assertLessEqual(item['columns'], 100)
+            if item.get('steps'):
+                self.assertEqual(item['columns'], 100)
             for step in item.get('steps', []):
                 self.assertTrue(step['wait'])
                 self.assertLessEqual(step.get('timeout', 30), 60)
+
+    def test_fetch_commands_show_the_normal_path_and_saved_html_is_separate(self):
+        items = {item['id']: item for item in images.captures()}
+        self.assertEqual(items['fetch']['command'], 'cpf fetch https://cses.fi/problemset/task/1')
+        self.assertEqual(items['fetch']['replay'], 'problem')
+        self.assertEqual(items['fetch-contest']['command'], 'cpf fetch https://cses.fi/510/list/ --only A')
+        self.assertEqual(items['fetch-contest']['replay'], 'contest')
+        for item in items.values():
+            self.assertNotIn('CPF_HTTP', item['command'])
+            self.assertEqual(item.get('title', item['command']), item['command'])
+            if '--from-html' in item['command']:
+                self.assertEqual(item['id'], 'fetch-from-html')
+                self.assertEqual(item['setup'], 'saved-html')
+
+    def test_replays_use_fixture_wire_bytes_and_contest_selection(self):
+        expected_urls = {
+            'problem': ['https://cses.fi/problemset/task/1'],
+            'contest': ['https://cses.fi/510/list/', 'https://cses.fi/510/task/A'],
+        }
+        for kind, urls in expected_urls.items():
+            with self.subTest(kind=kind):
+                # Exercise the JSON boundary used by CPF_HTTP_REPLAY.
+                exchanges = json.loads(json.dumps(images.replay_exchanges(kind)))
+                self.assertEqual([e['url'] for e in exchanges], urls)
+                for relative, wire in zip(images.REPLAY_CASES[kind], exchanges, strict=True):
+                    directory, case = images.fixture_case(relative)
+                    exchange = case['exchange'][0]
+                    self.assertEqual(wire['status'], 200)
+                    self.assertFalse(wire['conditional'])
+                    self.assertEqual(wire['headers'], exchange['headers'])
+                    self.assertEqual(bytes(wire['body_bytes']), (directory / exchange['body']).read_bytes())
+                    self.assertNotIn('body_encoding', wire)
+                    self.assertNotIn('body', wire)
+        _, contest = images.fixture_case('cses/contest-list')
+        _, problem = images.fixture_case('cses/contest-task')
+        self.assertIn(['A', problem['expect']['identity']], contest['expect']['members'])
+
+    def test_local_setup_uses_cli_language_without_replacing_init_config(self):
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            root = Path(temp)
+
+            def init_config(cpf, env, cwd, *args, **kwargs):
+                if args == ('init',):
+                    images.write(cwd, 'cpforge.toml', 'schema = 1\n')
+
+            with patch.object(images, 'run', side_effect=init_config) as run:
+                work = images.setup('local', root, Path('cpf'), {})
+            self.assertEqual((work / 'cpforge.toml').read_text(), 'schema = 1\n')
+            self.assertIn(('add', 'sum', '--language', 'python'), [c.args[3:] for c in run.call_args_list])
+            self.assertFalse((work / 'saved.html').exists())
+
+    def test_quick_start_preserves_workspace_and_fetched_metadata(self):
+        chapter = (images.ROOT / 'book/src/quick-start.md').read_text()
+        self.assertEqual(re.findall(r'```cpp\n(.*?)```', chapter, re.DOTALL),
+                         [images.CPP_BAD, images.CPP_GOOD])
+        for recipe, source in [('quick-bad', images.CPP_BAD), ('quick-good', images.CPP_GOOD)]:
+            with self.subTest(recipe=recipe), tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+                root = Path(temp)
+                metadata = 'schema = 1\n[problem]\nid = "cses:1"\ntitle = "New Problem"\n'
+
+                def create_records(cpf, env, cwd, *args, **kwargs):
+                    if args == ('init',):
+                        images.write(cwd, 'cpforge.toml', 'schema = 1\n')
+                    elif args == ('fetch', 'https://cses.fi/problemset/task/1'):
+                        images.write(cwd, 'problems/cses/1/problem.toml', metadata)
+
+                with patch.object(images, 'run', side_effect=create_records) as run:
+                    work = images.setup(recipe, root, Path('cpf'), {})
+                self.assertEqual((work / 'cpforge.toml').read_text(), 'schema = 1\n')
+                problem = work / 'problems/cses/1'
+                self.assertTrue((problem / 'problem.toml').read_text().startswith(metadata))
+                self.assertEqual((problem / 'main.cpp').read_text(), source)
+                self.assertFalse((problem / 'main.py').exists())
+                self.assertFalse((work / 'saved.html').exists())
+                self.assertEqual([c.args[3:] for c in run.call_args_list], [
+                    ('init',), ('fetch', 'https://cses.fi/problemset/task/1'), ('switch', 'cses:1')])
 
     def test_generated_site_table_is_current_and_covers_adapters(self):
         self.assertEqual(sites.TARGET.read_text(), sites.table())

@@ -55,10 +55,15 @@ them. Open a failed test in the [terminal interface](terminal.md) and press
 below, uppercase selectors such as `JOB` stand for values you copy from output.
 
 For solution-side playback, use `cpf test --replay-transcript JOB/small`.
-The recorded stream gates replies by output bytes; `--eager` drops those
-gates. `--replay-binaries` selects preserved programs when available and
-compatible with your OS and CPU. Playback is a diagnostic heuristic. Matching
-bytes and termination do not prove acceptance or reproduce causality.
+The recorded stream gates replies by output bytes.
+
+| Option | Effect |
+|---|---|
+| `--eager` | Feed recorded input without output-byte gates. |
+| `--replay-binaries` | Select retained programs when compatible with your OS and CPU. |
+
+Playback is a diagnostic heuristic. Matching bytes and termination do not
+prove acceptance or reproduce causality.
 Direct mode has no relay transcript.
 
 Set `persistent = true` in `[check.interactive]` only when your solution
