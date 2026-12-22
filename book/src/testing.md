@@ -8,20 +8,22 @@ a, b = map(int, input().split())
 print(a + b)
 ```
 
-Create `input.txt` with `1 2` and `answer.txt` with `3`, each ending with a newline. Register them:
+Create `tests/small.in` with `1 2` and `tests/small.ans` with `3`, each ending
+with a newline. Register them:
 
 ```sh
-cpf test register input.txt --answer answer.txt --id small
+cpf test register tests/small.in --answer tests/small.ans --id small
 cpf test ls
 ```
 
 ![The registered test catalog](images/generated/catalog.svg)
 
 `tests.toml` is the catalog. A file in the directory does not run until it is
-registered. `test register` keeps existing files in place; its paths are
-relative to your current directory. `cpf test add --input input.txt --answer
-answer.txt` instead copies bytes into tool-owned custom test files and assigns
-an id. Omit `--answer` only when you intend to run without verifying output.
+registered. `test register` keeps existing files in place. They must be in
+the problem's `tests/` directory, and the paths are relative to your current
+directory. `cpf test add --input <file> --answer <file>` instead copies the
+bytes of files from anywhere into tool-owned custom test files and assigns an
+id. Omit `--answer` only when you intend to run without verifying output.
 `test ls` shows registered tests, candidates and strays.
 
 Run one test, with up to two tests in parallel:

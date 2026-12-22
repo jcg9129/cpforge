@@ -338,9 +338,10 @@ def setup(recipe, root, cpf, env):
         run(cpf, env, work, "add", "sum", "--language", "python")
         run(cpf, env, work, "switch", "sum")
         problem = work / "problems/local/sum"
-        write(problem, "input.txt", "1 2\n")
-        write(problem, "answer.txt", "3\n")
-        run(cpf, env, problem, "test", "register", "input.txt", "--answer", "answer.txt", "--id", "small")
+        # test register only accepts files under the problem's tests/ directory.
+        write(problem, "tests/small.in", "1 2\n")
+        write(problem, "tests/small.ans", "3\n")
+        run(cpf, env, problem, "test", "register", "tests/small.in", "--answer", "tests/small.ans", "--id", "small")
     write(problem, "main.py", BAD if recipe in ("stress", "ui") else GOOD)
     if recipe == "checker":
         with (problem / "problem.toml").open("a") as file:
