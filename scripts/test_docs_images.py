@@ -30,10 +30,20 @@ def screen(data, columns=100, lines=3):
 def normalised(text, **kwargs):
     value = screen(text.encode(), columns=180, lines=1)
     cells = [value.buffer[0][x] for x in range(value.columns)]
+    images._OFFSET_STEP[0] = 0  # as render() does for each screen
     return ''.join(cell.data for cell in images.normalise_cells(cells, **kwargs)).rstrip()
 
 
 class RendererTests(unittest.TestCase):
+    def test_transcript_offsets_increase_down_a_screen(self):
+        images._OFFSET_STEP[0] = 0
+        rows = []
+        for line in (' +    12984us read 2 B @0 3', ' +       77us sent 2 B @0 3'):
+            value = screen(line.encode(), columns=180, lines=1)
+            cells = [value.buffer[0][x] for x in range(value.columns)]
+            rows.append(''.join(c.data for c in images.normalise_cells(cells)).rstrip())
+        self.assertEqual(rows, [' +      431us read 2 B @0 3', ' +      568us sent 2 B @0 3'])
+
     def svg(self, data, **kwargs):
         return ET.fromstring(images.render(screen(data), 'cpf test <demo> & "quotes"', **kwargs))
 

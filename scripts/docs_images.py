@@ -72,6 +72,17 @@ def fixed_job(index):
     return f'20261222120000000-{0x6b1a9c3e4c8fa2c0 + index * 0x1000001:016x}'
 
 
+# Transcript timeline offsets increase down the screen: 431us, 568us, 705us, …
+# The counter restarts for every rendered screen, so output stays deterministic.
+_OFFSET_STEP = [0]
+
+
+def transcript_offset(width):
+    value = 431 + 137 * _OFFSET_STEP[0]
+    _OFFSET_STEP[0] += 1
+    return f"{value:>{width}}"
+
+
 SUBSTITUTIONS = (
     ("job ids", r"(?<![0-9])[0-9]{17}-[0-9a-f]{16}(?![0-9a-f])", JOB),
     ("failure epochs", r"\bf-(?P<value>[0-9a-f]{32})(?![0-9a-f])", FAILURE_EPOCH),
@@ -88,7 +99,7 @@ METRICS = (
     ("detail wall time", rf"\btime (?P<value>{DURATION}) /", "12 ms"),
     ("detail memory", rf"\bmemory (?P<value>{MEMORY})", "14.0 MiB"),
     ("transcript gaps", rf"\bgap (?P<value>{DURATION})", "1 ms"),
-    ("transcript offsets", r"[ !]\+(?P<value> *[0-9]+)us", "      431"),
+    ("transcript offsets", r"[ !]\+(?P<value> *[0-9]+)us", lambda m: transcript_offset(len(m['value']))),
     ("transcript duration", rf"[0-9]+ chunks \| (?P<value>{DURATION})", "12 ms"),
     ("interactive session duration", rf"\| S [^|]+\| I [^|]+\| (?P<value>{DURATION})", "12 ms"),
     ("test table time", rf"{CHIP} (?P<value> *{DURATION}) (?={GAUGE} )", "  12 ms"),
@@ -206,6 +217,7 @@ def render(screen, title, *, metrics=True, replacements=(), job_ids=(), trim=Fal
     for match in re.finditer(ISO_TIMESTAMP, text):
         for i, char in enumerate(fixed_timestamp(match), match.start()):
             cells[i] = cells[i]._replace(data=char)
+    _OFFSET_STEP[0] = 0
     rows = [normalise_cells(cells[y * screen.columns:(y + 1) * screen.columns],
                             replacements, metrics=metrics, job_ids=job_ids)
             for y in range(screen.lines)]

@@ -111,6 +111,12 @@ cpf test
 
 ![Binary search guesses 100 within seven turns](images/generated/interactive-good.svg)
 
+You may see `warning: interactor: testlib header candidate provenance:
+not_identified`. cpf reports which `testlib.h` an interactor was built with,
+so that a judging result can be traced to exact checker code. This interactor
+does not use testlib, so there is nothing to identify and the warning is
+harmless.
+
 Now introduce an off-by-one bug: change `lo = mid + 1` to `lo = mid`:
 
 ```cpp

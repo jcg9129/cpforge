@@ -129,7 +129,7 @@ plausible example value, including its printed unit:
 | Detail `time … /` measurement | `12 ms`; keep the limit after `/`. |
 | Detail `memory` measurement | `14.0 MiB`; keep the memory limit. |
 | Transcript `gap` | `1 ms`. |
-| Transcript `+…us` offset | `431` right-aligned in the original nine-column numeric field; keep `+` and `us`. |
+| Transcript `+…us` offset | `431`, `568`, `705`, … (step 137, restarting on each screen) right-aligned in the original numeric field; keep `+` and `us`. |
 | Transcript `N chunks` duration | `12 ms`; keep chunk count. |
 | Interactive session header after `S … \| I … \|` | `12 ms`; keep both exit statuses. |
 | Test-list time after verdict chip | `12 ms`, right-aligned in the tool's seven-column field. |
