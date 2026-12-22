@@ -54,11 +54,11 @@ jobs:
           target/release/cpf fetch --help
           target/release/cpf stress --help
           target/release/cpf ui --help
-      - name: Check generated terminal images
+      - name: Check terminal image determinism and committed images
         id: images
         env:
           CPF_DOCS_ARTIFACT_DIR: ${{ runner.temp }}/docs-images
-        run: python3 -B scripts/docs_images.py --cpf target/release/cpf --check
+        run: python3 -B scripts/docs_images.py --cpf target/release/cpf --check-determinism --check
       - name: Upload images for review and commit after a failed check
         if: failure() && steps.images.outcome == 'failure'
         uses: actions/upload-artifact@v4

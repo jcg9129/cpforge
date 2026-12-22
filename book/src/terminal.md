@@ -3,14 +3,14 @@
 Inspect the local `sum` problem and a completed test run in the terminal:
 
 ```sh
-cpf ui --ascii
+cpf ui
 ```
 
 ![Workspace screen](images/generated/ui-workspace.svg)
 
 The Workspace screen lists problems and their latest results. `--ascii`
-selects plain borders; `cpf ui` also supports Unicode. Use at least 80
-columns; panes sit side by side at 100 columns.
+selects plain borders; the captures use the default Unicode borders. Use at
+least 80 columns; panes sit side by side at 100 columns.
 
 | Key | Action |
 |---|---|

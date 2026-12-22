@@ -97,6 +97,17 @@ class RendererTests(unittest.TestCase):
         self.assertIn('界', chars)
         self.assertIn('é', chars)
         self.assertEqual(chars.count('界'), 1)
+        glyph = svg.find(".//svg:text[@x='16'][@y='69']", NS)
+        self.assertEqual(glyph.get('textLength'), '18')
+
+    def test_unicode_borders_and_blocks_have_exact_cell_widths(self):
+        svg = self.svg('┌─┬─┐\r\n│▰▱█│\r\n└─┴─┘'.encode())
+        for y in (69, 88, 107):
+            cells = svg.findall(f".//svg:text[@y='{y}']", NS)
+            self.assertEqual([int(cell.get('x')) for cell in cells], [16, 25, 34, 43, 52])
+            for cell in cells:
+                self.assertEqual(cell.get('textLength'), '9')
+                self.assertEqual(cell.get('lengthAdjust'), 'spacingAndGlyphs')
 
     def test_wide_backgrounds_precede_the_glyph(self):
         svg = self.svg(b'\x1b[44m' + '界'.encode())
@@ -140,49 +151,110 @@ class RendererTests(unittest.TestCase):
 class SubstitutionTests(unittest.TestCase):
     def test_full_job_ids_and_contextual_suffixes(self):
         job = '20261222230000123-abcdef0123456789'
-        self.assertEqual(normalised('job ' + job), 'job 20000101000000000-0000000000000000')
-        self.assertEqual(normalised('job abcdef'), 'job 000000')
-        self.assertEqual(normalised('abcdef -> 123abc'), '000000 -> 000000')
+        self.assertEqual(normalised('job ' + job), 'job 20261222120000000-6b1a9c3e4d8fa2c1')
+        self.assertEqual(normalised('job abcdef'), 'job 8fa2c1')
+        self.assertEqual(normalised('abcdef -> 123abc'), '8fa2c1 -> 8fa2c2')
         self.assertEqual(normalised('token abcdef; answer 123abc'), 'token abcdef; answer 123abc')
 
     def test_failure_epoch_preserves_sequence_iteration_and_shrunk_suffix(self):
-        self.assertEqual(normalised('saved f-' + 'ab' * 16 + '-12-7-s'), 'saved f-' + '0' * 32 + '-12-7-s')
+        self.assertEqual(normalised('saved f-' + 'ab' * 16 + '-12-7-s'), 'saved f-7a3c9e21b8644f0da6e5128c93bf7402-12-7-s')
+        # The 100-column stress list clips the id after its sequence number.
+        self.assertEqual(normalised('│> f-' + 'ab' * 16 + '-0│'),
+                         '│> f-7a3c9e21b8644f0da6e5128c93bf7402-0│')
 
     def test_job_mapping_keeps_history_entries_distinct(self):
         first = '20261222230000123-abcdef0123456789'
         second = '20261222230000124-abcdef0123456780'
-        mapping = [(first, '20000101000000000-0000000000000001'),
-                   (second, '20000101000000000-0000000000000002')]
-        self.assertEqual(normalised('job 456789', job_ids=mapping), 'job 000001')
-        self.assertEqual(normalised('456789 -> 456780', job_ids=mapping), '000001 -> 000002')
+        mapping = [(first, '20261222120000000-6b1a9c3e4d8fa2c1'),
+                   (second, '20261222120000000-6b1a9c3e4e8fa2c2')]
+        self.assertEqual(normalised('job 456789', job_ids=mapping), 'job 8fa2c1')
+        self.assertEqual(normalised('456789 -> 456780', job_ids=mapping), '8fa2c1 -> 8fa2c2')
         self.assertEqual(normalised(first + ' ' + second, job_ids=mapping), mapping[0][1] + ' ' + mapping[1][1])
+        self.assertEqual(normalised('local:sum | test | 12-22 23:12:45 | OK | 1 tests | 456789', job_ids=mapping),
+                         'local:sum | test | 12-22 12:00:00 | OK | 1 tests | 8fa2c1')
+        for width in (24, 30, 31, 34):
+            for original, fixed in mapping:
+                self.assertEqual(normalised(f'{original[:width]} 12-22 23:12:45 test', job_ids=mapping),
+                                 f'{fixed[:width]} 12-22 12:00:00 test')
+            if width >= 30:
+                self.assertNotEqual(images.fixed_job(1)[:width], images.fixed_job(2)[:width])
+        self.assertEqual(images.fixed_job(1), mapping[0][1])
+        self.assertEqual(images.fixed_job(2), mapping[1][1])
 
     def test_timestamp_forms(self):
         for stamp in ('2026-12-22T23:12:45.123Z', '2026-12-22T23:12:45Z', '2026-12-22 23:12:45+00:00'):
             with self.subTest(stamp=stamp):
-                self.assertEqual(normalised(stamp), '2000-01-01T00:00:00Z')
-        self.assertEqual(normalised('12-22 23:12:45'), '01-01 00:00:00')
+                self.assertEqual(normalised(stamp), '2026-12-22T12:00:00Z')
+        self.assertEqual(normalised('12-22 23:12:45'), '12-22 12:00:00')
+
+    def test_tab_aligned_timestamps_across_terminal_wraps(self):
+        for columns in (100, 110):
+            rendered = []
+            for fraction in ('123', '123456', '123456789'):
+                stamp = f'2026-12-22T23:12:45.{fraction}Z'
+                raw = f'.: tags: [practice]\r\n.: workflow: in-progress\r\nlocal:sum\tin-progress\tpractice\t\t{stamp}\t{stamp}\t\t\t\r\n'
+                rendered.append(images.render(screen(raw.encode(), columns=columns, lines=6), 'cpf ls', trim=True))
+            self.assertEqual(rendered[0], rendered[1])
+            self.assertEqual(rendered[1], rendered[2])
+            text = images.screen_text(rendered[0])
+            self.assertEqual(text[2].index('2026'), 56)
+            self.assertIn('2026-12-22T12:00:00Z', ''.join(line.ljust(columns) for line in text))
+            self.assertNotIn('23:12:45', ''.join(text))
 
     def test_only_the_known_temp_prefix_is_replaced(self):
-        self.assertEqual(normalised('/work/tmp-123/home/notes /other/file', replacements=[('/work/tmp-123', '/demo')]), '/demo/home/notes /other/file')
+        self.assertEqual(normalised('/tmp/cpf-docs-a1b2c3d4/home/notes /other/file', replacements=[('/tmp/cpf-docs-a1b2c3d4', '/tmp/cpf-demo')]), '/tmp/cpf-demo/home/notes /other/file')
         self.assertEqual(normalised('/home/someone/answer'), '/home/someone/answer')
 
     def test_measurements_preserve_limits_and_exit_status(self):
-        expected = 'time TIME / 10 s | memory MEM / 512 MiB | exit 0'
+        expected = 'time 12 ms / 10 s | memory 14.0 MiB / 512 MiB | exit 0'
         for text in ('time 0.831 ms / 10 s | memory 14.2 MiB / 512 MiB | exit 0',
                      'time 130 ms / 10 s | memory 512.1 MiB / 512 MiB | exit 0'):
             self.assertEqual(normalised(text), expected)
 
     def test_test_table_fixed_width_time_field(self):
         self.assertEqual(normalised('| OK      12 ms #------- small |'), normalised('| OK       3 ms #------- small |'))
+        first = '│ OK    0.1 ms ▰▱▱▱▱▱▱▱ small'.ljust(40) + '│ time 3 ms / 10 s'.ljust(40) + '│'
+        second = '│ OK     83 ms ▰▰▱▱▱▱▱▱ small'.ljust(40) + '│ time 831 ms / 10 s'.ljust(40) + '│'
+        expected = normalised(first)
+        self.assertEqual(expected, normalised(second))
+        self.assertEqual([i for i, c in enumerate(expected) if c == '│'], [0, 40, 80])
+        self.assertEqual(expected.index('small'), first.index('small'))
+        self.assertIn('  12 ms ▰▱▱▱▱▱▱▱', expected)
 
     def test_transcript_relative_time(self):
-        self.assertEqual(normalised(' +    12984us read 2 B @0 3'), ' +     TIMEus read 2 B @0 3')
-        self.assertEqual(normalised('gap 19 ms'), 'gap TIME')
+        self.assertEqual(normalised(' +    12984us read 2 B @0 3'), ' +      431us read 2 B @0 3')
+        self.assertEqual(normalised('gap 19 ms'), 'gap 1 ms')
+        self.assertEqual(normalised('2 chunks | 0.4 s'), '2 chunks | 12 ms')
+        self.assertEqual(normalised('wrong answer | S exit 0 | I exit 1 | 0.127 s'),
+                         'wrong answer | S exit 0 | I exit 1 | 12 ms')
+        self.assertEqual(normalised(' +        9us   read 2 B @0 3'),
+                         ' +      431us   read 2 B @0 3')
+
+    def test_stress_cli_timings_and_artifact_bytes(self):
+        self.assertEqual(normalised('1 iterations from seed 1 in 0.113s'),
+                         '1 iterations from seed 1 in 0.125s')
+        for role in ('generator', 'brute', 'candidate'):
+            for wall in ('12127/12127/12127', '935/12588/13523'):
+                self.assertEqual(normalised(f'{role}: 1 runs, wall min/max/total {wall} us'),
+                                 f'{role}: 1 runs, wall min/max/total 12000/12000/12000 us')
+        self.assertEqual(normalised('failures: 1 saved, 1 promoted, 0 not saved, 182 binaries bytes'),
+                         'failures: 1 saved, 1 promoted, 0 not saved, 768 binaries bytes')
+        self.assertEqual(normalised('build cache size: 18324 bytes'), 'build cache size: 0 bytes')
+
+    def test_relative_age_and_history_duration(self):
+        for age in ('just now', '2 min ago', '11 h ago', '13 d ago'):
+            self.assertEqual(normalised(f'last run  OK   | {age}'), 'last run  OK   | 2 min ago')
+        for duration in ('0.431 ms', '431us', '1.23 s', '2m 01s'):
+            self.assertEqual(normalised(f'1/1   {duration}'), '1/1   12 ms')
 
     def test_problem_data_seed_commands_and_error_numbers_survive(self):
         for text in ('3', '1 2', 'seed 42', 'cpf test --deadline 2s',
                      'input: 12 ms 512 MiB', 'print("10 s")', 'error 123', 'TLE wall deadline 2s'):
+            self.assertEqual(normalised(text), text)
+        for text in ('read 2 B @0 3', 'S -> I 2 bytes | I -> S 2 bytes',
+                     'shrink: 8/5 -> 1/4, 3 attempts (complete)', 'input: just now',
+                     'error: finished in 0.113s', '182 bytes', 'wall deadline 2s',
+                     'input: 12 ms ##------', 'build cache cap: 1073741824 bytes'):
             self.assertEqual(normalised(text), text)
 
     def test_metrics_can_be_disabled_for_source_and_data_captures(self):
@@ -194,11 +266,104 @@ class SubstitutionTests(unittest.TestCase):
                          normalised('-------------------------------------- 0 / 1 tests | 135 ms'))
         self.assertEqual(normalised('|  /  12 ms #------- small / 10 s |'),
                          normalised('|  -  130 ms #------- small / 10 s |'))
+        self.assertEqual(normalised('▱' * 50 + '  0 / 1 tests | 3 ms'),
+                         normalised('▱' * 48 + '  0 / 1 tests | 123 ms'))
+        self.assertEqual(normalised('│  ⠋  12 ms ▰▱▱▱▱▱▱▱ small / 10 s'.ljust(50) + '│'),
+                         normalised('│  ⠏  1200 ms ▰▰▱▱▱▱▱▱ small / 10 s'.ljust(50) + '│'))
 
     def test_svg_bytes_match_when_only_measurements_change(self):
         first = b'\x1b[38;2;10;20;30m| time 0.831 ms / 10 s | memory 14.2 MiB | exit 0'
         second = b'\x1b[38;2;10;20;30m| time 130 ms / 10 s | memory 145.2 MiB | exit 0'
         self.assertEqual(images.render(screen(first), 'cpf ui'), images.render(screen(second), 'cpf ui'))
+
+
+class DeterminismTests(unittest.TestCase):
+    def test_two_generations_for_all_32_ids_then_committed_check(self):
+        items = images.captures()
+        self.assertEqual(len(items), 32)
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            committed = Path(temp)
+            calls = []
+            svg = images.render(screen(b'OK small'), 'cpf test')
+            for item in items:
+                (committed / f"{item['id']}.svg").write_text(svg)
+
+            def generate(item, cpf, destination):
+                calls.append((item['id'], destination.parent))
+                destination.write_text(svg)
+
+            with patch.object(images, 'generate', side_effect=generate), patch.object(images, 'OUTPUT', committed), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(images.main(['--cpf', __file__, '--check-determinism', '--check']), 0)
+            self.assertEqual([id_ for id_, _ in calls], [item['id'] for item in items] * 2)
+            directories = {directory for _, directory in calls}
+            self.assertEqual(len(directories), 2)
+            self.assertNotIn(committed, directories)
+            self.assertTrue(all(not directory.exists() for directory in directories))
+
+    def test_equal_generations_still_fail_missing_committed_image_and_save_artifact(self):
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            root = Path(temp)
+            committed, artifact = root / 'committed', root / 'artifact'
+            svg = images.render(screen(b'OK small'), 'cpf test')
+
+            def generate(item, cpf, destination):
+                destination.write_text(svg)
+
+            with patch.object(images, 'generate', side_effect=generate), patch.object(images, 'OUTPUT', committed), patch.dict(images.os.environ, {'CPF_DOCS_ARTIFACT_DIR': str(artifact)}), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(images.main(['--cpf', __file__, '--only', 'stress', '--check-determinism', '--check']), 1)
+            self.assertIn('stale or missing SVGs: stress', errors.getvalue())
+            self.assertNotIn('non-deterministic', errors.getvalue())
+            self.assertEqual((artifact / 'stress.svg').read_text(), svg)
+            self.assertFalse(committed.exists())
+
+    def test_missed_value_fails_with_screen_diff_before_committed_check(self):
+        calls = []
+
+        def generate(item, cpf, destination):
+            calls.append(destination.parent)
+            # An unrecognised metric must stay visible and fail determinism.
+            destination.write_text(images.render(screen(f'unknown timing: {len(calls)} ms'.encode()), 'cpf test'))
+
+        errors = io.StringIO()
+        with patch.object(images, 'generate', side_effect=generate), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            self.assertEqual(images.main(['--cpf', __file__, '--only', 'stress', '--check-determinism', '--check']), 1)
+        self.assertIn('non-deterministic SVGs: stress', errors.getvalue())
+        self.assertIn('-unknown timing: 1 ms', errors.getvalue())
+        self.assertIn('+unknown timing: 2 ms', errors.getvalue())
+        self.assertNotIn('stale or missing', errors.getvalue())
+        self.assertTrue(all(not directory.exists() for directory in calls))
+
+    def test_generation_failure_still_runs_second_pass_and_cleans_up(self):
+        calls = []
+
+        def generate(item, cpf, destination):
+            calls.append(destination.parent)
+            if len(calls) == 1:
+                raise RuntimeError('capture failed')
+            destination.write_text(images.render(screen(b'OK'), 'cpf test'))
+
+        errors = io.StringIO()
+        with patch.object(images, 'generate', side_effect=generate), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            self.assertEqual(images.main(['--cpf', __file__, '--only', 'stress', '--check-determinism']), 1)
+        self.assertEqual(len(calls), 2)
+        self.assertIn('capture failed', errors.getvalue())
+        self.assertIn('capture missing from one generation', errors.getvalue())
+        self.assertTrue(all(not directory.exists() for directory in calls))
+
+    def test_byte_comparison_catches_style_only_changes(self):
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            first, second = Path(temp) / 'first', Path(temp) / 'second'
+            first.mkdir()
+            second.mkdir()
+            (first / 'sample.svg').write_text(images.render(screen(b'OK'), 'cpf test'))
+            (second / 'sample.svg').write_text(images.render(screen(b'\x1b[31mOK'), 'cpf test'))
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(images.compare_captures(first, second, ['sample']), ['sample'])
+            self.assertIn('screen text is identical', errors.getvalue())
+
+    def test_screen_text_preserves_interior_spaces_and_empty_rows(self):
+        svg = images.render(screen('界  e\u0301\r\n\r\nthird'.encode()), 'cpf test')
+        self.assertEqual(images.screen_text(svg), ['界  é', '', 'third'])
 
 
 class LinkCheckerTests(unittest.TestCase):
@@ -234,12 +399,19 @@ class BookTests(unittest.TestCase):
         for item in images.captures():
             self.assertIn(item['setup'], recipes)
             self.assertGreaterEqual(item['columns'], 80)
-            self.assertLessEqual(item['columns'], 100)
+            self.assertLessEqual(item['columns'], 110)
             if item.get('steps'):
                 self.assertEqual(item['columns'], 100)
+                self.assertEqual(item['command'], 'cpf ui')
             for step in item.get('steps', []):
                 self.assertTrue(step['wait'])
                 self.assertLessEqual(step.get('timeout', 30), 60)
+
+    def test_terminal_chapter_mentions_ascii_once_and_wrong_answer_has_room(self):
+        chapter = (images.ROOT / 'book/src/terminal.md').read_text()
+        self.assertEqual(chapter.count('--ascii'), 1)
+        items = {item['id']: item for item in images.captures()}
+        self.assertEqual(items['quick-wrong']['columns'], 110)
 
     def test_fetch_commands_show_the_normal_path_and_saved_html_is_separate(self):
         items = {item['id']: item for item in images.captures()}

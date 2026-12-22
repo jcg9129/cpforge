@@ -59,7 +59,7 @@ metrics = false
 
 [[capture]]
 id = "quick-wrong"
-columns = 100
+columns = 110
 lines = 22
 setup = "quick-bad"
 replay = "problem"
@@ -130,7 +130,7 @@ exit = 1
 
 [[capture]]
 id = "organise"
-columns = 100
+columns = 110
 lines = 22
 setup = "local"
 cwd = "."
@@ -162,7 +162,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -173,7 +173,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -188,7 +188,7 @@ columns = 100
 lines = 32
 setup = "ui-live"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -205,7 +205,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -220,7 +220,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -238,7 +238,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -252,7 +252,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -266,7 +266,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -280,7 +280,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -294,7 +294,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -309,7 +309,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -324,7 +324,7 @@ columns = 100
 lines = 32
 setup = "ui-stress"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -342,7 +342,7 @@ columns = 100
 lines = 32
 setup = "ui-stress"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -363,7 +363,7 @@ columns = 100
 lines = 32
 setup = "ui-transcript"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]
@@ -381,7 +381,7 @@ columns = 100
 lines = 32
 setup = "ui"
 cwd = "."
-command = "cpf ui --ascii"
+command = "cpf ui"
 [[capture.steps]]
 wait = "Problems"
 absent = ["Loading"]

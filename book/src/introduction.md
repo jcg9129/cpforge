@@ -30,5 +30,5 @@ describe these limits, build-cache gaps and transcript playback limits.
 [Install cpf](installation.md), then [test your first solution](quick-start.md).
 The images in this guide come from scripted runs of cpf. Fetch images replay
 public synthetic pages with tiny demo problems. They make no site requests.
-`TIME`, `MEM`, fixed dates and fixed ids replace measured or changing values;
+Fixed example measurements, dates and ids replace measured or changing values;
 see the [capture rules](https://github.com/jcg9129/cpforge/blob/main/book/README.md).

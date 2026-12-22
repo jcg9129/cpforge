@@ -16,7 +16,13 @@ python3 -B scripts/docs_links.py book/book
 ```
 
 Run with `--check` to regenerate into a temporary directory and compare bytes
-with committed SVGs. `--only quick-wrong ui-problem` selects capture ids.
+with committed SVGs. Add `--check-determinism` to generate all selected captures
+in two separate temporary output directories first. CI runs both checks in that
+order, reusing the first generation for the committed-image comparison. A byte
+mismatch reports capture ids and up to 40 lines of screen text diff (or a
+style/geometry notice when text matches), and skips the committed-image check.
+Capture failures also fail the run; neither pass accepts missing images.
+`--only quick-wrong ui-problem` selects capture ids.
 Regeneration does not read your HOME or configuration. Demo files use a short
 anonymous directory under `/tmp`; check output uses a temporary directory
 under the repo. Demo directories are removed after each capture; check output
@@ -51,12 +57,14 @@ includes the default `ui` feature.
 
 ## Capture sizes
 
-All command-output captures use 100 columns. Their declared line count is a
-PTY capacity; the renderer trims empty bottom rows to a fixed minimum of
-three lines. Visible styled spaces are retained. UI captures keep their full
-32 rows and use 100 columns, the threshold for side-by-side panes. No current
-screen needs 120 columns; document a specific screen and reason here before
-adding an exception.
+Command-output captures use 100 columns, except `quick-wrong` and `organise`,
+which use 110 so the WA diagnostic and the fixed listing timestamps fit
+without wrapping mid-word. Command-output captures may
+use up to 110 columns when needed for that reason; record each exception here.
+Their declared line count is a PTY capacity; the renderer trims empty bottom
+rows to a fixed minimum of three lines. Visible styled spaces are retained.
+UI captures keep their full 32 rows and use 100 columns, the threshold for
+side-by-side panes. They use `cpf ui` with default Unicode borders.
 
 The environment is constructed from an allowlist. TERM is xterm-256color,
 COLORTERM truecolor, TZ UTC, locale C.UTF-8, and HOME/XDG/TMPDIR point inside
@@ -65,21 +73,52 @@ the temporary cpf link and system tool directories. The capture does not
 inherit editor, proxy, hook or user-config variables.
 
 The renderer emulates bytes with pyte, then draws SVG cells with a generic
-monospace font stack. It preserves ANSI 16/256/truecolour, bold, underline,
-inverse and italic styles. It escapes XML text. There are no linked assets.
+monospace font stack. Every glyph is drawn at its terminal column with
+`textLength` and `lengthAdjust="spacingAndGlyphs"`: one cell is exactly 9 SVG
+units, and a wide glyph spans 18. This keeps box-drawing and block characters
+at their cell widths even when a fallback font has different metrics. It
+preserves ANSI 16/256/truecolour, bold, underline, inverse and italic styles.
+It escapes XML text. There are no linked assets.
 
 ## Substitution allowlist
 
-`scripts/docs_images.py:SUBSTITUTIONS` is the complete list. Captures replace:
+`scripts/docs_images.py` defines the complete allowlist in `SUBSTITUTIONS`,
+`METRICS`, and the contextual path/job mappings. Each rule uses a fixed,
+plausible example value, including its printed unit:
 
-- This capture's temporary directory prefix with `/demo`.
-- Full job ids and contextual six-character UI job suffixes with fixed ids, numbered by job order.
-- The 32-digit random epoch in stress failure ids with zeroes; keep the
-  sequence, iteration and shrunk suffix.
-- ISO and UI local timestamps with a fixed date/time.
-- Measured duration and memory fields in declared UI display contexts with
-  `TIME` and `MEM`. Live spinner position is `*`; the empty Live progress
-  gauge has a fixed width after its elapsed label is substituted.
+| Field/context | Fixed example / rule |
+|---|---|
+| This capture's temporary directory prefix | `/tmp/cpf-demo`; keep the remaining path. Other paths are untouched. |
+| Full job ids | `20261222120000000-6b1a9c3e4d8fa2c1`, then vary the hexadecimal suffix by job creation order (both the clipped history prefix and six-digit suffix stay distinct). Keep the valid full id shape. |
+| Clipped job id in a history row before its local date | The corresponding prefix of the full fixed job id, retaining its printed width. |
+| `job` heading suffix, comparison suffixes, and history detail after `N tests` | The corresponding six hex digits, e.g. `8fa2c1 -> 8fa2c2`; unrelated hex strings are untouched. |
+| Stress failure epoch, including a list id clipped after its sequence | `7a3c9e21b8644f0da6e5128c93bf7402`; keep `f-`, sequence, iteration and `-s` suffix. |
+| ISO timestamps, including timestamps split across PTY rows | `2026-12-22T12:00:00Z`; include trailing padding so tab-aligned columns retain their widths even when fractional precision changes. |
+| UI local dates | `12-22 12:00:00`. |
+| `last run` relative age | `2 min ago`, covering `just now` and minute/hour/day ages. |
+| Detail `time … /` measurement | `12 ms`; keep the limit after `/`. |
+| Detail `memory` measurement | `14.0 MiB`; keep the memory limit. |
+| Transcript `gap` | `1 ms`. |
+| Transcript `+…us` offset | `431` right-aligned in the original nine-column numeric field; keep `+` and `us`. |
+| Transcript `N chunks` duration | `12 ms`; keep chunk count. |
+| Interactive session header after `S … \| I … \|` | `12 ms`; keep both exit statuses. |
+| Test-list time after verdict chip | `12 ms`, right-aligned in the tool's seven-column field. |
+| History time after passed/total | `12 ms`, including compact `us`/`ms`/`s` input forms. |
+| Live heading elapsed time | `125 ms`; recompute the empty gauge's width so the label ends at the same column. |
+| Live running-row elapsed time | `125 ms`; keep the test id and limit. |
+| Live spinner | Fixed first frame: `⠋` (Unicode) or `\|` (ASCII). |
+| Eight-cell time bars after measured durations | `▰▱▱▱▱▱▱▱` (Unicode) or `#-------` (ASCII), matching the fixed short measurement. |
+| Stress `iterations from seed … in …s` | `0.125s`; keep iteration count and seed. |
+| Stress generator/brute/candidate `wall min/max/total` | `12000/12000/12000 us`; keep role and run count. |
+| Stress failure summary retained `binaries bytes` | `768`; keep saved/promoted/not-saved counts. |
+| Doctor `build cache size` | `0 bytes` for the fresh Python-only demo; keep cache entries and the configured byte cap. |
+
+The aligned seven-column test time and nine-column transcript offset fields
+retain their original width. Pane borders stay in their original columns;
+shorter inline values and paths leave padding before the border, and longer
+values are clipped to the pane width. The empty Live gauge adjusts to its
+fixed elapsed label. Measurements with variable-width inline formatting use
+the fixed example's width rather than preserving volatile digit counts.
 
 Commands/titles, verdicts, tests, seed values, answers and source text are not
 rewritten. Resource limits are not measurements. A change to this list needs
