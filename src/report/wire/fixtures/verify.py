@@ -818,8 +818,16 @@ def validate_placeholder_schema(value):
     if not isinstance(value, dict) or value.get("document") not in ["fetch", "status", "ls"]:
         return
     version = value["schema"]
-    assert version in [1, 2]
+    assert version in [1, 2] or version == 3 and value["document"] == "fetch"
     for p in value["problems"]:
+        if value["document"] == "fetch" and p.get("provenance") is not None:
+            provenance = p["provenance"]
+            if "source" in provenance:
+                assert version == 3 and provenance["source"] == "file"
+                assert "status" not in provenance and provenance["from_cache"] is False
+                assert provenance["url"] == provenance["final_url"]
+            else:
+                assert type(provenance.get("status")) is int and provenance["status"] >= 0
         row, key = p, "placeholder" if value["document"] == "fetch" else "fetch"
         if value["document"] == "status":
             if p["fetch"] is None: continue
@@ -833,7 +841,7 @@ def validate_placeholder_schema(value):
             assert (p["fetch"] is None) == (p["problem"].startswith("local:") or p["origin"] == "snapshot")
         for note in p.get("warnings", []) + p.get("findings", []):
             if note.get("kind") in ["placeholder_not_found", "placeholder_failed"]:
-                assert version == 2
+                assert version >= 2
                 assert note["detail"] is None if note["kind"] == "placeholder_not_found" else note["detail"] in ["key_collision", "name_collision", "fetch_incomplete", "config", "busy", "io"]
 
 
@@ -866,8 +874,36 @@ def verify_placeholder_versions():
             raise AssertionError("accepted unknown placeholder/fetch token")
 
 
+def verify_saved_page_versions():
+    import copy
+    value = json.loads((ROOT / "fetch_saved_page.json").read_bytes())
+    validate_placeholder_schema(value)
+    invalid = []
+    for version in [1, 2, 4]:
+        doc = copy.deepcopy(value)
+        doc["schema"] = version
+        invalid.append(doc)
+    for key, member in [("source", "other"), ("status", 200), ("from_cache", True),
+                        ("final_url", "https://cses.fi/problemset/task/2")]:
+        doc = copy.deepcopy(value)
+        doc["problems"][0]["provenance"][key] = member
+        invalid.append(doc)
+    for doc in invalid:
+        try:
+            validate_placeholder_schema(doc)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("accepted invalid saved-page provenance")
+    online = json.loads((ROOT / "fetch.json").read_bytes())
+    for version in [2, 3]:
+        online["schema"] = version
+        validate_placeholder_schema(online)
+
+
 def verify():
     verify_placeholder_versions()
+    verify_saved_page_versions()
     files = sorted(ROOT.glob("*.json"))
     for path in files:
         raw = path.read_bytes()
@@ -879,7 +915,7 @@ def verify():
             assert raw.startswith(b'{"schema":1,"platform":"unix",'), path
             assert value["execution"] == {"kind": "transferred"}, path
         elif "schema" in value:
-            version = 2 if value.get("document") in ["job_report", "fetch", "status", "ls"] and path.name != "schema1_passing.json" else 1
+            version = 3 if value.get("document") == "fetch" else 2 if value.get("document") in ["job_report", "status", "ls"] and path.name != "schema1_passing.json" else 1
             assert raw.startswith(f'{{"schema":{version},"document":'.encode()), path
         vectors = value if isinstance(value, list) else [value]
         for vector in vectors:
@@ -898,7 +934,10 @@ def verify():
                 assert list(problem) == ["identity", "outcome", "failure", "provenance", "warnings", "findings", "txn", "placeholder"]
                 if problem["provenance"] is not None:
                     provenance = problem["provenance"]
-                    assert list(provenance) == ["url", "final_url", "fetched_at", "status", "body_sha256", "from_cache"]
+                    if "source" in provenance:
+                        assert list(provenance) == ["url", "final_url", "fetched_at", "body_sha256", "from_cache", "source"]
+                    else:
+                        assert list(provenance) == ["url", "final_url", "fetched_at", "status", "body_sha256", "from_cache"]
                     assert re.fullmatch(r"[0-9a-f]{64}", provenance["body_sha256"])
                     assert isinstance(provenance["from_cache"], bool)
                 assert problem["outcome"] in ["committed", "unchanged", "conflict", "refused", "failed", "rolled_back", "cancelled"]

@@ -28,7 +28,8 @@ pub fn nullable_text(v: &Value) -> Result<Option<&str>> {
 }
 pub fn envelope(v: &Value, kind: &str) -> Result<()> {
     if !(read::read_u32(member(v, "schema")?).map_err(|e| e.to_string())? == 1
-        || matches!(kind, "job_report" | "fetch" | "status" | "ls") && v["schema"] == 2)
+        || matches!(kind, "job_report" | "fetch" | "status" | "ls") && v["schema"] == 2
+        || kind == "fetch" && v["schema"] == 3)
         || text(member(v, "document")?)? != kind
         || !matches!(text(member(v, "platform")?)?, "unix" | "windows")
     {

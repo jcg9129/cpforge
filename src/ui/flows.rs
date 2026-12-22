@@ -933,7 +933,7 @@ mod tests {
             },
         );
     }
-    /// R-P03: schema-2 placeholder states are visible in fetch results.
+    /// R-P03: placeholder states are visible in current fetch results.
     #[test]
     fn placeholder_results_and_hint() {
         let out = fetch(include_bytes!(
@@ -1159,6 +1159,36 @@ mod tests {
                 .contains("invalid configuration")
         );
         assert!(plan(&vec![b' '; details::CAP as usize + 1]).is_err());
+    }
+    #[test]
+    fn fetch_versions_preserve_saved_page_validation() {
+        let mut online = crate::report::wire::read::read_json(include_bytes!(
+            "../report/wire/fixtures/fetch.json"
+        ))
+        .unwrap();
+        for schema in [3, 2, 1] {
+            online["schema"] = schema.into();
+            if schema == 1 {
+                online["problems"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("placeholder");
+            }
+            let result = fetch(&serde_json::to_vec(&online).unwrap()).unwrap();
+            assert!(result.lines.iter().any(|line| line == "cses:1: committed"));
+        }
+        let mut saved = crate::report::wire::read::read_json(include_bytes!(
+            "../report/wire/fixtures/fetch_saved_page.json"
+        ))
+        .unwrap();
+        assert!(fetch(&serde_json::to_vec(&saved).unwrap()).is_ok());
+        for schema in [1, 2, 4] {
+            saved["schema"] = schema.into();
+            assert!(fetch(&serde_json::to_vec(&saved).unwrap()).is_err());
+        }
+        saved["schema"] = 3.into();
+        saved["problems"][0]["provenance"]["status"] = 200.into();
+        assert!(fetch(&serde_json::to_vec(&saved).unwrap()).is_err());
     }
     #[test]
     fn stage_fixture_shows_version_testing_and_clipboard_outcome() {

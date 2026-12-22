@@ -31,7 +31,8 @@ def unique(pairs):
 
 
 def document(kind, **fields):
-    return dict(schema=2 if kind in ["job_report", "fetch", "status", "ls"] else 1, document=kind, platform="unix", **fields)
+    version = 3 if kind == "fetch" else 2 if kind in ["job_report", "status", "ls"] else 1
+    return dict(schema=version, document=kind, platform="unix", **fields)
 
 
 def summary(text):

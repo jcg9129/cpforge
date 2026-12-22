@@ -144,7 +144,7 @@ impl CachedDispatcher {
             return Err(Failure::cancelled());
         }
         if let Some(saved) = &mut self.saved_page {
-            let body = saved.body.take().ok_or_else(|| Failure {
+            let body = saved.body.take().ok_or(Failure {
                 class: "unsupported",
                 reason: "from_html",
                 retry_at_ms: None,

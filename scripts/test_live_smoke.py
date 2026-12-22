@@ -20,7 +20,7 @@ def record(problem, **overrides):
 
 
 def document(problem, wire_count=1):
-    return {"schema": 2, "document": "fetch", "platform": "unix", "cancelled": False,
+    return {"schema": 3, "document": "fetch", "platform": "unix", "cancelled": False,
             "selection": {"kind": "problem", "identity": problem.identity,
                           "url": problem.url, "members": 1},
             "network": {"wire_requests": wire_count, "connection_attempts": wire_count,
@@ -169,6 +169,18 @@ class FetchTests(unittest.TestCase):
 
     def test_recognized_page_with_readable_pairs_passes(self):
         self.assertEqual(self.verify(document(self.problem)), 1)
+
+    def test_fetch_versions(self):
+        for version in [2, 3]:
+            with self.subTest(version=version):
+                doc = document(self.problem)
+                doc["schema"] = version
+                self.assertEqual(self.verify(doc), 1)
+        for version in [1, 4]:
+            with self.subTest(version=version):
+                doc = document(self.problem)
+                doc["schema"] = version
+                self.expect_class(doc, "workflow_failure")
 
     def test_loj_requires_post_success_status_and_api_provenance(self):
         self.problem = next(p for p in smoke.PROBLEMS if p.identity.startswith("loj:"))

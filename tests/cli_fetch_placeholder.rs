@@ -190,7 +190,7 @@ fn all_failure_classes_require_approval_and_publish_only_add_material() {
                     }
                     let output = f.run(&args, if approve { 9 } else { 12 });
                     let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-                    assert_eq!(doc["schema"], 2);
+                    assert_eq!(doc["schema"], 3);
                     assert_eq!(doc["problems"][0]["outcome"], "failed");
                     assert_eq!(doc["problems"][0]["failure"]["class"], class);
                     assert_eq!(
