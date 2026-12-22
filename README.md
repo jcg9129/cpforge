@@ -182,6 +182,9 @@ reported fallback or a clean error as specified by the execution contract.
 
 ## Documentation
 
+Start with the [user guide](https://jcg9129.github.io/cpforge/) for installation,
+your first solution, and the terminal interface.
+
 The designs describe intended behavior; they are not a list of implemented
 CLI features. The command guide describes current availability.
 

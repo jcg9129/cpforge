@@ -1,0 +1,47 @@
+# Organise your work
+
+Find the problems you want to practise next. In the local sum example, add a
+tag and a workflow status:
+
+```sh
+cpf tag . practice
+cpf mark . in-progress
+cpf ls --tag practice
+```
+
+![The tagged problem appears in the filtered list](images/generated/organise.svg)
+
+`.` selects the current problem. Tags are labels you choose; `mark` uses the
+configured workflow vocabulary. Defaults include `new`, `in-progress`, `solved` and `skipped`. Use `cpf untag . practice` to remove a tag. `cpf search sum` searches
+metadata and notes. `cpf notes --path` locates notes; `cpf notes` creates them
+when absent. Filters also cover site, contest, status and dates.
+
+Group local problems in a contest with `cpf add other --contest warmup
+--label B --language python`. Fetching a supported contest creates membership
+automatically. `cpf ls --contests` lists contests. `cpf switch warmup/B`
+selects a member by label. See the
+[organisation commands](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#listing-and-searching)
+for search and filter rules.
+
+To export a snapshot, first review
+`cpf archive sum --cleanup keep --to ./archives`. Add `--apply` only after
+checking the plan. `keep` leaves the working problem in place. Other cleanup
+modes can remove or trash files; review their plans first. List snapshots
+with `cpf ls --archived --root ./archives`. Use the snapshot id or directory
+from that output with `cpf restore SNAPSHOT --into restored-sum`. Restoration
+verifies the snapshot before publication and refuses conflicting destinations.
+The [archive reference](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#archiving)
+covers contest snapshots and interrupted transactions.
+
+When a workspace looks wrong, run `cpf doctor` for configuration and host
+capabilities, then `cpf fsck` for record consistency. `cpf fsck --apply`
+repairs supported inconsistencies. Read its findings first; it cannot infer
+missing solution code.
+
+`cpf clean` prints a cleanup plan; `cpf clean --apply` removes eligible
+inactive job data and cache entries. `cpf prune` applies configured job
+retention and build-cache eviction. Retained transcripts and captures can
+disappear when jobs are pruned. Keep useful failing inputs by promoting them
+to catalog tests. See [cleanup rules](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#cleaning)
+before changing retention. Next, use [troubleshooting](troubleshooting.md)
+when a command refuses or produces an unexpected result.

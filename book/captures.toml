@@ -1,0 +1,368 @@
+# Run by scripts/docs_images.py. Setups are isolated Python recipes in that file.
+# A command without steps snapshots after exit; each UI step waits for visible text.
+
+[[capture]]
+id = "version"
+columns = 160
+lines = 22
+setup = "empty"
+cwd = "."
+command = "cpf --version"
+metrics = false
+
+[[capture]]
+id = "help"
+columns = 160
+lines = 80
+setup = "empty"
+cwd = "."
+command = "cpf --help"
+metrics = false
+
+[[capture]]
+id = "init"
+columns = 160
+lines = 22
+setup = "empty"
+cwd = "."
+command = "cpf init"
+metrics = false
+
+[[capture]]
+id = "fetch"
+columns = 160
+lines = 22
+setup = "init"
+cwd = "."
+command = "cpf fetch https://cses.fi/problemset/task/1 --from-html saved.html"
+metrics = false
+
+[[capture]]
+id = "quick-wrong"
+columns = 160
+lines = 22
+setup = "quick-bad"
+cwd = "."
+command = "cpf test"
+exit = 1
+
+[[capture]]
+id = "quick-fixed"
+columns = 160
+lines = 22
+setup = "quick-good"
+cwd = "."
+command = "cpf test"
+
+[[capture]]
+id = "workspace"
+columns = 160
+lines = 22
+setup = "local"
+cwd = "."
+command = "cpf ls"
+metrics = false
+
+[[capture]]
+id = "catalog"
+columns = 160
+lines = 22
+setup = "local"
+cwd = "."
+command = "cpf test ls"
+metrics = false
+
+[[capture]]
+id = "testing"
+columns = 160
+lines = 22
+setup = "local"
+cwd = "."
+command = "cpf test --case small --jobs 2"
+
+[[capture]]
+id = "checker"
+columns = 160
+lines = 22
+setup = "checker"
+cwd = "."
+command = "cpf test"
+
+[[capture]]
+id = "interactive"
+columns = 160
+lines = 22
+setup = "interactive"
+cwd = "."
+command = "cpf test"
+exit = 1
+
+[[capture]]
+id = "stress"
+columns = 160
+lines = 22
+setup = "stress"
+cwd = "."
+command = "cpf stress --seed 1 --iterations 1 --shrink"
+exit = 1
+
+[[capture]]
+id = "organise"
+columns = 160
+lines = 22
+setup = "local"
+cwd = "."
+command = "cpf tag . practice && cpf mark . in-progress && cpf ls --tag practice"
+metrics = false
+
+[[capture]]
+id = "config-check"
+columns = 160
+lines = 22
+setup = "local"
+cwd = "."
+command = "cpf config check"
+metrics = false
+
+[[capture]]
+id = "troubleshoot"
+columns = 160
+lines = 22
+setup = "empty"
+cwd = "."
+command = "cpf status"
+exit = 8
+metrics = false
+
+[[capture]]
+id = "ui-workspace"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+
+[[capture]]
+id = "ui-problem"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "\r"
+wait = "Tests 1"
+absent = ["Loading"]
+
+[[capture]]
+id = "ui-live"
+columns = 120
+lines = 32
+setup = "ui-live"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "t"
+wait = "small"
+absent = ["queued"]
+quiet = 0.0
+contains = ["Runs", "running"]
+
+[[capture]]
+id = "ui-history"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "H"
+wait = "History |"
+absent = ["loading...", "| loading"]
+
+[[capture]]
+id = "ui-comparison"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "H"
+wait = "History |"
+absent = ["loading...", "| loading"]
+[[capture.steps]]
+keys = "C"
+wait = "Comparison |"
+
+[[capture]]
+id = "ui-palette"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = ":"
+wait = "Command palette"
+
+[[capture]]
+id = "ui-form"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = ":test\u0006"
+wait = "Guided form"
+
+[[capture]]
+id = "ui-fetch"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "F"
+wait = "Guided form"
+
+[[capture]]
+id = "ui-archive"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "a"
+wait = "Guided form"
+
+[[capture]]
+id = "ui-result"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = ":status\r"
+wait = "Command result"
+absent = ["Running..."]
+
+[[capture]]
+id = "ui-doctor"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "D"
+wait = "Doctor / configuration"
+absent = ["Running..."]
+
+[[capture]]
+id = "ui-stress"
+columns = 120
+lines = 32
+setup = "ui-stress"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "\r"
+wait = "Tests 1"
+[[capture.steps]]
+keys = "S"
+wait = "Saved failures"
+absent = ["loading"]
+
+[[capture]]
+id = "ui-stress-form"
+columns = 120
+lines = 32
+setup = "ui-stress"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "\r"
+wait = "Tests 1"
+[[capture.steps]]
+keys = "S"
+wait = "Saved failures"
+absent = ["loading"]
+[[capture.steps]]
+keys = "n"
+wait = "New stress search"
+
+[[capture]]
+id = "ui-transcript"
+columns = 120
+lines = 32
+setup = "ui-transcript"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "\r"
+wait = "Tests 1"
+[[capture.steps]]
+keys = "I"
+wait = "SOLUTION -> INTERACTOR"
+absent = ["Loading transcript"]
+
+[[capture]]
+id = "ui-help"
+columns = 120
+lines = 32
+setup = "ui"
+cwd = "."
+command = "cpf ui --ascii"
+[[capture.steps]]
+wait = "Problems"
+absent = ["Loading"]
+[[capture.steps]]
+keys = "?"
+wait = "help"

@@ -1,0 +1,90 @@
+name: Documentation
+
+on:
+  push:
+    branches: [main, 'g2/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: docs-release-http-test-hooks
+          cache-workspace-crates: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the renderer
+        run: python3 -m pip install -r scripts/docs-requirements.txt
+      - name: Install mdBook 0.4.52 (2025-07-14)
+        env:
+          MDBOOK_URL: https://github.com/rust-lang/mdBook/releases/download/v0.4.52/mdbook-v0.4.52-x86_64-unknown-linux-gnu.tar.gz
+          MDBOOK_SHA256: c0b903f01dd8f4edc644372ad2b80b1fdddd12552d37b6a098657cbd8eddd768
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 "$MDBOOK_URL" -o "$RUNNER_TEMP/mdbook.tar.gz"
+          echo "$MDBOOK_SHA256  $RUNNER_TEMP/mdbook.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/mdbook-bin"
+          tar -xzf "$RUNNER_TEMP/mdbook.tar.gz" -C "$RUNNER_TEMP/mdbook-bin" mdbook
+          echo "$RUNNER_TEMP/mdbook-bin" >> "$GITHUB_PATH"
+      - name: Renderer and offline link checker unit tests
+        run: python3 -B -m unittest discover -s scripts -p test_docs_images.py
+      - name: Check generated site table
+        run: python3 -B scripts/docs_sites.py --check
+      - name: Build cpf with UI and offline HTTP guard
+        run: cargo build --release --locked --bin cpf --features http-test-hooks
+      - name: Inspect clap help
+        run: |
+          target/release/cpf --help
+          target/release/cpf test --help
+          target/release/cpf fetch --help
+          target/release/cpf stress --help
+          target/release/cpf ui --help
+      - name: Check generated terminal images
+        id: images
+        env:
+          CPF_DOCS_ARTIFACT_DIR: ${{ runner.temp }}/docs-images
+        run: python3 -B scripts/docs_images.py --cpf target/release/cpf --check
+      - name: Upload images for review and commit after a failed check
+        if: failure() && steps.images.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-images
+          path: ${{ runner.temp }}/docs-images/*.svg
+          if-no-files-found: warn
+      - name: Build the guide
+        run: mdbook build book
+      - name: Check internal links and fragments offline
+        run: python3 -B scripts/docs_links.py book/book
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: book/book
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the guide
+        id: deployment
+        uses: actions/deploy-pages@v4

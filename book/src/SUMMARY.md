@@ -1,0 +1,15 @@
+# Summary
+
+- [Start here](introduction.md)
+- [Install cpf](installation.md)
+- [Test your first solution](quick-start.md)
+- [Work with problems](workspaces.md)
+- [Fetch problems](fetching.md)
+- [Run and test solutions](testing.md)
+- [Choose how to judge](judging.md)
+- [Test an interactive solution](interactive.md)
+- [Find a failing input](stress.md)
+- [Use the terminal interface](terminal.md)
+- [Organise your work](organising.md)
+- [Troubleshoot a problem](troubleshooting.md)
+- [Find reference material](reference.md)
