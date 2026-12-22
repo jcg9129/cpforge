@@ -416,7 +416,7 @@ fn unreadable_saved_file_is_usage_before_workspace_writes() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     f.write("saved.html", body("atcoder"));
-    fs::set_permissions(f.path("saved.html"), fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(f.path("saved.html"), fs::Permissions::from_mode(0o0)).unwrap();
     // Privileged test runners can still open mode-000 files.
     if fs::File::open(f.path("saved.html")).is_err() {
         let before: std::collections::BTreeSet<_> = fs::read_dir(&f.0.0)
