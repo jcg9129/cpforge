@@ -6,16 +6,16 @@ import sys
 
 
 NAMED_LANES = {
-    "fetch": {"cli_fetch_transaction", "cli_test_run"},
     "archive": {"cli_archive", "cli_interactive", "cli_stress"},
-    "engine": {
+    "fetch-engine": {
+        "cli_fetch_transaction", "cli_test_run",
         "job_engine_linux", "session_linux", "cli_submit_stage",
         "cli_organisation", "cli_cmd",
     },
     "heavy": {"cli_fetch_transaction", "cli_archive", "cli_test_run"},
 }
 LANE_SETS = {
-    "rest": ("fetch", "archive", "engine"),
+    "rest": ("fetch-engine", "archive"),
     "mac-rest": ("heavy",),
 }
 # The library unit tests are the largest single binary, so each OS lane set

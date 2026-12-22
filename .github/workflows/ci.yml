@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        lane: [default, fetch, archive, engine, unit, rest]
+        lane: [default, fetch-engine, archive, unit, rest]
         include:
           - os: macos-latest
             lane: default
@@ -81,6 +81,47 @@ jobs:
           java -version
           javac -version
           "$cpp" --version
+      - name: Keep testlib fixtures out of crate archives
+        if: runner.os == 'Linux' && matrix.lane == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          files="$(cargo package --list --allow-dirty --locked)"
+          # Guard against a vacuous pass on an empty or unexpected listing.
+          grep -qx 'Cargo.toml' <<< "$files"
+          grep -qx 'tests/job_engine_linux.rs' <<< "$files"
+          if grep -E '^tests/fixtures/testlib/|(^|/)testlib\.h$' <<< "$files"; then
+            echo 'testlib fixtures must not ship' >&2
+            exit 1
+          fi
+      - name: Check formatting
+        if: runner.os == 'Linux' && matrix.lane == 'default'
+        run: cargo fmt --all --check
+      - name: Forbid Tokio process ownership
+        if: runner.os == 'Linux' && matrix.lane == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          features="$(cargo tree --workspace --target all -e features -i tokio --locked)"
+          if grep -F 'feature "process"' <<< "$features"; then
+            echo 'Tokio process feature violates execution contract §3.1' >&2
+            exit 1
+          fi
+      - name: Verify HTTP dependency features for every release target
+        if: runner.os == 'Linux' && matrix.lane == 'default'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc; do
+            features="$(cargo tree --workspace --target "$target" -e features --all-features --locked)"
+            printf '%s\n' "$features"
+            grep -F 'reqwest feature "rustls-no-provider"' <<< "$features"
+            grep -F 'rustls feature "ring"' <<< "$features"
+            if grep -E '(aws-lc-(rs|sys)|brotli(-decompressor)?) v|reqwest feature "(gzip|brotli|zstd|deflate|http2|charset|cookies|rustls|default-tls|default)"|rustls feature "(aws_lc_rs|aws-lc-rs|prefer-post-quantum)"' <<< "$features"; then
+              echo 'HTTP dependency graph violates sites contract §2.1' >&2
+              exit 1
+            fi
+          done
       - name: Test private fixture delivery offline
         if: matrix.lane == 'default'
         run: python -B -m unittest discover -s scripts -p 'test_site_fixtures.py'
@@ -162,6 +203,29 @@ jobs:
           else
             "$test_binary" --exact trash::real_macos_trash_uses_nsfilemanager_with_an_empty_path --ignored --nocapture
           fi
+      - name: Verify delegation setup offline
+        if: runner.os == 'Linux' && matrix.lane == 'rest'
+        run: python3 -B -m unittest discover -s scripts -p 'test_cgroup_delegation.py'
+      - name: Build the delegated cgroup suite
+        if: runner.os == 'Linux' && matrix.lane == 'rest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_binary=$(cargo test --all-features --locked --test cgroup_linux --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "cgroup_linux" and .profile.test == true) | .executable')
+          test -x "$test_binary"
+          echo "CPF_CGROUP_TEST_BINARY=$test_binary" >> "$GITHUB_ENV"
+      - name: Exercise cgroup v2 as runner in a dedicated delegation
+        if: runner.os == 'Linux' && matrix.lane == 'rest'
+        run: sudo python3 -B scripts/test_cgroup_linux.py "$CPF_CGROUP_TEST_BINARY"
+      - name: Verify the unscaled archive payload limits
+        if: runner.os == 'Linux' && matrix.lane == 'archive'
+        timeout-minutes: 15
+        run: cargo test --locked --all-features --test cli_archive unscaled_gibibyte_payload_limits -- --ignored --exact --test-threads=1 --nocapture
+      - name: Verify Windows trash on disposable NTFS with each bin policy
+        if: runner.os == 'Windows' && matrix.lane == 'archive'
+        shell: pwsh
+        run: ./scripts/test_windows_trash.ps1
       - uses: dtolnay/rust-toolchain@1.88
         if: runner.os == 'macOS' && matrix.lane == 'default'
         with:
@@ -179,105 +243,6 @@ jobs:
         if: runner.os == 'macOS' && matrix.lane == 'default'
       - run: cargo clippy --workspace --all-targets --all-features --locked --target aarch64-apple-darwin -- -D warnings
         if: runner.os == 'macOS' && matrix.lane == 'default'
-
-  repository-checks:
-    timeout-minutes: 20
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - name: Keep testlib fixtures out of crate archives
-        shell: bash
-        run: |
-          set -euo pipefail
-          files="$(cargo package --list --allow-dirty --locked)"
-          # Guard against a vacuous pass on an empty or unexpected listing.
-          grep -qx 'Cargo.toml' <<< "$files"
-          grep -qx 'tests/job_engine_linux.rs' <<< "$files"
-          if grep -E '^tests/fixtures/testlib/|(^|/)testlib\.h$' <<< "$files"; then
-            echo 'testlib fixtures must not ship' >&2
-            exit 1
-          fi
-      - run: cargo fmt --all --check
-      - name: Forbid Tokio process ownership
-        shell: bash
-        run: |
-          set -euo pipefail
-          features="$(cargo tree --workspace --target all -e features -i tokio --locked)"
-          if grep -F 'feature "process"' <<< "$features"; then
-            echo 'Tokio process feature violates execution contract §3.1' >&2
-            exit 1
-          fi
-      - name: Verify HTTP dependency features for every release target
-        shell: bash
-        run: |
-          set -euo pipefail
-          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc; do
-            features="$(cargo tree --workspace --target "$target" -e features --all-features --locked)"
-            printf '%s\n' "$features"
-            grep -F 'reqwest feature "rustls-no-provider"' <<< "$features"
-            grep -F 'rustls feature "ring"' <<< "$features"
-            if grep -E '(aws-lc-(rs|sys)|brotli(-decompressor)?) v|reqwest feature "(gzip|brotli|zstd|deflate|http2|charset|cookies|rustls|default-tls|default)"|rustls feature "(aws_lc_rs|aws-lc-rs|prefer-post-quantum)"' <<< "$features"; then
-              echo 'HTTP dependency graph violates sites contract §2.1' >&2
-              exit 1
-            fi
-          done
-
-  cgroup-linux:
-    timeout-minutes: 25
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-all-features
-          cache-workspace-crates: false
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: Verify delegation setup offline
-        run: python3 -B -m unittest discover -s scripts -p 'test_cgroup_delegation.py'
-      - name: Build the delegated cgroup suite
-        shell: bash
-        run: |
-          set -euo pipefail
-          test_binary=$(cargo test --all-features --locked --test cgroup_linux --no-run --message-format=json \
-            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "cgroup_linux" and .profile.test == true) | .executable')
-          test -x "$test_binary"
-          echo "CPF_CGROUP_TEST_BINARY=$test_binary" >> "$GITHUB_ENV"
-      - name: Exercise cgroup v2 as runner in a dedicated delegation
-        run: sudo python3 -B scripts/test_cgroup_linux.py "$CPF_CGROUP_TEST_BINARY"
-
-  archive-windows-trash:
-    timeout-minutes: 25
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-all-features
-          cache-workspace-crates: false
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: Verify Windows trash on disposable NTFS with each bin policy
-        shell: pwsh
-        run: ./scripts/test_windows_trash.ps1
-
-  archive-limits:
-    timeout-minutes: 20
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-all-features
-          cache-workspace-crates: false
-          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - name: Verify the unscaled archive payload limits
-        timeout-minutes: 15
-        run: cargo test --locked --all-features --test cli_archive unscaled_gibibyte_payload_limits -- --ignored --exact --test-threads=1 --nocapture
 
   msrv:
     timeout-minutes: 60
@@ -323,7 +288,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [fetch, archive, engine, unit, rest]
+        lane: [fetch-engine, archive, unit, rest]
     runs-on: ubuntu-latest
     env:
       CPF_REQUIRE_TMPFS: '1'
