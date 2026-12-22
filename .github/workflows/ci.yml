@@ -226,23 +226,29 @@ jobs:
         if: runner.os == 'Windows' && matrix.lane == 'archive'
         shell: pwsh
         run: ./scripts/test_windows_trash.ps1
+      # Both macOS targets are checked on the arm64 runner, the way the release
+      # workflow builds them; a separate Intel job would take a sixth macOS slot.
       - uses: dtolnay/rust-toolchain@1.88
-        if: runner.os == 'macOS' && matrix.lane == 'default'
+        if: matrix.lane == 'mac-unit'
         with:
           components: clippy
-          targets: aarch64-apple-darwin
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-        if: runner.os == 'macOS' && matrix.lane == 'default'
+        if: matrix.lane == 'mac-unit'
         with:
           shared-key: 1.88-${{ runner.os }}-${{ runner.arch }}-all-features
           cache-workspace-crates: false
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
-      - run: cargo check --workspace --all-targets --all-features --locked --target aarch64-apple-darwin
-        if: runner.os == 'macOS' && matrix.lane == 'default'
-      - run: cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
-        if: runner.os == 'macOS' && matrix.lane == 'default'
-      - run: cargo clippy --workspace --all-targets --all-features --locked --target aarch64-apple-darwin -- -D warnings
-        if: runner.os == 'macOS' && matrix.lane == 'default'
+      - name: Check and lint both macOS targets on MSRV
+        if: matrix.lane == 'mac-unit'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo check --workspace --all-targets --all-features --locked --target "$target"
+            cargo clippy --workspace --all-targets --locked --target "$target" -- -D warnings
+            cargo clippy --workspace --all-targets --all-features --locked --target "$target" -- -D warnings
+          done
 
   msrv:
     timeout-minutes: 60
@@ -254,8 +260,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}

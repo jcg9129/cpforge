@@ -55,11 +55,7 @@ jobs:
           - os: macos-latest
             toolchain: '1.88'
             features: all-features
-            target: 'aarch64-apple-darwin'
-          - os: macos-15-intel
-            toolchain: '1.88'
-            features: all-features
-            target: 'x86_64-apple-darwin'
+            target: 'aarch64-apple-darwin, x86_64-apple-darwin'
           - os: windows-latest
             toolchain: '1.88'
             features: all-features
@@ -67,9 +63,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      # Match the two toolchain/cache installs in macOS default. Rust-cache
+      # Match the two toolchain/cache installs in macOS mac-unit. Rust-cache
       # hashes installed toolchains as well as the active one; only the entry
-      # for stable/default saves that first cache.
+      # for stable/all-features saves that first cache.
       - uses: dtolnay/rust-toolchain@stable
         if: matrix.os == 'macos-latest' && matrix.toolchain == '1.88'
         with:
@@ -77,7 +73,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: matrix.os == 'macos-latest' && matrix.toolchain == '1.88'
         with:
-          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-default
+          shared-key: stable-${{ runner.os }}-${{ runner.arch }}-all-features
           cache-workspace-crates: false
           save-if: false
       - uses: dtolnay/rust-toolchain@master
@@ -138,10 +134,14 @@ jobs:
           if [[ "$CACHE_FEATURES" == all-features ]]; then
             args+=(--all-features)
           fi
-          if [[ -n "$CACHE_TARGET" ]]; then
-            args+=(--target "$CACHE_TARGET")
+          if [[ -z "$CACHE_TARGET" ]]; then
+            cargo test "${args[@]}"
           fi
-          cargo test "${args[@]}"
+          # A list warms each target in the same cache entry.
+          IFS=', ' read -ra targets <<< "$CACHE_TARGET"
+          for target in "${targets[@]}"; do
+            cargo test "${args[@]}" --target "$target"
+          done
       # MSRV checks use an explicit target; shards and doctests use the host
       # target directory. Warm both layouts in the same cache-key entry.
       - name: Compile native MSRV test dependencies
