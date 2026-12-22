@@ -52,7 +52,8 @@ Early development. The following commands are implemented:
   CodeChef (public PRACTICE JSON API; HTML statements never requested),
   ZeroJudge (public problem JSON API),
   Library Checker (official REST API and public bucket),
-  safe refetching, offline HTTP cache, JSON
+  safe refetching, offline HTTP cache, saved browser pages with `fetch --from-html`
+  for single-page HTML adapters (including challenge-blocked SPOJ, DMOJ and Project Euler), JSON
   output and history. Library Checker also downloads `checker.cpp` and
   prints a `[check]` snippet to paste; supply `testlib.h` yourself.
   Request spacing and cooldowns are shared across `cpf` processes.

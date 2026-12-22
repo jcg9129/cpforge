@@ -93,7 +93,7 @@ fn envelope<T>(
     assert_eq!(got.provenance.fetched_at.len(), 20);
     let (final_url, status, hash) = response.as_ref().unwrap();
     assert_eq!(&got.provenance.final_url, final_url);
-    assert_eq!(&got.provenance.status, status);
+    assert_eq!(got.provenance.status, Some(*status));
     assert_eq!(&got.provenance.body_sha256, hash);
     assert_eq!(got.warnings, strings(&expected["warnings"]));
     let a = &expected["availability"];

@@ -118,6 +118,7 @@ pub async fn problem_with_options(
     crate::storage::crash::stderr_barrier("fetch.before_network");
     match sites::fetch_problem(http, reference, language, cancel).await {
         Ok(fetched) => {
+            let attempt = attempt.with_provenance(&fetched.provenance);
             result.provenance = Some(fetched.provenance);
             result.availability = fetched.availability;
             result.storage = attempt.finish(lock, Ok(fetched.parsed), attempted_at);
@@ -130,13 +131,14 @@ pub async fn problem_with_options(
         Err(mut failure) => {
             failure.http_status = failure
                 .http_status
-                .or_else(|| http.last_provenance.as_ref().map(|p| p.status));
+                .or_else(|| http.last_provenance.as_ref().and_then(|p| p.status));
             result.provenance = http.last_provenance.clone();
             result.storage = attempt.finish(lock, Err(failure.to_string()), attempted_at);
             if failure.class == "cancelled" {
                 result.storage.outcome = "cancelled".into();
             } else {
-                result.eligible = creates && result.storage.outcome == "failed";
+                result.eligible =
+                    !http.is_saved_page() && creates && result.storage.outcome == "failed";
                 result.failure = Some(failure);
             }
         }

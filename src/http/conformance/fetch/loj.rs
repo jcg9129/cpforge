@@ -36,7 +36,7 @@ fn post_body_separates_cache_entries_offline_and_budget() {
                 fetched.parsed.samples[0],
                 [b"1 2\n".to_vec(), b"3\n".to_vec()]
             );
-            assert_eq!(fetched.provenance.status, 201);
+            assert_eq!(fetched.provenance.status, Some(201));
             assert_eq!(fetched.provenance.final_url, sites::loj::API);
         }
         replay.assert_finished(2);

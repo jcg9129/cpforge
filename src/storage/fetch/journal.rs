@@ -293,10 +293,11 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
             "file",
             "checker_previous_txn",
             "attachment_previous_txn",
+            "provenance",
         ],
     )?;
     let mut body = DocumentMut::new();
-    body["schema"] = value(1);
+    body["schema"] = doc["schema"].clone();
     body["txn"] = value(transaction);
     body["identity"] = value(identity);
     body["outcome"] = value("committed");
@@ -444,11 +445,11 @@ fn decode(doc: &DocumentMut) -> Result<Journal, String> {
 
 #[allow(dead_code)] // Byte classifier for the prepared-record transaction seam.
 pub(crate) fn classify_journal(bytes: &[u8]) -> Record<Journal, String> {
-    storage::classify_tool_record(bytes, 1, decode)
+    super::classify_versioned(bytes, decode)
 }
 
 pub(crate) fn read_journal(path: &Path) -> Record<Journal, String> {
-    storage::read_tool_record(path, 1, decode)
+    super::read_versioned(path, decode)
 }
 
 impl Journal {
@@ -493,7 +494,7 @@ impl Journal {
         present: &[PublishedFile],
     ) -> Result<History, String> {
         let mut doc = DocumentMut::new();
-        doc["schema"] = value(1);
+        doc["schema"] = self.document["schema"].clone();
         doc["txn"] = value(&self.txn);
         doc["identity"] = value(&self.identity);
         doc["outcome"] = value(outcome);

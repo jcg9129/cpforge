@@ -124,6 +124,9 @@ No release date is set.
 - oj.uz real-page fixtures (synthetic page metadata and attachment ZIP coverage is in place).
 - Eolymp real-page fixtures (current coverage uses synthetic Flight metadata
   and raw samples, written from scratch).
+- Saved browser HTML (`cpf fetch --from-html`) provides a manual path for
+  Cloudflare-blocked SPOJ, DMOJ and Project Euler; no challenge bypass or HTTP
+  state is involved. Real-page fixture coverage below is still pending.
 - Project Euler real-page fixtures (synthetic coverage only; the site returned
   a Security Verification challenge even for robots.txt).
 - SPOJ real-page fixtures (synthetic coverage follows Competitive Companion;

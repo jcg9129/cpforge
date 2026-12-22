@@ -367,6 +367,10 @@ pub(super) fn build(
     let mut history = Table::new();
     history["fetched_at"] = value(&parsed.fetched_at);
     history["url"] = value(&parsed.url);
+    if let Some(provenance) = &attempt.provenance {
+        journal["schema"] = value(2);
+        history["provenance"] = Item::Table(provenance.clone());
+    }
     if !pairs.is_empty() {
         history["pair"] = Item::ArrayOfTables(pairs);
     }

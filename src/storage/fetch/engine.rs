@@ -274,6 +274,7 @@ pub struct Attempt {
     area: DownloadArea,
     disable_removed: bool,
     config_path: Option<PathBuf>,
+    provenance: Option<Table>,
 }
 impl Attempt {
     pub(crate) fn creates(&self) -> bool {
@@ -340,6 +341,7 @@ impl Attempt {
                 area,
                 disable_removed: false,
                 config_path: None,
+                provenance: None,
             })
         })();
         result.map_err(|error: Failure| {
@@ -361,6 +363,21 @@ impl Attempt {
     /// Carry the invocation's user configuration into creating transactions.
     pub(crate) fn with_config_path(mut self, config_path: Option<PathBuf>) -> Self {
         self.config_path = config_path;
+        self
+    }
+
+    /// Retain saved-page provenance in the recoverable publication plan.
+    pub(crate) fn with_provenance(mut self, provenance: &crate::sites::Provenance) -> Self {
+        if provenance.source == Some("file") {
+            let mut table = Table::new();
+            table["source"] = value("file");
+            table["url"] = value(&provenance.url);
+            table["final_url"] = value(&provenance.final_url);
+            table["fetched_at"] = value(&provenance.fetched_at);
+            table["body_sha256"] = value(&provenance.body_sha256);
+            table["from_cache"] = value(false);
+            self.provenance = Some(table);
+        }
         self
     }
 

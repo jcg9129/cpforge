@@ -10,6 +10,8 @@ mod boj;
 mod codechef;
 #[path = "cli_fetch/eolymp.rs"]
 mod eolymp;
+#[path = "cli_fetch/from_html.rs"]
+mod from_html;
 #[path = "cli_fetch/librarychecker.rs"]
 mod librarychecker;
 #[path = "cli_fetch/loj.rs"]
@@ -1126,7 +1128,7 @@ fn fsck_removes_only_malformed_fetch_journal() {
             f.write(
                 journal,
                 if classification == "too_new" {
-                    "schema=2\nfuture=true\n"
+                    "schema=3\nfuture=true\n"
                 } else {
                     "schema=1\nnot toml ["
                 },
@@ -1556,7 +1558,7 @@ fn history_lists_every_class_and_status_counts_roles() {
             f.write(
                 &path,
                 if class == "too_new" {
-                    "schema=2\nfuture=true\n"
+                    "schema=3\nfuture=true\n"
                 } else {
                     "schema=1\ninvalid ["
                 },

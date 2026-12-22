@@ -283,7 +283,7 @@ fn all_journal_phases_leave_readers_committed_and_byte_identical() {
             fixture.write(&format!("{FETCH}/txn-{TXN}.toml"), format!("schema=1\ntxn='{TXN}'\nidentity='{ID}'\noutcome='committed'\nfetched_at='2026-11-23T10:15:00Z'\nurl='https://atcoder.jp/contests/abc400/tasks/abc400_a'\n"));
         }
         if phase == "undetermined" {
-            fixture.write(&format!("{FETCH}/journal.toml"), "schema=2\nfuture=true\n");
+            fixture.write(&format!("{FETCH}/journal.toml"), "schema=3\nfuture=true\n");
         }
         let before = snapshot(&fixture.0.0);
         let output = fixture.run(&["status", ID, "--json"]);

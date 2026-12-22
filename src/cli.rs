@@ -414,8 +414,10 @@ pub struct FetchArgs {
     /// informatics, algotester, lightoj, uva, livearchive, and Codeforces EDU.
     #[arg(required_unless_present = "history")]
     pub reference: Option<String>,
+    #[arg(hide = true, value_name = "EXTRA-TARGET")]
+    pub extra_references: Vec<String>,
     /// Show fetch history without locking or networking
-    #[arg(long, conflicts_with_all = ["only", "all_in_section", "disable_removed", "offline", "json", "create_on_failure"])]
+    #[arg(long, conflicts_with_all = ["only", "all_in_section", "disable_removed", "offline", "json", "create_on_failure", "from_html"])]
     pub history: bool,
     /// Select a contest label or CSES task number (repeatable)
     #[arg(long, value_name = "LABEL-OR-NUMBER")]
@@ -432,6 +434,9 @@ pub struct FetchArgs {
     /// Create a problem without samples when its fetch fails
     #[arg(long)]
     pub create_on_failure: bool,
+    /// Parse a page saved in your browser with Save as → Web page, HTML only; use - for stdin.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["history", "only", "all_in_section", "create_on_failure"])]
+    pub from_html: Option<PathBuf>,
     /// Write the fetch document to stdout
     #[arg(long)]
     pub json: bool,

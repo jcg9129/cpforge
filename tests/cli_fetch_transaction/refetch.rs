@@ -1241,7 +1241,7 @@ fn blocked_undetermined_and_inconsistent_journals_redecide_after_repair() {
                 "history_blocked"
             }
             "future_history" => {
-                write(&root, &history_path, b"schema=2\nfuture=true\n");
+                write(&root, &history_path, b"schema=3\nfuture=true\n");
                 "history_blocked"
             }
             "pending_marker" | "committed_marker" => {
@@ -1343,7 +1343,7 @@ fn live_history_exists_preserves_committed_and_abort_decisions_until_repair() {
         let mut child = spawn(&root, &mut cmd);
         paused(&root, &mut child, "CPF-PAUSED fetch.before_history");
         let path = fetch(&format!("txn-{TXN}.toml"));
-        let blocker = b"schema=2\nfuture='user planted'\n";
+        let blocker = b"schema=3\nfuture='user planted'\n";
         write(&root, &path, blocker);
         let catalog = bytes(&root, &problem("tests.toml"));
         release(&root, "fetch.before_history");

@@ -1234,7 +1234,7 @@ There are no generation directories.
   `limits` are published judge limits and never become local limits
   (configuration contract §7.2). An unavailable field is never written,
   changed or removed by that fetch.
-- **Journal** (`journal.toml`, schema 1). It holds everything reconciliation
+- **Journal** (`journal.toml`, schema 1 for online/cache; schema 2 for saved pages, §5.8.10). It holds everything reconciliation
   and history need, so recovery never reads the network, the download area,
   staging or an earlier catalog:
   - `txn`, `identity`, `create` (bool), `phase` (`"files"` from step 3,
@@ -1607,7 +1607,7 @@ command; nothing else depends on it.
 
 #### 5.8.10 History and provenance
 
-- `txn-<txn>.toml`: `schema = 1`, `txn`, `identity`, `outcome` (`committed`,
+- `txn-<txn>.toml`: `schema = 1` for online/cache, `schema = 2` for saved pages, `txn`, `identity`, `outcome` (`committed`,
   `rolled_back`, `conflict`, `failed`), `fetched_at`, `url`, `[[pair]]`
   (`ordinal`, `outcome` of §5.8.5) and `[[file]]` (`path`, `sha256`, `side`
   `input` | `answer`, `ordinal`, `role`, optional `test`), plus the
@@ -1619,6 +1619,23 @@ command; nothing else depends on it.
   except by archive retirement, which moves
   `.cpforge/fetch/<p>/` with its problem after the records are in a
   committed snapshot (archive contract §5.3).
+- **Saved-page provenance (C42):** `--from-html` uses the same transaction and
+  refetch rules, including filling an existing placeholder and preserving user
+  tests. File history records use schema 2 and add `[provenance]`: `source =
+  "file"`, `url`, `final_url` (both the canonical problem URL), `fetched_at`
+  (the input-read UTC time), `body_sha256` (the exact file bytes, before charset
+  decoding), `from_cache = false`. `status` is absent; the local path is never
+  recorded. The top-level `url` / `fetched_at` agree with this table. Online
+  and cached records remain schema 1 and omit this table and `source`.
+  A saved-page journal uses schema 2 with `[history.provenance]`, so live
+  publication, abort and recovery preserve identical provenance. Readers
+  accept both schemas, reject schema-1 provenance and malformed schema-2
+  provenance, and classify versions above 2 as `too_new` before field decoding.
+  Status records stay schema 1. An unchanged fetch still writes no history.
+  Saved-page input errors (2) and unsupported adapters (12) precede workspace
+  writes. Parsing failures publish no problem or revision; they use the usual
+  failed-attempt status rules. No placeholder is offered or created; combining
+  `--from-html` and `--create-on-failure` is usage (2).
 - **Size**: each record is bounded (64 pairs, at most four files per pair,
   cpf-chosen names, catalog paths ≤ 255 bytes) and checked at step 2. The
   *set* of records is not bounded: it grows by at most one record per

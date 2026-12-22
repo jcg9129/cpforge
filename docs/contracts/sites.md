@@ -668,7 +668,8 @@ answer, published unchanged by fetch and read unchanged by comparators
   §5.8.1. Recognised sites without a parser (§8.26), including Codeforces EDU,
   fail `fetch_problem` before any request, permit, cache lookup or budget use.
 - Every result carries **provenance** (`url`, `final_url`, `fetched_at`,
-  `status`, `body_sha256`, `from_cache`), **warnings** (§8.2) and
+  `status`, `body_sha256`, `from_cache`; saved pages add `source` and omit
+  `status`, §8.31), **warnings** (§8.2) and
   **availability** of `title`, `kind`, `limits.time_ms`,
   `limits.memory_bytes`. A field that cannot be parsed is unavailable and
   gives a warning; it never fails the fetch, except required REST metadata
@@ -683,7 +684,10 @@ answer, published unchanged by fetch and read unchanged by comparators
   (two wire requests directly or three with its single redirect), Universal Cup
   (§8.21), which reuses QOJ with a direct or one-hop archive response, and AOJ
   (§8.15), which uses a description request and, for batch problems, a
-  samples request. Szkopuł (§8.20) uses one Polish page request and, only
+  samples request. Eolymp (§8.24) uses an HTML / Flight page and separate
+  raw sample asset requests; oj.uz (§8.25) uses a page and an optional
+  attachment ZIP request. LibreOJ (§8.16) uses one JSON POST request.
+  Szkopuł (§8.20) uses one Polish page request and, only
   after a PDF, one English page request. AOJ provenance describes the description API response;
   each API response has a separate cache entry. QOJ, Universal Cup and UOJ
   provenance describes the problem page; page and archive have separate
@@ -754,7 +758,7 @@ answer, published unchanged by fetch and read unchanged by comparators
 | `rate_limited` | §5 rows, or a persisted cooldown over 60 s (§4.3); carries `retry_at` | §5 |
 | `not_found` | `404`, `410`, the adapter's unknown-task document, or Codeforces redirect to `/` | no |
 | `not_available` | recognized not-available markers (contest not started, task not public) | no |
-| `unsupported` | URL form or task kind not supported, URL with userinfo, CSES collection, Codeforces file I/O (`file_io`) or gym attachment-only statement (`statement_attachment`), charset not approved by the adapter; recognised problem without a parser (`no_parser`), recognised contest/list (`contest_no_parser`), or derived key over 64 bytes (`identity_too_long`) | no |
+| `unsupported` | URL form or task kind not supported, URL with userinfo, CSES collection, Codeforces file I/O (`file_io`) or gym attachment-only statement (`statement_attachment`), charset not approved by the adapter; saved-page mode not supported (`from_html`, §8.31); recognised problem without a parser (`no_parser`), recognised contest/list (`contest_no_parser`), or derived key over 64 bytes (`identity_too_long`) | no |
 | `unrecognized` | a `200` document that is not a recognized page and matches no other row; a redirect or cached `final_url` to another identity (`{redirect}`) | no |
 | `parser_failure` | recognized page with inconsistent content (pairing, duplicates, > 64 pairs, malformed UTF-8 (`utf8`) or unmappable legacy bytes (`encoding`)) | no |
 | `network` | transport, TLS, DNS, timeout, caps, encoding, redirect, protocol, status, proxy, permit, budget; carries `reason` | §5 |
@@ -2228,6 +2232,95 @@ accepted host give `contest_no_parser`, with zero requests.
   Legacy/CR-bearing bodies are protected as binary with `.gitattributes`.
   Real-page excerpts remain pending.
 
+### 8.31 Saved pages (`--from-html`)
+
+`cpf fetch <problem-url-or-ref> --from-html <path>` parses a page saved by
+its user in a browser: **Save as… → Web page, HTML only**. Use `-` for stdin.
+This is the manual path for sites that refuse automated requests, including
+SPOJ, DMOJ and Project Euler. cpf never bypasses a challenge; a saved challenge
+or login page still fails with the adapter's usual class.
+
+- **Target:** exactly one recognised problem URL, or an existing problem
+  reference / `.` whose recorded identity and URL agree. Contest, section,
+  bulk (`--only`, `--all-in-section`), several targets and unknown-site URLs
+  are usage errors (exit 2) naming `--from-html`. A recognised problem without
+  a parser (§8.26, including Codeforces EDU) remains `unsupported{no_parser}`.
+- **Support:** only adapters whose problem fetch uses exactly one logical
+  request returning the HTML task page. Capability is decided before opening
+  the input or writing anything. All other parsers give `unsupported{from_html}`
+  (exit 12), even when the particular problem would need no second request.
+  This table derives from §8.1 and the adapters' request paths:
+
+  | Adapter | Problem requests | Saved page |
+  |---|---|---|
+  | AtCoder | one HTML page | supported |
+  | CSES | one HTML page | supported |
+  | Codeforces (public / gym) | one HTML page | supported |
+  | Kattis | one HTML page | supported |
+  | yukicoder | one HTML page | supported |
+  | DMOJ | one HTML page | supported |
+  | Timus | one HTML page | supported |
+  | acmp | one HTML page, Windows-1251 approved | supported |
+  | Project Euler | one HTML page | supported |
+  | USACO | one HTML page | supported |
+  | Luogu | one HTML page with embedded JSON | supported |
+  | Baekjoon | one HTML page | supported |
+  | SPOJ | one HTML page | supported |
+  | TIOJ | one HTML page | supported |
+  | Library Checker | metadata and assets | unsupported |
+  | AOJ | description and samples API | unsupported |
+  | QOJ | page and optional archive | unsupported |
+  | Universal Cup | page and optional archive | unsupported |
+  | UOJ | page and optional archive | unsupported |
+  | Szkopuł | Polish page and optional English page | unsupported |
+  | LibreOJ | JSON POST API | unsupported |
+  | oj.uz | page and optional attachment ZIP | unsupported |
+  | Eolymp | HTML / Flight metadata and raw sample assets | unsupported |
+  | CodeChef | JSON API | unsupported |
+  | ZeroJudge | JSON API | unsupported |
+
+- **No HTTP state:** a transport supplies the one logical response directly
+  from file bytes, before the dispatcher. No permit or cooldown is read or
+  written; no wire request, HTTP cache access, or budget use occurs. This is
+  identical with or without `--offline` / `http.offline`. Even `challenge` and
+  `auth_required` persist no cooldown. Existing HTTP state is untouched.
+- **Input:** a regular file or stdin. Missing, unreadable or non-regular input
+  is a usage error (2) before any workspace write. Read at most the adapter's
+  decoded body cap (§3.3), plus one byte to detect overflow. Over the cap is
+  `network{too_large_decoded}` (12), never a truncated parse. All supported
+  adapters currently have an 8 MiB cap. No decompression is applied.
+- **Charset:** there is no Content-Type header. Use precisely §7's no-header
+  decoding: UTF-8 BOM, otherwise the first complete charset meta declaration
+  within 1024 raw bytes (HTML sniffing), otherwise UTF-8. acmp still accepts
+  Windows-1251; UTF-8-only adapters retain their existing validation precedence
+  and `unsupported{charset}` refusal for unapproved declarations.
+- **Identity:** there is no actual final URL. The transport supplies the
+  target's canonical URL to the adapter's ordinary final-URL check. After
+  recognition, inspect the first `<link rel="canonical" href>`; only if none
+  exists, use the first `<meta property="og:url" content>`. An absolute http(s)
+  URL must resolve through the same adapter to the requested problem identity;
+  another identity or an unresolvable URL gives `unrecognized{redirect}`.
+  Relative or non-http(s) values do not supply an identity. With neither,
+  the target identity stands. Canonical takes precedence over Open Graph.
+- **Parsing:** identical recognition marker tables, samples, pairing, limits,
+  warnings and `no_samples`. Browser-saved DOM may differ after scripts run.
+  If saving changes markup required by an adapter, it fails as `unrecognized`;
+  cpf adds no browser-specific parser cases. Prefer HTML only, not a complete
+  page directory or an MHTML archive.
+- **Publication:** ordinary creation or refetch, including filling a placeholder
+  from storage §5.8.15; user tests and edited samples keep the usual
+  rules. Failures are ordinary site failures (12) and do not change an existing
+  problem's content. No placeholder is offered or created in this mode;
+  combining `--create-on-failure` with `--from-html` is a usage error (2).
+- **Provenance:** `url` and `final_url` are the canonical problem URL,
+  `fetched_at` is the input-read time, `body_sha256` hashes exactly the input
+  bytes, `from_cache = false`, `source = "file"`, and `status` is absent.
+  Online/cache provenance consistently omits `source` and retains HTTP status
+  and `from_cache`. Never record the local path. Storage §5.8.10 and report
+  §6.1 specify the versioned durable and report shapes. Human output says
+  "parsed from saved page"; the report carries file provenance.
+- **UI:** this option belongs to the CLI; the terminal fetch form is unchanged.
+
 ## 9. Fixtures
 
 ### 9.1 Tiers
@@ -3375,6 +3468,21 @@ live-smoke rotation tests. No live pages are needed for these tests.
 | SI-34.15 | TLS, final request-budget slot, exhausted budget, cached legacy response and missing cache | verified single GET; offline decodes raw bytes again; offline_miss without publication |
 | SI-34.16 | fixture generation/private builder/harness, all fixture wire hosts intercepted, courtesy and smoke rotation | reproducible raw bytes; 2 s permit; 28 smoke wire hosts under unchanged 24-request ceiling |
 
+### 10.35 Saved pages (C42; synthetic fixtures, no network)
+
+| Row | Input | Required result |
+|---|---|---|
+| SI-35.01 | one existing synthetic page for every supported §8.31 adapter, replay and saved file, offline on/off | identical published metadata and sample bytes; no cache or permit/cooldown files for saved mode |
+| SI-35.02 | every other adapter, missing input; all registered site identities | explicit support decision for every adapter; unsupported{from_html}, no input read or workspace write; §8.26 remains no_parser |
+| SI-35.03 | saved refetch of a fetched problem / placeholder, user test registered | usual sample revisions; user tests retained; a failed refetch leaves problem bytes unchanged |
+| SI-35.04 | canonical same identity / other identity / unresolvable; og:url fallback and canonical precedence | same accepted; other / unresolvable unrecognized{redirect}; no HTTP state |
+| SI-35.05 | saved challenge / login pages | challenge / auth_required; no placeholder or cooldown |
+| SI-35.06 | over-cap input; stdin; missing / non-regular input | hard-bound failure (12); stdin succeeds; input usage failures (2) precede workspace writes |
+| SI-35.07 | contest, section, several targets, unknown site, bulk flags, create-on-failure conflict | usage (2), naming --from-html |
+| SI-35.08 | UTF-8 with/without BOM; acmp meta Windows-1251; UTF-8-only parser with legacy meta | ordinary decoding and canonical bytes; unsupported{charset} |
+| SI-35.09 | file provenance in report, history and recovery journal | no local path or HTTP status; raw byte hash, source=file; new schema readers and old schema compatibility |
+
+
 ## 11. Amendments to other documents
 
 Applied in the configuration contract (§11.1 rows, config §1.1), the
@@ -3398,7 +3506,7 @@ latter belong to the design ratification).
 - Szkopuł `statement_language{en}` uses FetchNote kind `statement_language`,
   detail `en`, with null ordinal/test. `statement_pdf` and `samples_unparsed`
   use their own kinds and null detail (report §6.1 FetchNote).
-- **`fetch` document** (schema 2, report §6.1, which types it): `schema`,
+- **`fetch` document** (schema 3, report §6.1, which types it): `schema`,
   `document = "fetch"`, `selection` (`kind`, `identity`, `url`, member count),
   `problems[]` (`identity`, storage status `outcome`, `failure` with
   `class`, `reason`, `http_status`, `retry_at` when present, `provenance`
@@ -3415,8 +3523,9 @@ latter belong to the design ratification).
 - Storage §3: `.cpforge/cache/http/` is the disposable HTTP cache of §6
   (within the reserved `cache/` tree).
 - Storage §2.1: the native-id grammars of §8.4, §8.5, §8.7, §8.8, §8.9, §8.10, §8.11, §8.12, §8.13, §8.14, §8.15, §8.16, §8.17, §8.18, §8.19, §8.20, §8.21, §8.22, §8.23, §8.24 and §8.25.
-- Storage §5.8.10 (optional, proposed): a `page_sha256` field in
-  `[history]` would make the raw-response hash durable (design §6.3
+- Storage §5.8.10: saved-page history keeps `body_sha256` (§8.31). For
+  online/cache history, a future `page_sha256` field in `[history]` could
+  also make the raw-response hash durable (design §6.3
   "raw response provenance kept separately"); without it the hash is in
   the `fetch` document and the disposable cache only.
 - Design §7: the failure classes of §8.3, `no_samples` as a warning,

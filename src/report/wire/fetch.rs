@@ -75,14 +75,20 @@ pub(crate) fn encode_fetch(
             None => Value::Null,
         };
         let provenance = opt(problem.provenance.as_ref(), |p| {
-            obj([
+            let mut fields = vec![
                 ("url", s(&p.url)),
                 ("final_url", s(&p.final_url)),
                 ("fetched_at", s(&p.fetched_at)),
-                ("status", n(u32::from(p.status))),
                 ("body_sha256", s(&p.body_sha256)),
                 ("from_cache", b(p.from_cache)),
-            ])
+            ];
+            if let Some(status) = p.status {
+                fields.insert(3, ("status", n(u32::from(status))));
+            }
+            if let Some(source) = p.source {
+                fields.push(("source", s(source)));
+            }
+            Value::Object(fields)
         });
         let mut encoded = obj([
             ("identity", s(&problem.identity)),

@@ -19,7 +19,7 @@ use crate::{
 };
 use std::{
     fs,
-    io::{self, IsTerminal, Write},
+    io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -84,6 +84,23 @@ fn execute(
     cancel: &CancelState,
     delivery: &mut transport::Delivery<io::Stdout>,
 ) -> Result<ExitCode, Error> {
+    if !args.extra_references.is_empty() {
+        return Err(usage(if args.from_html.is_some() {
+            "--from-html requires exactly one problem target"
+        } else {
+            "fetch requires exactly one target"
+        }));
+    }
+    if args.from_html.is_some()
+        && args
+            .reference
+            .as_deref()
+            .is_some_and(|r| r.starts_with("contest:"))
+    {
+        return Err(usage(
+            "--from-html requires a problem, not a contest reference",
+        ));
+    }
     let root = crate::workspace_commands::root()?;
     let cwd = std::env::current_dir().map_err(|e| Error::Workspace(e.to_string()))?;
     if args.history {
@@ -93,7 +110,32 @@ fn execute(
         &root,
         &cwd,
         args.reference.as_deref().expect("clap requires reference"),
-    )?;
+    )
+    .map_err(|error| {
+        if args.from_html.is_some() && args.reference.as_deref().is_some_and(|r| r.contains("://"))
+        {
+            usage(format!(
+                "--from-html requires one recognised problem URL: {error}"
+            ))
+        } else {
+            error
+        }
+    })?;
+    let saved_page = if let Some(path) = &args.from_html {
+        let Resolved::Problem(problem) = &reference else {
+            return Err(usage(
+                "--from-html requires exactly one problem, not a contest or section",
+            ));
+        };
+        sites::supports_from_html(problem).map_err(|e| e.into_error())?;
+        let body = read_saved_page(path, sites::saved_page_cap(problem))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| Error::Internal(e.to_string()))?;
+        Some((body, now.as_millis().min(u128::from(u64::MAX)) as u64))
+    } else {
+        None
+    };
     let reference = if args.all_in_section {
         match reference {
             Resolved::Problem(task)
@@ -135,7 +177,7 @@ fn execute(
             _ => None,
         });
     // Offline operation must not inspect the per-user permit directory or its environment.
-    let base = if offline {
+    let base = if offline || saved_page.is_some() {
         root.clone()
     } else {
         permit::cache_base(configured).map_err(|e| e.into_error())?
@@ -149,7 +191,11 @@ fn execute(
     };
     let timing = Timing::default();
     #[cfg(feature = "http-test-hooks")]
-    let (timing, transport, replay) = crate::http::test_hooks::invocation(timing)?;
+    let (timing, transport, replay) = if saved_page.is_some() {
+        (timing, None, None)
+    } else {
+        crate::http::test_hooks::invocation(timing)?
+    };
     let dispatcher = Dispatcher::new(PermitStore::new(base, timing));
     #[cfg(feature = "http-test-hooks")]
     let dispatcher = match transport {
@@ -157,6 +203,9 @@ fn execute(
         None => dispatcher,
     };
     let mut http = CachedDispatcher::new(root.clone(), dispatcher, offline);
+    if let Some((body, fetched_at_ms)) = saved_page {
+        http = http.with_saved_page(body, fetched_at_ms);
+    }
     let lock = WorkspaceLock::new(&root)?;
     #[cfg(feature = "storage-test-hooks")]
     let clock = crate::organisation::now()?;
@@ -173,7 +222,9 @@ fn execute(
     let terminal = io::stdin().is_terminal() && io::stderr().is_terminal();
     #[cfg(feature = "http-test-hooks")]
     let terminal = terminal || std::env::var("CPF_TEST_FETCH_TERMINAL").as_deref() == Ok("1");
-    let placeholders = if args.create_on_failure {
+    let placeholders = if args.from_html.is_some() {
+        fetch::PlaceholderPolicy::Never
+    } else if args.create_on_failure {
         fetch::PlaceholderPolicy::Always
     } else if !args.json && terminal {
         let token = cancel.token();
@@ -218,6 +269,9 @@ fn execute(
     })?;
     outcome.cancelled |= cancel.cancellation().is_some();
     human(&root, &outcome);
+    if args.from_html.is_some() && outcome.problems.iter().all(|p| p.failure.is_none()) {
+        crate::stderrln!("  parsed from saved page");
+    }
     if args.json {
         let bytes = wire::encode_fetch(
             transport::platform(),
@@ -236,6 +290,41 @@ fn execute(
         130 => ExitCode::Cancelled,
         _ => return Err(Error::Internal("unexpected fetch exit code".into())),
     })
+}
+
+/// Read at most cap + 1 bytes; an oversized page is never truncated and parsed.
+fn read_saved_page(path: &Path, cap: usize) -> Result<Vec<u8>, Error> {
+    let mut reader: Box<dyn Read> = if path == Path::new("-") {
+        Box::new(io::stdin())
+    } else {
+        let metadata = fs::metadata(path)
+            .map_err(|e| usage(format!("--from-html: cannot read saved page: {e}")))?;
+        if !metadata.is_file() {
+            return Err(usage("--from-html requires a regular file or - for stdin"));
+        }
+        let file = fs::File::open(path)
+            .map_err(|e| usage(format!("--from-html: cannot read saved page: {e}")))?;
+        if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+            return Err(usage("--from-html requires a regular file"));
+        }
+        Box::new(file)
+    };
+    let mut bytes = Vec::new();
+    reader
+        .by_ref()
+        .take(cap as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| usage(format!("--from-html: cannot read saved page: {e}")))?;
+    if bytes.len() > cap {
+        return Err(crate::http::Failure {
+            class: "network",
+            reason: "too_large_decoded",
+            retry_at_ms: None,
+            http_status: None,
+        }
+        .into_error());
+    }
+    Ok(bytes)
 }
 
 /// Preserve the fetch failure that caused an incomplete fixture, rather than

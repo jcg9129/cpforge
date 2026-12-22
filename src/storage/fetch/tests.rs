@@ -124,7 +124,7 @@ fn status_text() -> String {
 #[test]
 fn schema_and_size_precede_fetch_field_decoding() {
     assert!(matches!(
-        classify_journal(b"schema=2\ninvalid=true"),
+        classify_journal(b"schema=3\ninvalid=true"),
         Record::TooNew { .. }
     ));
     for bytes in [
@@ -140,7 +140,7 @@ fn schema_and_size_precede_fetch_field_decoding() {
         Record::Malformed(_)
     ));
     assert!(matches!(
-        classify_history(b"schema=2\nunknown=1"),
+        classify_history(b"schema=3\nunknown=1"),
         Record::TooNew { .. }
     ));
     let fixture = Fixture::new();
@@ -301,13 +301,13 @@ fn metadata_phase_replace_is_validated_and_preserves_other_journals() {
         doc["metadata_step"]["after_sha256"].as_str(),
         Some(sha(b"prepared").as_str())
     );
-    fs::write(&path, "schema=2\nfuture=true\n").unwrap();
+    fs::write(&path, "schema=3\nfuture=true\n").unwrap();
     assert!(
         journal
             .replace_metadata(&guard, &problem(), &sha(b"prepared"))
             .is_err()
     );
-    assert_eq!(fs::read_to_string(path).unwrap(), "schema=2\nfuture=true\n");
+    assert_eq!(fs::read_to_string(path).unwrap(), "schema=3\nfuture=true\n");
     assert!(
         journal
             .publish(&guard, &Identifier::new("other").unwrap())
@@ -335,7 +335,7 @@ fn incomplete_uses_history_before_marker_and_reports_inconsistency() {
     let incomplete = incomplete(&fixture.0, &problem()).unwrap();
     assert_eq!(incomplete.phase, "undetermined");
     assert_eq!(incomplete.reason.as_deref(), Some("fetch_inconsistent"));
-    fixture.history("schema=2\nfuture=true");
+    fixture.history("schema=3\nfuture=true");
     assert!(incomplete_message(&fixture).contains("history_blocked"));
     let wrong = history.document.to_string().replace(TXN, OTHER);
     fixture.history(wrong);
@@ -370,7 +370,7 @@ fn status_state_and_journal_phases_are_read_only() {
         fs::read(fixture.path(&[".cpforge", "fetch", problem().as_str(), "journal.toml"])).unwrap()
     );
     assert!(inspect_status(&fixture.0, &ProblemIdentity::parse("local:p").unwrap()).is_none());
-    fixture.journal("schema=2\nfuture=true");
+    fixture.journal("schema=3\nfuture=true");
     assert_eq!(fixture.phase(), "undetermined");
 }
 
@@ -640,4 +640,61 @@ fn provenance_is_independent_of_order_clock_and_open_journal() {
         }
         assert!(observations.windows(2).all(|pair| pair[0] == pair[1]));
     }
+}
+
+#[test]
+fn saved_page_journal_and_history_preserve_versioned_provenance() {
+    let mut document: DocumentMut = journal_text(true).parse().unwrap();
+    document["schema"] = toml_edit::value(2);
+    let mut provenance = toml_edit::Table::new();
+    provenance["source"] = toml_edit::value("file");
+    provenance["url"] = document["history"]["url"].clone();
+    provenance["final_url"] = document["history"]["url"].clone();
+    provenance["fetched_at"] = toml_edit::value(TIME);
+    provenance["body_sha256"] = toml_edit::value(sha(b"saved page bytes"));
+    provenance["from_cache"] = toml_edit::value(false);
+    document["history"]["provenance"] = Item::Table(provenance);
+    let journal = match classify_journal(document.to_string().as_bytes()) {
+        Record::Valid(journal) => journal,
+        other => panic!("{other:?}"),
+    };
+    let history = journal.history("committed", &[]).unwrap();
+    assert_eq!(history.document["schema"].as_integer(), Some(2));
+    for key in ["source", "url", "final_url", "fetched_at", "body_sha256"] {
+        assert_eq!(
+            history.document["provenance"][key].as_str(),
+            document["history"]["provenance"][key].as_str()
+        );
+    }
+    assert_eq!(
+        history.document["provenance"]["from_cache"].as_bool(),
+        Some(false)
+    );
+    assert!(matches!(
+        classify_history(history.document.to_string().as_bytes()),
+        Record::Valid(_)
+    ));
+    document["schema"] = toml_edit::value(1);
+    assert!(matches!(
+        classify_journal(document.to_string().as_bytes()),
+        Record::Malformed(_)
+    ));
+    document["schema"] = toml_edit::value(2);
+    document["history"]["provenance"]["status"] = toml_edit::value(200);
+    assert!(matches!(
+        classify_journal(document.to_string().as_bytes()),
+        Record::Malformed(_)
+    ));
+    document["history"]["provenance"]
+        .as_table_mut()
+        .unwrap()
+        .remove("status");
+    document["history"]
+        .as_table_mut()
+        .unwrap()
+        .remove("provenance");
+    assert!(matches!(
+        classify_journal(document.to_string().as_bytes()),
+        Record::Malformed(_)
+    ));
 }

@@ -429,7 +429,8 @@ impl Dispatcher {
                                     url: original_url.into(),
                                     final_url: url.to_string(),
                                     fetched_at: time.to_string(),
-                                    status,
+                                    status: Some(status),
+                                    source: None,
                                     body_sha256: format!("{:x}", Sha256::digest(body)),
                                     from_cache: false,
                                 });

@@ -95,6 +95,7 @@ pub fn read_document_kind(bytes: &[u8]) -> Result<crate::report::DocumentKind> {
                 value["document"].as_str(),
                 Some("job_report" | "fetch" | "status" | "ls")
             ));
+    let supported = supported || (schema == Some(3) && value["document"] == "fetch");
     if !supported
         || !matches!(
             value.get("platform").and_then(serde_json::Value::as_str),
@@ -770,7 +771,7 @@ pub(super) fn validate_comparator(v: &serde_json::Value) -> Result<()> {
     job::comparator(v)
 }
 
-/// The schema-2 fetch, status and listing extensions are versioned together.
+/// Fetch schema 3 adds saved-page provenance to the schema-2 extensions.
 /// Schema 1 must omit them; unknown future tokens are never guessed by readers.
 pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()> {
     let kind = value["document"].as_str().unwrap_or("");
@@ -780,7 +781,7 @@ pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()>
     let version = member(value, "schema")?
         .as_u64()
         .ok_or(Error("invalid schema"))?;
-    if !matches!(version, 1 | 2) {
+    if !(matches!(version, 1 | 2) || (version == 3 && kind == "fetch")) {
         return Err(Error("unsupported schema"));
     }
     let problems = member(value, "problems")?
@@ -808,6 +809,24 @@ pub(crate) fn validate_fetch_extensions(value: &serde_json::Value) -> Result<()>
     for problem in problems {
         match kind {
             "fetch" => {
+                if let Some(provenance) = problem.get("provenance").filter(|p| !p.is_null()) {
+                    if let Some(source) = provenance.get("source") {
+                        if version < 3
+                            || source.as_str() != Some("file")
+                            || provenance.get("status").is_some()
+                            || provenance["from_cache"].as_bool() != Some(false)
+                            || provenance["url"] != provenance["final_url"]
+                        {
+                            return Err(Error("invalid saved-page provenance"));
+                        }
+                    } else if provenance
+                        .get("status")
+                        .and_then(serde_json::Value::as_u64)
+                        .is_none()
+                    {
+                        return Err(Error("missing HTTP status"));
+                    }
+                }
                 field(
                     problem,
                     "placeholder",

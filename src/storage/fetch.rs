@@ -86,6 +86,7 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
             "file",
             "checker_previous_txn",
             "attachment_previous_txn",
+            "provenance",
         ],
     )?;
     let transaction = string(table, "txn")?;
@@ -101,6 +102,33 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
         || string(table, "url")?.len() > 2048
     {
         return Err("invalid history header".into());
+    }
+    match (doc["schema"].as_integer(), table.get("provenance")) {
+        (Some(1), None) => {}
+        (Some(2), Some(provenance)) => {
+            let p = provenance.as_table_like().ok_or("invalid provenance")?;
+            keys(
+                p,
+                &[
+                    "source",
+                    "url",
+                    "final_url",
+                    "fetched_at",
+                    "body_sha256",
+                    "from_cache",
+                ],
+            )?;
+            if string(p, "source")? != "file"
+                || string(p, "url")? != string(table, "url")?
+                || string(p, "final_url")? != string(table, "url")?
+                || string(p, "fetched_at")? != string(table, "fetched_at")?
+                || !hash(string(p, "body_sha256")?)
+                || p.get("from_cache").and_then(Item::as_bool) != Some(false)
+            {
+                return Err("invalid saved-page provenance".into());
+            }
+        }
+        _ => return Err("provenance disagrees with history schema".into()),
     }
     let mut ordinals = BTreeSet::new();
     if let Some(pairs) = table.get("pair") {
@@ -223,12 +251,40 @@ fn fields(doc: &DocumentMut) -> Result<History, String> {
     })
 }
 
+/// These two fetch records retain schema-1 readers. The general storage
+/// classifier intentionally accepts exactly one version, so dispatch from the
+/// same bounded byte snapshot before decoding any fields.
+fn classify_versioned<T>(
+    bytes: &[u8],
+    decode: impl Fn(&DocumentMut) -> Result<T, String>,
+) -> Record<T, String> {
+    match classify_tool_record(bytes, 2, &decode) {
+        Record::Malformed(super::MalformedRecord::SchemaTooOld { schema: 1, .. }) => {
+            classify_tool_record(bytes, 1, decode)
+        }
+        other => other,
+    }
+}
+fn read_versioned<T>(
+    path: &std::path::Path,
+    decode: impl Fn(&DocumentMut) -> Result<T, String>,
+) -> Record<T, String> {
+    match super::read_record_bytes(path) {
+        super::RecordBytes::Present(bytes) => classify_versioned(&bytes, decode),
+        super::RecordBytes::Missing => Record::Missing,
+        super::RecordBytes::Unreadable(error) => Record::Unreadable(error),
+        super::RecordBytes::TooLarge => Record::Malformed(super::MalformedRecord::TooLarge {
+            limit: super::RECORD_SIZE_LIMIT,
+        }),
+    }
+}
+
 pub(crate) fn classify_history(bytes: &[u8]) -> Record<History, String> {
-    classify_tool_record(bytes, 1, fields)
+    classify_versioned(bytes, fields)
 }
 
 pub(crate) fn read_history(path: &std::path::Path) -> Record<History, String> {
-    super::read_tool_record(path, 1, fields)
+    read_versioned(path, fields)
 }
 
 /// The caller supplies a checked problem directory component, never a path.

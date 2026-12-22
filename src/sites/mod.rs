@@ -40,12 +40,12 @@ mod zip;
 
 #[cfg(all(test, feature = "http-test-hooks"))]
 pub(crate) use adapter::Page;
-pub(crate) use adapter::provenance;
 pub use adapter::{
     Availability, ContestRef, Fetched, Member, ParsedContest, Problem, ProblemRef, ProblemSet,
     Provenance, Resolved, SectionRef, SelectionFailure, fetch_contest, fetch_problem,
-    fetch_section, resolve, select_members,
+    fetch_section, resolve, saved_page_cap, select_members, supports_from_html,
 };
+pub(crate) use adapter::{provenance, saved_identity};
 pub use dom::Document;
 pub use sample::canonical_sample;
 

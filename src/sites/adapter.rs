@@ -232,7 +232,9 @@ pub struct Provenance {
     pub url: String,
     pub final_url: String,
     pub fetched_at: String,
-    pub status: u16,
+    pub status: Option<u16>,
+    /// Only saved pages carry a source; network and cache results omit it.
+    pub source: Option<&'static str>,
     pub body_sha256: String,
     pub from_cache: bool,
 }
@@ -576,7 +578,8 @@ pub(crate) fn provenance(url: &str, response: &Response) -> Result<Provenance, F
         url: url.into(),
         final_url: response.final_url.to_string(),
         fetched_at,
-        status: response.status,
+        status: Some(response.status),
+        source: None,
         body_sha256: response.body_sha256.clone(),
         from_cache: response.from_cache,
     })
@@ -590,15 +593,75 @@ pub(crate) async fn page(
     page.redirect(&response.final_url)?;
     Ok((
         page.decode(&response.body, response.content_type.as_deref())?,
-        provenance(page.url(), &response)?,
+        if http.is_saved_page() {
+            http.last_provenance
+                .clone()
+                .ok_or_else(|| fail("parser_failure", "provenance"))?
+        } else {
+            provenance(page.url(), &response)?
+        },
     ))
 }
+/// Only one logical HTML page request can be replaced by a saved document.
+/// Keep the allowlist explicit so a new adapter requires a support decision.
+pub fn supports_from_html(reference: &ProblemRef) -> Result<(), Failure> {
+    if super::recognized::no_parser(&reference.identity) {
+        return Err(fail("unsupported", "no_parser"));
+    }
+    match reference.identity.site().as_str() {
+        "atcoder" | "cses" | "codeforces" | "kattis" | "yukicoder" | "dmoj" | "timus"
+        | "projecteuler" | "usaco" | "luogu" | "boj" | "spoj" | "tioj" | "acmp" => Ok(()),
+        _ => Err(fail("unsupported", "from_html")),
+    }
+}
+
+/// The adapter's decoded page cap (sites §3.3).
+pub fn saved_page_cap(reference: &ProblemRef) -> usize {
+    Page::Problem(reference).body_limits().1
+}
+
+/// A saved document has no redirect response. Check its advertised identity
+/// after recognition; canonical links take precedence over Open Graph metadata.
+pub(crate) fn saved_identity(doc: &Document, url: &str) -> Result<(), Failure> {
+    let canonical = doc.elements().find_map(|e| {
+        (e.is_tag("link")
+            && e.attr("rel").is_some_and(|rel| {
+                rel.split_ascii_whitespace()
+                    .any(|part| part.eq_ignore_ascii_case("canonical"))
+            }))
+        .then(|| e.attr("href"))
+        .flatten()
+    });
+    let advertised = canonical.or_else(|| {
+        doc.elements().find_map(|e| {
+            (e.is_tag("meta")
+                && e.attr("property")
+                    .is_some_and(|p| p.eq_ignore_ascii_case("og:url")))
+            .then(|| e.attr("content"))
+            .flatten()
+        })
+    });
+    if let Some(target) = advertised.and_then(|value| Url::parse(value.trim()).ok()) {
+        if matches!(target.scheme(), "http" | "https") {
+            match (resolve(url), resolve(target.as_str())) {
+                (Ok(Resolved::Problem(wanted)), Ok(Resolved::Problem(got)))
+                    if wanted.identity == got.identity => {}
+                _ => return Err(fail("unrecognized", "redirect")),
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn fetch_problem(
     http: &mut CachedDispatcher,
     reference: &ProblemRef,
     language: atcoder::Language,
     cancel: &CancelToken,
 ) -> Result<Fetched<Box<ParsedProblem>>, Failure> {
+    if http.is_saved_page() {
+        supports_from_html(reference)?;
+    }
     if super::recognized::no_parser(&reference.identity) {
         return Err(fail("unsupported", "no_parser"));
     }

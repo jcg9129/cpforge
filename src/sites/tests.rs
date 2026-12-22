@@ -512,3 +512,101 @@ fn cses_contest_enumeration_limit() {
     let error = super::cses::contest(&doc, &reference).unwrap_err();
     assert_eq!((error.class, error.reason), ("parser_failure", "too_many"));
 }
+
+/// C42: every registered adapter needs an explicit saved-page decision.
+#[test]
+fn saved_page_support_covers_every_registered_site() {
+    let supported = [
+        "atcoder",
+        "cses",
+        "codeforces",
+        "kattis",
+        "yukicoder",
+        "dmoj",
+        "timus",
+        "projecteuler",
+        "usaco",
+        "luogu",
+        "boj",
+        "spoj",
+        "tioj",
+        "acmp",
+    ];
+    let unsupported = [
+        "librarychecker",
+        "aoj",
+        "qoj",
+        "ucup",
+        "uoj",
+        "szkopul",
+        "loj",
+        "ojuz",
+        "eolymp",
+        "codechef",
+        "zerojudge",
+    ];
+    let no_parser = [
+        "hackerrank",
+        "hackerearth",
+        "csacademy",
+        "hackercup",
+        "codejam",
+        "kickstart",
+        "hdu",
+        "poj",
+        "vnoj",
+        "informatics",
+        "algotester",
+        "lightoj",
+        "uva",
+        "livearchive",
+    ];
+    let decisions: std::collections::BTreeSet<_> = supported
+        .iter()
+        .chain(&unsupported)
+        .chain(&no_parser)
+        .copied()
+        .collect();
+    assert_eq!(decisions, crate::names::SITES.iter().copied().collect());
+    for site in decisions {
+        let native = match site {
+            "timus" | "hdu" | "poj" => "1000",
+            "luogu" => "P1",
+            "csacademy" => "a.b",
+            "hackercup" => "2026.round.a",
+            "codejam" | "kickstart" => "0000000000000001.0000000000000002",
+            "zerojudge" => "a001",
+            _ => "1",
+        };
+        let reference = super::ProblemRef {
+            identity: crate::names::RemoteIdentity::parse(&format!("{site}:{native}")).unwrap(),
+            url: String::new(),
+            contest: None,
+        };
+        let got = super::supports_from_html(&reference);
+        if supported.contains(&site) {
+            assert!(got.is_ok(), "{site}");
+        } else {
+            let failure = got.unwrap_err();
+            assert_eq!(failure.class, "unsupported");
+            assert_eq!(
+                failure.reason,
+                if no_parser.contains(&site) {
+                    "no_parser"
+                } else {
+                    "from_html"
+                }
+            );
+        }
+    }
+    let super::Resolved::Problem(edu) = super::resolve(
+        "https://codeforces.com/edu/course/2/lesson/1/1/practice/contest/100000/problem/A",
+    )
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        super::supports_from_html(&edu).unwrap_err().reason,
+        "no_parser"
+    );
+}

@@ -6,7 +6,8 @@ not a claim of implementation.
 
 Status: job-report schema 2 (2026-12-18), retaining schema-1 readers.
 Schema 1 includes every gate-2 addition (Appendix A); §4.17 lists the
-complete job-report schema-2 delta. Fetch, status and ls also use schema 2
+complete job-report schema-2 delta. Fetch uses schema 3 (C42, 2026-12-22),
+retaining schema-1/2 readers; status and ls use schema 2
 (2026-12-20; §6.1), retaining schema-1 readers. Normative for the `report` module, the
 result derivation in `jobs`, and the process exit status of every `cpf`
 command. It is the **report transport** and **report schema** that the
@@ -1280,7 +1281,7 @@ List of n items: 2 + Σ items + (n − 1).
   embedded in event envelopes, declares `schema: 2`. Capture manifests,
   stress failure records, spec/record files, event-stream headers, listings,
   caches, archives and all other documents retain their independent versions.
-  The independent `fetch`, `status` and `ls` schema-2 deltas are in §6.1.
+  The independent `fetch` schema-2/3 and `status` / `ls` schema-2 deltas are in §6.1.
   Readers accept both 1 and 2 with version-aware validation: schema 1 must
   not contain schema-2-only members or enum values, even nullable additions;
   its replay side is implicitly solution. Schema 2 requires the new members.
@@ -2978,7 +2979,7 @@ Fixtures: `ls_archived.json`, `search_archives.json`, `archive_plan.json`,
 and the oracle round trip).
 
 **`fetch` document** (`cpf fetch --json`; sites contract §11.2, storage
-contract §5.8): `{"schema":2,"document":"fetch","platform":…,"selection":
+contract §5.8): `{"schema":3,"document":"fetch","platform":…,"selection":
 FetchSelection,"problems":[FetchProblem],"network":FetchNetwork,
 "cancelled":bool}`, written once a problem transaction has begun; not
 persisted. `problems` holds one entry per selected member whose attempt
@@ -3036,6 +3037,19 @@ began, in selection order (≤ 50, S §5.8.1), or the one problem.
   where it carries one (`network{…}`, `unrecognized{redirect}`,
   `parser_failure{utf8}`, `parser_failure{encoding}` for strict charset decoding);
   `retry_at` when present (`rate_limited`).
+- **Schema 3 (C42, 2026-12-22)** retains schema-2 fields and adds saved-page
+  provenance for `--from-html`: `source: "file"`, with `status` omitted.
+  `url` and `final_url` are the canonical problem URL, `body_sha256` hashes
+  the bytes read, `fetched_at` is the input-read time, `from_cache` is false.
+  Never include the local path. Online/cache provenance omits `source` and
+  retains its required HTTP status. Readers accept schemas 1/2 without source
+  and schema 3 with either shape; file provenance cannot carry HTTP status,
+  cache=true, another final URL, or an unknown source token. Network counts
+  are zero for saved pages and no budget is consumed; `offline` still reflects
+  configuration. The human output says "parsed from saved page". Early input
+  and target usage errors use the ordinary error document and exit 2; unsupported
+  adapters and parsing failures use exit 12. `--create-on-failure` conflicts
+  with this mode (2), and `placeholder` is null for every file attempt.
 - `Provenance` (sites §8.1; `null` when no response was obtained): `{url:
   string, final_url: string, fetched_at: time, status: u32, body_sha256:
   hex64, from_cache: bool}`.
@@ -4069,7 +4083,7 @@ no request is sent.
 | R-U04 | Windows: errors found only in phase-3 planning, with phases 1–2 valid: a `cpf test` plan of 10 001 runs (repeat), 1 001 judged tests, a `cpf stress` whose start seed + iterations wraps | exit 10 before admission, no job directory; the same command lines on Linux and macOS exit 7 |
 
 | R-U11 | `cpf fetch --history --create-on-failure` | exit 2, nothing created |
-| R-P01 | `cpf fetch <url> --create-on-failure --json` for a `challenge` fixture | `fetch` schema 2, `placeholder: "created"`, exit 9; the same without the flag: `not_requested`, exit 12 |
+| R-P01 | `cpf fetch <url> --create-on-failure --json` for a `challenge` fixture | `fetch` schema 3, `placeholder: "created"`, exit 9; the same without the flag: `not_requested`, exit 12 |
 | R-P02 | contest A committed, B placeholder created | exit 9; all members placeholders, none committed → 9; one placeholder `failed` → 8 |
 | R-P03 | UI fetch form | lists `--create-on-failure` as a toggle; a result with `not_requested` problems shows the hint; a created placeholder appears as `failed, placeholder created` and as `(not fetched)` on Workspace after refresh |
 

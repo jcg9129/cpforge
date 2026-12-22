@@ -994,6 +994,7 @@ Source-copy `submit-prep`, including `--copy`, is available on every OS.
 cpf fetch <url> [--only <label>]... [--all-in-section] [--disable-removed] [--offline] [--create-on-failure] [--json]
 cpf fetch <problem> [--disable-removed] [--offline] [--create-on-failure] [--json]
 cpf fetch contest:<name> [--only <label>]... [--disable-removed] [--offline] [--create-on-failure] [--json]
+cpf fetch <problem-url-or-ref> --from-html <path-or-> [--disable-removed] [--offline] [--json]
 cpf fetch --history [<problem>]
 ```
 
@@ -1005,6 +1006,36 @@ login or cookies and uses HTTPS `GET`, except LibreOJ’s read-only public
 `POST`. It runs no program, so it works the same on Linux, macOS and Windows. The rules are in the sites
 contract (requests, permit, cache, adapters) and storage contract §5.8
 (what is written).
+
+When automated fetching meets a challenge, open the problem in your browser and
+choose **Save as… → Web page, HTML only**, then run:
+
+```
+cpf fetch https://www.spoj.com/problems/TEST/ --from-html saved.html
+cpf fetch . --from-html saved.html
+cat saved.html | cpf fetch cses:1068 --from-html -
+```
+
+The reference / `.` forms require an existing problem with a recorded URL;
+a URL can create a new problem. This manual path works for AtCoder, CSES,
+Codeforces public/gym, Kattis, yukicoder, DMOJ, Timus, acmp, Project Euler,
+USACO, Luogu, Baekjoon, SPOJ and TIOJ. Other parsers refuse with
+`unsupported{from_html}`; recognised sites without a parser still report
+`unsupported{no_parser}`. See [the adapter table](contracts/sites.md#831-saved-pages---from-html).
+No HTTP cache, permit, cooldown or network is used, even without `--offline`.
+Saved challenge/login pages still fail normally. Browser saving may change
+markup; if required markup changes, parsing fails as `unrecognized`.
+
+Supply one problem only; contest, section and bulk selections, unknown sites,
+several targets, and `--create-on-failure` together with `--from-html` are usage
+errors (2). Missing/unreadable files and directories are usage errors before
+workspace writes. Files larger than the adapter cap (currently 8 MiB) fail
+with `network{too_large_decoded}` (12). Charset and sample rules are the same
+as online; acmp's Windows-1251 meta declaration works. Success publishes or
+refetches normally, including filling a placeholder and preserving user tests.
+Failure never offers or creates a placeholder. Reports mark `source: "file"`,
+with no HTTP status or local path; human output says "parsed from saved page".
+The terminal UI fetch form is unchanged.
 
 Recognised (no parser yet): HackerRank, HackerEarth, CSAcademy,
 Hacker Cup, Code Jam, Kick Start, HDU, POJ, VNOJ,
@@ -1394,7 +1425,7 @@ fetch is pending (storage contract §5.8.12).
 contract §5.8.10) and its latest attempt. It only reads: no lock, no
 network or recovery. Omit the operand to use the selected problem. It
 cannot be combined with `--only`, `--all-in-section`, `--disable-removed`,
-`--offline`, `--create-on-failure` or `--json` (2).
+`--offline`, `--create-on-failure`, `--from-html` or `--json` (2).
 
 **Interrupting.** Ctrl-C ends a wait for the permit or a transfer without
 sending another request, and members not started are not fetched; a

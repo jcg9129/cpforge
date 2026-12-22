@@ -211,13 +211,13 @@ pub(crate) fn document(
     let mut members = vec![
         (
             "schema",
-            n(
-                if matches!(name, "job_report" | "fetch" | "status" | "ls") {
-                    2
-                } else {
-                    1
-                },
-            ),
+            n(if name == "fetch" {
+                3
+            } else if matches!(name, "job_report" | "status" | "ls") {
+                2
+            } else {
+                1
+            }),
         ),
         ("document", token(name)?),
         ("platform", s(platform)),

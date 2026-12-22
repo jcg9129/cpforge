@@ -47,7 +47,8 @@ fn provenance() -> crate::sites::Provenance {
         url: "https://cses.fi/problemset/task/1".into(),
         final_url: "https://cses.fi/problemset/task/1".into(),
         fetched_at: "2026-11-23T10:15:00Z".into(),
-        status: 200,
+        status: Some(200),
+        source: None,
         body_sha256: "0".repeat(64),
         from_cache: true,
     }
@@ -148,7 +149,7 @@ fn every_outcome_and_site_class_has_a_document_vector() {
     let mut response = provenance();
     response.url = "https://atcoder.jp/contests/abc400/tasks/abc400_b".into();
     response.final_url.clone_from(&response.url);
-    response.status = 404;
+    response.status = Some(404);
     response.from_cache = false;
     failed.problems[0].provenance = Some(response);
     out.problems.extend(failed.problems);
@@ -233,7 +234,7 @@ fn conflict_precedes_site_failure_in_bulk_fetch() {
         response.url = format!("https://atcoder.jp/contests/abc400/tasks/{task}");
         response.final_url.clone_from(&response.url);
         if i == 2 {
-            response.status = 404;
+            response.status = Some(404);
             member.failure = Some(Failure {
                 class: "not_found",
                 reason: "",
@@ -419,6 +420,53 @@ fn placeholder_schema_extensions_are_versioned_and_validate_tokens() {
         assert!(
             crate::report::wire::read::read_document_kind(&serde_json::to_vec(&v).unwrap())
                 .is_err()
+        );
+    }
+}
+
+#[test]
+fn saved_page_provenance_is_versioned_and_omits_http_status() {
+    let mut result = outcome("committed");
+    let provenance = result.problems[0].provenance.as_mut().unwrap();
+    provenance.source = Some("file");
+    provenance.status = None;
+    provenance.from_cache = false;
+    let bytes = encode_fetch("unix", &result, &http(), 0).unwrap();
+    assert_eq!(bytes, include_bytes!("fixtures/fetch_saved_page.json"));
+    assert!(crate::report::wire::read::read_document_kind(&bytes).is_ok());
+    let valid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(valid["problems"][0]["provenance"].get("status").is_none());
+    for (key, value) in [
+        ("source", serde_json::json!("other")),
+        ("status", serde_json::json!(200)),
+        ("from_cache", serde_json::json!(true)),
+        (
+            "final_url",
+            serde_json::json!("https://cses.fi/problemset/task/2"),
+        ),
+    ] {
+        let mut bad = valid.clone();
+        bad["problems"][0]["provenance"][key] = value;
+        assert!(
+            crate::report::wire::read::read_document_kind(&serde_json::to_vec(&bad).unwrap())
+                .is_err()
+        );
+    }
+    for schema in [1, 2, 4] {
+        let mut bad = valid.clone();
+        bad["schema"] = serde_json::json!(schema);
+        assert!(
+            crate::report::wire::read::read_document_kind(&serde_json::to_vec(&bad).unwrap())
+                .is_err()
+        );
+    }
+    let online = encode_fetch("unix", &outcome("committed"), &http(), 0).unwrap();
+    let mut online: serde_json::Value = serde_json::from_slice(&online).unwrap();
+    for schema in [2, 3] {
+        online["schema"] = serde_json::json!(schema);
+        assert!(
+            crate::report::wire::read::read_document_kind(&serde_json::to_vec(&online).unwrap())
+                .is_ok()
         );
     }
 }

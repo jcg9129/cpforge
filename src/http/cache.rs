@@ -23,11 +23,18 @@ pub struct Warning {
 }
 
 #[derive(Debug)]
+struct SavedPage {
+    body: Option<Vec<u8>>,
+    fetched_at_ms: u64,
+}
+
+#[derive(Debug)]
 pub struct CachedDispatcher {
     pub dispatcher: Dispatcher,
     /// Set from http.offline or the invocation's --offline override.
     pub offline: bool,
     pub(crate) last_provenance: Option<crate::sites::Provenance>,
+    saved_page: Option<SavedPage>,
     workspace: PathBuf,
     warnings: Vec<Warning>,
     #[cfg(feature = "http-test-hooks")]
@@ -41,11 +48,23 @@ impl CachedDispatcher {
             dispatcher,
             offline,
             last_provenance: None,
+            saved_page: None,
             workspace,
             warnings: Vec::new(),
             #[cfg(feature = "http-test-hooks")]
             fail_eviction: false,
         }
+    }
+    /// Supply a single logical response without consulting HTTP state.
+    pub fn with_saved_page(mut self, body: Vec<u8>, fetched_at_ms: u64) -> Self {
+        self.saved_page = Some(SavedPage {
+            body: Some(body),
+            fetched_at_ms,
+        });
+        self
+    }
+    pub fn is_saved_page(&self) -> bool {
+        self.saved_page.is_some()
     }
     pub fn entry_path(&self, url: &str) -> PathBuf {
         self.request_entry_path(&ReadRequest::get(Host::Cses, url))
@@ -83,7 +102,8 @@ impl CachedDispatcher {
         self.invalidate_request(&ReadRequest::get(Host::Cses, url), failure);
     }
     fn invalidate_request(&mut self, request: &ReadRequest, failure: &Failure) {
-        if !self.offline
+        if !self.is_saved_page()
+            && !self.offline
             && matches!(
                 failure.class,
                 "auth_required" | "challenge" | "not_found" | "not_available" | "unrecognized"
@@ -122,6 +142,53 @@ impl CachedDispatcher {
         self.last_provenance = None;
         if cancel.is_cancelled() {
             return Err(Failure::cancelled());
+        }
+        if let Some(saved) = &mut self.saved_page {
+            let body = saved.body.take().ok_or_else(|| Failure {
+                class: "unsupported",
+                reason: "from_html",
+                retry_at_ms: None,
+                http_status: None,
+            })?;
+            if body.len() > policy.body_limits().1 {
+                return Err(Failure {
+                    class: "network",
+                    reason: "too_large_decoded",
+                    retry_at_ms: None,
+                    http_status: None,
+                });
+            }
+            let response = Response {
+                final_url: Url::parse(url).map_err(|_| Failure::classified("unrecognized"))?,
+                status: 200,
+                body_sha256: format!("{:x}", Sha256::digest(&body)),
+                body,
+                content_type: None,
+                from_cache: false,
+                fetched_at_ms: saved.fetched_at_ms,
+                stored_at_ms: None,
+                wire_requests: 0,
+                hops: 0,
+                retries: 0,
+                headers: HeaderMap::new(),
+            };
+            let mut provenance = crate::sites::provenance(url, &response)?;
+            provenance.status = None;
+            provenance.source = Some("file");
+            self.last_provenance = Some(provenance);
+            policy.body(200, &response.headers, &response.body)?;
+            // Recognition above uses the adapter's normal charset rules.
+            let doc = if host == Host::Acmp {
+                crate::sites::Document::parse_legacy(
+                    &response.body,
+                    None,
+                    &[encoding_rs::WINDOWS_1251],
+                )?
+            } else {
+                crate::sites::Document::parse(&response.body, None)?
+            };
+            crate::sites::saved_identity(&doc, url)?;
+            return Ok(response);
         }
         let cached = self
             .read(request, policy.body_limits().1)
