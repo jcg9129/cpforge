@@ -1369,25 +1369,31 @@ contract §6, not a reservation ceiling):
   transcript before admitting S. Refusal is `NotStarted{RetentionBudget}`
   like any admission reservation. At the session's resources-released
   milestone, or the replayed root's for playback, it is converted like a stream
-  reservation. A persistent session (§9a.1) reserves the same bound per case
-  and settles it to measured retained bytes after that case's writer joins.
-  At the next interactor's reconciled start commit, the preceding case's
-  verdict becomes final. If it is `passed`, remove its transcript under the
-  workspace lease and release its measured retained charge **before** reserving
-  the new case's transcript. Until that commit, including all preparation and
-  creation waits, keep the preceding trace charged and present. No new
-  transcript writer may start before its reservation succeeds; prewired empty
-  files contain zero logical bytes. If the deferred reservation is refused
-  after the new start has committed (for example, removal failed), that case
-  runs with `transcript.kind = "unavailable"`; it cannot revise the finalized
-  predecessor. Confirmed removal precedes release, which precedes reservation,
-  so `retained + reserved ≤ budget` holds at each step; pending removal never supplies speculative headroom. A measurement or removal
-  failure keeps the charge and the existing `JudgeScratch{TranscriptKept}`
-  warning. Keep the cleanup result for report assembly, without retrying it or
-  reordering warnings. Release the passed case's extracted `tout` at the same
-  point under the existing measured-removal rules. The last case and all cases
-  not `passed` retain session-end handling. Direct mode writes no transcript
-  and reserves nothing for it.
+  reservation. A persistent session (§9a.1) reserves the same bound for every
+  case, including the first, during preparation before admission. Refusal is
+  `NotStarted{RetentionBudget}`. After that case's writer joins, settle its
+  reservation to measured retained bytes. At the next interactor's reconciled
+  start commit, the preceding case's verdict becomes final. If it is `passed`,
+  start removing its transcript and extracted `tout` in a background task under
+  the workspace lease; the commit does not await disk I/O, and the driver's
+  normal supervision and dialogue transport continue immediately. Until that
+  commit, including preparation and creation waits, keep the preceding trace
+  charged and present. Confirm deletion before releasing measured retained
+  bytes: `retained + reserved ≤ budget` always holds, and pending removal never
+  supplies speculative headroom. While case k+1 runs, at most one passed
+  predecessor's measured trace (case k's) remains retained with removal in
+  flight. Join that removal before preparing another successor, so earlier
+  successfully removed passed traces are gone. Beyond ordinary run/scratch
+  charges, a session needs headroom for one live reservation plus one measured
+  trace, not all passed traces; a measurement or removal failure keeps its
+  charge and the existing `JudgeScratch{TranscriptKept}` warning. Keep the
+  cleanup result for report assembly without retrying or reordering warnings;
+  `tout` follows its existing independent measured-removal rules. Join all
+  background removal tasks before job end, including cancellation,
+  infrastructure failure and early session termination, while retaining the
+  job owner and workspace lease. The last case and all cases not `passed`
+  retain session-end handling. Direct mode writes no transcript and reserves
+  nothing for it.
 - **File-based I/O** (§5.6): at a solution run's
   admission, together with its stream reservations, the job reserves the
   exact size of the frozen input when `io.input` is declared (the staged
@@ -2621,12 +2627,12 @@ Continuation 7 adds per-case format-3 recording through the existing bounded
 nonblocking sequencer and disk worker. Each case reserves the existing
 transcript bound before recording begins; after the worker joins, measurement
 settles the reservation to retained bytes. S remains supervised during writer
-finalization and retention measurement. A passing case removes the directory and releases
-its retained bytes when its verdict becomes final at the next interactor's
-reconciled start commit, before that interactor's transcript reservation;
-the last case uses session-end retention. Interrupted transcript finalization
-or an incomplete boundary leaves a failed or gapped trace, never a complete
-playback source. Native compilation and Linux/macOS runtime verification remain required; no local build was run.
+finalization and retention measurement. At the next interactor's reconciled
+start commit, a passing case starts background removal of its directory,
+releasing retained bytes only after confirmed deletion. Every case reserves
+its transcript during preparation before admission; the last case uses
+session-end retention. Interrupted transcript finalization or an incomplete
+boundary leaves a failed or gapped trace, never a complete playback source. Native compilation and Linux/macOS runtime verification remain required; no local build was run.
 Human output and History/transcript views are implemented; active Live rows
 still need membership/position integration.
 
@@ -2714,17 +2720,23 @@ in the trace after the bounded boundary drain; no later forward belongs to
 that case. It replaces the ordinary S→I `close{reason: eof}` and does not
 claim physical S stdout EOF. The count equals the case's report counter.
 Other format-2 ordering, hashing, cap, gap and completeness rules still apply.
-A passing persistent case deletes its transcript and releases its measured
-retained bytes when its verdict becomes final at the next interactor's start
-commit, after reconciling S readiness, cancellation and infrastructure
-(§9a.1), before taking the new case's transcript reservation (§5.4). Preparation
-of that next interactor does not finalize the preceding verdict. Its extracted
-`tout` is released at the same point. Removal uses the workspace lease and the
-existing measured-removal rules: failure keeps the bytes charged and emits
+A passing persistent case starts background removal of its transcript when
+its verdict becomes final at the next interactor's start commit, after
+reconciling S readiness, cancellation and infrastructure (§9a.1). Every case
+reserves its transcript during preparation before admission (§5.4), with
+`NotStarted{RetentionBudget}` on refusal. Preparation does not finalize the
+preceding verdict. Removal of its transcript and extracted `tout` starts at
+commit without awaiting disk I/O, so normal supervision and dialogue continue.
+At most one passed predecessor's measured trace remains in flight while the
+successor runs; join it before preparing another successor. Removal uses the
+workspace lease and the existing measured-removal rules: confirmed deletion
+releases the charge, while failure keeps the bytes charged and emits
 `JudgeScratch{TranscriptKept}` (or `StagedCopyKept` for `tout`), in case order in
-the final report; successful transcript removal reports `SessionTranscript::Removed`.
-The last case and every case not `passed` use session-end retention; a failing
-case keeps its transcript.
+the final report. Reuse the cached cleanup result without retrying; successful
+transcript removal reports `SessionTranscript::Removed`. Join every removal
+task before job end on success, cancellation, infrastructure failure or early
+termination, with the job owner still held. The last case and every case not
+`passed` use session-end retention; a failing case keeps its transcript.
 
 Format-2 readers refuse format 3. The interactor-side reader accepts it,
 feeds only successful S→I prefixes, and closes the fresh I's stdin at
@@ -2975,11 +2987,13 @@ Persistent transcript retention also requires these Linux/macOS fixtures
 
 | Fixture / interruption point | Required observation |
 |---|---|
-| Chatty accepted cases followed by a failing last case; budget headroom holds only two or three measured traces beyond one live reservation | Each case records a transcript; passed prefixes remove transcript and extracted `tout` at the next reconciled start commit, before its reservation; last failure retains format 3 |
+| Chatty accepted cases followed by a failing last case; budget headroom holds one live reservation plus one or two measured traces | Each case reserves before admission and records a transcript; passed prefixes start background transcript/`tout` removal at the next reconciled start commit; earlier removal joins before another preparation; last failure retains format 3 |
 | Failing middle case | Earlier passed traces removed, failing trace retained, later members `not_run{session_ended}` |
-| Cancellation during next-I preparation/creation, before commit; cancellation during committed cleanup/reservation | Before commit the previous verdict can change and its trace stays; after commit it remains passed and can be removed; pending reservations settle or drop exactly once, budget returns to baseline at job end |
+| Cancellation during next-I preparation/creation, before commit; cancellation with committed removal in flight | Before commit the previous verdict can change and its trace stays; after commit it remains passed and can be removed; all removal tasks join and reservations settle or drop exactly once, budget returns to baseline before job end |
 | Failed early removal, then clear the fault before report assembly | Same `TranscriptKept` warning and case order, charge unchanged, trace present, no retry at report assembly; session continues; `tout` follows its independent removal result |
-| S failure, infrastructure, unverified containment or interrupted transcript measurement before the next start commit | No early deletion of provisional evidence; no new transcript reservation before commit; existing settlement fallback conservatively charges an unmeasured trace |
+| S failure, infrastructure, unverified containment or interrupted transcript measurement before the next start commit | No early deletion of provisional evidence; preparation-time reservations settle exactly once; existing settlement fallback conservatively charges an unmeasured trace; any earlier spawned removal is joined |
+| Removal delayed beyond the idle timeout while the next I waits for its prompt/reply | Dialogue proceeds while removal is in flight, verdict unchanged; success, ordinary failure and cancellation join the worker before returning, with budget at baseline |
+| Transcript reservation refused during preparation | `NotStarted{RetentionBudget}`, no new interactor admission, provisional predecessor evidence kept; no deferred unavailable-transcript path |
 
 ### 10.4 Memory accounting and limits
 

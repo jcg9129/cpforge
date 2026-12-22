@@ -67,13 +67,9 @@ pub(in crate::jobs::engine) trait PersistentObserver {
     ) -> super::super::JobFuture<'a, Result<(), p::PreparationError>>;
 
     /// Called only after the next start commits, with the preceding final
-    /// result recomputed from the reconciled lifecycle and evidence. Returns
-    /// whether the new transcript has a reservation and may start recording.
-    fn committed<'a>(
-        &'a mut self,
-        position: usize,
-        previous: Option<&'a mut JudgedPersistentCase>,
-    ) -> super::super::JobFuture<'a, bool>;
+    /// result recomputed from the reconciled lifecycle and evidence. Starts
+    /// background cleanup without waiting for disk I/O.
+    fn committed(&mut self, previous: Option<&mut JudgedPersistentCase>);
 
     /// Physical I publication and transcript settlement, while its verdict
     /// is still provisional throughout the next case's preparation.
@@ -175,11 +171,8 @@ pub(in crate::jobs::engine) async fn run_observed_persistent_session(
                     );
                     judged
                 });
-                async move {
-                    match observer_at_commit {
-                        Some(observer) => observer.committed(position, previous).await,
-                        None => true,
-                    }
+                if let Some(observer) = observer_at_commit {
+                    observer.committed(previous);
                 }
             })
             .await;

@@ -20,6 +20,23 @@ struct CaseMember {
     transcript_warning: bool,
     // Reuse the early result in report order, including failed removals.
     cleanup: Option<EvidenceCleanup>,
+    cleanup_task: Option<tokio::task::JoinHandle<EvidenceCleanup>>,
+}
+
+impl CaseMember {
+    async fn join_cleanup(&mut self) -> bool {
+        if let Some(task) = self.cleanup_task.take() {
+            // Retain the conservative result if the worker panics. In particular,
+            // never retry a failed removal or lose its warning at report assembly.
+            self.cleanup = Some(
+                task.await
+                    .unwrap_or_else(|_| self.cleanup.take().expect("background cleanup fallback")),
+            );
+            true
+        } else {
+            false
+        }
+    }
 }
 
 struct PersistentPublication<'a, 'ctx, 'target> {
@@ -43,6 +60,16 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
         cancel: s::CancelToken,
     ) -> JobFuture<'a, Result<(), p::PreparationError>> {
         Box::pin(async move {
+            // Only one passed predecessor may remain in flight. Join the older
+            // removal under the driver's normal preparation supervision before
+            // reserving for another case; cache its result in report order.
+            if let Some(previous) = position.checked_sub(2) {
+                if self.cases[previous].join_cleanup().await {
+                    #[cfg(any(test, feature = "storage-test-hooks"))]
+                    self.context
+                        .phase_point(Point::PersistentEvidenceJoined(previous as u32));
+                }
+            }
             let total = self.cases.len() as u32;
             let item = &mut self.cases[position];
             // Validator work also stays under shared-S supervision. Its run
@@ -158,15 +185,13 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
                     invalid_limit: None,
                 });
             }
-            // The first case has no predecessor to reclaim. Later transcript
-            // reservations wait for the reconciled start commit: preparation
-            // can still revise the preceding verdict and must keep its trace.
-            if position == 0 {
-                item.transcript = self.context.budget.reserve(TRANSCRIPT_RESERVATION).ok();
-                if item.transcript.is_none() {
-                    member.resources = None;
-                }
+            item.transcript = self.context.budget.reserve(TRANSCRIPT_RESERVATION).ok();
+            if item.transcript.is_none() {
+                member.resources = None;
             }
+            #[cfg(any(test, feature = "storage-test-hooks"))]
+            self.context
+                .phase_point(Point::PersistentTranscriptReserved(position as u32));
             case.transcript = Some((
                 run_directory(self.context.dir, &member.run).join("transcript"),
                 self.session,
@@ -199,44 +224,31 @@ impl connected::PersistentObserver for PersistentPublication<'_, '_, '_> {
         })
     }
 
-    fn committed<'a>(
-        &'a mut self,
-        position: usize,
-        previous: Option<&'a mut connected::JudgedPersistentCase>,
-    ) -> JobFuture<'a, bool> {
-        Box::pin(async move {
-            if let Some(previous) = previous {
-                if previous.result.verdict == r::SessionVerdict::Passed {
-                    let item = &mut self.cases[previous.position];
-                    let member = item.member.as_ref().expect("final I");
-                    #[cfg(any(test, feature = "storage-test-hooks"))]
-                    self.context
-                        .phase_point(Point::PersistentEvidence(previous.position as u32));
-                    item.cleanup = Some(
-                        finish_evidence(
-                            self.context.owner.clone(),
-                            self.context.budget.clone(),
-                            item.transcript_bytes,
-                            run_directory(self.context.dir, &member.run).join("transcript"),
-                            previous.tout.take(),
-                            true,
-                        )
-                        .await,
-                    );
-                }
+    fn committed(&mut self, previous: Option<&mut connected::JudgedPersistentCase>) {
+        if let Some(previous) = previous {
+            if previous.result.verdict == r::SessionVerdict::Passed {
+                let item = &mut self.cases[previous.position];
+                let member = item.member.as_ref().expect("final I");
+                #[cfg(any(test, feature = "storage-test-hooks"))]
+                self.context
+                    .phase_point(Point::PersistentEvidence(previous.position as u32));
+                let owner = self.context.owner.clone();
+                let budget = self.context.budget.clone();
+                let bytes = item.transcript_bytes;
+                let directory = run_directory(self.context.dir, &member.run).join("transcript");
+                let tout = previous.tout.take();
+                item.cleanup = Some(EvidenceCleanup {
+                    transcript_kept: bytes.is_some(),
+                    tout_kept: tout.is_some(),
+                    ..EvidenceCleanup::default()
+                });
+                // Join the actual disk worker, without a timeout that could
+                // transfer it beyond job end. Its owner holds the workspace lease.
+                item.cleanup_task = Some(tokio::task::spawn_blocking(move || {
+                    super::finish_evidence_blocking(owner, budget, bytes, directory, tout, true)
+                }));
             }
-            let item = &mut self.cases[position];
-            if position != 0 {
-                // Removal confirms the disk bytes are gone before accounting
-                // releases them. Reserve only afterwards, preserving retained
-                // + reserved <= budget throughout, without borrowing headroom.
-                item.transcript = self.context.budget.reserve(TRANSCRIPT_RESERVATION).ok();
-            }
-            #[cfg(any(test, feature = "storage-test-hooks"))]
-            self.context
-                .phase_point(Point::PersistentTranscriptReserved(position as u32));
-            item.transcript.is_some()
-        })
+        }
     }
 
     fn finalized<'a>(
@@ -617,6 +629,7 @@ impl Context<'_> {
                     transcript_bytes: None,
                     transcript_warning: false,
                     cleanup: None,
+                    cleanup_task: None,
                 })
                 .collect(),
             admission_closed,
@@ -729,6 +742,13 @@ impl Context<'_> {
         let mut warnings = Vec::new();
         let failed_before_first_case = judged.execution.cases.is_empty();
         for (position, mut item) in publication.cases.into_iter().enumerate() {
+            // All outcomes (including cancellation, infrastructure and unstarted
+            // members) reach this drain while self still holds the job owner.
+            // Join before any per-case early continue, and reuse the cached result.
+            if item.join_cleanup().await {
+                #[cfg(any(test, feature = "storage-test-hooks"))]
+                self.phase_point(Point::PersistentEvidenceJoined(position as u32));
+            }
             let test = item.plan.interactor.test.as_ref().expect("test").clone();
             let first = item
                 .plan
@@ -791,9 +811,8 @@ impl Context<'_> {
                 tests.push(test);
                 continue;
             };
-            // First-case preparation or interrupted physical publication can
-            // leave its reservation here. Settle it exactly once, including
-            // unstarted cases; later cases reserve only after a start commit.
+            // Preparation or interrupted physical publication can leave its
+            // reservation here. Settle it exactly once, including unstarted cases.
             if let Some(reservation) = item.transcript.take() {
                 let (bytes, warning) = settle_transcript(
                     self.owner.clone(),

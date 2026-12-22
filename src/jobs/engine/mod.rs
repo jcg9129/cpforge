@@ -145,6 +145,7 @@ impl PhaseHooks for NoHooks {}
 pub enum Point {
     BeforeAdmission(u32),
     PersistentEvidence(u32),
+    PersistentEvidenceJoined(u32),
     PersistentTranscriptReserved(u32),
     StressIterationAdmit(u64),
     StressRunAdmit(stress::IterationRunId),

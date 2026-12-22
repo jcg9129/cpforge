@@ -580,7 +580,7 @@ fn each_case_records_a_complete_format_three_trace_while_solution_stays_alive() 
 }
 
 #[test]
-fn committed_evidence_work_settles_after_cancellation_without_revising_the_predecessor() {
+fn synchronous_commit_hook_cancels_only_the_new_case() {
     runtime(async {
         let spec = spec(&["pong:3", "echo"], 3);
         let cancel = spec.cancel.clone();
@@ -596,14 +596,8 @@ fn committed_evidence_work_settles_after_cancellation_without_revising_the_prede
                     assert_eq!(case.position, 0);
                     assert!(state.final_verdict);
                     assert_eq!(state.disposition, Some(CaseDisposition::Accepted));
-                    async move {
-                        cancel.cancel();
-                        // Force the driver to supervise both live roots while keeping
-                        // ownership of an interrupted evidence/accounting operation.
-                        tokio::time::sleep(2 * TICK).await;
-                        completed_at_commit.store(true, Ordering::SeqCst);
-                        true
-                    }
+                    cancel.cancel();
+                    completed_at_commit.store(true, Ordering::SeqCst);
                 })
                 .await
         );
@@ -613,6 +607,29 @@ fn committed_evidence_work_settles_after_cancellation_without_revising_the_prede
         assert_eq!(disposition(&outcome, 1), Some(CaseDisposition::Cancelled));
         assert_eq!(
             outcome.lifecycle.not_run(2),
+            Some(EndReason::AdmissionClosed)
+        );
+    });
+}
+
+#[test]
+fn cancellation_before_commit_does_not_call_the_hook() {
+    runtime(async {
+        let spec = spec(&["pong:3", "echo"], 3);
+        let cancel = spec.cancel.clone();
+        let mut driver = Driver::start(spec).await;
+        assert!(driver.run_next().await);
+        accepted(&mut driver);
+        cancel.cancel();
+        assert!(
+            !driver
+                .run_next_committed(|_| panic!("uncommitted start"))
+                .await
+        );
+        let outcome = driver.finish().await;
+        assert_eq!(disposition(&outcome, 0), Some(CaseDisposition::Cancelled));
+        assert_eq!(
+            outcome.lifecycle.not_run(1),
             Some(EndReason::AdmissionClosed)
         );
     });

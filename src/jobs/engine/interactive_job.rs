@@ -4,7 +4,7 @@ use crate::report::{self as r, interactive::InteractiveAuthority};
 use crate::supervisor::{self as s, session as c};
 use crate::tests_store::FrozenTest;
 
-const TRANSCRIPT_RESERVATION: u64 = 69_273_600;
+pub(super) const TRANSCRIPT_RESERVATION: u64 = 69_273_600;
 const STDERR_RESERVATION: u64 = 1024 * 1024;
 
 #[derive(Debug)]
@@ -1591,38 +1591,75 @@ pub(super) async fn finish_evidence(
     s::post_run(
         &cancel,
         tokio::time::Instant::now() + Duration::from_secs(5),
-        move || {
-            let guard = crate::storage::WorkspaceGuard::leased(&owner);
-            let mut result = EvidenceCleanup::default();
-            if let Some(bytes) = transcript {
-                if passed {
-                    if confirmed_removal(&guard, &directory) {
-                        budget.release_retained(bytes).expect("retained transcript");
-                        result.transcript_removed = true;
-                    } else {
-                        result.transcript_kept = true;
-                    }
-                }
-            }
-            if let Some(tout) = tout {
-                match crate::storage::remove_tree(&guard, &tout) {
-                    Ok(removed) if removed.errors.is_empty() && removed.skipped.is_empty() => {
-                        budget
-                            .release_retained(removed.bytes)
-                            .expect("retained tout");
-                    }
-                    _ => result.tout_kept = true,
-                }
-            }
-            result
-        },
+        move || finish_evidence_blocking(owner, budget, transcript, directory, tout, passed),
     )
     .await
     .unwrap_or(fallback)
 }
+
+// Shared by session-end cleanup and the joined persistent-session worker.
+pub(super) fn finish_evidence_blocking(
+    owner: crate::storage::job::JobOwner,
+    budget: Arc<crate::storage::budget::JobBudget>,
+    transcript: Option<u64>,
+    directory: std::path::PathBuf,
+    tout: Option<std::path::PathBuf>,
+    passed: bool,
+) -> EvidenceCleanup {
+    #[cfg(test)]
+    let delay = TRANSCRIPT_REMOVAL_DELAY
+        .lock()
+        .expect("removal delay")
+        .clone()
+        .filter(|delay| delay.directory == directory);
+    #[cfg(test)]
+    if let Some(delay) = &delay {
+        delay.entered.cancel();
+        std::thread::sleep(delay.duration);
+    }
+    let guard = crate::storage::WorkspaceGuard::leased(&owner);
+    let mut result = EvidenceCleanup::default();
+    if let Some(bytes) = transcript {
+        if passed {
+            if confirmed_removal(&guard, &directory) {
+                budget.release_retained(bytes).expect("retained transcript");
+                result.transcript_removed = true;
+            } else {
+                result.transcript_kept = true;
+            }
+        }
+    }
+    if let Some(tout) = tout {
+        match crate::storage::remove_tree(&guard, &tout) {
+            Ok(removed) if removed.errors.is_empty() && removed.skipped.is_empty() => {
+                budget
+                    .release_retained(removed.bytes)
+                    .expect("retained tout");
+            }
+            _ => result.tout_kept = true,
+        }
+    }
+    #[cfg(test)]
+    if let Some(delay) = delay {
+        delay.finished.cancel();
+    }
+    result
+}
 // Path-scoped so concurrently running jobs cannot consume another test's fault.
 #[cfg(test)]
 pub(super) static TRANSCRIPT_REMOVAL_FAILURE: std::sync::Mutex<Option<std::path::PathBuf>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+#[derive(Clone)]
+pub(super) struct TranscriptRemovalDelay {
+    pub(super) directory: std::path::PathBuf,
+    pub(super) duration: Duration,
+    pub(super) entered: s::CancelToken,
+    pub(super) finished: s::CancelToken,
+}
+#[cfg(test)]
+pub(super) static TRANSCRIPT_REMOVAL_DELAY: std::sync::Mutex<Option<TranscriptRemovalDelay>> =
     std::sync::Mutex::new(None);
 
 fn confirmed_removal(guard: &crate::storage::WorkspaceGuard<'_>, path: &Path) -> bool {
