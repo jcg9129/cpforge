@@ -16,6 +16,56 @@ fn configure(f: &Fixture, stress: &str) {
 }
 
 #[test]
+fn a_size_generator_language_does_not_break_other_commands_or_problems() {
+    let f = Fixture::new();
+    configure(&f, "size={min=1,max=8}");
+    let language = fs::read_to_string(f.path("cpforge.toml"))
+        .unwrap()
+        .replace("sources=['gen.py']", "extensions=['gen']")
+        .replace("'{source}'", "'-B','{source}'");
+    f.write("cpforge.toml", &language);
+    f.program(
+        "main.py",
+        "import sys\nsys.stdout.write(sys.stdin.read())\n",
+    );
+    let catalog = "schema=1\n[[test]]\nid='a'\ninput='tests/a.in'\nanswer='tests/a.ans'\norigin='custom'\nenabled=true\n";
+    f.program("tests.toml", catalog);
+    f.program("tests/a.in", "8\n");
+    f.program("tests/a.ans", "8\n");
+    f.write(
+        "problems/B/problem.toml",
+        "schema=1\n[problem]\nid='local:B'\n[config]\nlanguage='python'\n",
+    );
+    f.write("problems/B/main.py", "print(8)\n");
+    f.write("problems/B/tests.toml", catalog);
+    f.write("problems/B/tests/a.in", "8\n");
+    f.write("problems/B/tests/a.ans", "8\n");
+
+    // Windows reaches the existing execution-backend refusal after validation.
+    let execution_code = if cfg!(windows) { 10 } else { 0 };
+    f.run(&["test"], execution_code);
+    #[cfg(unix)]
+    f.run(&["run"], 0);
+    for args in [
+        vec!["status"],
+        vec!["config", "show"],
+        vec!["config", "check"],
+    ] {
+        f.run(&args, 0);
+    }
+    f.finish(
+        f.start_for_problem("B", &["test"], &[]),
+        &["--problem", "B", "test"],
+        execution_code,
+    );
+    let Some(doc) = f.search(&["--seed", "1", "--iterations", "1", "--shrink"], 0) else {
+        return;
+    };
+    assert_eq!(doc["stress"]["iterations"]["admitted"], "1");
+    assert_eq!(doc["stress"]["classes"][0]["class"], "passed");
+}
+
+#[test]
 fn batch_shrink_publishes_child_and_all_consumers_prefer_it() {
     let f = Fixture::new();
     configure(&f, "size={min=3,max=100}\nshrink=true\nshrink_seeds=0\n");

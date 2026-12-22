@@ -60,9 +60,17 @@ impl Fixture {
         self.write("problems/A/problem.toml", &format!("schema = 1\n[problem]\nid = 'local:A'\n[config]\nlanguage = 'python'\n{config}\n{check}\n[stress]\ngenerator = {{ sources = ['gen.py'], language = 'python' }}\nbrute = {{ sources = ['brute.py'], language = 'python' }}\n{stress}\n"));
     }
     fn start(&self, args: &[&str], env: &[(&str, &str)]) -> std::process::Child {
+        self.start_for_problem("A", args, env)
+    }
+    fn start_for_problem(
+        &self,
+        problem: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> std::process::Child {
         Command::new(env!("CARGO_BIN_EXE_cpf"))
             .current_dir(&self.0)
-            .args(["--problem", "A", "--config"])
+            .args(["--problem", problem, "--config"])
             .arg(self.path("user.toml"))
             .args(args)
             .env_remove("CPF_STORAGE_CRASH_AT")

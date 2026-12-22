@@ -1848,12 +1848,19 @@ submit stage. It emits `output_only: null` for other kinds.
 | `shrink_attempts` | integer | 64 | 1..=1 000 attempts, including non-failing attempts |
 | `shrink_time_s` | duration | 30 s | §7.1; separate from search `time_s` |
 
-The scalar `{size}` is available only in the generator run's `argv` or
-shell `args`, never shell script, env, cwd, builds or other roles. With
-`size`, at least one such argument must contain it; without `size`, any
-occurrence is a phase-2 error. No environment-variable alternative and no
-`{run}` placeholder is defined. Ordinary search substitutes `size.max`.
-The seed remains the appended last argument, as §9.2.
+The scalar `{size}` is valid as a definition in a language's run `argv`
+(except index 0) or shell `args`. Defining such a language never requires
+`[stress] size` and does not by itself cause an error, including for commands
+and other problems that do not load a stress table. When an invocation
+composes a stage using `{size}`, only the run arguments of the stress
+generator role of a problem with `[stress] size` may use it. Use by the
+solution target, another role, a build, a command, or a generator without
+`size` is a phase-2 error at the placeholder's origin. Shell script, env
+and cwd remain forbidden. With `size`, at least one composed generator run
+argument must contain it; its absence is a phase-2 error at `stress`.
+No environment-variable alternative and no `{run}` placeholder
+is defined. Ordinary search substitutes `size.max`. The seed remains the
+appended last argument, as §9.2.
 
 `stress --shrink`, `--shrink-attempts N`, `--shrink-time D` use the above
 bounds (CLI counts are decimal integers). A budget flag enables shrinking;

@@ -84,6 +84,93 @@ fn diagnostics(report: &CheckReport) -> Vec<(&str, &str)> {
 }
 
 #[test]
+fn size_run_definitions_require_size_only_when_composed_for_a_generator() {
+    for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
+        for (command, argument, index) in [
+            ("argv = ['python3', '{source}', '{size}']", vec!["argv"], 2),
+            (
+                "shell = { interpreter = ['sh', '-c'], script = 'exec python3 \"$@\"', args = ['{source}', '{size}'] }",
+                vec!["shell", "args"],
+                1,
+            ),
+        ] {
+            let language = format!(
+                "[languages.generator]\nextensions = ['gen']\nbuild = false\n[languages.generator.run]\n{command}\n[languages.generator.profiles.sized.run]\n{command}\n"
+            );
+            for (problem, expected) in [
+                ("", None),
+                (
+                    "[problem]\nid = 'local:p'\n[config]\nlanguage = 'python'",
+                    None,
+                ),
+                (
+                    "[problem]\nid = 'local:p'\n[config]\nlanguage = 'generator'",
+                    Some("{size} is only available to the stress generator"),
+                ),
+                (
+                    "[problem]\nid = 'local:p'\n[config]\nlanguage = 'generator'\n[config.run]\nargv = ['python3', '{source}']",
+                    None,
+                ),
+                (
+                    "[problem]\nid = 'local:p'\n[config]\nlanguage = 'python'\n[stress]\ngenerator = { sources = ['gen.py'], language = 'generator' }\nbrute = { program = 'brute' }",
+                    Some("{size} requires stress.size and generator run arguments"),
+                ),
+                (
+                    "[problem]\nid = 'local:p'\n[config]\nlanguage = 'python'\n[stress]\nsize = { min = 1, max = 8 }\ngenerator = { sources = ['gen.py'], language = 'generator' }\nbrute = { program = 'brute' }",
+                    None,
+                ),
+                (
+                    "[problem]\nid = 'local:p'\n[config]\nlanguage = 'generator'\n[stress]\nsize = { min = 1, max = 8 }\ngenerator = { sources = ['gen.py'], language = 'generator' }\nbrute = { program = 'brute' }",
+                    Some("{size} is only available to the stress generator"),
+                ),
+            ] {
+                let config = merged(
+                    &[
+                        (&language, LayerKind::Workspace),
+                        (problem, LayerKind::Problem),
+                    ],
+                    platform,
+                );
+                // These are phase-2 restrictions; raw parsing stays clean.
+                assert!(config.diagnostics.is_empty());
+                for operation in [
+                    Operation::Check,
+                    Operation::Test,
+                    Operation::Run,
+                    Operation::Inspect,
+                    Operation::Stress,
+                ] {
+                    let report = check(
+                        &config,
+                        &Selection {
+                            operation,
+                            ..Selection::default()
+                        },
+                    );
+                    if let Some(message) = expected {
+                        let origin = &config
+                            .at(&["languages", "generator", "run"])
+                            .unwrap()
+                            .at(&argument)
+                            .unwrap()
+                            .array()
+                            .unwrap()[index]
+                            .origin;
+                        assert_eq!(report.diagnostics().len(), 1, "{report:?}");
+                        let diagnostic = &report.diagnostics()[0];
+                        assert_eq!(diagnostic.message, message);
+                        assert_eq!(&diagnostic.origin, origin);
+                        assert!(report.executable().is_none());
+                    } else {
+                        clean(&report);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn file_role_conflicts_and_membership_errors_report_exact_origins_together() {
     for platform in [Platform::Linux, Platform::Macos, Platform::Windows] {
         for support in ["solution.cpp", "SOLUTION.cpp"] {

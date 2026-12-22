@@ -315,10 +315,9 @@ impl Validator<'_> {
                 && path.get(1).is_some_and(|index| index != "0"))
                 || (path.first().is_some_and(|s| s == "shell")
                     && path.get(1).is_some_and(|s| s == "args"));
-            if stage.kind != StageKind::Run
-                || !argument
-                || self.merged.at(&["stress", "size"]).is_none()
-            {
+            // Language run arguments are reusable definitions. The role that
+            // composes them checks whether stress.size is available.
+            if stage.kind != StageKind::Run || !argument {
                 self.error(
                     node.origin.clone(),
                     "{size} requires stress.size and generator run arguments",

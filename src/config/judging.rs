@@ -621,6 +621,16 @@ fn restrict_stage(
         }
     }
     for deferred in &stage.deferred {
+        if deferred.placeholder == Placeholder::Size
+            && generator
+            && v.merged.at(&["stress", "size"]).is_none()
+        {
+            v.error(
+                deferred.origin.clone(),
+                "{size} requires stress.size and generator run arguments",
+                None,
+            );
+        }
         if deferred.placeholder == Placeholder::Size && !generator {
             v.error(
                 role.origin.clone(),
