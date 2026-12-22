@@ -130,7 +130,9 @@ class GuideExampleTests(unittest.TestCase):
                     config = tomllib.loads((problem / 'problem.toml').read_text())
                     self.assertEqual(config['problem']['id'], 'atcoder:abc086_a')
                     self.assertEqual(config['stress']['generator'],
-                                     dict(sources=['gen.cpp'], language='cpp', profile='generator'))
+                                     dict(sources=['gen.cpp'], language='cpp-gen'))
+                    workspace = tomllib.loads((work / 'cpforge.toml').read_text())
+                    self.assertEqual(workspace['languages']['cpp-gen']['run']['argv'], ['{artifact}', '{size}'])
                     self.assertEqual((problem / 'gen.cpp').read_text(), examples.GENERATOR)
                     self.assertEqual((problem / 'brute.cpp').read_text(), examples.PRODUCT_GOOD)
                     fixed = recipe in ('stress-fixed', 'stress-clean')

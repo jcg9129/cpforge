@@ -168,11 +168,15 @@ int main(int argc, char** argv) {
 }
 """
 
-GENERATOR_CONFIG = '''[languages.cpp.profiles.generator.run]
+GENERATOR_CONFIG = '''[languages.cpp-gen]
+artifacts = { file = "gen" }
+[languages.cpp-gen.build]
+argv = ["g++", "-std=gnu++23", "-O2", "-Wall", "{sources}", "-o", "{artifact}"]
+[languages.cpp-gen.run]
 argv = ["{artifact}", "{size}"]
 '''
 STRESS_CONFIG = '''[stress]
-generator = { sources = ["gen.cpp"], language = "cpp", profile = "generator" }
+generator = { sources = ["gen.cpp"], language = "cpp-gen" }
 brute = { sources = ["brute.cpp"], language = "cpp" }
 size = { min = 1, max = 8 }
 shrink_seeds = 0

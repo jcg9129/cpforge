@@ -65,11 +65,16 @@ int main() {
 }
 ```
 
-Append this profile to `cpforge.toml`. It inherits the built-in C++ build and
-changes only the generator's run arguments:
+Append a generator language to `cpforge.toml`. It compiles like the built-in
+C++ language, and its run command passes the size to the generator; cpf
+appends the seed after it:
 
 ```toml
-[languages.cpp.profiles.generator.run]
+[languages.cpp-gen]
+artifacts = { file = "gen" }
+[languages.cpp-gen.build]
+argv = ["g++", "-std=gnu++23", "-O2", "-Wall", "{sources}", "-o", "{artifact}"]
+[languages.cpp-gen.run]
 argv = ["{artifact}", "{size}"]
 ```
 
@@ -77,7 +82,7 @@ Append this to the fetched `problem.toml`, preserving its existing tables:
 
 ```toml
 [stress]
-generator = { sources = ["gen.cpp"], language = "cpp", profile = "generator" }
+generator = { sources = ["gen.cpp"], language = "cpp-gen" }
 brute = { sources = ["brute.cpp"], language = "cpp" }
 size = { min = 1, max = 8 }
 shrink_seeds = 0
