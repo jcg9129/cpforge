@@ -709,7 +709,7 @@ fn prebuilt_roles_cannot_configure_size_arguments_or_other_run_fields() {
             platform,
         );
         let report = check(&config, &Selection::default());
-        assert!(config.diagnostics.is_empty());
+        assert!(config.diagnostics.is_empty(), "{:?}", config.diagnostics);
         assert!(
             report
                 .diagnostics()

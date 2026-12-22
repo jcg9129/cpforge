@@ -124,15 +124,15 @@ fn size_run_definitions_require_size_only_when_composed_for_a_generator() {
                     Some("{size} is only available to the stress generator"),
                 ),
             ] {
-                let config = merged(
-                    &[
-                        (&language, LayerKind::Workspace),
-                        (problem, LayerKind::Problem),
-                    ],
-                    platform,
-                );
+                let mut layers = vec![(language.as_str(), LayerKind::Workspace)];
+                // Definitions alone have no problem layer; even an empty
+                // problem document would require a valid problem.id.
+                if !problem.is_empty() {
+                    layers.push((problem, LayerKind::Problem));
+                }
+                let config = merged(&layers, platform);
                 // These are phase-2 restrictions; raw parsing stays clean.
-                assert!(config.diagnostics.is_empty());
+                assert!(config.diagnostics.is_empty(), "{:?}", config.diagnostics);
                 for operation in [
                     Operation::Check,
                     Operation::Test,
@@ -178,7 +178,7 @@ fn file_role_conflicts_and_membership_errors_report_exact_origins_together() {
                 "[problem]\nid = 'local:p'\n[config]\nlanguage = 'cpp'\nsources = ['solution.cpp']\nsupport_files = ['{support}']\nsolution_files = ['outside.cpp', 'missing.h']\n"
             );
             let raw = layer(&document, LayerKind::Problem, platform);
-            assert!(raw.diagnostics.is_empty());
+            assert!(raw.diagnostics.is_empty(), "{:?}", raw.diagnostics);
             let config = compose(&[raw], platform);
             let report = check(&config, &Selection::default());
             let overlaps = support == "solution.cpp" || platform != Platform::Linux;
@@ -330,7 +330,11 @@ fn java_required_derivation_validates_problem_entry_in_phase_two_only() {
                 "[problem]\nid = 'local:p'\n[config]\nlanguage = 'java'\nentry = '{entry}'"
             );
             let raw = layer(&document, LayerKind::Problem, platform);
-            assert!(raw.diagnostics.is_empty(), "{platform:?} {entry}");
+            assert!(
+                raw.diagnostics.is_empty(),
+                "{platform:?} {entry}: {:?}",
+                raw.diagnostics
+            );
             let config = compose(&[raw], platform);
             let report = check(&config, &Selection::default());
             assert_eq!(
