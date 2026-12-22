@@ -128,6 +128,46 @@ int main(int argc, char** argv) {
 }
 """
 
+ADAPTIVE_INTERACTOR = r"""#include <algorithm>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+int main(int argc, char** argv) {
+    if (argc != 6) return 3;
+    std::ofstream report(argv[4]);
+    if (!report) return 3;
+    auto finish = [&](const std::string& outcome, int code, const std::string& message) {
+        report << "<result outcome='" << outcome << "'>" << message << "</result>\n";
+        report.flush();
+        return code;
+    };
+    int lo = 1, hi = 100;
+    for (int turn = 1; turn <= 7; ++turn) {
+        int guess;
+        if (!(std::cin >> guess) || guess < 1 || guess > 100)
+            return finish("wrong-answer", 1, "missing or invalid guess");
+        if (lo == hi && guess == lo) {
+            std::cout << "=" << std::endl;
+            return finish("accepted", 0, "guessed the number in " +
+                          std::to_string(turn) + " guesses");
+        }
+        int smaller = std::max(0, std::min(hi, guess - 1) - lo + 1);
+        int larger = std::max(0, hi - std::max(lo, guess + 1) + 1);
+        bool keep_larger = larger >= smaller;
+        if (keep_larger) {
+            lo = std::max(lo, guess + 1);
+            std::cout << ">" << std::endl;
+        } else {
+            hi = std::min(hi, guess - 1);
+            std::cout << "<" << std::endl;
+        }
+    }
+    return finish("wrong-answer", 1, "guess limit exceeded; still consistent: " +
+                  std::to_string(lo) + ".." + std::to_string(hi));
+}
+"""
+
 GENERATOR_CONFIG = '''[languages.cpp.profiles.generator.run]
 argv = ["{artifact}", "{size}"]
 '''
@@ -146,6 +186,7 @@ checking = "interactor"
 mode = "relay"
 interactor = { sources = ["interactor.cpp"], language = "cpp", profile = "testlib" }
 '''
+ADAPTIVE_CONFIG = INTERACTIVE_CONFIG
 CHECKER_CONFIG = '''[check]
 kind = "checker"
 checker = { sources = ["checker.cpp"], language = "cpp", profile = "testlib" }

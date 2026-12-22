@@ -34,8 +34,8 @@ import xml.etree.ElementTree as ET
 from docs_examples import (SUM_GOOD, SUM_BAD, WEIRD_GOOD as CPP_GOOD,
                            WEIRD_BAD as CPP_BAD, PRODUCT_GOOD, PRODUCT_BAD,
                            GENERATOR, CHECKER, VALIDATOR, GUESS_GOOD, GUESS_BAD,
-                           INTERACTOR, GENERATOR_CONFIG, STRESS_CONFIG,
-                           INTERACTIVE_CONFIG, CHECKER_CONFIG)
+                           INTERACTOR, ADAPTIVE_INTERACTOR, GENERATOR_CONFIG, STRESS_CONFIG,
+                           INTERACTIVE_CONFIG, ADAPTIVE_CONFIG, CHECKER_CONFIG)
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "book/captures.toml"
@@ -422,11 +422,18 @@ def setup(recipe, root, cpf, env):
         text = text.replace('kind = "batch"', 'kind = "interactive"')
         if "kind" not in tomllib.loads(text)["problem"]:
             text = text.replace("[problem]", '[problem]\nkind = "interactive"', 1)
-        write(problem, "problem.toml", text + "\n" + INTERACTIVE_CONFIG)
-        write(problem, "main.cpp", GUESS_GOOD if recipe == "interactive-good" else GUESS_BAD)
-        write(problem, "interactor.cpp", INTERACTOR)
+        adaptive = "adaptive" in recipe or recipe == "ui-transcript"
+        write(problem, "problem.toml", text + "\n" + (ADAPTIVE_CONFIG if adaptive else INTERACTIVE_CONFIG))
+        write(problem, "main.cpp", GUESS_GOOD if recipe.endswith("good") else GUESS_BAD)
+        write(problem, "interactor.cpp", ADAPTIVE_INTERACTOR if adaptive else INTERACTOR)
         write(problem, "tests/hidden.in", "100\n")
-        if recipe != "interactive-register":
+        if adaptive:
+            write(problem, "tests/adaptive.in", "")
+            run(cpf, env, problem, "test", "register", "tests/adaptive.in", "--id", "adaptive")
+        else:
+            write(problem, "tests/midpoint.in", "50\n")
+            run(cpf, env, problem, "test", "register", "tests/midpoint.in", "--id", "midpoint")
+        if not adaptive and recipe != "interactive-register":
             run(cpf, env, problem, "test", "register", "tests/hidden.in", "--id", "hidden")
         if recipe == "ui-transcript":
             run(cpf, env, work, "test", expected=1)

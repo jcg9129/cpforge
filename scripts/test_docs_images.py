@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
 import docs_images as images
@@ -280,9 +280,9 @@ class SubstitutionTests(unittest.TestCase):
 
 
 class DeterminismTests(unittest.TestCase):
-    def test_two_generations_for_all_32_ids_then_committed_check(self):
+    def test_two_generations_for_all_44_ids_then_committed_check(self):
         items = images.captures()
-        self.assertEqual(len(items), 32)
+        self.assertEqual(len(items), 44)
         with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
             committed = Path(temp)
             calls = []
@@ -398,6 +398,7 @@ class BookTests(unittest.TestCase):
     def test_all_capture_recipes_exist_and_ui_waits_are_bounded(self):
         recipes = {'empty', 'init', 'saved-html', 'quick-bad', 'quick-good', 'local', 'checker',
                    'interactive', 'interactive-good', 'interactive-register', 'stress',
+                   'interactive-adaptive-good', 'interactive-adaptive-bad',
                    'stress-samples', 'stress-config', 'stress-details', 'stress-promote',
                    'stress-fixed', 'stress-clean', 'ui', 'ui-live', 'ui-stress', 'ui-transcript'}
         for item in images.captures():
@@ -410,6 +411,41 @@ class BookTests(unittest.TestCase):
             for step in item.get('steps', []):
                 self.assertTrue(step['wait'])
                 self.assertLessEqual(step.get('timeout', 30), 60)
+
+    def test_adaptive_captures_need_no_seed_and_show_the_failure_transcript(self):
+        items = {item['id']: item for item in images.captures()}
+        for id_ in ('interactive-adaptive-config', 'interactive-adaptive-good',
+                    'interactive-adaptive-bad', 'ui-transcript'):
+            self.assertNotIn('seed', items[id_])
+        for id_ in ('interactive-adaptive-good', 'interactive-adaptive-bad'):
+            self.assertEqual(items[id_]['command'], 'cpf test --case adaptive')
+        self.assertEqual(items['interactive-adaptive-bad']['exit'], 1)
+        self.assertEqual(items['interactive-adaptive-good'].get('exit', 0), 0)
+        self.assertEqual(items['ui-transcript']['setup'], 'ui-transcript')
+        self.assertEqual(items['ui-transcript']['steps'][-1]['keys'], 'I')
+
+    def test_adaptive_generation_uses_the_regular_capture_environment(self):
+        item = next(item for item in images.captures() if item['id'] == 'interactive-adaptive-good')
+        with tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
+            root = Path(temp)
+            temporary_directory = tempfile.TemporaryDirectory
+            def local_temp(**kwargs):
+                return temporary_directory(prefix=kwargs['prefix'], dir=root)
+            def setup(recipe, capture_root, cpf, env):
+                self.assertEqual({key for key in env if key.startswith('CPF_')},
+                                 {'CPF_HTTP_REPLAY'})
+                work = capture_root / 'demo'
+                work.mkdir()
+                return work
+            terminal = Mock(screen=screen(b'OK adaptive'), status=0)
+            with patch.object(images.tempfile, 'TemporaryDirectory', side_effect=local_temp), \
+                    patch.object(images, 'setup', side_effect=setup), \
+                    patch.object(images, 'Terminal', return_value=terminal) as command:
+                images.generate(item, Path(__file__).resolve(), root / 'capture.svg')
+            self.assertEqual({key for key in command.call_args.args[2] if key.startswith('CPF_')},
+                             {'CPF_HTTP_REPLAY'})
+            self.assertEqual(command.call_args.args[0], 'cpf test --case adaptive')
+            self.assertIn('OK adaptive', ''.join(images.screen_text((root / 'capture.svg').read_text())))
 
     def test_terminal_chapter_mentions_ascii_once_and_wrong_answer_has_room(self):
         chapter = (images.ROOT / 'book/src/terminal.md').read_text()

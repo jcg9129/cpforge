@@ -1,5 +1,7 @@
 # Test a guess-the-number solution
 
+## Fixed-number tests
+
 Create a separate local interactive problem using the quick start's C++ default:
 
 ```sh
@@ -92,10 +94,12 @@ interactor = { sources = ["interactor.cpp"], language = "cpp", profile = "testli
 
 ![The local problem and relay interactor configuration](images/generated/interactive-config.svg)
 
-Create `tests/hidden.in` containing `100` and a newline. Register it without
-an answer; the interactor decides acceptance:
+Create `tests/hidden.in` containing `100` and a newline, and
+`tests/midpoint.in` containing `50` and a newline. Register both without
+answers; the interactor decides acceptance:
 
 ```sh
+cpf test register tests/midpoint.in --id midpoint
 cpf test register tests/hidden.in --id hidden
 ```
 
@@ -132,16 +136,121 @@ int main() {
 cpf test
 ```
 
-![The buggy search exhausts its guesses](images/generated/interactive.svg)
+![The buggy search passes midpoint but exhausts its guesses for hidden](images/generated/interactive.svg)
 
-For hidden number 100, it guesses 50, 75, 87, 93, 96, 98 and 99. All replies
-are `>` and the interactor reports `guess limit exceeded`. Restore the `+ 1`
-to exclude the previous midpoint. Write the protocol and acceptance rule in
-`interactor.md`; cpf cannot prove that your interactor is correct.
+The buggy solution passes hidden number 50 on its first guess. For hidden
+number 100, it guesses 50, 75, 87, 93, 96, 98 and 99. All replies
+are `>` and the interactor reports `guess limit exceeded`.
 
-Open `cpf ui`, select the failed problem, and press `I`:
+## An adaptive interactor
 
-![The failed seven-guess dialogue in cpf ui](images/generated/ui-transcript.svg)
+A fixed-number test checks only the cases you wrote. An adaptive interactor
+checks the worst case by keeping the larger part of the interval consistent
+with every earlier answer. Many judges use adaptive interactors, so passing
+fixed tests is not enough.
+
+Replace `interactor.cpp` with this C++ program. It commits to no hidden number:
+`=` is allowed only when the remaining interval is the single guessed value.
+When both parts have equal size, it always keeps the upper part:
+
+```cpp
+#include <algorithm>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+int main(int argc, char** argv) {
+    if (argc != 6) return 3;
+    std::ofstream report(argv[4]);
+    if (!report) return 3;
+    auto finish = [&](const std::string& outcome, int code, const std::string& message) {
+        report << "<result outcome='" << outcome << "'>" << message << "</result>\n";
+        report.flush();
+        return code;
+    };
+    int lo = 1, hi = 100;
+    for (int turn = 1; turn <= 7; ++turn) {
+        int guess;
+        if (!(std::cin >> guess) || guess < 1 || guess > 100)
+            return finish("wrong-answer", 1, "missing or invalid guess");
+        if (lo == hi && guess == lo) {
+            std::cout << "=" << std::endl;
+            return finish("accepted", 0, "guessed the number in " +
+                          std::to_string(turn) + " guesses");
+        }
+        int smaller = std::max(0, std::min(hi, guess - 1) - lo + 1);
+        int larger = std::max(0, hi - std::max(lo, guess + 1) + 1);
+        bool keep_larger = larger >= smaller;
+        if (keep_larger) {
+            lo = std::max(lo, guess + 1);
+            std::cout << ">" << std::endl;
+        } else {
+            hi = std::min(hi, guess - 1);
+            std::cout << "<" << std::endl;
+        }
+    }
+    return finish("wrong-answer", 1, "guess limit exceeded; still consistent: " +
+                  std::to_string(lo) + ".." + std::to_string(hi));
+}
+```
+
+Replace the previous `[check]` tables with these, preserving `[problem]`:
+
+```toml
+[check]
+kind = "interactive"
+answer = "none"
+
+[check.interactive]
+checking = "interactor"
+mode = "relay"
+interactor = { sources = ["interactor.cpp"], language = "cpp", profile = "testlib" }
+```
+
+A randomized interactor can ask cpf for a seed with `seed = "argv"` or
+`seed = "env"`; cpf records it in the job report, and `cpf test --rerun <job>`
+reuses it, so a randomized interaction is reproducible. See the
+[configuration contract §9.1.6](https://github.com/jcg9129/cpforge/blob/main/docs/contracts/config.md#916-interactive-settings-and-seeds).
+
+![Adaptive interactor configuration](images/generated/interactive-adaptive-config.svg)
+
+The adaptive interactor ignores the input file. Create an empty
+`tests/adaptive.in` and register it:
+
+```sh
+cpf test register tests/adaptive.in --id adaptive
+```
+
+Restore `lo = mid + 1` in `main.cpp` and run only the adaptive case:
+
+```sh
+cpf test --case adaptive
+```
+
+![Binary search passes against the adaptive interactor](images/generated/interactive-adaptive-good.svg)
+
+Binary search now takes exactly 7 guesses: the surviving interval sizes after
+its first six guesses are 50, 25, 12, 6, 3 and 1, followed by `=` on guess 7.
+Change back to `lo = mid` and repeat:
+
+```sh
+cpf test --case adaptive
+```
+
+![The off-by-one solution fails against the adaptive interactor](images/generated/interactive-adaptive-bad.svg)
+
+This version always fails. Its guesses are 50, 75, 87, 93, 96,
+98 and 99. The interactor keeps 51..100, 76..100, 88..100, 94..100, 97..100,
+99..100 and finally 100..100, answering `>` each time. None of these choices
+is a tie. Its final report says `guess limit exceeded; still consistent: 100..100`.
+
+Open `cpf ui`, select the failed problem and its `adaptive` test, and press `I`:
+
+![The adaptive interactor steers the buggy search in cpf ui](images/generated/ui-transcript.svg)
+
+The dialogue shows how each reply steers the search toward the surviving
+interval. Restore the `+ 1` fix afterwards. Write the protocol and acceptance
+rule in `interactor.md`; cpf cannot prove that your interactor is correct.
 
 Relay mode retains transcripts for failed sessions. Passing sessions remove
 them. Open a failed test in the [terminal interface](terminal.md) and press
@@ -149,7 +258,7 @@ them. Open a failed test in the [terminal interface](terminal.md) and press
 `cpf test --rerun JOB` to repeat failed sessions with recorded seeds. Here and
 below, uppercase selectors such as `JOB` stand for values you copy from output.
 
-For solution-side playback, use `cpf test --replay-transcript JOB/hidden`.
+For solution-side playback, use `cpf test --replay-transcript JOB/adaptive`.
 The recorded stream gates replies by output bytes.
 
 | Option | Effect |
@@ -167,7 +276,7 @@ protocol supports several cases in one process. It requires relay mode and
 keeps one solution process. A failure ends the session; later cases do not
 run. Persistent transcripts record each case's session position. Solution-side
 playback is unavailable for these sessions. Use `cpf interactor-test
---replay-transcript JOB/hidden` to check a retained failed case against the
+--replay-transcript JOB/adaptive` to check a retained failed case against the
 current interactor instead.
 
 `cpf interactor-test` normally checks the known-good and known-bad solutions

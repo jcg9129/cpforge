@@ -469,3 +469,28 @@ lines = 22
 setup = "interactive-good"
 cwd = "."
 command = "cpf test"
+
+[[capture]]
+id = "interactive-adaptive-config"
+columns = 100
+lines = 40
+setup = "interactive-adaptive-good"
+cwd = "problems/local/guess"
+command = "cat problem.toml"
+
+[[capture]]
+id = "interactive-adaptive-good"
+columns = 100
+lines = 22
+setup = "interactive-adaptive-good"
+cwd = "."
+command = "cpf test --case adaptive"
+
+[[capture]]
+id = "interactive-adaptive-bad"
+columns = 100
+lines = 22
+setup = "interactive-adaptive-bad"
+cwd = "."
+command = "cpf test --case adaptive"
+exit = 1

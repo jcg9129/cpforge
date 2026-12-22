@@ -21,8 +21,9 @@ class GuideExampleTests(unittest.TestCase):
             'quick-start': ([examples.WEIRD_BAD, examples.WEIRD_GOOD], []),
             'testing': ([examples.SUM_GOOD], []),
             'judging': ([examples.CHECKER, examples.VALIDATOR], [examples.CHECKER_CONFIG]),
-            'interactive': ([examples.GUESS_GOOD, examples.INTERACTOR, examples.GUESS_BAD],
-                            [examples.INTERACTIVE_CONFIG]),
+            'interactive': ([examples.GUESS_GOOD, examples.INTERACTOR, examples.GUESS_BAD,
+                             examples.ADAPTIVE_INTERACTOR],
+                            [examples.INTERACTIVE_CONFIG, examples.ADAPTIVE_CONFIG]),
             'stress': ([examples.PRODUCT_BAD, examples.GENERATOR, examples.PRODUCT_GOOD],
                        [examples.GENERATOR_CONFIG, examples.STRESS_CONFIG]),
         }
@@ -105,7 +106,8 @@ class GuideExampleTests(unittest.TestCase):
     def test_stress_iteration_and_interactive_recipes_preserve_records(self):
         recipes = ('stress', 'stress-samples', 'stress-config', 'stress-details',
                    'stress-promote', 'stress-fixed', 'stress-clean', 'ui-stress',
-                   'interactive', 'interactive-register', 'interactive-good', 'ui-transcript')
+                   'interactive', 'interactive-register', 'interactive-good', 'ui-transcript',
+                   'interactive-adaptive-good', 'interactive-adaptive-bad')
         for recipe in recipes:
             with self.subTest(recipe=recipe), tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
                 root = Path(temp)
@@ -142,11 +144,20 @@ class GuideExampleTests(unittest.TestCase):
                     self.assertEqual(config['problem'], dict(id='local:guess', kind='interactive'))
                     self.assertEqual(config['check']['interactive']['interactor']['language'], 'cpp')
                     self.assertEqual((problem / 'tests/hidden.in').read_text(), '100\n')
-                    self.assertEqual((problem / 'interactor.cpp').read_text(), examples.INTERACTOR)
+                    adaptive = 'adaptive' in recipe or recipe == 'ui-transcript'
+                    self.assertEqual((problem / 'interactor.cpp').read_text(),
+                                     examples.ADAPTIVE_INTERACTOR if adaptive else examples.INTERACTOR)
+                    if adaptive:
+                        self.assertNotIn('seed', config['check']['interactive']['interactor'])
+                        self.assertEqual((problem / 'tests/adaptive.in').read_text(), '')
+                        self.assertIn(('test', 'register', 'tests/adaptive.in', '--id', 'adaptive'), calls)
+                    else:
+                        self.assertEqual((problem / 'tests/midpoint.in').read_text(), '50\n')
+                        self.assertIn(('test', 'register', 'tests/midpoint.in', '--id', 'midpoint'), calls)
                     registered = ('test', 'register', 'tests/hidden.in', '--id', 'hidden')
-                    self.assertEqual(registered in calls, recipe != 'interactive-register')
+                    self.assertEqual(registered in calls, not adaptive and recipe != 'interactive-register')
                     self.assertEqual((problem / 'main.cpp').read_text(),
-                                     examples.GUESS_GOOD if recipe == 'interactive-good' else examples.GUESS_BAD)
+                                     examples.GUESS_GOOD if recipe.endswith('good') else examples.GUESS_BAD)
                 self.assertFalse(list(work.rglob('*.py')))
 
 
@@ -160,7 +171,7 @@ class CppExampleTests(unittest.TestCase):
         cls.programs = {}
         for name in ('SUM_GOOD', 'SUM_BAD', 'WEIRD_GOOD', 'WEIRD_BAD', 'PRODUCT_GOOD',
                      'PRODUCT_BAD', 'GENERATOR', 'CHECKER', 'VALIDATOR',
-                     'GUESS_GOOD', 'GUESS_BAD', 'INTERACTOR'):
+                     'GUESS_GOOD', 'GUESS_BAD', 'INTERACTOR', 'ADAPTIVE_INTERACTOR'):
             source, program = cls.root / (name + '.cpp'), cls.root / name
             source.write_text(getattr(examples, name))
             subprocess.run(['g++', '-std=gnu++23', '-O2', '-Wall', str(source), '-o', str(program)],
@@ -210,11 +221,12 @@ class CppExampleTests(unittest.TestCase):
                              ('1 2 extra\n', 1), ('1\n', 1), ('x 2\n', 1)]:
             self.assertEqual(self.execute('VALIDATOR', input_).returncode, code)
 
-    def session(self, solution, hidden):
+    def session(self, solution, hidden, adaptive=False):
         input_, report = self.root / 'hidden.in', self.root / 'result.xml'
         input_.write_text(str(hidden) + '\n')
         report.unlink(missing_ok=True)
-        with subprocess.Popen([str(self.programs['INTERACTOR']), str(input_), str(self.root / 'tout'),
+        role = 'ADAPTIVE_INTERACTOR' if adaptive else 'INTERACTOR'
+        with subprocess.Popen([str(self.programs[role]), str(input_), str(self.root / 'tout'),
                                str(self.root / 'unused-answer'), str(report), '-appes'],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as interactor:
             with subprocess.Popen([str(self.programs[solution])], stdin=interactor.stdout,
@@ -242,6 +254,65 @@ class CppExampleTests(unittest.TestCase):
         status, report = self.session('GUESS_GOOD', 0)
         self.assertEqual(status, 3)
         self.assertIn("outcome='fail'", report)
+
+        status, report = self.session('GUESS_BAD', 50)
+        self.assertEqual(status, 0)
+        self.assertIn("outcome='accepted'", report)
+
+    def test_adaptive_search_takes_seven_guesses_and_bug_always_fails(self):
+        status, report = self.session('GUESS_GOOD', 0, adaptive=True)
+        self.assertEqual(status, 0)
+        self.assertIn('guessed the number in 7 guesses', report)
+        status, report = self.session('GUESS_BAD', 50, adaptive=True)
+        self.assertEqual(status, 1)
+        self.assertIn("outcome='wrong-answer'", report)
+        self.assertIn('guess limit exceeded; still consistent: 100..100', report)
+
+    def adaptive_dialogue(self, guesses):
+        report = self.root / 'adaptive-result.xml'
+        report.unlink(missing_ok=True)
+        result = self.execute('ADAPTIVE_INTERACTOR', '\n'.join(map(str, guesses)) + '\n',
+                              args=(self.root / 'ignored', self.root / 'tout',
+                                    self.root / 'unused-answer', report, '-appes'))
+        return result, report.read_text()
+
+    def test_adaptive_interval_rule_and_upper_ties(self):
+        # Probe both tie sites using every possible number as the next guess.
+        # This also tests guesses outside the current interval but inside 1..100.
+        for prefix in ([], [50], [50, 75], [50, 75, 88], [50, 75, 88, 94, 97]):
+            for guess in range(1, 101):
+                result, _ = self.adaptive_dialogue([*prefix, guess])
+                lo, hi = 1, 100
+                for value, reply in zip([*prefix, guess], result.stdout.split(), strict=True):
+                    if reply == '=':
+                        self.assertEqual((lo, hi), (value, value))
+                        break
+                    smaller = [n for n in range(lo, hi + 1) if n < value]
+                    larger = [n for n in range(lo, hi + 1) if n > value]
+                    self.assertEqual(reply, '>' if len(larger) >= len(smaller) else '<')
+                    kept, other = (larger, smaller) if reply == '>' else (smaller, larger)
+                    self.assertTrue(kept)
+                    self.assertGreaterEqual(len(kept), len(other))
+                    lo, hi = kept[0], kept[-1]
+        # Both ties (at 88 and 97) keep the upper part, without a seed.
+        guesses = [50, 75, 88, 94, 97, 99, 100]
+        first, report = self.adaptive_dialogue(guesses)
+        second, repeated = self.adaptive_dialogue(guesses)
+        self.assertEqual((first.returncode, first.stdout, report),
+                         (second.returncode, second.stdout, repeated))
+        self.assertEqual(first.returncode, 0)
+        self.assertEqual(first.stdout.split(), ['>'] * 6 + ['='])
+        result, report = self.adaptive_dialogue([50, 75, 87, 93, 96, 98, 99])
+        self.assertEqual(result.stdout.split(), ['>'] * 7)
+        self.assertIn('still consistent: 100..100', report)
+
+    def test_adaptive_rejects_missing_invalid_and_excess_guesses(self):
+        for guesses in ([], ['x'], [0], [101], [50, 'x'], [1] * 8):
+            result, report = self.adaptive_dialogue(guesses)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("outcome='wrong-answer'", report)
+            self.assertIn('guess limit exceeded' if guesses == [1] * 8 else 'missing or invalid guess', report)
+            self.assertLessEqual(len(result.stdout.split()), 7)
 
 
 if __name__ == '__main__':

@@ -66,7 +66,7 @@ plain CLI command. Each fetch invocation consumes exactly those exchanges.
 Other captures get an empty replay that refuses accidental HTTP requests.
 Only `fetch-from-html` copies the synthetic Weird Algorithm page to `saved.html`
 and uses `--from-html`. No private bundle or real-site page is read. The CI
-build includes the default `ui` feature.
+build includes the default `ui` feature and `http-test-hooks`.
 
 Stress captures show samples passing, configuration, the failing search,
 shrunk input/expected/actual, promotion, the corrected catalog run, and a clean
@@ -75,9 +75,15 @@ raw values modulo size. Seed 5 gives `4 7` at size 8 and `2 1` at size 2.
 Capture commands/cwds containing `FAILURE` resolve to the real original id
 created by setup; the title uses the same fixed failure epoch as screen text.
 cpf promotion resolves the committed shrunk child.
-Interactive captures use a local `guess` problem and hidden number 100, showing
-configuration, registration, success, an off-by-one failure and its transcript.
-Both custom checker and interactor write APPES reports without a header.
+Interactive captures use a local `guess` problem with fixed hidden numbers
+50 and 100: the off-by-one solution passes the former and fails the latter.
+The second part replaces the fixed interactor with an adaptive C++ interactor,
+showing its configuration, binary search passing in exactly seven guesses,
+the buggy solution failing, and the adaptive failure transcript in `cpf ui`.
+The adaptive interactor always keeps the upper part when the remaining parts
+have equal size, so these captures are deterministic without a seed.
+The configuration-only capture starts no session. All custom checkers and
+interactors write APPES reports without a header.
 
 ## Capture sizes
 
