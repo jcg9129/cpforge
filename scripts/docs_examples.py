@@ -1,0 +1,153 @@
+"""C++ programs printed in the guide and written by its capture recipes."""
+
+SUM_GOOD = r"""#include <iostream>
+
+int main() {
+    long long a, b;
+    std::cin >> a >> b;
+    std::cout << a + b << '\n';
+}
+"""
+SUM_BAD = SUM_GOOD.replace("a + b", "a - b")
+
+WEIRD_GOOD = r"""#include <iostream>
+
+int main() {
+    long long n;
+    std::cin >> n;
+    while (n != 1) {
+        std::cout << n << ' ';
+        n = n % 2 == 0 ? n / 2 : 3 * n + 1;
+    }
+    std::cout << 1 << '\n';
+}
+"""
+WEIRD_BAD = WEIRD_GOOD.replace("    std::cout << 1 << '\\n';\n", "")
+
+PRODUCT_GOOD = r"""#include <iostream>
+
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (a * b % 2 == 0 ? "Even" : "Odd") << '\n';
+}
+"""
+PRODUCT_BAD = PRODUCT_GOOD.replace("a * b % 2", "b % 2")
+
+GENERATOR = r"""#include <iostream>
+#include <random>
+#include <string>
+
+int main(int argc, char** argv) {
+    if (argc != 3) return 1;
+    unsigned size = std::stoul(argv[1]);
+    if (size < 1 || size > 10000) return 1;
+    std::mt19937 rng(static_cast<unsigned>(std::stoull(argv[2])));
+    unsigned a = 1 + rng() % size;
+    unsigned b = 1 + rng() % size;
+    std::cout << a << ' ' << b << '\n';
+}
+"""
+
+CHECKER = r"""#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+int main(int argc, char** argv) {
+    if (argc < 6) return 3;
+    std::ifstream actual(argv[2]), answer(argv[3]);
+    std::ofstream report(argv[4]);
+    if (!actual || !answer || !report) return 3;
+    using Tokens = std::vector<std::string>;
+    Tokens got{std::istream_iterator<std::string>(actual), {}};
+    Tokens want{std::istream_iterator<std::string>(answer), {}};
+    bool accepted = got == want;
+    report << "<result outcome='" << (accepted ? "accepted" : "wrong-answer")
+           << "'/>\n";
+    return accepted ? 0 : 1;
+}
+"""
+VALIDATOR = r"""#include <iostream>
+#include <string>
+
+int main() {
+    long long a, b;
+    std::string extra;
+    if (!(std::cin >> a >> b) || (std::cin >> extra)) return 1;
+    return -100 <= a && a <= 100 && -100 <= b && b <= 100 ? 0 : 1;
+}
+"""
+
+GUESS_GOOD = r"""#include <iostream>
+#include <string>
+
+int main() {
+    int lo = 1, hi = 100;
+    for (int turn = 0; turn < 7; ++turn) {
+        int mid = (lo + hi) / 2;
+        std::cout << mid << std::endl;
+        std::string reply;
+        if (!(std::cin >> reply)) return 1;
+        if (reply == "=") return 0;
+        if (reply == ">") lo = mid + 1;
+        else if (reply == "<") hi = mid - 1;
+        else return 1;
+    }
+}
+"""
+GUESS_BAD = GUESS_GOOD.replace("lo = mid + 1", "lo = mid")
+
+INTERACTOR = r"""#include <fstream>
+#include <iostream>
+#include <string>
+
+int main(int argc, char** argv) {
+    if (argc < 6) return 3;
+    std::ifstream input(argv[1]);
+    std::ofstream report(argv[4]);
+    if (!report) return 3;
+    auto finish = [&](const std::string& outcome, int code, const char* message) {
+        report << "<result outcome='" << outcome << "'>" << message << "</result>\n";
+        report.flush();
+        return code;
+    };
+    int hidden;
+    std::string extra;
+    if (!(input >> hidden) || hidden < 1 || hidden > 100 || (input >> extra))
+        return finish("fail", 3, "invalid hidden number");
+    for (int turn = 0; turn < 7; ++turn) {
+        int guess;
+        if (!(std::cin >> guess) || guess < 1 || guess > 100)
+            return finish("wrong-answer", 1, "missing or invalid guess");
+        std::cout << (guess == hidden ? "=" : guess < hidden ? ">" : "<")
+                  << std::endl;
+        if (guess == hidden) return finish("accepted", 0, "guessed the number");
+    }
+    return finish("wrong-answer", 1, "guess limit exceeded");
+}
+"""
+
+GENERATOR_CONFIG = '''[languages.cpp.profiles.generator.run]
+argv = ["{artifact}", "{size}"]
+'''
+STRESS_CONFIG = '''[stress]
+generator = { sources = ["gen.cpp"], language = "cpp", profile = "generator" }
+brute = { sources = ["brute.cpp"], language = "cpp" }
+size = { min = 1, max = 8 }
+shrink_seeds = 0
+'''
+INTERACTIVE_CONFIG = '''[check]
+kind = "interactive"
+answer = "none"
+
+[check.interactive]
+checking = "interactor"
+mode = "relay"
+interactor = { sources = ["interactor.cpp"], language = "cpp", profile = "testlib" }
+'''
+CHECKER_CONFIG = '''[check]
+kind = "checker"
+checker = { sources = ["checker.cpp"], language = "cpp", profile = "testlib" }
+validator = { sources = ["validator.cpp"], language = "cpp", profile = "simple" }
+'''

@@ -1,0 +1,12 @@
+adapter = "atcoder"
+input = "https://atcoder.jp/contests/abc086/tasks/abc086_a"
+selection = "problem"
+expect = {identity = "atcoder:abc086_a", url = "https://atcoder.jp/contests/abc086/tasks/abc086_a", title = "Product", kind = "batch", limits = {time_ms = 2000, memory_bytes = 268435456}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "3 4\n", answer = "Even\n"}, {input = "1 21\n", answer = "Odd\n"}]}
+
+[[exchange]]
+url = "https://atcoder.jp/contests/abc086/tasks/abc086_a"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body.html"
+body_encoding = "identity"

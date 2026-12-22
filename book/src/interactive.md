@@ -1,29 +1,83 @@
-# Test an interactive solution
+# Test a guess-the-number solution
 
-Test a solution that must read a value and echo it with a flush. Start a
-separate local `sum` problem as in [testing](testing.md), with test id `small`.
-For this example, put this deliberately wrong program in `main.py`:
+Create a separate local interactive problem using the quick start's C++ default:
 
-```python
-n = int(input())
-print(n - 1, flush=True)
+```sh
+cpf add guess --language cpp
+cpf switch guess
+cd problems/local/guess
 ```
 
-Write `interactor.py` in the same problem directory. This tiny interactor
-uses the testlib APPES protocol without a C++ header:
+The test input holds a hidden integer from 1 through 100. The solution knows
+these bounds, prints a guess, and reads `<` when the hidden number is smaller,
+`>` when it is larger, or `=` when it has guessed correctly. It has at most
+7 guesses. Sites do not publish interactors, so for an online interactive
+problem you write your own interactor this way.
 
-```python
-import pathlib, sys
-print(3, flush=True)
-response = sys.stdin.readline().strip()
-accepted = response == "3"
-outcome = "accepted" if accepted else "wrong-answer"
-pathlib.Path(sys.argv[4]).write_text("<result outcome='" + outcome + "'/>")
-sys.exit(0 if accepted else 1)
+Write this binary-search solution in `main.cpp`:
+
+```cpp
+#include <iostream>
+#include <string>
+
+int main() {
+    int lo = 1, hi = 100;
+    for (int turn = 0; turn < 7; ++turn) {
+        int mid = (lo + hi) / 2;
+        std::cout << mid << std::endl;
+        std::string reply;
+        if (!(std::cin >> reply)) return 1;
+        if (reply == "=") return 0;
+        if (reply == ">") lo = mid + 1;
+        else if (reply == "<") hi = mid - 1;
+        else return 1;
+    }
+}
 ```
 
-Keep `[problem] id`, set its `kind = "interactive"`, and merge these tables
-into `problem.toml`. Remove any previous `[check]` table first:
+`std::endl` flushes each guess before waiting for a reply. Write
+`interactor.cpp` beside it. This implements the testlib-style APPES result-file
+protocol directly, without needing `testlib.h`:
+
+```cpp
+#include <fstream>
+#include <iostream>
+#include <string>
+
+int main(int argc, char** argv) {
+    if (argc < 6) return 3;
+    std::ifstream input(argv[1]);
+    std::ofstream report(argv[4]);
+    if (!report) return 3;
+    auto finish = [&](const std::string& outcome, int code, const char* message) {
+        report << "<result outcome='" << outcome << "'>" << message << "</result>\n";
+        report.flush();
+        return code;
+    };
+    int hidden;
+    std::string extra;
+    if (!(input >> hidden) || hidden < 1 || hidden > 100 || (input >> extra))
+        return finish("fail", 3, "invalid hidden number");
+    for (int turn = 0; turn < 7; ++turn) {
+        int guess;
+        if (!(std::cin >> guess) || guess < 1 || guess > 100)
+            return finish("wrong-answer", 1, "missing or invalid guess");
+        std::cout << (guess == hidden ? "=" : guess < hidden ? ">" : "<")
+                  << std::endl;
+        if (guess == hidden) return finish("accepted", 0, "guessed the number");
+    }
+    return finish("wrong-answer", 1, "guess limit exceeded");
+}
+```
+
+The interactor reads the hidden number from the input file (`argv[1]`),
+exchanges guesses and replies over stdin/stdout, and writes its result to
+`argv[4]`. The remaining protocol arguments are a fresh `tout` file, the answer
+path and `-appes`. Its report outcome agrees with exit 0 (accepted), 1 (wrong
+answer), or 3 (interactor failure).
+
+Keep `[problem] id`, change its `kind` to `"interactive"`, and merge these
+tables into `problem.toml`, removing any previous `[check]` table:
 
 ```toml
 [check]
@@ -33,20 +87,61 @@ answer = "none"
 [check.interactive]
 checking = "interactor"
 mode = "relay"
-interactor = { sources = ["interactor.py"], language = "python", profile = "testlib" }
+interactor = { sources = ["interactor.cpp"], language = "cpp", profile = "testlib" }
+```
+
+![The local problem and relay interactor configuration](images/generated/interactive-config.svg)
+
+Create `tests/hidden.in` containing `100` and a newline. Register it without
+an answer; the interactor decides acceptance:
+
+```sh
+cpf test register tests/hidden.in --id hidden
+```
+
+![Register the hidden-number test](images/generated/interactive-register.svg)
+
+```sh
+cpf test
+```
+
+![Binary search guesses 100 within seven turns](images/generated/interactive-good.svg)
+
+Now introduce an off-by-one bug: change `lo = mid + 1` to `lo = mid`:
+
+```cpp
+#include <iostream>
+#include <string>
+
+int main() {
+    int lo = 1, hi = 100;
+    for (int turn = 0; turn < 7; ++turn) {
+        int mid = (lo + hi) / 2;
+        std::cout << mid << std::endl;
+        std::string reply;
+        if (!(std::cin >> reply)) return 1;
+        if (reply == "=") return 0;
+        if (reply == ">") lo = mid;
+        else if (reply == "<") hi = mid - 1;
+        else return 1;
+    }
+}
 ```
 
 ```sh
 cpf test
 ```
 
-![The interactor rejects the wrong echo](images/generated/interactive.svg)
+![The buggy search exhausts its guesses](images/generated/interactive.svg)
 
-cpf connects the solution and interactor with pipes. `flush=True` sends each
-reply before the solution waits for another message. Here the interactor
-sends `3`, reads `2` and rejects. Change the solution to `print(n, flush=True)`
-and run again. Write your protocol and acceptance rule in `interactor.md`.
-cpf cannot prove that an adaptive interactor is correct.
+For hidden number 100, it guesses 50, 75, 87, 93, 96, 98 and 99. All replies
+are `>` and the interactor reports `guess limit exceeded`. Restore the `+ 1`
+to exclude the previous midpoint. Write the protocol and acceptance rule in
+`interactor.md`; cpf cannot prove that your interactor is correct.
+
+Open `cpf ui`, select the failed problem, and press `I`:
+
+![The failed seven-guess dialogue in cpf ui](images/generated/ui-transcript.svg)
 
 Relay mode retains transcripts for failed sessions. Passing sessions remove
 them. Open a failed test in the [terminal interface](terminal.md) and press
@@ -54,7 +149,7 @@ them. Open a failed test in the [terminal interface](terminal.md) and press
 `cpf test --rerun JOB` to repeat failed sessions with recorded seeds. Here and
 below, uppercase selectors such as `JOB` stand for values you copy from output.
 
-For solution-side playback, use `cpf test --replay-transcript JOB/small`.
+For solution-side playback, use `cpf test --replay-transcript JOB/hidden`.
 The recorded stream gates replies by output bytes.
 
 | Option | Effect |
@@ -72,7 +167,7 @@ protocol supports several cases in one process. It requires relay mode and
 keeps one solution process. A failure ends the session; later cases do not
 run. Persistent transcripts record each case's session position. Solution-side
 playback is unavailable for these sessions. Use `cpf interactor-test
---replay-transcript JOB/small` to check a retained failed case against the
+--replay-transcript JOB/hidden` to check a retained failed case against the
 current interactor instead.
 
 `cpf interactor-test` normally checks the known-good and known-bad solutions

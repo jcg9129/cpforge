@@ -2,21 +2,42 @@
 
 Check a sum solution with a custom checker and reject invalid test input.
 Use the local `sum` problem with the `small` test from [testing](testing.md).
-Write `checker.py` in the problem directory:
+Write `checker.cpp` in the problem directory:
 
-```python
-import pathlib, sys
-actual = pathlib.Path(sys.argv[2]).read_text().split()
-answer = pathlib.Path(sys.argv[3]).read_text().split()
-sys.exit(0 if actual == answer else 1)
+```cpp
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+int main(int argc, char** argv) {
+    if (argc < 6) return 3;
+    std::ifstream actual(argv[2]), answer(argv[3]);
+    std::ofstream report(argv[4]);
+    if (!actual || !answer || !report) return 3;
+    using Tokens = std::vector<std::string>;
+    Tokens got{std::istream_iterator<std::string>(actual), {}};
+    Tokens want{std::istream_iterator<std::string>(answer), {}};
+    bool accepted = got == want;
+    report << "<result outcome='" << (accepted ? "accepted" : "wrong-answer")
+           << "'/>\n";
+    return accepted ? 0 : 1;
+}
 ```
 
-Write `validator.py` beside it:
+This checker implements the testlib-style APPES result-file protocol directly;
+it needs no `testlib.h`. Write `validator.cpp` beside it:
 
-```python
-import sys
-a, b = map(int, sys.stdin.read().split())
-sys.exit(0 if -100 <= a <= 100 and -100 <= b <= 100 else 1)
+```cpp
+#include <iostream>
+#include <string>
+
+int main() {
+    long long a, b;
+    std::string extra;
+    if (!(std::cin >> a >> b) || (std::cin >> extra)) return 1;
+    return -100 <= a && a <= 100 && -100 <= b && b <= 100 ? 0 : 1;
+}
 ```
 
 Merge this into `problem.toml`, beside `[problem]` and `[config]`:
@@ -24,8 +45,8 @@ Merge this into `problem.toml`, beside `[problem]` and `[config]`:
 ```toml
 [check]
 kind = "checker"
-checker = { sources = ["checker.py"], language = "python", profile = "simple" }
-validator = { sources = ["validator.py"], language = "python", profile = "simple" }
+checker = { sources = ["checker.cpp"], language = "cpp", profile = "testlib" }
+validator = { sources = ["validator.cpp"], language = "cpp", profile = "simple" }
 ```
 
 ```sh
@@ -34,12 +55,11 @@ cpf test
 
 ![The validator and checker accept the sum test](images/generated/checker.svg)
 
-The validator runs first. Exit 1 means invalid test data. The checker receives
-input, output and answer paths. Exit 0 accepts; 1 rejects. Other exits and
-limits mean checker failure. A Python exception also exits 1, so this simple
-checker can mislabel its own bug as wrong answer. Use a testlib checker when
-you need a richer protocol. It must produce an APPES report that agrees with
-its exit code. Supply your own tested `testlib.h`.
+The validator reads stdin first; exit 1 rejects invalid test data. The checker
+receives input, output, answer, report paths and `-appes`. It writes an APPES
+report to the fourth path argument and returns 0 for accepted, 1 for wrong
+answer, or 3 for checker failure. The report must agree with the exit code.
+Token comparison here permits different whitespace.
 
 For ordinary problems, set `[check] kind = "compare"` and choose a comparator:
 

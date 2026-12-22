@@ -1,0 +1,12 @@
+adapter = "cses"
+input = "https://cses.fi/problemset/task/1068"
+selection = "problem"
+expect = {identity = "cses:1068", url = "https://cses.fi/problemset/task/1068", title = "Weird Algorithm", kind = "batch", limits = {time_ms = 1000, memory_bytes = 536870912}, availability = {title = true, kind = true, time_ms = true, memory_bytes = true}, warnings = [], samples = [{input = "3\n", answer = "3 10 5 16 8 4 2 1\n"}]}
+
+[[exchange]]
+url = "https://cses.fi/problemset/task/1068"
+conditional = false
+status = 200
+headers = [["Content-Type", "text/html; charset=utf-8"]]
+body = "body.html"
+body_encoding = "identity"

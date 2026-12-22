@@ -26,6 +26,15 @@ def table():
             kind = data.get('selection')
             if kind in ('problem', 'contest') and 'failure' not in expected and ('identity' in expected or 'members' in expected):
                 examples.setdefault(kind, expected.get('url', data['input']))
+        # The guide's main fetch examples have dedicated synthetic replays
+        # carrying real public facts. Prefer them to arbitrary parser edge cases.
+        if site in ('cses', 'atcoder'):
+            fixture = 'cses' if site == 'cses' else 'product'
+            data = tomllib.loads((ROOT / 'book/fixtures' / fixture / 'case.toml').read_text())
+            examples['problem'] = data['input']
+            if site == 'atcoder':
+                contest = ROOT / 'book/fixtures/abc086/case.toml'
+                examples['contest'] = tomllib.loads(contest.read_text())['input']
         if 'problem' not in examples:
             recognised.append(site)
             continue

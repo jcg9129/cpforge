@@ -41,8 +41,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mdbook-bin"
           tar -xzf "$RUNNER_TEMP/mdbook.tar.gz" -C "$RUNNER_TEMP/mdbook-bin" mdbook
           echo "$RUNNER_TEMP/mdbook-bin" >> "$GITHUB_PATH"
-      - name: Renderer and offline link checker unit tests
-        run: python3 -B -m unittest discover -s scripts -p test_docs_images.py
+      - name: Renderer, C++ examples and offline link checker unit tests
+        run: python3 -B -m unittest discover -s scripts -p 'test_docs*.py'
       - name: Check generated site table
         run: python3 -B scripts/docs_sites.py --check
       - name: Build cpf with UI and offline HTTP guard

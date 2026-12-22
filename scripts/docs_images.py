@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate guide SVGs from real cpf PTYs. Python 3.11+, pyte (see requirements).
 
-No network transport is used: fetch captures replay public synthetic CSES
+No network transport is used: fetch captures replay public synthetic CSES and AtCoder
 fixtures. See book/README.md for capture and substitution rules.
 """
 from __future__ import annotations
@@ -31,16 +31,21 @@ import time
 import tomllib
 import xml.etree.ElementTree as ET
 
-import pyte
+from docs_examples import (SUM_GOOD, SUM_BAD, WEIRD_GOOD as CPP_GOOD,
+                           WEIRD_BAD as CPP_BAD, PRODUCT_GOOD, PRODUCT_BAD,
+                           GENERATOR, CHECKER, VALIDATOR, GUESS_GOOD, GUESS_BAD,
+                           INTERACTOR, GENERATOR_CONFIG, STRESS_CONFIG,
+                           INTERACTIVE_CONFIG, CHECKER_CONFIG)
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "book/captures.toml"
 OUTPUT = ROOT / "book/src/images/generated"
-FIXTURES = ROOT / "tests/fixtures/sites"
-PROBLEM_CASE = "cses/ordinary"
+FIXTURES = ROOT / "book/fixtures"
+PROBLEM_CASE = "cses"
 REPLAY_CASES = {
     "problem": (PROBLEM_CASE,),
-    "contest": ("cses/contest-list", "cses/contest-task"),
+    "product": ("product",),
+    "contest": ("abc086", "product"),
 }
 MIN_OUTPUT_LINES = 3
 # This is the complete substitution allowlist. No generic hex/number/path rule.
@@ -95,7 +100,7 @@ METRICS = (
     ("stress elapsed", r"iterations from seed [0-9]+ in (?P<value>[0-9]+\.[0-9]{3})s", "0.125"),
     ("stress role wall times", r"(?:generator|brute|candidate): [0-9]+ runs, wall min/max/total (?P<value>[0-9]+/[0-9]+/[0-9]+) us", "12000/12000/12000"),
     ("retained binary bytes", r"failures: [0-9]+ saved, [0-9]+ promoted, [0-9]+ not saved, (?P<value>[0-9]+) binaries bytes", "768"),
-    ("build cache bytes", r"build cache size: (?P<value>[0-9]+) bytes", "0"),
+    ("build cache bytes", r"build cache size: (?P<value>[0-9]+) bytes", "32768"),
 )
 ANSI = {
     "black": "#1b1d23", "red": "#e06c75", "green": "#98c379",
@@ -246,6 +251,8 @@ def render(screen, title, *, metrics=True, replacements=(), job_ids=(), trim=Fal
 
 class Terminal:
     def __init__(self, command, cwd, env, columns, lines):
+        import pyte
+
         self.screen = pyte.Screen(columns, lines)
         self.stream = pyte.ByteStream(self.screen)
         self.pid, self.fd = pty.fork()
@@ -325,19 +332,6 @@ class Terminal:
             os.close(self.fd)
 
 
-GOOD = "a, b = map(int, input().split())\nprint(a + b)\n"
-BAD = GOOD.replace("a + b", "a - b")
-CPP_GOOD = """#include <iostream>
-
-int main() {
-    long long a, b;
-    std::cin >> a >> b;
-    std::cout << a + b << '\\n';
-}
-"""
-CPP_BAD = CPP_GOOD.replace("a + b", "a - b")
-
-
 def fixture_case(relative):
     directory = FIXTURES / relative
     return directory, tomllib.loads((directory / "case.toml").read_text())
@@ -385,88 +379,76 @@ def setup(recipe, root, cpf, env):
         return work
     if recipe == "init":
         return work
+    # Match the quick start's one-time setting, preserving init's workspace config.
+    config = Path(env["XDG_CONFIG_HOME"]) / "cpforge"
+    write(config, "config.toml", 'schema = 1\ndefault_language = "cpp"\n')
     if recipe.startswith("quick"):
-        # The guide's one-time user setting: C++ for every problem without its own language.
-        config = Path(env["XDG_CONFIG_HOME"]) / "cpforge"
-        config.mkdir(parents=True, exist_ok=True)
-        write(config, "config.toml", 'schema = 1\ndefault_language = "cpp"\n')
-        run(cpf, env, work, "fetch", "https://cses.fi/problemset/task/1")
-        run(cpf, env, work, "switch", "cses:1")
-        problem = work / "problems/cses/1"
+        run(cpf, env, work, "fetch", "https://cses.fi/problemset/task/1068")
+        run(cpf, env, work, "switch", "cses:1068")
+        problem = work / "problems/cses/1068"
         write(problem, "main.cpp", CPP_BAD if recipe == "quick-bad" else CPP_GOOD)
         return work
-    else:
-        run(cpf, env, work, "add", "sum", "--language", "python")
-        run(cpf, env, work, "switch", "sum")
-        problem = work / "problems/local/sum"
-        # test register only accepts files under the problem's tests/ directory.
-        write(problem, "tests/small.in", "1 2\n")
-        write(problem, "tests/small.ans", "3\n")
-        run(cpf, env, problem, "test", "register", "tests/small.in", "--answer", "tests/small.ans", "--id", "small")
-    write(problem, "main.py", BAD if recipe in ("stress", "ui") else GOOD)
-    if recipe == "checker":
-        with (problem / "problem.toml").open("a") as file:
-            file.write('''\n[check]
-kind = "checker"
-checker = { sources = ["checker.py"], language = "python", profile = "simple" }
-validator = { sources = ["validator.py"], language = "python", profile = "simple" }
-''')
-        write(problem, "checker.py", "import pathlib, sys\nactual = pathlib.Path(sys.argv[2]).read_text().split()\nanswer = pathlib.Path(sys.argv[3]).read_text().split()\nsys.exit(0 if actual == answer else 1)\n")
-        write(problem, "validator.py", "import sys\na, b = map(int, sys.stdin.read().split())\nsys.exit(0 if -100 <= a <= 100 and -100 <= b <= 100 else 1)\n")
-    if recipe in ("stress", "ui-stress"):
-        write(problem, "main.py", BAD)
-        write(problem, "gen.py", "import sys\nsize, seed = map(int, sys.argv[1:])\nprint(size, 2)\n")
-        write(problem, "brute.py", GOOD)
+    stress = recipe.startswith("stress") or recipe == "ui-stress"
+    interactive = recipe.startswith("interactive") or recipe == "ui-transcript"
+    if stress:
+        run(cpf, env, work, "fetch", "https://atcoder.jp/contests/abc086/tasks/abc086_a")
+        run(cpf, env, work, "switch", "atcoder:abc086_a")
+        problem = work / "problems/atcoder/abc086_a"
+        write(problem, "main.cpp", PRODUCT_BAD)
+        write(problem, "gen.cpp", GENERATOR)
+        write(problem, "brute.cpp", PRODUCT_GOOD)
         with (work / "cpforge.toml").open("a") as file:
-            file.write('''\n[languages.generator]
-extensions = ["gen"]
-build = false
-[languages.generator.run]
-argv = ["python3", "-B", "{source}", "{size}"]
-''')
+            file.write("\n" + GENERATOR_CONFIG)
         with (problem / "problem.toml").open("a") as file:
-            file.write('''\n[stress]
-generator = { sources = ["gen.py"], language = "generator" }
-brute = { sources = ["brute.py"], language = "python" }
-size = { min = 1, max = 8 }
-shrink_seeds = 0
-''')
-    if recipe in ("interactive", "ui-transcript"):
+            file.write("\n" + STRESS_CONFIG)
+        if recipe in ("stress-promote", "stress-fixed", "stress-clean", "stress-details", "ui-stress"):
+            run(cpf, env, work, "stress", "--seed", "5", "--iterations", "1", "--shrink", expected=1)
+            # Use the real saved id; promotion resolves its committed shrunk child.
+            failures = sorted((problem / "stress/failures").glob("f-*"))
+            original = next(path for path in failures if not path.name.endswith("-s"))
+            write(work, "failure-id", original.name)
+            if recipe in ("stress-fixed", "stress-clean"):
+                run(cpf, env, work, "test", "add", "--from-stress", original.name)
+                write(problem, "main.cpp", PRODUCT_GOOD)
+        if recipe == "ui-stress":
+            run(cpf, env, work, "test")
+        return work
+    name = "guess" if interactive else "sum"
+    run(cpf, env, work, "add", name, "--language", "cpp")
+    run(cpf, env, work, "switch", name)
+    problem = work / "problems/local" / name
+    if interactive:
         text = (problem / "problem.toml").read_text()
-        # Local add records batch as its kind. Change that one metadata value.
         text = text.replace('kind = "batch"', 'kind = "interactive"')
         if "kind" not in tomllib.loads(text)["problem"]:
             text = text.replace("[problem]", '[problem]\nkind = "interactive"', 1)
-        write(problem, "problem.toml", text + '''\n[check]
-kind = "interactive"
-answer = "none"
-[check.interactive]
-checking = "interactor"
-mode = "relay"
-interactor = { sources = ["interactor.py"], language = "python", profile = "testlib" }
-''')
-        write(problem, "main.py", "n = int(input())\nprint(n - 1, flush=True)\n")
-        write(problem, "interactor.py", '''import pathlib, sys
-print(3, flush=True)
-response = sys.stdin.readline().strip()
-accepted = response == "3"
-outcome = "accepted" if accepted else "wrong-answer"
-pathlib.Path(sys.argv[4]).write_text("<result outcome='" + outcome + "'/>")
-sys.exit(0 if accepted else 1)
-''')
+        write(problem, "problem.toml", text + "\n" + INTERACTIVE_CONFIG)
+        write(problem, "main.cpp", GUESS_GOOD if recipe == "interactive-good" else GUESS_BAD)
+        write(problem, "interactor.cpp", INTERACTOR)
+        write(problem, "tests/hidden.in", "100\n")
+        if recipe != "interactive-register":
+            run(cpf, env, problem, "test", "register", "tests/hidden.in", "--id", "hidden")
+        if recipe == "ui-transcript":
+            run(cpf, env, work, "test", expected=1)
+        return work
+    write(problem, "tests/small.in", "1 2\n")
+    write(problem, "tests/small.ans", "3\n")
+    run(cpf, env, problem, "test", "register", "tests/small.in", "--answer", "tests/small.ans", "--id", "small")
+    write(problem, "main.cpp", SUM_BAD if recipe == "ui" else SUM_GOOD)
+    if recipe == "checker":
+        with (problem / "problem.toml").open("a") as file:
+            file.write("\n" + CHECKER_CONFIG)
+        write(problem, "checker.cpp", CHECKER)
+        write(problem, "validator.cpp", VALIDATOR)
     if recipe.startswith("ui"):
-        if recipe == "ui-stress":
-            run(cpf, env, work, "stress", "--seed", "1", "--iterations", "1", "--shrink", expected=1)
-            run(cpf, env, work, "test", expected=1)
-        elif recipe == "ui-transcript":
-            run(cpf, env, work, "test", expected=1)
-        else:
-            run(cpf, env, work, "test", expected=1 if recipe == "ui" else 0)
-            if recipe == "ui":
-                write(problem, "main.py", GOOD)
-                run(cpf, env, work, "test")
-            if recipe == "ui-live":
-                write(problem, "main.py", "import time\ntime.sleep(3)\n" + GOOD)
+        run(cpf, env, work, "test", expected=1 if recipe == "ui" else 0)
+        if recipe == "ui":
+            write(problem, "main.cpp", SUM_GOOD)
+            run(cpf, env, work, "test")
+        if recipe == "ui-live":
+            write(problem, "main.cpp", '#include <thread>\n#include <chrono>\n' +
+                  SUM_GOOD.replace('    long long a, b;',
+                                   '    std::this_thread::sleep_for(std::chrono::seconds(3));\n    long long a, b;'))
     return work
 
 
@@ -477,6 +459,22 @@ def captures():
     if len(ids) != len(set(ids)) or any(not re.fullmatch(r"[a-z][a-z0-9-]*", id_) for id_ in ids):
         raise ValueError("capture ids must be unique safe names")
     return items
+
+
+def invocation(item, work):
+    """Resolve a real saved id for execution, with the allowlisted epoch in titles."""
+    command = item["command"]
+    cwd = item.get("cwd", ".")
+    title = item.get("title", command)
+    if "FAILURE" in command or "FAILURE" in cwd:
+        failure = (work / "failure-id").read_text().strip()
+        if not re.fullmatch(r"f-[0-9a-f]{32}-[0-9]+-[0-9]+", failure):
+            raise ValueError("capture setup did not record a valid original failure id")
+        command = command.replace("FAILURE", failure)
+        cwd = cwd.replace("FAILURE", failure)
+        stable = re.sub(r"(?<=f-)[0-9a-f]{32}", FAILURE_EPOCH, failure)
+        title = title.replace("FAILURE", stable)
+    return command, work / cwd, title
 
 
 def generate(item, cpf, destination):
@@ -499,8 +497,8 @@ def generate(item, cpf, destination):
         exchanges = replay_exchanges(item["replay"]) if "replay" in item else []
         write(root, "replay.json", json.dumps(exchanges))
         work = setup(item["setup"], root, cpf, env)
-        command = item["command"]
-        terminal = Terminal(command, work / item.get("cwd", "."), env, item["columns"], item["lines"])
+        command, cwd, title = invocation(item, work)
+        terminal = Terminal(command, cwd, env, item["columns"], item["lines"])
         try:
             if item.get("steps"):
                 for step in item["steps"]:
@@ -516,7 +514,7 @@ def generate(item, cpf, destination):
                           if re.fullmatch(r'[0-9]{17}-[0-9a-f]{16}', path.name))
             job_ids = [(job, fixed_job(index))
                        for index, job in enumerate(jobs, 1)]
-            destination.write_text(render(screen, item.get("title", command),
+            destination.write_text(render(screen, title,
                                           replacements=[(str(root), "/tmp/cpf-demo")],
                                           job_ids=job_ids,
                                           trim=not bool(item.get("steps")),

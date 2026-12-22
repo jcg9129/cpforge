@@ -12,8 +12,6 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-import pyte
-
 import docs_images as images
 import docs_links as links
 import docs_sites as sites
@@ -22,6 +20,8 @@ NS = {'svg': 'http://www.w3.org/2000/svg'}
 
 
 def screen(data, columns=100, lines=3):
+    import pyte
+
     result = pyte.Screen(columns, lines)
     pyte.ByteStream(result).feed(data)
     return result
@@ -43,6 +43,8 @@ class RendererTests(unittest.TestCase):
         self.assertEqual(value.display[1].strip(), 'SECOND')
 
     def test_split_utf8_and_escape_sequences(self):
+        import pyte
+
         value = pyte.Screen(20, 2)
         stream = pyte.ByteStream(value)
         for chunk in [b'\x1b[3', b'1m\xe2', b'\x9c\x93\x1b[0m']:
@@ -239,7 +241,7 @@ class SubstitutionTests(unittest.TestCase):
                                  f'{role}: 1 runs, wall min/max/total 12000/12000/12000 us')
         self.assertEqual(normalised('failures: 1 saved, 1 promoted, 0 not saved, 182 binaries bytes'),
                          'failures: 1 saved, 1 promoted, 0 not saved, 768 binaries bytes')
-        self.assertEqual(normalised('build cache size: 18324 bytes'), 'build cache size: 0 bytes')
+        self.assertEqual(normalised('build cache size: 18324 bytes'), 'build cache size: 32768 bytes')
 
     def test_relative_age_and_history_duration(self):
         for age in ('just now', '2 min ago', '11 h ago', '13 d ago'):
@@ -395,7 +397,9 @@ class BookTests(unittest.TestCase):
 
     def test_all_capture_recipes_exist_and_ui_waits_are_bounded(self):
         recipes = {'empty', 'init', 'saved-html', 'quick-bad', 'quick-good', 'local', 'checker',
-                   'interactive', 'stress', 'ui', 'ui-live', 'ui-stress', 'ui-transcript'}
+                   'interactive', 'interactive-good', 'interactive-register', 'stress',
+                   'stress-samples', 'stress-config', 'stress-details', 'stress-promote',
+                   'stress-fixed', 'stress-clean', 'ui', 'ui-live', 'ui-stress', 'ui-transcript'}
         for item in images.captures():
             self.assertIn(item['setup'], recipes)
             self.assertGreaterEqual(item['columns'], 80)
@@ -415,9 +419,9 @@ class BookTests(unittest.TestCase):
 
     def test_fetch_commands_show_the_normal_path_and_saved_html_is_separate(self):
         items = {item['id']: item for item in images.captures()}
-        self.assertEqual(items['fetch']['command'], 'cpf fetch https://cses.fi/problemset/task/1')
+        self.assertEqual(items['fetch']['command'], 'cpf fetch https://cses.fi/problemset/task/1068')
         self.assertEqual(items['fetch']['replay'], 'problem')
-        self.assertEqual(items['fetch-contest']['command'], 'cpf fetch https://cses.fi/510/list/ --only A')
+        self.assertEqual(items['fetch-contest']['command'], 'cpf fetch https://atcoder.jp/contests/abc086 --only A')
         self.assertEqual(items['fetch-contest']['replay'], 'contest')
         for item in items.values():
             self.assertNotIn('CPF_HTTP', item['command'])
@@ -428,8 +432,10 @@ class BookTests(unittest.TestCase):
 
     def test_replays_use_fixture_wire_bytes_and_contest_selection(self):
         expected_urls = {
-            'problem': ['https://cses.fi/problemset/task/1'],
-            'contest': ['https://cses.fi/510/list/', 'https://cses.fi/510/task/A'],
+            'problem': ['https://cses.fi/problemset/task/1068'],
+            'contest': ['https://atcoder.jp/contests/abc086/tasks',
+                        'https://atcoder.jp/contests/abc086/tasks/abc086_a'],
+            'product': ['https://atcoder.jp/contests/abc086/tasks/abc086_a'],
         }
         for kind, urls in expected_urls.items():
             with self.subTest(kind=kind):
@@ -445,8 +451,8 @@ class BookTests(unittest.TestCase):
                     self.assertEqual(bytes(wire['body_bytes']), (directory / exchange['body']).read_bytes())
                     self.assertNotIn('body_encoding', wire)
                     self.assertNotIn('body', wire)
-        _, contest = images.fixture_case('cses/contest-list')
-        _, problem = images.fixture_case('cses/contest-task')
+        _, contest = images.fixture_case('abc086')
+        _, problem = images.fixture_case('product')
         self.assertIn(['A', problem['expect']['identity']], contest['expect']['members'])
 
     def test_local_setup_uses_cli_language_without_replacing_init_config(self):
@@ -458,9 +464,9 @@ class BookTests(unittest.TestCase):
                     images.write(cwd, 'cpforge.toml', 'schema = 1\n')
 
             with patch.object(images, 'run', side_effect=init_config) as run:
-                work = images.setup('local', root, Path('cpf'), {})
+                work = images.setup('local', root, Path('cpf'), {'XDG_CONFIG_HOME': str(root / 'config')})
             self.assertEqual((work / 'cpforge.toml').read_text(), 'schema = 1\n')
-            self.assertIn(('add', 'sum', '--language', 'python'), [c.args[3:] for c in run.call_args_list])
+            self.assertIn(('add', 'sum', '--language', 'cpp'), [c.args[3:] for c in run.call_args_list])
             self.assertFalse((work / 'saved.html').exists())
 
     def test_quick_start_preserves_workspace_and_fetched_metadata(self):
@@ -470,13 +476,13 @@ class BookTests(unittest.TestCase):
         for recipe, source in [('quick-bad', images.CPP_BAD), ('quick-good', images.CPP_GOOD)]:
             with self.subTest(recipe=recipe), tempfile.TemporaryDirectory(dir=images.ROOT) as temp:
                 root = Path(temp)
-                metadata = 'schema = 1\n[problem]\nid = "cses:1"\ntitle = "New Problem"\n'
+                metadata = 'schema = 1\n[problem]\nid = "cses:1068"\ntitle = "Weird Algorithm"\n'
 
                 def create_records(cpf, env, cwd, *args, **kwargs):
                     if args == ('init',):
                         images.write(cwd, 'cpforge.toml', 'schema = 1\n')
-                    elif args == ('fetch', 'https://cses.fi/problemset/task/1'):
-                        images.write(cwd, 'problems/cses/1/problem.toml', metadata)
+                    elif args == ('fetch', 'https://cses.fi/problemset/task/1068'):
+                        images.write(cwd, 'problems/cses/1068/problem.toml', metadata)
 
                 env = {'XDG_CONFIG_HOME': str(root / 'config')}
                 with patch.object(images, 'run', side_effect=create_records) as run:
@@ -485,14 +491,14 @@ class BookTests(unittest.TestCase):
                 # The guide's one-time user setting, not a per-problem edit.
                 self.assertEqual((root / 'config/cpforge/config.toml').read_text(),
                                  'schema = 1\ndefault_language = "cpp"\n')
-                self.assertEqual((work / 'problems/cses/1/problem.toml').read_text(), metadata)
-                problem = work / 'problems/cses/1'
+                self.assertEqual((work / 'problems/cses/1068/problem.toml').read_text(), metadata)
+                problem = work / 'problems/cses/1068'
                 self.assertTrue((problem / 'problem.toml').read_text().startswith(metadata))
                 self.assertEqual((problem / 'main.cpp').read_text(), source)
                 self.assertFalse((problem / 'main.py').exists())
                 self.assertFalse((work / 'saved.html').exists())
                 self.assertEqual([c.args[3:] for c in run.call_args_list], [
-                    ('init',), ('fetch', 'https://cses.fi/problemset/task/1'), ('switch', 'cses:1')])
+                    ('init',), ('fetch', 'https://cses.fi/problemset/task/1068'), ('switch', 'cses:1068')])
 
     def test_generated_site_table_is_current_and_covers_adapters(self):
         self.assertEqual(sites.TARGET.read_text(), sites.table())

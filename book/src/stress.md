@@ -1,67 +1,145 @@
-# Find a failing input
+# Find a failing input, then fix it
 
-Find where a fast solution differs from a small reference solution. Start a
-separate local `sum` batch problem with Python, as in [testing](testing.md).
-Use the Python addition solution from [testing](testing.md) in `brute.py`.
-Copy it to `main.py` and change `a + b` to `a - b`. Write this generator in `gen.py`:
+Use the real AtCoder ABC086 A, **Product**, in a separate workspace with the
+quick start's `default_language = "cpp"` setting:
 
-```python
-import sys
-size, seed = map(int, sys.argv[1:])
-print(size, 2)
+```sh
+cpf init
+cpf fetch https://atcoder.jp/contests/abc086/tasks/abc086_a
+cpf switch atcoder:abc086_a
 ```
 
-The generator writes a test to stdout. cpf appends the seed as its last
-argument. This example reads it but produces the same input for each seed.
-Add a language for this generator to `cpforge.toml`:
+The problem reads `a b`, where 1 ≤ a, b ≤ 10000, and asks for `Even` if their
+product is even, otherwise `Odd`. Its limits are 2 sec and 256 MiB.
+Write this plausible wrong solution in `problems/atcoder/abc086_a/main.cpp`:
+
+```cpp
+#include <iostream>
+
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (b % 2 == 0 ? "Even" : "Odd") << '\n';
+}
+```
+
+It checks only the second number. Both published samples still pass:
+`3 4` gives `Even`, and `1 21` gives `Odd`.
+
+```sh
+cpf test
+```
+
+![The wrong Product solution passes both samples](images/generated/stress-samples.svg)
+
+Write `gen.cpp` in the problem directory:
+
+```cpp
+#include <iostream>
+#include <random>
+#include <string>
+
+int main(int argc, char** argv) {
+    if (argc != 3) return 1;
+    unsigned size = std::stoul(argv[1]);
+    if (size < 1 || size > 10000) return 1;
+    std::mt19937 rng(static_cast<unsigned>(std::stoull(argv[2])));
+    unsigned a = 1 + rng() % size;
+    unsigned b = 1 + rng() % size;
+    std::cout << a << ' ' << b << '\n';
+}
+```
+
+cpf substitutes `{size}` and appends the seed as the last argument. A seeded
+`std::mt19937` generates both values in [1, size]. Using its raw output with
+modulo keeps this small demonstration repeatable across standard libraries.
+Write a reference solution in `brute.cpp`:
+
+```cpp
+#include <iostream>
+
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << (a * b % 2 == 0 ? "Even" : "Odd") << '\n';
+}
+```
+
+Append this profile to `cpforge.toml`. It inherits the built-in C++ build and
+changes only the generator's run arguments:
 
 ```toml
-[languages.generator]
-extensions = ["gen"]
-build = false
-
-[languages.generator.run]
-argv = ["python3", "-B", "{source}", "{size}"]
+[languages.cpp.profiles.generator.run]
+argv = ["{artifact}", "{size}"]
 ```
 
-Add these settings beside `[problem]` and `[config]` in `problem.toml`:
+Append this to the fetched `problem.toml`, preserving its existing tables:
 
 ```toml
 [stress]
-generator = { sources = ["gen.py"], language = "generator" }
-brute = { sources = ["brute.py"], language = "python" }
+generator = { sources = ["gen.cpp"], language = "cpp", profile = "generator" }
+brute = { sources = ["brute.cpp"], language = "cpp" }
 size = { min = 1, max = 8 }
 shrink_seeds = 0
 ```
 
+![The size-aware C++ generator and stress configuration](images/generated/stress-config.svg)
+
+Search at size 8 with a fixed seed, then try smaller declared sizes:
+
 ```sh
-cpf stress --seed 1 --iterations 1 --shrink
+cpf stress --seed 5 --iterations 1 --shrink
 ```
 
-![Stress saves a wrong answer and tries smaller sizes](images/generated/stress.svg)
+![Stress finds a wrong answer and shrinks it](images/generated/stress.svg)
 
-cpf runs the generator, then the brute and candidate. It uses the problem's
-judge to check the candidate against the brute answer. Here subtraction fails
-on the first iteration. cpf saves the input, outputs, seeds and failure id
-under `stress/failures/`. Replace `FAILURE` below with that actual id:
+The first input is `4 7`: the brute prints `Even`, but the candidate prints
+`Odd`. Read the failure class and reason, then the saved id and shrink
+summary. Shrinking reruns the generator and judge at smaller sizes; it does
+not delete arbitrary bytes or prove a globally minimal input. With this seed,
+size 1 passes and size 2 reproduces the bug as `2 1`.
+
+From the problem directory, replace `FAILURE` with the original saved id:
 
 ```sh
-cpf stress ls
-cpf stress --replay FAILURE
+cat stress/failures/FAILURE-s/input
+cat stress/failures/FAILURE-s/out/brute
+cat stress/failures/FAILURE-s/out/candidate
+```
+
+![The shrunk input, expected answer and actual output](images/generated/stress-details.svg)
+
+The three files contain the input, expected `Even`, and actual `Odd`, in
+that order. Keep this case in the catalog:
+
+```sh
 cpf test add --from-stress FAILURE
+```
+
+![The saved failure is promoted to a regression test](images/generated/stress-promote.svg)
+
+Promotion resolves the original id to its committed shrunk child and copies
+the input and validated answer into a catalog test. Fix `main.cpp` to match
+`brute.cpp`, using `a * b % 2 == 0`. From the workspace root run:
+
+```sh
 cpf test
 ```
 
-Replay rebuilds the current sources and uses the saved input and seeds.
-Promotion copies a saved input and validated answer into the test catalog.
-Fix `main.py`, then keep that test as a regression case. A replay that passes
-does not prove a fix on other inputs. `--replay-binaries FAILURE` can run
-preserved programs on a compatible host.
+![Both samples and the promoted case pass](images/generated/stress-fixed.svg)
 
-Shrinking changes the declared size and reruns the generator and judge. It
-does not delete arbitrary input bytes. It seeks the same failure category;
-that can be a different bug. A size range and `{size}` in the generator's
-arguments are required.
+Run a bounded fresh search after the fix:
+
+```sh
+cpf stress --seed 5 --iterations 20
+```
+
+![Twenty deterministic iterations find no failure](images/generated/stress-clean.svg)
+
+Passing these iterations is evidence for the fix, not a proof. Use
+`cpf stress ls` to list saved failures and `cpf stress --replay FAILURE` to
+rebuild and replay one. `--replay-binaries FAILURE` uses retained programs
+on a compatible host.
 
 | Option | Effect |
 |---|---|

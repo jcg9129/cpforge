@@ -1,11 +1,16 @@
 # Run and test solutions
 
 Test a local sum solution against your own input. In `problems/local/sum/`,
-write this addition solution to `main.py`:
+write this addition solution to `main.cpp`:
 
-```python
-a, b = map(int, input().split())
-print(a + b)
+```cpp
+#include <iostream>
+
+int main() {
+    long long a, b;
+    std::cin >> a >> b;
+    std::cout << a + b << '\n';
+}
 ```
 
 Create `tests/small.in` with `1 2` and `tests/small.ans` with `3`, each ending
@@ -79,6 +84,5 @@ elsewhere. `cpf ui` also has a watch toggle.
 The build cache reuses supported builds when their captured inputs match.
 Use `cpf cache clear` to remove reusable builds.
 External headers, libraries and host state are not all in the key. Bypass or
-clear the cache after those change. Python's built-in profile has no build
-stage. See [build reuse](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#build-reuse-and-cache-maintenance).
+clear the cache after those change. See [build reuse](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#build-reuse-and-cache-maintenance).
 Next, [choose a judge](judging.md) when plain comparison is insufficient.

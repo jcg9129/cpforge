@@ -1,6 +1,6 @@
 # Test your first solution
 
-Test a C++ sum solution against a sample, then fix a wrong answer.
+Test a C++ solution for CSES **Weird Algorithm**, then fix a wrong answer.
 
 ```sh
 mkdir practice
@@ -24,30 +24,35 @@ default_language = "cpp"
 Every problem without its own language now uses C++. A problem can still
 choose another one in its `problem.toml`.
 
-The screenshots in this guide use recorded demo pages, so titles and samples
-may differ from the live site.
+The screenshots were made from recorded copies of these pages, so a live fetch gives the same problem; the site may have changed its layout since.
 
 Fetch a problem and select it:
 
 ```sh
-cpf fetch https://cses.fi/problemset/task/1
-cpf switch cses:1
+cpf fetch https://cses.fi/problemset/task/1068
+cpf switch cses:1068
 ```
 
 ![cpf fetches a problem by URL](images/generated/fetch.svg)
 
-The problem lives in `problems/cses/1/`. Read its statement before writing a
-solution. The recorded demo asks for the sum of two integers.
+The problem lives in `problems/cses/1068/`. Read its statement before writing a
+solution. Starting with a positive integer, print it, then repeatedly halve
+an even number or replace an odd number with `3*n + 1`, ending at `1`.
+The published limits are 1.00 s and 512 MB. The sample starts at `3` and
+prints `3 10 5 16 8 4 2 1`.
 
-Create `problems/cses/1/main.cpp` with a deliberate subtraction bug:
+Create `problems/cses/1068/main.cpp` with a deliberate bug: it stops before printing the final `1`:
 
 ```cpp
 #include <iostream>
 
 int main() {
-    long long a, b;
-    std::cin >> a >> b;
-    std::cout << a - b << '\n';
+    long long n;
+    std::cin >> n;
+    while (n != 1) {
+        std::cout << n << ' ';
+        n = n % 2 == 0 ? n / 2 : 3 * n + 1;
+    }
 }
 ```
 
@@ -57,18 +62,23 @@ Run the sample from the workspace root:
 cpf test
 ```
 
-![The subtraction solution gets a wrong answer](images/generated/quick-wrong.svg)
+![The missing final 1 gets a wrong answer](images/generated/quick-wrong.svg)
 
-`WA` means the output differs from the answer. Inspect the failed sample,
-then change `main.cpp` to add the two values:
+`WA` means the output differs from the answer. The diagnostic reports the
+missing final token: the expected sequence ends in `1`, while this solution
+ends in `2`. Print the final `1` after the loop:
 
 ```cpp
 #include <iostream>
 
 int main() {
-    long long a, b;
-    std::cin >> a >> b;
-    std::cout << a + b << '\n';
+    long long n;
+    std::cin >> n;
+    while (n != 1) {
+        std::cout << n << ' ';
+        n = n % 2 == 0 ? n / 2 : 3 * n + 1;
+    }
+    std::cout << 1 << '\n';
 }
 ```
 

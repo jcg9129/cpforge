@@ -8,7 +8,7 @@ and its SHA-256 are pinned in `.github/workflows/docs.yml`. Python needs 3.11+
 python3 -m venv .venv-docs
 .venv-docs/bin/pip install -r scripts/docs-requirements.txt
 cargo build --release --locked --bin cpf --features http-test-hooks
-.venv-docs/bin/python -B -m unittest discover -s scripts -p test_docs_images.py
+.venv-docs/bin/python -B -m unittest discover -s scripts -p 'test_docs*.py'
 .venv-docs/bin/python -B scripts/docs_images.py --cpf target/release/cpf
 python3 -B scripts/docs_sites.py
 mdbook build book
@@ -32,28 +32,52 @@ library or network access is needed by the generator.
 `book/captures.toml` declares the id, terminal size, cwd, setup recipe, command,
 expected exit or ordered key/wait steps. The Python recipes create each fresh
 workspace with real `init`, `add`, `switch`, `fetch` and `test register` calls.
-Sources are generated sum, checker, validator, interactor and stress examples.
+All example programs are C++ using the built-in `cpp` language. Their sources
+and role configuration snippets live in `scripts/docs_examples.py`, and offline
+tests check them against the chapters. `test_docs_examples.py` compiles them
+with `g++`, verifies samples and the deterministic stress counterexample, and
+exercises the checker, validator and guess-the-number protocol. It never runs
+cpf or makes HTTP requests.
 Every UI capture enters through the real `cpf ui`; no UI model is fabricated.
 Each key step waits for visible text, then a quiet screen, with a timeout.
-The quick start uses the built-in C++ profile. Fetched problems have no
-language selection by default, so its recipe mirrors the guide's small
-`problem.toml` language edit. Local examples use `add --language python`.
-Recipes preserve the workspace config created by `init`; stress recipes append
-their generator profile. The Live capture snapshots a slow solution during execution.
+Recipes mirror the quick start's user `default_language = "cpp"` setting;
+local examples also use `add --language cpp`. Recipes preserve the workspace
+config created by `init`; stress recipes append a C++ generator run profile
+with `{size}`. This uses C46's size-guided configuration fix. The Live capture
+snapshots a slow C++ solution during execution.
 
 Fetch captures use the `http-test-hooks` build and `CPF_HTTP_REPLAY`.
-The replay files are generated from these public synthetic `case.toml` files
-and their declared response bodies under `tests/fixtures/sites/`:
+The replay files come from these public synthetic `case.toml` files and their
+response bodies under `book/fixtures/`:
 
-- `cses/ordinary`: the quick start and single-problem fetch.
-- `cses/contest-list` followed by `cses/contest-task`: contest fetch with `--only A`.
+- `cses`: CSES 1068, Weird Algorithm, for the quick start and problem fetch.
+- `abc086` followed by `product`: the ABC086 contest task list and selected A.
+- `product`: ABC086 A, Product, for every stress recipe.
+
+These pages were written by us using existing parser fixtures as structural
+examples. Their public titles, limits and samples were verified against the
+live pages on 2026-12-22 in a prior user-approved fetch. No site HTML or
+statement prose is copied. The contest lists A Product, B 1 21, C Traveling
+and D Checker, all 2 sec / 256 MiB. We select only A because no existing fixture
+establishes B's sample. Builds and tests never contact these sites.
 
 The replay environment is invisible; commands and image titles contain the
 plain CLI command. Each fetch invocation consumes exactly those exchanges.
 Other captures get an empty replay that refuses accidental HTTP requests.
-Only `fetch-from-html` copies the ordinary case's body to `saved.html` and
-uses `--from-html`. No private bundle or real-site page is read. The CI build
-includes the default `ui` feature.
+Only `fetch-from-html` copies the synthetic Weird Algorithm page to `saved.html`
+and uses `--from-html`. No private bundle or real-site page is read. The CI
+build includes the default `ui` feature.
+
+Stress captures show samples passing, configuration, the failing search,
+shrunk input/expected/actual, promotion, the corrected catalog run, and a clean
+20-iteration search. The generator reads size and seed, using `std::mt19937`'s
+raw values modulo size. Seed 5 gives `4 7` at size 8 and `2 1` at size 2.
+Capture commands/cwds containing `FAILURE` resolve to the real original id
+created by setup; the title uses the same fixed failure epoch as screen text.
+cpf promotion resolves the committed shrunk child.
+Interactive captures use a local `guess` problem and hidden number 100, showing
+configuration, registration, success, an off-by-one failure and its transcript.
+Both custom checker and interactor write APPES reports without a header.
 
 ## Capture sizes
 
@@ -92,7 +116,7 @@ plausible example value, including its printed unit:
 | Full job ids | `20261222120000000-6b1a9c3e4d8fa2c1`, then vary the hexadecimal suffix by job creation order (both the clipped history prefix and six-digit suffix stay distinct). Keep the valid full id shape. |
 | Clipped job id in a history row before its local date | The corresponding prefix of the full fixed job id, retaining its printed width. |
 | `job` heading suffix, comparison suffixes, and history detail after `N tests` | The corresponding six hex digits, e.g. `8fa2c1 -> 8fa2c2`; unrelated hex strings are untouched. |
-| Stress failure epoch, including a list id clipped after its sequence | `7a3c9e21b8644f0da6e5128c93bf7402`; keep `f-`, sequence, iteration and `-s` suffix. |
+| Stress failure epoch, including resolved command titles and a list id clipped after its sequence | `7a3c9e21b8644f0da6e5128c93bf7402`; keep `f-`, sequence, iteration and `-s` suffix. |
 | ISO timestamps, including timestamps split across PTY rows | `2026-12-22T12:00:00Z`; include trailing padding so tab-aligned columns retain their widths even when fractional precision changes. |
 | UI local dates | `12-22 12:00:00`. |
 | `last run` relative age | `2 min ago`, covering `just now` and minute/hour/day ages. |
@@ -111,7 +135,7 @@ plausible example value, including its printed unit:
 | Stress `iterations from seed … in …s` | `0.125s`; keep iteration count and seed. |
 | Stress generator/brute/candidate `wall min/max/total` | `12000/12000/12000 us`; keep role and run count. |
 | Stress failure summary retained `binaries bytes` | `768`; keep saved/promoted/not-saved counts. |
-| Doctor `build cache size` | `0 bytes` for the fresh Python-only demo; keep cache entries and the configured byte cap. |
+| Doctor `build cache size` | `32768 bytes` for the C++ demo; keep cache entries and the configured byte cap. |
 
 The aligned seven-column test time and nine-column transcript offset fields
 retain their original width. Pane borders stay in their original columns;
@@ -120,21 +144,24 @@ values are clipped to the pane width. The empty Live gauge adjusts to its
 fixed elapsed label. Measurements with variable-width inline formatting use
 the fixed example's width rather than preserving volatile digit counts.
 
-Commands/titles, verdicts, tests, seed values, answers and source text are not
-rewritten. Resource limits are not measurements. A change to this list needs
+Command text, verdicts, tests, seed values, answers and source text are not
+rewritten. Resolved failure epochs in command titles use the listed substitution. Resource limits are not measurements. A change to this list needs
 an offline regression test. Inspect every regenerated SVG before committing.
 Do not add a general rule that hides diagnostics or unknown numeric fields.
 
 The site table is generated from `src/names.rs` and metadata in public
-synthetic `case.toml` files. `docs_sites.py --check` detects registry drift.
+synthetic parser cases, preferring the guide replay cases for CSES and AtCoder.
+`docs_sites.py --check` detects registry drift.
 The offline HTML checker verifies internal files and fragment ids, including
 images and site-base links. It never checks external URLs.
 
 ## First branch run
 
 Rust builds and real cpf execution are forbidden in the C44 editing workspace.
-The first revision therefore contains the manifest, recipes and chapters but
-no fabricated SVGs. Its image check intentionally fails. The workflow sets
+The editing revision therefore contains the manifest, recipes and chapters
+without fabricated SVGs. Offline tests may compile the C++ examples with `g++`;
+all their temporary files stay inside the worktree. The image check intentionally
+fails until reviewed SVGs are present. The workflow sets
 `CPF_DOCS_ARTIFACT_DIR` and uploads every successfully generated SVG as the
 `docs-images` artifact even on failure. Download it, inspect it, copy its SVGs
 to `book/src/images/generated/`, and commit them in the branch. Fix any capture

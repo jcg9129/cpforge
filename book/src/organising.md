@@ -17,7 +17,7 @@ searches metadata and notes. `cpf notes --path` locates notes; `cpf notes` creat
 when absent. Filters also cover site, contest, status and dates.
 
 Group local problems in a contest with `cpf add other --contest warmup
---label B --language python`. Fetching a supported contest creates membership
+--label B --language cpp`. Fetching a supported contest creates membership
 automatically. `cpf ls --contests` lists contests. `cpf switch warmup/B`
 selects a member by label. See the
 [organisation commands](https://github.com/jcg9129/cpforge/blob/main/docs/commands.md#listing-and-searching)

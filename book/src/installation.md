@@ -26,9 +26,8 @@ checks the downloaded bytes; stop if verification fails. Extract only after
 it passes. Add the PATH line to your shell startup file to keep it.
 The archives include licenses and third-party notices.
 
-You also need the toolchain for your solution: `g++` for the built-in C++
-profile, `python3` for Python, or `javac` and `java` for Java. The built-in
-C++ build uses `-std=gnu++23`. See the
+You also need `g++` for the built-in C++ profile, which uses
+`-std=gnu++23`. See the
 [declared platform floor](https://github.com/jcg9129/cpforge/blob/main/README.md#declared-platform-floor)
 for OS versions; these minimums are declared, not fully verified.
 

@@ -3,17 +3,17 @@
 Fetch a problem's samples into your workspace:
 
 ```sh
-cpf fetch https://cses.fi/problemset/task/1
+cpf fetch https://cses.fi/problemset/task/1068
 ```
 
 ![A problem fetched by URL](images/generated/fetch.svg)
 
 ## What was created
 
-The problem lives in `problems/cses/1/` with the default site layout.
+The problem lives in `problems/cses/1068/` with the default site layout.
 `problem.toml` records its URL, title and published limits. The `tests/`
 directory holds samples; `tests.toml` registers them in the test catalog.
-Read the statement in your browser, then use `cpf switch cses:1` to select it.
+Read the statement in your browser, then use `cpf switch cses:1068` to select it.
 Write your solution before running [the tests](testing.md).
 
 ## Contests and selection
@@ -21,13 +21,13 @@ Write your solution before running [the tests](testing.md).
 Fetch a contest URL and select a task label:
 
 ```sh
-cpf fetch https://cses.fi/510/list/ --only A
+cpf fetch https://atcoder.jp/contests/abc086 --only A
 ```
 
 ![One selected contest task is fetched](images/generated/fetch-contest.svg)
 
 cpf creates a contest record containing the committed members. Use
-`cpf switch cses-510/A` to select the fetched task. Contest fetching can
+`cpf switch atcoder-abc086/A` to select the fetched task. Contest fetching can
 partly succeed; read each result before retrying.
 
 | Option | Effect |
@@ -35,8 +35,9 @@ partly succeed; read each result before retrying.
 | `--only LABEL` | Fetch that contest label; repeat to select more tasks. |
 | `--all-in-section` | Fetch the CSES problemset section containing a task URL. |
 
-Other supported contests work the same way, for example
-`cpf fetch https://atcoder.jp/contests/abc400 --only A --only B`.
+ABC086 contains A Product, B 1 21, C Traveling and D Checker, each with
+a 2 sec time limit and 256 MiB memory limit. This example fetches only A;
+repeat `--only` to select more tasks.
 
 ## Refetch and revisions
 
@@ -56,7 +57,7 @@ Use `--disable-removed` to disable samples missing from the latest fetch.
 Allow a problem record even when a supported fetch fails:
 
 ```sh
-cpf fetch https://cses.fi/problemset/task/1 --offline --create-on-failure
+cpf fetch https://cses.fi/problemset/task/1068 --offline --create-on-failure
 ```
 
 With an empty cache, this creates a placeholder without samples. Exit 9 means
@@ -92,8 +93,11 @@ Save a problem page in your browser when the site blocks automated requests:
 4. Pass the original problem URL with the saved file:
 
 ```sh
-cpf fetch https://cses.fi/problemset/task/1 --from-html saved.html
+cpf fetch https://cses.fi/problemset/task/1068 --from-html saved.html
 ```
+
+The image uses a synthetic saved page for Weird Algorithm with the same
+title, limits and sample as the live problem.
 
 ![Samples parsed from a saved demo page](images/generated/fetch-from-html.svg)
 

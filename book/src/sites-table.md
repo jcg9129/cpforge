@@ -5,8 +5,8 @@ The linked site contract lists aliases and id rules.
 
 | Site | Problem URL | Contest URL |
 |---|---|---|---|
-| `atcoder` | `https://atcoder.jp/contests/agc080/tasks/agc080_a` | `https://atcoder.jp/contests/abc400/tasks` |
-| `cses` | `https://cses.fi/problemset/task/1` | `https://cses.fi/510/list/` |
+| `atcoder` | `https://atcoder.jp/contests/abc086/tasks/abc086_a` | `https://atcoder.jp/contests/abc086` |
+| `cses` | `https://cses.fi/problemset/task/1068` | `https://cses.fi/510/list/` |
 | `codeforces` | `https://codeforces.com/contest/1950/problem/A` | `https://codeforces.com/contest/1950` |
 | `kattis` | `https://open.kattis.com/problems/pebbles` | No contest parser |
 | `yukicoder` | `https://yukicoder.me/problems/no/123` | `https://yukicoder.me/contests/456` |

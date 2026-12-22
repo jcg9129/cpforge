@@ -34,7 +34,7 @@ columns = 100
 lines = 22
 setup = "init"
 cwd = "."
-command = "cpf fetch https://cses.fi/problemset/task/1"
+command = "cpf fetch https://cses.fi/problemset/task/1068"
 replay = "problem"
 metrics = false
 
@@ -45,7 +45,7 @@ lines = 22
 setup = "init"
 replay = "contest"
 cwd = "."
-command = "cpf fetch https://cses.fi/510/list/ --only A"
+command = "cpf fetch https://atcoder.jp/contests/abc086 --only A"
 metrics = false
 
 [[capture]]
@@ -54,7 +54,7 @@ columns = 100
 lines = 22
 setup = "saved-html"
 cwd = "."
-command = "cpf fetch https://cses.fi/problemset/task/1 --from-html saved.html"
+command = "cpf fetch https://cses.fi/problemset/task/1068 --from-html saved.html"
 metrics = false
 
 [[capture]]
@@ -122,10 +122,11 @@ exit = 1
 [[capture]]
 id = "stress"
 columns = 100
-lines = 22
+lines = 40
 setup = "stress"
+replay = "product"
 cwd = "."
-command = "cpf stress --seed 1 --iterations 1 --shrink"
+command = "cpf stress --seed 5 --iterations 1 --shrink"
 exit = 1
 
 [[capture]]
@@ -323,6 +324,7 @@ id = "ui-stress"
 columns = 100
 lines = 32
 setup = "ui-stress"
+replay = "product"
 cwd = "."
 command = "cpf ui"
 [[capture.steps]]
@@ -330,7 +332,7 @@ wait = "Problems"
 absent = ["Loading"]
 [[capture.steps]]
 keys = "\r"
-wait = "Tests 1"
+wait = "Tests 2"
 [[capture.steps]]
 keys = "S"
 wait = "Saved failures"
@@ -341,6 +343,7 @@ id = "ui-stress-form"
 columns = 100
 lines = 32
 setup = "ui-stress"
+replay = "product"
 cwd = "."
 command = "cpf ui"
 [[capture.steps]]
@@ -348,7 +351,7 @@ wait = "Problems"
 absent = ["Loading"]
 [[capture.steps]]
 keys = "\r"
-wait = "Tests 1"
+wait = "Tests 2"
 [[capture.steps]]
 keys = "S"
 wait = "Saved failures"
@@ -388,3 +391,81 @@ absent = ["Loading"]
 [[capture.steps]]
 keys = "?"
 wait = "help"
+
+[[capture]]
+id = "stress-samples"
+columns = 100
+lines = 22
+setup = "stress-samples"
+cwd = "."
+command = "cpf test"
+replay = "product"
+
+[[capture]]
+id = "stress-config"
+columns = 100
+lines = 65
+setup = "stress-config"
+cwd = "."
+command = "cat cpforge.toml problems/atcoder/abc086_a/problem.toml"
+replay = "product"
+
+[[capture]]
+id = "stress-details"
+columns = 100
+lines = 22
+setup = "stress-details"
+cwd = "problems/atcoder/abc086_a/stress/failures/FAILURE-s"
+command = "cat input out/brute out/candidate"
+replay = "product"
+
+[[capture]]
+id = "stress-promote"
+columns = 100
+lines = 22
+setup = "stress-promote"
+cwd = "."
+command = "cpf test add --from-stress FAILURE"
+replay = "product"
+
+[[capture]]
+id = "stress-fixed"
+columns = 100
+lines = 22
+setup = "stress-fixed"
+cwd = "."
+command = "cpf test"
+replay = "product"
+
+[[capture]]
+id = "stress-clean"
+columns = 100
+lines = 22
+setup = "stress-clean"
+cwd = "."
+command = "cpf stress --seed 5 --iterations 20"
+replay = "product"
+
+[[capture]]
+id = "interactive-config"
+columns = 100
+lines = 40
+setup = "interactive-good"
+cwd = "problems/local/guess"
+command = "cat problem.toml"
+
+[[capture]]
+id = "interactive-register"
+columns = 100
+lines = 22
+setup = "interactive-register"
+cwd = "problems/local/guess"
+command = "cpf test register tests/hidden.in --id hidden"
+
+[[capture]]
+id = "interactive-good"
+columns = 100
+lines = 22
+setup = "interactive-good"
+cwd = "."
+command = "cpf test"
